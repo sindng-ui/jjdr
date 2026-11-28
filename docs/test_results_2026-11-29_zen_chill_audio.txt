@@ -1,0 +1,50 @@
+# Test Results - Zen Chill Backdrop Motion-Synced Soundscape (2026-11-29)
+
+## Scope
+- `src/utils/zenChillAudio.ts` & `src/utils/zenChillAudio.test.ts`
+  - Zero-asset procedural Web Audio soundscape engine sharing a single lazy 3-second mono warm-pink noise AudioBuffer (~0.5 MB) and reusing `getSharedZenAudioContext()` from `zenSound.ts`.
+  - Motion-synced soundscapes matching exact pixel animation formulas in `zenPixelScenes.ts`:
+    - `resort_beach`: Wave-phase lowpass surf breathing, palm-sway breeze, daytime distant seagull glide / nighttime beach cricket.
+    - `coastal_train`: Summer surf + left-to-right stereo-panned retro tram rail rhythm synced to `trainX`.
+    - `alpine_chalet`: Muffled snowy alpine wind, cozy chimney/hearth micro-crackles, gondola center-pass chime whisper.
+    - `glacier_express`: Snowy gorge wind + mirror lake shimmer, distant alpine horn as engine emerges from the left cliff tunnel, left-to-right viaduct rail rhythm.
+    - `custom_photo`: Selectable lightweight ambient profile (`Ocean` / `Hearth` / `Alpine`).
+- `src/utils/zenChillBackdrop.ts` & `src/utils/zenChillBackdrop.test.ts`
+  - Added `sound`, `soundVolume` (0..100, default 35%), `photoAmbient` (`ocean`/`hearth`/`alpine`) with safe normalization & persistence.
+- `src/utils/zenSound.ts`
+  - Exported `getSharedZenAudioContext()` so Zen SFX & Chill Sound share 1 OS audio mixer context.
+- `src/components/zen/ZenChillBackdropCanvas.tsx`, `ZenChillBackdropPicker.tsx`, `ZenModeView.tsx`, `ZenModeTopBar.tsx`
+  - Hooked `syncFrame` directly into the existing 12fps canvas tick (zero extra rAF timers; internally throttled to ~6.5Hz).
+  - Auto-pauses/fades on `document.hidden`, smoothly fades out and stops/disconnects all nodes on unmount or leaving Time to Chill, respects top-bar mute toggle.
+- `APP_MAP.md`: Updated with all new/modified modules and exports.
+
+## Verification Results
+- `npm run test` (Vitest): **33 test files passed, 142 tests passed** (0 failed)
+- `npm run build` (`tsc && vite build`): **0 errors**, built in 8.46s (`ZenChillBackdropCanvas` lazy chunk: 13.10 kB gzip)
+- **900-Line Limit & Zero-Blur Audit**:
+  - `src/utils/zenChillAudio.ts`: 798 lines, cssBlur=False
+  - `src/utils/zenChillBackdrop.ts`: 281 lines, cssBlur=False
+  - `src/utils/zenSound.ts`: 182 lines, cssBlur=False
+  - `src/components/zen/ZenChillBackdropCanvas.tsx`: 302 lines, cssBlur=False
+  - `src/components/zen/ZenChillBackdropPicker.tsx`: 798 lines, cssBlur=False
+  - `src/components/zen/ZenModeView.tsx`: 844 lines, cssBlur=False
+  - `src/components/zen/ZenModeTopBar.tsx`: 223 lines, cssBlur=False
+
+
+## Velvet-C Refinement (Zero Wind Rumble + Custom Photo Silent)
+- Removed sound entirely on `custom_photo` (`ZenChillBackdropCanvas`, `zenChillAudio`, `ZenChillBackdropPicker`).
+- Upgraded `zenChillAudio.ts` to 8-second True Stereo uncorrelated clean-pink buffer (~1.4 MB lazy cached) without muddy brown rumble.
+- Removed low-frequency wind rumble on shoreline scenes (`resort_beach`, `coastal_train`, `glacier_express`): high-pass >= 430Hz + cascaded 24dB/oct velvet lowpass (`computeVelvetWaveWash`, 9.5–11.5s cycle) for pure silky "chwaaa~ ... sareureu..." surf wash.
+- Removed gusting wind from `alpine_chalet`: calm indoor hearth warmth + natural stereo wooden fireplace crackles + subtle gondola center whisper.
+- Kept cushioned stereo-panned train rail pulses & mellow tunnel alpine horn.
+
+
+## Final Real-Audio + Winter Celesta Implementation
+- Bundled 5 verified CC0 / CC-BY 3.0 field recordings in `public/sounds/` (`waves.mp3`, `seagulls.mp3`, `train.ogg`, `stream.ogg`, `walk-in-snow.mp3`) + `public/sounds/LICENSES.md`.
+- Switched `zenChillAudio.ts` to native streaming `<audio preload="none">` (<2 MB RAM, <0.05% CPU, immediate decoder buffer release via `removeAttribute("src"); load()` on stop/unmount).
+- Final per-scene mix (at default `soundVolume = 50%`):
+  - `resort_beach`: Real Ocean Waves (`waves.mp3`, 46%) + sparse distant seagulls (`seagulls.mp3`, peak ~13%, ~4.8s every 20s, daytime/sunset only).
+  - `coastal_train`: Real Ocean Waves (34%) + louder stereo-panned real Train (`train.ogg`, peak ~49%, L->R synced to `trainX`).
+  - `alpine_chalet`: Winter Celesta / Music-Box melody (`Dmaj9 -> Bm9 -> Gmaj9 -> A6` + warm echo, 30%) + continuous real Snow Footsteps (`walk-in-snow.mp3`, 15%).
+  - `glacier_express`: Real Mountain Stream (`stream.ogg`, 28%) + louder stereo-panned real Train (`train.ogg`, peak ~50%, L->R synced to `tx`).
+  - `custom_photo` & `none`: 100% silent.

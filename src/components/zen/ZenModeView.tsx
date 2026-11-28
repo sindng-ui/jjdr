@@ -710,6 +710,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
           <ZenChillBackdropCanvas
             config={chillConfig}
             photoVersion={photoVersion}
+            soundMuted={!sfxEnabled}
           />
         </Suspense>
       )}

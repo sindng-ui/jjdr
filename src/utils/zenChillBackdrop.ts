@@ -9,6 +9,7 @@ export type ChillBackdropScene =
 export type ChillBackdropMood = "auto" | "day" | "golden" | "sunset" | "night";
 export type ResolvedChillMood = Exclude<ChillBackdropMood, "auto">;
 export type ChillPhotoPosition = "top" | "center" | "bottom";
+export type ChillPhotoAmbient = "ocean" | "hearth" | "alpine";
 
 export interface ChillBackdropConfig {
   scene: ChillBackdropScene;
@@ -17,6 +18,9 @@ export interface ChillBackdropConfig {
   monsters: boolean;
   snow: boolean;
   motion: boolean;
+  sound: boolean;
+  soundVolume: number; // 0..100 (%)
+  photoAmbient: ChillPhotoAmbient;
   photoPosition: ChillPhotoPosition;
   photoVignette: boolean;
 }
@@ -39,6 +43,9 @@ export const DEFAULT_CHILL_BACKDROP: ChillBackdropConfig = {
   monsters: true,
   snow: true,
   motion: true,
+  sound: true,
+  soundVolume: 50,
+  photoAmbient: "ocean",
   photoPosition: "center",
   photoVignette: true,
 };
@@ -103,6 +110,15 @@ export const CHILL_PHOTO_POSITIONS: ReadonlyArray<{
   { id: "bottom", label: "Bottom" },
 ];
 
+export const CHILL_PHOTO_AMBIENT_OPTIONS: ReadonlyArray<{
+  id: ChillPhotoAmbient;
+  label: string;
+}> = [
+  { id: "ocean", label: "Ocean" },
+  { id: "hearth", label: "Hearth" },
+  { id: "alpine", label: "Alpine" },
+];
+
 export const CHILL_MOOD_OPTIONS: ReadonlyArray<{
   id: ChillBackdropMood;
   label: string;
@@ -135,6 +151,12 @@ const VALID_PHOTO_POSITIONS = new Set<ChillPhotoPosition>([
   "top",
   "center",
   "bottom",
+]);
+
+const VALID_PHOTO_AMBIENTS = new Set<ChillPhotoAmbient>([
+  "ocean",
+  "hearth",
+  "alpine",
 ]);
 
 export function getPhotoObjectPosition(pos: ChillPhotoPosition): string {
@@ -171,6 +193,11 @@ export function clampChillScrim(raw: number): number {
   return Math.max(0, Math.min(55, Math.round(raw)));
 }
 
+export function clampChillSoundVolume(raw: number): number {
+  if (!Number.isFinite(raw)) return DEFAULT_CHILL_BACKDROP.soundVolume;
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
 export function normalizeChillBackdropConfig(
   raw: Partial<ChillBackdropConfig> | null | undefined
 ): ChillBackdropConfig {
@@ -194,6 +221,12 @@ export function normalizeChillBackdropConfig(
       ? (raw.photoPosition as ChillPhotoPosition)
       : DEFAULT_CHILL_BACKDROP.photoPosition;
 
+  const photoAmbient =
+    typeof raw.photoAmbient === "string" &&
+    VALID_PHOTO_AMBIENTS.has(raw.photoAmbient as ChillPhotoAmbient)
+      ? (raw.photoAmbient as ChillPhotoAmbient)
+      : DEFAULT_CHILL_BACKDROP.photoAmbient;
+
   return {
     scene,
     mood,
@@ -210,6 +243,14 @@ export function normalizeChillBackdropConfig(
       typeof raw.motion === "boolean"
         ? raw.motion
         : DEFAULT_CHILL_BACKDROP.motion,
+    sound:
+      typeof raw.sound === "boolean" ? raw.sound : DEFAULT_CHILL_BACKDROP.sound,
+    soundVolume: clampChillSoundVolume(
+      typeof raw.soundVolume === "number"
+        ? raw.soundVolume
+        : DEFAULT_CHILL_BACKDROP.soundVolume
+    ),
+    photoAmbient,
     photoPosition,
     photoVignette:
       typeof raw.photoVignette === "boolean"

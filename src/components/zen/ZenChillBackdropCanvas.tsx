@@ -12,10 +12,15 @@ import {
   type PixelBackdropScene,
 } from "../../utils/zenPixelScenes";
 import { loadChillPhoto } from "../../utils/zenPhotoStore";
+import {
+  ChillSoundscapeEngine,
+  type ChillAudioFrameParams,
+} from "../../utils/zenChillAudio";
 
 interface ZenChillBackdropCanvasProps {
   config: ChillBackdropConfig;
   photoVersion?: number;
+  soundMuted?: boolean;
 }
 
 const FRAME_INTERVAL_MS = 85; // ~12fps crisp pixel motion -> near-0% CPU/GPU
@@ -28,10 +33,12 @@ const FRAME_INTERVAL_MS = 85; // ~12fps crisp pixel motion -> near-0% CPU/GPU
 export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas({
   config,
   photoVersion = 0,
+  soundMuted = false,
 }: ZenChillBackdropCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elapsedRef = useRef(0);
   const staticCacheRef = useRef<ChillStaticLayerCache | null>(null);
+  const audioEngineRef = useRef<ChillSoundscapeEngine | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   const [resolvedMood, setResolvedMood] = useState<ResolvedChillMood>(() =>
@@ -43,6 +50,30 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     config.scene !== "none" && config.scene !== "custom_photo"
       ? config.scene
       : null;
+  const soundActive =
+    pixelScene !== null &&
+    config.sound &&
+    !soundMuted &&
+    config.soundVolume > 0;
+
+  const audioParamsRef = useRef<ChillAudioFrameParams>({
+    scene: config.scene,
+    mood: resolvedMood,
+    motion: config.motion,
+    snow: config.snow,
+    volume: config.soundVolume,
+    photoAmbient: config.photoAmbient,
+  });
+  audioParamsRef.current = {
+    scene: config.scene,
+    mood: resolvedMood,
+    motion: config.motion,
+    snow: config.snow,
+    volume: config.soundVolume,
+    photoAmbient: config.photoAmbient,
+  };
+  const soundActiveRef = useRef(soundActive);
+  soundActiveRef.current = soundActive;
 
   // Load user photo Blob from IndexedDB only when `custom_photo` is active
   useEffect(() => {
@@ -80,7 +111,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     return () => clearInterval(id);
   }, [pixelScene, config.mood]);
 
-  // Release cached static offscreen canvas on unmount or when switching away from pixel scenes
+  // Release cached static offscreen canvas and audio nodes cleanly on unmount
   useEffect(() => {
     if (!pixelScene) {
       staticCacheRef.current = null;
@@ -89,6 +120,70 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       staticCacheRef.current = null;
     };
   }, [pixelScene]);
+
+  useEffect(() => {
+    return () => {
+      audioEngineRef.current?.dispose();
+      audioEngineRef.current = null;
+    };
+  }, []);
+
+  // Lifecycle for procedural Chill Soundscape (lazy start, instant fade-out & teardown when off/hidden)
+  useEffect(() => {
+    if (!soundActive) {
+      audioEngineRef.current?.stop();
+      return;
+    }
+
+    if (!audioEngineRef.current) {
+      audioEngineRef.current = new ChillSoundscapeEngine();
+    }
+    const engine = audioEngineRef.current;
+    engine.setPaused(document.hidden);
+    engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+
+    const onVisibilityChange = () => {
+      engine.setPaused(document.hidden);
+      if (!document.hidden && soundActiveRef.current) {
+        engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+      }
+    };
+    const onUnlockGesture = () => {
+      if (soundActiveRef.current && !document.hidden) {
+        engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pointerdown", onUnlockGesture, { once: true });
+    window.addEventListener("keydown", onUnlockGesture, { once: true });
+
+    // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active (Custom Photo or Motion OFF)
+    let slowTimer: ReturnType<typeof setInterval> | null = null;
+    if (!pixelScene || !config.motion) {
+      slowTimer = setInterval(() => {
+        if (document.hidden || !soundActiveRef.current) return;
+        elapsedRef.current += 0.8;
+        engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+      }, 800);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pointerdown", onUnlockGesture);
+      window.removeEventListener("keydown", onUnlockGesture);
+      if (slowTimer !== null) clearInterval(slowTimer);
+    };
+  }, [
+    soundActive,
+    pixelScene,
+    config.scene,
+    config.motion,
+    config.snow,
+    config.soundVolume,
+    config.photoAmbient,
+    resolvedMood,
+  ]);
 
   // Pixel art renderer loop
   useEffect(() => {
@@ -133,6 +228,12 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
         opts,
         staticCacheRef
       );
+      if (soundActiveRef.current) {
+        audioEngineRef.current?.syncFrame(
+          elapsedRef.current,
+          audioParamsRef.current
+        );
+      }
     };
 
     rafId = requestAnimationFrame(tick);

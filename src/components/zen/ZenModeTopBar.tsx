@@ -192,8 +192,8 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
           onClick={onToggleSfx}
           title={
             sfxEnabled
-              ? "Zen tactile SFX ON (click to mute)"
-              : "Zen tactile SFX muted (click to enable)"
+              ? "Zen SFX & Chill Sound ON (click to mute all)"
+              : "Zen SFX & Chill Sound muted (click to enable)"
           }
           className="jjdr-pill h-7 w-7 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors"
           style={{

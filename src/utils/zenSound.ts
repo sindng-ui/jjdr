@@ -21,7 +21,7 @@ export function writeStoredZenSfxEnabled(enabled: boolean): void {
   }
 }
 
-function getLazyAudioContext(): AudioContext | null {
+export function getSharedZenAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
@@ -39,6 +39,10 @@ function getLazyAudioContext(): AudioContext | null {
     void sharedAudioCtx.resume().catch(() => {});
   }
   return sharedAudioCtx;
+}
+
+function getLazyAudioContext(): AudioContext | null {
+  return getSharedZenAudioContext();
 }
 
 function playTone(

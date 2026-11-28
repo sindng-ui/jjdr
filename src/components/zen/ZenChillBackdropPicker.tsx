@@ -10,6 +10,8 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import {
   CHILL_BACKDROP_PRESETS,
@@ -650,7 +652,62 @@ export const ZenChillBackdropPicker = React.memo(function ZenChillBackdropPicker
                 >
                   <span>Motion {config.motion ? "ON" : "OFF"}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => patch({ sound: !config.sound })}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
+                  style={{
+                    background: config.sound
+                      ? "var(--accent-soft)"
+                      : "var(--input-bg)",
+                    border: `1px solid ${
+                      config.sound ? "var(--accent-border)" : "var(--divider)"
+                    }`,
+                    color: config.sound
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
+                  }}
+                >
+                  {config.sound ? (
+                    <Volume2 className="w-3 h-3" />
+                  ) : (
+                    <VolumeX className="w-3 h-3" />
+                  )}
+                  <span>Sound {config.sound ? "ON" : "OFF"}</span>
+                </button>
               </div>
+
+              {/* Motion-Synced Chill Sound Volume */}
+              {config.sound && (
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-[10.5px] font-semibold"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Ambient Volume
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      min={5}
+                      max={100}
+                      step={5}
+                      value={config.soundVolume}
+                      onChange={(e) =>
+                        patch({ soundVolume: Number(e.target.value) })
+                      }
+                      className="w-24 cursor-pointer accent-[var(--accent)]"
+                    />
+                    <span
+                      className="text-[10.5px] font-mono-code w-8 text-right"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {config.soundVolume}%
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

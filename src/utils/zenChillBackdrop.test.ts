@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CHILL_BACKDROP_PRESETS,
   clampChillScrim,
+  clampChillSoundVolume,
   DEFAULT_CHILL_BACKDROP,
   getPhotoObjectPosition,
   isSnowBackdropScene,
@@ -50,10 +51,15 @@ describe("zenChillBackdrop", () => {
     expect(resolveEffectiveChillMood("auto", new Date(2026, 10, 28, 3, 0))).toBe("night");
   });
 
-  it("clamps scrim and sanitizes invalid persisted configs safely", () => {
+  it("clamps scrim, sound volume and sanitizes invalid persisted configs safely", () => {
     expect(clampChillScrim(-20)).toBe(0);
     expect(clampChillScrim(120)).toBe(55);
     expect(clampChillScrim(Number.NaN)).toBe(DEFAULT_CHILL_BACKDROP.scrim);
+    expect(clampChillSoundVolume(-5)).toBe(0);
+    expect(clampChillSoundVolume(150)).toBe(100);
+    expect(clampChillSoundVolume(Number.NaN)).toBe(
+      DEFAULT_CHILL_BACKDROP.soundVolume
+    );
 
     const sanitized = normalizeChillBackdropConfig({
       scene: "unknown_scene" as never,
@@ -62,6 +68,9 @@ describe("zenChillBackdrop", () => {
       monsters: false,
       snow: false,
       motion: false,
+      sound: false,
+      soundVolume: 180,
+      photoAmbient: "invalid" as never,
       photoPosition: "invalid" as never,
       photoVignette: false,
     });
@@ -72,6 +81,9 @@ describe("zenChillBackdrop", () => {
       monsters: false,
       snow: false,
       motion: false,
+      sound: false,
+      soundVolume: 100,
+      photoAmbient: "ocean",
       photoPosition: "center",
       photoVignette: false,
     });
