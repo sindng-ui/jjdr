@@ -14,6 +14,33 @@ import {
   type RadarLayoutMode,
 } from "../utils/radarLayout";
 
+const DISMISSED_AUTHORED_KEY = "jjdr.dismissed_authored_reviews.v1";
+
+function readDismissedAuthoredIds(): Record<string, true> {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_AUTHORED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return {};
+    const out: Record<string, true> = {};
+    for (const id of parsed.slice(-200)) {
+      if (typeof id === "string" && id) out[id] = true;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeDismissedAuthoredIds(map: Record<string, true>): void {
+  try {
+    const keys = Object.keys(map).slice(-200);
+    window.localStorage.setItem(DISMISSED_AUTHORED_KEY, JSON.stringify(keys));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export type ViewMode = "radar" | "queue" | "zen";
 export type ZenModeTab = "inbox" | "dispatch" | "reviews";
 export type ZenDispatchStep = "pick_project" | "pick_action" | "browse_worker";
@@ -154,6 +181,7 @@ export interface UiStoreState {
   pendingPrReviewPrompt: PrReviewCandidate | null;
   reviewPickerTarget: ReviewPickerTarget | null;
   manualReviewModalOpen: boolean;
+  dismissedAuthoredReviewIds: Record<string, true>;
   updateInfo: UpdateCheckResult | null;
   updateModalOpen: boolean;
   updateModalBusy: boolean;
@@ -216,6 +244,7 @@ export interface UiStoreState {
   setPendingPrReviewPrompt: (candidate: PrReviewCandidate | null) => void;
   setReviewPickerTarget: (target: ReviewPickerTarget | null) => void;
   setManualReviewModalOpen: (open: boolean) => void;
+  dismissAuthoredReview: (requestIds: string | string[]) => void;
   setUpdateInfo: (info: UpdateCheckResult | null) => void;
   setUpdateModalOpen: (open: boolean) => void;
   setUpdateModalBusy: (busy: boolean) => void;
@@ -274,6 +303,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   pendingPrReviewPrompt: null,
   reviewPickerTarget: null,
   manualReviewModalOpen: false,
+  dismissedAuthoredReviewIds: readDismissedAuthoredIds(),
   updateInfo: null,
   updateModalOpen: false,
   updateModalBusy: false,
@@ -498,6 +528,20 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setReviewPickerTarget: (reviewPickerTarget) => set({ reviewPickerTarget }),
   setManualReviewModalOpen: (manualReviewModalOpen) =>
     set({ manualReviewModalOpen }),
+  dismissAuthoredReview: (requestIds) =>
+    set((s) => {
+      const incoming = (Array.isArray(requestIds) ? requestIds : [requestIds]).filter(
+        (id) => Boolean(id) && !s.dismissedAuthoredReviewIds[id]
+      );
+      if (incoming.length === 0) return s;
+      const merged = [...Object.keys(s.dismissedAuthoredReviewIds), ...incoming].slice(
+        -200
+      );
+      const next: Record<string, true> = {};
+      for (const k of merged) next[k] = true;
+      writeDismissedAuthoredIds(next);
+      return { dismissedAuthoredReviewIds: next };
+    }),
   setUpdateInfo: (updateInfo) => set({ updateInfo }),
   setUpdateModalOpen: (updateModalOpen) =>
     set((s) => {

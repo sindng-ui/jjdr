@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_AUTO_RESUME_ATTEMPTS: u32 = 2;
 /// Interrupted reviews older than 1 hour on PC reboot are aborted & cleaned up instead of auto-resuming.
 pub const MAX_REBOOT_RESUME_AGE_MS: i64 = 60 * 60 * 1000;
+/// Bounded cap for completed (`Acked`) review history records retained on disk.
+pub const MAX_ACKED_HISTORY: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -14,6 +16,7 @@ pub enum AutoReviewJobPhase {
     CreatingWt,
     Reviewing,
     ReadyForAck,
+    Acked,
     CleaningUp,
     Failed,
 }
@@ -90,6 +93,28 @@ impl AutoReviewJobStore {
             *existing = job;
         } else {
             self.jobs.push(job);
+        }
+        // Keep completed (`Acked`) history bounded to MAX_ACKED_HISTORY newest entries
+        let acked_count = self
+            .jobs
+            .iter()
+            .filter(|j| j.phase == AutoReviewJobPhase::Acked)
+            .count();
+        if acked_count > MAX_ACKED_HISTORY {
+            let mut acked_ids: Vec<(i64, String)> = self
+                .jobs
+                .iter()
+                .filter(|j| j.phase == AutoReviewJobPhase::Acked)
+                .map(|j| (j.updated_ms, j.request_id.clone()))
+                .collect();
+            acked_ids.sort_by_key(|(ts, _)| *ts);
+            let to_drop = acked_count - MAX_ACKED_HISTORY;
+            let drop_set: std::collections::HashSet<String> = acked_ids
+                .into_iter()
+                .take(to_drop)
+                .map(|(_, id)| id)
+                .collect();
+            self.jobs.retain(|j| !drop_set.contains(&j.request_id));
         }
         self.persist();
     }
@@ -221,11 +246,10 @@ pub fn decide_startup_reconcile_action(
         return StartupReconcileAction::AbortAndCleanup;
     }
 
-    if job.phase == AutoReviewJobPhase::ReadyForAck {
-        return StartupReconcileAction::PreserveReadyForAck;
-    }
-
-    if job.phase == AutoReviewJobPhase::Failed {
+    if matches!(
+        job.phase,
+        AutoReviewJobPhase::ReadyForAck | AutoReviewJobPhase::Acked | AutoReviewJobPhase::Failed
+    ) {
         return StartupReconcileAction::PreserveReadyForAck;
     }
 
@@ -435,5 +459,24 @@ mod tests {
         assert_eq!(reloaded.find("r1").unwrap().pr_number, 10);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preserves_acked_history_across_reboots_without_occupying_slots_or_superseding() {
+        let acked = mk_job("r-old", "p1", 4, "sha1", AutoReviewJobPhase::Acked, 100);
+        assert!(!acked.phase.occupies_worker_slot());
+        assert!(!acked.phase.needs_relay_sync());
+        assert_eq!(
+            decide_startup_reconcile_action(&acked, None, false, false, false, 999_999_999),
+            StartupReconcileAction::PreserveReadyForAck
+        );
+        // Newer commit on same PR must NOT wipe completed Acked history
+        assert!(find_superseded_request_ids(
+            &[acked],
+            "github.corp.com/team/jjdr",
+            4,
+            "sha2"
+        )
+        .is_empty());
     }
 }

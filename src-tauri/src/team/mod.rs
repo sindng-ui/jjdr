@@ -3,6 +3,7 @@ pub mod client;
 pub mod http;
 pub mod identity;
 pub mod jobs;
+pub mod lifecycle;
 pub mod orchestrator;
 pub mod outbox;
 pub mod recovery;

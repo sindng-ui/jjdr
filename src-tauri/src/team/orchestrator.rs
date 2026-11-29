@@ -1,11 +1,13 @@
 use relay_protocol::ReviewRequestPayload;
 
 #[cfg(not(test))]
+use std::collections::HashMap;
+#[cfg(not(test))]
 use std::path::Path;
 #[cfg(not(test))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
@@ -25,7 +27,7 @@ use crate::commands::terminals::{call_terminal_run_safe, normalize_agent_argv};
 #[cfg(not(test))]
 use crate::git::inspect::run_git;
 #[cfg(not(test))]
-use crate::git::worktree::{create_detached_pr_worktree, normalize_path, remove_worktree};
+use crate::git::worktree::{create_detached_pr_worktree, normalize_path};
 #[cfg(not(test))]
 use crate::herdr::client::HerdrClient;
 #[cfg(not(test))]
@@ -36,13 +38,13 @@ use crate::store::projects::{PersistenceStore, ProjectConfig, WorktreeCardMeta};
 use crate::team::client::TeamRelayRuntime;
 #[cfg(not(test))]
 use crate::team::jobs::{
-    can_start_job, count_queued_jobs, find_superseded_request_ids, pick_next_queued_job,
-    AutoReviewJob, AutoReviewJobPhase, AutoReviewJobStore,
+    can_start_job, count_queued_jobs, find_superseded_request_ids, AutoReviewJob,
+    AutoReviewJobPhase, AutoReviewJobStore,
 };
 #[cfg(not(test))]
 use crate::team::reject::{
-    agent_supports_continue, build_review_agent_argv, detect_quota_exhausted,
-    evaluate_layer2_reject, fetch_pr_live_meta, render_review_prompt,
+    agent_supports_continue, build_review_agent_argv, detect_folder_trust_prompt,
+    detect_quota_exhausted, evaluate_layer2_reject, fetch_pr_live_meta, render_review_prompt,
 };
 
 #[derive(Debug, Clone)]
@@ -62,6 +64,7 @@ pub struct AutoReviewOrchestrator {
     #[allow(dead_code)]
     pub(crate) team_relay: Arc<TeamRelayRuntime>,
     pub(crate) jobs: Mutex<AutoReviewJobStore>,
+    pub(crate) trust_attempts: Mutex<HashMap<String, (u8, Instant)>>,
     event_tx: mpsc::UnboundedSender<RelayOrchestratorEvent>,
     #[allow(dead_code)]
     event_rx: Mutex<Option<mpsc::UnboundedReceiver<RelayOrchestratorEvent>>>,
@@ -84,6 +87,7 @@ impl AutoReviewOrchestrator {
             hub,
             team_relay,
             jobs: Mutex::new(store_jobs),
+            trust_attempts: Mutex::new(HashMap::new()),
             event_tx,
             event_rx: Mutex::new(Some(event_rx)),
         })
@@ -139,12 +143,16 @@ impl AutoReviewOrchestrator {
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
                     ticker.tick().await;
-                    let has_jobs = orch
+                    let has_reviewing = orch
                         .jobs
                         .lock()
-                        .map(|g| !g.jobs().is_empty())
+                        .map(|g| {
+                            g.jobs()
+                                .iter()
+                                .any(|j| j.phase == AutoReviewJobPhase::Reviewing)
+                        })
                         .unwrap_or(false);
-                    if !has_jobs {
+                    if !has_reviewing {
                         continue;
                     }
                     orch.poll_active_jobs(&app_mon).await;
@@ -433,10 +441,17 @@ impl AutoReviewOrchestrator {
         labels.insert("jjdr.role".into(), json!("auto_review"));
         labels.insert("jjdr.request_id".into(), json!(job.request_id));
 
-        let raw_name = format!(
-            "{}-rev-pr{}",
-            job.project_name, job.pr_number
-        );
+        let short_req: String = job
+            .request_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(6)
+            .collect();
+        let raw_name = if short_req.is_empty() {
+            format!("{}-rev-pr{}", job.project_name, job.pr_number)
+        } else {
+            format!("{}-rev-pr{}-{}", job.project_name, job.pr_number, short_req)
+        };
         let params = json!({
             "argv": argv,
             "cwd": wt_path,
@@ -560,6 +575,42 @@ impl AutoReviewOrchestrator {
                 .unwrap_or("");
             let is_finished = term.map(|t| t.state != "live").unwrap_or(false);
 
+            // 0. Auto-confirm Folder Trust prompt on our own ephemeral detached PR worktree
+            if !is_finished && detect_folder_trust_prompt(status_msg, &preview_lines) {
+                let should_send = self
+                    .trust_attempts
+                    .lock()
+                    .ok()
+                    .map(|mut map| {
+                        let entry = map
+                            .entry(job.request_id.clone())
+                            .or_insert((0, Instant::now() - Duration::from_secs(30)));
+                        if entry.0 < 2 && entry.1.elapsed() >= Duration::from_secs(5) {
+                            entry.0 += 1;
+                            entry.1 = Instant::now();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if should_send {
+                    info!(
+                        "Auto-confirming Folder Trust prompt for ephemeral auto-review PR #{} ({})",
+                        job.pr_number, addr
+                    );
+                    let _ = self
+                        .herdr
+                        .call(
+                            "terminal.keys",
+                            json!({ "terminal": addr, "keys": ["Enter"] }),
+                        )
+                        .await;
+                    self.hub.notify_gemini_user_approved(addr).await;
+                    continue;
+                }
+            }
+
             // 1. Check for rate-limit / quota exhaustion -> automatic 1-time Fallback AI switch!
             if let Some(quota_msg) = detect_quota_exhausted(status_msg, &preview_lines) {
                 if !job.fallback_used && !team.fallback_agent.trim().is_empty() {
@@ -654,135 +705,6 @@ impl AutoReviewOrchestrator {
             Some("Previous AI hit rate limit/quota. Check existing comments on this PR first to avoid duplicates, then complete the review."),
         )
         .await;
-    }
-
-    #[cfg(not(test))]
-    pub async fn ack_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
-        self.abort_and_cleanup_job(app, request_id, false).await;
-        self.trigger_dispatch_next_queued(app);
-    }
-
-    #[cfg(not(test))]
-    pub async fn cancel_local_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
-        let reviewer_id = self
-            .team_relay
-            .snapshot()
-            .await
-            .github_id
-            .unwrap_or_default();
-        let _ = self
-            .report_status(
-                request_id,
-                &reviewer_id,
-                ReviewAssignmentStatus::Rejected,
-                Some(RejectReason::UserDeclined),
-                Some("Cancelled by reviewer".to_string()),
-                None,
-            )
-            .await;
-        self.abort_and_cleanup_job(app, request_id, false).await;
-        self.trigger_dispatch_next_queued(app);
-    }
-
-    #[cfg(not(test))]
-    async fn handle_remote_cancel(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
-        info!("Author cancelled auto-review job {}, tearing down", request_id);
-        self.abort_and_cleanup_job(app, request_id, false).await;
-        self.trigger_dispatch_next_queued(app);
-    }
-
-    #[cfg(not(test))]
-    pub(crate) async fn abort_and_cleanup_job(&self, app: &AppHandle, request_id: &str, keep_failed: bool) {
-        let Some(mut job) = self
-            .jobs
-            .lock()
-            .ok()
-            .and_then(|g| g.find(request_id).cloned())
-        else {
-            return;
-        };
-
-        if !keep_failed {
-            job.phase = AutoReviewJobPhase::CleaningUp;
-            if let Ok(mut guard) = self.jobs.lock() {
-                guard.upsert(job.clone());
-            }
-            self.emit_jobs(app);
-        }
-
-        if let Some(ref addr) = job.terminal_address {
-            let _ = self
-                .herdr
-                .call("terminal.kill", json!({ "address": addr }))
-                .await;
-        }
-        if let Some(ref wt) = job.worktree_path {
-            let norm_wt = normalize_path(wt);
-            let _ = remove_worktree(&job.repo_path, wt, None, true, false).await;
-            self.save_worktree_meta(norm_wt, None).await;
-        }
-
-        if !keep_failed {
-            if let Ok(mut guard) = self.jobs.lock() {
-                guard.remove(request_id);
-            }
-        }
-        self.emit_jobs(app);
-        let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
-    }
-
-    #[cfg(not(test))]
-    pub(crate) async fn fail_job(
-        self: &Arc<Self>,
-        app: &AppHandle,
-        job: &AutoReviewJob,
-        reviewer_id: &str,
-        reason: Option<RejectReason>,
-        err: String,
-    ) {
-        warn!("Auto-review job {} failed: {}", job.request_id, err);
-        let mut failed = job.clone();
-        failed.phase = AutoReviewJobPhase::Failed;
-        failed.last_error = Some(err.clone());
-        failed.updated_ms = Utc::now().timestamp_millis();
-        if let Ok(mut guard) = self.jobs.lock() {
-            guard.upsert(failed);
-        }
-        self.emit_jobs(app);
-        let _ = self
-            .report_status(
-                &job.request_id,
-                reviewer_id,
-                ReviewAssignmentStatus::Failed,
-                reason,
-                Some(err),
-                Some(job.agent_id.clone()),
-            )
-            .await;
-        self.trigger_dispatch_next_queued(app);
-    }
-
-    #[cfg(not(test))]
-    fn trigger_dispatch_next_queued(self: &Arc<Self>, app: &AppHandle) {
-        let orch = Arc::clone(self);
-        let app_next = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let team = orch.store.get_settings().await.team;
-            if team.auto_review_paused {
-                return;
-            }
-            let next_id = orch.jobs.lock().ok().and_then(|g| {
-                pick_next_queued_job(
-                    g.jobs(),
-                    team.global_max_auto_review_workers,
-                    team.per_project_max_workers,
-                )
-                .map(|j| j.request_id.clone())
-            });
-            if let Some(id) = next_id {
-                orch.launch_job(&app_next, &id, false, None).await;
-            }
-        });
     }
 
     #[cfg(not(test))]

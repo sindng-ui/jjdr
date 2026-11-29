@@ -48,6 +48,7 @@ pub fn is_recoverable_name_error(err_text: &str) -> bool {
         || lower.contains("starting with a letter")
         || lower.contains("invalid name")
         || lower.contains("terminal name")
+        || lower.contains("already named")
         || lower.contains("already exists")
         || lower.contains("already in use")
         || lower.contains("duplicate")
@@ -82,5 +83,13 @@ mod tests {
         let out = sanitize_herdr_name(&long).unwrap();
         assert!(out.len() <= 48);
         assert!(out.as_bytes()[0].is_ascii_alphabetic());
+    }
+
+    #[test]
+    fn treats_herdr_already_named_error_as_recoverable() {
+        assert!(is_recoverable_name_error(
+            "RPC error (-32000): a live terminal is already named \"jjdr-rev-pr4\""
+        ));
+        assert!(!is_recoverable_name_error("RPC error (-32000): binary not found"));
     }
 }

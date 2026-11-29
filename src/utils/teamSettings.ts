@@ -5,10 +5,8 @@ Title: {{pr_title}}
 Branch: {{head_branch}} -> {{base_branch}} (commit {{head_sha}}, author @{{author}})
 
 Instructions:
-1. Review the diff against origin/{{base_branch}} carefully for bugs, edge cases, regressions, security issues, and performance problems.
-2. Do NOT modify or commit repository code, and do NOT approve or merge the PR.
-3. Post your structured review comment directly on PR #{{pr_number}} (comment-only via \`gh pr comment\` or \`gh pr review --comment\`).
-4. Save the full markdown review report to \`{{review_report_path}}\` so the reviewer can inspect it in jjdr's built-in Markdown Viewer.`;
+1. \`pr-review\` 스킬 기반으로 PR #{{pr_number}}를 리뷰해줘.
+2. 전체 마크다운 리뷰 리포트를 \`{{review_report_path}}\` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).`;
 
 export const REVIEW_PROMPT_VARIABLES = [
   { token: "{{pr_number}}", desc: "PR #" },

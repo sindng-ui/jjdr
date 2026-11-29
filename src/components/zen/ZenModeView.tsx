@@ -74,6 +74,9 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
   const manualReviewModalOpen = useUiStore((s) => s.manualReviewModalOpen);
   const setManualReviewModalOpen = useUiStore((s) => s.setManualReviewModalOpen);
+  const dismissedAuthoredReviewIds = useUiStore(
+    (s) => s.dismissedAuthoredReviewIds
+  );
   const recordZenAcked = useUiStore((s) => s.recordZenAcked);
   const zenSkipNonce = useUiStore((s) => s.zenSkipNonce);
   const zenPrevNonce = useUiStore((s) => s.zenPrevNonce);
@@ -258,12 +261,20 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const isReviewsTab = zenModeTab === "reviews" && teamEnabled;
   const isNonInboxTab = isDispatchTab || isReviewsTab;
 
+  const visibleAuthoredReviews = useMemo(
+    () =>
+      authoredReviews.filter(
+        (item) => !dismissedAuthoredReviewIds[item.request.request_id]
+      ),
+    [authoredReviews, dismissedAuthoredReviewIds]
+  );
+
   const reviewSummary = useMemo(
     () =>
       teamEnabled
-        ? summarizeTeamReviews(authoredReviews, autoReviewJobs, teamPeers ?? [])
+        ? summarizeTeamReviews(visibleAuthoredReviews, autoReviewJobs, teamPeers ?? [])
         : null,
-    [teamEnabled, authoredReviews, autoReviewJobs, teamPeers]
+    [teamEnabled, visibleAuthoredReviews, autoReviewJobs, teamPeers]
   );
 
   // Edge-triggered auto-return to Zen Inbox whenever a NEW approval or completed task arrives while viewing Reviews

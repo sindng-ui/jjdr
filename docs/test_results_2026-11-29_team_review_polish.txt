@@ -1,0 +1,31 @@
+# Test Results - Team Auto-Review History, Folder Trust & Re-Review Fixes (2026-11-29)
+
+## Scope
+1. Default Auto-Review Prompt updated (`src-tauri/src/store/team_settings.rs`, `src/utils/teamSettings.ts`) for `pr-review` skill + `{{review_report_path}}`.
+2. Re-Review Terminal Name Collision Fix (`src-tauri/src/herdr/naming.rs`, `src-tauri/src/team/orchestrator.rs`):
+   - Added `"already named"` to `is_recoverable_name_error`.
+   - Appended 6-char `request_id` suffix to ephemeral review terminal names (`<proj>-rev-pr<N>-<req6>`).
+3. Unattended Folder Trust Auto-Confirmation (`src-tauri/src/team/reject.rs`, `src-tauri/src/team/orchestrator.rs`):
+   - Added `detect_folder_trust_prompt` (ignores `+`/`-` diff lines) and cooldown-guarded `terminal.keys(["Enter"])` inside `poll_active_jobs`.
+4. Sent Reviews Individual History + `×` Dismiss (`src/store/useUiStore.ts`, `src/components/zen/ZenOutgoingReviewsColumn.tsx`, `ZenReviewsView.tsx`, `ZenModeView.tsx`).
+5. Incoming Auto-Reviews Completed (`acked`) History Preservation + Auto-Cleanup + Optional Delete (`src-tauri/src/team/jobs.rs`, `src-tauri/src/team/lifecycle.rs`, `src-tauri/src/team/orchestrator.rs`, `src/types/domain.ts`, `src/utils/zenReviews.ts`, `src/components/zen/ZenIncomingReviewsColumn.tsx`):
+   - Stamping in Zen Inbox or clicking `Ack & Cleanup` immediately kills the review terminal & removes the temporary detached worktree, then transitions the job to `Acked` (bounded to newest 100 entries, 0% CPU in monitor loop, preserved across reboots & newer commits on same PR, excluded from active badge count).
+   - Clicking `Delete` on `Completed` (`acked`) or `Failed` history removes it locally WITHOUT sending `Rejected` to Relay.
+   - Extracted `src-tauri/src/team/lifecycle.rs` (181 lines) so `orchestrator.rs` stays at 769 lines (< 900).
+6. Active-First Vertical Split + Persistent Collapsible `Completed` History (`src/utils/zenReviews.ts`, `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenOutgoingReviewsColumn.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`):
+   - Split both columns into Top Active/Focus zone (priority-sorted, calm 1-line empty state when 0 active) and Bottom collapsible `Completed (Today X · Total Y)` accordion + completed-only `Clear` button.
+   - Defaults to collapsed (`{ outgoing: false, incoming: false }`) and persists last open/closed state in `localStorage` (`jjdr.zen_reviews_history_open.v1`).
+
+## Verification Results
+- `cargo test --offline --manifest-path src-tauri/Cargo.toml --lib team::`: **20 passed, 0 failed**
+- `cargo check --offline --manifest-path src-tauri/Cargo.toml`: **0 errors**
+- `npm run test` (Vitest): **33 test files passed, 146 tests passed**
+- `npm run build` (`tsc && vite build`): **0 errors (5.04s)**
+- 900-Line Limit & Zero-Blur Audit (all `blur=0`):
+  - `src-tauri/src/team/orchestrator.rs`: 769 lines
+  - `src-tauri/src/team/lifecycle.rs`: 181 lines
+  - `src-tauri/src/team/jobs.rs`: 482 lines
+  - `src/utils/zenReviews.ts`: 357 lines
+  - `src/components/zen/ZenReviewsView.tsx`: 306 lines
+  - `src/components/zen/ZenOutgoingReviewsColumn.tsx`: 513 lines
+  - `src/components/zen/ZenIncomingReviewsColumn.tsx`: 477 lines

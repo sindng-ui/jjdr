@@ -1,0 +1,181 @@
+#[cfg(not(test))]
+use std::sync::Arc;
+#[cfg(not(test))]
+use chrono::Utc;
+#[cfg(not(test))]
+use relay_protocol::{RejectReason, ReviewAssignmentStatus};
+#[cfg(not(test))]
+use serde_json::json;
+#[cfg(not(test))]
+use tauri::{AppHandle, Emitter};
+#[cfg(not(test))]
+use tracing::{info, warn};
+
+#[cfg(not(test))]
+use crate::git::worktree::{normalize_path, remove_worktree};
+#[cfg(not(test))]
+use crate::team::jobs::{pick_next_queued_job, AutoReviewJob, AutoReviewJobPhase};
+#[cfg(not(test))]
+use crate::team::orchestrator::AutoReviewOrchestrator;
+
+#[cfg(not(test))]
+impl AutoReviewOrchestrator {
+    /// Reviewer stamped/acked a completed review: kill terminal + delete ephemeral worktree,
+    /// while preserving a lightweight `Acked` history entry until the reviewer deletes it.
+    pub async fn ack_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
+        self.cleanup_job_with_mode(app, request_id, false, true).await;
+        self.trigger_dispatch_next_queued(app);
+    }
+
+    pub async fn cancel_local_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
+        let existing_phase = self
+            .jobs
+            .lock()
+            .ok()
+            .and_then(|g| g.find(request_id).map(|j| j.phase));
+        // Deleting already-completed (`Acked`) or `Failed` history must NOT send Rejected to Relay
+        let is_history_dismiss = matches!(
+            existing_phase,
+            Some(AutoReviewJobPhase::Acked | AutoReviewJobPhase::Failed)
+        );
+        if !is_history_dismiss {
+            let reviewer_id = self.team_relay.snapshot().await.github_id.unwrap_or_default();
+            let _ = self
+                .report_status(
+                    request_id,
+                    &reviewer_id,
+                    ReviewAssignmentStatus::Rejected,
+                    Some(RejectReason::UserDeclined),
+                    Some("Cancelled by reviewer".to_string()),
+                    None,
+                )
+                .await;
+        }
+        self.cleanup_job_with_mode(app, request_id, false, false).await;
+        if !is_history_dismiss {
+            self.trigger_dispatch_next_queued(app);
+        }
+    }
+
+    pub(crate) async fn handle_remote_cancel(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
+        info!("Author cancelled auto-review job {}, tearing down", request_id);
+        self.abort_and_cleanup_job(app, request_id, false).await;
+        self.trigger_dispatch_next_queued(app);
+    }
+
+    pub(crate) async fn abort_and_cleanup_job(
+        &self,
+        app: &AppHandle,
+        request_id: &str,
+        keep_failed: bool,
+    ) {
+        self.cleanup_job_with_mode(app, request_id, keep_failed, false)
+            .await;
+    }
+
+    async fn cleanup_job_with_mode(
+        &self,
+        app: &AppHandle,
+        request_id: &str,
+        keep_failed: bool,
+        preserve_as_acked: bool,
+    ) {
+        let Some(mut job) = self.jobs.lock().ok().and_then(|g| g.find(request_id).cloned()) else {
+            return;
+        };
+
+        if !keep_failed && job.phase != AutoReviewJobPhase::Acked {
+            job.phase = AutoReviewJobPhase::CleaningUp;
+            if let Ok(mut guard) = self.jobs.lock() {
+                guard.upsert(job.clone());
+            }
+            self.emit_jobs(app);
+        }
+
+        if let Some(ref addr) = job.terminal_address {
+            let _ = self
+                .herdr
+                .call("terminal.kill", json!({ "address": addr }))
+                .await;
+        }
+        if let Some(ref wt) = job.worktree_path {
+            let norm_wt = normalize_path(wt);
+            let _ = remove_worktree(&job.repo_path, wt, None, true, false).await;
+            self.save_worktree_meta(norm_wt, None).await;
+        }
+
+        if let Ok(mut guard) = self.trust_attempts.lock() {
+            guard.remove(request_id);
+        }
+
+        if preserve_as_acked {
+            job.phase = AutoReviewJobPhase::Acked;
+            job.terminal_address = None;
+            job.worktree_path = None;
+            job.report_path = None;
+            job.last_error = None;
+            job.updated_ms = Utc::now().timestamp_millis();
+            if let Ok(mut guard) = self.jobs.lock() {
+                guard.upsert(job);
+            }
+        } else if !keep_failed {
+            if let Ok(mut guard) = self.jobs.lock() {
+                guard.remove(request_id);
+            }
+        }
+        self.emit_jobs(app);
+        let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
+    }
+
+    pub(crate) async fn fail_job(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        reviewer_id: &str,
+        reason: Option<RejectReason>,
+        err: String,
+    ) {
+        warn!("Auto-review job {} failed: {}", job.request_id, err);
+        let mut failed = job.clone();
+        failed.phase = AutoReviewJobPhase::Failed;
+        failed.last_error = Some(err.clone());
+        failed.updated_ms = Utc::now().timestamp_millis();
+        if let Ok(mut guard) = self.jobs.lock() {
+            guard.upsert(failed);
+        }
+        self.emit_jobs(app);
+        let _ = self
+            .report_status(
+                &job.request_id,
+                reviewer_id,
+                ReviewAssignmentStatus::Failed,
+                reason,
+                Some(err),
+                Some(job.agent_id.clone()),
+            )
+            .await;
+        self.trigger_dispatch_next_queued(app);
+    }
+
+    pub(crate) fn trigger_dispatch_next_queued(self: &Arc<Self>, app: &AppHandle) {
+        let orch = Arc::clone(self);
+        let app_next = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let team = orch.store.get_settings().await.team;
+            if team.auto_review_paused {
+                return;
+            }
+            let next_id = orch.jobs.lock().ok().and_then(|g| {
+                pick_next_queued_job(
+                    g.jobs(),
+                    team.global_max_auto_review_workers,
+                    team.per_project_max_workers,
+                )
+                .map(|j| j.request_id.clone())
+            });
+            if let Some(id) = next_id {
+                orch.launch_job(&app_next, &id, false, None).await;
+            }
+        });
+    }
+}

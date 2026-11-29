@@ -183,8 +183,10 @@ function incomingPriority(job: AutoReviewJob): number {
       return 3;
     case "failed":
       return 4;
-    default:
+    case "acked":
       return 5;
+    default:
+      return 6;
   }
 }
 
@@ -197,6 +199,138 @@ export function sortIncomingAutoReviews(
     if (pa !== pb) return pa - pb;
     return b.updated_ms - a.updated_ms;
   });
+}
+
+export interface PartitionedOutgoingReviews {
+  active: ReviewRequestWithAssignments[];
+  completed: ReviewRequestWithAssignments[];
+  completedTodayCount: number;
+}
+
+export interface PartitionedIncomingReviews {
+  active: AutoReviewJob[];
+  completed: AutoReviewJob[];
+  completedTodayCount: number;
+}
+
+function getLocalStartOfTodayMs(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function latestOutgoingTimestampMs(item: ReviewRequestWithAssignments): number {
+  let latest = item.request.created_ms;
+  for (const a of item.assignments) {
+    if (a.updated_ms > latest) latest = a.updated_ms;
+  }
+  return latest;
+}
+
+/**
+ * Splits outgoing PR reviews into Active/Attention (top focus zone) and Completed/Past
+ * (bottom collapsible history), sorted by priority and newest timestamp.
+ */
+export function partitionOutgoingReviews(
+  reviews: readonly ReviewRequestWithAssignments[],
+  peers: readonly TeamPeerInfo[],
+  nowMs = Date.now()
+): PartitionedOutgoingReviews {
+  const active: ReviewRequestWithAssignments[] = [];
+  const completed: ReviewRequestWithAssignments[] = [];
+  const startOfToday = getLocalStartOfTodayMs(nowMs);
+  let completedTodayCount = 0;
+
+  for (const item of reviews) {
+    const needsAttention = item.assignments.some((a) =>
+      isAssignmentAttention(a, peers)
+    );
+    const isActive = item.assignments.some((a) =>
+      OUTGOING_ACTIVE_STATUSES.has(a.status)
+    );
+    if (needsAttention || isActive) {
+      active.push(item);
+    } else {
+      completed.push(item);
+      if (latestOutgoingTimestampMs(item) >= startOfToday) {
+        completedTodayCount++;
+      }
+    }
+  }
+
+  return {
+    active: sortOutgoingReviews(active, peers),
+    completed: completed.sort(
+      (a, b) => latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a)
+    ),
+    completedTodayCount,
+  };
+}
+
+/**
+ * Splits incoming auto-review jobs into Active/Actionable (top focus zone) and
+ * Completed (`acked`, bottom collapsible history).
+ */
+export function partitionIncomingAutoReviews(
+  jobs: readonly AutoReviewJob[],
+  nowMs = Date.now()
+): PartitionedIncomingReviews {
+  const active: AutoReviewJob[] = [];
+  const completed: AutoReviewJob[] = [];
+  const startOfToday = getLocalStartOfTodayMs(nowMs);
+  let completedTodayCount = 0;
+
+  for (const job of jobs) {
+    if (job.phase === "acked") {
+      completed.push(job);
+      if (job.updated_ms >= startOfToday) {
+        completedTodayCount++;
+      }
+    } else {
+      active.push(job);
+    }
+  }
+
+  return {
+    active: sortIncomingAutoReviews(active),
+    completed: completed.sort((a, b) => b.updated_ms - a.updated_ms),
+    completedTodayCount,
+  };
+}
+
+const REVIEWS_HISTORY_OPEN_KEY = "jjdr.zen_reviews_history_open.v1";
+
+export interface ReviewsHistoryOpenState {
+  outgoing: boolean;
+  incoming: boolean;
+}
+
+export function readReviewsHistoryOpen(): ReviewsHistoryOpenState {
+  try {
+    const raw = window.localStorage.getItem(REVIEWS_HISTORY_OPEN_KEY);
+    if (!raw) return { outgoing: false, incoming: false };
+    const parsed = JSON.parse(raw) as Partial<ReviewsHistoryOpenState>;
+    return {
+      outgoing: Boolean(parsed?.outgoing),
+      incoming: Boolean(parsed?.incoming),
+    };
+  } catch {
+    return { outgoing: false, incoming: false };
+  }
+}
+
+export function writeReviewsHistoryOpen(state: ReviewsHistoryOpenState): void {
+  try {
+    window.localStorage.setItem(
+      REVIEWS_HISTORY_OPEN_KEY,
+      JSON.stringify({
+        outgoing: Boolean(state.outgoing),
+        incoming: Boolean(state.incoming),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /**

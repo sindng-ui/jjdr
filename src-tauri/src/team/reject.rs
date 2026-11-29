@@ -217,6 +217,42 @@ pub fn evaluate_layer2_reject(
     None
 }
 
+/// Detect interactive Folder Trust confirmation prompts on ephemeral auto-review worktrees
+/// so `AutoReviewOrchestrator` can auto-confirm without blocking unattended team reviews.
+pub fn detect_folder_trust_prompt(
+    status_msg: Option<&str>,
+    preview_lines: &[String],
+) -> bool {
+    let matches_trust = |raw: &str| -> bool {
+        let lower = raw.to_ascii_lowercase();
+        lower.contains("do you trust")
+            || lower.contains("trust this folder")
+            || lower.contains("trust folder")
+            || lower.contains("trust the files")
+            || lower.contains("trust this directory")
+            || lower.contains("trust this workspace")
+            || lower.contains("yes, i trust")
+    };
+
+    if let Some(msg) = status_msg {
+        if matches_trust(msg) {
+            return true;
+        }
+    }
+
+    let start = preview_lines.len().saturating_sub(12);
+    for line in &preview_lines[start..] {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('+') || trimmed.starts_with('-') {
+            continue;
+        }
+        if matches_trust(trimmed) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Lightweight case-insensitive glob matcher supporting `*` and `?`.
 pub fn glob_matches(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
@@ -526,5 +562,25 @@ mod tests {
             ]
         )
         .is_none());
+    }
+
+    #[test]
+    fn detects_folder_trust_prompt_without_false_positives_on_diffs() {
+        assert!(detect_folder_trust_prompt(
+            None,
+            &[
+                "Do you trust the files in this folder?".into(),
+                "1. Yes, I trust this folder".into(),
+            ]
+        ));
+        assert!(detect_folder_trust_prompt(Some("Trust folder?"), &[]));
+        assert!(!detect_folder_trust_prompt(
+            None,
+            &["+  // Do you trust this folder?".into()]
+        ));
+        assert!(!detect_folder_trust_prompt(
+            None,
+            &["Reviewing PR #4 diff...".into()]
+        ));
     }
 }

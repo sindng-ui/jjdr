@@ -16,8 +16,10 @@ import {
 } from "../../services/tauriBridge";
 import { normalizeTeamSettings } from "../../utils/teamSettings";
 import {
-  sortIncomingAutoReviews,
-  sortOutgoingReviews,
+  partitionIncomingAutoReviews,
+  partitionOutgoingReviews,
+  readReviewsHistoryOpen,
+  writeReviewsHistoryOpen,
 } from "../../utils/zenReviews";
 import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
 import { ZenIncomingReviewsColumn } from "./ZenIncomingReviewsColumn";
@@ -36,23 +38,51 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const setAutoReviewJobs = useAppStore((s) => s.setAutoReviewJobs);
 
   const setManualModalOpen = useUiStore((s) => s.setManualReviewModalOpen);
+  const dismissedAuthoredReviewIds = useUiStore(
+    (s) => s.dismissedAuthoredReviewIds
+  );
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
   const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
   const showToast = useUiStore((s) => s.showToast);
 
   const [refreshing, setRefreshing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(() => readReviewsHistoryOpen());
+
+  const handleToggleOutgoingHistory = useCallback(() => {
+    setHistoryOpen((prev) => {
+      const next = { ...prev, outgoing: !prev.outgoing };
+      writeReviewsHistoryOpen(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleIncomingHistory = useCallback(() => {
+    setHistoryOpen((prev) => {
+      const next = { ...prev, incoming: !prev.incoming };
+      writeReviewsHistoryOpen(next);
+      return next;
+    });
+  }, []);
 
   const peers = teamSnapshot?.peers ?? [];
   const relayConnected = teamSnapshot?.connected ?? false;
   const isPaused = settings.team?.auto_review_paused ?? false;
 
-  const sortedOutgoing = useMemo(
-    () => sortOutgoingReviews(authoredReviews, peers),
-    [authoredReviews, peers]
+  const visibleAuthored = useMemo(
+    () =>
+      authoredReviews.filter(
+        (item) => !dismissedAuthoredReviewIds[item.request.request_id]
+      ),
+    [authoredReviews, dismissedAuthoredReviewIds]
   );
-  const sortedIncoming = useMemo(
-    () => sortIncomingAutoReviews(autoReviewJobs),
+
+  const outgoingPartition = useMemo(
+    () => partitionOutgoingReviews(visibleAuthored, peers),
+    [visibleAuthored, peers]
+  );
+  const incomingPartition = useMemo(
+    () => partitionIncomingAutoReviews(autoReviewJobs),
     [autoReviewJobs]
   );
 
@@ -251,14 +281,22 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       {/* 2-Column Reviews Board: Left Outgoing | Right Incoming */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
         <ZenOutgoingReviewsColumn
-          reviews={sortedOutgoing}
+          activeReviews={outgoingPartition.active}
+          completedReviews={outgoingPartition.completed}
+          completedTodayCount={outgoingPartition.completedTodayCount}
+          historyOpen={historyOpen.outgoing}
+          onToggleHistory={handleToggleOutgoingHistory}
           peers={peers}
           projects={projects}
           relayConnected={relayConnected}
           onOpenManualModal={handleOpenManualModal}
         />
         <ZenIncomingReviewsColumn
-          jobs={sortedIncoming}
+          activeJobs={incomingPartition.active}
+          completedJobs={incomingPartition.completed}
+          completedTodayCount={incomingPartition.completedTodayCount}
+          historyOpen={historyOpen.incoming}
+          onToggleHistory={handleToggleIncomingHistory}
           onPeekTerminal={handlePeekTerminal}
         />
       </div>

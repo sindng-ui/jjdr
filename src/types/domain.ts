@@ -198,6 +198,7 @@ export type AutoReviewJobPhase =
   | "creating_wt"
   | "reviewing"
   | "ready_for_ack"
+  | "acked"
   | "cleaning_up"
   | "failed";
 

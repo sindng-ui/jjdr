@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   parsePrNumberOrUrl,
+  partitionIncomingAutoReviews,
+  partitionOutgoingReviews,
+  readReviewsHistoryOpen,
   shouldAutoReturnFromReviews,
   sortIncomingAutoReviews,
   sortOutgoingReviews,
@@ -164,5 +167,107 @@ describe("zenReviews pure utilities", () => {
     ).toBe(128);
     expect(parsePrNumberOrUrl("0")).toBeNull();
     expect(parsePrNumberOrUrl("not-a-pr")).toBeNull();
+  });
+
+  it("keeps acked incoming reviews in history below active items without inflating badge count", () => {
+    const incoming = [
+      makeJob("hist-1", "acked", 5000),
+      makeJob("rev-1", "reviewing", 2000),
+      makeJob("ack-1", "ready_for_ack", 1000),
+      makeJob("fail-1", "failed", 3000),
+    ];
+
+    const summary = summarizeTeamReviews([], incoming, []);
+    expect(summary.incomingTotal).toBe(4);
+    expect(summary.incomingReady).toBe(1);
+    expect(summary.incomingActive).toBe(1);
+    expect(summary.incomingFailed).toBe(1);
+    // acked history must NOT count toward active badge count
+    expect(summary.totalBadgeCount).toBe(3);
+
+    expect(sortIncomingAutoReviews(incoming).map((j) => j.request_id)).toEqual([
+      "ack-1",
+      "rev-1",
+      "fail-1",
+      "hist-1",
+    ]);
+  });
+
+  it("partitions outgoing reviews into active focus vs completed history with today count", () => {
+    const now = new Date(2026, 10, 29, 15, 30, 0).getTime();
+    const todayEarlier = new Date(2026, 10, 29, 9, 0, 0).getTime();
+    const yesterday = new Date(2026, 10, 28, 22, 0, 0).getTime();
+
+    const peers: TeamPeerInfo[] = [
+      {
+        github_id: "bob",
+        display_name: "Bob",
+        status: "offline",
+        repo_urls: ["github.com/org/app"],
+        last_seen_ms: now,
+      },
+      {
+        github_id: "carol",
+        display_name: "Carol",
+        status: "online",
+        repo_urls: ["github.com/org/app"],
+        last_seen_ms: now,
+      },
+    ];
+
+    const outgoing = [
+      makeOutgoing("done-old", "completed", "carol", yesterday),
+      makeOutgoing("done-today", "completed", "carol", todayEarlier),
+      makeOutgoing("cancelled-today", "cancelled", "carol", todayEarlier + 1000),
+      makeOutgoing("run-1", "reviewing", "carol", todayEarlier),
+      makeOutgoing("off-1", "reviewing", "bob", yesterday),
+      makeOutgoing("rej-1", "rejected", "carol", todayEarlier),
+    ];
+
+    const part = partitionOutgoingReviews(outgoing, peers, now);
+    expect(part.active.map((x) => x.request.request_id)).toEqual([
+      "rej-1",
+      "off-1",
+      "run-1",
+    ]);
+    expect(part.completed.map((x) => x.request.request_id)).toEqual([
+      "cancelled-today",
+      "done-today",
+      "done-old",
+    ]);
+    expect(part.completedTodayCount).toBe(2);
+  });
+
+  it("partitions incoming auto-reviews into active focus vs acked history with today count", () => {
+    const now = new Date(2026, 10, 29, 15, 30, 0).getTime();
+    const todayEarlier = new Date(2026, 10, 29, 10, 0, 0).getTime();
+    const yesterday = new Date(2026, 10, 28, 20, 0, 0).getTime();
+
+    const incoming = [
+      makeJob("acked-old", "acked", yesterday),
+      makeJob("acked-today", "acked", todayEarlier),
+      makeJob("queued-1", "queued", todayEarlier),
+      makeJob("ready-1", "ready_for_ack", todayEarlier),
+      makeJob("fail-1", "failed", todayEarlier),
+    ];
+
+    const part = partitionIncomingAutoReviews(incoming, now);
+    expect(part.active.map((j) => j.request_id)).toEqual([
+      "ready-1",
+      "queued-1",
+      "fail-1",
+    ]);
+    expect(part.completed.map((j) => j.request_id)).toEqual([
+      "acked-today",
+      "acked-old",
+    ]);
+    expect(part.completedTodayCount).toBe(1);
+  });
+
+  it("defaults collapsed history state safely when localStorage is unavailable or empty", () => {
+    expect(readReviewsHistoryOpen()).toEqual({
+      outgoing: false,
+      incoming: false,
+    });
   });
 });
