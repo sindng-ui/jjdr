@@ -39,6 +39,7 @@ export interface PixelSceneRenderOptions {
 export interface ChillStaticLayerCache {
   key: string;
   canvas: HTMLCanvasElement;
+  foreCanvas?: HTMLCanvasElement;
   ridgeHeights?: Int16Array;
 }
 
@@ -51,7 +52,8 @@ function getOrBakeStaticLayer(
   key: string,
   width: number,
   height: number,
-  bake: (ctx: CanvasRenderingContext2D) => Int16Array | undefined
+  bake: (ctx: CanvasRenderingContext2D) => Int16Array | undefined,
+  bakeFore?: (ctx: CanvasRenderingContext2D) => void
 ): ChillStaticLayerCache | null {
   if (!holder || typeof document === "undefined") return null;
   if (holder.current && holder.current.key === key) {
@@ -63,7 +65,20 @@ function getOrBakeStaticLayer(
   const offCtx = off.getContext("2d");
   if (!offCtx) return null;
   const ridgeHeights = bake(offCtx);
-  holder.current = { key, canvas: off, ridgeHeights };
+
+  let foreCanvas: HTMLCanvasElement | undefined;
+  if (bakeFore) {
+    const fore = document.createElement("canvas");
+    fore.width = width;
+    fore.height = height;
+    const foreCtx = fore.getContext("2d");
+    if (foreCtx) {
+      bakeFore(foreCtx);
+      foreCanvas = fore;
+    }
+  }
+
+  holder.current = { key, canvas: off, foreCanvas, ridgeHeights };
   return holder.current;
 }
 
@@ -469,7 +484,7 @@ function drawAlpineChaletScene(
     drawFluffyCloud(ctx, ((175 + t * 0.7) % (PIXEL_W + 70)) - 45, 16, 1.25, m.cloud, m.cloudShade);
   }
 
-  const drawStaticTerrain = (target: CanvasRenderingContext2D) => {
+  const drawStaticBackdrop = (target: CanvasRenderingContext2D) => {
     drawNaturalMassif(
       target,
       [
@@ -492,13 +507,16 @@ function drawAlpineChaletScene(
     );
     drawValleyMist(target, 102, 22, m.mist);
 
-    // Gondola cable line
+    // Gondola cable line (behind foreground horizon & chalet)
     for (let x = 0; x < PIXEL_W; x += 2) {
       const p = x / PIXEL_W;
       const y = 64 + 50 * p + Math.sin(p * Math.PI) * 9;
       px(target, x, y, 2, 1, "rgba(30, 41, 59, 0.5)");
     }
+    return undefined;
+  };
 
+  const drawStaticForeground = (target: CanvasRenderingContext2D) => {
     // Rolling snowy alpine meadow & pines
     px(target, 0, 122, PIXEL_W, 58, m.snowGround[1]);
     for (let x = 0; x < PIXEL_W; x += 4) {
@@ -545,7 +563,6 @@ function drawAlpineChaletScene(
 
     drawSnowPine(target, 14, 170, 22, m);
     drawSnowPine(target, 306, 170, 22, m);
-    return undefined;
   };
 
   const cached = getOrBakeStaticLayer(
@@ -553,15 +570,16 @@ function drawAlpineChaletScene(
     `alpine_chalet:${mood}`,
     PIXEL_W,
     PIXEL_H,
-    drawStaticTerrain
+    drawStaticBackdrop,
+    drawStaticForeground
   );
   if (cached) {
     ctx.drawImage(cached.canvas, 0, 0);
   } else {
-    drawStaticTerrain(ctx);
+    drawStaticBackdrop(ctx);
   }
 
-  // Animated overlay elements only (~150 fillRects): gondolas, chimney smoke, fairy lights, monsters, snow
+  // Animated gondolas sit between the far mountain/cable backdrop and the closer horizon/chalet
   for (const offset of [0.12, 0.62]) {
     const p = (t * 0.04 + offset) % 1;
     const gx = PIXEL_W * p;
@@ -570,6 +588,12 @@ function drawAlpineChaletScene(
     px(ctx, gx - 5, gy + 5, 11, 7, "#dc2626");
     px(ctx, gx - 4, gy + 6, 9, 3, "#fef08a");
     px(ctx, gx - 5, gy + 4, 11, 2, "#f8fafc");
+  }
+
+  if (cached?.foreCanvas) {
+    ctx.drawImage(cached.foreCanvas, 0, 0);
+  } else {
+    drawStaticForeground(ctx);
   }
 
   const cx = 190;

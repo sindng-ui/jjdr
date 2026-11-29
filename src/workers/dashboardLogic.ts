@@ -127,13 +127,40 @@ export function computeSessionDigest(
   return last || "";
 }
 
+const AUTO_REVIEW_TRUST_GRACE_MS = 15_000;
+const AUTO_REVIEW_TRUST_PATTERN =
+  /do you trust|trust\s+(this\s+)?(folder|directory|workspace|files)|yes,\s*i\s*trust|trust\s+folder|safety\s+check/i;
+
+/**
+ * True while a newly spawned unattended `auto_review` session is transiently in `blocked`
+ * waiting for Folder Trust auto-confirmation in the backend, so it stays in `running`
+ * instead of popping open the foreground terminal drawer or stealing focus.
+ */
+export function isAutoReviewFolderTrustPending(
+  t: TerminalInfo,
+  previewLines: readonly string[] = [],
+  nowMs = Date.now()
+): boolean {
+  if (t.labels["jjdr.role"] !== "auto_review") return false;
+  if (t.state !== "live" || t.status?.state !== "blocked") return false;
+  const msg = t.status?.msg ?? "";
+  if (msg && AUTO_REVIEW_TRUST_PATTERN.test(msg)) return true;
+  if (previewLines.length > 0) {
+    const tail = previewLines.slice(-12).join("\n");
+    if (AUTO_REVIEW_TRUST_PATTERN.test(tail)) return true;
+  }
+  const ageMs = Math.max(0, nowMs - (t.created_ms ?? nowMs));
+  return ageMs < AUTO_REVIEW_TRUST_GRACE_MS;
+}
+
 export function classifyBucket(
   t: TerminalInfo,
   ackTurn: number,
   stuckMinutesThreshold: number,
   nowMs: number,
   ackedSnapshot?: AckedSessionSnapshot | null,
-  currentDigest = ""
+  currentDigest = "",
+  previewLines: readonly string[] = []
 ): { bucket: AttentionBucket; isStuck: boolean; stuckMinutes: number; unackedDone: boolean; elapsedMs: number } {
   const st = t.status?.state ?? "";
   const sinceMs = t.status_ms ?? t.created_ms ?? nowMs;
@@ -151,6 +178,15 @@ export function classifyBucket(
   }
 
   if (st === "blocked" || st === "error") {
+    if (st === "blocked" && isAutoReviewFolderTrustPending(t, previewLines, nowMs)) {
+      return {
+        bucket: "running",
+        isStuck: false,
+        stuckMinutes: 0,
+        unackedDone: false,
+        elapsedMs,
+      };
+    }
     return {
       bucket: "needs_you",
       isStuck: false,
@@ -365,7 +401,8 @@ export function computeDashboard(
         stuckMinutesThreshold,
         nowMs,
         ackedSnapshots[t.address],
-        currentDigest
+        currentDigest,
+        previewLines
       );
 
     const agentLabel = detectAgentLabel(t);
@@ -377,8 +414,8 @@ export function computeDashboard(
     // Priority score: blocked/error highest, then stuck, then ready, then running, then idle.
     // Within the same bucket, AI sessions rank ahead of plain PowerShell tabs.
     let priorityScore = BUCKET_RANK[bucket] * 1_000_000;
-    if (t.status?.state === "blocked") priorityScore -= 200_000;
-    else if (t.status?.state === "error") priorityScore -= 150_000;
+    if (bucket === "needs_you" && t.status?.state === "blocked") priorityScore -= 200_000;
+    else if (bucket === "needs_you" && t.status?.state === "error") priorityScore -= 150_000;
     else if (isStuck) priorityScore -= 100_000;
     if (!isPlainShellTerminal(t)) priorityScore -= 10_000;
     // Prefer more recently updated sessions within the same bucket without modulo wrap-around

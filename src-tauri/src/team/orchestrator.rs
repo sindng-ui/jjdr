@@ -19,7 +19,7 @@ use serde_json::json;
 #[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
 #[cfg(not(test))]
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 #[cfg(not(test))]
 use tracing::{info, warn};
 #[cfg(not(test))]
@@ -65,6 +65,7 @@ pub struct AutoReviewOrchestrator {
     pub(crate) team_relay: Arc<TeamRelayRuntime>,
     pub(crate) jobs: Mutex<AutoReviewJobStore>,
     pub(crate) trust_attempts: Mutex<HashMap<String, (u8, Instant)>>,
+    poll_wakeup: Arc<Notify>,
     event_tx: mpsc::UnboundedSender<RelayOrchestratorEvent>,
     #[allow(dead_code)]
     event_rx: Mutex<Option<mpsc::UnboundedReceiver<RelayOrchestratorEvent>>>,
@@ -88,6 +89,7 @@ impl AutoReviewOrchestrator {
             team_relay,
             jobs: Mutex::new(store_jobs),
             trust_attempts: Mutex::new(HashMap::new()),
+            poll_wakeup: Arc::new(Notify::new()),
             event_tx,
             event_rx: Mutex::new(Some(event_rx)),
         })
@@ -142,7 +144,10 @@ impl AutoReviewOrchestrator {
                 let mut ticker = tokio::time::interval(Duration::from_secs(2));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
-                    ticker.tick().await;
+                    tokio::select! {
+                        _ = ticker.tick() => {},
+                        _ = orch.poll_wakeup.notified() => {},
+                    }
                     let has_reviewing = orch
                         .jobs
                         .lock()
@@ -497,6 +502,14 @@ impl AutoReviewOrchestrator {
         self.hub.sync_terminals_now(&self.herdr).await;
         self.emit_jobs(app);
         let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
+
+        // Wake the active monitor once ~700ms after spawn so initial Folder Trust prompts
+        // are auto-confirmed immediately instead of waiting a full 2s tick.
+        let wakeup = Arc::clone(&self.poll_wakeup);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            wakeup.notify_one();
+        });
 
         let detail = recovery_notice.map(|s| s.to_string());
         let _ = self

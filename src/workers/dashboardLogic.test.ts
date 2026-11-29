@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifyBucket,
   computeDashboard,
+  isAutoReviewFolderTrustPending,
   isPermissionApprovalPending,
   isPlainShellTerminal,
   isSystemPath,
@@ -446,5 +447,45 @@ describe("dashboardLogic", () => {
     expect(res.globalCounts).toEqual(res.counts);
     // All 5 tabs remain accessible in allSessions
     expect(res.allSessions).toHaveLength(5);
+  });
+
+  it("keeps unattended auto_review Folder Trust prompts in running bucket instead of popping open foreground pane", () => {
+    const now = 2_000_000;
+    const autoReviewTrust = makeTerminal({
+      address: "rev-1",
+      labels: { "jjdr.role": "auto_review", "jjdr.request_id": "req-1" },
+      status: { state: "blocked", kind: "permission", msg: "Do you trust the files in this folder?" },
+      created_ms: now - 2_000,
+    });
+    const autoReviewStartupBlocked = makeTerminal({
+      address: "rev-2",
+      labels: { "jjdr.role": "auto_review", "jjdr.request_id": "req-2" },
+      status: { state: "blocked", kind: "permission", msg: "" },
+      created_ms: now - 3_000,
+    });
+    const autoReviewTimedOutBlocked = makeTerminal({
+      address: "rev-3",
+      labels: { "jjdr.role": "auto_review", "jjdr.request_id": "req-3" },
+      status: { state: "blocked", kind: "permission", msg: "Approve shell command?" },
+      created_ms: now - 25_000,
+    });
+    const normalUserTrust = makeTerminal({
+      address: "dev-1",
+      labels: { "jjdr.project": "p1" },
+      status: { state: "blocked", kind: "permission", msg: "Do you trust the files in this folder?" },
+      created_ms: now - 2_000,
+    });
+
+    expect(isAutoReviewFolderTrustPending(autoReviewTrust, [], now)).toBe(true);
+    expect(classifyBucket(autoReviewTrust, 0, 5, now, null, "", []).bucket).toBe("running");
+
+    expect(isAutoReviewFolderTrustPending(autoReviewStartupBlocked, [], now)).toBe(true);
+    expect(classifyBucket(autoReviewStartupBlocked, 0, 5, now, null, "", []).bucket).toBe("running");
+
+    expect(isAutoReviewFolderTrustPending(autoReviewTimedOutBlocked, [], now)).toBe(false);
+    expect(classifyBucket(autoReviewTimedOutBlocked, 0, 5, now, null, "", []).bucket).toBe("needs_you");
+
+    expect(isAutoReviewFolderTrustPending(normalUserTrust, [], now)).toBe(false);
+    expect(classifyBucket(normalUserTrust, 0, 5, now, null, "", []).bucket).toBe("needs_you");
   });
 });
