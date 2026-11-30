@@ -440,9 +440,24 @@ impl AutoReviewOrchestrator {
             &report_rel,
             recovery_notice,
         );
+        // Write the full multiline review prompt into `.jjdr-review/prompt-<N>.md` and pass a
+        // short, single-line ASCII instruction in argv so Windows `.CMD` wrappers (`gemini.CMD`,
+        // `codex.CMD`, etc.) never reject line breaks or shell metacharacters (`>`, `&`, `|`, `"`).
+        let prompt_rel = format!(".jjdr-review/prompt-{}.md", job.pr_number);
+        let prompt_abs = report_dir.join(format!("prompt-{}.md", job.pr_number));
+        let cli_prompt = match std::fs::write(&prompt_abs, &prompt) {
+            Ok(()) => format!(
+                "Read {} and follow every instruction in it completely.",
+                prompt_rel
+            ),
+            Err(err) => {
+                warn!("Failed to write {}: {} (falling back to inline argv prompt)", prompt_rel, err);
+                prompt
+            }
+        };
         let use_continue = resume_existing_wt && agent_supports_continue(&job.agent_id);
         let raw_argv = build_review_agent_argv(&job.agent_id, &job.model, use_continue);
-        let argv = normalize_agent_argv(raw_argv, Some(prompt), true);
+        let argv = normalize_agent_argv(raw_argv, Some(cli_prompt), true);
 
         let mut labels = serde_json::Map::new();
         labels.insert("jjdr.project".into(), json!(job.project_id));
@@ -451,6 +466,28 @@ impl AutoReviewOrchestrator {
         labels.insert("jjdr.agent".into(), json!(argv[0]));
         labels.insert("jjdr.role".into(), json!("auto_review"));
         labels.insert("jjdr.request_id".into(), json!(job.request_id));
+
+        let is_gemini = argv
+            .first()
+            .map(|a| {
+                a.replace('\\', "/")
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(a)
+                    .trim_end_matches(".exe")
+                    .trim_end_matches(".cmd")
+                    .trim_end_matches(".bat")
+                    .eq_ignore_ascii_case("gemini")
+            })
+            .unwrap_or(false);
+        let gemini_tag = if is_gemini {
+            Some(uuid::Uuid::new_v4().to_string())
+        } else {
+            None
+        };
+        if let Some(ref tag) = gemini_tag {
+            labels.insert("jjdr.gemini_tag".into(), json!(tag));
+        }
 
         let short_req: String = job
             .request_id
@@ -463,7 +500,7 @@ impl AutoReviewOrchestrator {
         } else {
             format!("{}-rev-pr{}-{}", job.project_name, job.pr_number, short_req)
         };
-        let params = json!({
+        let mut params = json!({
             "argv": argv,
             "cwd": wt_path,
             "labels": serde_json::Value::Object(labels),
@@ -472,6 +509,9 @@ impl AutoReviewOrchestrator {
             "keep": true,
             "wait": false
         });
+        if let Some(tag) = gemini_tag {
+            params["env"] = json!({ "JJDR_GEMINI_ADDR": tag });
+        }
 
         let run_res = match call_terminal_run_safe(&self.herdr, params, Some(&raw_name)).await {
             Ok(v) => v,

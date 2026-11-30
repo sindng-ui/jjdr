@@ -51,6 +51,24 @@ pub struct LaunchSessionInput {
     pub autonomous: Option<bool>,
 }
 
+/// Flatten line breaks in CLI prompt arguments so Windows `.cmd`/`.bat` npm wrappers
+/// (e.g. `gemini.CMD`, `codex.CMD`, `claude.CMD`) never fail with CVE-2024-24576
+/// batch-file newline rejections.
+pub fn sanitize_argv_prompt(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(trimmed);
+    }
+    out
+}
+
 /// Normalize CLI flags for interactive herdr-core execution and default autonomous (YOLO) mode.
 pub fn normalize_agent_argv(
     mut argv: Vec<String>,
@@ -113,7 +131,10 @@ pub fn normalize_agent_argv(
         }
     }
 
-    if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
+    if let Some(prompt) = initial_prompt
+        .map(|p| sanitize_argv_prompt(&p))
+        .filter(|p| !p.is_empty())
+    {
         if bin == "agy" && !argv.iter().any(|a| a == "-i" || a == "--prompt-interactive") {
             argv.push("-i".into());
         }
@@ -226,6 +247,8 @@ pub async fn launch_session(
                     .next()
                     .unwrap_or(a)
                     .trim_end_matches(".exe")
+                    .trim_end_matches(".cmd")
+                    .trim_end_matches(".bat")
                     .eq_ignore_ascii_case("gemini")
             })
             .unwrap_or(false);
@@ -422,5 +445,22 @@ mod tests {
                 "--dangerously-skip-permissions"
             ]
         );
+    }
+
+    #[test]
+    fn flattens_multiline_initial_prompt_for_windows_cmd_batch_safety() {
+        let out = normalize_agent_argv(
+            vec!["gemini".into()],
+            Some("Line 1\r\n\n  Line 2  \rLine 3".into()),
+            true,
+        );
+        assert_eq!(out, vec!["gemini", "-y", "Line 1 Line 2 Line 3"]);
+        assert!(out.iter().all(|a| !a.contains('\n') && !a.contains('\r')));
+    }
+
+    #[test]
+    fn whitespace_only_multiline_prompt_is_omitted() {
+        let out = normalize_agent_argv(vec!["gemini".into()], Some(" \r\n \t \n ".into()), true);
+        assert_eq!(out, vec!["gemini", "-y"]);
     }
 }
