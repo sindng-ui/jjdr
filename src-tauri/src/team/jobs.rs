@@ -40,6 +40,9 @@ pub struct AutoReviewJob {
     pub project_id: String,
     pub project_name: String,
     pub repo_path: String,
+    /// Git remote name (`origin`/`upstream`) or transport-matched parent URL used for PR fetch.
+    #[serde(default)]
+    pub fetch_remote: Option<String>,
     pub pr_number: u64,
     pub pr_url: String,
     pub pr_title: String,
@@ -303,6 +306,7 @@ mod tests {
             project_id: proj.to_string(),
             project_name: proj.to_string(),
             repo_path: format!("K:/repos/{}", proj),
+            fetch_remote: Some("origin".to_string()),
             pr_number: pr,
             pr_url: format!("https://github.corp.com/team/jjdr/pull/{}", pr),
             pr_title: format!("PR #{}", pr),

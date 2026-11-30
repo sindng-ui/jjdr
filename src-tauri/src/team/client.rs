@@ -5,8 +5,9 @@ use relay_protocol::{ClientMessage, PresenceStatus};
 use tokio::sync::{mpsc, watch, RwLock};
 
 use crate::store::projects::PersistenceStore;
-use crate::team::identity::{
-    collect_project_repo_urls, detect_github_id_via_gh, load_or_create_device_id,
+use crate::team::identity::{detect_github_id_via_gh, load_or_create_device_id};
+use crate::team::remotes::{
+    scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
 };
 use crate::team::outbox::{OutboxPayload, RelayOutbox};
 use crate::team::orchestrator::RelayOrchestratorEvent;
@@ -103,8 +104,10 @@ impl TeamRelayRuntime {
 
     pub async fn detect_github_id(&self, store: &PersistenceStore) -> Result<String, String> {
         let projects = store.list_projects().await;
-        let repos = collect_project_repo_urls(&projects).await;
-        let detected = detect_github_id_via_gh(&repos).await?;
+        let scanned = scan_project_remotes(&projects).await;
+        let local_repos = urls_from_scanned_remotes(&scanned);
+        let detected = detect_github_id_via_gh(&local_repos).await?;
+        let repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&detected)).await;
         *self.detected_github_id.write().await = Some(detected.clone());
         {
             let mut snap = self.snapshot.write().await;
@@ -162,10 +165,11 @@ impl TeamRelayRuntime {
                 }
 
                 let projects = store.list_projects().await;
-                let repos = collect_project_repo_urls(&projects).await;
+                let scanned = scan_project_remotes(&projects).await;
+                let local_repos = urls_from_scanned_remotes(&scanned);
                 let base_url = team.normalized_relay_base_url().unwrap_or_default();
 
-                let github_id = match runtime.resolve_github_id(&team, &repos).await {
+                let github_id = match runtime.resolve_github_id(&team, &local_repos).await {
                     Ok(id) => id,
                     Err(err) => {
                         runtime
@@ -173,7 +177,7 @@ impl TeamRelayRuntime {
                                 &app,
                                 &team,
                                 &base_url,
-                                repos,
+                                local_repos,
                                 format!("GitHub ID detection failed: {}", err),
                             )
                             .await;
@@ -183,6 +187,9 @@ impl TeamRelayRuntime {
                         continue;
                     }
                 };
+
+                let repos =
+                    urls_from_scanned_remotes_with_forks(&scanned, Some(&github_id)).await;
 
                 let Some(ws_url) = build_ws_url(&base_url, &team.team_key) else {
                     if config_rx.changed().await.is_err() {
@@ -285,11 +292,17 @@ impl TeamRelayRuntime {
                             }
                             let latest_base = latest.normalized_relay_base_url().unwrap_or_default();
                             let latest_projects = store.list_projects().await;
-                            let latest_repos = collect_project_repo_urls(&latest_projects).await;
+                            let latest_scanned = scan_project_remotes(&latest_projects).await;
+                            let latest_local_repos = urls_from_scanned_remotes(&latest_scanned);
                             let latest_gh = runtime
-                                .resolve_github_id(&latest, &latest_repos)
+                                .resolve_github_id(&latest, &latest_local_repos)
                                 .await
                                 .unwrap_or_else(|_| github_id.clone());
+                            let latest_repos = urls_from_scanned_remotes_with_forks(
+                                &latest_scanned,
+                                Some(&latest_gh),
+                            )
+                            .await;
 
                             if (latest_base, latest.team_key.trim().to_string(), latest_gh) != conn_key {
                                 break;

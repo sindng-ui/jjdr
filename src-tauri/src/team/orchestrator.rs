@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
-use relay_protocol::{
-    normalize_repo_url, RejectReason, ReviewAssignmentStatus, UpdateAssignmentStatusBody,
-};
+use relay_protocol::{RejectReason, ReviewAssignmentStatus, UpdateAssignmentStatusBody};
 #[cfg(not(test))]
 use serde_json::json;
 #[cfg(not(test))]
@@ -46,6 +44,8 @@ use crate::team::reject::{
     agent_supports_continue, build_review_agent_argv, detect_folder_trust_prompt,
     detect_quota_exhausted, evaluate_layer2_reject, fetch_pr_live_meta, render_review_prompt,
 };
+#[cfg(not(test))]
+use crate::team::remotes::match_project_for_repo;
 
 #[derive(Debug, Clone)]
 pub enum RelayOrchestratorEvent {
@@ -191,8 +191,13 @@ impl AutoReviewOrchestrator {
             return;
         }
 
-        // 1. Match normalized repo_url to a configured local ProjectConfig
-        let Some(project) = self.match_local_project(&request.repo_url).await else {
+        // 1. Match normalized repo_url to a configured local ProjectConfig (origin / upstream / fork parent)
+        let my_id_opt = if reviewer_id.is_empty() {
+            None
+        } else {
+            Some(reviewer_id.as_str())
+        };
+        let Some((project, fetch_target)) = self.match_local_project(&request.repo_url, my_id_opt).await else {
             let _ = self
                 .report_status(
                     &request.request_id,
@@ -286,6 +291,7 @@ impl AutoReviewOrchestrator {
             project_id: project.id.clone(),
             project_name: project.name.clone(),
             repo_path: project.repo_path.clone(),
+            fetch_remote: Some(fetch_target),
             pr_number: request.pr_number,
             pr_url: request.pr_url.clone(),
             pr_title: request.pr_title.clone(),
@@ -538,7 +544,14 @@ impl AutoReviewOrchestrator {
         self.emit_jobs(app);
 
         let short_id: String = job.request_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(6).collect();
-        let wt = create_detached_pr_worktree(&job.repo_path, job.pr_number, &job.head_sha, &short_id).await?;
+        let wt = create_detached_pr_worktree(
+            &job.repo_path,
+            job.pr_number,
+            &job.head_sha,
+            &short_id,
+            job.fetch_remote.as_deref(),
+        )
+        .await?;
         job.worktree_path = Some(wt.clone());
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(job.clone());
@@ -721,20 +734,13 @@ impl AutoReviewOrchestrator {
     }
 
     #[cfg(not(test))]
-    async fn match_local_project(&self, normalized_repo_url: &str) -> Option<ProjectConfig> {
+    async fn match_local_project(
+        &self,
+        normalized_repo_url: &str,
+        my_github_id: Option<&str>,
+    ) -> Option<(ProjectConfig, String)> {
         let projects = self.store.list_projects().await;
-        for proj in projects {
-            let p = Path::new(&proj.repo_path);
-            if !p.exists() {
-                continue;
-            }
-            if let Ok(raw) = run_git(p, &["remote", "get-url", "origin"]).await {
-                if normalize_repo_url(&raw).as_deref() == Some(normalized_repo_url) {
-                    return Some(proj);
-                }
-            }
-        }
-        None
+        match_project_for_repo(&projects, normalized_repo_url, my_github_id).await
     }
 
     #[cfg(not(test))]

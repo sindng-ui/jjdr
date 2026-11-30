@@ -8,6 +8,7 @@ pub mod orchestrator;
 pub mod outbox;
 pub mod recovery;
 pub mod reject;
+pub mod remotes;
 
 use relay_protocol::{
     PeerInfo, PresenceStatus, RejectReason, ReviewAssignmentStatus, ReviewAssignmentView,

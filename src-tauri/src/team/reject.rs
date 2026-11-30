@@ -6,6 +6,7 @@ use tokio::process::Command;
 
 use crate::store::team_settings::TeamOrchestrationSettings;
 use crate::team::identity::extract_host_from_normalized_repo;
+use crate::team::remotes::format_gh_repo_arg;
 
 #[derive(Debug, Clone, Default)]
 pub struct PrLiveMeta {
@@ -64,6 +65,9 @@ pub async fn fetch_pr_live_meta(
         "--json",
         "state,isDraft,labels,baseRefName,headRefName,headRefOid,author",
     ]);
+    if let Some(repo_arg) = format_gh_repo_arg(normalized_repo_url) {
+        cmd.args(["--repo", &repo_arg]);
+    }
     if let Some(host) = extract_host_from_normalized_repo(normalized_repo_url) {
         if !host.eq_ignore_ascii_case("github.com") {
             cmd.env("GH_HOST", host);

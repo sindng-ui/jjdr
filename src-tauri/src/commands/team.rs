@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,7 @@ use crate::team::author::{
 };
 use crate::team::http::test_relay_connection;
 use crate::team::jobs::AutoReviewJob;
+use crate::team::remotes::{extract_repo_url_from_pr_url, resolve_author_candidate_repos};
 use crate::team::{RelayTestResult, TeamConnectionSnapshot};
 use crate::AppState;
 
@@ -140,9 +142,39 @@ pub async fn inspect_pr_for_review_request(
         .find(|p| p.id == project_id)
         .ok_or_else(|| format!("Project not found: {}", project_id))?;
 
-    let repo_url = resolve_project_repo_url(&project.repo_path).await?;
     let my_github_id = resolve_my_github_id(&state).await;
-    let details = fetch_pr_for_author_review(&project.repo_path, &repo_url, pr_number).await?;
+    let candidate_repos = resolve_author_candidate_repos(
+        Path::new(&project.repo_path),
+        pr_url_hint.as_deref(),
+        my_github_id.as_deref(),
+    )
+    .await;
+    if candidate_repos.is_empty() {
+        return Err("git remote is not configured for this project".to_string());
+    }
+
+    let mut fetched: Option<(String, crate::team::author::AuthorPrDetails)> = None;
+    let mut last_err = String::new();
+    for cand in &candidate_repos {
+        match fetch_pr_for_author_review(&project.repo_path, cand, pr_number).await {
+            Ok(details) => {
+                let canonical = extract_repo_url_from_pr_url(&details.pr_url)
+                    .unwrap_or_else(|| cand.clone());
+                fetched = Some((canonical, details));
+                break;
+            }
+            Err(err) => {
+                last_err = err;
+            }
+        }
+    }
+    let (repo_url, details) = fetched.ok_or_else(|| {
+        if last_err.is_empty() {
+            format!("PR #{} not found in configured remotes", pr_number)
+        } else {
+            last_err
+        }
+    })?;
 
     let key = make_prompted_pr_key(&repo_url, details.pr_number, &details.head_sha);
     let already_prompted = state
@@ -228,9 +260,12 @@ pub async fn submit_team_review_request(
         ));
     }
 
-    let norm_repo = normalize_repo_url(&input.repo_url)
-        .or_else(|| None)
-        .unwrap_or(resolve_project_repo_url(&project.repo_path).await?);
+    let norm_repo = match normalize_repo_url(&input.repo_url)
+        .or_else(|| extract_repo_url_from_pr_url(&input.pr_url))
+    {
+        Some(url) => url,
+        None => resolve_project_repo_url(&project.repo_path).await?,
+    };
 
     let (gh_assigned, gh_error) = if input.assign_on_github {
         match assign_pr_reviewers_via_gh(&project.repo_path, &norm_repo, input.pr_number, &reviewers)
@@ -319,8 +354,41 @@ pub async fn list_my_open_prs(
         }
     }
 
-    let repo_url = resolve_project_repo_url(&project.repo_path).await?;
-    let items = list_my_open_prs_via_gh(&project.repo_path, &repo_url).await?;
+    let my_github_id = resolve_my_github_id(&state).await;
+    let candidate_repos = resolve_author_candidate_repos(
+        Path::new(&project.repo_path),
+        None,
+        my_github_id.as_deref(),
+    )
+    .await;
+    if candidate_repos.is_empty() {
+        return Err("git remote is not configured for this project".to_string());
+    }
+
+    let mut items: Vec<MyOpenPrItem> = Vec::new();
+    let mut succeeded = false;
+    let mut last_err = String::new();
+    for cand in &candidate_repos {
+        match list_my_open_prs_via_gh(&project.repo_path, cand).await {
+            Ok(list) => {
+                succeeded = true;
+                if !list.is_empty() {
+                    items = list;
+                    break;
+                }
+            }
+            Err(err) => {
+                last_err = err;
+            }
+        }
+    }
+    if !succeeded {
+        return Err(if last_err.is_empty() {
+            "gh pr list failed".to_string()
+        } else {
+            last_err
+        });
+    }
 
     {
         let mut guard = open_pr_cache().lock().await;

@@ -6,7 +6,7 @@ Title: {{pr_title}}
 Branch: {{head_branch}} -> {{base_branch}} (commit {{head_sha}}, author @{{author}})
 
 Instructions:
-1. `pr-review` 스킬 기반으로 PR #{{pr_number}}를 리뷰해줘.
+1. `pr-review` 스킬 기반으로 PR #{{pr_number}} ({{pr_url}})를 리뷰해줘.
 2. 전체 마크다운 리뷰 리포트를 `{{review_report_path}}` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

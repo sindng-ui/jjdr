@@ -1,0 +1,64 @@
+jjdr Fork & Multi-Remote Auto-Review Support Verification Report
+Date: 2026-11-30
+
+============================================================
+1. Summary of Changes
+============================================================
+- Added `src-tauri/src/team/remotes.rs` (450 lines) & `src-tauri/src/team/remotes_tests.rs` (200 lines)
+  - 1-pass `git remote -v` multi-remote scanner with bounded `Semaphore(4)` concurrency
+  - Deterministic remote ordering (`origin` -> `upstream` -> alphabetical), preferring `(fetch)`
+  - Conditional single-remote personal fork parent discovery (`gh repo view --json parent`) with bounded in-memory cache (`MAX_FORK_CACHE_ENTRIES = 256`, 4s timeout, skipped for org repos and repos with `upstream`)
+  - Transport-matched parent fetch URL builder (preserves SSH vs HTTPS vs HTTP from `origin`)
+  - PR URL -> canonical repo URL extractor and flag-injection-safe `gh --repo` formatter
+- Updated `src-tauri/src/team/identity.rs` & `src-tauri/src/team/client.rs`
+  - Single-pass remote scanning per connect/config change (no duplicate `git` spawns)
+  - Registers all local remotes (`origin`, `upstream`, etc.) + cached fork parent repos with Relay
+- Updated `src-tauri/src/git/worktree.rs`, `src-tauri/src/team/jobs.rs`, `src-tauri/src/team/orchestrator.rs`
+  - `match_local_project` resolves `(ProjectConfig, fetch_target)` across all remotes and cached fork parents
+  - `AutoReviewJob.fetch_remote` (`#[serde(default)]`, backward compatible with existing JSON) persisted for reboot recovery
+  - `create_detached_pr_worktree` fetches from `fetch_remote` (`origin`, `upstream`, or transport-matched parent URL) with leading-dash flag guard
+- Updated `src-tauri/src/team/reject.rs`, `src-tauri/src/team/author.rs`, `src-tauri/src/commands/team.rs`
+  - Explicit `--repo <host/owner/repo>` passed to `gh pr view`, `gh pr list`, and `gh pr edit --add-reviewer`
+  - Author-side PR inspection & `list_my_open_prs` try `pr_url_hint` -> `upstream` -> cached fork parent -> `origin` and normalize canonical repo from `details.pr_url`
+- Updated `src-tauri/src/store/team_settings.rs` & `src/utils/teamSettings.ts`
+  - Preserved `pr-review` skill prompt with explicit `({{pr_url}})` target for fork worktree safety
+- Bumped version to `v0.5.8` (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.lock`)
+- Updated `APP_MAP.md`
+
+============================================================
+2. Automated Test & Build Results (v0.5.8 on origin/main 057e438)
+============================================================
+[Rust Backend]
+- Command: cargo test --manifest-path src-tauri/Cargo.toml --lib
+- Result : PASS (110 passed; 0 failed; 0 ignored; 4.15s)
+- New Fork/Remote TCs (7):
+  - team::remotes::tests::parses_multi_remote_output_preferring_fetch_and_canonical_order ... ok
+  - team::remotes::tests::extracts_repo_url_from_pr_urls_including_subpaths ... ok
+  - team::remotes::tests::fork_probe_skips_org_repos_and_repos_with_upstream_remote ... ok
+  - team::remotes::tests::builds_transport_matched_parent_fetch_url ... ok
+  - team::remotes::tests::parses_gh_parent_repo_from_owner_and_name_or_url ... ok
+  - team::remotes::tests::format_gh_repo_arg_rejects_flag_injection_and_incomplete_paths ... ok
+  - team::remotes::tests::real_git_fork_repo_matches_upstream_for_reviewer_and_author ... ok
+
+- Command: cargo check --manifest-path src-tauri/Cargo.toml
+- Result : PASS (0 errors, 0 warnings; 11.33s)
+
+[Frontend]
+- Command: npm run test
+- Result : PASS (33 test files, 147 passed; 4.09s)
+
+- Command: npm run build (tsc && vite build)
+- Result : PASS (0 TypeScript errors, 1730 modules built in 4.40s)
+
+============================================================
+3. Performance / Memory / CPU Audit
+============================================================
+- Process Spawns:
+  - Standard org repos & `upstream`-configured forks: 1x `git remote -v` per project (same spawn count as previous `git remote get-url origin`), 0x `gh` calls.
+  - Pure single-remote personal forks (no `upstream`, owner == github_id): 1x `gh repo view --json parent` per app lifetime (cached thereafter).
+- CPU / Concurrency:
+  - `scan_project_remotes` uses `tokio::sync::Semaphore(4)` to cap concurrent `git` subprocesses, avoiding CPU/AV spikes on multi-project workspaces.
+  - Zero polling loops added; scanning runs only on connect/reconnect/project-change events.
+- Memory:
+  - `FORK_PARENT_CACHE` is bounded at `MAX_FORK_CACHE_ENTRIES = 256` (~20 KB upper bound).
+  - No extra allocations or frontend re-renders introduced.

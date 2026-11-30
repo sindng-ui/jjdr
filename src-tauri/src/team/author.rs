@@ -10,6 +10,7 @@ use tokio::process::Command;
 
 use crate::git::inspect::build_git_command;
 use crate::team::identity::extract_host_from_normalized_repo;
+use crate::team::remotes::format_gh_repo_arg;
 
 pub const TRACK_B_MAX_AGE_MS: i64 = 15 * 60 * 1000;
 pub const TRACK_B_CLOCK_SKEW_MS: i64 = 5 * 60 * 1000;
@@ -357,6 +358,9 @@ pub async fn fetch_pr_for_author_review(
         "--json",
         "number,url,title,state,isDraft,createdAt,baseRefName,headRefName,headRefOid,author,reviewRequests",
     ]);
+    if let Some(repo_arg) = format_gh_repo_arg(normalized_repo_url) {
+        cmd.args(["--repo", &repo_arg]);
+    }
     if let Some(host) = extract_host_from_normalized_repo(normalized_repo_url) {
         if !host.eq_ignore_ascii_case("github.com") {
             cmd.env("GH_HOST", host);
@@ -469,6 +473,9 @@ pub async fn list_my_open_prs_via_gh(
         "--json",
         "number,url,title,isDraft,baseRefName,headRefName,headRefOid,updatedAt,reviewRequests",
     ]);
+    if let Some(repo_arg) = format_gh_repo_arg(normalized_repo_url) {
+        cmd.args(["--repo", &repo_arg]);
+    }
     if let Some(host) = extract_host_from_normalized_repo(normalized_repo_url) {
         if !host.eq_ignore_ascii_case("github.com") {
             cmd.env("GH_HOST", host);
@@ -538,6 +545,9 @@ pub async fn assign_pr_reviewers_via_gh(
         "--add-reviewer",
         &reviewers.join(","),
     ]);
+    if let Some(repo_arg) = format_gh_repo_arg(normalized_repo_url) {
+        cmd.args(["--repo", &repo_arg]);
+    }
     if let Some(host) = extract_host_from_normalized_repo(normalized_repo_url) {
         if !host.eq_ignore_ascii_case("github.com") {
             cmd.env("GH_HOST", host);

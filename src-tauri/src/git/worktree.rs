@@ -256,22 +256,31 @@ pub async fn create_detached_pr_worktree(
     pr_number: u64,
     head_sha: &str,
     short_id: &str,
+    fetch_remote: Option<&str>,
 ) -> Result<String, String> {
     let root = PathBuf::from(repo_path);
     let target_dir = build_auto_review_worktree_dir(&root, pr_number, short_id);
     let target_str = target_dir.to_string_lossy().to_string();
 
+    let remote_target = fetch_remote
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("origin");
+    if remote_target.starts_with('-') {
+        return Err(format!("Invalid git fetch remote: '{}'", remote_target));
+    }
+
     let pr_ref = format!("pull/{}/head", pr_number);
-    let fetched = run_git(&root, &["fetch", "--no-tags", "origin", &pr_ref]).await;
+    let fetched = run_git(&root, &["fetch", "--no-tags", remote_target, &pr_ref]).await;
     if fetched.is_err() {
         // Fallback: fetch explicit commit SHA if PR refspec is unavailable on host
         let sha = head_sha.trim();
         if sha.is_empty() {
             return Err(fetched.unwrap_err());
         }
-        run_git(&root, &["fetch", "--no-tags", "origin", sha])
+        run_git(&root, &["fetch", "--no-tags", remote_target, sha])
             .await
-            .map_err(|e2| format!("git fetch PR #{} failed: {}; fallback sha failed: {}", pr_number, fetched.unwrap_err(), e2))?;
+            .map_err(|e2| format!("git fetch PR #{} from {} failed: {}; fallback sha failed: {}", pr_number, remote_target, fetched.unwrap_err(), e2))?;
     }
 
     run_git(

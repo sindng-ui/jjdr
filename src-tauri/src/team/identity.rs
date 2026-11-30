@@ -1,11 +1,11 @@
 use std::path::Path;
 
-use relay_protocol::{normalize_github_id, normalize_repo_list, normalize_repo_url};
+use relay_protocol::normalize_github_id;
 use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::git::inspect::build_git_command;
 use crate::store::projects::ProjectConfig;
+use crate::team::remotes::collect_all_project_repo_urls;
 
 /// Load or create a stable per-PC UUID stored in `<config_dir>/device_id.txt`.
 pub fn load_or_create_device_id(config_dir: &Path) -> String {
@@ -31,26 +31,18 @@ pub fn extract_host_from_normalized_repo(norm_repo: &str) -> Option<String> {
     Some(host.to_string())
 }
 
-/// Collect canonical normalized `origin` remote URLs across all configured jjdr projects.
+/// Collect canonical normalized remote URLs (`origin`, `upstream`, etc.) across all configured jjdr projects.
 pub async fn collect_project_repo_urls(projects: &[ProjectConfig]) -> Vec<String> {
-    let mut raw_urls = Vec::with_capacity(projects.len());
-    for proj in projects {
-        let path = Path::new(&proj.repo_path);
-        if !path.exists() {
-            continue;
-        }
-        let mut cmd = build_git_command(path);
-        cmd.args(["remote", "get-url", "origin"]);
-        if let Ok(output) = cmd.output().await {
-            if output.status.success() {
-                let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if let Some(norm) = normalize_repo_url(&url) {
-                    raw_urls.push(norm);
-                }
-            }
-        }
-    }
-    normalize_repo_list(raw_urls)
+    collect_all_project_repo_urls(projects, None).await
+}
+
+/// Collect canonical normalized remote URLs across all configured jjdr projects, additionally
+/// resolving cached upstream parent repos for single-remote personal forks owned by `my_github_id`.
+pub async fn collect_project_repo_urls_for_user(
+    projects: &[ProjectConfig],
+    my_github_id: Option<&str>,
+) -> Vec<String> {
+    collect_all_project_repo_urls(projects, my_github_id).await
 }
 
 /// Auto-detect corporate GitHub / GHE login via a single `gh api user --jq .login` invocation.
