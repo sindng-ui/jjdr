@@ -128,7 +128,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     };
   }, []);
 
-  // Lifecycle for procedural Chill Soundscape (lazy start, instant fade-out & teardown when off/hidden)
+  // Lifecycle A: mount/stop engine and global visibility/unlock listeners only when soundActive flips
   useEffect(() => {
     if (!soundActive) {
       audioEngineRef.current?.stop();
@@ -158,6 +158,20 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     window.addEventListener("pointerdown", onUnlockGesture, { once: true });
     window.addEventListener("keydown", onUnlockGesture, { once: true });
 
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pointerdown", onUnlockGesture);
+      window.removeEventListener("keydown", onUnlockGesture);
+    };
+  }, [soundActive]);
+
+  // Lifecycle B: sync audio parameters cleanly without churning DOM listeners
+  useEffect(() => {
+    if (!soundActive) return;
+    const engine = audioEngineRef.current;
+    if (!engine) return;
+    engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+
     // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active (Custom Photo or Motion OFF)
     let slowTimer: ReturnType<typeof setInterval> | null = null;
     if (!pixelScene || !config.motion) {
@@ -169,9 +183,6 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     }
 
     return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pointerdown", onUnlockGesture);
-      window.removeEventListener("keydown", onUnlockGesture);
       if (slowTimer !== null) clearInterval(slowTimer);
     };
   }, [
@@ -185,7 +196,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     resolvedMood,
   ]);
 
-  // Pixel art renderer loop
+  // Pixel art renderer loop: true 12fps timer->rAF scheduler with 0 wakeups when hidden
   useEffect(() => {
     if (!pixelScene) return;
     const canvas = canvasRef.current;
@@ -211,13 +222,34 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     if (!config.motion) return;
 
     let rafId = 0;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
     let lastDraw = performance.now();
+    let stopped = false;
 
-    const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
-      if (document.hidden) return;
-      if (now - lastDraw < FRAME_INTERVAL_MS) return;
-      const dt = Math.min(0.15, (now - lastDraw) / 1000);
+    const cancelPending = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (stopped || document.hidden) return;
+      timerId = setTimeout(() => {
+        timerId = null;
+        if (stopped || document.hidden) return;
+        rafId = requestAnimationFrame(drawFrame);
+      }, FRAME_INTERVAL_MS);
+    };
+
+    const drawFrame = (now: number) => {
+      rafId = 0;
+      if (stopped || document.hidden) return;
+      const dt = Math.min(0.15, Math.max(0, (now - lastDraw) / 1000));
       elapsedRef.current += dt;
       lastDraw = now;
       drawChillPixelScene(
@@ -234,10 +266,29 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
           audioParamsRef.current
         );
       }
+      scheduleNext();
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelPending();
+      } else if (!stopped) {
+        lastDraw = performance.now();
+        cancelPending();
+        rafId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!document.hidden) {
+      scheduleNext();
+    }
+
+    return () => {
+      stopped = true;
+      cancelPending();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [pixelScene, resolvedMood, config.monsters, config.snow, config.motion]);
 
   if (config.scene === "none") return null;

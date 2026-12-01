@@ -28,6 +28,7 @@ pub struct TerminalStateHub {
     full_sync_pending: RwLock<bool>,
     preview_tx: mpsc::UnboundedSender<String>,
     preview_rx: tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    dirty_notify: Notify,
     reconnect_notify: Notify,
     reconnect_seq_tx: watch::Sender<u64>,
 }
@@ -47,9 +48,23 @@ impl TerminalStateHub {
             full_sync_pending: RwLock::new(true),
             preview_tx,
             preview_rx: tokio::sync::Mutex::new(Some(preview_rx)),
+            dirty_notify: Notify::new(),
             reconnect_notify: Notify::new(),
             reconnect_seq_tx,
         })
+    }
+
+    pub fn notify_dirty(&self) {
+        self.dirty_notify.notify_one();
+    }
+
+    pub async fn get_terminal_and_preview(
+        &self,
+        addr: &str,
+    ) -> (Option<Terminal>, Option<TerminalPreview>) {
+        let term = self.terminals.read().await.get(addr).cloned();
+        let preview = self.previews.read().await.get(addr).cloned();
+        (term, preview)
     }
 
     pub fn request_reconnect(&self) {
@@ -95,6 +110,7 @@ impl TerminalStateHub {
         drop(map);
 
         self.dirty_terminals.write().await.insert(addr.clone());
+        self.notify_dirty();
         if should_preview {
             self.request_preview(addr.clone());
         }
@@ -112,6 +128,7 @@ impl TerminalStateHub {
         };
         if changed {
             self.dirty_terminals.write().await.insert(addr.to_string());
+            self.notify_dirty();
         }
     }
 
@@ -126,6 +143,7 @@ impl TerminalStateHub {
         };
         if changed {
             self.dirty_terminals.write().await.insert(addr.to_string());
+            self.notify_dirty();
         }
     }
 
@@ -140,6 +158,7 @@ impl TerminalStateHub {
         };
         if changed {
             self.dirty_terminals.write().await.insert(addr.to_string());
+            self.notify_dirty();
         }
     }
 
@@ -165,6 +184,7 @@ impl TerminalStateHub {
                 .write()
                 .await
                 .insert(matched_addr.clone());
+            self.notify_dirty();
             if should_preview {
                 self.request_preview(matched_addr);
             }
@@ -188,6 +208,7 @@ impl TerminalStateHub {
             };
             self.previews.write().await.insert(addr.clone(), preview);
             self.dirty_previews.write().await.insert(addr);
+            self.notify_dirty();
         }
     }
 
@@ -268,6 +289,9 @@ impl TerminalStateHub {
                             dirty.insert(addr.clone());
                         }
                     }
+                    if !dirty.is_empty() {
+                        self.notify_dirty();
+                    }
                 }
             }
         }
@@ -293,6 +317,7 @@ impl TerminalStateHub {
         }
         *self.seq.write().await = seq;
         *self.full_sync_pending.write().await = true;
+        self.notify_dirty();
     }
 
     pub async fn apply_event(&self, raw: &Value, app: &AppHandle) {
@@ -333,6 +358,7 @@ impl TerminalStateHub {
                     self.previews.write().await.remove(&addr);
                     self.gemini_state.write().await.remove_terminal(&addr);
                     self.removed_terminals.write().await.insert(addr);
+                    self.notify_dirty();
                 }
                 return;
             }
@@ -351,6 +377,7 @@ impl TerminalStateHub {
                 );
                 self.terminals.write().await.insert(addr.clone(), term);
                 self.dirty_terminals.write().await.insert(addr.clone());
+                self.notify_dirty();
                 if trigger_preview {
                     self.request_preview(addr);
                 }
@@ -415,6 +442,7 @@ impl TerminalStateHub {
                     engine.overlay_terminal(term);
                 }
                 self.dirty_terminals.write().await.insert(addr.clone());
+                self.notify_dirty();
                 if trigger_preview {
                     self.request_preview(addr);
                 }
@@ -507,11 +535,12 @@ pub fn spawn_herdr_supervisor(
     let client_emit = client.clone();
     let hub_emit = hub.clone();
     tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_millis(30));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_connected: Option<bool> = None;
+        // Perform one immediate initial flush, then sleep silently until state changes.
+        hub_emit.notify_dirty();
         loop {
-            ticker.tick().await;
+            hub_emit.dirty_notify.notified().await;
+            tokio::time::sleep(Duration::from_millis(30)).await;
             hub_emit
                 .flush_batch(&app_emit, &client_emit, &mut last_connected)
                 .await;

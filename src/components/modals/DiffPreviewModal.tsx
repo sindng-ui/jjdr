@@ -1,8 +1,25 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileDiff, X } from "lucide-react";
 import { useUiStore } from "../../store/useUiStore";
 import { fetchWorktreeDiff } from "../../services/tauriBridge";
 import type { DiffDetail } from "../../types/domain";
+
+function getDiffLineClass(line: string): string {
+  if (line.startsWith("+") && !line.startsWith("+++")) {
+    return "text-emerald-300 bg-emerald-500/15";
+  }
+  if (line.startsWith("-") && !line.startsWith("---")) {
+    return "text-rose-300 bg-rose-500/15";
+  }
+  if (line.startsWith("@@")) {
+    return "text-sky-300 bg-sky-500/15";
+  }
+  if (line.startsWith("diff --git")) {
+    return "text-amber-300 font-bold";
+  }
+  return "text-slate-200";
+}
 
 export const DiffPreviewModal = React.memo(function DiffPreviewModal() {
   const target = useUiStore((s) => s.diffTarget);
@@ -10,17 +27,45 @@ export const DiffPreviewModal = React.memo(function DiffPreviewModal() {
   const [detail, setDetail] = useState<DiffDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!target) return;
+    if (!target) {
+      setDetail(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
     setLoading(true);
     setError(null);
     setDetail(null);
     void fetchWorktreeDiff(target.projectId, target.worktreePath)
-      .then((res) => setDetail(res))
-      .catch((err) => setError(String(err)))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setDetail(res);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [target]);
+
+  const diffLines = useMemo(() => {
+    if (!detail || detail.diff_text.trim().length === 0) return [];
+    return detail.diff_text.split("\n");
+  }, [detail]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: diffLines.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 20,
+    overscan: 24,
+  });
 
   if (!target) return null;
 
@@ -63,34 +108,37 @@ export const DiffPreviewModal = React.memo(function DiffPreviewModal() {
         </div>
 
         <div
+          ref={scrollRef}
           className="flex-1 overflow-auto p-4 font-mono-code text-xs leading-5 text-slate-200"
           style={{ background: "var(--term-bg)" }}
         >
           {loading && <div className="text-slate-400">Loading diff...</div>}
           {error && <div className="text-rose-400">{error}</div>}
-          {detail && detail.diff_text.trim().length === 0 && (
+          {detail && diffLines.length === 0 && (
             <div className="text-slate-400">
               No diff lines found (working tree clean).
             </div>
           )}
-          {detail &&
-            detail.diff_text.split("\n").map((line, i) => {
-              let cls = "text-slate-200";
-              if (line.startsWith("+") && !line.startsWith("+++")) {
-                cls = "text-emerald-300 bg-emerald-500/15";
-              } else if (line.startsWith("-") && !line.startsWith("---")) {
-                cls = "text-rose-300 bg-rose-500/15";
-              } else if (line.startsWith("@@")) {
-                cls = "text-sky-300 bg-sky-500/15";
-              } else if (line.startsWith("diff --git")) {
-                cls = "text-amber-300 font-bold mt-2";
-              }
-              return (
-                <div key={i} className={`px-2 rounded whitespace-pre ${cls}`}>
-                  {line}
-                </div>
-              );
-            })}
+          {diffLines.length > 0 && (
+            <div
+              className="relative min-w-max"
+              style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+            >
+              {rowVirtualizer.getVirtualItems().map((vRow) => {
+                const line = diffLines[vRow.index];
+                const cls = getDiffLineClass(line);
+                return (
+                  <div
+                    key={vRow.key}
+                    className={`absolute top-0 left-0 right-0 px-2 rounded whitespace-pre leading-5 h-5 ${cls}`}
+                    style={{ transform: `translateY(${vRow.start}px)` }}
+                  >
+                    {line}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

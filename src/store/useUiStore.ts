@@ -9,7 +9,7 @@ import type {
 import {
   readStoredRadarColumnWidth,
   readStoredRadarLayout,
-  writeStoredRadarColumnWidth,
+  writeStoredRadarColumnWidthDebounced,
   writeStoredRadarLayout,
   type RadarLayoutMode,
 } from "../utils/radarLayout";
@@ -329,7 +329,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set({ radarLayoutMode });
   },
   setRadarColumnWidthPx: (radarColumnWidthPx) => {
-    writeStoredRadarColumnWidth(radarColumnWidthPx);
+    writeStoredRadarColumnWidthDebounced(radarColumnWidthPx);
     set({ radarColumnWidthPx });
   },
   setRadarFocusSlideDir: (radarFocusSlideDir) => set({ radarFocusSlideDir }),

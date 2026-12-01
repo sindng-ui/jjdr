@@ -246,12 +246,16 @@ pub async fn inspect_worktree_changes(
         }
     }
 
-    let (mut added, mut deleted) = parse_numstat(
-        &run_git(wt_path, &["diff", "--numstat", "HEAD"])
-            .await
-            .unwrap_or_default(),
-        &mut changed_set,
-    );
+    let (mut added, mut deleted) = if dirty_count > 0 {
+        parse_numstat(
+            &run_git(wt_path, &["diff", "--numstat", "HEAD"])
+                .await
+                .unwrap_or_default(),
+            &mut changed_set,
+        )
+    } else {
+        (0, 0)
+    };
 
     if !is_main {
         let range = format!("{}...HEAD", default_branch);

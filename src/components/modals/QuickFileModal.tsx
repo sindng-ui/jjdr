@@ -142,6 +142,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
   const [activeIdx, setActiveIdx] = useState(0);
   const reqGenRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const didInitOpenRef = useRef(false);
 
   const activeScope = useMemo<TargetScope | null>(() => {
     if (!scopeKey) return defaultScope;
@@ -153,9 +154,15 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     );
   }, [scopeKey, scopes, defaultScope]);
 
-  // Reset modal state on open
+  // Reset modal state only on open transition (never wipe query on background git poll updates)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      didInitOpenRef.current = false;
+      setMatches([]);
+      return;
+    }
+    if (didInitOpenRef.current) return;
+    didInitOpenRef.current = true;
     setQuery("");
     setRegexError(null);
     setMatchMode("fuzzy");

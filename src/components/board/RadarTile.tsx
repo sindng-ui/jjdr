@@ -85,13 +85,20 @@ export const RadarTile = React.memo(function RadarTile({
   const isAutoReviewWt = useAppStore((s) =>
     Boolean(s.autoReviewJobsByWorktree[normWtPath])
   );
-  const authoredReviews = useAppStore((s) => s.authoredReviews);
 
   const prNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
   const prUrl = cardMeta?.pr_url ?? autoMission?.prUrl ?? null;
+  // Subscribe only to this card's PR or branch bucket instead of the entire authoredReviews array
+  const candidateReviews = useAppStore((s) => {
+    if (!teamEnabled || isAutoReviewWt) return undefined;
+    if (prNumber !== null) return s.authoredReviewsByPr[prNumber];
+    return worktree.branch
+      ? s.authoredReviewsByBranch[worktree.branch]
+      : undefined;
+  });
   const authoredReview =
-    teamEnabled && !isAutoReviewWt && authoredReviews.length > 0
-      ? findAuthoredReviewForCard(authoredReviews, {
+    candidateReviews && candidateReviews.length > 0
+      ? findAuthoredReviewForCard(candidateReviews, {
           prNumber,
           prUrl,
           branch: worktree.branch,

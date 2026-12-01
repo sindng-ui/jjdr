@@ -281,7 +281,12 @@ fn score_regex_path(path: &str, re: &Regex) -> Option<i32> {
 }
 
 fn score_glob_tokens(path: &str, tokens: &[CompiledToken]) -> Option<i32> {
-    let lower_path = path.to_lowercase();
+    let lower_cow: std::borrow::Cow<str> = if path.bytes().any(|b| b.is_ascii_uppercase() || b >= 0x80) {
+        std::borrow::Cow::Owned(path.to_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
+    let lower_path = lower_cow.as_ref();
     let basename_start = lower_path.rfind('/').map(|i| i + 1).unwrap_or(0);
     let basename = &lower_path[basename_start..];
 
@@ -295,7 +300,7 @@ fn score_glob_tokens(path: &str, tokens: &[CompiledToken]) -> Option<i32> {
                     } else {
                         return None;
                     }
-                } else if re.is_match(&lower_path) {
+                } else if re.is_match(lower_path) {
                     total_score += 180;
                 } else {
                     return None;
@@ -304,7 +309,7 @@ fn score_glob_tokens(path: &str, tokens: &[CompiledToken]) -> Option<i32> {
             CompiledToken::Fuzzy(needle) => {
                 if let Some(bn) = match_single_token(basename, needle) {
                     total_score += bn + 60;
-                } else if let Some(full) = match_single_token(&lower_path, needle) {
+                } else if let Some(full) = match_single_token(lower_path, needle) {
                     total_score += full;
                 } else {
                     return None;
@@ -312,7 +317,7 @@ fn score_glob_tokens(path: &str, tokens: &[CompiledToken]) -> Option<i32> {
             }
         }
     }
-    let depth = lower_path.matches('/').count() as i32;
+    let depth = lower_path.as_bytes().iter().filter(|&&b| b == b'/').count() as i32;
     total_score -= depth * 8 + (lower_path.len().min(120) as i32) / 4;
     Some(total_score)
 }
@@ -349,12 +354,12 @@ pub fn score_and_collect(
         };
     }
 
-    let mut scored: Vec<FileMatchItem> = Vec::with_capacity(limit.min(128));
+    let mut scored: Vec<(i32, &str)> = Vec::with_capacity(limit.min(256));
 
-    let mut consider = |path: &str| {
-        let opt_score = match &plan {
+    let score_one = |path: &str| -> Option<i32> {
+        match &plan {
             QueryPlan::Empty => {
-                let depth = path.matches('/').count() as i32;
+                let depth = path.as_bytes().iter().filter(|&&b| b == b'/').count() as i32;
                 let md_bonus = if is_markdown_ext(path) { 15 } else { 0 };
                 Some(100 - depth * 12 + md_bonus - (path.len().min(80) as i32 / 4))
             }
@@ -362,12 +367,6 @@ pub fn score_and_collect(
             QueryPlan::Glob(tokens) => score_glob_tokens(path, tokens),
             QueryPlan::Fuzzy(tokens) => fuzzy_score_path(path, tokens),
             QueryPlan::RegexError(_) => None,
-        };
-        if let Some(score) = opt_score {
-            scored.push(FileMatchItem {
-                path: path.to_string(),
-                score,
-            });
         }
     };
 
@@ -377,30 +376,55 @@ pub fn score_and_collect(
                 continue;
             }
         }
-        consider(f);
+        if let Some(score) = score_one(f.as_str()) {
+            scored.push((score, f.as_str()));
+        }
     }
     for f in added_slice {
-        consider(f);
+        if let Some(score) = score_one(f.as_str()) {
+            scored.push((score, f.as_str()));
+        }
     }
 
-    scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.path.cmp(&b.path)));
-    scored.truncate(limit);
+    let cmp = |a: &(i32, &str), b: &(i32, &str)| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1));
+    if scored.len() > limit && limit > 0 {
+        scored.select_nth_unstable_by(limit - 1, cmp);
+        scored.truncate(limit);
+    }
+    scored.sort_unstable_by(cmp);
+
+    let matches = scored
+        .into_iter()
+        .map(|(score, path)| FileMatchItem {
+            path: path.to_string(),
+            score,
+        })
+        .collect();
+
     MatchCollection {
         total_indexed,
-        matches: scored,
+        matches,
         match_mode,
         regex_error: None,
     }
 }
 
 fn is_markdown_ext(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".mdx")
+    let bytes = path.as_bytes();
+    let len = bytes.len();
+    (len >= 3 && bytes[len - 3..].eq_ignore_ascii_case(b".md"))
+        || (len >= 9 && bytes[len - 9..].eq_ignore_ascii_case(b".markdown"))
+        || (len >= 4 && bytes[len - 4..].eq_ignore_ascii_case(b".mdx"))
 }
 
 /// VS Code-inspired fuzzy path matcher supporting multi-token queries with basename priority.
 pub fn fuzzy_score_path(path: &str, tokens: &[String]) -> Option<i32> {
-    let lower_path = path.to_lowercase();
+    let lower_cow: std::borrow::Cow<str> = if path.bytes().any(|b| b.is_ascii_uppercase() || b >= 0x80) {
+        std::borrow::Cow::Owned(path.to_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
+    let lower_path = lower_cow.as_ref();
     let basename_start = lower_path.rfind('/').map(|i| i + 1).unwrap_or(0);
     let basename = &lower_path[basename_start..];
 
@@ -409,7 +433,7 @@ pub fn fuzzy_score_path(path: &str, tokens: &[String]) -> Option<i32> {
     for token in tokens {
         if let Some(bn_score) = match_single_token(basename, token) {
             total_score += bn_score + 60;
-        } else if let Some(full_score) = match_single_token(&lower_path, token) {
+        } else if let Some(full_score) = match_single_token(lower_path, token) {
             total_score += full_score;
         } else {
             return None;
@@ -440,30 +464,31 @@ fn match_single_token(haystack: &str, needle: &str) -> Option<i32> {
         return Some(100 + boundary_bonus - (pos.min(50) as i32));
     }
 
-    let h_chars: Vec<char> = haystack.chars().collect();
-    let mut hi = 0usize;
+    let mut h_iter = haystack.chars().enumerate();
     let mut score: i32 = 20;
     let mut prev_match: Option<usize> = None;
+    let mut prev_hc: Option<char> = None;
 
     for nc in needle.chars() {
-        let mut found = None;
-        for (idx, &hc) in h_chars.iter().enumerate().skip(hi) {
+        let mut found: Option<(usize, Option<char>)> = None;
+        for (idx, hc) in h_iter.by_ref() {
             if hc == nc {
-                found = Some(idx);
+                found = Some((idx, prev_hc));
+                prev_hc = Some(hc);
                 break;
             }
+            prev_hc = Some(hc);
         }
-        let pos = found?;
+        let (pos, before) = found?;
         if let Some(prev) = prev_match {
             if pos == prev + 1 {
                 score += 14;
             }
         }
-        if pos == 0 || matches!(h_chars[pos - 1], '/' | '_' | '-' | '.' | ' ') {
+        if pos == 0 || matches!(before, Some('/' | '_' | '-' | '.' | ' ')) {
             score += 18;
         }
         prev_match = Some(pos);
-        hi = pos + 1;
     }
 
     Some(score)

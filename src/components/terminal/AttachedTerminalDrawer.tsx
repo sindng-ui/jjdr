@@ -370,7 +370,7 @@ export const AttachedTerminalDrawer = React.memo(
           className="group w-2.5 -ml-1 mr-0.5 flex items-center justify-center cursor-col-resize shrink-0 select-none"
         >
           <div
-            className="w-1 h-14 rounded-full transition-all group-hover:h-24"
+            className="w-1 h-14 rounded-full transition-transform group-hover:scale-y-150"
             style={{
               background: resizing ? "var(--accent)" : "var(--pill-border)",
               opacity: resizing ? 1 : 0.65,

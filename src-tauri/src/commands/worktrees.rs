@@ -220,6 +220,8 @@ pub async fn teardown_worktree(
 
     let herdr = state.herdr.clone();
     let hub = state.hub.clone();
+    let file_index = state.file_index.clone();
+    let symbol_index = state.symbol_index.clone();
     let project_id = input.project_id.clone();
     let repo_path = proj.repo_path.clone();
     let default_branch = proj.default_branch.clone();
@@ -282,6 +284,8 @@ pub async fn teardown_worktree(
         )
         .await;
 
+        file_index.evict_worktree(&project_id, &norm_wt).await;
+        symbol_index.evict_worktree(&project_id, &norm_wt).await;
         hub.sync_terminals_now(&herdr).await;
 
         let latest = list_worktrees_with_status(&repo_path, Some(&default_branch))

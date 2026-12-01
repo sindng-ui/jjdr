@@ -31,21 +31,30 @@ import {
 
 interface SessionCardProps {
   session: EnrichedSession;
-  selected: boolean;
-  attached: boolean;
 }
 
 export const SessionCard = React.memo(function SessionCard({
   session,
-  selected,
-  attached,
 }: SessionCardProps) {
+  const cardKey = cardKeyForSession(session);
   const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
   const cardMeta = useAppStore(
     (s) => s.worktreeMeta[normalizePath(session.worktreePath)]
   );
 
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
+  // Atomic boolean selectors so moving focus or attaching only re-renders the 2 affected cards
+  const selected = useUiStore(
+    (s) => s.selectedCardKey === cardKey || s.selectedAddress === session.address
+  );
+  const attached = useUiStore((s) => {
+    if (!s.attachedAddress) return false;
+    if (s.attachedAddress === session.address) return true;
+    const matched = useAppStore
+      .getState()
+      .computed.allSessions.find((item) => item.address === s.attachedAddress);
+    return matched ? cardKeyForSession(matched) === cardKey : false;
+  });
+
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
@@ -58,7 +67,6 @@ export const SessionCard = React.memo(function SessionCard({
   const { terminal, worktree, bucket } = session;
   const isLive = terminal.state === "live";
   const displayName = cardMeta?.display_name?.trim() || "";
-  const cardKey = cardKeyForSession(session);
   const tabCount = session.worktreeSessionCount ?? 1;
 
   const lastSummary =
@@ -111,7 +119,7 @@ export const SessionCard = React.memo(function SessionCard({
       onClick={() => {
         setSelectedCardKey(cardKey);
         setSelectedAddress(session.address);
-        if (attachedAddress && isLive) {
+        if (useUiStore.getState().attachedAddress && isLive) {
           setAttachedAddress(session.address);
           requestTerminalFocus();
         }

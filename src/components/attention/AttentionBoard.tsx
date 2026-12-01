@@ -8,20 +8,10 @@ import type { EnrichedSession } from "../../types/domain";
 
 export const AttentionBoard = React.memo(function AttentionBoard() {
   const byBucket = useAppStore((s) => s.computed.byBucket);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
   const total = useAppStore((s) => s.computed.counts.total);
   const globalTotal = useAppStore((s) => s.computed.globalCounts.total);
   const projects = useAppStore((s) => s.projects);
 
-  const selectedAddress = useUiStore((s) => s.selectedAddress);
-  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-
-  const attachedCardKey = React.useMemo(() => {
-    if (!attachedAddress) return null;
-    const match = allSessions.find((s) => s.address === attachedAddress);
-    return match ? cardKeyForSession(match) : null;
-  }, [allSessions, attachedAddress]);
   const idleCollapsed = useUiStore((s) => s.idleCollapsed);
   const toggleIdleCollapsed = useUiStore((s) => s.toggleIdleCollapsed);
   const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
@@ -91,30 +81,18 @@ export const AttentionBoard = React.memo(function AttentionBoard() {
         title="Action Required"
         dotColor="var(--action-fg)"
         items={byBucket.needs_you}
-        selectedAddress={selectedAddress}
-        selectedCardKey={selectedCardKey}
-        attachedAddress={attachedAddress}
-        attachedCardKey={attachedCardKey}
       />
 
       <Section
         title="Ready"
         dotColor="var(--ready-fg)"
         items={byBucket.ready}
-        selectedAddress={selectedAddress}
-        selectedCardKey={selectedCardKey}
-        attachedAddress={attachedAddress}
-        attachedCardKey={attachedCardKey}
       />
 
       <Section
         title="Running"
         dotColor="var(--run-fg)"
         items={byBucket.running}
-        selectedAddress={selectedAddress}
-        selectedCardKey={selectedCardKey}
-        attachedAddress={attachedAddress}
-        attachedCardKey={attachedCardKey}
       />
 
       {byBucket.idle.length > 0 && (
@@ -133,21 +111,9 @@ export const AttentionBoard = React.memo(function AttentionBoard() {
           </button>
           {!idleCollapsed && (
             <div className="space-y-3">
-              {byBucket.idle.map((s) => {
-                const ck = cardKeyForSession(s);
-                return (
-                  <SessionCard
-                    key={ck}
-                    session={s}
-                    selected={
-                      selectedCardKey === ck || selectedAddress === s.address
-                    }
-                    attached={
-                      attachedCardKey === ck || attachedAddress === s.address
-                    }
-                  />
-                );
-              })}
+              {byBucket.idle.map((s) => (
+                <SessionCard key={cardKeyForSession(s)} session={s} />
+              ))}
             </div>
           )}
         </section>
@@ -160,20 +126,12 @@ interface SectionProps {
   title: string;
   dotColor: string;
   items: EnrichedSession[];
-  selectedAddress: string | null;
-  selectedCardKey: string | null;
-  attachedAddress: string | null;
-  attachedCardKey: string | null;
 }
 
 const Section = React.memo(function Section({
   title,
   dotColor,
   items,
-  selectedAddress,
-  selectedCardKey,
-  attachedAddress,
-  attachedCardKey,
 }: SectionProps) {
   if (items.length === 0) return null;
   return (
@@ -197,21 +155,9 @@ const Section = React.memo(function Section({
         </span>
       </div>
       <div className="space-y-3">
-        {items.map((s) => {
-          const ck = cardKeyForSession(s);
-          return (
-            <SessionCard
-              key={ck}
-              session={s}
-              selected={
-                selectedCardKey === ck || selectedAddress === s.address
-              }
-              attached={
-                attachedCardKey === ck || attachedAddress === s.address
-              }
-            />
-          );
-        })}
+        {items.map((s) => (
+          <SessionCard key={cardKeyForSession(s)} session={s} />
+        ))}
       </div>
     </section>
   );

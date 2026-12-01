@@ -228,27 +228,69 @@ function drawResortBeachScene(
   ctx: CanvasRenderingContext2D,
   mood: ResolvedChillMood,
   t: number,
-  _opts: PixelSceneRenderOptions
+  _opts: PixelSceneRenderOptions,
+  cacheHolder?: ChillStaticCacheHolder
 ): void {
   const W = 240;
   const H = 135;
   const p = SERENE_COAST_PALETTES[mood];
   const horizon = 74;
+  const seaTop = horizon;
+  const sandTop = 114;
+  const seaH = sandTop - seaTop;
+  const sx = Math.floor(p.sunX * W);
+  const sy = Math.floor(p.sunY * H);
 
-  // 1. Banded pixel sky + subtle ordered dither seams
-  const bands = p.sky.length;
-  const bandH = horizon / bands;
-  for (let i = 0; i < bands; i++) {
-    const y0 = Math.floor(i * bandH);
-    const y1 = Math.ceil((i + 1) * bandH);
-    ctx.fillStyle = p.sky[i];
-    ctx.fillRect(0, y0, W, y1 - y0);
-    if (i < bands - 1) {
-      ctx.fillStyle = p.sky[i + 1];
-      for (let x = 0; x < W; x += 2) {
-        ctx.fillRect(x + (i % 2), y1 - 2, 1, 1);
+  const drawStaticBase = (target: CanvasRenderingContext2D) => {
+    // 1. Banded pixel sky + subtle ordered dither seams
+    const bands = p.sky.length;
+    const bandH = horizon / bands;
+    for (let i = 0; i < bands; i++) {
+      const y0 = Math.floor(i * bandH);
+      const y1 = Math.ceil((i + 1) * bandH);
+      target.fillStyle = p.sky[i];
+      target.fillRect(0, y0, W, y1 - y0);
+      if (i < bands - 1) {
+        target.fillStyle = p.sky[i + 1];
+        for (let x = 0; x < W; x += 2) {
+          target.fillRect(x + (i % 2), y1 - 2, 1, 1);
+        }
       }
     }
+
+    // 5. Distant pixel tropical islands on horizon
+    drawPixelHill(target, 152, horizon, 52, 11, p.islandFar);
+    drawPixelHill(target, 180, horizon, 44, 8, p.islandNear);
+    drawPixelHill(target, 26, horizon, 32, 6, p.islandNear);
+
+    // 6. Banded pixel ocean
+    const seaBands = p.sea.length;
+    for (let i = 0; i < seaBands; i++) {
+      const y0 = seaTop + Math.floor((i * seaH) / seaBands);
+      const y1 = seaTop + Math.ceil(((i + 1) * seaH) / seaBands);
+      target.fillStyle = p.sea[i];
+      target.fillRect(0, y0, W, y1 - y0);
+    }
+
+    // 9a. Static sandy beach shore
+    for (let i = 0; i < p.sand.length; i++) {
+      target.fillStyle = p.sand[i];
+      target.fillRect(0, sandTop + i * 7, W, 8);
+    }
+    return undefined;
+  };
+
+  const cached = getOrBakeStaticLayer(
+    cacheHolder,
+    `resort_beach:${mood}`,
+    W,
+    H,
+    drawStaticBase
+  );
+  if (cached) {
+    ctx.drawImage(cached.canvas, 0, 0);
+  } else {
+    drawStaticBase(ctx);
   }
 
   // 2. Twinkling pixel stars
@@ -264,8 +306,6 @@ function drawResortBeachScene(
   }
 
   // 3. Pixel Sun / Moon + stepped halo
-  const sx = Math.floor(p.sunX * W);
-  const sy = Math.floor(p.sunY * H);
   ctx.fillStyle = p.sunGlow;
   ctx.fillRect(sx - 13, sy - 9, 26, 18);
   ctx.fillRect(sx - 10, sy - 12, 20, 24);
@@ -291,23 +331,6 @@ function drawResortBeachScene(
     ctx.fillStyle = p.cloud;
     ctx.fillRect(cx + 3, cl.y + 1, cl.w - 6, 4);
     ctx.fillRect(cx + 8, cl.y - 2, cl.w - 16, 4);
-  }
-
-  // 5. Distant pixel tropical islands on horizon
-  drawPixelHill(ctx, 152, horizon, 52, 11, p.islandFar);
-  drawPixelHill(ctx, 180, horizon, 44, 8, p.islandNear);
-  drawPixelHill(ctx, 26, horizon, 32, 6, p.islandNear);
-
-  // 6. Banded pixel ocean
-  const seaBands = p.sea.length;
-  const seaTop = horizon;
-  const sandTop = 114;
-  const seaH = sandTop - seaTop;
-  for (let i = 0; i < seaBands; i++) {
-    const y0 = seaTop + Math.floor((i * seaH) / seaBands);
-    const y1 = seaTop + Math.ceil(((i + 1) * seaH) / seaBands);
-    ctx.fillStyle = p.sea[i];
-    ctx.fillRect(0, y0, W, y1 - y0);
   }
 
   // 7. Animated pixel sun/moon shimmer on water
@@ -337,12 +360,8 @@ function drawResortBeachScene(
   ctx.fillRect(boatX + 5, boatY - 5, 2, 4);
   ctx.fillRect(boatX + 7, boatY - 3, 2, 2);
 
-  // 9. Rolling pixel surf foam + sandy beach shore
+  // 9b. Rolling pixel surf foam
   const waveShift = Math.round(Math.sin(t * 1.6) * 2);
-  for (let i = 0; i < p.sand.length; i++) {
-    ctx.fillStyle = p.sand[i];
-    ctx.fillRect(0, sandTop + i * 7, W, 8);
-  }
   ctx.fillStyle = p.foam;
   for (let x = 0; x < W; x += 6) {
     const wy =
@@ -386,11 +405,43 @@ function drawCoastalTrainScene(
   ctx: CanvasRenderingContext2D,
   mood: ResolvedChillMood,
   t: number,
-  opts: PixelSceneRenderOptions
+  opts: PixelSceneRenderOptions,
+  cacheHolder?: ChillStaticCacheHolder
 ): void {
   const m = SUMMER_PALETTES[mood];
   const isNight = mood === "night";
   const horizon = 104;
+
+  const drawStaticTrack = (target: CanvasRenderingContext2D) => {
+    // Seaside railway track & catenary poles (transparent overlay above ocean)
+    px(target, 0, 134, PIXEL_W, 6, "#64748b");
+    px(target, 0, 133, PIXEL_W, 2, "#cbd5e1");
+    for (let x = 22; x < PIXEL_W; x += 64) {
+      px(target, x, 114, 2, 20, "#475569");
+      px(target, x - 3, 115, 8, 2, "#475569");
+    }
+    px(target, 0, 116, PIXEL_W, 1, "rgba(71, 85, 105, 0.55)");
+    return undefined;
+  };
+
+  const drawStaticHillAndFence = (target: CanvasRenderingContext2D) => {
+    const g1 = isNight ? "#14453a" : "#22a055";
+    const g3 = isNight ? "#0f332c" : "#15803d";
+    px(target, 0, 140, PIXEL_W, 40, g1);
+    px(target, 0, 158, PIXEL_W, 22, g3);
+    for (let x = 10; x < PIXEL_W; x += 22) px(target, x, 140, 2, 10, "#f8fafc");
+    px(target, 0, 143, PIXEL_W, 2, "#f8fafc");
+    px(target, 0, 147, PIXEL_W, 1, "#e2e8f0");
+  };
+
+  const cached = getOrBakeStaticLayer(
+    cacheHolder,
+    `coastal_train:${mood}`,
+    PIXEL_W,
+    PIXEL_H,
+    drawStaticTrack,
+    drawStaticHillAndFence
+  );
 
   drawSkyBands(ctx, m.sky, horizon, m.stars, isNight, m.sunX, m.sunY, m.sun, m.sunRing, t);
 
@@ -410,14 +461,11 @@ function drawCoastalTrainScene(
   px(ctx, yx, horizon + 12, 10, 2, "#ffffff");
   px(ctx, yx + 4, horizon + 5, 4, 7, "#ffffff");
 
-  // Seaside railway track & catenary poles
-  px(ctx, 0, 134, PIXEL_W, 6, "#64748b");
-  px(ctx, 0, 133, PIXEL_W, 2, "#cbd5e1");
-  for (let x = 22; x < PIXEL_W; x += 64) {
-    px(ctx, x, 114, 2, 20, "#475569");
-    px(ctx, x - 3, 115, 8, 2, "#475569");
+  if (cached) {
+    ctx.drawImage(cached.canvas, 0, 0);
+  } else {
+    drawStaticTrack(ctx);
   }
-  px(ctx, 0, 116, PIXEL_W, 1, "rgba(71, 85, 105, 0.55)");
 
   // Moving 2-car cream & emerald retro tram
   const trainX = Math.floor((t * 22) % (PIXEL_W + 140)) - 110;
@@ -434,20 +482,17 @@ function drawCoastalTrainScene(
   px(ctx, trainX + 42, 126, 4, 5, "#334155");
   drawCar(trainX + 46);
 
-  // Grassy wildflower hill foreground
-  const g1 = isNight ? "#14453a" : "#22a055";
+  // Grassy wildflower hill foreground (static base + fence from offscreen cache, swaying crest dynamic)
   const g2 = isNight ? "#1e5c4a" : "#4ade80";
-  const g3 = isNight ? "#0f332c" : "#15803d";
-  px(ctx, 0, 140, PIXEL_W, 40, g1);
+  if (cached?.foreCanvas) {
+    ctx.drawImage(cached.foreCanvas, 0, 0);
+  } else {
+    drawStaticHillAndFence(ctx);
+  }
   for (let x = 0; x < PIXEL_W; x += 4) {
     const swayY = Math.round(Math.sin(x * 0.14 + t * 2.5) * 1.2);
     px(ctx, x, 139 + swayY, 4, 4, g2);
   }
-  px(ctx, 0, 158, PIXEL_W, 22, g3);
-
-  for (let x = 10; x < PIXEL_W; x += 22) px(ctx, x, 140, 2, 10, "#f8fafc");
-  px(ctx, 0, 143, PIXEL_W, 2, "#f8fafc");
-  px(ctx, 0, 147, PIXEL_W, 1, "#e2e8f0");
 
   const flowerCols = ["#fde047", "#ffffff", "#fb7185", "#fef08a"];
   for (let i = 0; i < 28; i++) {
@@ -774,10 +819,10 @@ export function drawChillPixelScene(
 ): void {
   switch (scene) {
     case "resort_beach":
-      drawResortBeachScene(ctx, mood, elapsedSec, opts);
+      drawResortBeachScene(ctx, mood, elapsedSec, opts, cacheHolder);
       break;
     case "coastal_train":
-      drawCoastalTrainScene(ctx, mood, elapsedSec, opts);
+      drawCoastalTrainScene(ctx, mood, elapsedSec, opts, cacheHolder);
       break;
     case "alpine_chalet":
       drawAlpineChaletScene(ctx, mood, elapsedSec, opts, cacheHolder);

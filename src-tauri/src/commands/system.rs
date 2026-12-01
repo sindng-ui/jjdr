@@ -148,33 +148,37 @@ pub async fn window_start_dragging(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_in_explorer(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
+pub async fn open_in_explorer(path: String) -> Result<(), String> {
+    let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
         return Err("Path cannot be empty".into());
     }
-    #[cfg(windows)]
-    {
-        std::process::Command::new("explorer.exe")
-            .arg(trimmed.replace('/', "\\"))
-            .spawn()
-            .map_err(|e| format!("Failed to open Explorer: {}", e))?;
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open Finder: {}", e))?;
-        return Ok(());
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open file manager: {}", e))?;
-        return Ok(());
-    }
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            std::process::Command::new("explorer.exe")
+                .arg(trimmed.replace('/', "\\"))
+                .spawn()
+                .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open Finder: {}", e))?;
+            return Ok(());
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open file manager: {}", e))?;
+            return Ok(());
+        }
+    })
+    .await
+    .map_err(|e| format!("Explorer launcher task failed: {}", e))?
 }

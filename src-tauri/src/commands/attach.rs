@@ -181,8 +181,7 @@ pub async fn attach_terminal(
         let mut uncredited: u32 = 0;
         let started_at = tokio::time::Instant::now();
         let mut first_paint_done = false;
-        let mut flush_tick = tokio::time::interval(Duration::from_millis(16));
-        flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut flush_deadline: Option<tokio::time::Instant> = None;
 
         loop {
             tokio::select! {
@@ -201,6 +200,20 @@ pub async fn attach_terminal(
                                 if uncredited >= 8192 {
                                     let _ = client.send_frame(Frame::credit(channel, uncredited)).await;
                                     uncredited = 0;
+                                }
+                                if !buf.is_empty() || uncredited > 0 {
+                                    if flush_deadline.is_none() {
+                                        let delay = if first_paint_done {
+                                            Duration::from_millis(16)
+                                        } else {
+                                            let target = started_at + Duration::from_millis(32);
+                                            let now = tokio::time::Instant::now();
+                                            if target > now { target - now } else { Duration::from_millis(16) }
+                                        };
+                                        flush_deadline = Some(tokio::time::Instant::now() + delay);
+                                    }
+                                } else {
+                                    flush_deadline = None;
                                 }
                             }
                             FrameKind::Close => {
@@ -221,12 +234,20 @@ pub async fn attach_terminal(
                         }
                     }
                 }
-                _ = flush_tick.tick() => {
+                _ = async {
+                    match flush_deadline {
+                        Some(dl) => tokio::time::sleep_until(dl).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    flush_deadline = None;
                     if !buf.is_empty() {
                         // Allow up to 32ms for initial screen burst to coalesce into a single paint
                         if first_paint_done || started_at.elapsed() >= Duration::from_millis(32) {
                             emit_term_chunk(&app, channel, &addr_clone, &mut buf);
                             first_paint_done = true;
+                        } else {
+                            flush_deadline = Some(started_at + Duration::from_millis(32));
                         }
                     }
                     if uncredited > 0 {

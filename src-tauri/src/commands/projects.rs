@@ -72,6 +72,8 @@ pub async fn delete_project(
         .store
         .delete_project(&state.herdr, &project_id)
         .await;
+    state.file_index.evict_project(&project_id).await;
+    state.symbol_index.evict_project(&project_id).await;
     state.team_poller.notify_wakeup(false);
     Ok(list)
 }

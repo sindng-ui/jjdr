@@ -334,7 +334,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
           className="absolute left-0 top-12 bottom-4 w-2 z-20 cursor-col-resize group flex items-center justify-center"
         >
           <div
-            className="w-0.5 h-16 rounded-full transition-all group-hover:w-1 group-hover:h-24"
+            className="w-0.5 h-16 rounded-full transition-transform group-hover:scale-x-200 group-hover:scale-y-150"
             style={{
               background: resizing ? "var(--accent)" : "var(--pill-border)",
               opacity: resizing ? 1 : 0.45,
@@ -348,7 +348,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
           className="absolute right-0 top-12 bottom-4 w-2 z-20 cursor-col-resize group flex items-center justify-center"
         >
           <div
-            className="w-0.5 h-16 rounded-full transition-all group-hover:w-1 group-hover:h-24"
+            className="w-0.5 h-16 rounded-full transition-transform group-hover:scale-x-200 group-hover:scale-y-150"
             style={{
               background: resizing ? "var(--accent)" : "var(--pill-border)",
               opacity: resizing ? 1 : 0.45,

@@ -568,6 +568,8 @@ html.jjdr-overlay-root #root {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .jjdr-dot-pulse,
+  .jjdr-overlay-beacon,
   .jjdr-focus-slide-next,
   .jjdr-focus-slide-prev,
   .jjdr-focus-slide-next [data-radar-col-scroll="true"] > *,

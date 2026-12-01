@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import React, { Suspense, lazy } from "react";
 import { useHerdrSync } from "./hooks/useHerdrSync";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useFileIndexWarmup } from "./hooks/useFileIndexWarmup";
@@ -21,10 +21,15 @@ import { CreateWorktreeModal } from "./components/modals/CreateWorktreeModal";
 import { EditWorktreeModal } from "./components/modals/EditWorktreeModal";
 import { LaunchSessionModal } from "./components/modals/LaunchSessionModal";
 import { TeardownModal } from "./components/modals/TeardownModal";
-import { DiffPreviewModal } from "./components/modals/DiffPreviewModal";
 import { SettingsModal } from "./components/modals/SettingsModal";
 import { PrReviewPromptBar } from "./components/team/PrReviewPromptBar";
 import { ReviewerPickerModal } from "./components/team/ReviewerPickerModal";
+
+const DiffPreviewModal = lazy(() =>
+  import("./components/modals/DiffPreviewModal").then((m) => ({
+    default: m.DiffPreviewModal,
+  }))
+);
 
 const AttachedTerminalDrawer = lazy(() =>
   import("./components/terminal/AttachedTerminalDrawer").then((m) => ({
@@ -50,34 +55,118 @@ const UpdateModal = lazy(() =>
   }))
 );
 
-export function App() {
+/** Hosts global synchronization, shortcut, index warmup, update, and PR detection hooks without re-rendering App. */
+const AppSyncControllers = React.memo(function AppSyncControllers() {
   useHerdrSync();
   useGlobalShortcuts();
   useFileIndexWarmup();
   useUpdateChecker();
   useTrackBPrDetector();
+  return null;
+});
 
-  const startupReady = useUiStore((s) => s.startupReady);
-  const viewMode = useUiStore((s) => s.viewMode);
-  const radarLayoutMode = useUiStore((s) => s.radarLayoutMode);
-  const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
+/** Mounts modals and overlays only when active so closed dialogs hold zero hooks or subscriptions. */
+const AppModals = React.memo(function AppModals() {
+  const contextMenu = useUiStore((s) => s.contextMenu);
+  const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
+  const quickFileOpen = useUiStore((s) => s.quickFileOpen);
+  const workspaceSearchOpen = useUiStore((s) => s.workspaceSearchOpen);
   const markdownViewerTarget = useUiStore((s) => s.markdownViewerTarget);
   const codeViewerTarget = useUiStore((s) => s.codeViewerTarget);
+  const projectModalProject = useUiStore((s) => s.projectModalProject);
+  const createWorktreeProjectId = useUiStore((s) => s.createWorktreeProjectId);
+  const editWorktreeTarget = useUiStore((s) => s.editWorktreeTarget);
+  const launchTarget = useUiStore((s) => s.launchTarget);
+  const teardownTarget = useUiStore((s) => s.teardownTarget);
+  const diffTarget = useUiStore((s) => s.diffTarget);
+  const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const pendingPrReviewPrompt = useUiStore((s) => s.pendingPrReviewPrompt);
+  const reviewPickerTarget = useUiStore((s) => s.reviewPickerTarget);
   const updateModalOpen = useUiStore((s) => s.updateModalOpen);
-  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
+
+  return (
+    <>
+      {contextMenu && <WorktreeContextMenu />}
+      {commandPaletteOpen && <CommandPalette />}
+      {quickFileOpen && <QuickFileModal />}
+      {workspaceSearchOpen && <WorkspaceSearchModal />}
+      {markdownViewerTarget && (
+        <Suspense fallback={null}>
+          <MarkdownViewerModal />
+        </Suspense>
+      )}
+      {codeViewerTarget && (
+        <Suspense fallback={null}>
+          <CodeViewerModal />
+        </Suspense>
+      )}
+      {projectModalProject !== null && <ProjectModal />}
+      {createWorktreeProjectId !== null && <CreateWorktreeModal />}
+      {editWorktreeTarget && <EditWorktreeModal />}
+      {launchTarget && <LaunchSessionModal />}
+      {teardownTarget && <TeardownModal />}
+      {diffTarget && (
+        <Suspense fallback={null}>
+          <DiffPreviewModal />
+        </Suspense>
+      )}
+      {settingsOpen && <SettingsModal />}
+      {pendingPrReviewPrompt && <PrReviewPromptBar />}
+      {reviewPickerTarget && <ReviewerPickerModal />}
+      {updateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateModal />
+        </Suspense>
+      )}
+    </>
+  );
+});
+
+const AppToast = React.memo(function AppToast() {
   const toast = useUiStore((s) => s.toast);
   const clearToast = useUiStore((s) => s.clearToast);
+  if (!toast) return null;
 
-  const showDrawer = terminalDrawerOpen || Boolean(attachedAddress);
-  const isRadarColumnsAutoFlex =
-    terminalWidthPx === null &&
-    viewMode === "radar" &&
-    radarLayoutMode === "columns";
+  return (
+    <div
+      onClick={clearToast}
+      className="fixed bottom-5 right-5 z-[90] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shadow-lg"
+      style={
+        toast.kind === "error"
+          ? {
+              background: "var(--modal-bg)",
+              border: "1px solid var(--action-border)",
+              color: "var(--action-fg)",
+            }
+          : toast.kind === "success"
+          ? {
+              background: "var(--modal-bg)",
+              border: "1px solid var(--ready-border)",
+              color: "var(--ready-fg)",
+            }
+          : {
+              background: "var(--modal-bg)",
+              border: "1px solid var(--modal-border)",
+              color: "var(--text-primary)",
+            }
+      }
+    >
+      {toast.message}
+    </div>
+  );
+});
+
+export function App() {
+  const startupReady = useUiStore((s) => s.startupReady);
+  const viewMode = useUiStore((s) => s.viewMode);
+  const showDrawer = useUiStore(
+    (s) => s.terminalDrawerOpen || Boolean(s.attachedAddress)
+  );
+  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
 
   return (
     <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">
+      <AppSyncControllers />
       <TopStatusBar />
       <HerdrHealthBanner />
 
@@ -98,16 +187,8 @@ export function App() {
             <Suspense
               fallback={
                 <div
-                  style={
-                    terminalWidthPx
-                      ? { width: `${terminalWidthPx}px` }
-                      : isRadarColumnsAutoFlex
-                      ? undefined
-                      : { width: "50%" }
-                  }
-                  className={`min-w-[360px] p-2.5 pl-0 ${
-                    isRadarColumnsAutoFlex ? "flex-1" : "max-w-[78%] shrink-0"
-                  }`}
+                  style={{ width: "50%" }}
+                  className="min-w-[360px] max-w-[78%] shrink-0 p-2.5 pl-0"
                 >
                   <div
                     className="h-full rounded-[18px] flex items-center justify-center text-xs"
@@ -129,63 +210,10 @@ export function App() {
       </div>
 
       {/* Context Menu & Modals */}
-      <WorktreeContextMenu />
-      <CommandPalette />
-      <QuickFileModal />
-      <WorkspaceSearchModal />
-      {markdownViewerTarget && (
-        <Suspense fallback={null}>
-          <MarkdownViewerModal />
-        </Suspense>
-      )}
-      {codeViewerTarget && (
-        <Suspense fallback={null}>
-          <CodeViewerModal />
-        </Suspense>
-      )}
-      <ProjectModal />
-      <CreateWorktreeModal />
-      <EditWorktreeModal />
-      <LaunchSessionModal />
-      <TeardownModal />
-      <DiffPreviewModal />
-      <SettingsModal />
-      <PrReviewPromptBar />
-      <ReviewerPickerModal />
-      {updateModalOpen && (
-        <Suspense fallback={null}>
-          <UpdateModal />
-        </Suspense>
-      )}
+      <AppModals />
 
       {/* Organic Pill Toast (Zero-Blur) */}
-      {toast && (
-        <div
-          onClick={clearToast}
-          className="fixed bottom-5 right-5 z-[90] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shadow-lg"
-          style={
-            toast.kind === "error"
-              ? {
-                  background: "var(--modal-bg)",
-                  border: "1px solid var(--action-border)",
-                  color: "var(--action-fg)",
-                }
-              : toast.kind === "success"
-              ? {
-                  background: "var(--modal-bg)",
-                  border: "1px solid var(--ready-border)",
-                  color: "var(--ready-fg)",
-                }
-              : {
-                  background: "var(--modal-bg)",
-                  border: "1px solid var(--modal-border)",
-                  color: "var(--text-primary)",
-                }
-          }
-        >
-          {toast.message}
-        </div>
-      )}
+      <AppToast />
     </div>
   );
 }

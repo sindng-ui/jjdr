@@ -1,0 +1,95 @@
+================================================================================
+jjdr 성능 최적화 Batch 2 (리렌더링 & 유휴 CPU 0% 대청소) 테스트 결과
+작성일: 2026-12-02
+브랜치: main (기반 커밋: f1472aa Batch 1)
+================================================================================
+
+1. 주요 변경 요약
+--------------------------------------------------------------------------------
+[Rust 백엔드 — 유휴 CPU 0Hz · 논블로킹 IPC · 메모리 절반 절감]
+- src-tauri/src/herdr/events.rs
+  * 30ms 무조건 유휴 폴링 루프를 `dirty_notify: Notify` 이벤트 주도 + 30ms 코얼레싱으로 전환 (유휴 0Hz)
+  * `TerminalStateHub::get_terminal_and_preview` 단건 조회 추가 (전체 스냅샷 클론 제거)
+- src-tauri/src/commands/attach.rs
+  * 16ms 무조건 `flush_tick` 인터벌을 조건부 `flush_deadline: Option<Instant>`로 전환 (유휴 0Hz)
+- src-tauri/src/team/orchestrator.rs
+  * 리뷰 작업 부재 시 2초 무조건 폴링 제거 (`poll_wakeup.notified().await`, 유휴 0Hz)
+  * `poll_active_jobs`에서 전체 `hub.snapshot` 대신 `get_terminal_and_preview` 단건 조회 적용
+  * 대기 큐 없을 시 `trigger_dispatch_next_queued` 스킵
+- src-tauri/src/git/inspect.rs
+  * `dirty_count == 0` 클린 워크트리에서 불필요한 `git diff --numstat HEAD` 호출 스킵
+- src-tauri/src/commands/{overlay,files,system,update}.rs
+  * 동기 커맨드 5종(`is_main_visible_on_screen`, `open_with_default_app`, `open_in_vscode`, `open_in_explorer`, `open_external_url`) 모두 `pub async fn` + `tokio::task::spawn_blocking` 전환 (IPC 스레드 블로킹 0)
+  * `run_git_grep_search`를 `tokio::process::Command` + `.kill_on_drop(true)` + `tokio::sync::watch` 기반 즉시 중단 비동기 실행으로 전환
+- src-tauri/src/store/{file_index,file_matcher}.rs & symbols/store.rs & commands/{projects,worktrees}.rs
+  * `FileIndexStore`의 중복 `base_set: HashSet<String>` 제거(RAM ~50% 절감) 및 정렬 슬라이스 이진탐색 전환
+  * `score_and_collect`/`compute_worktree_delta`를 `spawn_blocking` 오프로드
+  * `file_matcher.rs`: `Cow<str>` 제로-할당 소문자화, 제로-할당 토큰 매처/확장자 검사, `select_nth_unstable_by` Top-K 선택
+  * `FileIndexStore` / `SymbolIndexStore` 워크트리 델타 상한(8개) + 프로젝트/워크트리 삭제 시 `evict_project`/`evict_worktree` 즉시 호출
+- src-tauri/src/store/projects.rs
+  * `load_bundle`의 `doc.get` 3회 호출을 `tokio::join!` 병렬화 + `tokio::fs::write` 비동기 로컬 백업 쓰기
+
+[Frontend — 구조적 공유 · Atomic Selector · Zen 0% 유휴 · 번들 최적화]
+- src/utils/reconcileDashboard.ts (+ reconcileDashboard.test.ts)
+  * `reconcileDashboardResult` 구조적 공유 리컨실러 도입: 변경 없는 레인·셀·세션·그룹·카운트 참조 보존
+- src/store/useAppStore.ts
+  * `setComputed`에 구조적 공유 적용, `applyBatch` 무변경 클론/Health 스킵 및 `ackedSnapshots`/`queuedPrompts` 정리 통합, 완료된 프롬프트 미션 파싱 단축
+  * `finishWorktreeRemoving` 캐시 정리, `mergeWorktreeMeta` 배치 액션, `authoredReviewsByPr`/`authoredReviewsByBranch` 사전 인덱싱
+- src/hooks/useHerdrSync.ts
+  * 완료 시 `listAllWorktrees` 1.5s 디바운스 + in-flight 가드 + JSON 시그니처 비교
+  * `listenTeamWorktreesDirty` 배치 메타 병합(`mergeWorktreeMeta`), `searchQuery` 120ms 디바운스
+  * 30초 경과 타이머 독립 `useEffect` 분리 (배치마다 재생성 제거, 백그라운드/빈 상태 시 스킵)
+  * `notifiedBlockedRef` 상한(300) 적용
+- src/hooks/useTrackBPrDetector.ts
+  * `mountedRef` 전환으로 무관한 세션 갱신 시 진행 중 `inspectPrForReviewRequest` 응답 드롭 방지
+- src/hooks/usePointerReorder.ts
+  * 드래그 시작 시 DOM Rect 캐시(`scroll`/`resize` 무효화) + `requestAnimationFrame` 히트테스트 쓰로틀
+- src/App.tsx
+  * `AppSyncControllers` / `AppModals`(닫힌 모달 미마운트) / `AppToast` 분리, `App`에서 `terminalWidthPx` 구독 제거
+  * `DiffPreviewModal`을 `React.lazy`로 분리하여 `@tanstack/react-virtual`의 초기 번들 유입 차단
+- src/components/modals/{QuickFileModal,WorkspaceSearchModal,DiffPreviewModal}.tsx
+  * `didInitOpenRef`로 백그라운드 45초 Git 갱신 시 검색어 초기화 버그 수정 + 닫힐 때 검색 결과 해제
+  * `DiffPreviewModal` `cancelled` 가드 + `useMemo` + `@tanstack/react-virtual` 라인 가상화
+- src/components/board/{RadarTile,RadarBoardView,ExternalShellTray}.tsx & utils/radarLayout.ts & store/useUiStore.ts
+  * `RadarTile`이 전체 `authoredReviews` 대신 `authoredReviewsByPr`/`authoredReviewsByBranch` 단일 버킷만 구독
+  * `RadarBoardView` Columns 모드 `ResizeObserver` 미부착 + Rows 모드 열 개수 변화 시에만 상태 갱신, `useLayoutEffect` + `onAnimationEnd`로 렌더-페이즈 ref 변이 및 잔류 `will-change` 제거
+  * `writeStoredRadarColumnWidthDebounced`(200ms)로 슬라이더 드래그 동기 `localStorage` 쓰기 제거
+  * `ExternalShellCard` 추출 + Atomic Boolean Selector 적용
+- src/components/attention/{AttentionBoard,SessionCard}.tsx
+  * `AttentionBoard`/`Section`에서 선택·Attach 구독 제거, `SessionCard` 내부 Atomic Boolean Selector 전환
+- src/utils/workerPersona.ts & src/components/zen/ZenDispatchView.tsx
+  * `getWorkerPersona` 유계 메모이제이션(최대 300)
+  * `projectSummaries`에서 `worktreeMeta`/`zenRecentAckedAt` 의존성 분리 + `ZenWorkerCard` 콜백/`soloDeck` 메모이제이션
+- src/utils/{zenSound,zenChillAudio,zenPixelScenes}.ts & src/components/zen/ZenChillBackdropCanvas.tsx
+  * `AudioContext` 유휴 자동 suspend(2.5초) + Soundscape 참조 카운트(`acquireZenAudioContext`/`releaseZenAudioContext`)
+  * `ChillSoundscapeEngine` 일시정지 시 `melodyTimer` 중단 및 `AudioContext` suspend, 무음 구간 `<audio>` 디코더 일시정지, `playCelestaVoice` `remainingPartials` 카운트다운 수정
+  * `ZenChillBackdropCanvas` 60Hz rAF 스핀 → 12fps `setTimeout -> rAF` 전환(숨김 시 0 wakeup) + 오디오 리스너/파라미터 `useEffect` 분리
+  * `resort_beach`/`coastal_train` 정적 레이어 오프스크린 캐싱 추가
+- src/index.css, src/styles/zenMode.css, 리사이즈 핸들 3곳
+  * `prefers-reduced-motion` 확장(`.jjdr-dot-pulse`, `.jjdr-overlay-beacon`, `.zen-orbit-spin`)
+  * `.zen-holo-card` 상시 `will-change: transform` 제거(`:hover` 한정)
+  * 리사이즈 핸들 `transition-all` → GPU-only `transition-transform` 전환
+
+2. 자동화 테스트 & 빌드 검증 결과
+--------------------------------------------------------------------------------
+[1] Frontend 단위/통합 테스트 (`npm test` — Vitest 3.2.7)
+- 결과: PASS (35 / 35 Test Files, 154 / 154 Tests 통과, 신규 reconcileDashboard.test.ts 2건 포함)
+- 소요 시간: 2.79s
+
+[2] Frontend TypeScript 타입 체크 + 프로덕션 빌드 (`npm run build` — tsc && vite build)
+- 결과: PASS (에러 0건, 3,309 modules transformed)
+- 주요 청크 크기:
+  * dist/assets/index-Dbl3odjm.js: 745.94 kB (gzip 200.83 kB)
+  * dist/assets/DiffPreviewModal-DGz3ipU2.js: 2.65 kB (gzip 1.24 kB, lazy 분리)
+  * dist/assets/ZenChillBackdropCanvas-jWLMt90_.js: 34.73 kB (gzip 12.71 kB, lazy)
+  * dist/assets/AttachedTerminalDrawer-DBD3050N.js: 416.65 kB (gzip 106.58 kB, lazy)
+
+[3] Rust 백엔드 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+- 결과: PASS (121 / 121 Tests 통과, 0 failed)
+- 소요 시간: 6.99s (컴파일 포함 49.58s)
+
+[4] 추가 품질·성능 규칙 점검
+- CSS Blur 사용 여부: 0건 (Zero-Blur 준수)
+- 900줄 초과 파일 여부: 0건 (최대 파일: src-tauri/src/team/poller.rs 880줄)
+- `APP_MAP.md` 인터페이스/아키텍처 동기화: 완료
+================================================================================

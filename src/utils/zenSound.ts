@@ -1,6 +1,54 @@
 const SFX_STORAGE_KEY = "jjdr.zen_sfx_enabled";
+const AUDIO_IDLE_SUSPEND_MS = 2500;
 
 let sharedAudioCtx: AudioContext | null = null;
+let activeContinuousHolders = 0;
+let idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearIdleSuspendTimer(): void {
+  if (idleSuspendTimer !== null) {
+    clearTimeout(idleSuspendTimer);
+    idleSuspendTimer = null;
+  }
+}
+
+export function acquireZenAudioContext(): void {
+  activeContinuousHolders += 1;
+  clearIdleSuspendTimer();
+}
+
+export function releaseZenAudioContext(): void {
+  activeContinuousHolders = Math.max(0, activeContinuousHolders - 1);
+  if (activeContinuousHolders === 0) {
+    scheduleIdleSuspend();
+  }
+}
+
+export function suspendSharedZenAudioContext(): void {
+  clearIdleSuspendTimer();
+  if (
+    activeContinuousHolders === 0 &&
+    sharedAudioCtx &&
+    sharedAudioCtx.state === "running"
+  ) {
+    void sharedAudioCtx.suspend().catch(() => {});
+  }
+}
+
+function scheduleIdleSuspend(): void {
+  clearIdleSuspendTimer();
+  if (activeContinuousHolders > 0 || !sharedAudioCtx) return;
+  idleSuspendTimer = setTimeout(() => {
+    idleSuspendTimer = null;
+    if (
+      activeContinuousHolders === 0 &&
+      sharedAudioCtx &&
+      sharedAudioCtx.state === "running"
+    ) {
+      void sharedAudioCtx.suspend().catch(() => {});
+    }
+  }, AUDIO_IDLE_SUSPEND_MS);
+}
 
 export function readStoredZenSfxEnabled(): boolean {
   try {
@@ -28,6 +76,7 @@ export function getSharedZenAudioContext(): AudioContext | null {
     (window as unknown as { webkitAudioContext?: typeof AudioContext })
       .webkitAudioContext;
   if (!AudioCtx) return null;
+  clearIdleSuspendTimer();
   if (!sharedAudioCtx) {
     try {
       sharedAudioCtx = new AudioCtx();
@@ -42,7 +91,9 @@ export function getSharedZenAudioContext(): AudioContext | null {
 }
 
 function getLazyAudioContext(): AudioContext | null {
-  return getSharedZenAudioContext();
+  const ctx = getSharedZenAudioContext();
+  if (ctx) scheduleIdleSuspend();
+  return ctx;
 }
 
 function playTone(

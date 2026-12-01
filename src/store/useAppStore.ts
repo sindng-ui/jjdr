@@ -35,6 +35,58 @@ import {
   readStoredTheme,
 } from "../utils/themes";
 import { normalizePath } from "../workers/dashboardLogic";
+import { reconcileDashboardResult } from "../utils/reconcileDashboard";
+
+function isSameHealth(a: HerdrHealth, b: HerdrHealth): boolean {
+  return (
+    a.connected === b.connected &&
+    a.hc_found === b.hc_found &&
+    a.version === b.version &&
+    a.core_name === b.core_name &&
+    a.error === b.error &&
+    a.hint === b.hint
+  );
+}
+
+function normalizeWorktreeMetaEntry(
+  meta: WorktreeCardMeta | null | undefined
+): WorktreeCardMeta | null {
+  if (!meta) return null;
+  const cleanedName = meta.display_name?.trim() || null;
+  const cleanedNote = meta.note?.trim() || null;
+  const cleanedKind = normalizeMissionKind(meta.mission_kind);
+  const cleanedPr = normalizePrNumber(meta.pr_number);
+  const cleanedUrl = normalizePrUrl(meta.pr_url);
+  if (!cleanedName && !cleanedNote && !cleanedKind && cleanedPr === null && !cleanedUrl) {
+    return null;
+  }
+  return {
+    display_name: cleanedName,
+    note: cleanedNote,
+    mission_kind: cleanedKind,
+    pr_number: cleanedPr,
+    pr_url: cleanedUrl,
+  };
+}
+
+function indexAuthoredReviews(list: ReviewRequestWithAssignments[]): {
+  byPr: Record<number, ReviewRequestWithAssignments[]>;
+  byBranch: Record<string, ReviewRequestWithAssignments[]>;
+} {
+  const byPr: Record<number, ReviewRequestWithAssignments[]> = {};
+  const byBranch: Record<string, ReviewRequestWithAssignments[]> = {};
+  for (const item of list) {
+    const pr = item.request.pr_number;
+    if (typeof pr === "number" && Number.isFinite(pr)) {
+      (byPr[pr] ??= []).push(item);
+    }
+    const branch = item.request.head_branch;
+    if (branch) {
+      (byBranch[branch] ??= []).push(item);
+    }
+  }
+  return { byPr, byBranch };
+}
 
 const INITIAL_THEME = readStoredTheme();
 applyThemeToDom(INITIAL_THEME);
@@ -91,6 +143,8 @@ interface AppStoreState {
   autoReviewJobs: AutoReviewJob[];
   autoReviewJobsByWorktree: Record<string, AutoReviewJob>;
   authoredReviews: ReviewRequestWithAssignments[];
+  authoredReviewsByPr: Record<number, ReviewRequestWithAssignments[]>;
+  authoredReviewsByBranch: Record<string, ReviewRequestWithAssignments[]>;
   hydrated: boolean;
   seq: number;
 
@@ -130,6 +184,7 @@ interface AppStoreState {
   recordWorktreePromptMission: (normWorktreePath: string, promptText: string) => void;
   recordTerminalPromptMission: (address: string, promptText: string) => void;
   setWorktreeMeta: (normWorktreePath: string, meta: WorktreeCardMeta | null) => void;
+  mergeWorktreeMeta: (entries: Record<string, WorktreeCardMeta>) => void;
   setProjectWorktreeOrder: (projectId: string, orderedNormPaths: string[]) => void;
   setComputed: (result: DashboardWorkerResult) => void;
 }
@@ -162,25 +217,75 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   autoReviewJobs: [],
   autoReviewJobsByWorktree: {},
   authoredReviews: [],
+  authoredReviewsByPr: {},
+  authoredReviewsByBranch: {},
   hydrated: false,
   seq: 0,
 
   applyBatch: (batch) =>
     set((state) => {
-      const nextTerminals = batch.full_sync ? {} : { ...state.terminals };
-      for (const t of batch.terminals) {
-        nextTerminals[t.address] = t;
-      }
-      for (const addr of batch.removed_addresses) {
-        delete nextTerminals[addr];
+      const hasTermMutations =
+        batch.full_sync ||
+        batch.terminals.length > 0 ||
+        batch.removed_addresses.length > 0;
+      let nextTerminals = state.terminals;
+      if (hasTermMutations) {
+        nextTerminals = batch.full_sync ? {} : { ...state.terminals };
+        for (const t of batch.terminals) {
+          nextTerminals[t.address] = t;
+        }
+        for (const addr of batch.removed_addresses) {
+          delete nextTerminals[addr];
+        }
       }
 
-      const nextPreviews = batch.full_sync ? {} : { ...state.previews };
-      for (const p of batch.previews) {
-        nextPreviews[p.address] = p;
+      const hasPreviewMutations =
+        batch.full_sync ||
+        batch.previews.length > 0 ||
+        batch.removed_addresses.length > 0;
+      let nextPreviews = state.previews;
+      if (hasPreviewMutations) {
+        nextPreviews = batch.full_sync ? {} : { ...state.previews };
+        for (const p of batch.previews) {
+          nextPreviews[p.address] = p;
+        }
+        for (const addr of batch.removed_addresses) {
+          delete nextPreviews[addr];
+        }
       }
-      for (const addr of batch.removed_addresses) {
-        delete nextPreviews[addr];
+
+      // Fold ackedSnapshots clearing (working transitions + removed terminals) and prune queuedPrompts
+      let nextAckedSnapshots = state.ackedSnapshots;
+      let ackedChanged = false;
+      for (const t of batch.terminals) {
+        if (t.status?.state === "working" && t.address in nextAckedSnapshots) {
+          if (!ackedChanged) {
+            nextAckedSnapshots = { ...nextAckedSnapshots };
+            ackedChanged = true;
+          }
+          delete nextAckedSnapshots[t.address];
+        }
+      }
+
+      let nextQueuedPrompts = state.queuedPrompts;
+      let queuedChanged = false;
+      if (batch.removed_addresses.length > 0) {
+        for (const addr of batch.removed_addresses) {
+          if (addr in nextAckedSnapshots) {
+            if (!ackedChanged) {
+              nextAckedSnapshots = { ...nextAckedSnapshots };
+              ackedChanged = true;
+            }
+            delete nextAckedSnapshots[addr];
+          }
+          if (addr in nextQueuedPrompts) {
+            if (!queuedChanged) {
+              nextQueuedPrompts = { ...nextQueuedPrompts };
+              queuedChanged = true;
+            }
+            delete nextQueuedPrompts[addr];
+          }
+        }
       }
 
       // Opportunistically detect PR# / URL / mission kind from only the delta terminals & previews
@@ -198,6 +303,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           const wtRaw = term.labels["jjdr.worktree"] || term.cwd;
           if (!wtRaw) continue;
           const normWt = normalizePath(wtRaw);
+          const existingMission = nextAutoMission[normWt];
+          // A complete prompt-sourced mission can never be overridden by preview signals.
+          if (
+            existingMission &&
+            existingMission.source === "prompt" &&
+            existingMission.kind &&
+            existingMission.prNumber !== null &&
+            existingMission.prUrl
+          ) {
+            continue;
+          }
           const preview = nextPreviews[addr];
           const sample = [
             term.status?.msg ?? "",
@@ -211,7 +327,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             continue;
           }
           const merged = mergeAutoMission(
-            nextAutoMission[normWt],
+            existingMission,
             signal,
             "preview",
             now
@@ -226,16 +342,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         }
       }
 
+      const nextHealth = isSameHealth(state.health, batch.health)
+        ? state.health
+        : batch.health;
+
       return {
         terminals: nextTerminals,
         previews: nextPreviews,
+        ackedSnapshots: nextAckedSnapshots,
+        queuedPrompts: nextQueuedPrompts,
         autoMissionByWorktree: nextAutoMission,
-        health: batch.health,
+        health: nextHealth,
         seq: batch.seq,
       };
     }),
 
-  setHealth: (health) => set({ health }),
+  setHealth: (health) =>
+    set((state) => (isSameHealth(state.health, health) ? state : { health })),
   setProjects: (projects) => set({ projects }),
   setWorktreesByProject: (worktreesByProject) =>
     set((state) => {
@@ -281,14 +404,33 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => {
       const nextRemoving = { ...state.removingWorktreePaths };
       delete nextRemoving[normWorktreePath];
+
+      let nextAutoMission = state.autoMissionByWorktree;
+      if (normWorktreePath in state.autoMissionByWorktree) {
+        nextAutoMission = { ...state.autoMissionByWorktree };
+        delete nextAutoMission[normWorktreePath];
+      }
+
+      let nextLastAgent = state.lastAgentByWorktree;
+      if (normWorktreePath in state.lastAgentByWorktree) {
+        nextLastAgent = { ...state.lastAgentByWorktree };
+        delete nextLastAgent[normWorktreePath];
+      }
+
       if (!latestWorktrees) {
-        return { removingWorktreePaths: nextRemoving };
+        return {
+          removingWorktreePaths: nextRemoving,
+          autoMissionByWorktree: nextAutoMission,
+          lastAgentByWorktree: nextLastAgent,
+        };
       }
       const filtered = latestWorktrees.filter(
         (w) => !nextRemoving[normalizePath(w.path)]
       );
       return {
         removingWorktreePaths: nextRemoving,
+        autoMissionByWorktree: nextAutoMission,
+        lastAgentByWorktree: nextLastAgent,
         worktreesByProject: {
           ...state.worktreesByProject,
           [projectId]: filtered,
@@ -306,18 +448,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
     set({ autoReviewJobs: jobs, autoReviewJobsByWorktree: byWt });
   },
-  setAuthoredReviews: (authoredReviews) => set({ authoredReviews }),
+  setAuthoredReviews: (authoredReviews) => {
+    const { byPr, byBranch } = indexAuthoredReviews(authoredReviews);
+    set({
+      authoredReviews,
+      authoredReviewsByPr: byPr,
+      authoredReviewsByBranch: byBranch,
+    });
+  },
   upsertAuthoredReview: (item) =>
     set((state) => {
       const idx = state.authoredReviews.findIndex(
         (r) => r.request.request_id === item.request.request_id
       );
-      if (idx >= 0) {
-        const next = state.authoredReviews.slice();
-        next[idx] = item;
-        return { authoredReviews: next };
-      }
-      return { authoredReviews: [item, ...state.authoredReviews] };
+      const next =
+        idx >= 0
+          ? state.authoredReviews.map((r, i) => (i === idx ? item : r))
+          : [item, ...state.authoredReviews];
+      const { byPr, byBranch } = indexAuthoredReviews(next);
+      return {
+        authoredReviews: next,
+        authoredReviewsByPr: byPr,
+        authoredReviewsByBranch: byBranch,
+      };
     }),
   setSettings: (settings) => {
     const normalized: AppSettings = {
@@ -477,23 +630,38 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setWorktreeMeta: (normWorktreePath, meta) =>
     set((state) => {
       const next = { ...state.worktreeMeta };
-      const cleanedName = meta?.display_name?.trim() || null;
-      const cleanedNote = meta?.note?.trim() || null;
-      const cleanedKind = normalizeMissionKind(meta?.mission_kind);
-      const cleanedPr = normalizePrNumber(meta?.pr_number);
-      const cleanedUrl = normalizePrUrl(meta?.pr_url);
-      if (!cleanedName && !cleanedNote && !cleanedKind && cleanedPr === null && !cleanedUrl) {
+      const normalized = normalizeWorktreeMetaEntry(meta);
+      if (!normalized) {
         delete next[normWorktreePath];
       } else {
-        next[normWorktreePath] = {
-          display_name: cleanedName,
-          note: cleanedNote,
-          mission_kind: cleanedKind,
-          pr_number: cleanedPr,
-          pr_url: cleanedUrl,
-        };
+        next[normWorktreePath] = normalized;
       }
       return { worktreeMeta: next };
+    }),
+
+  mergeWorktreeMeta: (entries) =>
+    set((state) => {
+      let next = state.worktreeMeta;
+      let changed = false;
+      for (const [k, v] of Object.entries(entries)) {
+        const normalized = normalizeWorktreeMetaEntry(v);
+        if (!normalized) {
+          if (k in next) {
+            if (!changed) {
+              next = { ...next };
+              changed = true;
+            }
+            delete next[k];
+          }
+        } else {
+          if (!changed) {
+            next = { ...next };
+            changed = true;
+          }
+          next[k] = normalized;
+        }
+      }
+      return changed ? { worktreeMeta: next } : state;
     }),
 
   setProjectWorktreeOrder: (projectId, orderedNormPaths) =>
@@ -504,5 +672,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       },
     })),
 
-  setComputed: (computed) => set({ computed }),
+  setComputed: (computed) =>
+    set((state) => ({
+      computed: reconcileDashboardResult(state.computed, computed),
+    })),
 }));

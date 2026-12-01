@@ -45,6 +45,19 @@ export function readStoredRadarColumnWidth(): number | null {
   return null;
 }
 
+let colWidthWriteTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function writeStoredRadarColumnWidthDebounced(
+  widthPx: number | null,
+  delayMs = 200
+): void {
+  if (colWidthWriteTimer) clearTimeout(colWidthWriteTimer);
+  colWidthWriteTimer = setTimeout(() => {
+    colWidthWriteTimer = null;
+    writeStoredRadarColumnWidth(widthPx);
+  }, delayMs);
+}
+
 export function writeStoredRadarColumnWidth(widthPx: number | null): void {
   try {
     if (typeof window !== "undefined") {

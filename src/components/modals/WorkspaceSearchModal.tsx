@@ -132,6 +132,7 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const reqGenRef = useRef(0);
+  const didInitOpenRef = useRef(false);
 
   const activeScope = useMemo<SearchScope | null>(() => {
     if (!scopeKey) return defaultScope;
@@ -143,15 +144,18 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     );
   }, [scopeKey, scopes, defaultScope]);
 
-  // Reset scope & focus input on open (clear matches on close to hold 0 KB when closed)
+  // Reset scope & focus input only on open transition (clear matches on close to hold 0 KB when closed)
   useEffect(() => {
     if (!open) {
+      didInitOpenRef.current = false;
       setMatches([]);
       setTruncated(false);
       setRegexError(null);
       setLoading(false);
       return;
     }
+    if (didInitOpenRef.current) return;
+    didInitOpenRef.current = true;
     if (defaultScope) {
       setScopeKey(
         `${defaultScope.projectId}::${normalizePath(defaultScope.worktreePath)}`

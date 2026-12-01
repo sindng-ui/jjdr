@@ -159,18 +159,12 @@ impl AutoReviewOrchestrator {
             });
         }
 
-        // 3. Lightweight 2s monitor loop (0% CPU when no active reviewing jobs exist)
+        // 3. Event-driven monitor loop (0% CPU when no active reviewing jobs exist; 2s polling while reviewing)
         {
             let orch = Arc::clone(self);
             let app_mon = app;
             tauri::async_runtime::spawn(async move {
-                let mut ticker = tokio::time::interval(Duration::from_secs(2));
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {
-                    tokio::select! {
-                        _ = ticker.tick() => {},
-                        _ = orch.poll_wakeup.notified() => {},
-                    }
                     let has_reviewing = orch
                         .jobs
                         .lock()
@@ -181,9 +175,14 @@ impl AutoReviewOrchestrator {
                         })
                         .unwrap_or(false);
                     if !has_reviewing {
+                        orch.poll_wakeup.notified().await;
                         continue;
                     }
                     orch.poll_active_jobs(&app_mon).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                        _ = orch.poll_wakeup.notified() => {},
+                    }
                 }
             });
         }
@@ -572,7 +571,6 @@ impl AutoReviewOrchestrator {
 
     async fn poll_active_jobs(self: &Arc<Self>, app: &AppHandle) {
         let team = self.store.get_settings().await.team;
-        let snap = self.hub.snapshot(&self.herdr).await;
 
         let reviewing: Vec<AutoReviewJob> = self
             .jobs
@@ -590,12 +588,10 @@ impl AutoReviewOrchestrator {
             let Some(ref addr) = job.terminal_address else {
                 continue;
             };
-            let term = snap.terminals.iter().find(|t| &t.address == addr);
-            let preview_lines: Vec<String> = snap
-                .previews
-                .iter()
-                .find(|p| &p.address == addr)
-                .map(|p| p.lines.clone())
+            let (term_opt, preview_opt) = self.hub.get_terminal_and_preview(addr).await;
+            let term = term_opt.as_ref();
+            let preview_lines: Vec<String> = preview_opt
+                .map(|p| p.lines)
                 .unwrap_or_default();
 
             let status_msg = term.and_then(|t| t.status.as_ref()).and_then(|s| s.msg.as_deref());
@@ -678,7 +674,14 @@ impl AutoReviewOrchestrator {
         }
 
         if !team.auto_review_paused {
-            self.trigger_dispatch_next_queued(app);
+            let has_queued = self
+                .jobs
+                .lock()
+                .map(|g| count_queued_jobs(g.jobs()) > 0)
+                .unwrap_or(false);
+            if has_queued {
+                self.trigger_dispatch_next_queued(app);
+            }
         }
     }
 

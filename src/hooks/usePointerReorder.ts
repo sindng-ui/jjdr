@@ -91,64 +91,114 @@ export function usePointerReorder({
       const startY = e.clientY;
       let active = false;
       let currentOver: string | null = id;
+      type CachedReorderRect = {
+        id: string;
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        cx: number;
+        cy: number;
+      };
+      let cachedRects: CachedReorderRect[] | null = null;
+      let moveRafId: number | null = null;
+      let latestClientX = startX;
+      let latestClientY = startY;
 
-      const findTargetId = (clientX: number, clientY: number): string | null => {
+      const invalidateRects = () => {
+        cachedRects = null;
+      };
+
+      const readCachedRects = (): CachedReorderRect[] => {
+        if (cachedRects) return cachedRects;
         const container = containerRef.current;
-        if (!container) return null;
-        const nodes = Array.from(
-          container.querySelectorAll<HTMLElement>("[data-reorder-id]")
-        );
-        let bestId: string | null = null;
-        let bestDist = Infinity;
-
-        for (const node of nodes) {
+        if (!container) return [];
+        const nodes = container.querySelectorAll<HTMLElement>("[data-reorder-id]");
+        const out: CachedReorderRect[] = [];
+        for (let i = 0; i < nodes.length; i++) {
+          const node = nodes[i];
           const nid = node.dataset.reorderId;
           if (!nid) continue;
           const r = node.getBoundingClientRect();
+          out.push({
+            id: nid,
+            left: r.left,
+            right: r.right,
+            top: r.top,
+            bottom: r.bottom,
+            cx: r.left + r.width / 2,
+            cy: r.top + r.height / 2,
+          });
+        }
+        cachedRects = out;
+        return out;
+      };
+
+      const findTargetId = (clientX: number, clientY: number): string | null => {
+        const rects = readCachedRects();
+        let bestId: string | null = null;
+        let bestDist = Infinity;
+
+        for (let i = 0; i < rects.length; i++) {
+          const r = rects[i];
           if (
             clientX >= r.left &&
             clientX <= r.right &&
             clientY >= r.top &&
             clientY <= r.bottom
           ) {
-            return nid;
+            return r.id;
           }
-          const cx = r.left + r.width / 2;
-          const cy = r.top + r.height / 2;
-          const d = Math.hypot(clientX - cx, clientY - cy);
+          const d = Math.hypot(clientX - r.cx, clientY - r.cy);
           if (d < bestDist) {
             bestDist = d;
-            bestId = nid;
+            bestId = r.id;
           }
         }
         return bestId;
       };
 
       const onMove = (moveEv: PointerEvent) => {
+        latestClientX = moveEv.clientX;
+        latestClientY = moveEv.clientY;
         if (!active) {
           const dist = Math.hypot(
-            moveEv.clientX - startX,
-            moveEv.clientY - startY
+            latestClientX - startX,
+            latestClientY - startY
           );
           if (dist < DRAG_THRESHOLD_PX) return;
           active = true;
+          readCachedRects();
           setDraggingId(id);
           setOverId(id);
           document.body.style.userSelect = "none";
           document.body.style.cursor = "grabbing";
         }
-        const hit = findTargetId(moveEv.clientX, moveEv.clientY);
-        if (hit && hit !== currentOver) {
-          currentOver = hit;
-          setOverId(hit);
+        if (moveRafId === null) {
+          moveRafId = requestAnimationFrame(() => {
+            moveRafId = null;
+            const hit = findTargetId(latestClientX, latestClientY);
+            if (hit && hit !== currentOver) {
+              currentOver = hit;
+              setOverId(hit);
+            }
+          });
         }
       };
 
+      const containerEl = containerRef.current;
       const cleanup = () => {
+        if (moveRafId !== null) {
+          cancelAnimationFrame(moveRafId);
+          moveRafId = null;
+        }
+        cachedRects = null;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("blur", onCancel);
+        window.removeEventListener("resize", invalidateRects);
+        containerEl?.removeEventListener("scroll", invalidateRects);
         document.body.style.userSelect = "";
         document.body.style.cursor = "";
         if (cleanupRef.current === cleanup) {
@@ -165,6 +215,10 @@ export function usePointerReorder({
       };
 
       const onUp = () => {
+        if (active) {
+          const hit = findTargetId(latestClientX, latestClientY);
+          if (hit) currentOver = hit;
+        }
         cleanup();
         if (active) {
           suppressClickUntilRef.current = Date.now() + 180;
@@ -187,6 +241,8 @@ export function usePointerReorder({
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
       window.addEventListener("blur", onCancel);
+      window.addEventListener("resize", invalidateRects);
+      containerEl?.addEventListener("scroll", invalidateRects, { passive: true });
     },
     [containerRef, disabled]
   );

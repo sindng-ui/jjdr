@@ -106,6 +106,14 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const wakingCardKeyRef = useRef<string | null>(null);
   const lastSyncRef = useRef<string | null>(null);
 
+  const summaryOptions = useMemo(
+    () => ({
+      rootCardMode,
+      removingWorktreePaths,
+    }),
+    [rootCardMode, removingWorktreePaths]
+  );
+
   const deckOptions = useMemo(
     () => ({
       worktreeMeta,
@@ -117,8 +125,8 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   );
 
   const projectSummaries = useMemo(
-    () => buildDispatchProjectSummaries(matrixLanes, deckOptions),
-    [matrixLanes, deckOptions]
+    () => buildDispatchProjectSummaries(matrixLanes, summaryOptions),
+    [matrixLanes, summaryOptions]
   );
 
   const selectedLane = useMemo(
@@ -528,6 +536,58 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     onWakeDormantAi: handleWakeDormantAi,
   });
 
+  const displayWorker =
+    launchingCard ?? dispatchedWorkerPending ?? effectiveWorker;
+  const isSolo = Boolean(hiredSolo);
+
+  const soloDeck = useMemo(
+    () => (displayWorker ? [displayWorker] : []),
+    [displayWorker]
+  );
+
+  const handleWakeAiClick = useCallback(() => {
+    void handleWakeAi();
+  }, [handleWakeAi]);
+
+  const handlePrevWorker = useCallback(() => {
+    handleStepWorker(-1);
+  }, [handleStepWorker]);
+
+  const handleNextWorker = useCallback(() => {
+    handleStepWorker(1);
+  }, [handleStepWorker]);
+
+  const handleEditDisplayWorker = useCallback(() => {
+    if (!displayWorker) return;
+    setEditWorktreeTarget({
+      projectId: displayWorker.project.id,
+      worktreePath: displayWorker.worktree.path,
+      branch: displayWorker.worktree.branch,
+      isMain: displayWorker.worktree.is_main,
+    });
+  }, [displayWorker, setEditWorktreeTarget]);
+
+  const handleOpenDisplayDiff = useCallback(() => {
+    if (!displayWorker) return;
+    setDiffTarget({
+      projectId: displayWorker.project.id,
+      worktreePath: displayWorker.worktree.path,
+      branch: displayWorker.worktree.branch,
+    });
+  }, [displayWorker, setDiffTarget]);
+
+  const handleTeardownDisplayWorker = useCallback(() => {
+    if (!displayWorker || displayWorker.worktree.is_main) return;
+    setTeardownTarget({
+      projectId: displayWorker.project.id,
+      worktreePath: displayWorker.worktree.path,
+      branch: displayWorker.worktree.branch,
+      isMerged: displayWorker.worktree.is_merged,
+      dirtyCount: displayWorker.worktree.dirty_count,
+      terminalAddresses: displayWorker.sessions.map((s) => s.address),
+    });
+  }, [displayWorker, setTeardownTarget]);
+
   // ── Playful Hiring Stage while creating a new Worktree + AI session ───────
   if (zenHiringState) {
     return (
@@ -565,10 +625,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   }
 
   // ── Step 3: Browse Worker Deck OR Hired Solo Reveal ───────────────────────
-  const displayWorker =
-    launchingCard ?? dispatchedWorkerPending ?? effectiveWorker;
-  const isSolo = Boolean(hiredSolo);
-
   if (!displayWorker) {
     return (
       <ZenNoWorkersNotice
@@ -665,7 +721,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
             styleMode={styleMode}
             index={Math.max(0, activeIndex)}
             total={isSolo ? 1 : deck.length}
-            deckWorkers={isSolo ? [displayWorker] : deck}
+            deckWorkers={isSolo ? soloDeck : deck}
             enterAnimClass={enterAnimClass}
             exitAnimClass={exitAnimClass}
             stampLabel={stampLabel}
@@ -676,38 +732,15 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
             awaitingHireConfirm={isAwaitingHireConfirm}
             awaitingTrustSetup={isAwaitingTrustSetup}
             onConfirmHire={handleConfirmHire}
-            onWakeAi={() => void handleWakeAi()}
-            onPrevWorker={() => handleStepWorker(-1)}
-            onNextWorker={() => handleStepWorker(1)}
+            onWakeAi={handleWakeAiClick}
+            onPrevWorker={handlePrevWorker}
+            onNextWorker={handleNextWorker}
             onJumpToIndex={handleJumpToIndex}
-            onEditCard={() =>
-              setEditWorktreeTarget({
-                projectId: displayWorker.project.id,
-                worktreePath: displayWorker.worktree.path,
-                branch: displayWorker.worktree.branch,
-                isMain: displayWorker.worktree.is_main,
-              })
-            }
-            onOpenDiff={() =>
-              setDiffTarget({
-                projectId: displayWorker.project.id,
-                worktreePath: displayWorker.worktree.path,
-                branch: displayWorker.worktree.branch,
-              })
-            }
+            onEditCard={handleEditDisplayWorker}
+            onOpenDiff={handleOpenDisplayDiff}
             onTeardown={
               !displayWorker.worktree.is_main
-                ? () =>
-                    setTeardownTarget({
-                      projectId: displayWorker.project.id,
-                      worktreePath: displayWorker.worktree.path,
-                      branch: displayWorker.worktree.branch,
-                      isMerged: displayWorker.worktree.is_merged,
-                      dirtyCount: displayWorker.worktree.dirty_count,
-                      terminalAddresses: displayWorker.sessions.map(
-                        (s) => s.address
-                      ),
-                    })
+                ? handleTeardownDisplayWorker
                 : undefined
             }
           />
@@ -718,7 +751,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
               remainingCount={Math.max(0, deck.length - 1)}
               dialAngle={dialAngle}
               onPullProgress={setPullRatio}
-              onTriggerNext={() => handleStepWorker(1)}
+              onTriggerNext={handleNextWorker}
               label={styleMode === "gacha_dial" ? "NEXT ↻" : "NEXT!"}
               titleOverride={
                 deck.length > 1

@@ -15,6 +15,96 @@ interface ExternalShellTrayProps {
   focusedMode?: boolean;
 }
 
+const ExternalShellCard = React.memo(function ExternalShellCard({
+  session,
+}: {
+  session: EnrichedSession;
+}) {
+  const extKey = `ext::${session.address}`;
+  const isSelected = useUiStore((s) => s.selectedCardKey === extKey);
+  const isAttached = useUiStore((s) => s.attachedAddress === session.address);
+  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
+  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
+  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
+  const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
+
+  return (
+    <div
+      data-jjdr-card={extKey}
+      data-jjdr-session-addr={session.address}
+      onClick={() => {
+        setSelectedCardKey(extKey);
+        setSelectedAddress(session.address);
+        const ui = useUiStore.getState();
+        if (
+          (ui.terminalDrawerOpen || ui.attachedAddress) &&
+          session.terminal.state === "live"
+        ) {
+          setAttachedAddress(session.address);
+        }
+      }}
+      onDoubleClick={() => {
+        setSelectedCardKey(extKey);
+        setSelectedAddress(session.address);
+        if (session.terminal.state === "live") {
+          setAttachedAddress(session.address);
+        }
+      }}
+      className="jjdr-card-lift group rounded-[18px] p-3.5 flex items-center justify-between gap-2 cursor-pointer select-none min-w-0"
+      style={{
+        background: isSelected ? "var(--card-bg)" : "var(--card-idle-bg)",
+        border: isSelected
+          ? "1px solid var(--accent-border)"
+          : "1px dashed var(--card-idle-border)",
+        boxShadow: isSelected
+          ? "var(--card-selected-shadow)"
+          : "var(--card-shadow)",
+      }}
+    >
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <StatusBadge bucket={session.bucket} compact />
+          <span
+            className="text-[13px] font-mono-code font-bold truncate"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {session.terminal.name || session.address}
+          </span>
+        </div>
+        <div
+          className="mt-1.5 text-xs font-mono-code truncate"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {session.agentLabel} · {shortPath(session.worktreePath)}
+        </div>
+      </div>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex items-center gap-1 shrink-0"
+      >
+        {isAttached && (
+          <Terminal
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--accent)" }}
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            void killTerminal(session.address, true);
+            if (isAttached) detachToEmptyDrawer();
+          }}
+          title="Close terminal"
+          className="hidden group-hover:inline-flex p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
+          style={{ color: "var(--action-fg)" }}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export const ExternalShellTray = React.memo(function ExternalShellTray({
   unassigned,
   activeCols,
@@ -22,13 +112,9 @@ export const ExternalShellTray = React.memo(function ExternalShellTray({
   columnWidthPx = 276,
   focusedMode = false,
 }: ExternalShellTrayProps) {
-  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
   const showToast = useUiStore((s) => s.showToast);
 
   const handleLaunchStandaloneShell = async () => {
@@ -117,84 +203,9 @@ export const ExternalShellTray = React.memo(function ExternalShellTray({
                 }
           }
         >
-          {unassigned.map((s) => {
-            const extKey = `ext::${s.address}`;
-            const isSelected = selectedCardKey === extKey;
-            const isAttached = attachedAddress === s.address;
-
-            return (
-              <div
-                key={s.address}
-                data-jjdr-card={extKey}
-                data-jjdr-session-addr={s.address}
-                onClick={() => {
-                  setSelectedCardKey(extKey);
-                  setSelectedAddress(s.address);
-                  if ((terminalDrawerOpen || attachedAddress) && s.terminal.state === "live") {
-                    setAttachedAddress(s.address);
-                  }
-                }}
-                onDoubleClick={() => {
-                  setSelectedCardKey(extKey);
-                  setSelectedAddress(s.address);
-                  if (s.terminal.state === "live") {
-                    setAttachedAddress(s.address);
-                  }
-                }}
-                className="jjdr-card-lift group rounded-[18px] p-3.5 flex items-center justify-between gap-2 cursor-pointer select-none min-w-0"
-                style={{
-                  background: isSelected ? "var(--card-bg)" : "var(--card-idle-bg)",
-                  border: isSelected
-                    ? "1px solid var(--accent-border)"
-                    : "1px dashed var(--card-idle-border)",
-                  boxShadow: isSelected
-                    ? "var(--card-selected-shadow)"
-                    : "var(--card-shadow)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <StatusBadge bucket={s.bucket} compact />
-                    <span
-                      className="text-[13px] font-mono-code font-bold truncate"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {s.terminal.name || s.address}
-                    </span>
-                  </div>
-                  <div
-                    className="mt-1.5 text-xs font-mono-code truncate"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {s.agentLabel} · {shortPath(s.worktreePath)}
-                  </div>
-                </div>
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="flex items-center gap-1 shrink-0"
-                >
-                  {isAttached && (
-                    <Terminal
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--accent)" }}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void killTerminal(s.address, true);
-                      if (isAttached) detachToEmptyDrawer();
-                    }}
-                    title="Close terminal"
-                    className="hidden group-hover:inline-flex p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
-                    style={{ color: "var(--action-fg)" }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          {unassigned.map((s) => (
+            <ExternalShellCard key={s.address} session={s} />
+          ))}
         </div>
       ) : (
         isColumns && (

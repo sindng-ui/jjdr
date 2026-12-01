@@ -150,7 +150,7 @@ mod win_vis {
 
 /// True when the main jjdr window is currently visible to the user (focused OR unobscured on screen,
 /// such as on a secondary monitor or split-screen). Notifications are suppressed while `true`.
-pub fn is_main_visible_to_user(app: &AppHandle) -> bool {
+pub async fn is_main_visible_to_user(app: &AppHandle) -> bool {
     let Some(main) = app.get_webview_window("main") else {
         return false;
     };
@@ -165,12 +165,22 @@ pub fn is_main_visible_to_user(app: &AppHandle) -> bool {
 
     #[cfg(windows)]
     {
-        if let Ok(hwnd) = main.hwnd() {
-            let overlay_hwnd = app
+        let hwnds = main.hwnd().ok().map(|h| {
+            let overlay_raw = app
                 .get_webview_window(OVERLAY_WINDOW_LABEL)
                 .and_then(|w| w.hwnd().ok())
-                .map(|h| h.0);
-            return win_vis::is_hwnd_visible_to_user(hwnd.0, overlay_hwnd);
+                .map(|oh| oh.0 as isize);
+            (h.0 as isize, overlay_raw)
+        });
+        if let Some((hwnd_raw, overlay_hwnd_raw)) = hwnds {
+            return tokio::task::spawn_blocking(move || {
+                win_vis::is_hwnd_visible_to_user(
+                    hwnd_raw as *mut std::ffi::c_void,
+                    overlay_hwnd_raw.map(|h| h as *mut std::ffi::c_void),
+                )
+            })
+            .await
+            .unwrap_or(false);
         }
     }
 
@@ -180,8 +190,8 @@ pub fn is_main_visible_to_user(app: &AppHandle) -> bool {
 }
 
 #[tauri::command]
-pub fn is_main_visible_on_screen(app: AppHandle) -> bool {
-    is_main_visible_to_user(&app)
+pub async fn is_main_visible_on_screen(app: AppHandle) -> bool {
+    is_main_visible_to_user(&app).await
 }
 
 fn position_overlay_window(app: &AppHandle, overlay: &tauri::WebviewWindow, position: &str) {
@@ -245,7 +255,7 @@ pub async fn show_bg_overlay(
     let preview = force_preview.unwrap_or(false) || payload.is_preview;
 
     // Never show notifications while main app is visible on screen (unless explicit settings preview)
-    if !preview && is_main_visible_to_user(&app) {
+    if !preview && is_main_visible_to_user(&app).await {
         hide_overlay_window(&app);
         return Ok(false);
     }
@@ -278,7 +288,7 @@ pub async fn show_bg_overlay(
     };
 
     // Re-check visibility after async WebView2 creation so returning to main never flashes overlay
-    if !preview && is_main_visible_to_user(&app) {
+    if !preview && is_main_visible_to_user(&app).await {
         hide_overlay_window(&app);
         return Ok(false);
     }

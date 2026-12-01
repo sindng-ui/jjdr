@@ -10,6 +10,9 @@
 .zen-holo-card {
   transform-style: preserve-3d;
   transition: transform 140ms ease-out;
+}
+
+.zen-holo-card:hover {
   will-change: transform;
 }
 
@@ -178,4 +181,10 @@
 .zen-burst-dot {
   animation: zenBurstParticle 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zen-orbit-spin {
+    animation: none !important;
+  }
 }

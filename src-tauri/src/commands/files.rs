@@ -236,114 +236,122 @@ pub async fn read_local_image_data_url(
 }
 
 #[tauri::command]
-pub fn open_with_default_app(path: String) -> Result<(), String> {
-    let trimmed = path.trim();
+pub async fn open_with_default_app(path: String) -> Result<(), String> {
+    let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
         return Err("File path cannot be empty".into());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let win_path = trimmed.replace('/', "\\");
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &win_path])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed to open with default app: {}", e))?;
-        return Ok(());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open file: {}", e))?;
-        return Ok(());
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open file: {}", e))?;
-        return Ok(());
-    }
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let win_path = trimmed.replace('/', "\\");
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", &win_path])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| format!("Failed to open with default app: {}", e))?;
+            return Ok(());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open file: {}", e))?;
+            return Ok(());
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open file: {}", e))?;
+            return Ok(());
+        }
+    })
+    .await
+    .map_err(|e| format!("Open default app task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn open_in_vscode(path: String, line: Option<u32>) -> Result<(), String> {
-    let trimmed = path.trim();
+pub async fn open_in_vscode(path: String, line: Option<u32>) -> Result<(), String> {
+    let trimmed = path.trim().to_string();
     if trimmed.is_empty() {
         return Err("File path cannot be empty".into());
     }
     let line_target = line.filter(|&l| l > 0);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let win_path = trimmed.replace('/', "\\");
-        let goto_arg = line_target.map(|l| format!("{}:{}", win_path, l));
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let win_path = trimmed.replace('/', "\\");
+            let goto_arg = line_target.map(|l| format!("{}:{}", win_path, l));
 
-        let direct = if let Some(ref goto) = goto_arg {
-            std::process::Command::new("cmd")
-                .args(["/C", "code", "-g", goto])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-        } else {
-            std::process::Command::new("cmd")
-                .args(["/C", "code", &win_path])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-        };
-        if direct.is_ok() {
-            return Ok(());
-        }
-
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            candidates.push(
-                PathBuf::from(local_app)
-                    .join("Programs")
-                    .join("Microsoft VS Code")
-                    .join("bin")
-                    .join("code.cmd"),
-            );
-        }
-        if let Ok(prog_files) = std::env::var("ProgramFiles") {
-            candidates.push(
-                PathBuf::from(prog_files)
-                    .join("Microsoft VS Code")
-                    .join("bin")
-                    .join("code.cmd"),
-            );
-        }
-        for bin in candidates {
-            if bin.is_file() {
-                let mut cmd = std::process::Command::new(&bin);
-                if let Some(ref goto) = goto_arg {
-                    cmd.args(["-g", goto]);
-                } else {
-                    cmd.arg(&win_path);
-                }
-                cmd.creation_flags(CREATE_NO_WINDOW)
+            let direct = if let Some(ref goto) = goto_arg {
+                std::process::Command::new("cmd")
+                    .args(["/C", "code", "-g", goto])
+                    .creation_flags(CREATE_NO_WINDOW)
                     .spawn()
-                    .map_err(|e| format!("Failed to launch VS Code: {}", e))?;
+            } else {
+                std::process::Command::new("cmd")
+                    .args(["/C", "code", &win_path])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+            };
+            if direct.is_ok() {
                 return Ok(());
             }
+
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+                candidates.push(
+                    PathBuf::from(local_app)
+                        .join("Programs")
+                        .join("Microsoft VS Code")
+                        .join("bin")
+                        .join("code.cmd"),
+                );
+            }
+            if let Ok(prog_files) = std::env::var("ProgramFiles") {
+                candidates.push(
+                    PathBuf::from(prog_files)
+                        .join("Microsoft VS Code")
+                        .join("bin")
+                        .join("code.cmd"),
+                );
+            }
+            for bin in candidates {
+                if bin.is_file() {
+                    let mut cmd = std::process::Command::new(&bin);
+                    if let Some(ref goto) = goto_arg {
+                        cmd.args(["-g", goto]);
+                    } else {
+                        cmd.arg(&win_path);
+                    }
+                    cmd.creation_flags(CREATE_NO_WINDOW)
+                        .spawn()
+                        .map_err(|e| format!("Failed to launch VS Code: {}", e))?;
+                    return Ok(());
+                }
+            }
+            return Err("VS Code(`code`)를 찾을 수 없습니다. PATH를 확인해주세요.".into());
         }
-        return Err("VS Code(`code`)를 찾을 수 없습니다. PATH를 확인해주세요.".into());
-    }
-    #[cfg(not(windows))]
-    {
-        let mut cmd = std::process::Command::new("code");
-        if let Some(l) = line_target {
-            cmd.args(["-g", &format!("{}:{}", trimmed, l)]);
-        } else {
-            cmd.arg(trimmed);
+        #[cfg(not(windows))]
+        {
+            let mut cmd = std::process::Command::new("code");
+            if let Some(l) = line_target {
+                cmd.args(["-g", &format!("{}:{}", trimmed, l)]);
+            } else {
+                cmd.arg(&trimmed);
+            }
+            cmd.spawn()
+                .map_err(|e| format!("Failed to launch VS Code: {}", e))?;
+            Ok(())
         }
-        cmd.spawn()
-            .map_err(|e| format!("Failed to launch VS Code: {}", e))?;
-        Ok(())
-    }
+    })
+    .await
+    .map_err(|e| format!("VS Code launcher task failed: {}", e))?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -369,8 +377,17 @@ const MAX_LINE_PREVIEW_CHARS: usize = 220;
 const MAX_UNTRACKED_SCAN_FILES: usize = 200;
 
 /// Monotonic search generation token: whenever a newer Ctrl+Shift+F query arrives,
-/// any still-running older `git grep` child process is killed immediately.
+/// any still-running older `git grep` child process is killed immediately via watch notification.
 static WORKSPACE_SEARCH_GEN: AtomicU64 = AtomicU64::new(0);
+static WORKSPACE_SEARCH_CANCEL: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::OnceLock::new();
+
+fn workspace_search_cancel_tx() -> &'static tokio::sync::watch::Sender<u64> {
+    WORKSPACE_SEARCH_CANCEL.get_or_init(|| {
+        let (tx, _rx) = tokio::sync::watch::channel(0u64);
+        tx
+    })
+}
 
 fn truncate_preview_line(raw: &str) -> String {
     let trimmed = raw.trim_end_matches(['\r', '\n']);
@@ -491,7 +508,7 @@ fn scan_untracked_files_for_search(
     truncated
 }
 
-fn run_git_grep_search(
+async fn run_git_grep_search(
     root: &str,
     query: &str,
     use_regex: bool,
@@ -500,16 +517,16 @@ fn run_git_grep_search(
     max_matches: usize,
     re: &regex::Regex,
     my_gen: u64,
+    mut cancel_rx: tokio::sync::watch::Receiver<u64>,
 ) -> Option<(Vec<WorkspaceTextMatch>, bool)> {
-    use std::io::{BufRead, BufReader};
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncBufReadExt, BufReader};
 
-    if WORKSPACE_SEARCH_GEN.load(Ordering::Relaxed) != my_gen {
+    if *cancel_rx.borrow() != my_gen || WORKSPACE_SEARCH_GEN.load(Ordering::Relaxed) != my_gen {
         return Some((Vec::new(), false));
     }
 
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = tokio::process::Command::new("git");
     cmd.args([
         "-C",
         root,
@@ -534,10 +551,11 @@ fn run_git_grep_search(
         cmd.arg("-w");
     }
     cmd.arg("-e").arg(query);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
@@ -547,46 +565,60 @@ fn run_git_grep_search(
     let mut matches = Vec::with_capacity(max_matches.min(128));
     let mut truncated = false;
     let mut cancelled = false;
-    let started = Instant::now();
-    let timeout = Duration::from_secs(6);
+    let started = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(6);
+    let deadline = tokio::time::sleep(timeout);
+    tokio::pin!(deadline);
     let mut buf = Vec::with_capacity(512);
 
     loop {
         if WORKSPACE_SEARCH_GEN.load(Ordering::Relaxed) != my_gen {
             cancelled = true;
-            let _ = child.kill();
-            break;
-        }
-        if started.elapsed() > timeout {
-            truncated = true;
-            let _ = child.kill();
+            let _ = child.kill().await;
             break;
         }
         buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => {
-                let line_str = String::from_utf8_lossy(&buf);
-                let Some((rel_path, line_no, col, content)) = parse_git_grep_line(&line_str) else {
-                    continue;
-                };
-                matches.push(WorkspaceTextMatch {
-                    relative_path: rel_path,
-                    line: line_no,
-                    col,
-                    line_text: truncate_preview_line(content),
-                });
-                if matches.len() >= max_matches {
-                    truncated = true;
-                    let _ = child.kill();
+        tokio::select! {
+            biased;
+            _ = cancel_rx.changed() => {
+                if *cancel_rx.borrow() != my_gen {
+                    cancelled = true;
+                    let _ = child.kill().await;
                     break;
                 }
             }
-            Err(_) => break,
+            _ = &mut deadline => {
+                truncated = true;
+                let _ = child.kill().await;
+                break;
+            }
+            read_res = reader.read_until(b'\n', &mut buf) => {
+                match read_res {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let line_str = String::from_utf8_lossy(&buf);
+                        let Some((rel_path, line_no, col, content)) = parse_git_grep_line(&line_str) else {
+                            continue;
+                        };
+                        matches.push(WorkspaceTextMatch {
+                            relative_path: rel_path,
+                            line: line_no,
+                            col,
+                            line_text: truncate_preview_line(content),
+                        });
+                        if matches.len() >= max_matches {
+                            truncated = true;
+                            let _ = child.kill().await;
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
         }
     }
 
-    let status = child.wait().ok();
+    let status = child.wait().await.ok();
     if cancelled {
         return Some((Vec::new(), false));
     }
@@ -599,16 +631,30 @@ fn run_git_grep_search(
 
     // Fast supplemental scan of untracked files only when tracked results did not fill cap
     if !truncated && matches.len() < max_matches {
-        if scan_untracked_files_for_search(
-            root,
-            re,
-            &mut matches,
-            max_matches,
-            my_gen,
-            started,
-            timeout,
-        ) {
-            truncated = true;
+        let root_owned = root.to_string();
+        let re_clone = re.clone();
+        let mut untracked_matches = Vec::new();
+        let remaining = max_matches.saturating_sub(matches.len());
+        let untracked_trunc = tokio::task::spawn_blocking(move || {
+            scan_untracked_files_for_search(
+                &root_owned,
+                &re_clone,
+                &mut untracked_matches,
+                remaining,
+                my_gen,
+                started,
+                timeout,
+            );
+            let hit_cap = untracked_matches.len() >= remaining;
+            (untracked_matches, hit_cap)
+        })
+        .await
+        .ok();
+        if let Some((extra, extra_trunc)) = untracked_trunc {
+            matches.extend(extra);
+            if extra_trunc {
+                truncated = true;
+            }
         }
     }
 
@@ -745,23 +791,22 @@ pub async fn search_workspace_text(
     };
 
     let my_gen = WORKSPACE_SEARCH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let cancel_tx = workspace_search_cancel_tx();
+    let _ = cancel_tx.send(my_gen);
+    let cancel_rx = cancel_tx.subscribe();
     let started = std::time::Instant::now();
-    let root_clone = trimmed_root.clone();
-    let compiled_clone = compiled.clone();
-    let git_res = tokio::task::spawn_blocking(move || {
-        run_git_grep_search(
-            &root_clone,
-            &q,
-            is_regex,
-            is_case,
-            is_word,
-            limit,
-            &compiled_clone,
-            my_gen,
-        )
-    })
-    .await
-    .map_err(|e| format!("Workspace search worker failed: {}", e))?;
+    let git_res = run_git_grep_search(
+        &trimmed_root,
+        &q,
+        is_regex,
+        is_case,
+        is_word,
+        limit,
+        &compiled,
+        my_gen,
+        cancel_rx,
+    )
+    .await;
 
     let (matches, truncated) = match git_res {
         Some(res) => res,

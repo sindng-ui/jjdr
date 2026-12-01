@@ -91,6 +91,9 @@ export function hashPersonaSeed(seed: string): number {
   return h >>> 0;
 }
 
+const MAX_PERSONA_CACHE = 300;
+const personaCache = new Map<string, WorkerPersona>();
+
 /**
  * Generates a stable monster character persona (name, role, SVG traits, palette)
  * for any worktree path / branch so the same worker always keeps the same face
@@ -98,11 +101,14 @@ export function hashPersonaSeed(seed: string): number {
  */
 export function getWorkerPersona(seed: string): WorkerPersona {
   const normalized = seed.trim().toLowerCase() || "worker-default";
+  const cached = personaCache.get(normalized);
+  if (cached) return cached;
+
   const h1 = hashPersonaSeed(normalized);
   const h2 = hashPersonaSeed(`${normalized}::traits`);
   const h3 = hashPersonaSeed(`${normalized}::color`);
 
-  return {
+  const persona: WorkerPersona = {
     name: MONSTER_NAMES[h1 % MONSTER_NAMES.length],
     role: MONSTER_ROLES[(h1 >>> 6) % MONSTER_ROLES.length],
     bodyType: BODY_TYPES[h2 % BODY_TYPES.length],
@@ -110,4 +116,11 @@ export function getWorkerPersona(seed: string): WorkerPersona {
     mouthType: MOUTH_TYPES[(h2 >>> 9) % MOUTH_TYPES.length],
     palette: PALETTES[h3 % PALETTES.length],
   };
+
+  if (personaCache.size >= MAX_PERSONA_CACHE) {
+    const oldestKey = personaCache.keys().next().value;
+    if (oldestKey !== undefined) personaCache.delete(oldestKey);
+  }
+  personaCache.set(normalized, persona);
+  return persona;
 }

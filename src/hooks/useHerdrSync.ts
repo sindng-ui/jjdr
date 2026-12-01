@@ -51,6 +51,8 @@ export function useHerdrSync() {
   const lastOverlaySignatureRef = useRef<string | null>(null);
   const isMainInBackgroundRef = useRef<boolean>(false);
   const lastWorktreesJsonRef = useRef<string>("");
+  const worktreeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const worktreeRefreshInFlightRef = useRef<boolean>(false);
   const lastWorkerDispatchMsRef = useRef<number>(0);
   const workerThrottleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isMainInBackground, setIsMainInBackground] = useState<boolean>(false);
@@ -166,9 +168,6 @@ export function useHerdrSync() {
       for (const t of batch.terminals) {
         const st = t.status?.state;
         const prevSt = prevTerminals[t.address]?.status?.state;
-        if (st === "working") {
-          store.clearAckedSnapshot(t.address);
-        }
         if ((st === "done" || t.state === "finished") && prevSt === "working") {
           shouldRefreshWorktrees = true;
         }
@@ -180,6 +179,14 @@ export function useHerdrSync() {
             !notifiedBlockedRef.current.has(key) &&
             settings.notify_on_blocked
           ) {
+            if (notifiedBlockedRef.current.size >= 300) {
+              // Evict oldest half to keep set bounded across multi-day sessions
+              let drop = 150;
+              for (const k of notifiedBlockedRef.current) {
+                notifiedBlockedRef.current.delete(k);
+                if (--drop <= 0) break;
+              }
+            }
             notifiedBlockedRef.current.add(key);
             void triggerCalmNotification(
               `jjdr: ${t.name || t.address} needs attention`,
@@ -190,12 +197,31 @@ export function useHerdrSync() {
       }
 
       if (shouldRefreshWorktrees) {
+        scheduleWorktreesRefresh();
+      }
+    };
+
+    const scheduleWorktreesRefresh = () => {
+      if (worktreeRefreshTimerRef.current) {
+        clearTimeout(worktreeRefreshTimerRef.current);
+      }
+      worktreeRefreshTimerRef.current = setTimeout(() => {
+        worktreeRefreshTimerRef.current = null;
+        if (!active || worktreeRefreshInFlightRef.current) return;
+        worktreeRefreshInFlightRef.current = true;
         void listAllWorktrees()
           .then((map) => {
-            if (active) useAppStore.getState().setWorktreesByProject(map);
+            if (!active) return;
+            const sig = JSON.stringify(map);
+            if (sig === lastWorktreesJsonRef.current) return;
+            lastWorktreesJsonRef.current = sig;
+            useAppStore.getState().setWorktreesByProject(map);
           })
-          .catch(() => {});
-      }
+          .catch(() => {})
+          .finally(() => {
+            worktreeRefreshInFlightRef.current = false;
+          });
+      }, 1500);
     };
 
     const bootstrap = async () => {
@@ -265,6 +291,7 @@ export function useHerdrSync() {
         ]);
         if (!active) return;
         worktreesLoadedRef.current = true;
+        lastWorktreesJsonRef.current = JSON.stringify(wts);
         useAppStore.getState().setWorktreesByProject(wts);
         useAppStore.getState().setTemplates(templates);
         if (teamSnap) {
@@ -282,7 +309,15 @@ export function useHerdrSync() {
     // Periodic lightweight Git worktree refresh (45s) in Rust background worker;
     // skips Zustand state updates when nothing changed to avoid unnecessary re-renders.
     const gitTimer = setInterval(() => {
-      if (!active || document.hidden || isMainInBackgroundRef.current) return;
+      if (
+        !active ||
+        document.hidden ||
+        isMainInBackgroundRef.current ||
+        worktreeRefreshInFlightRef.current
+      ) {
+        return;
+      }
+      worktreeRefreshInFlightRef.current = true;
       void listAllWorktrees()
         .then((map) => {
           if (!active) return;
@@ -291,13 +326,20 @@ export function useHerdrSync() {
           lastWorktreesJsonRef.current = sig;
           useAppStore.getState().setWorktreesByProject(map);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          worktreeRefreshInFlightRef.current = false;
+        });
     }, 45_000);
 
     return () => {
       active = false;
       clearTimeout(splashFallbackTimer);
       clearInterval(gitTimer);
+      if (worktreeRefreshTimerRef.current) {
+        clearTimeout(worktreeRefreshTimerRef.current);
+        worktreeRefreshTimerRef.current = null;
+      }
       if (unlisten) unlisten();
     };
   }, []);
@@ -343,11 +385,12 @@ export function useHerdrSync() {
       ]).then(([wts, bundle]) => {
         if (!active) return;
         const app = useAppStore.getState();
-        if (wts) app.setWorktreesByProject(wts);
+        if (wts) {
+          lastWorktreesJsonRef.current = JSON.stringify(wts);
+          app.setWorktreesByProject(wts);
+        }
         if (bundle?.ui_state?.worktree_meta) {
-          for (const [k, v] of Object.entries(bundle.ui_state.worktree_meta)) {
-            app.setWorktreeMeta(k, v);
-          }
+          app.mergeWorktreeMeta(bundle.ui_state.worktree_meta);
         }
       });
     }).then((fn) => {
@@ -379,29 +422,43 @@ export function useHerdrSync() {
   const activeGroup = useUiStore((s) => s.activeGroup);
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
 
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
   useEffect(() => {
-    const dispatch = () => {
-      if (!workerRef.current) return;
-      lastWorkerDispatchMsRef.current = Date.now();
-      const id = ++reqIdRef.current;
-      const payload: DashboardComputeInput = {
-        terminals: Object.values(terminals),
-        previews,
-        projects,
-        worktreesByProject,
-        ackTurns,
-        ackedSnapshots,
-        queuedPrompts,
-        worktreeMeta,
-        worktreeOrderByProject,
-        stuckMinutesThreshold: stuckMinutes,
-        searchQuery,
-        activeGroup,
-        selectedProjectId,
-        nowMs: Date.now(),
-      };
-      workerRef.current.postMessage({ id, payload });
+    if (searchQuery === "") {
+      setDebouncedSearchQuery("");
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 120);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const postDashboardCompute = (overrideSearchQuery?: string) => {
+    if (!workerRef.current) return;
+    const app = useAppStore.getState();
+    const ui = useUiStore.getState();
+    lastWorkerDispatchMsRef.current = Date.now();
+    const id = ++reqIdRef.current;
+    const payload: DashboardComputeInput = {
+      terminals: Object.values(app.terminals),
+      previews: app.previews,
+      projects: app.projects,
+      worktreesByProject: app.worktreesByProject,
+      ackTurns: app.ackTurns,
+      ackedSnapshots: app.ackedSnapshots,
+      queuedPrompts: app.queuedPrompts,
+      worktreeMeta: app.worktreeMeta,
+      worktreeOrderByProject: app.worktreeOrderByProject,
+      stuckMinutesThreshold: app.settings.stuck_minutes,
+      searchQuery: overrideSearchQuery ?? ui.searchQuery,
+      activeGroup: ui.activeGroup,
+      selectedProjectId: ui.selectedProjectId,
+      nowMs: Date.now(),
     };
+    workerRef.current.postMessage({ id, payload });
+  };
+
+  useEffect(() => {
+    const dispatch = () => postDashboardCompute(debouncedSearchQuery);
 
     // Leading + trailing 80ms throttle prevents postMessage / full-board re-render storms during bursts
     const elapsed = Date.now() - lastWorkerDispatchMsRef.current;
@@ -418,10 +475,7 @@ export function useHerdrSync() {
       }, 80 - elapsed);
     }
 
-    // Refresh elapsed / stuck classification every 30s
-    const tick = setInterval(dispatch, 30_000);
     return () => {
-      clearInterval(tick);
       if (workerThrottleTimerRef.current) {
         clearTimeout(workerThrottleTimerRef.current);
         workerThrottleTimerRef.current = null;
@@ -438,10 +492,20 @@ export function useHerdrSync() {
     worktreeMeta,
     worktreeOrderByProject,
     stuckMinutes,
-    searchQuery,
+    debouncedSearchQuery,
     activeGroup,
     selectedProjectId,
   ]);
+
+  // 3b. Dedicated 30s elapsed / stuck refresh timer (never recreated on state batches; skips when hidden or empty)
+  useEffect(() => {
+    const tick = setInterval(() => {
+      if (document.hidden || isMainInBackgroundRef.current) return;
+      if (Object.keys(useAppStore.getState().terminals).length === 0) return;
+      postDashboardCompute();
+    }, 30_000);
+    return () => clearInterval(tick);
+  }, []);
 
   // 4. Keep system tray summary in sync with global (unfiltered) counts
   const globalCounts = useAppStore((s) => s.computed.globalCounts);

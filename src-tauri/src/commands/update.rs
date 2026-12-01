@@ -115,8 +115,8 @@ pub async fn download_and_install_update(
 }
 
 #[tauri::command]
-pub fn open_external_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
+pub async fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim().to_string();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
         return Err("Only http/https URLs are allowed.".into());
     }
@@ -124,31 +124,35 @@ pub fn open_external_url(url: String) -> Result<(), String> {
         return Err("Invalid characters in URL.".into());
     }
 
-    #[cfg(windows)]
-    {
-        std::process::Command::new("rundll32.exe")
-            .arg("url.dll,FileProtocolHandler")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open browser: {}", e))?;
-        return Ok(());
-    }
+    tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            std::process::Command::new("rundll32.exe")
+                .arg("url.dll,FileProtocolHandler")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open browser: {}", e))?;
+            return Ok(());
+        }
 
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open browser: {}", e))?;
-        return Ok(());
-    }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open browser: {}", e))?;
+            return Ok(());
+        }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("Failed to open browser: {}", e))?;
-        return Ok(());
-    }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(&trimmed)
+                .spawn()
+                .map_err(|e| format!("Failed to open browser: {}", e))?;
+            return Ok(());
+        }
+    })
+    .await
+    .map_err(|e| format!("Browser launcher task failed: {}", e))?
 }

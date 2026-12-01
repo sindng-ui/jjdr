@@ -211,20 +211,25 @@ impl PersistenceStore {
         }
     }
 
-    /// Hydrate from herdr-core `doc.get` when available, falling back to local cache.
+    /// Hydrate from herdr-core `doc.get` in parallel when available, falling back to local cache.
     pub async fn load_bundle(&self, client: &Arc<HerdrClient>) -> PersistedBundle {
         if client.is_connected().await {
-            if let Some(p) = doc_get_typed::<Vec<ProjectConfig>>(client, DOC_PROJECTS_KEY).await {
+            let (p_opt, u_opt, s_opt) = tokio::join!(
+                doc_get_typed::<Vec<ProjectConfig>>(client, DOC_PROJECTS_KEY),
+                doc_get_typed::<PersistedUiState>(client, DOC_UI_STATE_KEY),
+                doc_get_typed::<AppSettings>(client, DOC_SETTINGS_KEY),
+            );
+            if let Some(p) = p_opt {
                 *self.projects.write().await = p.clone();
-                write_local_json(&self.local_dir.join("projects.json"), &p);
+                write_local_json_async(&self.local_dir.join("projects.json"), &p).await;
             }
-            if let Some(u) = doc_get_typed::<PersistedUiState>(client, DOC_UI_STATE_KEY).await {
+            if let Some(u) = u_opt {
                 *self.ui_state.write().await = u.clone();
-                write_local_json(&self.local_dir.join("ui_state.json"), &u);
+                write_local_json_async(&self.local_dir.join("ui_state.json"), &u).await;
             }
-            if let Some(s) = doc_get_typed::<AppSettings>(client, DOC_SETTINGS_KEY).await {
+            if let Some(s) = s_opt {
                 *self.settings.write().await = s.clone();
-                write_local_json(&self.local_dir.join("settings.json"), &s);
+                write_local_json_async(&self.local_dir.join("settings.json"), &s).await;
             }
         }
 
@@ -261,7 +266,7 @@ impl PersistenceStore {
             }
             guard.clone()
         };
-        write_local_json(&self.local_dir.join("projects.json"), &list);
+        write_local_json_async(&self.local_dir.join("projects.json"), &list).await;
         doc_set_best_effort(client, DOC_PROJECTS_KEY, json!(list)).await;
         list
     }
@@ -276,7 +281,7 @@ impl PersistenceStore {
             guard.retain(|p| p.id != project_id);
             guard.clone()
         };
-        write_local_json(&self.local_dir.join("projects.json"), &list);
+        write_local_json_async(&self.local_dir.join("projects.json"), &list).await;
         doc_set_best_effort(client, DOC_PROJECTS_KEY, json!(list)).await;
         list
     }
@@ -291,14 +296,14 @@ impl PersistenceStore {
             *guard = apply_project_order(std::mem::take(&mut *guard), ordered_ids);
             guard.clone()
         };
-        write_local_json(&self.local_dir.join("projects.json"), &list);
+        write_local_json_async(&self.local_dir.join("projects.json"), &list).await;
         doc_set_best_effort(client, DOC_PROJECTS_KEY, json!(list)).await;
         list
     }
 
     pub async fn save_ui_state(&self, client: &Arc<HerdrClient>, state: PersistedUiState) {
         *self.ui_state.write().await = state.clone();
-        write_local_json(&self.local_dir.join("ui_state.json"), &state);
+        write_local_json_async(&self.local_dir.join("ui_state.json"), &state).await;
         doc_set_best_effort(client, DOC_UI_STATE_KEY, json!(state)).await;
     }
 
@@ -320,13 +325,13 @@ impl PersistenceStore {
             }
             guard.clone()
         };
-        write_local_json(&self.local_dir.join("ui_state.json"), &snapshot);
+        write_local_json_async(&self.local_dir.join("ui_state.json"), &snapshot).await;
         doc_set_best_effort(client, DOC_UI_STATE_KEY, json!(snapshot)).await;
     }
 
     pub async fn save_settings(&self, client: &Arc<HerdrClient>, settings: AppSettings) {
         *self.settings.write().await = settings.clone();
-        write_local_json(&self.local_dir.join("settings.json"), &settings);
+        write_local_json_async(&self.local_dir.join("settings.json"), &settings).await;
         doc_set_best_effort(client, DOC_SETTINGS_KEY, json!(settings)).await;
     }
 }
@@ -370,9 +375,9 @@ fn read_local_json<T: for<'de> Deserialize<'de>>(path: &PathBuf) -> Option<T> {
     serde_json::from_str(&text).ok()
 }
 
-fn write_local_json<T: Serialize>(path: &PathBuf, value: &T) {
+async fn write_local_json_async<T: Serialize>(path: &PathBuf, value: &T) {
     if let Ok(text) = serde_json::to_string_pretty(value) {
-        let _ = std::fs::write(path, text);
+        let _ = tokio::fs::write(path, text).await;
     }
 }
 

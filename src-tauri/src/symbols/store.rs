@@ -153,6 +153,24 @@ impl SymbolIndexStore {
         }
     }
 
+    /// Cancel any active indexing job for `project_id` and evict it from RAM & status cache.
+    pub async fn evict_project(&self, project_id: &str) {
+        if let Some(token) = self.active_jobs.lock().await.remove(project_id) {
+            token.store(true, Ordering::SeqCst);
+        }
+        self.entries.write().await.remove(project_id);
+        self.statuses.write().await.remove(project_id);
+        *self.last_file_ctx.lock().await = None;
+    }
+
+    /// Evict a deleted worktree's dirty delta from RAM.
+    pub async fn evict_worktree(&self, project_id: &str, norm_wt: &str) {
+        let mut entries = self.entries.write().await;
+        if let Some(entry) = entries.get_mut(project_id) {
+            entry.worktree_deltas.remove(norm_wt);
+        }
+    }
+
     /// Cancel all background jobs, evict RAM immediately, and optionally delete disk cache files.
     pub async fn clear_cache(&self, clear_disk: bool) {
         {
@@ -382,6 +400,16 @@ impl SymbolIndexStore {
 
         let mut entries = self.entries.write().await;
         if let Some(entry) = entries.get_mut(project_id) {
+            if !entry.worktree_deltas.contains_key(&norm_wt) && entry.worktree_deltas.len() >= 8 {
+                if let Some(oldest) = entry
+                    .worktree_deltas
+                    .iter()
+                    .min_by_key(|(_, d)| d.updated_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    entry.worktree_deltas.remove(&oldest);
+                }
+            }
             entry.worktree_deltas.insert(norm_wt, delta);
         }
         Ok(())

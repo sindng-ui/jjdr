@@ -28,6 +28,14 @@ export function useTrackBPrDetector() {
   const inFlightRef = useRef<Set<string>>(new Set());
   // Skip redundant regex scans when a session's preview/status hasn't changed
   const lastCheckedSigRef = useRef<Map<string, string>>(new Map());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isTauriRuntime() || !hydrated || !teamEnabled) return;
@@ -36,7 +44,6 @@ export function useTrackBPrDetector() {
       return;
     }
 
-    let cancelled = false;
     const activeAddrs = new Set<string>();
 
     for (const session of allSessions) {
@@ -84,7 +91,7 @@ export function useTrackBPrDetector() {
         .then((candidate) => {
           inFlightRef.current.delete(dedupKey);
           inspectedRef.current.add(dedupKey);
-          if (cancelled || !candidate.eligible_for_auto_prompt) return;
+          if (!mountedRef.current || !candidate.eligible_for_auto_prompt) return;
 
           const ui = useUiStore.getState();
           // Avoid clobbering an already-open picker modal
@@ -105,9 +112,5 @@ export function useTrackBPrDetector() {
         }
       }
     }
-
-    return () => {
-      cancelled = true;
-    };
   }, [teamEnabled, hydrated, allSessions, autoReviewJobsByWorktree]);
 }

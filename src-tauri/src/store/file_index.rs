@@ -11,6 +11,7 @@ pub use super::file_matcher::{
 };
 
 const MAX_CACHED_PROJECTS: usize = 6;
+const MAX_CACHED_WORKTREE_DELTAS: usize = 8;
 const BASE_TTL: Duration = Duration::from_secs(90);
 const DELTA_TTL: Duration = Duration::from_secs(25);
 
@@ -23,7 +24,6 @@ pub struct WorktreeDelta {
 struct ProjectFileCacheEntry {
     repo_path: String,
     base_files: Arc<Vec<String>>,
-    base_set: Arc<HashSet<String>>,
     updated_at: Instant,
     last_accessed: Instant,
     worktree_deltas: HashMap<String, WorktreeDelta>,
@@ -175,8 +175,12 @@ impl FileIndexStore {
         };
 
         let limit = limit.clamp(1, 200);
-        let collected =
-            score_and_collect(&base_files, delta_opt.as_ref(), query, limit, use_regex);
+        let query_owned = query.to_string();
+        let collected = tokio::task::spawn_blocking(move || {
+            score_and_collect(&base_files, delta_opt.as_ref(), &query_owned, limit, use_regex)
+        })
+        .await
+        .map_err(|e| format!("File search worker failed: {}", e))?;
 
         Ok(FileSearchResult {
             root_path: effective_root.to_string(),
@@ -186,6 +190,17 @@ impl FileIndexStore {
             match_mode: collected.match_mode,
             regex_error: collected.regex_error,
         })
+    }
+
+    pub async fn evict_project(&self, project_id: &str) {
+        self.entries.write().await.remove(project_id);
+    }
+
+    pub async fn evict_worktree(&self, project_id: &str, norm_wt: &str) {
+        let mut guard = self.entries.write().await;
+        if let Some(entry) = guard.get_mut(project_id) {
+            entry.worktree_deltas.remove(norm_wt);
+        }
     }
 
     async fn ensure_indexed(
@@ -207,7 +222,6 @@ impl FileIndexStore {
 
         if need_base {
             let files = scan_directory_files(repo_path).await?;
-            let set: HashSet<String> = files.iter().cloned().collect();
             let now = Instant::now();
             let mut guard = self.entries.write().await;
             guard.insert(
@@ -215,7 +229,6 @@ impl FileIndexStore {
                 ProjectFileCacheEntry {
                     repo_path: repo_path.to_string(),
                     base_files: Arc::new(files),
-                    base_set: Arc::new(set),
                     updated_at: now,
                     last_accessed: now,
                     worktree_deltas: HashMap::new(),
@@ -227,16 +240,32 @@ impl FileIndexStore {
         if let Some(wt_path) = worktree_path.filter(|s| !s.trim().is_empty()) {
             let norm_wt = normalize_path(wt_path);
             if norm_wt != norm_repo {
-                let base_set_opt = {
+                let base_files_opt = {
                     let guard = self.entries.read().await;
-                    guard.get(project_id).map(|e| e.base_set.clone())
+                    guard.get(project_id).map(|e| e.base_files.clone())
                 };
-                if let Some(base_set) = base_set_opt {
+                if let Some(base_files) = base_files_opt {
                     let wt_files = scan_directory_files(wt_path).await?;
-                    let delta = compute_worktree_delta(&base_set, wt_files);
+                    let delta = tokio::task::spawn_blocking(move || {
+                        compute_worktree_delta(&base_files, wt_files)
+                    })
+                    .await
+                    .map_err(|e| format!("Delta worker failed: {}", e))?;
                     let mut guard = self.entries.write().await;
                     if let Some(entry) = guard.get_mut(project_id) {
                         entry.last_accessed = Instant::now();
+                        if !entry.worktree_deltas.contains_key(&norm_wt)
+                            && entry.worktree_deltas.len() >= MAX_CACHED_WORKTREE_DELTAS
+                        {
+                            if let Some(oldest) = entry
+                                .worktree_deltas
+                                .iter()
+                                .min_by_key(|(_, d)| d.updated_at)
+                                .map(|(k, _)| k.clone())
+                            {
+                                entry.worktree_deltas.remove(&oldest);
+                            }
+                        }
                         entry.worktree_deltas.insert(norm_wt, delta);
                     }
                 }
@@ -263,24 +292,24 @@ fn evict_lru_if_needed(map: &mut HashMap<String, ProjectFileCacheEntry>, keep_id
 }
 
 pub fn compute_worktree_delta(
-    base_set: &HashSet<String>,
-    wt_files: Vec<String>,
+    base_files: &[String],
+    mut wt_files: Vec<String>,
 ) -> WorktreeDelta {
+    wt_files.sort_unstable();
+    wt_files.dedup();
+
     let mut added = Vec::new();
-    let mut seen_in_wt: HashSet<String> = HashSet::with_capacity(wt_files.len());
-    for f in wt_files {
-        if !base_set.contains(&f) {
+    for f in &wt_files {
+        if base_files.binary_search(f).is_err() {
             added.push(f.clone());
         }
-        seen_in_wt.insert(f);
     }
     let mut removed = HashSet::new();
-    for base_f in base_set.iter() {
-        if !seen_in_wt.contains(base_f) {
+    for base_f in base_files {
+        if wt_files.binary_search(base_f).is_err() {
             removed.insert(base_f.clone());
         }
     }
-    added.sort_unstable();
     WorktreeDelta {
         added,
         removed,
@@ -294,7 +323,7 @@ mod tests {
 
     #[test]
     fn computes_minimal_delta_for_sibling_worktree() {
-        let base: HashSet<String> = ["README.md", "src/App.tsx", "src/old.ts"]
+        let base: Vec<String> = ["README.md", "src/App.tsx", "src/old.ts"]
             .into_iter()
             .map(String::from)
             .collect();

@@ -3,7 +3,12 @@ import type {
   ChillPhotoAmbient,
   ResolvedChillMood,
 } from "./zenChillBackdrop";
-import { getSharedZenAudioContext } from "./zenSound";
+import {
+  acquireZenAudioContext,
+  getSharedZenAudioContext,
+  releaseZenAudioContext,
+  suspendSharedZenAudioContext,
+} from "./zenSound";
 
 export interface ChillAudioFrameParams {
   scene: ChillBackdropScene;
@@ -155,9 +160,24 @@ export class ChillSoundscapeEngine {
   private melodyStep = 0;
 
   private paused = false;
+  private holdingAudioCtx = false;
   private lastVolume = 50;
   private lastSyncMs = 0;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
+
+  private acquireAudioHold(): void {
+    if (!this.holdingAudioCtx) {
+      this.holdingAudioCtx = true;
+      acquireZenAudioContext();
+    }
+  }
+
+  private releaseAudioHold(): void {
+    if (this.holdingAudioCtx) {
+      this.holdingAudioCtx = false;
+      releaseZenAudioContext();
+    }
+  }
 
   public isRunning(): boolean {
     return this.activeProfile !== null;
@@ -249,6 +269,15 @@ export class ChillSoundscapeEngine {
       }
     } else {
       track.audio.volume = clamp01(track.currentVol);
+    }
+
+    // Pause audio decoder during completely silent stretches (e.g. off-screen train, silent seagull window)
+    if (clamped === 0 && track.currentVol === 0) {
+      if (!track.audio.paused) {
+        track.audio.pause();
+      }
+    } else if (!this.paused && clamped > 0 && track.audio.paused) {
+      void track.audio.play().catch(() => {});
     }
   }
 
@@ -343,7 +372,8 @@ export class ChillSoundscapeEngine {
           [3, 0.06, opts.dur * 0.3],
         ];
 
-    partials.forEach(([ratio, amp, d], idx) => {
+    let remainingPartials = partials.length;
+    partials.forEach(([ratio, amp, d]) => {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = "sine";
@@ -358,7 +388,8 @@ export class ChillSoundscapeEngine {
       osc.onended = () => {
         osc.disconnect();
         g.disconnect();
-        if (idx === partials.length - 1) {
+        remainingPartials -= 1;
+        if (remainingPartials === 0) {
           lp.disconnect();
           if (panner) panner.disconnect();
         }
@@ -408,10 +439,15 @@ export class ChillSoundscapeEngine {
     if (this.activeProfile === profile) {
       // Resume audio elements if unlocked after gesture
       if (!this.paused) {
+        this.acquireAudioHold();
         if (this.primaryTrack?.audio.paused) {
           void this.primaryTrack.audio.play().catch(() => {});
         }
-        if (this.secondaryTrack?.audio.paused) {
+        if (
+          this.secondaryTrack &&
+          this.secondaryTrack.targetVol > 0 &&
+          this.secondaryTrack.audio.paused
+        ) {
           void this.secondaryTrack.audio.play().catch(() => {});
         }
       }
@@ -429,6 +465,9 @@ export class ChillSoundscapeEngine {
 
     this.activeProfile = profile;
     this.lastVolume = volume;
+    if (!this.paused) {
+      this.acquireAudioHold();
+    }
 
     switch (profile) {
       case "resort_beach":
@@ -459,16 +498,27 @@ export class ChillSoundscapeEngine {
     if (this.paused === paused) return;
     this.paused = paused;
     if (paused) {
+      if (this.melodyTimer !== null) {
+        clearInterval(this.melodyTimer);
+        this.melodyTimer = null;
+      }
       this.primaryTrack?.audio.pause();
       this.secondaryTrack?.audio.pause();
       if (this.musicMaster && this.musicCtx) {
         this.musicMaster.gain.setTargetAtTime(0.0001, this.musicCtx.currentTime, 0.1);
       }
+      this.releaseAudioHold();
+      suspendSharedZenAudioContext();
     } else if (this.activeProfile) {
+      this.acquireAudioHold();
+      void getSharedZenAudioContext();
       void this.primaryTrack?.audio.play().catch(() => {});
-      void this.secondaryTrack?.audio.play().catch(() => {});
+      if (this.secondaryTrack && this.secondaryTrack.targetVol > 0) {
+        void this.secondaryTrack.audio.play().catch(() => {});
+      }
       if (this.activeProfile === "alpine_chalet") {
         this.ensureCelestaBus(clamp01(this.lastVolume / 100));
+        this.startCelestaSequencer();
       }
     }
   }
@@ -647,5 +697,7 @@ export class ChillSoundscapeEngine {
     this.echoWet = null;
     this.musicMaster = null;
     this.activeProfile = null;
+    this.releaseAudioHold();
+    suspendSharedZenAudioContext();
   }
 }

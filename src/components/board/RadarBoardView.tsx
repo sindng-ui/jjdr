@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -64,7 +64,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
 
   const boardRef = useRef<HTMLDivElement>(null);
   const columnsTrackRef = useRef<HTMLDivElement>(null);
-  const [boardWidth, setBoardWidth] = useState<number>(1280);
+  const [maxFitCols, setMaxFitCols] = useState<number>(6);
   const [focusWidthSettled, setFocusWidthSettled] = useState(false);
 
   const isDrawerOpen = terminalDrawerOpen || Boolean(attachedAddress);
@@ -87,17 +87,22 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
     return () => cancelAnimationFrame(raf);
   }, [isColumnsFocusMode]);
 
+  // Only observe container width in Rows mode, and only update state when column count changes.
   useEffect(() => {
+    if (isColumns) return;
     const el = boardRef.current;
     if (!el) return;
     const update = () => {
-      if (el.clientWidth > 0) setBoardWidth(el.clientWidth);
+      if (el.clientWidth <= 0) return;
+      const inner = Math.max(240, el.clientWidth - 68);
+      const nextCols = Math.max(1, Math.floor((inner + 12) / MIN_CARD_WIDTH_PX));
+      setMaxFitCols((prev) => (prev === nextCols ? prev : nextCols));
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [isColumns]);
 
   // Auto-pan selected card into view horizontally/vertically whenever right terminal opens or layout switches
   useEffect(() => {
@@ -150,11 +155,6 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
     ? densityPreset.terminalCols
     : densityPreset.normalCols;
 
-  const innerWidth = Math.max(240, boardWidth - 68);
-  const maxFitCols = Math.max(
-    1,
-    Math.floor((innerWidth + 12) / MIN_CARD_WIDTH_PX)
-  );
   const activeCols = Math.min(desiredCols, maxFitCols);
   const columnWidthPx = useMemo(
     () => getRadarColumnWidthPx(radarDensity, radarColumnWidthPx),
@@ -322,39 +322,38 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
       : "";
 
   const prevFocusMetaRef = useRef<{ key: string; index: number } | null>(null);
-  const activeSlideDirRef = useRef<"next" | "prev" | null>(null);
+  const [focusSlideClass, setFocusSlideClass] = useState<string>("");
 
-  if (!isColumnsFocusMode || !focusedColumnKey) {
-    prevFocusMetaRef.current = null;
-    activeSlideDirRef.current = null;
-  } else if (prevFocusMetaRef.current === null) {
-    prevFocusMetaRef.current = { key: focusedColumnKey, index: focusedNavIndex };
-    activeSlideDirRef.current = null;
-  } else if (prevFocusMetaRef.current.key !== focusedColumnKey) {
-    const explicitDir = useUiStore.getState().radarFocusSlideDir;
-    if (explicitDir) {
-      activeSlideDirRef.current = explicitDir;
-    } else if (focusedNavIndex >= 0 && prevFocusMetaRef.current.index >= 0) {
-      activeSlideDirRef.current =
-        focusedNavIndex > prevFocusMetaRef.current.index ? "next" : "prev";
-    } else {
-      activeSlideDirRef.current = "next";
+  useLayoutEffect(() => {
+    if (!isColumnsFocusMode || !focusedColumnKey) {
+      prevFocusMetaRef.current = null;
+      setFocusSlideClass("");
+      return;
     }
-    prevFocusMetaRef.current = { key: focusedColumnKey, index: focusedNavIndex };
-  }
-
-  useEffect(() => {
-    if (useUiStore.getState().radarFocusSlideDir !== null) {
-      setRadarFocusSlideDir(null);
+    if (prevFocusMetaRef.current === null) {
+      prevFocusMetaRef.current = { key: focusedColumnKey, index: focusedNavIndex };
+      setFocusSlideClass("");
+      return;
     }
-  }, [focusedColumnKey, setRadarFocusSlideDir]);
-
-  const focusSlideClass =
-    activeSlideDirRef.current === "next"
-      ? "jjdr-focus-slide-next"
-      : activeSlideDirRef.current === "prev"
-      ? "jjdr-focus-slide-prev"
-      : "";
+    if (prevFocusMetaRef.current.key !== focusedColumnKey) {
+      const explicitDir = useUiStore.getState().radarFocusSlideDir;
+      let nextDir: "next" | "prev";
+      if (explicitDir) {
+        nextDir = explicitDir;
+      } else if (focusedNavIndex >= 0 && prevFocusMetaRef.current.index >= 0) {
+        nextDir = focusedNavIndex > prevFocusMetaRef.current.index ? "next" : "prev";
+      } else {
+        nextDir = "next";
+      }
+      prevFocusMetaRef.current = { key: focusedColumnKey, index: focusedNavIndex };
+      setFocusSlideClass(
+        nextDir === "next" ? "jjdr-focus-slide-next" : "jjdr-focus-slide-prev"
+      );
+      if (explicitDir !== null) {
+        setRadarFocusSlideDir(null);
+      }
+    }
+  }, [isColumnsFocusMode, focusedColumnKey, focusedNavIndex, setRadarFocusSlideDir]);
 
   // Derive "Needs Attention" ribbon strictly from visible Radar board cards (1:1 parity)
   const actionableCards = useMemo(() => {
@@ -722,6 +721,11 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
           <div className="flex-1 min-w-0 h-full min-h-0 overflow-hidden flex">
             <div
               key={focusedColumnKey || "empty"}
+              onAnimationEnd={(e) => {
+                if (e.target === e.currentTarget && focusSlideClass) {
+                  setFocusSlideClass("");
+                }
+              }}
               className={`flex-1 min-w-0 h-full min-h-0 flex ${focusSlideClass}`}
             >
               {focusedLane ? (
