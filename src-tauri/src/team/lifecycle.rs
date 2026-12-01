@@ -3,8 +3,6 @@ use std::sync::Arc;
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
-use relay_protocol::{RejectReason, ReviewAssignmentStatus};
-#[cfg(not(test))]
 use serde_json::json;
 #[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
@@ -28,38 +26,61 @@ impl AutoReviewOrchestrator {
     }
 
     pub async fn cancel_local_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
-        let existing_phase = self
+        let existing = self
             .jobs
             .lock()
             .ok()
-            .and_then(|g| g.find(request_id).map(|j| j.phase));
-        // Deleting already-completed (`Acked`) or `Failed` history must NOT send Rejected to Relay
+            .and_then(|g| g.find(request_id).cloned());
+        if let Some(ref job) = existing {
+            // Remember dismissed commit SHA so the 60s GitHub ETag poller does not immediately re-enqueue it
+            if job.phase.is_in_flight() || job.phase == AutoReviewJobPhase::ReadyForAck {
+                self.mark_sha_dismissed(&job.repo_url, job.pr_number, &job.head_sha);
+            }
+        }
         let is_history_dismiss = matches!(
-            existing_phase,
+            existing.as_ref().map(|j| j.phase),
             Some(AutoReviewJobPhase::Acked | AutoReviewJobPhase::Failed)
         );
-        if !is_history_dismiss {
-            let reviewer_id = self.team_relay.snapshot().await.github_id.unwrap_or_default();
-            let _ = self
-                .report_status(
-                    request_id,
-                    &reviewer_id,
-                    ReviewAssignmentStatus::Rejected,
-                    Some(RejectReason::UserDeclined),
-                    Some("Cancelled by reviewer".to_string()),
-                    None,
-                )
-                .await;
-        }
         self.cleanup_job_with_mode(app, request_id, false, false).await;
         if !is_history_dismiss {
             self.trigger_dispatch_next_queued(app);
         }
     }
 
-    pub(crate) async fn handle_remote_cancel(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
-        info!("Author cancelled auto-review job {}, tearing down", request_id);
-        self.abort_and_cleanup_job(app, request_id, false).await;
+    pub(crate) async fn handle_remote_cancel_pr(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        repo_url: &str,
+        pr_number: u64,
+        reason: &str,
+    ) {
+        let target_ids: Vec<String> = self
+            .jobs
+            .lock()
+            .ok()
+            .map(|g| {
+                g.jobs()
+                    .iter()
+                    .filter(|j| {
+                        j.repo_url.eq_ignore_ascii_case(repo_url)
+                            && j.pr_number == pr_number
+                            && j.phase.is_in_flight()
+                    })
+                    .map(|j| j.request_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if target_ids.is_empty() {
+            return;
+        }
+        for id in target_ids {
+            info!(
+                "Cancelling auto-review job {} ({}): {}",
+                id, pr_number, reason
+            );
+            self.abort_and_cleanup_job(app, &id, false).await;
+        }
         self.trigger_dispatch_next_queued(app);
     }
 
@@ -131,29 +152,17 @@ impl AutoReviewOrchestrator {
         self: &Arc<Self>,
         app: &AppHandle,
         job: &AutoReviewJob,
-        reviewer_id: &str,
-        reason: Option<RejectReason>,
         err: String,
     ) {
         warn!("Auto-review job {} failed: {}", job.request_id, err);
         let mut failed = job.clone();
         failed.phase = AutoReviewJobPhase::Failed;
-        failed.last_error = Some(err.clone());
+        failed.last_error = Some(err);
         failed.updated_ms = Utc::now().timestamp_millis();
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(failed);
         }
         self.emit_jobs(app);
-        let _ = self
-            .report_status(
-                &job.request_id,
-                reviewer_id,
-                ReviewAssignmentStatus::Failed,
-                reason,
-                Some(err),
-                Some(job.agent_id.clone()),
-            )
-            .await;
         self.trigger_dispatch_next_queued(app);
     }
 
@@ -162,7 +171,7 @@ impl AutoReviewOrchestrator {
         let app_next = app.clone();
         tauri::async_runtime::spawn(async move {
             let team = orch.store.get_settings().await.team;
-            if team.auto_review_paused {
+            if !team.enabled || team.auto_review_paused {
                 return;
             }
             let next_id = orch.jobs.lock().ok().and_then(|g| {

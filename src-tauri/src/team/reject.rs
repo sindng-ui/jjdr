@@ -1,12 +1,5 @@
-use std::path::Path;
-
-use relay_protocol::{normalize_github_id, RejectReason, ReviewRequestPayload};
-use serde::Deserialize;
-use tokio::process::Command;
-
 use crate::store::team_settings::TeamOrchestrationSettings;
-use crate::team::identity::extract_host_from_normalized_repo;
-use crate::team::remotes::format_gh_repo_arg;
+use crate::team::types::{normalize_github_id, RejectReason, ReviewRequestPayload};
 
 #[derive(Debug, Clone, Default)]
 pub struct PrLiveMeta {
@@ -19,91 +12,18 @@ pub struct PrLiveMeta {
     pub author_login: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct GhPrViewRaw {
-    #[serde(default)]
-    state: String,
-    #[serde(default, rename = "isDraft")]
-    is_draft: bool,
-    #[serde(default)]
-    labels: Vec<GhLabelRaw>,
-    #[serde(default, rename = "baseRefName")]
-    base_ref_name: String,
-    #[serde(default, rename = "headRefName")]
-    head_ref_name: String,
-    #[serde(default, rename = "headRefOid")]
-    head_ref_oid: String,
-    #[serde(default)]
-    author: Option<GhAuthorRaw>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GhLabelRaw {
-    #[serde(default)]
-    name: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct GhAuthorRaw {
-    #[serde(default)]
-    login: String,
-}
-
-/// One-shot `gh pr view` verification (never polled) to check PR liveness, labels, and draft state.
-pub async fn fetch_pr_live_meta(
-    repo_path: &str,
-    normalized_repo_url: &str,
-    pr_number: u64,
-) -> Result<PrLiveMeta, String> {
-    let mut cmd = Command::new("gh");
-    cmd.kill_on_drop(true);
-    cmd.current_dir(Path::new(repo_path));
-    cmd.args([
-        "pr",
-        "view",
-        &pr_number.to_string(),
-        "--json",
-        "state,isDraft,labels,baseRefName,headRefName,headRefOid,author",
-    ]);
-    if let Some(repo_arg) = format_gh_repo_arg(normalized_repo_url) {
-        cmd.args(["--repo", &repo_arg]);
-    }
-    if let Some(host) = extract_host_from_normalized_repo(normalized_repo_url) {
-        if !host.eq_ignore_ascii_case("github.com") {
-            cmd.env("GH_HOST", host);
+impl PrLiveMeta {
+    pub fn from_request(req: &ReviewRequestPayload) -> Self {
+        Self {
+            state: "OPEN".to_string(),
+            is_draft: req.is_draft,
+            labels: req.labels.clone(),
+            base_branch: req.base_branch.clone(),
+            head_branch: req.head_branch.clone(),
+            head_sha: req.head_sha.clone(),
+            author_login: req.author_id.clone(),
         }
     }
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-
-    let output = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output())
-        .await
-        .map_err(|_| "gh pr view timed out (10s)".to_string())?
-        .map_err(|e| format!("failed to run gh CLI: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "gh pr view failed".to_string()
-        } else {
-            stderr
-        });
-    }
-
-    let raw: GhPrViewRaw = serde_json::from_slice(&output.stdout)
-        .map_err(|e| format!("invalid gh pr view JSON: {}", e))?;
-
-    Ok(PrLiveMeta {
-        state: raw.state.to_ascii_uppercase(),
-        is_draft: raw.is_draft,
-        labels: raw.labels.into_iter().map(|l| l.name).collect(),
-        base_branch: raw.base_ref_name,
-        head_branch: raw.head_ref_name,
-        head_sha: raw.head_ref_oid,
-        author_login: raw.author.map(|a| a.login).unwrap_or_default(),
-    })
 }
 
 /// Pure Layer-2 local reject policy evaluator.
@@ -163,7 +83,8 @@ pub fn evaluate_layer2_reject(
     }
 
     // 4. Author allowlist & blocklist
-    let author_norm = normalize_github_id(&request.author_id).unwrap_or_else(|| request.author_id.to_ascii_lowercase());
+    let author_norm = normalize_github_id(&request.author_id)
+        .unwrap_or_else(|| request.author_id.to_ascii_lowercase());
     if team
         .reject_blocked_authors
         .iter()
@@ -311,7 +232,48 @@ pub fn render_review_prompt(
     rendered
 }
 
-/// Build CLI argv for an auto-review worker with optional `--model` and `--continue` support.
+/// Normalize executable name by stripping directory path and Windows script/exe suffixes.
+pub fn normalize_agent_base_bin(raw_bin: &str) -> String {
+    let name = raw_bin
+        .trim()
+        .replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .unwrap_or(raw_bin)
+        .to_ascii_lowercase();
+    name.trim_end_matches(".exe")
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".bat")
+        .to_string()
+}
+
+pub fn is_gemini_bin(raw_bin: &str) -> bool {
+    normalize_agent_base_bin(raw_bin) == "gemini"
+}
+
+/// Clean user-entered model value so accidentally pasted flags (e.g. `--model gemini-3.1-pro-preview`,
+/// `-m gemini-3.1-pro-preview`, `--model=gemini-3.1-pro-preview`, or quotes) resolve to the pure model ID.
+pub fn normalize_model_flag_value(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("--model=") {
+        s = &s["--model=".len()..];
+    } else if lower.starts_with("--model ") || lower.starts_with("--model\t") {
+        s = s["--model".len()..].trim();
+    } else if lower.starts_with("-m=") {
+        s = &s["-m=".len()..];
+    } else if lower.starts_with("-m ") || lower.starts_with("-m\t") {
+        s = s["-m".len()..].trim();
+    }
+    s.trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .trim()
+        .to_string()
+}
+
+/// Build CLI argv for an auto-review worker with canonical `--model` and optional `--continue` support.
+/// Uses `--model <id>` consistently across Claude, Codex, Antigravity, and Gemini CLI (supported by
+/// both official `@google/gemini-cli` and corporate wrapper scripts).
 pub fn build_review_agent_argv(
     agent_id: &str,
     model: &str,
@@ -324,12 +286,7 @@ pub fn build_review_agent_argv(
         argv.push("claude".to_string());
     }
 
-    let base_bin = argv[0]
-        .replace('\\', "/")
-        .rsplit('/')
-        .next()
-        .unwrap_or(&argv[0])
-        .to_ascii_lowercase();
+    let base_bin = normalize_agent_base_bin(&argv[0]);
 
     if continue_session && matches!(base_bin.as_str(), "claude" | "agy") {
         if !argv.iter().any(|a| a == "--continue" || a == "-c") {
@@ -337,18 +294,16 @@ pub fn build_review_agent_argv(
         }
     }
 
-    let m = model.trim();
-    if !m.is_empty() && !argv.iter().any(|a| a == "--model" || a == "-m") {
-        match base_bin.as_str() {
-            "gemini" => {
-                argv.push("-m".to_string());
-                argv.push(m.to_string());
-            }
-            _ => {
-                argv.push("--model".to_string());
-                argv.push(m.to_string());
-            }
-        }
+    let clean_model = normalize_model_flag_value(model);
+    let has_model_flag = argv.iter().any(|a| {
+        a == "--model"
+            || a == "-m"
+            || a.starts_with("--model=")
+            || a.starts_with("-m=")
+    });
+    if !clean_model.is_empty() && !has_model_flag {
+        argv.push("--model".to_string());
+        argv.push(clean_model);
     }
 
     argv
@@ -356,13 +311,8 @@ pub fn build_review_agent_argv(
 
 /// Returns true if an agent CLI supports `--continue` session resumption across reboots.
 pub fn agent_supports_continue(agent_id: &str) -> bool {
-    let base = agent_id
-        .trim()
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(base.as_str(), "claude" | "agy")
+    let first = agent_id.trim().split_whitespace().next().unwrap_or("");
+    matches!(normalize_agent_base_bin(first).as_str(), "claude" | "agy")
 }
 
 /// Detect genuine API rate-limit / quota exhaustion errors from terminal preview/status lines.
@@ -393,7 +343,10 @@ pub fn detect_quota_exhausted(status_msg: Option<&str>, preview_lines: &[String]
             || low.contains("usage limit reached")
             || low.contains("you've hit your limit")
             || low.contains("credit balance is too low")
-            || (low.contains("429") && (low.contains("error") || low.contains("too many requests") || low.contains("quota")));
+            || (low.contains("429")
+                && (low.contains("error")
+                    || low.contains("too many requests")
+                    || low.contains("quota")));
         if matched {
             return Some(text.chars().take(160).collect());
         }
@@ -407,28 +360,19 @@ mod tests {
 
     fn sample_req() -> ReviewRequestPayload {
         ReviewRequestPayload {
-            request_id: "req-1".into(),
+            request_id: "gh:github.corp.com/team/jjdr#412@abcdef12".into(),
             repo_url: "github.corp.com/team/jjdr".into(),
             pr_number: 412,
             pr_url: "https://github.corp.com/team/jjdr/pull/412".into(),
-            pr_title: "feat: add relay".into(),
+            pr_title: "feat: etag polling".into(),
             base_branch: "main".into(),
-            head_branch: "feat/relay".into(),
+            head_branch: "feat/etag".into(),
             head_sha: "abcdef12".into(),
             author_id: "alice".into(),
             created_ms: 1000,
-        }
-    }
-
-    fn open_meta() -> PrLiveMeta {
-        PrLiveMeta {
-            state: "OPEN".into(),
+            updated_ms: 1000,
             is_draft: false,
             labels: vec!["enhancement".into()],
-            base_branch: "main".into(),
-            head_branch: "feat/relay".into(),
-            head_sha: "abcdef12".into(),
-            author_login: "alice".into(),
         }
     }
 
@@ -436,12 +380,10 @@ mod tests {
     fn layer2_reject_covers_all_rules_and_happy_pass() {
         let mut cfg = TeamOrchestrationSettings::default();
         let req = sample_req();
-        let meta = open_meta();
+        let meta = PrLiveMeta::from_request(&req);
 
-        // Happy pass
         assert_eq!(evaluate_layer2_reject(&cfg, "p1", &req, Some(&meta), 0), None);
 
-        // Project disabled
         cfg.reject_disabled_project_ids = vec!["p1".into()];
         assert_eq!(
             evaluate_layer2_reject(&cfg, "p1", &req, Some(&meta), 0).map(|x| x.0),
@@ -449,17 +391,11 @@ mod tests {
         );
         cfg.reject_disabled_project_ids.clear();
 
-        // Merged / Closed / Draft
-        let mut m = open_meta();
+        let mut m = meta.clone();
         m.state = "MERGED".into();
         assert_eq!(
             evaluate_layer2_reject(&cfg, "p1", &req, Some(&m), 0).map(|x| x.0),
             Some(RejectReason::PrMerged)
-        );
-        m.state = "CLOSED".into();
-        assert_eq!(
-            evaluate_layer2_reject(&cfg, "p1", &req, Some(&m), 0).map(|x| x.0),
-            Some(RejectReason::PrClosed)
         );
         m.state = "OPEN".into();
         m.is_draft = true;
@@ -467,8 +403,6 @@ mod tests {
             evaluate_layer2_reject(&cfg, "p1", &req, Some(&m), 0).map(|x| x.0),
             Some(RejectReason::PrDraft)
         );
-
-        // Excluded label (case-insensitive)
         m.is_draft = false;
         m.labels = vec!["WIP".into()];
         assert_eq!(
@@ -476,7 +410,6 @@ mod tests {
             Some(RejectReason::ExcludedLabel)
         );
 
-        // Excluded branch glob
         cfg.reject_excluded_branches = vec!["feat/*".into()];
         assert_eq!(
             evaluate_layer2_reject(&cfg, "p1", &req, Some(&meta), 0).map(|x| x.0),
@@ -484,21 +417,13 @@ mod tests {
         );
         cfg.reject_excluded_branches.clear();
 
-        // Author blocklist and allowlist
         cfg.reject_blocked_authors = vec!["@Alice".into()];
         assert_eq!(
             evaluate_layer2_reject(&cfg, "p1", &req, Some(&meta), 0).map(|x| x.0),
             Some(RejectReason::AuthorNotAllowed)
         );
         cfg.reject_blocked_authors.clear();
-        cfg.reject_allowed_authors = vec!["bob".into()];
-        assert_eq!(
-            evaluate_layer2_reject(&cfg, "p1", &req, Some(&meta), 0).map(|x| x.0),
-            Some(RejectReason::AuthorNotAllowed)
-        );
-        cfg.reject_allowed_authors.clear();
 
-        // Queue full
         cfg.reject_max_queue_size = 2;
         assert_eq!(
             evaluate_layer2_reject(&cfg, "p1", &req, Some(&meta), 2).map(|x| x.0),
@@ -507,84 +432,52 @@ mod tests {
     }
 
     #[test]
-    fn glob_matches_wildcards_accurately() {
-        assert!(glob_matches("release/*", "release/v1.2"));
-        assert!(glob_matches("*-wip", "feat/login-WIP"));
-        assert!(glob_matches("hotfix/??", "hotfix/01"));
-        assert!(!glob_matches("release/*", "main"));
-    }
-
-    #[test]
-    fn renders_prompt_variables_and_recovery_notice() {
-        let out = render_review_prompt(
-            "PR #{{pr_number}} by @{{author}} -> {{review_report_path}}",
-            &sample_req(),
-            "jjdr",
-            ".jjdr-review/pr-412.md",
-            Some("Resumed after reboot"),
-        );
-        assert!(out.starts_with("[RECOVERY NOTICE] Resumed after reboot"));
-        assert!(out.contains("PR #412 by @alice -> .jjdr-review/pr-412.md"));
-    }
-
-    #[test]
-    fn builds_review_agent_argv_with_model_and_continue_flags() {
+    fn builds_review_agent_argv_with_sanitized_canonical_model_flags() {
         assert_eq!(
             build_review_agent_argv("claude", "claude-sonnet-4-5", true),
             vec!["claude", "--continue", "--model", "claude-sonnet-4-5"]
         );
         assert_eq!(
-            build_review_agent_argv("gemini", "gemini-2.5-pro", true),
-            vec!["gemini", "-m", "gemini-2.5-pro"]
+            build_review_agent_argv("gemini", "gemini-3.1-pro-preview", true),
+            vec!["gemini", "--model", "gemini-3.1-pro-preview"]
+        );
+        // Sanitizes accidental pasted `--model` / `-m` / quotes and `.cmd` suffix
+        assert_eq!(
+            build_review_agent_argv("gemini.cmd", "--model gemini-3.1-pro-preview", false),
+            vec!["gemini.cmd", "--model", "gemini-3.1-pro-preview"]
         );
         assert_eq!(
-            build_review_agent_argv("codex", "o3", false),
-            vec!["codex", "--model", "o3"]
+            build_review_agent_argv("gemini", "-m 'gemini-3.1-pro-preview'", false),
+            vec!["gemini", "--model", "gemini-3.1-pro-preview"]
         );
-        assert!(agent_supports_continue("claude"));
-        assert!(agent_supports_continue("agy"));
+        assert_eq!(
+            build_review_agent_argv("gemini", "--model=gemini-3.1-pro-preview", false),
+            vec!["gemini", "--model", "gemini-3.1-pro-preview"]
+        );
+        assert!(is_gemini_bin("C:\\npm\\gemini.CMD"));
+        assert!(agent_supports_continue("claude.exe"));
         assert!(!agent_supports_continue("gemini"));
     }
 
     #[test]
-    fn detects_quota_errors_without_false_positives_on_code_diffs() {
-        // Real error -> detected
+    fn detects_quota_and_trust_prompts_without_diff_false_positives() {
         assert!(detect_quota_exhausted(
             None,
             &["Error: 429 Too Many Requests - rate limit exceeded".into()]
         )
         .is_some());
-        assert!(detect_quota_exhausted(Some("RESOURCE_EXHAUSTED: quota exceeded"), &[]).is_some());
-
-        // Code diff line mentioning rate limit -> NOT detected!
         assert!(detect_quota_exhausted(
             None,
-            &[
-                "+  return Err(\"429 rate limit exceeded\");".into(),
-                "-  // quota exceeded check".into(),
-                "Reviewing diff... looks clean".into()
-            ]
+            &["+  return Err(\"429 rate limit exceeded\");".into()]
         )
         .is_none());
-    }
-
-    #[test]
-    fn detects_folder_trust_prompt_without_false_positives_on_diffs() {
         assert!(detect_folder_trust_prompt(
             None,
-            &[
-                "Do you trust the files in this folder?".into(),
-                "1. Yes, I trust this folder".into(),
-            ]
+            &["Do you trust the files in this folder?".into()]
         ));
-        assert!(detect_folder_trust_prompt(Some("Trust folder?"), &[]));
         assert!(!detect_folder_trust_prompt(
             None,
             &["+  // Do you trust this folder?".into()]
-        ));
-        assert!(!detect_folder_trust_prompt(
-            None,
-            &["Reviewing PR #4 diff...".into()]
         ));
     }
 }

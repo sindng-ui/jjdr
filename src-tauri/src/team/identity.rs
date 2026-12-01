@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use relay_protocol::normalize_github_id;
+use crate::team::types::normalize_github_id;
 use tokio::process::Command;
 use uuid::Uuid;
 

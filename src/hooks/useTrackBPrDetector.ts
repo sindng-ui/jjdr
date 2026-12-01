@@ -17,7 +17,6 @@ import { normalizePath } from "../workers/dashboardLogic";
  */
 export function useTrackBPrDetector() {
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const relayConnected = useAppStore((s) => s.teamSnapshot?.connected ?? false);
   const hydrated = useAppStore((s) => s.hydrated);
   const allSessions = useAppStore((s) => s.computed.allSessions);
   const autoReviewJobsByWorktree = useAppStore(
@@ -31,7 +30,7 @@ export function useTrackBPrDetector() {
   const lastCheckedSigRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
-    if (!isTauriRuntime() || !hydrated || !teamEnabled || !relayConnected) return;
+    if (!isTauriRuntime() || !hydrated || !teamEnabled) return;
     if (allSessions.length === 0) {
       lastCheckedSigRef.current.clear();
       return;
@@ -110,5 +109,5 @@ export function useTrackBPrDetector() {
     return () => {
       cancelled = true;
     };
-  }, [teamEnabled, relayConnected, hydrated, allSessions, autoReviewJobsByWorktree]);
+  }, [teamEnabled, hydrated, allSessions, autoReviewJobsByWorktree]);
 }

@@ -1,25 +1,13 @@
 import type {
+  GithubReviewerCandidate,
   ReviewAssignmentStatus,
   ReviewAssignmentView,
   ReviewRequestWithAssignments,
-  TeamPeerInfo,
-  TeamStatusChangedEvent,
 } from "../types/domain";
 
 export interface PrCreateSignal {
   prNumber: number;
   prUrl: string | null;
-}
-
-export interface AnnotatedReviewerPeer {
-  peer: TeamPeerInfo;
-  hasRepo: boolean;
-  isOnline: boolean;
-  isPaused: boolean;
-  isOffline: boolean;
-  selectable: boolean;
-  alreadyRequested: boolean;
-  priorityRank: number;
 }
 
 export interface AssignmentChipInfo {
@@ -59,8 +47,7 @@ export function normalizeRepoKey(raw?: string | null): string {
 
 /**
  * Detect whether terminal output/status indicates a newly created PR (Track B first-stage filter).
- * Avoids false positives on read-only `gh pr view` / `gh pr diff` commands; Rust backend performs
- * authoritative 3-stage `gh pr view` verification (author == me, OPEN, !isDraft, createdAt <= 15m).
+ * Avoids false positives on read-only `gh pr view` / `gh pr diff` commands.
  */
 export function detectPrCreatedSignal(
   lines: string[],
@@ -77,17 +64,13 @@ export function detectPrCreatedSignal(
   if (!Number.isInteger(prNumber) || prNumber <= 0) return null;
   const prUrl = urlMatch[0].replace(/[),.;:!?]+$/, "");
 
-  // Strong positive signal: explicit `gh pr create` or PR creation confirmation wording
   if (PR_CREATE_CONTEXT_RE.test(combined)) {
     return { prNumber, prUrl };
   }
-
-  // If the output explicitly looks like a read-only `gh pr view/diff/review` command, skip
   if (PR_READONLY_CMD_RE.test(combined)) {
     return null;
   }
 
-  // `gh pr create` often outputs ONLY the bare PR URL on its own line right after creation
   const hasBarePrUrlLine = recent.some((line) => {
     const trimmed = line.trim().replace(/[),.;:!?]+$/, "");
     return /^https?:\/\/[^\s]+\/pull\/\d{1,7}$/i.test(trimmed);
@@ -99,66 +82,92 @@ export function detectPrCreatedSignal(
   return null;
 }
 
-/**
- * Sort and annotate team peers for the Reviewer Picker:
- * 1) Has repo + Online
- * 2) Has repo + Paused
- * 3) Has repo + Offline
- * 4) No repo + Online
- * 5) Others
- * Always excludes `myGithubId`.
- */
-export function sortPeersForReviewPicker(
-  peers: TeamPeerInfo[],
-  repoUrl: string,
-  myGithubId?: string | null,
-  alreadyRequestedIds: string[] = []
-): AnnotatedReviewerPeer[] {
-  const me = normalizeGithubHandle(myGithubId);
-  const targetRepo = normalizeRepoKey(repoUrl);
-  const alreadySet = new Set(alreadyRequestedIds.map(normalizeGithubHandle).filter(Boolean));
+const RECENT_REVIEWERS_STORAGE_KEY = "jjdr.recent_github_reviewers.v1";
 
-  const items: AnnotatedReviewerPeer[] = [];
-  for (const peer of peers) {
-    const handle = normalizeGithubHandle(peer.github_id);
-    if (!handle || handle === me) continue;
-
-    const hasRepo =
-      Boolean(targetRepo) &&
-      peer.repo_urls.some((u) => normalizeRepoKey(u) === targetRepo);
-    const isOnline = peer.status === "online";
-    const isPaused = peer.status === "paused";
-    const isOffline = !isOnline && !isPaused;
-    const alreadyRequested = alreadySet.has(handle);
-
-    let priorityRank = 5;
-    if (hasRepo && isOnline) priorityRank = 1;
-    else if (hasRepo && isPaused) priorityRank = 2;
-    else if (hasRepo && isOffline) priorityRank = 3;
-    else if (!hasRepo && isOnline) priorityRank = 4;
-
-    items.push({
-      peer,
-      hasRepo,
-      isOnline,
-      isPaused,
-      isOffline,
-      selectable: isOnline,
-      alreadyRequested,
-      priorityRank,
-    });
+/** Read recently selected GitHub reviewer handles for a given normalized repo URL. */
+export function readRecentReviewers(repoUrl: string): string[] {
+  try {
+    const key = normalizeRepoKey(repoUrl);
+    if (!key) return [];
+    const raw = window.localStorage.getItem(RECENT_REVIEWERS_STORAGE_KEY);
+    if (!raw) return [];
+    const map = JSON.parse(raw) as Record<string, string[]>;
+    const list = map?.[key];
+    return Array.isArray(list) ? list.map(normalizeGithubHandle).filter(Boolean) : [];
+  } catch {
+    return [];
   }
+}
 
-  items.sort((a, b) => {
-    if (a.priorityRank !== b.priorityRank) return a.priorityRank - b.priorityRank;
-    return a.peer.github_id.localeCompare(b.peer.github_id);
-  });
-  return items;
+/** Persist recently selected reviewer handles (up to 8 per repo) so frequent teammates stay pinned at top. */
+export function recordRecentReviewers(repoUrl: string, handles: string[]): void {
+  try {
+    const key = normalizeRepoKey(repoUrl);
+    if (!key || handles.length === 0) return;
+    const raw = window.localStorage.getItem(RECENT_REVIEWERS_STORAGE_KEY);
+    const map: Record<string, string[]> = raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+    const prev = Array.isArray(map[key]) ? map[key] : [];
+    const next: string[] = [];
+    for (const h of [...handles, ...prev]) {
+      const norm = normalizeGithubHandle(h);
+      if (!norm || next.includes(norm)) continue;
+      next.push(norm);
+      if (next.length >= 8) break;
+    }
+    map[key] = next;
+    window.localStorage.setItem(RECENT_REVIEWERS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 /**
- * Find the most recent authored review request matching a worktree card.
- * Matches by PR number first (if present), or falls back to `head_branch` match.
+ * Merge and sort verified GitHub reviewer candidates:
+ * 1) Recently picked for this repo
+ * 2) Repo collaborators / assignees
+ * 3) Live GitHub search matches
+ * Always excludes `myGithubId` and deduplicates by lowercase handle.
+ */
+export function mergeAndSortReviewerCandidates(
+  repoCandidates: readonly GithubReviewerCandidate[],
+  searchCandidates: readonly GithubReviewerCandidate[],
+  recentHandles: readonly string[],
+  myGithubId?: string | null
+): Array<GithubReviewerCandidate & { isRecent: boolean }> {
+  const me = normalizeGithubHandle(myGithubId);
+  const recentOrder = new Map<string, number>();
+  recentHandles.forEach((h, idx) => {
+    const norm = normalizeGithubHandle(h);
+    if (norm && !recentOrder.has(norm)) recentOrder.set(norm, idx);
+  });
+
+  const byLogin = new Map<string, GithubReviewerCandidate & { isRecent: boolean }>();
+  for (const item of [...repoCandidates, ...searchCandidates]) {
+    const login = normalizeGithubHandle(item.login);
+    if (!login || login === me) continue;
+    if (byLogin.has(login)) continue;
+    byLogin.set(login, {
+      ...item,
+      login,
+      isRecent: recentOrder.has(login),
+    });
+  }
+
+  return Array.from(byLogin.values()).sort((a, b) => {
+    const ra = recentOrder.get(a.login);
+    const rb = recentOrder.get(b.login);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return -1;
+    if (rb !== undefined) return 1;
+    const sa = a.source === "search" ? 1 : 0;
+    const sb = b.source === "search" ? 1 : 0;
+    if (sa !== sb) return sa - sb;
+    return a.login.localeCompare(b.login);
+  });
+}
+
+/**
+ * Find the most recent authored PR review entry matching a worktree card.
  */
 export function findAuthoredReviewForCard(
   authoredReviews: ReviewRequestWithAssignments[],
@@ -205,206 +214,62 @@ export function findAuthoredReviewForCard(
   return best;
 }
 
-/**
- * Immutably patch `authoredReviews` in O(N) on `jjdr:team-status-changed` WebSocket events.
- */
-export function applyStatusEventToAuthoredReviews(
-  prev: ReviewRequestWithAssignments[],
-  event: TeamStatusChangedEvent
-): ReviewRequestWithAssignments[] {
-  const reviewerNorm = normalizeGithubHandle(event.reviewer_id);
-  let changed = false;
-
-  const next = prev.map((entry) => {
-    if (entry.request.request_id !== event.request_id) return entry;
-    let slotFound = false;
-    const nextAssignments = entry.assignments.map((a) => {
-      if (normalizeGithubHandle(a.reviewer_id) !== reviewerNorm) return a;
-      slotFound = true;
-      changed = true;
-      return {
-        ...a,
-        status: event.status,
-        reject_reason: event.reject_reason ?? a.reject_reason ?? null,
-        detail: event.detail ?? a.detail ?? null,
-        worker_agent: event.worker_agent ?? a.worker_agent ?? null,
-        updated_ms: Math.max(a.updated_ms, event.updated_ms),
-      };
-    });
-    if (!slotFound) return entry;
-    return {
-      ...entry,
-      assignments: nextAssignments,
-    };
-  });
-
-  return changed ? next : prev;
-}
-
-export function formatRejectReasonShort(reason?: string | null): string {
-  switch (reason) {
-    case "reviewer_offline":
-      return "offline";
-    case "reviewer_paused":
-      return "paused";
-    case "repo_not_registered":
-      return "no repo";
-    case "duplicate_sha":
-      return "dup";
-    case "expired_ttl":
-      return "expired";
-    case "pr_closed":
-      return "closed";
-    case "pr_merged":
-      return "merged";
-    case "pr_draft":
-      return "draft";
-    case "excluded_label":
-      return "label";
-    case "excluded_branch":
-      return "branch";
-    case "project_disabled":
-      return "off";
-    case "author_not_allowed":
-      return "blocked";
-    case "queue_full":
-      return "queue full";
-    case "gh_auth_error":
-      return "gh auth";
-    case "quota_exhausted":
-      return "quota";
-    case "user_declined":
-      return "declined";
-    default:
-      return reason ? reason.replace(/_/g, " ") : "rejected";
-  }
-}
-
-export function formatAssignmentChip(
-  a: ReviewAssignmentView,
-  peerStatus?: TeamPeerInfo["status"]
-): AssignmentChipInfo {
-  const reasonShort = formatRejectReasonShort(a.reject_reason);
-  const agentNote = a.worker_agent ? ` (${a.worker_agent})` : "";
-
-  // If reviewer dropped offline mid-review (PC reboot / shutdown), warn author & enable 1-click Replace
-  const isInProgress =
-    a.status === "reviewing" ||
-    a.status === "queued" ||
-    a.status === "dispatched" ||
-    a.status === "delivered";
-  if (isInProgress && peerStatus === "offline") {
-    return {
-      reviewerId: a.reviewer_id,
-      status: a.status,
-      label: "Offline (Interrupted)",
-      shortLabel: "Offline",
-      tone: "warn",
-      tooltip: `@${a.reviewer_id} went offline while review was in progress — click Replace to reassign`,
-      canReplace: true,
-      canCancel: true,
-    };
-  }
-
+/** Format a GitHub-authoritative reviewer slot chip for cards and Zen Reviews Outgoing column. */
+export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInfo {
   switch (a.status) {
-    case "reviewing":
+    case "requested":
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
-        label: `Reviewing${agentNote}`,
-        shortLabel: "Reviewing",
+        label: "Requested",
+        shortLabel: "Requested",
         tone: "run",
-        tooltip: `@${a.reviewer_id} is running AI auto-review${agentNote}${a.detail ? ` — ${a.detail}` : ""}`,
-        canReplace: false,
+        tooltip: `@${a.reviewer_id} is currently requested on GitHub`,
+        canReplace: true,
         canCancel: true,
       };
-    case "completed":
+    case "approved":
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
-        label: "Posted",
-        shortLabel: "Posted",
+        label: "Approved",
+        shortLabel: "Approved",
         tone: "ready",
-        tooltip: `@${a.reviewer_id} completed review${agentNote}${a.detail ? ` — ${a.detail}` : ""}`,
+        tooltip: `@${a.reviewer_id} approved this PR${a.detail ? ` (${a.detail})` : ""}`,
         canReplace: false,
         canCancel: false,
       };
-    case "queued":
+    case "changes_requested":
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
-        label: "Queued",
-        shortLabel: "Queued",
-        tone: "warn",
-        tooltip: `@${a.reviewer_id} queued review (waiting for free worker slot)`,
-        canReplace: false,
-        canCancel: true,
-      };
-    case "dispatched":
-    case "delivered":
-      return {
-        reviewerId: a.reviewer_id,
-        status: a.status,
-        label: "Starting",
-        shortLabel: "Starting",
-        tone: "run",
-        tooltip: `@${a.reviewer_id} received request and is verifying PR`,
-        canReplace: false,
-        canCancel: true,
-      };
-    case "pending_offline":
-      return {
-        reviewerId: a.reviewer_id,
-        status: a.status,
-        label: "Offline (Queued)",
-        shortLabel: "Offline",
-        tone: "muted",
-        tooltip: `@${a.reviewer_id} is offline — stored in relay mailbox until reconnect`,
-        canReplace: true,
-        canCancel: true,
-      };
-    case "rejected":
-      return {
-        reviewerId: a.reviewer_id,
-        status: a.status,
-        label: `Rejected: ${reasonShort}`,
-        shortLabel: `Rejected: ${reasonShort}`,
+        label: "Changes Req",
+        shortLabel: "Changes",
         tone: "action",
-        tooltip: `@${a.reviewer_id} rejected (${a.reject_reason ?? "rejected"})${a.detail ? `: ${a.detail}` : ""}`,
-        canReplace: true,
+        tooltip: `@${a.reviewer_id} requested changes${a.detail ? ` (${a.detail})` : ""}`,
+        canReplace: false,
         canCancel: false,
       };
-    case "failed":
+    case "commented":
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
-        label: a.reject_reason === "quota_exhausted" ? "AI Quota" : "Failed",
-        shortLabel: a.reject_reason === "quota_exhausted" ? "Quota" : "Failed",
-        tone: "action",
-        tooltip: `@${a.reviewer_id} review failed${a.detail ? `: ${a.detail}` : ""}`,
-        canReplace: true,
+        label: "Commented",
+        shortLabel: "Commented",
+        tone: "ready",
+        tooltip: `@${a.reviewer_id} posted review comments${a.detail ? ` (${a.detail})` : ""}`,
+        canReplace: false,
         canCancel: false,
       };
-    case "expired":
-      return {
-        reviewerId: a.reviewer_id,
-        status: a.status,
-        label: "Expired",
-        shortLabel: "Expired",
-        tone: "muted",
-        tooltip: `@${a.reviewer_id} request expired (TTL exceeded while offline)`,
-        canReplace: true,
-        canCancel: false,
-      };
-    case "cancelled":
+    case "dismissed":
     default:
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
-        label: "Cancelled",
-        shortLabel: "Cancelled",
+        label: "Dismissed",
+        shortLabel: "Dismissed",
         tone: "muted",
-        tooltip: `@${a.reviewer_id} request was cancelled${a.detail ? `: ${a.detail}` : ""}`,
+        tooltip: `@${a.reviewer_id}'s previous review was dismissed`,
         canReplace: true,
         canCancel: false,
       };

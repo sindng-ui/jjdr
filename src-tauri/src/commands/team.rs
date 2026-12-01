@@ -4,23 +4,22 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use relay_protocol::{
-    normalize_github_id, normalize_repo_url, CancelReviewRequestBody, CancelReviewRequestResponse,
-    CreateReviewRequestBody, PeerInfo, ReviewRequestWithAssignments,
-};
 use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::team::author::{
     assign_pr_reviewers_via_gh, evaluate_track_b_candidate, fetch_pr_for_author_review,
-    find_unavailable_reviewers, list_my_open_prs_via_gh, make_prompted_pr_key,
-    normalize_selected_reviewers, resolve_project_repo_url, MyOpenPrItem, PrReviewCandidate,
-    SubmitTeamReviewInput, SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
+    list_my_open_prs_via_gh, make_prompted_pr_key, normalize_selected_reviewers,
+    resolve_project_repo_url, MyOpenPrItem, PrReviewCandidate, SubmitTeamReviewInput,
+    SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
 };
-use crate::team::http::test_relay_connection;
 use crate::team::jobs::AutoReviewJob;
 use crate::team::remotes::{extract_repo_url_from_pr_url, resolve_author_candidate_repos};
-use crate::team::{RelayTestResult, TeamConnectionSnapshot};
+use crate::team::reviewers::{list_assignable_repo_reviewers, search_github_reviewers_for_repo};
+use crate::team::types::{
+    normalize_github_id, normalize_repo_url, GithubReviewerCandidate, GithubTestResult,
+    ReviewRequestWithAssignments, TeamStatusSnapshot,
+};
 use crate::AppState;
 
 const OPEN_PR_CACHE_TTL: Duration = Duration::from_secs(20);
@@ -46,41 +45,83 @@ async fn open_pr_project_lock(project_id: &str) -> Arc<Mutex<()>> {
 }
 
 #[tauri::command]
-pub async fn get_team_status(state: State<'_, AppState>) -> Result<TeamConnectionSnapshot, String> {
-    Ok(state.team_relay.snapshot().await)
+pub async fn get_team_status(state: State<'_, AppState>) -> Result<TeamStatusSnapshot, String> {
+    Ok(state.team_poller.snapshot().await)
 }
 
 #[tauri::command]
-pub async fn test_team_relay_connection(
-    relay_url: String,
-    team_key: String,
-    bypass_proxy: bool,
-) -> Result<RelayTestResult, String> {
-    Ok(test_relay_connection(&relay_url, &team_key, bypass_proxy).await)
+pub async fn test_github_auto_review_connection(
+    state: State<'_, AppState>,
+) -> Result<GithubTestResult, String> {
+    Ok(state.team_poller.test_github_connection(&state.store).await)
 }
 
 #[tauri::command]
 pub async fn detect_team_github_id(state: State<'_, AppState>) -> Result<String, String> {
-    state.team_relay.detect_github_id(&state.store).await
+    state.team_poller.detect_github_id(&state.store).await
 }
 
 #[tauri::command]
-pub async fn reconnect_team_relay(
+pub async fn poll_github_reviews_now(
+    app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<TeamConnectionSnapshot, String> {
-    state.team_relay.notify_config_changed();
-    Ok(state.team_relay.snapshot().await)
-}
-
-#[tauri::command]
-pub async fn list_team_peers(state: State<'_, AppState>) -> Result<Vec<PeerInfo>, String> {
-    Ok(state.team_relay.snapshot().await.peers)
-}
-
-#[tauri::command]
-pub async fn flush_team_outbox(state: State<'_, AppState>) -> Result<usize, String> {
+    clear_etags: Option<bool>,
+) -> Result<TeamStatusSnapshot, String> {
     let team = state.store.get_settings().await.team;
-    Ok(state.team_relay.flush_outbox(&team).await)
+    if clear_etags.unwrap_or(false) {
+        state.team_poller.api().clear_etag_cache();
+    }
+    if team.enabled {
+        let _ = state
+            .team_poller
+            .run_poll_cycle(&app, &state.store, &team)
+            .await;
+    } else {
+        state.team_poller.notify_wakeup(false);
+    }
+    Ok(state.team_poller.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn list_repo_reviewers(
+    state: State<'_, AppState>,
+    repo_url: String,
+    already_requested: Option<Vec<String>>,
+    force_refresh: Option<bool>,
+) -> Result<Vec<GithubReviewerCandidate>, String> {
+    let norm_repo = normalize_repo_url(&repo_url)
+        .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
+    let my_id = resolve_my_github_id(&state).await;
+    let already = already_requested.unwrap_or_default();
+    list_assignable_repo_reviewers(
+        state.team_poller.api(),
+        &norm_repo,
+        my_id.as_deref(),
+        &already,
+        force_refresh.unwrap_or(false),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn search_github_reviewers(
+    state: State<'_, AppState>,
+    repo_url: String,
+    query: String,
+    already_requested: Option<Vec<String>>,
+) -> Result<Vec<GithubReviewerCandidate>, String> {
+    let norm_repo = normalize_repo_url(&repo_url)
+        .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
+    let my_id = resolve_my_github_id(&state).await;
+    let already = already_requested.unwrap_or_default();
+    search_github_reviewers_for_repo(
+        state.team_poller.api(),
+        &norm_repo,
+        &query,
+        my_id.as_deref(),
+        &already,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -111,7 +152,7 @@ pub async fn cancel_auto_review_job(
 }
 
 async fn resolve_my_github_id(state: &State<'_, AppState>) -> Option<String> {
-    let snap = state.team_relay.snapshot().await;
+    let snap = state.team_poller.snapshot().await;
     if let Some(id) = snap.github_id.and_then(|s| normalize_github_id(&s)) {
         return Some(id);
     }
@@ -120,7 +161,7 @@ async fn resolve_my_github_id(state: &State<'_, AppState>) -> Option<String> {
         return Some(id);
     }
     state
-        .team_relay
+        .team_poller
         .detect_github_id(&state.store)
         .await
         .ok()
@@ -219,6 +260,7 @@ pub async fn inspect_pr_for_review_request(
 
 #[tauri::command]
 pub async fn submit_team_review_request(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: SubmitTeamReviewInput,
 ) -> Result<SubmitTeamReviewResult, String> {
@@ -228,9 +270,9 @@ pub async fn submit_team_review_request(
         .find(|p| p.id == input.project_id)
         .ok_or_else(|| format!("Project not found: {}", input.project_id))?;
 
-    let author_id = resolve_my_github_id(&state)
-        .await
-        .ok_or_else(|| "GitHub ID is not configured (set or detect it in Team Settings)".to_string())?;
+    let author_id = resolve_my_github_id(&state).await.ok_or_else(|| {
+        "GitHub ID is not configured (detect or enter it in Team Settings)".to_string()
+    })?;
 
     let reviewers = normalize_selected_reviewers(
         &input.reviewer_ids,
@@ -238,26 +280,7 @@ pub async fn submit_team_review_request(
         MAX_REVIEWERS_PER_REQUEST,
     );
     if reviewers.is_empty() {
-        return Err("Select at least one valid online reviewer (excluding yourself)".to_string());
-    }
-
-    // Enforce online-only policy: never allow review requests while Relay is offline
-    // or for teammates who are currently offline / paused.
-    let snap = state.team_relay.snapshot().await;
-    if !snap.connected {
-        return Err("Relay is offline — review requests cannot be sent while disconnected.".to_string());
-    }
-    let unavailable = find_unavailable_reviewers(&reviewers, &snap.peers);
-    if !unavailable.is_empty() {
-        let handles = unavailable
-            .iter()
-            .map(|id| format!("@{}", id))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "Offline or paused reviewers cannot be selected: {}",
-            handles
-        ));
+        return Err("Select at least one valid GitHub reviewer (excluding yourself)".to_string());
     }
 
     let norm_repo = match normalize_repo_url(&input.repo_url)
@@ -267,51 +290,54 @@ pub async fn submit_team_review_request(
         None => resolve_project_repo_url(&project.repo_path).await?,
     };
 
-    let (gh_assigned, gh_error) = if input.assign_on_github {
-        match assign_pr_reviewers_via_gh(&project.repo_path, &norm_repo, input.pr_number, &reviewers)
+    // Primary: GitHub REST API (`POST /repos/{o}/{r}/pulls/{n}/requested_reviewers`)
+    // Fallback: `gh pr edit --add-reviewer`
+    let assign_res = match state
+        .team_poller
+        .api()
+        .request_pr_reviewers(&norm_repo, input.pr_number, &reviewers)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(api_err) => {
+            match assign_pr_reviewers_via_gh(
+                &project.repo_path,
+                &norm_repo,
+                input.pr_number,
+                &reviewers,
+            )
             .await
-        {
-            Ok(()) => (true, None),
-            Err(err) => (false, Some(err)),
+            {
+                Ok(()) => Ok(()),
+                Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
+            }
         }
-    } else {
-        (false, None)
     };
 
-    let team = state.store.get_settings().await.team;
-    let body = CreateReviewRequestBody {
-        repo_url: norm_repo.clone(),
-        pr_number: input.pr_number,
-        pr_url: input.pr_url.clone(),
-        pr_title: input.pr_title.clone(),
-        base_branch: input.base_branch.clone(),
-        head_branch: input.head_branch.clone(),
-        head_sha: input.head_sha.clone(),
-        author_id: author_id.clone(),
-        reviewers: reviewers.clone(),
-    };
+    if let Err(err) = assign_res {
+        return Err(format!("GitHub reviewer assignment failed: {}", err));
+    }
 
     let key = make_prompted_pr_key(&norm_repo, input.pr_number, &input.head_sha);
-
-    match state.team_relay.rest_submit_review(&team, body).await {
-        Ok(resp) => {
-            if let Ok(mut guard) = state.prompted_prs.lock() {
-                guard.mark(key);
-            }
-            Ok(SubmitTeamReviewResult {
-                request: Some(ReviewRequestWithAssignments {
-                    request: resp.request,
-                    assignments: resp.assignments,
-                }),
-                reviewers_sent: reviewers,
-                gh_assigned,
-                gh_error,
-                queued_offline: false,
-                relay_error: None,
-            })
-        }
-        Err(err) => Err(format!("Relay unreachable — review request aborted: {}", err)),
+    if let Ok(mut guard) = state.prompted_prs.lock() {
+        guard.mark(key);
     }
+
+    // Trigger immediate background poll so Outgoing view reflects the newly requested reviewers
+    let poller = Arc::clone(&state.team_poller);
+    let store = Arc::clone(&state.store);
+    tauri::async_runtime::spawn(async move {
+        let team = store.get_settings().await.team;
+        if team.enabled {
+            let _ = poller.run_poll_cycle(&app, &store, &team).await;
+        }
+    });
+
+    Ok(SubmitTeamReviewResult {
+        reviewers_sent: reviewers,
+        gh_assigned: true,
+        gh_error: None,
+    })
 }
 
 #[tauri::command]
@@ -341,7 +367,6 @@ pub async fn list_my_open_prs(
         .ok_or_else(|| format!("Project not found: {}", project_id))?;
 
     let force = force_refresh.unwrap_or(false);
-    // Serialize per-project lookups so rapid clicks / modal flips coalesce and hit the 20s cache
     let proj_lock = open_pr_project_lock(&project_id).await;
     let _in_flight = proj_lock.lock().await;
 
@@ -404,40 +429,38 @@ pub async fn list_authored_team_reviews(
     state: State<'_, AppState>,
 ) -> Result<Vec<ReviewRequestWithAssignments>, String> {
     let team = state.store.get_settings().await.team;
-    if !team.enabled || team.normalized_relay_base_url().is_none() {
+    if !team.enabled {
         return Ok(Vec::new());
     }
-    let Some(author_id) = resolve_my_github_id(&state).await else {
-        return Ok(Vec::new());
-    };
-    state
-        .team_relay
-        .rest_list_authored(&team, &author_id)
-        .await
+    Ok(state.team_poller.list_authored_reviews().await)
 }
 
 #[tauri::command]
 pub async fn cancel_authored_team_review(
+    app: AppHandle,
     state: State<'_, AppState>,
-    request_id: String,
-    reviewer_id: Option<String>,
-    reason: Option<String>,
-) -> Result<CancelReviewRequestResponse, String> {
-    let team = state.store.get_settings().await.team;
-    let author_id = resolve_my_github_id(&state)
-        .await
-        .ok_or_else(|| "GitHub ID is not configured".to_string())?;
-    let reviewer_ids = reviewer_id
-        .and_then(|r| normalize_github_id(&r))
-        .into_iter()
-        .collect();
-    let body = CancelReviewRequestBody {
-        author_id,
-        reviewer_ids,
-        reason,
-    };
+    repo_url: String,
+    pr_number: u64,
+    reviewer_id: String,
+) -> Result<(), String> {
+    let norm_repo = normalize_repo_url(&repo_url)
+        .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
+    let reviewer = normalize_github_id(&reviewer_id)
+        .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
+
     state
-        .team_relay
-        .rest_cancel_review(&team, &request_id, body)
-        .await
+        .team_poller
+        .api()
+        .remove_pr_reviewers(&norm_repo, pr_number, &[reviewer])
+        .await?;
+
+    let poller = Arc::clone(&state.team_poller);
+    let store = Arc::clone(&state.store);
+    tauri::async_runtime::spawn(async move {
+        let team = store.get_settings().await.team;
+        if team.enabled {
+            let _ = poller.run_poll_cycle(&app, &store, &team).await;
+        }
+    });
+    Ok(())
 }

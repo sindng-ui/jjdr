@@ -1,18 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { RefreshCw, X } from "lucide-react";
-import type { ReviewRequestWithAssignments, TeamPeerInfo } from "../../types/domain";
+import type { ReviewRequestWithAssignments } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   cancelAuthoredTeamReview,
   listAuthoredTeamReviews,
 } from "../../services/tauriBridge";
-import {
-  formatAssignmentChip,
-  normalizeGithubHandle,
-} from "../../utils/teamReviews";
-
-const EMPTY_PEERS: TeamPeerInfo[] = [];
+import { formatAssignmentChip } from "../../utils/teamReviews";
 
 interface AuthorReviewStatusBarProps {
   review: ReviewRequestWithAssignments;
@@ -60,8 +55,8 @@ const TONE_STYLES: Record<
 
 /**
  * Live Author Mini-Status Bar rendered at the bottom of authored PR cards (RadarTile & ZenHeroCard).
- * Shows real-time per-reviewer status (`@minsu ● Reviewing | @younghee ✓ Posted`) with
- * one-click `[Replace]` and `[×]` actions on offline/rejected/failed slots.
+ * Shows real GitHub per-reviewer status (`@minsu Requested | @younghee Approved`) with
+ * one-click `[Replace]` and `[×]` actions directly via GitHub API.
  */
 export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
   review,
@@ -73,16 +68,7 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
   const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
   const showToast = useUiStore((s) => s.showToast);
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
-  const peers = useAppStore((s) => s.teamSnapshot?.peers ?? EMPTY_PEERS);
   const [busyReviewer, setBusyReviewer] = useState<string | null>(null);
-
-  const peerStatusMap = useMemo(() => {
-    const map = new Map<string, TeamPeerInfo["status"]>();
-    for (const p of peers) {
-      map.set(normalizeGithubHandle(p.github_id), p.status);
-    }
-    return map;
-  }, [peers]);
 
   if (!review.assignments.length) return null;
 
@@ -102,7 +88,7 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
         head_branch: request.head_branch,
         head_sha: request.head_sha,
         author_id: request.author_id,
-        is_draft: false,
+        is_draft: Boolean(request.is_draft),
         created_at_ms: request.created_ms,
         already_requested_reviewers: review.assignments
           .filter((a) => a.reviewer_id !== oldReviewerId)
@@ -125,15 +111,15 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
     setBusyReviewer(reviewerId);
     try {
       await cancelAuthoredTeamReview(
-        review.request.request_id,
-        reviewerId,
-        "Cancelled by author"
+        review.request.repo_url,
+        review.request.pr_number,
+        reviewerId
       );
       const latest = await listAuthoredTeamReviews().catch(() => null);
       if (latest) setAuthoredReviews(latest);
-      showToast(`Cancelled review request for @${reviewerId}`, "info");
+      showToast(`GitHub에서 @${reviewerId} 리뷰 요청을 제거했습니다`, "info");
     } catch (err) {
-      showToast(`Cancel failed: ${String(err)}`, "error");
+      showToast(`요청 제거 실패: ${String(err)}`, "error");
     } finally {
       setBusyReviewer(null);
     }
@@ -148,10 +134,7 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
       }`}
     >
       {review.assignments.map((assignment) => {
-        const peerStatus = peerStatusMap.get(
-          normalizeGithubHandle(assignment.reviewer_id)
-        );
-        const chip = formatAssignmentChip(assignment, peerStatus);
+        const chip = formatAssignmentChip(assignment);
         const st = TONE_STYLES[chip.tone];
         const isBusy = busyReviewer === assignment.reviewer_id;
         return (
@@ -182,7 +165,7 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
               <button
                 type="button"
                 onClick={(e) => handleReplace(e, assignment.reviewer_id)}
-                title={`Replace @${assignment.reviewer_id} with another reviewer`}
+                title={`Replace @${assignment.reviewer_id} with another GitHub reviewer`}
                 className="ml-0.5 inline-flex items-center gap-0.5 px-1 rounded hover:opacity-80 cursor-pointer font-sans font-bold"
                 style={{
                   background: "rgba(0,0,0,0.14)",
@@ -199,7 +182,7 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
                 type="button"
                 disabled={isBusy}
                 onClick={(e) => void handleCancelSlot(e, assignment.reviewer_id)}
-                title={`Cancel request to @${assignment.reviewer_id}`}
+                title={`Remove @${assignment.reviewer_id} from PR reviewers`}
                 className="inline-flex items-center p-0.5 rounded hover:opacity-80 cursor-pointer disabled:opacity-40"
                 style={{ color: st.fg }}
               >

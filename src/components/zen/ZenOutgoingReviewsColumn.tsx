@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -14,8 +14,6 @@ import {
 import type {
   ProjectConfig,
   ReviewRequestWithAssignments,
-  TeamPeerInfo,
-  TeamPresenceStatus,
 } from "../../types/domain";
 import {
   cancelAuthoredTeamReview,
@@ -27,7 +25,6 @@ import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   formatAssignmentChip,
-  normalizeGithubHandle,
   normalizeRepoKey,
 } from "../../utils/teamReviews";
 import { formatElapsed } from "../../utils/format";
@@ -38,9 +35,7 @@ interface ZenOutgoingReviewsColumnProps {
   completedTodayCount: number;
   historyOpen: boolean;
   onToggleHistory: () => void;
-  peers: TeamPeerInfo[];
   projects: ProjectConfig[];
-  relayConnected: boolean;
   onOpenManualModal: () => void;
 }
 
@@ -88,9 +83,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
     completedTodayCount,
     historyOpen,
     onToggleHistory,
-    peers,
     projects,
-    relayConnected,
     onOpenManualModal,
   }: ZenOutgoingReviewsColumnProps) {
     const showToast = useUiStore((s) => s.showToast);
@@ -99,65 +92,35 @@ export const ZenOutgoingReviewsColumn = React.memo(
     const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
     const [busyKey, setBusyKey] = useState<string | null>(null);
 
-    const peerStatusByHandle = useMemo(() => {
-      const map = new Map<string, TeamPresenceStatus>();
-      for (const peer of peers) {
-        const key = normalizeGithubHandle(peer.github_id);
-        if (key) map.set(key, peer.status);
-      }
-      return map;
-    }, [peers]);
-
-    const handleCancel = async (requestId: string, reviewerId: string) => {
-      const key = `cancel:${requestId}:${reviewerId}`;
+    const handleCancel = async (
+      item: ReviewRequestWithAssignments,
+      reviewerId: string
+    ) => {
+      const key = `cancel:${item.request.request_id}:${reviewerId}`;
       setBusyKey(key);
       try {
-        await cancelAuthoredTeamReview(requestId, reviewerId, "cancelled_by_author");
+        await cancelAuthoredTeamReview(
+          item.request.repo_url,
+          item.request.pr_number,
+          reviewerId
+        );
         const refreshed = await listAuthoredTeamReviews();
         setAuthoredReviews(refreshed);
-        showToast(`@${reviewerId} 리뷰 요청을 취소했습니다`, "info", 1800);
+        showToast(`GitHub에서 @${reviewerId} 리뷰 요청을 제거했습니다`, "info", 1800);
       } catch (err) {
-        showToast(`취소 실패: ${String(err)}`, "error");
+        showToast(`제거 실패: ${String(err)}`, "error");
       } finally {
         setBusyKey(null);
       }
     };
 
-    const handleDismissCard = async (item: ReviewRequestWithAssignments) => {
-      const requestId = item.request.request_id;
-      const hasActive = item.assignments.some(
-        (a) =>
-          a.status === "queued" ||
-          a.status === "reviewing" ||
-          a.status === "dispatched" ||
-          a.status === "delivered" ||
-          a.status === "pending_offline"
+    const handleDismissCard = (item: ReviewRequestWithAssignments) => {
+      dismissAuthoredReview(item.request.request_id);
+      showToast(
+        `PR #${item.request.pr_number} 카드를 목록에서 숨겼습니다`,
+        "info",
+        1800
       );
-      const key = `dismiss:${requestId}`;
-      setBusyKey(key);
-      try {
-        if (hasActive && relayConnected) {
-          await cancelAuthoredTeamReview(
-            requestId,
-            undefined,
-            "cancelled_by_author"
-          );
-          const refreshed = await listAuthoredTeamReviews().catch(() => null);
-          if (refreshed) setAuthoredReviews(refreshed);
-        }
-        dismissAuthoredReview(requestId);
-        showToast(
-          hasActive
-            ? `PR #${item.request.pr_number} 리뷰 요청 취소 및 목록 정리`
-            : `PR #${item.request.pr_number} 카드를 목록에서 정리했습니다`,
-          "info",
-          1800
-        );
-      } catch (err) {
-        showToast(`정리 실패: ${String(err)}`, "error");
-      } finally {
-        setBusyKey(null);
-      }
     };
 
     const handleClearCompleted = (e: React.MouseEvent) => {
@@ -166,7 +129,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
       const ids = completedReviews.map((item) => item.request.request_id);
       dismissAuthoredReview(ids);
       showToast(
-        `완료된 리뷰 요청 이력 ${ids.length}건을 정리했습니다`,
+        `완료된 PR 리뷰 카드 ${ids.length}건을 숨겼습니다`,
         "info",
         1800
       );
@@ -177,10 +140,6 @@ export const ZenOutgoingReviewsColumn = React.memo(
       replaceReviewerId?: string,
       replaceRequestId?: string
     ) => {
-      if (!relayConnected) {
-        showToast("Relay 연결이 꺼져 있어 리뷰어를 지정할 수 없습니다.", "error");
-        return;
-      }
       const project = findProjectForReview(item, projects);
       if (!project) {
         showToast("매칭되는 등록 프로젝트를 찾지 못했습니다.", "error");
@@ -202,7 +161,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
             ? replaceRequestId ?? item.request.request_id
             : undefined,
           replaceReviewerId,
-          maxReviewers: replaceReviewerId ? 1 : 2,
+          maxReviewers: replaceReviewerId ? 1 : 3,
         });
       } catch (err) {
         showToast(`PR 조회 실패: ${String(err)}`, "error");
@@ -217,15 +176,6 @@ export const ZenOutgoingReviewsColumn = React.memo(
     ) => {
       const { request, assignments } = item;
       const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
-      const activeCount = assignments.filter(
-        (a) =>
-          a.status === "queued" ||
-          a.status === "reviewing" ||
-          a.status === "dispatched" ||
-          a.status === "delivered" ||
-          a.status === "completed"
-      ).length;
-      const canAddMore = activeCount < 2 && relayConnected;
 
       return (
         <div
@@ -259,7 +209,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                   className="text-[10px] font-mono-code"
                   style={{ color: "var(--text-faint)" }}
                 >
-                  · {formatElapsed(Date.now() - request.created_ms)}
+                  · {formatElapsed(Date.now() - (request.updated_ms ?? request.created_ms))}
                 </span>
               </div>
               <div
@@ -278,19 +228,17 @@ export const ZenOutgoingReviewsColumn = React.memo(
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {canAddMore && (
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleReplaceOrAdd(item)}
-                  title="리뷰어 추가 배정"
-                  className="jjdr-pill inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
-                  style={{ color: "var(--accent)" }}
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Add</span>
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={busyKey !== null}
+                onClick={() => void handleReplaceOrAdd(item)}
+                title="GitHub 리뷰어 추가 지정"
+                className="jjdr-pill inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--accent)" }}
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add</span>
+              </button>
               {request.pr_url && (
                 <button
                   type="button"
@@ -305,19 +253,8 @@ export const ZenOutgoingReviewsColumn = React.memo(
               <button
                 type="button"
                 disabled={busyKey !== null}
-                onClick={() => void handleDismissCard(item)}
-                title={
-                  assignments.some(
-                    (a) =>
-                      a.status === "queued" ||
-                      a.status === "reviewing" ||
-                      a.status === "dispatched" ||
-                      a.status === "delivered" ||
-                      a.status === "pending_offline"
-                  )
-                    ? "진행 중 요청 취소 후 목록에서 정리"
-                    : "완료된 PR 카드를 목록에서 정리 (Dismiss)"
-                }
+                onClick={() => handleDismissCard(item)}
+                title="이 PR 카드를 목록에서 숨기기"
                 className="jjdr-pill p-1.5 rounded-full cursor-pointer disabled:opacity-40"
                 style={{ color: "var(--text-muted)" }}
               >
@@ -326,61 +263,65 @@ export const ZenOutgoingReviewsColumn = React.memo(
             </div>
           </div>
 
-          {/* Reviewer assignment status chips */}
-          <div className="flex flex-wrap gap-1.5">
-            {assignments.map((a) => {
-              const peerStatus = peerStatusByHandle.get(
-                normalizeGithubHandle(a.reviewer_id)
-              );
-              const chip = formatAssignmentChip(a, peerStatus);
-              const tone = TONE_STYLE[chip.tone];
-              const isBusy =
-                busyKey === `cancel:${a.request_id}:${a.reviewer_id}` ||
-                busyKey === `pick:${request.request_id}:${a.reviewer_id}`;
-              return (
-                <div
-                  key={`${a.request_id}:${a.reviewer_id}`}
-                  title={chip.tooltip}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono-code"
-                  style={{
-                    background: tone.bg,
-                    border: `1px solid ${tone.border}`,
-                    color: tone.fg,
-                  }}
-                >
-                  <span className="font-semibold">@{a.reviewer_id}</span>
-                  <span>{chip.shortLabel}</span>
-                  {chip.canReplace && (
-                    <button
-                      type="button"
-                      disabled={isBusy || !relayConnected}
-                      onClick={() =>
-                        void handleReplaceOrAdd(item, a.reviewer_id, a.request_id)
-                      }
-                      title="다른 온라인 팀원으로 교체"
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
-                    >
-                      <RefreshCw className="w-2.5 h-2.5" />
-                      <span>Replace</span>
-                    </button>
-                  )}
-                  {chip.canCancel && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        void handleCancel(a.request_id, a.reviewer_id)
-                      }
-                      title="이 리뷰어 요청 취소"
-                      className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer disabled:opacity-40"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {/* GitHub Reviewer Status Chips */}
+          {assignments.length === 0 ? (
+            <div
+              className="text-[11px] font-mono-code"
+              style={{ color: "var(--text-faint)" }}
+            >
+              지정된 리뷰어 없음 · 우측 [+ Add]로 GitHub 리뷰어를 지정하세요
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {assignments.map((a) => {
+                const chip = formatAssignmentChip(a);
+                const tone = TONE_STYLE[chip.tone];
+                const isBusy =
+                  busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
+                  busyKey === `pick:${request.request_id}:${a.reviewer_id}`;
+                return (
+                  <div
+                    key={`${request.request_id}:${a.reviewer_id}`}
+                    title={chip.tooltip}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono-code"
+                    style={{
+                      background: tone.bg,
+                      border: `1px solid ${tone.border}`,
+                      color: tone.fg,
+                    }}
+                  >
+                    <span className="font-semibold">@{a.reviewer_id}</span>
+                    <span>{chip.shortLabel}</span>
+                    {chip.canReplace && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleReplaceOrAdd(item, a.reviewer_id, request.request_id)
+                        }
+                        title="다른 GitHub 리뷰어로 교체"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                      >
+                        <RefreshCw className="w-2.5 h-2.5" />
+                        <span>Replace</span>
+                      </button>
+                    )}
+                    {chip.canCancel && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleCancel(item, a.reviewer_id)}
+                        title="GitHub 리뷰 요청 제거"
+                        className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       );
     };
@@ -399,12 +340,11 @@ export const ZenOutgoingReviewsColumn = React.memo(
               className="text-xs font-bold truncate"
               style={{ color: "var(--text-primary)" }}
             >
-              Sent Reviews (내가 요청한 PR)
+              My Open PRs (내가 올린 PR 리뷰 현황)
             </span>
             <span
               className="text-[10.5px] font-mono-code px-1.5 py-0.5 rounded-full"
               style={{ background: "var(--pill-bg)", color: "var(--text-muted)" }}
-              title="진행 중 / 주의 필요 항목 수"
             >
               {activeReviews.length}
             </span>
@@ -424,16 +364,14 @@ export const ZenOutgoingReviewsColumn = React.memo(
           {totalCount === 0 ? (
             <div className="py-10 px-4 text-center space-y-2.5">
               <p className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-                아직 요청한 팀 리뷰가 없습니다
+                감시 중인 레포에 내 오픈 PR이 없습니다
               </p>
               <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                상단 [+ Request Review] 버튼으로 내가 열어둔 PR을 골라 팀원에게 바로
-                리뷰를 요청해보세요.
+                상단 [+ Request Review] 버튼으로 PR을 골라 GitHub 리뷰어를 지정할 수 있습니다.
               </p>
             </div>
           ) : (
             <>
-              {/* Active / Focus Zone */}
               {activeReviews.length === 0 ? (
                 <div
                   className="rounded-xl px-3.5 py-3 flex items-center gap-2 text-xs"
@@ -447,7 +385,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                     className="w-3.5 h-3.5 shrink-0"
                     style={{ color: "var(--ready-fg)" }}
                   />
-                  <span>현재 진행 중인 리뷰 요청이 없습니다</span>
+                  <span>대기 중인 내 PR 리뷰가 없습니다</span>
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -455,7 +393,6 @@ export const ZenOutgoingReviewsColumn = React.memo(
                 </div>
               )}
 
-              {/* Bottom Collapsible Completed History */}
               {completedReviews.length > 0 && (
                 <div
                   className="pt-2.5 mt-1"
@@ -474,7 +411,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                       ) : (
                         <ChevronRight className="w-3.5 h-3.5 shrink-0" />
                       )}
-                      <span className="text-[11px] font-bold">Completed</span>
+                      <span className="text-[11px] font-bold">Reviewed</span>
                       <span
                         className="text-[10.5px] font-mono-code truncate"
                         style={{ color: "var(--text-faint)" }}
@@ -487,7 +424,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                       type="button"
                       disabled={busyKey !== null}
                       onClick={handleClearCompleted}
-                      title="완료된 리뷰 요청 이력만 모두 정리"
+                      title="완료된 리뷰 카드 숨기기"
                       className="jjdr-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40 shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     >

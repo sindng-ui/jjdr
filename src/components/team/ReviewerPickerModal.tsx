@@ -1,14 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   GitPullRequest,
   Loader2,
-  PauseCircle,
+  RefreshCw,
   Search,
   Send,
+  Star,
   Users,
-  Wifi,
-  WifiOff,
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
@@ -16,13 +15,20 @@ import { useUiStore } from "../../store/useUiStore";
 import {
   cancelAuthoredTeamReview,
   listAuthoredTeamReviews,
+  listRepoReviewers,
+  searchGithubReviewers,
   submitTeamReviewRequest,
 } from "../../services/tauriBridge";
-import { sortPeersForReviewPicker } from "../../utils/teamReviews";
+import type { GithubReviewerCandidate } from "../../types/domain";
+import {
+  mergeAndSortReviewerCandidates,
+  readRecentReviewers,
+  recordRecentReviewers,
+} from "../../utils/teamReviews";
 
 /**
- * Zero-Blur modal to pick up to 2 team reviewers (or 1 reviewer in Replace mode),
- * assign them via `gh pr edit --add-reviewer`, and dispatch the auto-review request via Relay.
+ * Zero-Blur modal to pick verified GitHub reviewers from assignable repository collaborators /
+ * assignees or live GitHub user search. Arbitrary free-text input is strictly disallowed.
  */
 export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const target = useUiStore((s) => s.reviewPickerTarget);
@@ -31,25 +37,88 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
 
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
   const teamSettings = useAppStore((s) => s.settings.team);
-  const upsertAuthoredReview = useAppStore((s) => s.upsertAuthoredReview);
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [query, setQuery] = useState("");
-  const [assignOnGithub, setAssignOnGithub] = useState(true);
+  const [repoCandidates, setRepoCandidates] = useState<GithubReviewerCandidate[]>([]);
+  const [searchCandidates, setSearchCandidates] = useState<GithubReviewerCandidate[]>([]);
+  const [loadingList, setLoadingList] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const maxReviewers = target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 2);
-  const isReplaceMode = Boolean(target?.replaceRequestId && target?.replaceReviewerId);
-  const relayConnected = Boolean(teamSnapshot?.connected);
+  const searchGenRef = useRef(0);
+  const maxReviewers = target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 3);
+  const isReplaceMode = Boolean(target?.replaceReviewerId);
 
+  const myGithubId =
+    teamSnapshot?.github_id || teamSettings?.github_id_override || null;
+
+  const fetchRepoList = useCallback(
+    async (repoUrl: string, alreadyRequested: string[], forceRefresh = false) => {
+      setLoadingList(true);
+      setLoadError(null);
+      try {
+        const list = await listRepoReviewers(repoUrl, alreadyRequested, forceRefresh);
+        setRepoCandidates(list);
+      } catch (err) {
+        setRepoCandidates([]);
+        setLoadError(String(err));
+      } finally {
+        setLoadingList(false);
+      }
+    },
+    []
+  );
+
+  // Load assignable reviewers immediately when modal opens
   useEffect(() => {
     if (!target) return;
     setSelectedIds([]);
     setQuery("");
-    setAssignOnGithub(true);
+    setSearchCandidates([]);
     setSubmitting(false);
-  }, [target]);
+    void fetchRepoList(
+      target.candidate.repo_url,
+      target.candidate.already_requested_reviewers,
+      false
+    );
+  }, [target, fetchRepoList]);
+
+  // Debounced live GitHub user search when user types >= 2 characters
+  useEffect(() => {
+    if (!target) return;
+    const trimmed = query.trim().replace(/^@/, "");
+    if (trimmed.length < 2) {
+      setSearchCandidates([]);
+      setSearching(false);
+      return;
+    }
+
+    const gen = ++searchGenRef.current;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void searchGithubReviewers(
+        target.candidate.repo_url,
+        trimmed,
+        target.candidate.already_requested_reviewers
+      )
+        .then((items) => {
+          if (gen !== searchGenRef.current) return;
+          setSearchCandidates(items);
+        })
+        .catch(() => {
+          if (gen !== searchGenRef.current) return;
+          setSearchCandidates([]);
+        })
+        .finally(() => {
+          if (gen === searchGenRef.current) setSearching(false);
+        });
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [target, query]);
 
   useEffect(() => {
     if (!target) return;
@@ -63,67 +132,53 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [target, submitting, setReviewPickerTarget]);
 
-  const myGithubId =
-    teamSnapshot?.github_id || teamSettings?.github_id_override || null;
-  const peers = teamSnapshot?.peers ?? [];
+  const recentHandles = useMemo(
+    () => (target ? readRecentReviewers(target.candidate.repo_url) : []),
+    [target]
+  );
 
-  const annotatedPeers = useMemo(() => {
+  const visibleCandidates = useMemo(() => {
     if (!target) return [];
-    const list = sortPeersForReviewPicker(
-      peers,
-      target.candidate.repo_url,
-      myGithubId,
-      target.candidate.already_requested_reviewers
+    const merged = mergeAndSortReviewerCandidates(
+      repoCandidates,
+      searchCandidates,
+      recentHandles,
+      myGithubId
     );
-    const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
+    const q = query.trim().replace(/^@/, "").toLowerCase();
+    if (!q) return merged;
+    return merged.filter(
       (item) =>
-        item.peer.github_id.toLowerCase().includes(q) ||
-        item.peer.display_name.toLowerCase().includes(q)
+        item.login.toLowerCase().includes(q) ||
+        (item.name ?? "").toLowerCase().includes(q)
     );
-  }, [peers, target, myGithubId, query]);
-
-  // Auto-deselect any reviewer who goes offline or pauses while the modal is open
-  useEffect(() => {
-    if (!target) return;
-    const onlineSet = new Set(
-      peers
-        .filter((p) => p.status === "online")
-        .map((p) => p.github_id.toLowerCase())
-    );
-    setSelectedIds((prev) => {
-      const next = prev.filter((id) => onlineSet.has(id.toLowerCase()));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [target, peers]);
+  }, [target, repoCandidates, searchCandidates, recentHandles, myGithubId, query]);
 
   if (!target) return null;
   const { candidate } = target;
 
-  const toggleReviewer = (githubId: string, selectable: boolean) => {
-    if (!selectable || !relayConnected) return;
+  const toggleReviewer = (login: string) => {
     setSelectedIds((prev) => {
-      if (prev.includes(githubId)) {
-        return prev.filter((id) => id !== githubId);
+      if (prev.includes(login)) {
+        return prev.filter((id) => id !== login);
       }
       if (prev.length >= maxReviewers) {
-        if (maxReviewers === 1) return [githubId];
+        if (maxReviewers === 1) return [login];
         return prev;
       }
-      return [...prev, githubId];
+      return [...prev, login];
     });
   };
 
   const handleSubmit = async () => {
-    if (!relayConnected || selectedIds.length === 0 || submitting) return;
+    if (selectedIds.length === 0 || submitting) return;
     setSubmitting(true);
     try {
-      if (isReplaceMode && target.replaceRequestId && target.replaceReviewerId) {
+      if (isReplaceMode && target.replaceReviewerId) {
         await cancelAuthoredTeamReview(
-          target.replaceRequestId,
-          target.replaceReviewerId,
-          "Replaced by author"
+          candidate.repo_url,
+          candidate.pr_number,
+          target.replaceReviewerId
         ).catch(() => {});
       }
 
@@ -138,50 +193,22 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         head_branch: candidate.head_branch,
         head_sha: candidate.head_sha,
         reviewer_ids: selectedIds,
-        assign_on_github: assignOnGithub,
       });
 
-      if (res.request) {
-        upsertAuthoredReview(res.request);
-      } else {
-        void listAuthoredTeamReviews()
-          .then(setAuthoredReviews)
-          .catch(() => {});
-      }
+      recordRecentReviewers(candidate.repo_url, res.reviewers_sent);
+
+      void listAuthoredTeamReviews()
+        .then(setAuthoredReviews)
+        .catch(() => {});
 
       const who = res.reviewers_sent.map((id) => `@${id}`).join(", ");
-      if (res.queued_offline) {
-        showToast(
-          `Relay offline — queued review request for ${who} in local outbox${
-            res.gh_assigned ? " (GHE assigned)" : ""
-          }.`,
-          "info",
-          4800
-        );
-      } else if (res.gh_error) {
-        showToast(
-          `Sent to Relay (${who}), but gh reviewer assign failed: ${res.gh_error}`,
-          "error",
-          5000
-        );
-      } else {
-        const rejectedCount =
-          res.request?.assignments.filter((a) => a.status === "rejected").length ??
-          0;
-        if (rejectedCount > 0) {
-          showToast(
-            `Requested ${who} (${rejectedCount} rejected immediately — see status bar).`,
-            "info",
-            4500
-          );
-        } else {
-          showToast(`Review requested for PR #${candidate.pr_number}: ${who}`, "success");
-        }
-      }
-
+      showToast(
+        `PR #${candidate.pr_number} GitHub 리뷰 요청 완료: ${who}`,
+        "success"
+      );
       setReviewPickerTarget(null);
     } catch (err) {
-      showToast(`Failed to request review: ${String(err)}`, "error", 5000);
+      showToast(`리뷰 요청 실패: ${String(err)}`, "error", 5000);
     } finally {
       setSubmitting(false);
     }
@@ -217,8 +244,8 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
               />
               <h3 className="text-sm font-extrabold tracking-tight">
                 {isReplaceMode
-                  ? `Replace @${target.replaceReviewerId} on PR #${candidate.pr_number}`
-                  : `Request Auto-Review · PR #${candidate.pr_number}`}
+                  ? `Replace @${target.replaceReviewerId} · PR #${candidate.pr_number}`
+                  : `Request GitHub Review · PR #${candidate.pr_number}`}
               </h3>
               {candidate.is_draft && (
                 <span
@@ -237,7 +264,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
               style={{ color: "var(--text-muted)" }}
               title={candidate.pr_title}
             >
-              {candidate.pr_title || candidate.head_branch} · {candidate.project_name}
+              {candidate.pr_title || candidate.head_branch} · {candidate.repo_url}
             </p>
           </div>
           <button
@@ -254,23 +281,6 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           </button>
         </div>
 
-        {/* Offline Banner */}
-        {!relayConnected && (
-          <div
-            className="mx-5 mt-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2"
-            style={{
-              background: "var(--action-soft)",
-              border: "1px solid var(--action-border)",
-              color: "var(--action-fg)",
-            }}
-          >
-            <WifiOff className="w-4 h-4 shrink-0" />
-            <span>
-              Relay server is offline — review requests are disabled while disconnected.
-            </span>
-          </div>
-        )}
-
         {/* Search & Selected Chips */}
         <div className="px-5 pt-3.5 pb-2 space-y-2.5">
           <div className="flex items-center gap-2">
@@ -281,19 +291,44 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                 border: "1px solid var(--input-border)",
               }}
             >
-              <Search
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
+              {searching ? (
+                <Loader2
+                  className="w-3.5 h-3.5 shrink-0 animate-spin"
+                  style={{ color: "var(--accent)" }}
+                />
+              ) : (
+                <Search
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                />
+              )}
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter connected teammates..."
+                placeholder="GitHub 리뷰어 필터 또는 2글자 이상 실시간 검색..."
                 className="w-full bg-transparent text-xs outline-none"
                 style={{ color: "var(--text-primary)" }}
               />
             </div>
+            <button
+              type="button"
+              disabled={loadingList}
+              onClick={() =>
+                void fetchRepoList(
+                  candidate.repo_url,
+                  candidate.already_requested_reviewers,
+                  true
+                )
+              }
+              title="지정 가능 리뷰어 목록 새로고침"
+              className="jjdr-pill p-2 rounded-xl cursor-pointer disabled:opacity-45 shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingList ? "animate-spin" : ""}`}
+              />
+            </button>
             <span
               className="text-[11px] font-mono-code font-bold px-2.5 py-1.5 rounded-xl shrink-0"
               style={{
@@ -307,7 +342,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                     : "var(--text-secondary)",
               }}
             >
-              {selectedIds.length}/{maxReviewers} selected
+              {selectedIds.length}/{maxReviewers}
             </span>
           </div>
 
@@ -317,7 +352,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => toggleReviewer(id, true)}
+                  onClick={() => toggleReviewer(id)}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
                   style={{
                     background: "var(--accent-soft)",
@@ -333,11 +368,37 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           )}
         </div>
 
-        {/* Peer Directory List */}
-        <div className="px-5 py-2 overflow-y-auto flex-1 space-y-1.5 min-h-[160px]">
-          {annotatedPeers.length === 0 ? (
+        {/* Verified GitHub Reviewers List (No free-text input allowed) */}
+        <div className="px-5 py-2 overflow-y-auto flex-1 space-y-1.5 min-h-[180px]">
+          {loadingList && repoCandidates.length === 0 ? (
             <div
-              className="rounded-xl p-4 text-center text-xs space-y-1"
+              className="rounded-xl p-6 text-center text-xs flex flex-col items-center gap-2"
+              style={{
+                background: "var(--input-bg)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--accent)" }} />
+              <span>레포지토리 지정 가능 리뷰어 목록을 불러오는 중...</span>
+            </div>
+          ) : loadError && visibleCandidates.length === 0 ? (
+            <div
+              className="rounded-xl p-4 text-xs space-y-1.5"
+              style={{
+                background: "var(--action-soft)",
+                border: "1px solid var(--action-border)",
+                color: "var(--action-fg)",
+              }}
+            >
+              <p className="font-bold">지정 가능 리뷰어 목록을 가져오지 못했습니다</p>
+              <p className="font-mono-code text-[11px] break-all">{loadError}</p>
+              <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                위 검색창에 GitHub ID를 2글자 이상 입력해 실시간 검색으로 선택해 보세요.
+              </p>
+            </div>
+          ) : visibleCandidates.length === 0 ? (
+            <div
+              className="rounded-xl p-5 text-center text-xs space-y-1"
               style={{
                 background: "var(--input-bg)",
                 color: "var(--text-muted)",
@@ -345,34 +406,29 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
             >
               <Users className="w-5 h-5 mx-auto opacity-60" />
               <p className="font-semibold">
-                {peers.length === 0
-                  ? "No teammates connected to Relay yet."
-                  : "No teammates match your filter."}
+                {searching
+                  ? "GitHub 사용자 검색 중..."
+                  : query.trim().length > 0
+                  ? "일치하는 GitHub 사용자가 없습니다."
+                  : "표시할 지정 가능 리뷰어가 없습니다."}
               </p>
               <p className="text-[11px]">
-                Only online teammates can be selected for auto-review.
+                목록에서 선택하거나 2글자 이상 검색해 검증된 GitHub 사용자를 클릭하세요.
               </p>
             </div>
           ) : (
-            annotatedPeers.map((item) => {
-              const id = item.peer.github_id;
-              const isSelected = selectedIds.includes(id);
-              const atCap = !isSelected && selectedIds.length >= maxReviewers && maxReviewers > 1;
-              const isDisabled = !relayConnected || !item.selectable || atCap;
-              const disabledTitle = !relayConnected
-                ? "Relay is offline"
-                : item.isOffline
-                ? "Offline teammate — cannot select as reviewer"
-                : item.isPaused
-                ? "Auto-review is paused on teammate's PC — cannot select"
-                : undefined;
+            visibleCandidates.map((item) => {
+              const isSelected = selectedIds.includes(item.login);
+              const atCap =
+                !isSelected &&
+                selectedIds.length >= maxReviewers &&
+                maxReviewers > 1;
               return (
                 <button
-                  key={id}
+                  key={item.login}
                   type="button"
-                  disabled={isDisabled}
-                  title={disabledTitle}
-                  onClick={() => toggleReviewer(id, item.selectable)}
+                  disabled={atCap}
+                  onClick={() => toggleReviewer(item.login)}
                   className="w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-opacity cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                   style={{
                     background: isSelected
@@ -387,99 +443,75 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                     <span
                       className="w-5 h-5 rounded-md flex items-center justify-center shrink-0"
                       style={{
-                        background: isSelected ? "var(--accent)" : "var(--pill-bg)",
+                        background: isSelected
+                          ? "var(--accent)"
+                          : "var(--pill-bg)",
                         color: isSelected ? "#ffffff" : "var(--text-faint)",
                       }}
                     >
                       {isSelected ? <Check className="w-3.5 h-3.5" /> : null}
                     </span>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs font-bold font-mono-code truncate">
-                          @{id}
+                          @{item.login}
                         </span>
-                        {item.peer.display_name &&
-                          item.peer.display_name.toLowerCase() !==
-                            id.toLowerCase() && (
+                        {item.name &&
+                          item.name.toLowerCase() !== item.login.toLowerCase() && (
                             <span
                               className="text-[11px] truncate"
                               style={{ color: "var(--text-muted)" }}
                             >
-                              ({item.peer.display_name})
+                              ({item.name})
                             </span>
                           )}
-                        {item.alreadyRequested && (
+                        {item.already_requested && (
                           <span
                             className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold"
                             style={{
-                              background: "var(--pill-bg)",
-                              color: "var(--text-muted)",
+                              background: "var(--run-soft)",
+                              color: "var(--run-fg)",
                             }}
                           >
-                            GHE assigned
+                            Already requested
                           </span>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 text-[10.5px] font-semibold">
-                    <span
-                      className="px-2 py-0.5 rounded-full"
-                      style={
-                        item.hasRepo
-                          ? {
-                              background: "var(--ready-soft)",
-                              color: "var(--ready-fg)",
-                            }
-                          : {
-                              background: "var(--pill-bg)",
-                              color: "var(--text-faint)",
-                            }
-                      }
-                      title={
-                        item.hasRepo
-                          ? "Has this repository registered in jjdr"
-                          : "Repository not registered on teammate's jjdr (may be rejected)"
-                      }
-                    >
-                      {item.hasRepo ? "Repo OK" : "No Repo"}
-                    </span>
-
-                    {item.isOnline ? (
+                  <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-semibold">
+                    {item.isRecent && (
                       <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full"
-                        style={{
-                          background: "var(--run-soft)",
-                          color: "var(--run-fg)",
-                        }}
-                      >
-                        <Wifi className="w-2.5 h-2.5" />
-                        Online
-                      </span>
-                    ) : item.isPaused ? (
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full"
+                        className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full"
                         style={{
                           background: "var(--warn-soft)",
                           color: "var(--warn-fg)",
                         }}
                       >
-                        <PauseCircle className="w-2.5 h-2.5" />
-                        Paused
-                      </span>
-                    ) : (
-                      <span
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full"
-                        style={{
-                          background: "var(--pill-bg)",
-                          color: "var(--text-muted)",
-                        }}
-                      >
-                        <WifiOff className="w-2.5 h-2.5" />
-                        Offline
+                        <Star className="w-2.5 h-2.5" />
+                        Recent
                       </span>
                     )}
+                    <span
+                      className="px-2 py-0.5 rounded-full"
+                      style={{
+                        background:
+                          item.source === "search"
+                            ? "var(--pill-bg)"
+                            : "var(--ready-soft)",
+                        color:
+                          item.source === "search"
+                            ? "var(--text-muted)"
+                            : "var(--ready-fg)",
+                      }}
+                    >
+                      {item.source === "collaborator"
+                        ? "Collaborator"
+                        : item.source === "assignee"
+                        ? "Assignable"
+                        : "GitHub Search"}
+                    </span>
                   </div>
                 </button>
               );
@@ -492,17 +524,9 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           className="px-5 py-3.5 flex items-center justify-between gap-3"
           style={{ borderTop: "1px solid var(--divider)" }}
         >
-          <label className="inline-flex items-center gap-2 text-xs cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={assignOnGithub}
-              onChange={(e) => setAssignOnGithub(e.target.checked)}
-              className="accent-[var(--accent)]"
-            />
-            <span style={{ color: "var(--text-secondary)" }}>
-              Also assign on GitHub (<code>gh pr edit</code>)
-            </span>
-          </label>
+          <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            검증된 GitHub 리뷰어만 선택 가능 (주관식 불가)
+          </span>
 
           <div className="flex items-center gap-2">
             <button
@@ -519,7 +543,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
             </button>
             <button
               type="button"
-              disabled={!relayConnected || selectedIds.length === 0 || submitting}
+              disabled={selectedIds.length === 0 || submitting}
               onClick={() => void handleSubmit()}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-45 transition-opacity hover:opacity-90"
               style={{
@@ -535,7 +559,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
               <span>
                 {isReplaceMode
                   ? "Replace Reviewer"
-                  : `Send Request (${selectedIds.length}/${maxReviewers})`}
+                  : `Request Review (${selectedIds.length}/${maxReviewers})`}
               </span>
             </button>
           </div>

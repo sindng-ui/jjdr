@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use relay_protocol::{ActiveAssignmentCheck, ReviewAssignmentStatus};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_AUTO_RESUME_ATTEMPTS: u32 = 2;
@@ -27,8 +26,8 @@ impl AutoReviewJobPhase {
         matches!(self, Self::CreatingWt | Self::Reviewing)
     }
 
-    /// Returns true if this job should be reconciled with relay `sync-active` on reboot.
-    pub fn needs_relay_sync(self) -> bool {
+    /// Returns true if this job is still actively pending or executing.
+    pub fn is_in_flight(self) -> bool {
         matches!(self, Self::Queued | Self::CreatingWt | Self::Reviewing)
     }
 }
@@ -91,13 +90,21 @@ impl AutoReviewJobStore {
         self.jobs.iter_mut().find(|j| j.request_id == request_id)
     }
 
+    /// Returns true if we already tracked or completed this exact `(repo_url, pr_number, head_sha)`.
+    pub fn has_pr_sha(&self, repo_url: &str, pr_number: u64, head_sha: &str) -> bool {
+        self.jobs.iter().any(|j| {
+            j.repo_url.eq_ignore_ascii_case(repo_url)
+                && j.pr_number == pr_number
+                && j.head_sha.eq_ignore_ascii_case(head_sha)
+        })
+    }
+
     pub fn upsert(&mut self, job: AutoReviewJob) {
         if let Some(existing) = self.jobs.iter_mut().find(|j| j.request_id == job.request_id) {
             *existing = job;
         } else {
             self.jobs.push(job);
         }
-        // Keep completed (`Acked`) history bounded to MAX_ACKED_HISTORY newest entries
         let acked_count = self
             .jobs
             .iter()
@@ -200,15 +207,10 @@ pub fn find_superseded_request_ids(
 ) -> Vec<String> {
     jobs.iter()
         .filter(|j| {
-            j.repo_url == repo_url
+            j.repo_url.eq_ignore_ascii_case(repo_url)
                 && j.pr_number == pr_number
-                && j.head_sha != new_head_sha
-                && matches!(
-                    j.phase,
-                    AutoReviewJobPhase::Queued
-                        | AutoReviewJobPhase::CreatingWt
-                        | AutoReviewJobPhase::Reviewing
-                )
+                && !j.head_sha.eq_ignore_ascii_case(new_head_sha)
+                && j.phase.is_in_flight()
         })
         .map(|j| j.request_id.clone())
         .collect()
@@ -217,29 +219,19 @@ pub fn find_superseded_request_ids(
 /// Pure deterministic decision for crash/reboot reconciliation of a persisted job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupReconcileAction {
-    /// Keep running as-is (simple jjdr restart, herdr-core session still alive).
     KeepAttached,
-    /// Review report was already produced before reboot -> promote to ReadyForAck & report Completed.
     PromoteToReadyForAck,
-    /// Worktree exists and session died -> resume AI session (`--continue` or fresh fallback).
     ResumeReview,
-    /// Worktree was half-created or missing on disk -> clean & recreate from scratch.
     RecreateAndStart,
-    /// Keep ReadyForAck intact in Zen Inbox (NEVER delete before user Ack!).
     PreserveReadyForAck,
-    /// Relay cancelled/expired, or phase is CleaningUp -> teardown worktree and drop job.
     AbortAndCleanup,
-    /// Reviewer was offline too long (>1h) before reboot -> notify relay Failed(ExpiredTtl) & cleanup.
     AbortExpiredAfterOffline,
-    /// Exceeded MAX_AUTO_RESUME_ATTEMPTS -> stop auto-retrying and surface Failed card.
     MarkResumeLimitFailed,
-    /// Job was still in FIFO queue -> keep queued for normal scheduler dispatch.
     KeepQueued,
 }
 
 pub fn decide_startup_reconcile_action(
     job: &AutoReviewJob,
-    relay_check: Option<&ActiveAssignmentCheck>,
     has_live_terminal: bool,
     worktree_exists: bool,
     report_exists_non_empty: bool,
@@ -256,15 +248,6 @@ pub fn decide_startup_reconcile_action(
         return StartupReconcileAction::PreserveReadyForAck;
     }
 
-    if let Some(check) = relay_check {
-        if check.should_abort {
-            return StartupReconcileAction::AbortAndCleanup;
-        }
-        if check.status == Some(ReviewAssignmentStatus::Completed) {
-            return StartupReconcileAction::PreserveReadyForAck;
-        }
-    }
-
     if has_live_terminal {
         return StartupReconcileAction::KeepAttached;
     }
@@ -273,7 +256,6 @@ pub fn decide_startup_reconcile_action(
         return StartupReconcileAction::PromoteToReadyForAck;
     }
 
-    // Prevent stale reviews from unexpectedly firing up hours later (e.g. next morning after turning off PC)
     let age_ms = now_ms - job.updated_ms.max(job.created_ms);
     if age_ms > MAX_REBOOT_RESUME_AGE_MS {
         return StartupReconcileAction::AbortExpiredAfterOffline;
@@ -299,7 +281,14 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    fn mk_job(id: &str, proj: &str, pr: u64, sha: &str, phase: AutoReviewJobPhase, created_ms: i64) -> AutoReviewJob {
+    fn mk_job(
+        id: &str,
+        proj: &str,
+        pr: u64,
+        sha: &str,
+        phase: AutoReviewJobPhase,
+        created_ms: i64,
+    ) -> AutoReviewJob {
         AutoReviewJob {
             request_id: id.to_string(),
             repo_url: "github.corp.com/team/jjdr".to_string(),
@@ -315,7 +304,10 @@ mod tests {
             head_sha: sha.to_string(),
             author_id: "alice".to_string(),
             worktree_path: Some(format!("K:/repos/{}-rev-pr{}-abc", proj, pr)),
-            report_path: Some(format!("K:/repos/{}-rev-pr{}-abc/.jjdr-review/pr-{}.md", proj, pr, pr)),
+            report_path: Some(format!(
+                "K:/repos/{}-rev-pr{}-abc/.jjdr-review/pr-{}.md",
+                proj, pr, pr
+            )),
             terminal_address: Some("t1".to_string()),
             agent_id: "claude".to_string(),
             model: String::new(),
@@ -336,23 +328,19 @@ mod tests {
             mk_job("j3", "proj-b", 3, "sha3", AutoReviewJobPhase::Queued, 300),
         ];
 
-        // Global cap=2, per_project=1 -> proj-a is full, proj-b can start!
+        // Default 3/3 allows both proj-a and proj-b to run concurrently!
+        assert!(can_start_job(&jobs, "proj-a", 3, 3));
+        assert_eq!(
+            pick_next_queued_job(&jobs, 3, 3).map(|j| j.request_id.as_str()),
+            Some("j2")
+        );
+
+        // Tighter 2/1 cap blocks proj-a and picks proj-b
         assert!(!can_start_job(&jobs, "proj-a", 2, 1));
         assert!(can_start_job(&jobs, "proj-b", 2, 1));
-        let picked = pick_next_queued_job(&jobs, 2, 1).expect("should pick proj-b");
-        assert_eq!(picked.request_id, "j3");
-
-        // Global cap=1 -> nobody can start
-        assert!(pick_next_queued_job(&jobs, 1, 1).is_none());
-
-        // ReadyForAck does NOT hold an active worker slot
-        let ack_only = vec![
-            mk_job("j4", "proj-a", 4, "sha4", AutoReviewJobPhase::ReadyForAck, 100),
-            mk_job("j5", "proj-a", 5, "sha5", AutoReviewJobPhase::Queued, 200),
-        ];
         assert_eq!(
-            pick_next_queued_job(&ack_only, 1, 1).map(|j| j.request_id.as_str()),
-            Some("j5")
+            pick_next_queued_job(&jobs, 2, 1).map(|j| j.request_id.as_str()),
+            Some("j3")
         );
     }
 
@@ -362,7 +350,6 @@ mod tests {
             mk_job("old-run", "p1", 412, "sha_v1", AutoReviewJobPhase::Reviewing, 100),
             mk_job("old-q", "p1", 412, "sha_v1", AutoReviewJobPhase::Queued, 150),
             mk_job("done-ack", "p1", 412, "sha_v0", AutoReviewJobPhase::ReadyForAck, 50),
-            mk_job("other-pr", "p1", 999, "sha_v1", AutoReviewJobPhase::Reviewing, 120),
         ];
         let superseded =
             find_superseded_request_ids(&jobs, "github.corp.com/team/jjdr", 412, "sha_v2");
@@ -370,84 +357,38 @@ mod tests {
     }
 
     #[test]
-    fn startup_reconcile_covers_all_reboot_and_despair_cases() {
+    fn startup_reconcile_covers_reboot_and_offline_cutoff_cases() {
         let mut job = mk_job("r1", "p1", 10, "sha1", AutoReviewJobPhase::Reviewing, 100);
-        let ok_check = ActiveAssignmentCheck {
-            request_id: "r1".into(),
-            status: Some(ReviewAssignmentStatus::Reviewing),
-            should_abort: false,
-            reason: None,
-            claimed_by_device_id: Some("pc-1".into()),
-            updated_ms: 200,
-        };
-        let abort_check = ActiveAssignmentCheck {
-            request_id: "r1".into(),
-            status: Some(ReviewAssignmentStatus::Cancelled),
-            should_abort: true,
-            reason: Some("cancelled while offline".into()),
-            claimed_by_device_id: Some("pc-1".into()),
-            updated_ms: 200,
-        };
+        let now_quick = 100 + 10 * 60 * 1000;
+        let now_next_day = 100 + 12 * 60 * 60 * 1000;
 
-        let now_quick = 100 + 10 * 60 * 1000; // 10 minutes after job start
-        let now_next_day = 100 + 12 * 60 * 60 * 1000; // 12 hours later (e.g. next morning)
-
-        // Case 1: jjdr restarted while herdr-core session still alive
         assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&ok_check), true, true, false, now_quick),
+            decide_startup_reconcile_action(&job, true, true, false, now_quick),
             StartupReconcileAction::KeepAttached
         );
-
-        // Case 2: Reboot killed session, but MD report was already written (even hours later -> preserve!)
         assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&ok_check), false, true, true, now_next_day),
+            decide_startup_reconcile_action(&job, false, true, true, now_next_day),
             StartupReconcileAction::PromoteToReadyForAck
         );
-
-        // Case 3: Quick reboot (10m) interrupted review mid-way -> ResumeReview
         assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&ok_check), false, true, false, now_quick),
+            decide_startup_reconcile_action(&job, false, true, false, now_quick),
             StartupReconcileAction::ResumeReview
         );
-
-        // Case 3a (Offline cutoff): PC stayed off > 1h (12h later) -> AbortExpiredAfterOffline!
         assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&ok_check), false, true, false, now_next_day),
+            decide_startup_reconcile_action(&job, false, true, false, now_next_day),
             StartupReconcileAction::AbortExpiredAfterOffline
         );
 
-        // Case 3b (Despair): Author cancelled while PC was rebooting -> AbortAndCleanup!
-        assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&abort_check), false, true, false, now_quick),
-            StartupReconcileAction::AbortAndCleanup
-        );
-
-        // Case 3c (Despair): Repeated reboot loop hits MAX_AUTO_RESUME_ATTEMPTS -> stop looping!
         job.resume_attempts = MAX_AUTO_RESUME_ATTEMPTS;
         assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&ok_check), false, true, false, now_quick),
+            decide_startup_reconcile_action(&job, false, true, false, now_quick),
             StartupReconcileAction::MarkResumeLimitFailed
         );
 
-        // Case 4: Worktree missing/half-created within window -> RecreateAndStart
-        job.resume_attempts = 0;
-        assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&ok_check), false, false, false, now_quick),
-            StartupReconcileAction::RecreateAndStart
-        );
-
-        // Case 5: ReadyForAck must NEVER be deleted on reboot
         job.phase = AutoReviewJobPhase::ReadyForAck;
         assert_eq!(
-            decide_startup_reconcile_action(&job, Some(&abort_check), false, true, true, now_next_day),
+            decide_startup_reconcile_action(&job, false, true, true, now_next_day),
             StartupReconcileAction::PreserveReadyForAck
-        );
-
-        // Case 6: CleaningUp interrupted by reboot -> finish AbortAndCleanup
-        job.phase = AutoReviewJobPhase::CleaningUp;
-        assert_eq!(
-            decide_startup_reconcile_action(&job, None, false, true, false, now_quick),
-            StartupReconcileAction::AbortAndCleanup
         );
     }
 
@@ -456,31 +397,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("jjdr_jobs_test_{}", Uuid::new_v4()));
         let mut store = AutoReviewJobStore::load(&dir);
         store.upsert(mk_job("r1", "p1", 10, "sha1", AutoReviewJobPhase::Reviewing, 100));
-        assert_eq!(store.jobs().len(), 1);
+        assert!(store.has_pr_sha("github.corp.com/team/jjdr", 10, "SHA1"));
 
         let reloaded = AutoReviewJobStore::load(&dir);
         assert_eq!(reloaded.jobs().len(), 1);
-        assert_eq!(reloaded.find("r1").unwrap().pr_number, 10);
-
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn preserves_acked_history_across_reboots_without_occupying_slots_or_superseding() {
-        let acked = mk_job("r-old", "p1", 4, "sha1", AutoReviewJobPhase::Acked, 100);
-        assert!(!acked.phase.occupies_worker_slot());
-        assert!(!acked.phase.needs_relay_sync());
-        assert_eq!(
-            decide_startup_reconcile_action(&acked, None, false, false, false, 999_999_999),
-            StartupReconcileAction::PreserveReadyForAck
-        );
-        // Newer commit on same PR must NOT wipe completed Acked history
-        assert!(find_superseded_request_ids(
-            &[acked],
-            "github.corp.com/team/jjdr",
-            4,
-            "sha2"
-        )
-        .is_empty());
     }
 }

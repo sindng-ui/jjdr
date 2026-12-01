@@ -1,17 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  GitPullRequest,
   Pause,
   Play,
   Plus,
   RefreshCw,
-  Users,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   listAuthoredTeamReviews,
   listAutoReviewJobs,
-  reconnectTeamRelay,
+  pollGithubReviewsNow,
   saveSettings,
 } from "../../services/tauriBridge";
 import { normalizeTeamSettings } from "../../utils/teamSettings";
@@ -21,6 +21,7 @@ import {
   readReviewsHistoryOpen,
   writeReviewsHistoryOpen,
 } from "../../utils/zenReviews";
+import { formatElapsed } from "../../utils/format";
 import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
 import { ZenIncomingReviewsColumn } from "./ZenIncomingReviewsColumn";
 
@@ -32,6 +33,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const settings = useAppStore((s) => s.settings);
   const setSettings = useAppStore((s) => s.setSettings);
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
+  const setTeamSnapshot = useAppStore((s) => s.setTeamSnapshot);
   const authoredReviews = useAppStore((s) => s.authoredReviews);
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
@@ -65,9 +67,12 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     });
   }, []);
 
-  const peers = teamSnapshot?.peers ?? [];
-  const relayConnected = teamSnapshot?.connected ?? false;
   const isPaused = settings.team?.auto_review_paused ?? false;
+  const pollIntervalSecs =
+    teamSnapshot?.poll_interval_secs ?? settings.team?.poll_interval_secs ?? 60;
+  const watchedCount = teamSnapshot?.watched_repos.length ?? 0;
+  const etagHits = teamSnapshot?.etag_hit_count ?? 0;
+  const hasError = teamSnapshot?.state === "error";
 
   const visibleAuthored = useMemo(
     () =>
@@ -78,21 +83,12 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   );
 
   const outgoingPartition = useMemo(
-    () => partitionOutgoingReviews(visibleAuthored, peers),
-    [visibleAuthored, peers]
+    () => partitionOutgoingReviews(visibleAuthored),
+    [visibleAuthored]
   );
   const incomingPartition = useMemo(
     () => partitionIncomingAutoReviews(autoReviewJobs),
     [autoReviewJobs]
-  );
-
-  const onlinePeers = useMemo(
-    () => peers.filter((p) => p.status === "online"),
-    [peers]
-  );
-  const pausedPeers = useMemo(
-    () => peers.filter((p) => p.status === "paused"),
-    [peers]
   );
 
   const handleRefresh = useCallback(
@@ -104,9 +100,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       lastAutoRefreshMs = now;
       setRefreshing(true);
       try {
-        if (!useAppStore.getState().teamSnapshot?.connected) {
-          await reconnectTeamRelay().catch(() => null);
-        }
+        const snap = await pollGithubReviewsNow(false).catch(() => null);
+        if (snap) setTeamSnapshot(snap);
         const [authored, jobs] = await Promise.all([
           listAuthoredTeamReviews().catch(() => null),
           listAutoReviewJobs().catch(() => null),
@@ -117,10 +112,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         setRefreshing(false);
       }
     },
-    [setAuthoredReviews, setAutoReviewJobs]
+    [setTeamSnapshot, setAuthoredReviews, setAutoReviewJobs]
   );
 
-  // Cooldown-guarded one-shot refresh on entering Reviews tab (zero background polling)
+  // Cooldown-guarded one-shot ETag refresh when entering Reviews tab
   useEffect(() => {
     void handleRefresh(false);
   }, [handleRefresh]);
@@ -174,13 +169,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           <button
             type="button"
             onClick={() => setManualModalOpen(true)}
-            disabled={!relayConnected}
-            title={
-              relayConnected
-                ? "내 오픈 PR 목록 또는 PR 번호로 수동 리뷰 요청"
-                : "Relay 연결 후 리뷰 요청 가능"
-            }
-            className="jjdr-primary-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            title="내 오픈 PR 목록 또는 PR 번호로 GitHub 리뷰어 지정 및 리뷰 요청"
+            className="jjdr-primary-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Request Review</span>
@@ -189,12 +179,12 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           <button
             type="button"
             onClick={() => void handleRefresh(true)}
-            title="리뷰 현황 새로고침"
+            title="GitHub ETag 즉시 동기화"
             className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
           >
             <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
+            <span>Sync</span>
           </button>
 
           <span
@@ -206,49 +196,55 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Online Peers Strip */}
+          {/* GitHub ETag Polling Status Pill */}
           <div
             className="jjdr-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono-code"
             style={{ color: "var(--text-secondary)" }}
+            title={
+              teamSnapshot?.last_error
+                ? `GitHub Sync Error: ${teamSnapshot.last_error}`
+                : `GitHub ETag ${pollIntervalSecs}s polling · ${watchedCount} repos · 304 hits: ${etagHits}${
+                    teamSnapshot?.rate_limit_remaining != null
+                      ? ` · API remaining: ${teamSnapshot.rate_limit_remaining}`
+                      : ""
+                  }`
+            }
           >
             <span
               className="w-2 h-2 rounded-full shrink-0"
               style={{
-                background: relayConnected
-                  ? isPaused
-                    ? "var(--warn-fg)"
-                    : "var(--ready-fg)"
-                  : "var(--action-fg)",
+                background: hasError
+                  ? "var(--action-fg)"
+                  : isPaused
+                  ? "var(--warn-fg)"
+                  : "var(--ready-fg)",
               }}
             />
-            <Users className="w-3 h-3 shrink-0" style={{ color: "var(--text-muted)" }} />
+            <GitPullRequest
+              className="w-3 h-3 shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            />
             <span>
-              {relayConnected ? `Online ${onlinePeers.length}` : "Relay Offline"}
+              {hasError
+                ? "GitHub Auth/Sync Error"
+                : `GitHub ETag ${pollIntervalSecs}s · ${watchedCount} repos`}
             </span>
-            {onlinePeers.slice(0, 4).map((p) => (
+            {teamSnapshot?.github_id && !hasError && (
               <span
-                key={p.github_id}
                 className="px-1.5 py-0.2 rounded-full text-[10px]"
                 style={{
                   background: "var(--ready-soft)",
                   color: "var(--ready-fg)",
                 }}
               >
-                @{p.github_id}
+                @{teamSnapshot.github_id}
               </span>
-            ))}
-            {pausedPeers.slice(0, 2).map((p) => (
-              <span
-                key={p.github_id}
-                className="px-1.5 py-0.2 rounded-full text-[10px]"
-                style={{
-                  background: "var(--warn-soft)",
-                  color: "var(--warn-fg)",
-                }}
-              >
-                @{p.github_id} ⏸
+            )}
+            {teamSnapshot?.last_poll_ms && !hasError && (
+              <span className="text-[10px]" style={{ color: "var(--text-faint)" }}>
+                · {formatElapsed(Date.now() - teamSnapshot.last_poll_ms)} ago
               </span>
-            ))}
+            )}
           </div>
 
           {/* 1-Click Auto-Review Receiving Toggle */}
@@ -286,9 +282,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           completedTodayCount={outgoingPartition.completedTodayCount}
           historyOpen={historyOpen.outgoing}
           onToggleHistory={handleToggleOutgoingHistory}
-          peers={peers}
           projects={projects}
-          relayConnected={relayConnected}
           onOpenManualModal={handleOpenManualModal}
         />
         <ZenIncomingReviewsColumn

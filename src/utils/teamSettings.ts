@@ -8,6 +8,9 @@ Instructions:
 1. \`pr-review\` 스킬 기반으로 PR #{{pr_number}} ({{pr_url}})를 리뷰해줘.
 2. 전체 마크다운 리뷰 리포트를 \`{{review_report_path}}\` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).`;
 
+export const DEFAULT_POLL_INTERVAL_SECS = 60;
+export const DEFAULT_INITIAL_LOOKBACK_HOURS = 24;
+
 export const REVIEW_PROMPT_VARIABLES = [
   { token: "{{pr_number}}", desc: "PR #" },
   { token: "{{pr_url}}", desc: "PR URL" },
@@ -23,18 +26,16 @@ export const REVIEW_PROMPT_VARIABLES = [
 export function createDefaultTeamSettings(): TeamOrchestrationSettings {
   return {
     enabled: false,
-    relay_url: "",
-    team_key: "",
-    bypass_proxy: true,
     github_id_override: "",
-    display_name: "",
     auto_review_paused: false,
+    poll_interval_secs: DEFAULT_POLL_INTERVAL_SECS,
+    initial_lookback_hours: DEFAULT_INITIAL_LOOKBACK_HOURS,
     primary_agent: "",
     primary_model: "",
     fallback_agent: "",
     fallback_model: "",
-    global_max_auto_review_workers: 2,
-    per_project_max_workers: 1,
+    global_max_auto_review_workers: 3,
+    per_project_max_workers: 3,
     ack_teardown_mode: "on_ack",
     review_prompt_template: DEFAULT_AUTO_REVIEW_PROMPT,
     reject_excluded_labels: ["wip", "no-ai-review"],
@@ -53,13 +54,21 @@ export function normalizeTeamSettings(
   if (!raw) return def;
   return {
     enabled: Boolean(raw.enabled),
-    relay_url: typeof raw.relay_url === "string" ? raw.relay_url : def.relay_url,
-    team_key: typeof raw.team_key === "string" ? raw.team_key : def.team_key,
-    bypass_proxy: raw.bypass_proxy ?? def.bypass_proxy,
     github_id_override:
       typeof raw.github_id_override === "string" ? raw.github_id_override : "",
-    display_name: typeof raw.display_name === "string" ? raw.display_name : "",
     auto_review_paused: Boolean(raw.auto_review_paused),
+    poll_interval_secs: clampInt(
+      raw.poll_interval_secs,
+      30,
+      300,
+      def.poll_interval_secs
+    ),
+    initial_lookback_hours: clampInt(
+      raw.initial_lookback_hours,
+      1,
+      168,
+      def.initial_lookback_hours
+    ),
     primary_agent: typeof raw.primary_agent === "string" ? raw.primary_agent : "",
     primary_model: typeof raw.primary_model === "string" ? raw.primary_model : "",
     fallback_agent:
@@ -139,16 +148,53 @@ export function formatCsvTokens(list?: string[] | null): string {
   return list.join(", ");
 }
 
-/** Validate relay URL & key before saving/testing when enabled. */
+/** Strip accidental leading `--model` / `-m` flags or quotes from model input. */
+export function normalizeModelFlagValue(raw?: string | null): string {
+  let s = (raw ?? "").trim().replace(/^['"]+|['"]+$/g, "").trim();
+  const low = s.toLowerCase();
+  if (low.startsWith("--model=")) s = s.slice("--model=".length);
+  else if (low.startsWith("--model ") || low.startsWith("--model\t"))
+    s = s.slice("--model".length).trim();
+  else if (low.startsWith("-m=")) s = s.slice("-m=".length);
+  else if (low.startsWith("-m ") || low.startsWith("-m\t"))
+    s = s.slice("-m".length).trim();
+  return s.trim().replace(/^['"]+|['"]+$/g, "").trim();
+}
+
+/** Format a live preview of the exact CLI command & env override that will run for auto-review. */
+export function formatAutoReviewCommandPreview(
+  primaryAgent: string,
+  primaryModel: string
+): string {
+  const agent = primaryAgent.trim() || "<project-default>";
+  const bin = agent.split(/\s+/)[0].toLowerCase().replace(/\.(exe|cmd|bat)$/, "");
+  const model = normalizeModelFlagValue(primaryModel);
+  const parts: string[] = [agent];
+  if (model) {
+    parts.push("--model", model);
+  }
+  if (bin === "gemini") {
+    parts.push("-y");
+  } else if (bin === "claude") {
+    parts.push("--dangerously-skip-permissions", "--permission-mode", "bypassPermissions");
+  } else if (bin === "codex") {
+    parts.push("--no-daemon", "--dangerously-bypass-approvals-and-sandbox");
+  } else if (bin === "agy") {
+    parts.push("--dangerously-skip-permissions", "-i");
+  }
+  parts.push('"Read .jjdr-review/prompt-<PR>.md ..."');
+
+  const envPrefix = bin === "gemini" && model ? `GEMINI_MODEL=${model} ` : "";
+  return `${envPrefix}${parts.join(" ")}`;
+}
+
+/** Validate GitHub auto-review settings before saving. */
 export function validateTeamSettings(
   team: TeamOrchestrationSettings
 ): string | null {
   if (!team.enabled) return null;
-  if (!team.relay_url.trim()) {
-    return "Relay 서버 주소를 입력해 주세요 (예: http://10.0.0.10:8787)";
-  }
-  if (!team.team_key.trim()) {
-    return "Team Key를 입력해 주세요";
+  if (team.poll_interval_secs < 30 || team.poll_interval_secs > 300) {
+    return "폴링 주기는 30초 ~ 300초 사이로 입력해 주세요";
   }
   return null;
 }

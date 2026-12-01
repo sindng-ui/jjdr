@@ -1,7 +1,6 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  Eye,
-  EyeOff,
+  GitPullRequest,
   Loader2,
   PauseCircle,
   PlayCircle,
@@ -10,19 +9,19 @@ import {
   RotateCcw,
   ShieldAlert,
   Sparkles,
-  Users,
+  Terminal,
 } from "lucide-react";
 import { useAppStore } from "../../../store/useAppStore";
 import { useUiStore } from "../../../store/useUiStore";
 import {
   detectTeamGithubId,
-  flushTeamOutbox,
-  reconnectTeamRelay,
-  testTeamRelayConnection,
+  pollGithubReviewsNow,
+  testGithubAutoReviewConnection,
 } from "../../../services/tauriBridge";
 import { AGENT_OPTIONS } from "../../../utils/agents";
 import {
   DEFAULT_AUTO_REVIEW_PROMPT,
+  formatAutoReviewCommandPreview,
   formatCsvTokens,
   normalizeTeamSettings,
   parseCsvTokens,
@@ -30,7 +29,7 @@ import {
 } from "../../../utils/teamSettings";
 import type {
   AppSettings,
-  RelayTestResult,
+  GithubTestResult,
   TeamOrchestrationSettings,
 } from "../../../types/domain";
 
@@ -50,12 +49,10 @@ export const TeamOrchestrationSettingsTab = React.memo(
     const projects = useAppStore((s) => s.projects);
     const showToast = useUiStore((s) => s.showToast);
 
-    const [showKey, setShowKey] = useState(false);
     const [testing, setTesting] = useState(false);
-    const [testResult, setTestResult] = useState<RelayTestResult | null>(null);
+    const [testResult, setTestResult] = useState<GithubTestResult | null>(null);
     const [detectingId, setDetectingId] = useState(false);
-    const [flushing, setFlushing] = useState(false);
-    const [reconnecting, setReconnecting] = useState(false);
+    const [syncing, setSyncing] = useState(false);
 
     // Local text mirrors for CSV fields so users can type trailing commas smoothly
     const [labelsText, setLabelsText] = useState(() =>
@@ -81,29 +78,41 @@ export const TeamOrchestrationSettingsTab = React.memo(
       }));
     };
 
-    const handleTestConnection = async () => {
+    const handleTestGithub = async () => {
       setTesting(true);
       setTestResult(null);
       try {
-        const res = await testTeamRelayConnection(
-          team.relay_url,
-          team.team_key,
-          team.bypass_proxy
-        );
+        const res = await testGithubAutoReviewConnection();
         setTestResult(res);
         if (res.ok) {
           showToast(
-            `Relay 연결 성공 (${res.latency_ms}ms · 온라인 ${res.online_peers}명)`,
+            `GitHub 연결 성공 (${res.latency_ms}ms · @${res.github_id ?? "ok"} · 감시 레포 ${res.watched_repos_count}개)`,
             "success"
           );
         } else {
-          showToast(res.error || "Relay 연결 테스트 실패", "error");
+          showToast(res.error || "GitHub 연결 테스트 실패", "error");
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        showToast(msg, "error");
+        showToast(err instanceof Error ? err.message : String(err), "error");
       } finally {
         setTesting(false);
+      }
+    };
+
+    const handleSyncNow = async () => {
+      setSyncing(true);
+      try {
+        const snap = await pollGithubReviewsNow(false);
+        useAppStore.getState().setTeamSnapshot(snap);
+        showToast(
+          `GitHub ETag 동기화 완료 (감시 레포 ${snap.watched_repos.length}개 · 304 절약 ${snap.etag_hit_count}회)`,
+          "info",
+          2200
+        );
+      } catch (err) {
+        showToast(String(err), "error");
+      } finally {
+        setSyncing(false);
       }
     };
 
@@ -112,29 +121,14 @@ export const TeamOrchestrationSettingsTab = React.memo(
       try {
         const id = await detectTeamGithubId();
         patchTeam({ github_id_override: id });
-        showToast(`GHE ID 감지됨: @${id}`, "success");
+        showToast(`GitHub ID 감지됨: @${id}`, "success");
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        showToast(`GHE ID 감지 실패: ${msg}`, "error");
+        showToast(
+          `GitHub ID 감지 실패: ${err instanceof Error ? err.message : String(err)}`,
+          "error"
+        );
       } finally {
         setDetectingId(false);
-      }
-    };
-
-    const handleFlushOutbox = async () => {
-      setFlushing(true);
-      try {
-        const flushed = await flushTeamOutbox();
-        showToast(
-          flushed > 0
-            ? `대기 중이던 아웃박스 ${flushed}건을 전송했습니다`
-            : "전송할 아웃박스 항목이 없습니다",
-          "info"
-        );
-      } catch (err) {
-        showToast(String(err), "error");
-      } finally {
-        setFlushing(false);
       }
     };
 
@@ -156,30 +150,33 @@ export const TeamOrchestrationSettingsTab = React.memo(
       });
     };
 
-    const connBadgeColor =
-      snapshot?.state === "connected"
+    const effectiveCmdPreview = useMemo(
+      () => formatAutoReviewCommandPreview(team.primary_agent, team.primary_model),
+      [team.primary_agent, team.primary_model]
+    );
+
+    const statusState = snapshot?.state ?? (team.enabled ? "active" : "disabled");
+    const statusBadgeColor =
+      statusState === "active"
         ? "var(--ready-fg)"
-        : snapshot?.state === "paused"
+        : statusState === "paused"
         ? "var(--warn-fg)"
-        : snapshot?.state === "error"
+        : statusState === "error"
         ? "var(--action-fg)"
         : "var(--text-muted)";
 
-    const connBadgeBg =
-      snapshot?.state === "connected"
+    const statusBadgeBg =
+      statusState === "active"
         ? "var(--ready-soft)"
-        : snapshot?.state === "paused"
+        : statusState === "paused"
         ? "var(--warn-soft)"
-        : snapshot?.state === "error"
+        : statusState === "error"
         ? "var(--action-soft)"
         : "var(--pill-bg)";
 
-    const onlinePeerCount =
-      snapshot?.peers.filter((p) => p.status === "online").length ?? 0;
-
     return (
       <div className="space-y-4">
-        {/* Live Connection Status Banner */}
+        {/* Live GitHub ETag Auto-Review Banner */}
         <div
           className="rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3"
           style={{
@@ -188,27 +185,34 @@ export const TeamOrchestrationSettingsTab = React.memo(
           }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <Users className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+            <GitPullRequest
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span
                   className="text-xs font-bold"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  Team PR Auto-Review Relay
+                  GitHub PR Auto-Review (ETag Polling)
                 </span>
                 <span
                   className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full"
-                  style={{ background: connBadgeBg, color: connBadgeColor }}
+                  style={{ background: statusBadgeBg, color: statusBadgeColor }}
                 >
-                  {snapshot?.state ?? (team.enabled ? "connecting" : "disabled")}
+                  {statusState}
                 </span>
-                {snapshot?.connected && (
+                {snapshot?.enabled && (
                   <span
                     className="text-[11px] font-mono-code"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    온라인 {onlinePeerCount} / 전체 {snapshot.peers.length}명
+                    감시 레포 {snapshot.watched_repos.length}개 · ETag 304{" "}
+                    {snapshot.etag_hit_count}회
+                    {snapshot.rate_limit_remaining != null
+                      ? ` · 잔여 API ${snapshot.rate_limit_remaining}`
+                      : ""}
                   </span>
                 )}
               </div>
@@ -219,47 +223,25 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 {snapshot?.last_error
                   ? snapshot.last_error
                   : snapshot?.github_id
-                  ? `내 계정: @${snapshot.github_id} · Device: ${snapshot.device_id.slice(0, 12)} · 등록 레포 ${snapshot.registered_repos.length}개`
-                  : "공용 Relay PC 주소와 Team Key를 입력하고 Save Settings를 누르면 자동 연결됩니다."}
+                  ? `내 계정: @${snapshot.github_id} · ${snapshot.poll_interval_secs}초 주기 조건부 폴링 (개발망·업무망 공통 지원)`
+                  : "활성화 후 Save Settings를 누르면 Zen 상단에 Reviews 메뉴가 열리고 GitHub ETag 자동 리뷰가 시작됩니다."}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {savedTeamEnabled && !snapshot?.connected && (
+            {savedTeamEnabled && (
               <button
                 type="button"
-                disabled={reconnecting}
-                onClick={async () => {
-                  setReconnecting(true);
-                  try {
-                    await reconnectTeamRelay();
-                    showToast("Relay 재연결을 시도했습니다", "info", 1800);
-                  } catch (err) {
-                    showToast(String(err), "error");
-                  } finally {
-                    setReconnecting(false);
-                  }
-                }}
+                disabled={syncing}
+                onClick={() => void handleSyncNow()}
                 className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
                 style={{ color: "var(--accent)" }}
               >
-                <RefreshCw className={`w-3 h-3 ${reconnecting ? "animate-spin" : ""}`} />
-                Reconnect
-              </button>
-            )}
-            {(snapshot?.outbox_pending ?? 0) > 0 && (
-              <button
-                type="button"
-                disabled={flushing}
-                onClick={() => void handleFlushOutbox()}
-                className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-                style={{ color: "var(--warn-fg)" }}
-              >
                 <RefreshCw
-                  className={`w-3 h-3 ${flushing ? "animate-spin" : ""}`}
+                  className={`w-3 h-3 ${syncing ? "animate-spin" : ""}`}
                 />
-                Outbox ({snapshot?.outbox_pending})
+                Sync Now
               </button>
             )}
             <button
@@ -279,7 +261,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
           </div>
         </div>
 
-        {/* Section 1: Relay Connection & Identity */}
+        {/* Section 1: GitHub Identity & ETag Polling */}
         <div
           className="rounded-2xl p-3.5 space-y-3"
           style={{
@@ -289,18 +271,21 @@ export const TeamOrchestrationSettingsTab = React.memo(
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
-              <PlugZap className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+              <PlugZap
+                className="w-3.5 h-3.5"
+                style={{ color: "var(--accent)" }}
+              />
               <span
                 className="font-bold text-xs"
                 style={{ color: "var(--text-primary)" }}
               >
-                1. Relay 서버 연결 & 계정 식별
+                1. GitHub / GHE 계정 & ETag 폴링 설정
               </span>
             </div>
             <button
               type="button"
               disabled={testing}
-              onClick={() => void handleTestConnection()}
+              onClick={() => void handleTestGithub()}
               className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
               style={{ color: "var(--accent)" }}
             >
@@ -309,65 +294,18 @@ export const TeamOrchestrationSettingsTab = React.memo(
               ) : (
                 <PlugZap className="w-3 h-3" />
               )}
-              Test Connection
+              Test GitHub Auth
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Relay Server URL (공용 PC)
-              </span>
-              <input
-                type="text"
-                value={team.relay_url}
-                onChange={(e) => patchTeam({ relay_url: e.target.value })}
-                placeholder="http://10.x.x.x:8787"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Team Shared Key
-              </span>
-              <div className="relative flex items-center">
-                <input
-                  type={showKey ? "text" : "password"}
-                  value={team.team_key}
-                  onChange={(e) => patchTeam({ team_key: e.target.value })}
-                  placeholder="JJDR_RELAY_TEAM_KEY"
-                  className="jjdr-input w-full pl-3 pr-9 py-1.5 rounded-xl font-mono-code text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((v) => !v)}
-                  className="absolute right-2 p-1 rounded-full cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                  title={showKey ? "Hide key" : "Show key"}
-                >
-                  {showKey ? (
-                    <EyeOff className="w-3.5 h-3.5" />
-                  ) : (
-                    <Eye className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              </div>
-            </label>
-
+          <div className="grid grid-cols-3 gap-3">
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <span
                   className="text-[11px] font-medium"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  사내 GHE ID (비우면 `gh` 자동 감지)
+                  GitHub / GHE ID
                 </span>
                 <button
                   type="button"
@@ -376,7 +314,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                   className="text-[10px] font-semibold hover:underline cursor-pointer"
                   style={{ color: "var(--accent)" }}
                 >
-                  {detectingId ? "감지 중..." : "gh로 자동 감지"}
+                  {detectingId ? "감지 중..." : "gh 자동 감지"}
                 </button>
               </div>
               <input
@@ -385,7 +323,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 onChange={(e) =>
                   patchTeam({ github_id_override: e.target.value })
                 }
-                placeholder={snapshot?.github_id || "auto-detected via gh api user"}
+                placeholder={snapshot?.github_id || "비우면 gh 자동 감지"}
                 className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
               />
             </div>
@@ -395,37 +333,52 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                표시 이름 (팀원 리뷰어 선택창 표시)
+                ETag 폴링 주기 (초 · 30~300)
               </span>
               <input
-                type="text"
-                value={team.display_name}
-                onChange={(e) => patchTeam({ display_name: e.target.value })}
-                placeholder="예: 김민수 (백엔드)"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl text-xs"
+                type="number"
+                min={30}
+                max={300}
+                step={10}
+                value={team.poll_interval_secs}
+                onChange={(e) =>
+                  patchTeam({ poll_interval_secs: Number(e.target.value) })
+                }
+                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span
+                className="text-[11px] font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                자동 수신 최근 기준 (시간 · 1~168)
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={168}
+                value={team.initial_lookback_hours}
+                onChange={(e) =>
+                  patchTeam({ initial_lookback_hours: Number(e.target.value) })
+                }
+                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
               />
             </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <label
-              className="flex items-center gap-2 cursor-pointer text-[11px]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <input
-                type="checkbox"
-                checked={team.bypass_proxy}
-                onChange={(e) => patchTeam({ bypass_proxy: e.target.checked })}
-              />
-              사내 HTTP 프록시 우회 (`no_proxy` · 사내 LAN IP 공용 PC 접속 권장)
-            </label>
+            <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+              `gh auth login` 토큰을 재사용하며 변경 없는 레포는 HTTP 304로 API 한도를 소모하지 않습니다. Fork 레포도 upstream 자동 감지됩니다.
+            </span>
 
             <button
               type="button"
               onClick={() =>
                 patchTeam({ auto_review_paused: !team.auto_review_paused })
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer shrink-0"
               style={{
                 background: team.auto_review_paused
                   ? "var(--warn-soft)"
@@ -439,7 +392,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
               {team.auto_review_paused ? (
                 <>
                   <PauseCircle className="w-3.5 h-3.5" />
-                  Auto-Review PAUSED (수신 거절)
+                  Auto-Review PAUSED (수신 중지)
                 </>
               ) : (
                 <>
@@ -461,9 +414,9 @@ export const TeamOrchestrationSettingsTab = React.memo(
               }}
             >
               {testResult.ok
-                ? `OK · v${testResult.server_version} (proto v${testResult.protocol_version}) · ${testResult.latency_ms}ms · peers ${testResult.online_peers}/${testResult.total_peers}${
-                    !snapshot?.connected
-                      ? " · 아직 미연결(하단 Save Settings를 눌러 적용하세요)"
+                ? `OK · @${testResult.github_id ?? "unknown"} (${testResult.api_host}) · ${testResult.latency_ms}ms · 감시 레포 ${testResult.watched_repos_count}개${
+                    testResult.rate_limit_remaining != null
+                      ? ` · RateLimit ${testResult.rate_limit_remaining}`
                       : ""
                   }`
                 : `FAIL · ${testResult.error}`}
@@ -480,7 +433,10 @@ export const TeamOrchestrationSettingsTab = React.memo(
           }}
         >
           <div className="flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+            <Sparkles
+              className="w-3.5 h-3.5"
+              style={{ color: "var(--accent)" }}
+            />
             <span
               className="font-bold text-xs"
               style={{ color: "var(--text-primary)" }}
@@ -516,13 +472,13 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                1순위 모델 플래그 (선택 · `--model`)
+                1순위 모델명 (선택 · 플래그 없이 모델명만)
               </span>
               <input
                 type="text"
                 value={team.primary_model}
                 onChange={(e) => patchTeam({ primary_model: e.target.value })}
-                placeholder="비우면 CLI 기본 모델"
+                placeholder="예: gemini-3.1-pro-preview"
                 className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
               />
             </label>
@@ -553,7 +509,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                2순위 Fallback 모델 플래그 (선택)
+                2순위 Fallback 모델명 (선택)
               </span>
               <input
                 type="text"
@@ -565,13 +521,30 @@ export const TeamOrchestrationSettingsTab = React.memo(
             </label>
           </div>
 
+          {/* Live Effective CLI Command Preview */}
+          <div
+            className="rounded-xl px-3 py-2 flex items-center gap-2 text-[11px] font-mono-code overflow-x-auto"
+            style={{
+              background: "var(--pill-bg)",
+              border: "1px solid var(--divider)",
+              color: "var(--text-secondary)",
+            }}
+            title="자동 리뷰 워커 기동 시 실제 전달되는 명령어 및 환경변수"
+          >
+            <Terminal
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span className="truncate">{effectiveCmdPreview}</span>
+          </div>
+
           <div className="grid grid-cols-3 gap-3 pt-1">
             <label className="space-y-1">
               <span
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                PC 전체 동시 상한 (1~5)
+                PC 전체 동시 상한 (1~5 · 기본 3)
               </span>
               <input
                 type="number"
@@ -592,7 +565,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                프로젝트당 동시 상한 (1~3)
+                프로젝트당 동시 상한 (1~3 · 기본 3)
               </span>
               <input
                 type="number"
@@ -650,7 +623,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="text-[11px] mt-0.5"
                 style={{ color: "var(--text-muted)" }}
               >
-                GHE PR 코멘트 등록과 `{"{{review_report_path}}"}` 저장 지침을 포함하면
+                PR 코멘트 등록과 `{"{{review_report_path}}"}` 저장 지침을 포함하면
                 완료 후 내장 Markdown 뷰어로 1클릭 열람할 수 있습니다.
               </p>
             </div>
@@ -687,7 +660,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
           </div>
 
           <textarea
-            rows={6}
+            rows={5}
             value={team.review_prompt_template}
             onChange={(e) =>
               patchTeam({ review_prompt_template: e.target.value })
@@ -713,7 +686,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
               className="font-bold text-xs"
               style={{ color: "var(--text-primary)" }}
             >
-              4. 리뷰 요청 Reject 조건 (Layer-2 로컬 정책)
+              4. 자동 리뷰 제외 조건 (로컬 필터 정책)
             </span>
           </div>
 
@@ -765,7 +738,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                허용 작성자 화이트리스트 (비우면 팀 전체 허용)
+                허용 작성자 화이트리스트 (비우면 전체 허용)
               </span>
               <input
                 type="text"
@@ -803,37 +776,31 @@ export const TeamOrchestrationSettingsTab = React.memo(
             </label>
           </div>
 
-          <div className="flex items-center justify-between gap-3">
-            <span
-              className="text-[11px]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              로컬 FIFO 대기열 최대치 (초과 시 자동 `queue_full` Reject)
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={team.reject_max_queue_size}
-              onChange={(e) =>
-                patchTeam({ reject_max_queue_size: Number(e.target.value) })
-              }
-              className="jjdr-input w-20 px-3 py-1 rounded-full text-right font-mono-code text-xs"
-            />
-          </div>
-
-          {projects.length > 0 && (
-            <div
-              className="pt-2.5 space-y-1.5"
-              style={{ borderTop: "1px solid var(--divider)" }}
-            >
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                프로젝트별 자동 리뷰 수신 ON / OFF
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="flex items-center gap-2 text-[11px]">
+              <span style={{ color: "var(--text-secondary)" }}>
+                로컬 대기 큐 상한 (1~20)
               </span>
-              <div className="flex flex-wrap gap-2">
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={team.reject_max_queue_size}
+                onChange={(e) =>
+                  patchTeam({ reject_max_queue_size: Number(e.target.value) })
+                }
+                className="jjdr-input w-20 px-2.5 py-1 rounded-xl font-mono-code text-xs"
+              />
+            </label>
+
+            {projects.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className="text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  제외 프로젝트:
+                </span>
                 {projects.map((p) => {
                   const disabled = team.reject_disabled_project_ids.includes(
                     p.id
@@ -843,34 +810,24 @@ export const TeamOrchestrationSettingsTab = React.memo(
                       key={p.id}
                       type="button"
                       onClick={() => toggleDisabledProject(p.id)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer"
                       style={{
                         background: disabled
-                          ? "var(--pill-bg)"
-                          : "var(--accent-soft)",
+                          ? "var(--action-soft)"
+                          : "var(--pill-bg)",
                         color: disabled
-                          ? "var(--text-muted)"
-                          : "var(--text-primary)",
-                        border: `1px solid ${
-                          disabled ? "var(--pill-border)" : "var(--accent)"
-                        }`,
-                        opacity: disabled ? 0.65 : 1,
+                          ? "var(--action-fg)"
+                          : "var(--text-secondary)",
+                        border: "1px solid var(--pill-border)",
                       }}
                     >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ background: p.color }}
-                      />
-                      <span>{p.name}</span>
-                      <span className="text-[10px] opacity-80">
-                        {disabled ? "OFF" : "ON"}
-                      </span>
+                      {disabled ? `✕ ${p.name}` : p.name}
                     </button>
                   );
                 })}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     );

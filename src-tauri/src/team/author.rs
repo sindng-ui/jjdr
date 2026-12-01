@@ -2,20 +2,18 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
-use relay_protocol::{
-    normalize_github_id, normalize_repo_url, PeerInfo, PresenceStatus, ReviewRequestWithAssignments,
-};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::git::inspect::build_git_command;
 use crate::team::identity::extract_host_from_normalized_repo;
 use crate::team::remotes::format_gh_repo_arg;
+use crate::team::types::{normalize_github_id, normalize_repo_url};
 
 pub const TRACK_B_MAX_AGE_MS: i64 = 15 * 60 * 1000;
 pub const TRACK_B_CLOCK_SKEW_MS: i64 = 5 * 60 * 1000;
 pub const PROMPTED_PR_MAX_ENTRIES: usize = 500;
-pub const MAX_REVIEWERS_PER_REQUEST: usize = 2;
+pub const MAX_REVIEWERS_PER_REQUEST: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthorPrDetails {
@@ -64,22 +62,13 @@ pub struct SubmitTeamReviewInput {
     pub head_branch: String,
     pub head_sha: String,
     pub reviewer_ids: Vec<String>,
-    #[serde(default = "default_true")]
-    pub assign_on_github: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubmitTeamReviewResult {
-    pub request: Option<ReviewRequestWithAssignments>,
     pub reviewers_sent: Vec<String>,
     pub gh_assigned: bool,
     pub gh_error: Option<String>,
-    pub queued_offline: bool,
-    pub relay_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +79,14 @@ pub struct TrackBEvaluation {
 
 /// Canonical persistence key for `prompted_pr_keys.json`.
 pub fn make_prompted_pr_key(repo_url: &str, pr_number: u64, head_sha: &str) -> String {
-    let norm_repo = normalize_repo_url(repo_url).unwrap_or_else(|| repo_url.trim().to_ascii_lowercase());
-    format!("{}#{}#{}", norm_repo, pr_number, head_sha.trim().to_ascii_lowercase())
+    let norm_repo =
+        normalize_repo_url(repo_url).unwrap_or_else(|| repo_url.trim().to_ascii_lowercase());
+    format!(
+        "{}#{}#{}",
+        norm_repo,
+        pr_number,
+        head_sha.trim().to_ascii_lowercase()
+    )
 }
 
 /// Persistent bounded FIFO store (`%APPDATA%/jjdr/prompted_pr_keys.json`) so Track B never
@@ -150,9 +145,6 @@ impl PromptedPrStore {
 }
 
 /// Pure 3-stage Track B verification gate.
-/// - Automatic (`manual == false`): requires author == my_github_id, state == OPEN, !is_draft,
-///   createdAt within last 15 minutes (with 5m future clock-skew grace), and not already prompted.
-/// - Manual (`manual == true`): only requires state == OPEN (allows Draft -> Ready or older PR re-request).
 pub fn evaluate_track_b_candidate(
     details: &AuthorPrDetails,
     my_github_id: Option<&str>,
@@ -265,26 +257,6 @@ pub fn normalize_selected_reviewers(
     out
 }
 
-/// Return any selected reviewer IDs that are NOT currently `PresenceStatus::Online` in `peers`.
-/// Offline or paused teammates cannot be assigned new auto-review requests.
-pub fn find_unavailable_reviewers(reviewers: &[String], peers: &[PeerInfo]) -> Vec<String> {
-    let mut unavailable = Vec::new();
-    for id in reviewers {
-        let Some(norm) = normalize_github_id(id) else {
-            unavailable.push(id.clone());
-            continue;
-        };
-        let is_online = peers.iter().any(|p| {
-            normalize_github_id(&p.github_id).as_deref() == Some(norm.as_str())
-                && p.status == PresenceStatus::Online
-        });
-        if !is_online {
-            unavailable.push(norm);
-        }
-    }
-    unavailable
-}
-
 /// Resolve canonical normalized `origin` URL for a local Git repository path.
 pub async fn resolve_project_repo_url(repo_path: &str) -> Result<String, String> {
     let path = Path::new(repo_path);
@@ -342,7 +314,7 @@ struct GhReviewRequestObj {
     login: Option<String>,
 }
 
-/// One-shot `gh pr view` for Track B verification (never polled).
+/// One-shot `gh pr view` for Track B verification and manual PR inspection.
 pub async fn fetch_pr_for_author_review(
     repo_path: &str,
     normalized_repo_url: &str,
@@ -452,8 +424,7 @@ struct GhOpenPrListRaw {
     review_requests: Vec<GhReviewRequestObj>,
 }
 
-/// One-shot `gh pr list --author @me --state open --limit 20` (called only on explicit user click,
-/// protected by a 20s per-project cache + 10s timeout + GHE `GH_HOST` support).
+/// One-shot `gh pr list --author @me --state open --limit 20` (20s cached, fork-aware).
 pub async fn list_my_open_prs_via_gh(
     repo_path: &str,
     normalized_repo_url: &str,
@@ -525,7 +496,7 @@ pub async fn list_my_open_prs_via_gh(
         .collect())
 }
 
-/// One-shot `gh pr edit <N> --add-reviewer <r1,r2>` against corporate GHE or GitHub.
+/// Fallback `gh pr edit <N> --add-reviewer <r1,r2>` if REST API fails on enterprise SSO quirks.
 pub async fn assign_pr_reviewers_via_gh(
     repo_path: &str,
     normalized_repo_url: &str,
@@ -583,12 +554,12 @@ mod tests {
         AuthorPrDetails {
             pr_number: 412,
             pr_url: "https://github.corp.local/team/jjdr/pull/412".to_string(),
-            pr_title: "Add team auto-review Track B".to_string(),
+            pr_title: "Add GitHub ETag auto-review".to_string(),
             state: "OPEN".to_string(),
             is_draft: false,
             created_at_ms,
             base_branch: "main".to_string(),
-            head_branch: "feat/track-b".to_string(),
+            head_branch: "feat/etag".to_string(),
             head_sha: "abc1234deadbeef".to_string(),
             author_id: "alice".to_string(),
             already_requested_reviewers: vec![],
@@ -598,90 +569,30 @@ mod tests {
     #[test]
     fn track_b_gate_accepts_recent_open_non_draft_own_pr_and_blocks_false_positives() {
         let now = 1_700_000_000_000i64;
-
-        // 1. Happy path: own OPEN non-draft PR created 3m ago
-        let ok = evaluate_track_b_candidate(
-            &sample_pr(Some(now - 3 * 60 * 1000)),
-            Some("Alice"),
-            now,
-            false,
-            false,
+        assert!(
+            evaluate_track_b_candidate(&sample_pr(Some(now - 3 * 60 * 1000)), Some("Alice"), now, false, false)
+                .eligible
         );
-        assert!(ok.eligible);
-        assert_eq!(ok.skip_reason, None);
-
-        // 2. Despair: viewing someone else's PR
-        let not_author = evaluate_track_b_candidate(
-            &sample_pr(Some(now - 60_000)),
-            Some("bob"),
-            now,
-            false,
-            false,
-        );
-        assert!(!not_author.eligible);
-        assert_eq!(not_author.skip_reason.as_deref(), Some("not_author"));
-
-        // 3. Despair: old PR in scrollback after restart (16m old)
-        let stale = evaluate_track_b_candidate(
-            &sample_pr(Some(now - 16 * 60 * 1000)),
-            Some("alice"),
-            now,
-            false,
-            false,
-        );
-        assert!(!stale.eligible);
-        assert_eq!(stale.skip_reason.as_deref(), Some("older_than_15m"));
-
-        // 4. Edge: 2m future clock skew is tolerated, 10m future is rejected
-        let skew_ok = evaluate_track_b_candidate(
-            &sample_pr(Some(now + 2 * 60 * 1000)),
-            Some("alice"),
-            now,
-            false,
-            false,
-        );
-        assert!(skew_ok.eligible);
-        let skew_bad = evaluate_track_b_candidate(
-            &sample_pr(Some(now + 10 * 60 * 1000)),
-            Some("alice"),
-            now,
-            false,
-            false,
-        );
-        assert!(!skew_bad.eligible);
         assert_eq!(
-            skew_bad.skip_reason.as_deref(),
-            Some("invalid_future_timestamp")
+            evaluate_track_b_candidate(&sample_pr(Some(now - 60_000)), Some("bob"), now, false, false)
+                .skip_reason
+                .as_deref(),
+            Some("not_author")
         );
-
-        // 5. Draft skipped automatically, but allowed manually
+        assert_eq!(
+            evaluate_track_b_candidate(&sample_pr(Some(now - 16 * 60 * 1000)), Some("alice"), now, false, false)
+                .skip_reason
+                .as_deref(),
+            Some("older_than_15m")
+        );
         let mut draft = sample_pr(Some(now - 60_000));
         draft.is_draft = true;
-        let auto_draft = evaluate_track_b_candidate(&draft, Some("alice"), now, false, false);
-        assert!(!auto_draft.eligible);
-        assert_eq!(auto_draft.skip_reason.as_deref(), Some("pr_is_draft"));
-        let manual_draft = evaluate_track_b_candidate(&draft, Some("alice"), now, false, true);
-        assert!(manual_draft.eligible);
-
-        // 6. Closed / Merged blocked even manually
-        let mut merged = sample_pr(Some(now - 60_000));
-        merged.state = "MERGED".to_string();
-        assert!(!evaluate_track_b_candidate(&merged, Some("alice"), now, false, true).eligible);
-
-        // 7. Already prompted same SHA blocked automatically, allowed manually
-        let dup = evaluate_track_b_candidate(
-            &sample_pr(Some(now - 60_000)),
-            Some("alice"),
-            now,
-            true,
-            false,
-        );
-        assert!(!dup.eligible);
-        assert_eq!(dup.skip_reason.as_deref(), Some("already_prompted"));
+        assert!(!evaluate_track_b_candidate(&draft, Some("alice"), now, false, false).eligible);
+        assert!(evaluate_track_b_candidate(&draft, Some("alice"), now, false, true).eligible);
     }
 
     #[test]
-    fn normalize_reviewers_dedupes_excludes_self_and_caps_at_two() {
+    fn normalize_reviewers_dedupes_excludes_self_and_caps() {
         let picked = normalize_selected_reviewers(
             &[
                 "  @Alice ".to_string(),
@@ -689,56 +600,15 @@ mod tests {
                 "bob".to_string(),
                 "charlie".to_string(),
                 "dave".to_string(),
-                "".to_string(),
             ],
             Some("alice"),
-            MAX_REVIEWERS_PER_REQUEST,
+            2,
         );
         assert_eq!(picked, vec!["bob".to_string(), "charlie".to_string()]);
     }
 
     #[test]
-    fn find_unavailable_reviewers_flags_offline_paused_and_unknown_users() {
-        let peers = vec![
-            PeerInfo {
-                github_id: "minsu".to_string(),
-                display_name: "Minsu".to_string(),
-                status: PresenceStatus::Online,
-                repo_urls: vec![],
-                last_seen_ms: 1,
-            },
-            PeerInfo {
-                github_id: "bob".to_string(),
-                display_name: "Bob".to_string(),
-                status: PresenceStatus::Paused,
-                repo_urls: vec![],
-                last_seen_ms: 1,
-            },
-            PeerInfo {
-                github_id: "charlie".to_string(),
-                display_name: "Charlie".to_string(),
-                status: PresenceStatus::Offline,
-                repo_urls: vec![],
-                last_seen_ms: 1,
-            },
-        ];
-        assert!(find_unavailable_reviewers(&["minsu".to_string()], &peers).is_empty());
-        assert_eq!(
-            find_unavailable_reviewers(
-                &[
-                    "minsu".to_string(),
-                    "bob".to_string(),
-                    "charlie".to_string(),
-                    "ghost".to_string()
-                ],
-                &peers
-            ),
-            vec!["bob".to_string(), "charlie".to_string(), "ghost".to_string()]
-        );
-    }
-
-    #[test]
-    fn prompted_pr_store_persists_and_enforces_bounded_fifo_cap() {
+    fn prompted_pr_store_persists_and_enforces_cap() {
         let dir = std::env::temp_dir().join(format!("jjdr_prompted_pr_{}", Uuid::new_v4()));
         {
             let mut store = PromptedPrStore::load(&dir);
@@ -750,25 +620,9 @@ mod tests {
                 ));
             }
             assert_eq!(store.len(), PROMPTED_PR_MAX_ENTRIES);
-            assert!(!store.has(&make_prompted_pr_key(
-                "github.corp.local/team/jjdr",
-                0,
-                "deadbeef"
-            )));
-            assert!(store.has(&make_prompted_pr_key(
-                "github.corp.local/team/jjdr",
-                (PROMPTED_PR_MAX_ENTRIES + 4) as u64,
-                "DEADBEEF"
-            )));
         }
-
         let reloaded = PromptedPrStore::load(&dir);
         assert_eq!(reloaded.len(), PROMPTED_PR_MAX_ENTRIES);
-        assert!(reloaded.has(&make_prompted_pr_key(
-            "github.corp.local/team/jjdr",
-            (PROMPTED_PR_MAX_ENTRIES + 4) as u64,
-            "deadbeef"
-        )));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

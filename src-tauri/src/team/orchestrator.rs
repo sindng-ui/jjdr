@@ -1,17 +1,14 @@
-use relay_protocol::ReviewRequestPayload;
-
 #[cfg(not(test))]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(not(test))]
 use std::path::Path;
 #[cfg(not(test))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
 use std::time::{Duration, Instant};
+
 #[cfg(not(test))]
 use chrono::Utc;
-#[cfg(not(test))]
-use relay_protocol::{RejectReason, ReviewAssignmentStatus, UpdateAssignmentStatusBody};
 #[cfg(not(test))]
 use serde_json::json;
 #[cfg(not(test))]
@@ -20,6 +17,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, Notify};
 #[cfg(not(test))]
 use tracing::{info, warn};
+
 #[cfg(not(test))]
 use crate::commands::terminals::{call_terminal_run_safe, normalize_agent_argv};
 #[cfg(not(test))]
@@ -33,42 +31,36 @@ use crate::herdr::events::TerminalStateHub;
 #[cfg(not(test))]
 use crate::store::projects::{PersistenceStore, ProjectConfig, WorktreeCardMeta};
 #[cfg(not(test))]
-use crate::team::client::TeamRelayRuntime;
-#[cfg(not(test))]
 use crate::team::jobs::{
     can_start_job, count_queued_jobs, find_superseded_request_ids, AutoReviewJob,
     AutoReviewJobPhase, AutoReviewJobStore,
 };
 #[cfg(not(test))]
+use crate::team::poller::PollerOrchestratorEvent;
+#[cfg(not(test))]
 use crate::team::reject::{
     agent_supports_continue, build_review_agent_argv, detect_folder_trust_prompt,
-    detect_quota_exhausted, evaluate_layer2_reject, fetch_pr_live_meta, render_review_prompt,
+    detect_quota_exhausted, evaluate_layer2_reject, is_gemini_bin, normalize_model_flag_value,
+    render_review_prompt, PrLiveMeta,
 };
 #[cfg(not(test))]
 use crate::team::remotes::match_project_for_repo;
-
-#[derive(Debug, Clone)]
-pub enum RelayOrchestratorEvent {
-    ReviewAssigned(ReviewRequestPayload),
-    ReviewCancelled { request_id: String },
-}
+#[cfg(not(test))]
+use crate::team::types::{ReviewRequestPayload};
 
 #[cfg(not(test))]
 pub struct AutoReviewOrchestrator {
-    #[allow(dead_code)]
     pub(crate) store: Arc<PersistenceStore>,
-    #[allow(dead_code)]
     pub(crate) herdr: Arc<HerdrClient>,
-    #[allow(dead_code)]
     pub(crate) hub: Arc<TerminalStateHub>,
-    #[allow(dead_code)]
-    pub(crate) team_relay: Arc<TeamRelayRuntime>,
     pub(crate) jobs: Mutex<AutoReviewJobStore>,
+    /// Tracks `(repo_url, pr_number, head_sha)` dismissed/declined by the reviewer locally so
+    /// the GitHub poller never re-triggers the exact same commit after local cancel.
+    pub(crate) dismissed_shas: Mutex<HashSet<String>>,
     pub(crate) trust_attempts: Mutex<HashMap<String, (u8, Instant)>>,
     poll_wakeup: Arc<Notify>,
-    event_tx: mpsc::UnboundedSender<RelayOrchestratorEvent>,
-    #[allow(dead_code)]
-    event_rx: Mutex<Option<mpsc::UnboundedReceiver<RelayOrchestratorEvent>>>,
+    event_tx: mpsc::UnboundedSender<PollerOrchestratorEvent>,
+    event_rx: Mutex<Option<mpsc::UnboundedReceiver<PollerOrchestratorEvent>>>,
 }
 
 #[cfg(not(test))]
@@ -78,7 +70,6 @@ impl AutoReviewOrchestrator {
         store: Arc<PersistenceStore>,
         herdr: Arc<HerdrClient>,
         hub: Arc<TerminalStateHub>,
-        team_relay: Arc<TeamRelayRuntime>,
     ) -> Arc<Self> {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let store_jobs = AutoReviewJobStore::load(config_dir);
@@ -86,8 +77,8 @@ impl AutoReviewOrchestrator {
             store,
             herdr,
             hub,
-            team_relay,
             jobs: Mutex::new(store_jobs),
+            dismissed_shas: Mutex::new(HashSet::new()),
             trust_attempts: Mutex::new(HashMap::new()),
             poll_wakeup: Arc::new(Notify::new()),
             event_tx,
@@ -95,7 +86,7 @@ impl AutoReviewOrchestrator {
         })
     }
 
-    pub fn event_sender(&self) -> mpsc::UnboundedSender<RelayOrchestratorEvent> {
+    pub fn event_sender(&self) -> mpsc::UnboundedSender<PollerOrchestratorEvent> {
         self.event_tx.clone()
     }
 
@@ -106,37 +97,69 @@ impl AutoReviewOrchestrator {
             .unwrap_or_default()
     }
 
-    #[cfg(not(test))]
+    pub(crate) fn mark_sha_dismissed(&self, repo_url: &str, pr_number: u64, head_sha: &str) {
+        let key = format!(
+            "{}#{}#{}",
+            repo_url.to_ascii_lowercase(),
+            pr_number,
+            head_sha.to_ascii_lowercase()
+        );
+        if let Ok(mut g) = self.dismissed_shas.lock() {
+            if g.len() > 500 {
+                g.clear();
+            }
+            g.insert(key);
+        }
+    }
+
+    fn is_sha_dismissed(&self, repo_url: &str, pr_number: u64, head_sha: &str) -> bool {
+        let key = format!(
+            "{}#{}#{}",
+            repo_url.to_ascii_lowercase(),
+            pr_number,
+            head_sha.to_ascii_lowercase()
+        );
+        self.dismissed_shas
+            .lock()
+            .map(|g| g.contains(&key))
+            .unwrap_or(false)
+    }
+
     pub fn start_workers(self: &Arc<Self>, app: AppHandle) {
-        // 1. Incoming relay event dispatcher (ReviewAssigned / ReviewCancelled)
+        // 1. Incoming GitHub poller event dispatcher
         if let Some(mut rx) = self.event_rx.lock().ok().and_then(|mut g| g.take()) {
             let orch = Arc::clone(self);
             let app_evt = app.clone();
             tauri::async_runtime::spawn(async move {
                 while let Some(evt) = rx.recv().await {
                     match evt {
-                        RelayOrchestratorEvent::ReviewAssigned(req) => {
+                        PollerOrchestratorEvent::ReviewAssigned(req) => {
                             orch.handle_incoming_review(&app_evt, req).await;
                         }
-                        RelayOrchestratorEvent::ReviewCancelled { request_id } => {
-                            orch.handle_remote_cancel(&app_evt, &request_id).await;
+                        PollerOrchestratorEvent::ReviewCancelled {
+                            repo_url,
+                            pr_number,
+                            reason,
+                        } => {
+                            orch.handle_remote_cancel_pr(&app_evt, &repo_url, pr_number, &reason)
+                                .await;
                         }
                     }
                 }
             });
         }
 
-        // 2. One-shot startup reboot reconcile + orphan cleaner after 8s warmup delay
+        // 2. One-shot startup reboot reconcile + orphan cleaner after 6s warmup delay
         {
             let orch = Arc::clone(self);
             let app_boot = app.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(8)).await;
+                tokio::time::sleep(Duration::from_secs(6)).await;
                 orch.reconcile_on_startup(&app_boot).await;
             });
         }
 
-        // 3. Lightweight 2s monitor loop (0% CPU when no jobs exist)
+        // 3. Lightweight 2s monitor loop (0% CPU when no active reviewing jobs exist)
         {
             let orch = Arc::clone(self);
             let app_mon = app;
@@ -166,101 +189,61 @@ impl AutoReviewOrchestrator {
         }
     }
 
-    #[cfg(not(test))]
     async fn handle_incoming_review(
         self: &Arc<Self>,
         app: &AppHandle,
         request: ReviewRequestPayload,
     ) {
         let team = self.store.get_settings().await.team;
-        let reviewer_id = self
-            .team_relay
-            .snapshot()
-            .await
-            .github_id
-            .unwrap_or_default();
+        if !team.enabled || team.auto_review_paused {
+            return;
+        }
 
-        // Deduplicate if already tracked locally
-        if self
+        // Deduplicate if already tracked/completed or explicitly dismissed locally for this SHA
+        if self.is_sha_dismissed(&request.repo_url, request.pr_number, &request.head_sha) {
+            return;
+        }
+        let already_known = self
             .jobs
             .lock()
             .ok()
-            .and_then(|g| g.find(&request.request_id).cloned())
-            .is_some()
-        {
+            .map(|g| {
+                g.find(&request.request_id).is_some()
+                    || g.has_pr_sha(&request.repo_url, request.pr_number, &request.head_sha)
+            })
+            .unwrap_or(false);
+        if already_known {
             return;
         }
 
         // 1. Match normalized repo_url to a configured local ProjectConfig (origin / upstream / fork parent)
-        let my_id_opt = if reviewer_id.is_empty() {
+        let my_id_opt = if team.github_id_override.trim().is_empty() {
             None
         } else {
-            Some(reviewer_id.as_str())
+            Some(team.github_id_override.trim())
         };
         let Some((project, fetch_target)) = self.match_local_project(&request.repo_url, my_id_opt).await else {
-            let _ = self
-                .report_status(
-                    &request.request_id,
-                    &reviewer_id,
-                    ReviewAssignmentStatus::Rejected,
-                    Some(RejectReason::RepoNotRegistered),
-                    Some(format!("Repository {} not registered in jjdr", request.repo_url)),
-                    None,
-                )
-                .await;
             return;
         };
 
-        // 2. One-shot `gh pr view` for live PR state/labels/draft check
-        let pr_meta = match fetch_pr_live_meta(&project.repo_path, &request.repo_url, request.pr_number).await {
-            Ok(meta) => Some(meta),
-            Err(err) => {
-                let low = err.to_ascii_lowercase();
-                if low.contains("auth") || low.contains("login") || low.contains("401") || low.contains("403") {
-                    let _ = self
-                        .report_status(
-                            &request.request_id,
-                            &reviewer_id,
-                            ReviewAssignmentStatus::Rejected,
-                            Some(RejectReason::GhAuthError),
-                            Some(err),
-                            None,
-                        )
-                        .await;
-                    return;
-                }
-                warn!("gh pr view warning for PR #{}: {}", request.pr_number, err);
-                None
-            }
-        };
-
-        // 3. Evaluate Layer-2 local reject rules
+        // 2. Evaluate Layer-2 local reject rules directly using the GitHub REST PR metadata (zero extra `gh` calls)
+        let pr_meta = PrLiveMeta::from_request(&request);
         let queued_now = self
             .jobs
             .lock()
             .map(|g| count_queued_jobs(g.jobs()))
             .unwrap_or(0);
         if let Some((reason, detail)) =
-            evaluate_layer2_reject(&team, &project.id, &request, pr_meta.as_ref(), queued_now)
+            evaluate_layer2_reject(&team, &project.id, &request, Some(&pr_meta), queued_now)
         {
             info!(
-                "Layer-2 rejected PR #{} ({:?}): {}",
+                "Layer-2 skipped PR #{} ({:?}): {}",
                 request.pr_number, reason, detail
             );
-            let _ = self
-                .report_status(
-                    &request.request_id,
-                    &reviewer_id,
-                    ReviewAssignmentStatus::Rejected,
-                    Some(reason),
-                    Some(detail),
-                    None,
-                )
-                .await;
             return;
         }
 
-        // 4. Supersede any older active/queued job for the same (repo_url, pr_number) with stale SHA
+        // 3. Supersede any older active/queued job for the same (repo_url, pr_number) with stale SHA
         let superseded_ids = self
             .jobs
             .lock()
@@ -278,12 +261,13 @@ impl AutoReviewOrchestrator {
             self.abort_and_cleanup_job(app, &old_id, false).await;
         }
 
-        // 5. Enqueue job into persistent journal
+        // 4. Enqueue job into persistent journal
         let agent_id = if team.primary_agent.trim().is_empty() {
             project.default_agent.clone()
         } else {
             team.primary_agent.trim().to_string()
         };
+        let clean_model = normalize_model_flag_value(&team.primary_model);
         let now = Utc::now().timestamp_millis();
         let job = AutoReviewJob {
             request_id: request.request_id.clone(),
@@ -303,7 +287,7 @@ impl AutoReviewOrchestrator {
             report_path: None,
             terminal_address: None,
             agent_id,
-            model: team.primary_model.trim().to_string(),
+            model: clean_model,
             phase: AutoReviewJobPhase::Queued,
             fallback_used: false,
             resume_attempts: 0,
@@ -329,21 +313,9 @@ impl AutoReviewOrchestrator {
 
         if should_launch_now {
             self.launch_job(app, &request.request_id, false, None).await;
-        } else {
-            let _ = self
-                .report_status(
-                    &request.request_id,
-                    &reviewer_id,
-                    ReviewAssignmentStatus::Queued,
-                    None,
-                    Some("Waiting in local FIFO queue".to_string()),
-                    None,
-                )
-                .await;
         }
     }
 
-    #[cfg(not(test))]
     pub(crate) async fn launch_job(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -360,12 +332,14 @@ impl AutoReviewOrchestrator {
             return;
         };
         let team = self.store.get_settings().await.team;
-        let reviewer_id = self
-            .team_relay
-            .snapshot()
-            .await
-            .github_id
-            .unwrap_or_default();
+
+        // Always pick up the latest configured primary model if this is a fresh (non-fallback) launch
+        if !job.fallback_used {
+            let latest_model = normalize_model_flag_value(&team.primary_model);
+            if !latest_model.is_empty() && job.model != latest_model {
+                job.model = latest_model;
+            }
+        }
 
         // Step A: Create or reuse detached PR worktree (skip_bootstrap)
         let wt_path = if resume_existing_wt {
@@ -376,7 +350,7 @@ impl AutoReviewOrchestrator {
                     match self.create_worktree_for_job(app, &mut job).await {
                         Ok(p) => p,
                         Err(err) => {
-                            self.fail_job(app, &job, &reviewer_id, None, err).await;
+                            self.fail_job(app, &job, err).await;
                             return;
                         }
                     }
@@ -385,7 +359,7 @@ impl AutoReviewOrchestrator {
                 match self.create_worktree_for_job(app, &mut job).await {
                     Ok(p) => p,
                     Err(err) => {
-                        self.fail_job(app, &job, &reviewer_id, None, err).await;
+                        self.fail_job(app, &job, err).await;
                         return;
                     }
                 }
@@ -394,7 +368,7 @@ impl AutoReviewOrchestrator {
             match self.create_worktree_for_job(app, &mut job).await {
                 Ok(p) => p,
                 Err(err) => {
-                    self.fail_job(app, &job, &reviewer_id, None, err).await;
+                    self.fail_job(app, &job, err).await;
                     return;
                 }
             }
@@ -420,7 +394,6 @@ impl AutoReviewOrchestrator {
         };
         self.save_worktree_meta(norm_wt.clone(), Some(meta)).await;
 
-        // Build prompt & agent argv
         let req_payload = ReviewRequestPayload {
             request_id: job.request_id.clone(),
             repo_url: job.repo_url.clone(),
@@ -432,6 +405,9 @@ impl AutoReviewOrchestrator {
             head_sha: job.head_sha.clone(),
             author_id: job.author_id.clone(),
             created_ms: job.created_ms,
+            updated_ms: job.updated_ms,
+            is_draft: false,
+            labels: Vec::new(),
         };
         let prompt = render_review_prompt(
             &team.review_prompt_template,
@@ -440,9 +416,6 @@ impl AutoReviewOrchestrator {
             &report_rel,
             recovery_notice,
         );
-        // Write the full multiline review prompt into `.jjdr-review/prompt-<N>.md` and pass a
-        // short, single-line ASCII instruction in argv so Windows `.CMD` wrappers (`gemini.CMD`,
-        // `codex.CMD`, etc.) never reject line breaks or shell metacharacters (`>`, `&`, `|`, `"`).
         let prompt_rel = format!(".jjdr-review/prompt-{}.md", job.pr_number);
         let prompt_abs = report_dir.join(format!("prompt-{}.md", job.pr_number));
         let cli_prompt = match std::fs::write(&prompt_abs, &prompt) {
@@ -455,8 +428,10 @@ impl AutoReviewOrchestrator {
                 prompt
             }
         };
+
+        let clean_model = normalize_model_flag_value(&job.model);
         let use_continue = resume_existing_wt && agent_supports_continue(&job.agent_id);
-        let raw_argv = build_review_agent_argv(&job.agent_id, &job.model, use_continue);
+        let raw_argv = build_review_agent_argv(&job.agent_id, &clean_model, use_continue);
         let argv = normalize_agent_argv(raw_argv, Some(cli_prompt), true);
 
         let mut labels = serde_json::Map::new();
@@ -467,19 +442,7 @@ impl AutoReviewOrchestrator {
         labels.insert("jjdr.role".into(), json!("auto_review"));
         labels.insert("jjdr.request_id".into(), json!(job.request_id));
 
-        let is_gemini = argv
-            .first()
-            .map(|a| {
-                a.replace('\\', "/")
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(a)
-                    .trim_end_matches(".exe")
-                    .trim_end_matches(".cmd")
-                    .trim_end_matches(".bat")
-                    .eq_ignore_ascii_case("gemini")
-            })
-            .unwrap_or(false);
+        let is_gemini = argv.first().map(|a| is_gemini_bin(a)).unwrap_or(false);
         let gemini_tag = if is_gemini {
             Some(uuid::Uuid::new_v4().to_string())
         } else {
@@ -500,6 +463,24 @@ impl AutoReviewOrchestrator {
         } else {
             format!("{}-rev-pr{}-{}", job.project_name, job.pr_number, short_req)
         };
+
+        let mut env_map = serde_json::Map::new();
+        if let Some(tag) = gemini_tag {
+            env_map.insert("JJDR_GEMINI_ADDR".into(), json!(tag));
+        }
+        // Explicitly override GEMINI_MODEL so corporate/system env vars (e.g. GEMINI_MODEL=gemini-2.5-pro)
+        // can never silently override the user's selected model flag (e.g. gemini-3.1-pro-preview).
+        if is_gemini && !clean_model.is_empty() {
+            env_map.insert("GEMINI_MODEL".into(), json!(clean_model));
+        }
+
+        info!(
+            "Launching auto-review PR #{} with argv={:?} env_keys={:?}",
+            job.pr_number,
+            argv,
+            env_map.keys().collect::<Vec<_>>()
+        );
+
         let mut params = json!({
             "argv": argv,
             "cwd": wt_path,
@@ -509,8 +490,8 @@ impl AutoReviewOrchestrator {
             "keep": true,
             "wait": false
         });
-        if let Some(tag) = gemini_tag {
-            params["env"] = json!({ "JJDR_GEMINI_ADDR": tag });
+        if !env_map.is_empty() {
+            params["env"] = serde_json::Value::Object(env_map);
         }
 
         let run_res = match call_terminal_run_safe(&self.herdr, params, Some(&raw_name)).await {
@@ -519,8 +500,6 @@ impl AutoReviewOrchestrator {
                 self.fail_job(
                     app,
                     &job,
-                    &reviewer_id,
-                    None,
                     format!("Failed to launch review AI session: {}", err),
                 )
                 .await;
@@ -535,6 +514,7 @@ impl AutoReviewOrchestrator {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
+        job.model = clean_model;
         job.worktree_path = Some(wt_path);
         job.report_path = Some(report_abs);
         job.terminal_address = term_addr;
@@ -549,28 +529,13 @@ impl AutoReviewOrchestrator {
         self.emit_jobs(app);
         let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
 
-        // Wake the active monitor once ~700ms after spawn so initial Folder Trust prompts
-        // are auto-confirmed immediately instead of waiting a full 2s tick.
         let wakeup = Arc::clone(&self.poll_wakeup);
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(700)).await;
             wakeup.notify_one();
         });
-
-        let detail = recovery_notice.map(|s| s.to_string());
-        let _ = self
-            .report_status(
-                &job.request_id,
-                &reviewer_id,
-                ReviewAssignmentStatus::Reviewing,
-                None,
-                detail,
-                Some(job.agent_id.clone()),
-            )
-            .await;
     }
 
-    #[cfg(not(test))]
     async fn create_worktree_for_job(
         &self,
         app: &AppHandle,
@@ -583,7 +548,13 @@ impl AutoReviewOrchestrator {
         }
         self.emit_jobs(app);
 
-        let short_id: String = job.request_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(6).collect();
+        let short_id: String = job
+            .request_id
+            .chars()
+            .rev()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(6)
+            .collect();
         let wt = create_detached_pr_worktree(
             &job.repo_path,
             job.pr_number,
@@ -599,15 +570,8 @@ impl AutoReviewOrchestrator {
         Ok(wt)
     }
 
-    #[cfg(not(test))]
     async fn poll_active_jobs(self: &Arc<Self>, app: &AppHandle) {
         let team = self.store.get_settings().await.team;
-        let reviewer_id = self
-            .team_relay
-            .snapshot()
-            .await
-            .github_id
-            .unwrap_or_default();
         let snap = self.hub.snapshot(&self.herdr).await;
 
         let reviewing: Vec<AutoReviewJob> = self
@@ -677,7 +641,7 @@ impl AutoReviewOrchestrator {
                 }
             }
 
-            // 1. Check for rate-limit / quota exhaustion -> automatic 1-time Fallback AI switch!
+            // 1. Check for rate-limit / quota exhaustion -> automatic 1-time Fallback AI switch
             if let Some(quota_msg) = detect_quota_exhausted(status_msg, &preview_lines) {
                 if !job.fallback_used && !team.fallback_agent.trim().is_empty() {
                     info!(
@@ -688,19 +652,13 @@ impl AutoReviewOrchestrator {
                         .await;
                     continue;
                 } else {
-                    self.fail_job(
-                        app,
-                        &job,
-                        &reviewer_id,
-                        Some(RejectReason::QuotaExhausted),
-                        format!("AI quota exhausted: {}", quota_msg),
-                    )
-                    .await;
+                    self.fail_job(app, &job, format!("AI quota exhausted: {}", quota_msg))
+                        .await;
                     continue;
                 }
             }
 
-            // 2. Check normal completion (`done` or process exited after producing work)
+            // 2. Check normal completion (`done` or process exited)
             let completed = status_state == "done" || is_finished;
             if completed {
                 let mut updated = job.clone();
@@ -711,17 +669,6 @@ impl AutoReviewOrchestrator {
                 }
                 self.emit_jobs(app);
 
-                let _ = self
-                    .report_status(
-                        &updated.request_id,
-                        &reviewer_id,
-                        ReviewAssignmentStatus::Completed,
-                        None,
-                        None,
-                        Some(updated.agent_id.clone()),
-                    )
-                    .await;
-
                 if team.ack_teardown_mode == "immediate" {
                     self.ack_job(app, &updated.request_id).await;
                 } else {
@@ -730,13 +677,11 @@ impl AutoReviewOrchestrator {
             }
         }
 
-        // Dispatch queued items if slots are open and not paused
         if !team.auto_review_paused {
             self.trigger_dispatch_next_queued(app);
         }
     }
 
-    #[cfg(not(test))]
     async fn trigger_fallback_ai(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -755,7 +700,7 @@ impl AutoReviewOrchestrator {
         }
         let mut next = job.clone();
         next.agent_id = fallback_agent.trim().to_string();
-        next.model = fallback_model.trim().to_string();
+        next.model = normalize_model_flag_value(fallback_model);
         next.fallback_used = true;
         next.terminal_address = None;
         next.updated_ms = Utc::now().timestamp_millis();
@@ -773,7 +718,6 @@ impl AutoReviewOrchestrator {
         .await;
     }
 
-    #[cfg(not(test))]
     async fn match_local_project(
         &self,
         normalized_repo_url: &str,
@@ -783,46 +727,14 @@ impl AutoReviewOrchestrator {
         match_project_for_repo(&projects, normalized_repo_url, my_github_id).await
     }
 
-    #[cfg(not(test))]
     pub(crate) async fn save_worktree_meta(&self, norm_wt: String, meta: Option<WorktreeCardMeta>) {
         self.store
             .update_worktree_meta(&self.herdr, norm_wt, meta)
             .await;
     }
 
-    #[cfg(not(test))]
-    pub(crate) async fn report_status(
-        &self,
-        request_id: &str,
-        reviewer_id: &str,
-        status: ReviewAssignmentStatus,
-        reject_reason: Option<RejectReason>,
-        detail: Option<String>,
-        worker_agent: Option<String>,
-    ) -> Result<(), String> {
-        if reviewer_id.is_empty() {
-            return Ok(());
-        }
-        let team = self.store.get_settings().await.team;
-        self.team_relay
-            .rest_report_status(
-                &team,
-                request_id,
-                UpdateAssignmentStatusBody {
-                    reviewer_id: reviewer_id.to_string(),
-                    status,
-                    reject_reason,
-                    detail,
-                    worker_agent,
-                    device_id: Some(self.team_relay.device_id().to_string()),
-                },
-            )
-            .await
-    }
-
-    #[cfg(not(test))]
     pub(crate) fn emit_jobs(&self, app: &AppHandle) {
-        let jobs = self.list_jobs();
-        let _ = app.emit_to("main", "jjdr:auto-review-jobs-changed", jobs);
+        let list = self.list_jobs();
+        let _ = app.emit_to("main", "jjdr:auto-review-jobs-changed", list);
     }
 }

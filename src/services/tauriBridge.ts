@@ -6,10 +6,11 @@ import type {
   AutoReviewJob,
   BgOverlayPayload,
   BootstrapConfig,
-  CancelReviewRequestResponse,
   DiffDetail,
   DownloadOutcome,
   GeminiBridgeStatus,
+  GithubReviewerCandidate,
+  GithubTestResult,
   HerdrHealth,
   IncludeResolveResult,
   MyOpenPrItem,
@@ -19,7 +20,6 @@ import type {
   PersistedUiState,
   PrReviewCandidate,
   ProjectConfig,
-  RelayTestResult,
   RepoInspectInfo,
   ReviewRequestWithAssignments,
   StateBatchPayload,
@@ -28,9 +28,7 @@ import type {
   SymbolCacheStats,
   SymbolIndexStatus,
   SymbolMatch,
-  TeamConnectionSnapshot,
-  TeamPeerInfo,
-  TeamStatusChangedEvent,
+  TeamStatusSnapshot,
   TemplateInfo,
   TermClosedEvent,
   TermDataEvent,
@@ -632,42 +630,54 @@ export async function testGeminiBridgeEvent(
   });
 }
 
-export async function getTeamStatus(): Promise<TeamConnectionSnapshot> {
-  return invoke<TeamConnectionSnapshot>("get_team_status");
+export async function getTeamStatus(): Promise<TeamStatusSnapshot> {
+  return invoke<TeamStatusSnapshot>("get_team_status");
 }
 
-export async function testTeamRelayConnection(
-  relayUrl: string,
-  teamKey: string,
-  bypassProxy: boolean
-): Promise<RelayTestResult> {
-  return invoke<RelayTestResult>("test_team_relay_connection", {
-    relayUrl,
-    teamKey,
-    bypassProxy,
-  });
+export async function testGithubAutoReviewConnection(): Promise<GithubTestResult> {
+  return invoke<GithubTestResult>("test_github_auto_review_connection");
 }
 
 export async function detectTeamGithubId(): Promise<string> {
   return invoke<string>("detect_team_github_id");
 }
 
-export async function reconnectTeamRelay(): Promise<TeamConnectionSnapshot> {
-  return invoke<TeamConnectionSnapshot>("reconnect_team_relay");
+export async function pollGithubReviewsNow(
+  clearEtags = false
+): Promise<TeamStatusSnapshot> {
+  return invoke<TeamStatusSnapshot>("poll_github_reviews_now", {
+    clearEtags,
+  });
 }
 
-export async function listTeamPeers(): Promise<TeamPeerInfo[]> {
-  return invoke<TeamPeerInfo[]>("list_team_peers");
+export async function listRepoReviewers(
+  repoUrl: string,
+  alreadyRequested: string[] = [],
+  forceRefresh = false
+): Promise<GithubReviewerCandidate[]> {
+  return invoke<GithubReviewerCandidate[]>("list_repo_reviewers", {
+    repoUrl,
+    alreadyRequested,
+    forceRefresh,
+  });
 }
 
-export async function flushTeamOutbox(): Promise<number> {
-  return invoke<number>("flush_team_outbox");
+export async function searchGithubReviewers(
+  repoUrl: string,
+  query: string,
+  alreadyRequested: string[] = []
+): Promise<GithubReviewerCandidate[]> {
+  return invoke<GithubReviewerCandidate[]>("search_github_reviewers", {
+    repoUrl,
+    query,
+    alreadyRequested,
+  });
 }
 
 export async function listenTeamStateChanged(
-  cb: (payload: TeamConnectionSnapshot) => void
+  cb: (payload: TeamStatusSnapshot) => void
 ): Promise<UnlistenFn> {
-  return listen<TeamConnectionSnapshot>("jjdr:team-state-changed", (e) =>
+  return listen<TeamStatusSnapshot>("jjdr:team-state-changed", (e) =>
     cb(e.payload)
   );
 }
@@ -751,21 +761,22 @@ export async function listAuthoredTeamReviews(): Promise<
 }
 
 export async function cancelAuthoredTeamReview(
-  requestId: string,
-  reviewerId?: string | null,
-  reason?: string | null
-): Promise<CancelReviewRequestResponse> {
-  return invoke<CancelReviewRequestResponse>("cancel_authored_team_review", {
-    requestId,
-    reviewerId: reviewerId ?? null,
-    reason: reason ?? null,
+  repoUrl: string,
+  prNumber: number,
+  reviewerId: string
+): Promise<void> {
+  return invoke<void>("cancel_authored_team_review", {
+    repoUrl,
+    prNumber,
+    reviewerId,
   });
 }
 
-export async function listenTeamStatusChanged(
-  cb: (payload: TeamStatusChangedEvent) => void
+export async function listenTeamAuthoredChanged(
+  cb: (payload: ReviewRequestWithAssignments[]) => void
 ): Promise<UnlistenFn> {
-  return listen<TeamStatusChangedEvent>("jjdr:team-status-changed", (e) =>
-    cb(e.payload)
+  return listen<ReviewRequestWithAssignments[]>(
+    "jjdr:team-authored-changed",
+    (e) => cb(e.payload)
   );
 }

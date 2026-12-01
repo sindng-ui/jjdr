@@ -1,58 +1,76 @@
 import { describe, expect, it } from "vitest";
 import {
   createDefaultTeamSettings,
+  formatAutoReviewCommandPreview,
   formatCsvTokens,
+  normalizeModelFlagValue,
   normalizeTeamSettings,
   parseCsvTokens,
   validateTeamSettings,
 } from "./teamSettings";
 
 describe("teamSettings utilities", () => {
-  it("normalizes missing or legacy partial team settings safely", () => {
-    const norm = normalizeTeamSettings({
+  it("normalizes partial/legacy settings with safe defaults (3/3 concurrency & 60s ETag poll)", () => {
+    const def = normalizeTeamSettings(undefined);
+    expect(def.enabled).toBe(false);
+    expect(def.poll_interval_secs).toBe(60);
+    expect(def.initial_lookback_hours).toBe(24);
+    expect(def.global_max_auto_review_workers).toBe(3);
+    expect(def.per_project_max_workers).toBe(3);
+    expect(def.ack_teardown_mode).toBe("on_ack");
+    expect(def.reject_excluded_labels).toEqual(["wip", "no-ai-review"]);
+
+    const clamped = normalizeTeamSettings({
       enabled: true,
+      poll_interval_secs: 5,
+      initial_lookback_hours: 999,
       global_max_auto_review_workers: 99,
       per_project_max_workers: 0,
-      reject_max_queue_size: -3,
-      review_prompt_template: "   ",
+      reject_max_queue_size: 100,
     });
-    expect(norm.enabled).toBe(true);
-    expect(norm.bypass_proxy).toBe(true);
-    expect(norm.global_max_auto_review_workers).toBe(5);
-    expect(norm.per_project_max_workers).toBe(1);
-    expect(norm.reject_max_queue_size).toBe(1);
-    expect(norm.ack_teardown_mode).toBe("on_ack");
-    expect(norm.review_prompt_template).toContain("{{review_report_path}}");
-    expect(norm.reject_excluded_labels).toEqual(["wip", "no-ai-review"]);
+    expect(clamped.poll_interval_secs).toBe(30);
+    expect(clamped.initial_lookback_hours).toBe(168);
+    expect(clamped.global_max_auto_review_workers).toBe(5);
+    expect(clamped.per_project_max_workers).toBe(1);
+    expect(clamped.reject_max_queue_size).toBe(20);
   });
 
-  it("parses and deduplicates CSV tokens case-insensitively", () => {
-    expect(parseCsvTokens(" wip, NO-AI-REVIEW , WIP,\nchore  ")).toEqual([
+  it("parses and formats CSV tokens with case-insensitive deduplication", () => {
+    expect(parseCsvTokens(" wip, no-ai-review , WIP, chore \n release/* ")).toEqual([
       "wip",
-      "NO-AI-REVIEW",
+      "no-ai-review",
       "chore",
+      "release/*",
     ]);
     expect(formatCsvTokens(["wip", "chore"])).toBe("wip, chore");
+    expect(formatCsvTokens([])).toBe("");
   });
 
-  it("validates enabled settings require relay_url and team_key", () => {
+  it("normalizes Gemini model flags and builds accurate CLI preview with GEMINI_MODEL env", () => {
+    expect(normalizeModelFlagValue("gemini-3.1-pro-preview")).toBe(
+      "gemini-3.1-pro-preview"
+    );
+    expect(normalizeModelFlagValue("--model gemini-3.1-pro-preview")).toBe(
+      "gemini-3.1-pro-preview"
+    );
+    expect(normalizeModelFlagValue("-m 'gemini-3.1-pro-preview'")).toBe(
+      "gemini-3.1-pro-preview"
+    );
+
+    const preview = formatAutoReviewCommandPreview(
+      "gemini",
+      "gemini-3.1-pro-preview"
+    );
+    expect(preview).toContain("GEMINI_MODEL=gemini-3.1-pro-preview");
+    expect(preview).toContain("gemini --model gemini-3.1-pro-preview -y");
+  });
+
+  it("validates enabled settings poll interval without requiring any relay fields", () => {
     const def = createDefaultTeamSettings();
     expect(validateTeamSettings(def)).toBeNull();
-    expect(validateTeamSettings({ ...def, enabled: true })).toContain("Relay");
+    expect(validateTeamSettings({ ...def, enabled: true })).toBeNull();
     expect(
-      validateTeamSettings({
-        ...def,
-        enabled: true,
-        relay_url: "http://10.0.0.1:8787",
-      })
-    ).toContain("Team Key");
-    expect(
-      validateTeamSettings({
-        ...def,
-        enabled: true,
-        relay_url: "http://10.0.0.1:8787",
-        team_key: "secret",
-      })
-    ).toBeNull();
+      validateTeamSettings({ ...def, enabled: true, poll_interval_secs: 10 })
+    ).not.toBeNull();
   });
 });

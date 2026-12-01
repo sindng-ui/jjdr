@@ -40,7 +40,7 @@ pub async fn list_templates(state: State<'_, AppState>) -> Result<Vec<TemplateIn
 #[tauri::command]
 pub async fn load_persisted_bundle(state: State<'_, AppState>) -> Result<PersistedBundle, String> {
     let bundle = state.store.load_bundle(&state.herdr).await;
-    state.team_relay.notify_config_changed();
+    state.team_poller.notify_wakeup(false);
     Ok(bundle)
 }
 
@@ -63,7 +63,7 @@ pub async fn save_settings(
     if !symbol_enabled {
         state.symbol_index.clear_cache(false).await;
     }
-    state.team_relay.notify_config_changed();
+    state.team_poller.notify_wakeup(false);
     Ok(())
 }
 

@@ -59,7 +59,7 @@ pub async fn upsert_project(
     };
 
     let list = state.store.upsert_project(&state.herdr, project).await;
-    state.team_relay.notify_config_changed();
+    state.team_poller.notify_wakeup(false);
     Ok(list)
 }
 
@@ -72,7 +72,7 @@ pub async fn delete_project(
         .store
         .delete_project(&state.herdr, &project_id)
         .await;
-    state.team_relay.notify_config_changed();
+    state.team_poller.notify_wakeup(false);
     Ok(list)
 }
 

@@ -20,7 +20,7 @@ export const PrReviewPromptBar = React.memo(function PrReviewPromptBar() {
     setPendingPrReviewPrompt(null);
     setReviewPickerTarget({
       candidate,
-      maxReviewers: 2,
+      maxReviewers: 3,
     });
   };
 
@@ -86,7 +86,7 @@ export const PrReviewPromptBar = React.memo(function PrReviewPromptBar() {
           }}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>Select 2 Reviewers</span>
+          <span>Select Reviewers</span>
         </button>
         <button
           type="button"

@@ -9,15 +9,13 @@ import type {
   ProjectConfig,
   ReviewRequestWithAssignments,
   StateBatchPayload,
-  TeamConnectionSnapshot,
-  TeamStatusChangedEvent,
+  TeamStatusSnapshot,
   TemplateInfo,
   TerminalInfo,
   TerminalPreview,
   WorktreeCardMeta,
   WorktreeInfo,
 } from "../types/domain";
-import { applyStatusEventToAuthoredReviews } from "../utils/teamReviews";
 import {
   createDefaultTeamSettings,
   normalizeTeamSettings,
@@ -89,7 +87,7 @@ interface AppStoreState {
   worktreeOrderByProject: Record<string, string[]>;
   removingWorktreePaths: Record<string, true>;
   computed: DashboardWorkerResult;
-  teamSnapshot: TeamConnectionSnapshot | null;
+  teamSnapshot: TeamStatusSnapshot | null;
   autoReviewJobs: AutoReviewJob[];
   autoReviewJobsByWorktree: Record<string, AutoReviewJob>;
   authoredReviews: ReviewRequestWithAssignments[];
@@ -98,11 +96,10 @@ interface AppStoreState {
 
   applyBatch: (batch: StateBatchPayload) => void;
   setHealth: (health: HerdrHealth) => void;
-  setTeamSnapshot: (snapshot: TeamConnectionSnapshot | null) => void;
+  setTeamSnapshot: (snapshot: TeamStatusSnapshot | null) => void;
   setAutoReviewJobs: (jobs: AutoReviewJob[]) => void;
   setAuthoredReviews: (list: ReviewRequestWithAssignments[]) => void;
   upsertAuthoredReview: (item: ReviewRequestWithAssignments) => void;
-  applyTeamStatusEvent: (event: TeamStatusChangedEvent) => void;
   setProjects: (projects: ProjectConfig[]) => void;
   setWorktreesByProject: (map: Record<string, WorktreeInfo[]>) => void;
   setProjectWorktrees: (projectId: string, list: WorktreeInfo[]) => void;
@@ -321,11 +318,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         return { authoredReviews: next };
       }
       return { authoredReviews: [item, ...state.authoredReviews] };
-    }),
-  applyTeamStatusEvent: (event) =>
-    set((state) => {
-      const next = applyStatusEventToAuthoredReviews(state.authoredReviews, event);
-      return next === state.authoredReviews ? state : { authoredReviews: next };
     }),
   setSettings: (settings) => {
     const normalized: AppSettings = {

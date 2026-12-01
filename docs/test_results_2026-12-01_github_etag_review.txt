@@ -1,0 +1,82 @@
+jjdr GitHub ETag Auto-Review Overhaul Verification Report
+Date: 2026-12-01
+
+============================================================
+1. Summary of Changes (Batch 1 ~ Batch 5)
+============================================================
+[Batch 1 - Relay Removal, Concurrency Defaults 3/3, Gemini Model Fix]
+- Deleted `relay/`, `crates/relay-protocol/`, `jjdr-relay.db`, `src-tauri/src/team/{client.rs,http.rs,outbox.rs}`
+- Removed `relay-protocol`, `tokio-tungstenite`, `futures-util` from `src-tauri/Cargo.toml`
+- Created `src-tauri/src/team/types.rs` with GitHub ID/Repo normalizers and GitHub-native domain DTOs
+- Updated `src-tauri/src/store/team_settings.rs` & `src/utils/teamSettings.ts`:
+  - Removed Relay settings (`relay_url`, `team_key`, `bypass_proxy`, `display_name`) with full legacy JSON backward compatibility
+  - Added `poll_interval_secs` (default 60s, clamped 30..=300s) & `initial_lookback_hours` (default 24h, clamped 1..=168h)
+  - Updated concurrency caps defaults: `global_max_auto_review_workers = 3`, `per_project_max_workers = 3`
+- Fixed Gemini CLI model flag bug (`gemini-3.1-pro-preview` -> `gemini-2.5-pro`):
+  - `reject.rs`: added `normalize_model_flag_value()` (strips accidental `--model`/`-m`/quotes), stripped `.exe/.cmd/.bat` from `base_bin`, standardized `--model <id>` across all agents including `gemini`
+  - `orchestrator.rs`: explicitly injects `GEMINI_MODEL=<clean_model>` in `params["env"]` when launching Gemini auto-review sessions, refreshes non-fallback jobs from latest `primary_model`, and logs spawned `argv` + `env_keys`
+
+[Batch 2 - GitHub REST + ETag Polling Engine & Fork Support]
+- Created `src-tauri/src/team/github_api.rs`:
+  - Reuses `gh auth token --hostname <host>` cached per host (auto-refresh on 401)
+  - In-process `reqwest` Keep-Alive client (`native-tls` + `system-proxy`), zero subprocess spawns per poll tick
+  - Per-URL `If-None-Match` ETag cache (max 512 entries) -> `304 Not Modified` skips JSON parsing & consumes 0 GitHub API rate limit
+  - Tracks `X-RateLimit-Remaining` & `X-RateLimit-Reset`
+- Created `src-tauri/src/team/poller.rs` (`GithubReviewPoller`):
+  - Polls deduplicated watched repos (including fork `upstream` & cached parent repos via `remotes.rs`) every 60s + 0..2s jitter
+  - Single ETag poll detects both Incoming review requests (with 24h lookback guard, already-reviewed-SHA skip, auto-supersede, auto-cancel on close/unrequest) and Outgoing authored PR review verdicts (`Requested`, `Approved`, `ChangesRequested`, `Commented`, `Dismissed`)
+  - Adaptive backoff when `X-RateLimit-Remaining < 200` / `< 50`
+- Cleaned Relay reporting/sync from `orchestrator.rs`, `lifecycle.rs`, `recovery.rs`, `jobs.rs`, `lib.rs`
+
+[Batch 3 - GitHub Assignable Reviewer Picker & Search Backend]
+- Created `src-tauri/src/team/reviewers.rs`:
+  - `list_assignable_repo_reviewers`: `GET /repos/{o}/{r}/collaborators?affiliation=all&per_page=100` -> automatic `403` fallback to `GET /repos/{o}/{r}/assignees?per_page=100` (5-minute cache per repo, excludes self & bots)
+  - `search_github_reviewers_for_repo`: live `GET /search/users?q={query}+type:user&per_page=20`
+- Updated `src-tauri/src/commands/team.rs` & `author.rs`:
+  - Direct GitHub reviewer request (`POST .../requested_reviewers` with `gh pr edit --add-reviewer` fallback) & removal (`DELETE .../requested_reviewers`)
+  - Preserved full fork-repo candidate resolution (`resolve_author_candidate_repos`)
+
+[Batch 4 - UI Overhaul (Zero Relay, Zero Blur)]
+- Removed all Relay UI/text/logic across `TeamOrchestrationSettingsTab.tsx`, `SettingsModal.tsx`, `ZenReviewsView.tsx`, `ZenOutgoingReviewsColumn.tsx`, `ReviewerPickerModal.tsx`, `AuthorReviewStatusBar.tsx`, `useHerdrSync.ts`, `useTrackBPrDetector.ts`, `useAppStore.ts`, `tauriBridge.ts`, `domain.ts`, `teamReviews.ts`, `zenReviews.ts`
+- `TeamOrchestrationSettingsTab.tsx`: GitHub ETag status banner, `[Test GitHub Auth]`, `[Sync Now]`, poll interval (60s), lookback (24h), concurrency defaults (3/3), live effective CLI/ENV command preview
+- `ZenReviewsView.tsx` & `ZenModeTopBar.tsx`: enabling Auto-Review immediately exposes & activates the `Reviews` tab and `[Request Review]` button
+- `ReviewerPickerModal.tsx`: verified GitHub collaborator/assignee list + per-repo Recent pins + 300ms debounced GitHub user search; strictly blocks free-text (주관식 불가)
+
+[Batch 5 - Docs & Cleanup]
+- Added `.antigravityignore`
+- Updated `APP_MAP.md` & `README.md`
+- Moved 5 seven-day-old plan docs (2026-11-24) to `docs/history/`
+
+============================================================
+2. Automated Test & Build Results
+============================================================
+[Rust Backend]
+- Command: cargo check --manifest-path src-tauri/Cargo.toml
+- Result : PASS (0 errors, 0 code warnings)
+- Command: cargo test --manifest-path src-tauri/Cargo.toml --lib
+- Result : PASS (111 passed; 0 failed; 0 ignored; 8.84s)
+  - Key new/updated TCs:
+    - team::github_api::tests::conditional_etag_returns_200_then_304_and_tracks_rate_limit ... ok
+    - team::github_api::tests::resolves_github_dot_com_and_enterprise_api_bases ... ok
+    - team::poller::tests::extracts_incoming_pr_and_enforces_lookback_and_self_exclusion ... ok
+    - team::poller::tests::builds_authored_review_statuses_from_github_reviews_and_pending_requests ... ok
+    - team::reviewers::tests::falls_back_from_403_collaborators_to_assignees ... ok
+    - team::reviewers::tests::builds_candidates_excluding_self_and_bots_and_marking_requested ... ok
+    - team::reject::tests::builds_review_agent_argv_with_sanitized_canonical_model_flags ... ok
+    - store::team_settings::tests::legacy_settings_json_with_or_without_relay_fields_deserializes_cleanly ... ok
+    - team::remotes::tests::* (all 7 fork & multi-remote TCs) ... ok
+
+[Frontend]
+- Command: npm run test
+- Result : PASS (33 test files passed; 145 tests passed; 5.19s)
+- Command: npm run build (tsc && vite build)
+- Result : PASS (0 TypeScript errors; 1730 modules transformed in 8.45s)
+
+============================================================
+3. Performance & File-Size Audit
+============================================================
+- Zero subprocess spawns during steady-state 60s ETag polling (in-process reqwest Keep-Alive).
+- Unchanged repositories return HTTP 304 Not Modified (0 GitHub API rate limit cost, 0 JSON parsing).
+- Authored PR event (`jjdr:team-authored-changed`) emitted only on actual state diff.
+- Zero `backdrop-blur` CSS added; all new/updated components wrapped in `React.memo` with `useMemo`/`useCallback`.
+- All modified and created files stay well below the 900-line ceiling (largest: `TeamOrchestrationSettingsTab.tsx` 794 lines, `poller.rs` 711 lines, `orchestrator.rs` 687 lines).

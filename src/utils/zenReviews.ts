@@ -2,9 +2,7 @@ import type {
   AutoReviewJob,
   ReviewAssignmentView,
   ReviewRequestWithAssignments,
-  TeamPeerInfo,
 } from "../types/domain";
-import { normalizeGithubHandle } from "./teamReviews";
 
 export interface AutoReturnDecision {
   shouldReturn: boolean;
@@ -13,10 +11,7 @@ export interface AutoReturnDecision {
 }
 
 /**
- * Edge-triggered auto-return detector for Zen Reviews tab:
- * - Remembers the set of actionable Inbox card keys present when entering `Reviews`.
- * - Prunes resolved keys from the baseline so a later re-appearance still triggers.
- * - Returns `shouldReturn: true` the instant ANY new Needs-You or Ready card appears.
+ * Edge-triggered auto-return detector for Zen Reviews tab.
  */
 export function shouldAutoReturnFromReviews(
   baselineKeys: ReadonlySet<string>,
@@ -56,55 +51,31 @@ export interface TeamReviewsSummary {
   hasAttention: boolean;
 }
 
-const OUTGOING_ACTIVE_STATUSES = new Set([
-  "pending_offline",
-  "dispatched",
-  "delivered",
-  "queued",
-  "reviewing",
-]);
-
-function isAssignmentOfflineInterrupted(
-  a: ReviewAssignmentView,
-  peers: readonly TeamPeerInfo[]
-): boolean {
-  if (a.status !== "reviewing" && a.status !== "queued") return false;
-  const h = normalizeGithubHandle(a.reviewer_id);
-  const peer = peers.find((p) => normalizeGithubHandle(p.github_id) === h);
-  return Boolean(peer && peer.status === "offline");
+function isAssignmentAttention(a: ReviewAssignmentView): boolean {
+  return a.status === "changes_requested" || a.status === "dismissed";
 }
 
-function isAssignmentAttention(
-  a: ReviewAssignmentView,
-  peers: readonly TeamPeerInfo[]
-): boolean {
-  return (
-    a.status === "rejected" ||
-    a.status === "failed" ||
-    a.status === "expired" ||
-    isAssignmentOfflineInterrupted(a, peers)
-  );
+function isAssignmentPending(a: ReviewAssignmentView): boolean {
+  return a.status === "requested";
+}
+
+function isAssignmentCompleted(a: ReviewAssignmentView): boolean {
+  return a.status === "approved" || a.status === "commented";
 }
 
 export function summarizeTeamReviews(
   authoredReviews: readonly ReviewRequestWithAssignments[],
-  autoReviewJobs: readonly AutoReviewJob[],
-  peers: readonly TeamPeerInfo[]
+  autoReviewJobs: readonly AutoReviewJob[]
 ): TeamReviewsSummary {
   let outgoingActive = 0;
   let outgoingAttention = 0;
   let outgoingCompleted = 0;
 
   for (const item of authoredReviews) {
-    const active = item.assignments.some((a) =>
-      OUTGOING_ACTIVE_STATUSES.has(a.status)
-    );
-    const attention = item.assignments.some((a) =>
-      isAssignmentAttention(a, peers)
-    );
+    const active = item.assignments.some(isAssignmentPending);
+    const attention = item.assignments.some(isAssignmentAttention);
     const allCompleted =
-      item.assignments.length > 0 &&
-      item.assignments.every((a) => a.status === "completed");
+      item.assignments.length > 0 && item.assignments.every(isAssignmentCompleted);
 
     if (attention) outgoingAttention++;
     if (active) outgoingActive++;
@@ -147,27 +118,22 @@ export function summarizeTeamReviews(
   };
 }
 
-function outgoingPriority(
-  item: ReviewRequestWithAssignments,
-  peers: readonly TeamPeerInfo[]
-): number {
-  if (item.assignments.some((a) => isAssignmentAttention(a, peers))) return 0;
-  if (item.assignments.some((a) => OUTGOING_ACTIVE_STATUSES.has(a.status))) {
-    return 1;
-  }
-  if (item.assignments.some((a) => a.status === "completed")) return 2;
-  return 3;
+function outgoingPriority(item: ReviewRequestWithAssignments): number {
+  if (item.assignments.some(isAssignmentAttention)) return 0;
+  if (item.assignments.some(isAssignmentPending)) return 1;
+  if (item.assignments.length === 0) return 2;
+  if (item.assignments.some(isAssignmentCompleted)) return 3;
+  return 4;
 }
 
 export function sortOutgoingReviews(
-  reviews: readonly ReviewRequestWithAssignments[],
-  peers: readonly TeamPeerInfo[]
+  reviews: readonly ReviewRequestWithAssignments[]
 ): ReviewRequestWithAssignments[] {
   return [...reviews].sort((a, b) => {
-    const pa = outgoingPriority(a, peers);
-    const pb = outgoingPriority(b, peers);
+    const pa = outgoingPriority(a);
+    const pb = outgoingPriority(b);
     if (pa !== pb) return pa - pb;
-    return b.request.created_ms - a.request.created_ms;
+    return (b.request.updated_ms ?? b.request.created_ms) - (a.request.updated_ms ?? a.request.created_ms);
   });
 }
 
@@ -220,7 +186,7 @@ function getLocalStartOfTodayMs(nowMs = Date.now()): number {
 }
 
 function latestOutgoingTimestampMs(item: ReviewRequestWithAssignments): number {
-  let latest = item.request.created_ms;
+  let latest = item.request.updated_ms ?? item.request.created_ms;
   for (const a of item.assignments) {
     if (a.updated_ms > latest) latest = a.updated_ms;
   }
@@ -228,12 +194,11 @@ function latestOutgoingTimestampMs(item: ReviewRequestWithAssignments): number {
 }
 
 /**
- * Splits outgoing PR reviews into Active/Attention (top focus zone) and Completed/Past
+ * Splits outgoing PR reviews into Active/Attention (top focus zone) and Completed
  * (bottom collapsible history), sorted by priority and newest timestamp.
  */
 export function partitionOutgoingReviews(
   reviews: readonly ReviewRequestWithAssignments[],
-  peers: readonly TeamPeerInfo[],
   nowMs = Date.now()
 ): PartitionedOutgoingReviews {
   const active: ReviewRequestWithAssignments[] = [];
@@ -242,13 +207,9 @@ export function partitionOutgoingReviews(
   let completedTodayCount = 0;
 
   for (const item of reviews) {
-    const needsAttention = item.assignments.some((a) =>
-      isAssignmentAttention(a, peers)
-    );
-    const isActive = item.assignments.some((a) =>
-      OUTGOING_ACTIVE_STATUSES.has(a.status)
-    );
-    if (needsAttention || isActive) {
+    const allReviewed =
+      item.assignments.length > 0 && item.assignments.every(isAssignmentCompleted);
+    if (!allReviewed) {
       active.push(item);
     } else {
       completed.push(item);
@@ -259,7 +220,7 @@ export function partitionOutgoingReviews(
   }
 
   return {
-    active: sortOutgoingReviews(active, peers),
+    active: sortOutgoingReviews(active),
     completed: completed.sort(
       (a, b) => latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a)
     ),

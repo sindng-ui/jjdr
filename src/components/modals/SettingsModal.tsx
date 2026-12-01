@@ -58,7 +58,7 @@ const SETTINGS_TABS: Array<{
   {
     id: "team",
     label: "Team Orchestration",
-    desc: "Relay · 자동 리뷰 · Reject",
+    desc: "GitHub 자동 리뷰 · ETag 폴링",
     Icon: Users,
   },
   {
@@ -177,7 +177,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
   };
 
   const teamDotColor =
-    teamSnapshot?.state === "connected"
+    teamSnapshot?.state === "active"
       ? "var(--ready-fg)"
       : teamSnapshot?.state === "paused"
       ? "var(--warn-fg)"
@@ -265,7 +265,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ background: teamDotColor }}
-                          title={`Relay: ${teamSnapshot?.state ?? "disabled"}`}
+                          title={`GitHub Auto-Review: ${teamSnapshot?.state ?? "disabled"}`}
                         />
                       )}
                     </div>

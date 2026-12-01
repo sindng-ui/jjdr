@@ -8,8 +8,6 @@ use std::sync::Arc;
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
-use relay_protocol::{RejectReason, ReviewAssignmentStatus};
-#[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
 #[cfg(not(test))]
 use tracing::info;
@@ -27,37 +25,12 @@ use crate::team::orchestrator::AutoReviewOrchestrator;
 
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
-    /// Crash/reboot 3-way reconciliation: local journal + relay `sync-active` + herdr-core live sessions.
+    /// Crash/reboot reconciliation: local journal + herdr-core live sessions + disk report.
     pub(crate) async fn reconcile_on_startup(self: &Arc<Self>, app: &AppHandle) {
-        let team = self.store.get_settings().await.team;
         let jobs_snapshot = self.list_jobs();
         let snap = self.hub.snapshot(&self.herdr).await;
-        let reviewer_id = self
-            .team_relay
-            .snapshot()
-            .await
-            .github_id
-            .unwrap_or_default();
-
-        let sync_ids: Vec<String> = jobs_snapshot
-            .iter()
-            .filter(|j| j.phase.needs_relay_sync())
-            .map(|j| j.request_id.clone())
-            .collect();
-
-        let relay_checks =
-            if !sync_ids.is_empty() && team.is_connectable() && !reviewer_id.is_empty() {
-                self.team_relay
-                    .rest_sync_active(&team, &reviewer_id, sync_ids)
-                    .await
-                    .map(|r| r.results)
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
 
         for job in &jobs_snapshot {
-            let check = relay_checks.iter().find(|c| c.request_id == job.request_id);
             let has_live_term = job
                 .terminal_address
                 .as_deref()
@@ -81,7 +54,6 @@ impl AutoReviewOrchestrator {
 
             match decide_startup_reconcile_action(
                 job,
-                check,
                 has_live_term,
                 wt_exists,
                 report_non_empty,
@@ -97,16 +69,6 @@ impl AutoReviewOrchestrator {
                     if let Ok(mut g) = self.jobs.lock() {
                         g.upsert(done_job);
                     }
-                    let _ = self
-                        .report_status(
-                            &job.request_id,
-                            &reviewer_id,
-                            ReviewAssignmentStatus::Completed,
-                            None,
-                            Some("Completed before reboot".to_string()),
-                            Some(job.agent_id.clone()),
-                        )
-                        .await;
                 }
                 StartupReconcileAction::ResumeReview => {
                     let mut resumed = job.clone();
@@ -142,21 +104,8 @@ impl AutoReviewOrchestrator {
                     )
                     .await;
                 }
-                StartupReconcileAction::AbortAndCleanup => {
-                    self.abort_and_cleanup_job(app, &job.request_id, false)
-                        .await;
-                }
-                StartupReconcileAction::AbortExpiredAfterOffline => {
-                    let _ = self
-                        .report_status(
-                            &job.request_id,
-                            &reviewer_id,
-                            ReviewAssignmentStatus::Failed,
-                            Some(RejectReason::ExpiredTtl),
-                            Some("Reviewer was offline for over 1 hour; interrupted review cleaned up".to_string()),
-                            Some(job.agent_id.clone()),
-                        )
-                        .await;
+                StartupReconcileAction::AbortAndCleanup
+                | StartupReconcileAction::AbortExpiredAfterOffline => {
                     self.abort_and_cleanup_job(app, &job.request_id, false)
                         .await;
                 }
@@ -164,8 +113,6 @@ impl AutoReviewOrchestrator {
                     self.fail_job(
                         app,
                         job,
-                        &reviewer_id,
-                        None,
                         "Auto-resume limit reached after repeated reboots".to_string(),
                     )
                     .await;

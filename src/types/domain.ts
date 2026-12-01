@@ -133,12 +133,10 @@ export type BgOverlayPosition = "top_center" | "bottom_center" | "bottom_right";
 
 export interface TeamOrchestrationSettings {
   enabled: boolean;
-  relay_url: string;
-  team_key: string;
-  bypass_proxy: boolean;
   github_id_override: string;
-  display_name: string;
   auto_review_paused: boolean;
+  poll_interval_secs: number;
+  initial_lookback_hours: number;
   primary_agent: string;
   primary_model: string;
   fallback_agent: string;
@@ -155,41 +153,35 @@ export interface TeamOrchestrationSettings {
   reject_max_queue_size: number;
 }
 
-export type TeamPresenceStatus = "online" | "paused" | "offline";
-
-export interface TeamPeerInfo {
-  github_id: string;
-  display_name: string;
-  status: TeamPresenceStatus;
-  repo_urls: string[];
-  last_seen_ms: number;
+export interface GithubReviewerCandidate {
+  login: string;
+  name?: string | null;
+  avatar_url?: string | null;
+  source: "collaborator" | "assignee" | "search" | string;
+  already_requested: boolean;
 }
 
-export interface TeamConnectionSnapshot {
+export interface TeamStatusSnapshot {
   enabled: boolean;
-  connected: boolean;
-  state: "disabled" | "connecting" | "connected" | "paused" | "error" | string;
-  relay_url: string;
-  device_id: string;
+  state: "disabled" | "active" | "paused" | "error" | string;
   github_id?: string | null;
-  effective_status: TeamPresenceStatus;
-  registered_repos: string[];
-  peers: TeamPeerInfo[];
-  outbox_pending: number;
-  server_version?: string | null;
+  watched_repos: string[];
+  poll_interval_secs: number;
+  last_poll_ms?: number | null;
+  etag_hit_count: number;
+  total_poll_requests: number;
+  rate_limit_remaining?: number | null;
+  rate_limit_reset_ms?: number | null;
   last_error?: string | null;
-  last_connected_ms?: number | null;
 }
 
-export interface RelayTestResult {
+export interface GithubTestResult {
   ok: boolean;
-  health_ok: boolean;
-  auth_ok: boolean;
   latency_ms: number;
-  server_version?: string | null;
-  protocol_version?: number | null;
-  online_peers: number;
-  total_peers: number;
+  github_id?: string | null;
+  api_host?: string | null;
+  watched_repos_count: number;
+  rate_limit_remaining?: number | null;
   error?: string | null;
 }
 
@@ -422,16 +414,11 @@ export interface DashboardWorkerResult {
 }
 
 export type ReviewAssignmentStatus =
-  | "pending_offline"
-  | "dispatched"
-  | "delivered"
-  | "queued"
-  | "reviewing"
-  | "completed"
-  | "rejected"
-  | "failed"
-  | "cancelled"
-  | "expired";
+  | "requested"
+  | "approved"
+  | "changes_requested"
+  | "commented"
+  | "dismissed";
 
 export interface ReviewRequestPayload {
   request_id: string;
@@ -444,38 +431,22 @@ export interface ReviewRequestPayload {
   head_sha: string;
   author_id: string;
   created_ms: number;
+  updated_ms?: number;
+  is_draft?: boolean;
+  labels?: string[];
 }
 
 export interface ReviewAssignmentView {
   request_id: string;
   reviewer_id: string;
   status: ReviewAssignmentStatus;
-  reject_reason?: string | null;
   detail?: string | null;
-  worker_agent?: string | null;
-  claimed_by_device_id?: string | null;
-  known_peer: boolean;
-  created_ms: number;
   updated_ms: number;
-  expires_ms: number;
 }
 
 export interface ReviewRequestWithAssignments {
   request: ReviewRequestPayload;
   assignments: ReviewAssignmentView[];
-}
-
-export interface TeamStatusChangedEvent {
-  request_id: string;
-  repo_url: string;
-  pr_number: number;
-  head_sha: string;
-  reviewer_id: string;
-  status: ReviewAssignmentStatus;
-  reject_reason?: string | null;
-  detail?: string | null;
-  worker_agent?: string | null;
-  updated_ms: number;
 }
 
 export interface PrReviewCandidate {
@@ -508,22 +479,12 @@ export interface SubmitTeamReviewInput {
   head_branch: string;
   head_sha: string;
   reviewer_ids: string[];
-  assign_on_github?: boolean;
 }
 
 export interface SubmitTeamReviewResult {
-  request?: ReviewRequestWithAssignments | null;
   reviewers_sent: string[];
   gh_assigned: boolean;
   gh_error?: string | null;
-  queued_offline: boolean;
-  relay_error?: string | null;
-}
-
-export interface CancelReviewRequestResponse {
-  request_id: string;
-  cancelled_reviewers: string[];
-  skipped_terminal_reviewers: string[];
 }
 
 export interface MyOpenPrItem {

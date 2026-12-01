@@ -39,16 +39,18 @@ use symbols::SymbolIndexStore;
 #[cfg(not(test))]
 use team::author::PromptedPrStore;
 #[cfg(not(test))]
-use team::client::TeamRelayRuntime;
+use team::github_api::GithubApiClient;
 #[cfg(not(test))]
 use team::orchestrator::AutoReviewOrchestrator;
+#[cfg(not(test))]
+use team::poller::GithubReviewPoller;
 
 #[cfg(not(test))]
 pub struct AppState {
     pub herdr: Arc<HerdrClient>,
     pub hub: Arc<TerminalStateHub>,
     pub gemini_bridge: Arc<GeminiBridgeRuntime>,
-    pub team_relay: Arc<TeamRelayRuntime>,
+    pub team_poller: Arc<GithubReviewPoller>,
     pub auto_review: Arc<AutoReviewOrchestrator>,
     pub prompted_prs: Mutex<PromptedPrStore>,
     pub store: Arc<PersistenceStore>,
@@ -73,16 +75,16 @@ pub fn run() {
     let hub = TerminalStateHub::new();
     let gemini_bridge = GeminiBridgeRuntime::new();
     let store = Arc::new(PersistenceStore::new());
-    let team_relay = TeamRelayRuntime::new(store.local_dir());
+    let github_api = Arc::new(GithubApiClient::new());
+    let team_poller = GithubReviewPoller::new(github_api);
     let prompted_prs = PromptedPrStore::load(store.local_dir());
     let auto_review = AutoReviewOrchestrator::new(
         store.local_dir(),
         store.clone(),
         herdr.clone(),
         hub.clone(),
-        team_relay.clone(),
     );
-    team_relay.attach_orchestrator_tx(auto_review.event_sender());
+    team_poller.attach_orchestrator_tx(auto_review.event_sender());
     let attach = Arc::new(AttachManager::new());
     let file_index = Arc::new(FileIndexStore::new());
     let symbol_index = Arc::new(SymbolIndexStore::new(store.local_dir()));
@@ -91,7 +93,7 @@ pub fn run() {
         herdr: herdr.clone(),
         hub: hub.clone(),
         gemini_bridge: gemini_bridge.clone(),
-        team_relay: team_relay.clone(),
+        team_poller: team_poller.clone(),
         auto_review: auto_review.clone(),
         prompted_prs: Mutex::new(prompted_prs),
         store: store.clone(),
@@ -138,7 +140,7 @@ pub fn run() {
             }
             spawn_herdr_supervisor(app.handle().clone(), herdr.clone(), hub.clone());
             gemini_bridge.start(hub.clone());
-            team_relay.spawn_supervisor(app.handle().clone(), store.clone());
+            team_poller.spawn_supervisor(app.handle().clone(), store.clone());
             auto_review.start_workers(app.handle().clone());
             Ok(())
         })
@@ -207,11 +209,11 @@ pub fn run() {
             commands::gemini_bridge::uninstall_gemini_bridge_hooks,
             commands::gemini_bridge::test_gemini_bridge_event,
             commands::team::get_team_status,
-            commands::team::test_team_relay_connection,
+            commands::team::test_github_auto_review_connection,
             commands::team::detect_team_github_id,
-            commands::team::reconnect_team_relay,
-            commands::team::list_team_peers,
-            commands::team::flush_team_outbox,
+            commands::team::poll_github_reviews_now,
+            commands::team::list_repo_reviewers,
+            commands::team::search_github_reviewers,
             commands::team::list_auto_review_jobs,
             commands::team::ack_auto_review_job,
             commands::team::cancel_auto_review_job,

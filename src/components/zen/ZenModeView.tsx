@@ -66,7 +66,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
   const authoredReviews = useAppStore((s) => s.authoredReviews);
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
-  const teamPeers = useAppStore((s) => s.teamSnapshot?.peers);
 
   const zenModeTab = useUiStore((s) => s.zenModeTab);
   const openZenDispatch = useUiStore((s) => s.openZenDispatch);
@@ -272,9 +271,9 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const reviewSummary = useMemo(
     () =>
       teamEnabled
-        ? summarizeTeamReviews(visibleAuthoredReviews, autoReviewJobs, teamPeers ?? [])
+        ? summarizeTeamReviews(visibleAuthoredReviews, autoReviewJobs)
         : null,
-    [teamEnabled, visibleAuthoredReviews, autoReviewJobs, teamPeers]
+    [teamEnabled, visibleAuthoredReviews, autoReviewJobs]
   );
 
   // Edge-triggered auto-return to Zen Inbox whenever a NEW approval or completed task arrives while viewing Reviews

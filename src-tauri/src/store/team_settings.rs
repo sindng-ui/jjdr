@@ -9,25 +9,29 @@ Instructions:
 1. `pr-review` 스킬 기반으로 PR #{{pr_number}} ({{pr_url}})를 리뷰해줘.
 2. 전체 마크다운 리뷰 리포트를 `{{review_report_path}}` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).";
 
+pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
+pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
+pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
+pub const DEFAULT_INITIAL_LOOKBACK_HOURS: u32 = 24;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamOrchestrationSettings {
     #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
-    pub relay_url: String,
-    #[serde(default)]
-    pub team_key: String,
-    /// Bypass system/corporate HTTP proxy for direct LAN/intranet relay IP connections.
-    #[serde(default = "default_true")]
-    pub bypass_proxy: bool,
-    /// Optional manual override for corporate GHE login ID (auto-detected via `gh api user` when empty).
+    /// Optional manual override for GitHub / corporate GHE login ID (auto-detected via `gh api user` when empty).
     #[serde(default)]
     pub github_id_override: String,
-    #[serde(default)]
-    pub display_name: String,
-    /// Global pause toggle synced to relay (Layer-1 rejects incoming requests while paused).
+    /// Local pause toggle (stops starting new incoming auto-reviews while keeping Reviews tab accessible).
     #[serde(default)]
     pub auto_review_paused: bool,
+
+    /// GitHub ETag polling interval in seconds (default 60s, clamped 30..=300s).
+    #[serde(default = "default_poll_interval_secs")]
+    pub poll_interval_secs: u32,
+    /// Only auto-trigger incoming PR review requests updated within this lookback window (hours, default 24h)
+    /// so enabling auto-review never floods workers with weeks-old pending PRs.
+    #[serde(default = "default_initial_lookback_hours")]
+    pub initial_lookback_hours: u32,
 
     /// Primary AI CLI for ephemeral auto-review workers (empty = inherit project default_agent).
     #[serde(default)]
@@ -40,10 +44,10 @@ pub struct TeamOrchestrationSettings {
     #[serde(default)]
     pub fallback_model: String,
 
-    /// Global concurrent cap across all projects on this PC (1..=5).
+    /// Global concurrent cap across all projects on this PC (1..=5, default 3).
     #[serde(default = "default_global_max_workers")]
     pub global_max_auto_review_workers: u32,
-    /// Per-project concurrent cap (1..=3).
+    /// Per-project concurrent cap (1..=3, default 3).
     #[serde(default = "default_per_project_max_workers")]
     pub per_project_max_workers: u32,
     /// Ephemeral worktree cleanup timing: "on_ack" (default) | "immediate".
@@ -68,14 +72,17 @@ pub struct TeamOrchestrationSettings {
     pub reject_max_queue_size: u32,
 }
 
-fn default_true() -> bool {
-    true
+fn default_poll_interval_secs() -> u32 {
+    DEFAULT_POLL_INTERVAL_SECS
+}
+fn default_initial_lookback_hours() -> u32 {
+    DEFAULT_INITIAL_LOOKBACK_HOURS
 }
 fn default_global_max_workers() -> u32 {
-    2
+    3
 }
 fn default_per_project_max_workers() -> u32 {
-    1
+    3
 }
 fn default_ack_teardown_mode() -> String {
     "on_ack".to_string()
@@ -94,12 +101,10 @@ impl Default for TeamOrchestrationSettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            relay_url: String::new(),
-            team_key: String::new(),
-            bypass_proxy: true,
             github_id_override: String::new(),
-            display_name: String::new(),
             auto_review_paused: false,
+            poll_interval_secs: default_poll_interval_secs(),
+            initial_lookback_hours: default_initial_lookback_hours(),
             primary_agent: String::new(),
             primary_model: String::new(),
             fallback_agent: String::new(),
@@ -119,22 +124,13 @@ impl Default for TeamOrchestrationSettings {
 }
 
 impl TeamOrchestrationSettings {
-    pub fn normalized_relay_base_url(&self) -> Option<String> {
-        let trimmed = self.relay_url.trim().trim_end_matches('/');
-        if trimmed.is_empty() {
-            return None;
-        }
-        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            Some(trimmed.to_string())
-        } else {
-            Some(format!("http://{}", trimmed))
-        }
+    pub fn effective_poll_interval_secs(&self) -> u32 {
+        self.poll_interval_secs
+            .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS)
     }
 
-    pub fn is_connectable(&self) -> bool {
-        self.enabled
-            && self.normalized_relay_base_url().is_some()
-            && !self.team_key.trim().is_empty()
+    pub fn effective_lookback_hours(&self) -> u32 {
+        self.initial_lookback_hours.clamp(1, 168)
     }
 }
 
@@ -144,7 +140,7 @@ mod tests {
     use crate::store::projects::AppSettings;
 
     #[test]
-    fn legacy_settings_json_without_team_deserializes_with_safe_defaults() {
+    fn legacy_settings_json_with_or_without_relay_fields_deserializes_cleanly() {
         let legacy = r#"{
             "theme": "aurora",
             "radar_density": "balanced",
@@ -152,13 +148,21 @@ mod tests {
             "notify_on_blocked": false,
             "notify_on_done": false,
             "show_merge_overlap": true,
-            "prompt_presets": []
+            "prompt_presets": [],
+            "team": {
+                "enabled": true,
+                "relay_url": "http://10.0.0.10:8787",
+                "team_key": "secret",
+                "bypass_proxy": true,
+                "display_name": "Alice"
+            }
         }"#;
         let parsed: AppSettings = serde_json::from_str(legacy).expect("parse legacy settings");
-        assert!(!parsed.team.enabled);
-        assert!(parsed.team.bypass_proxy);
-        assert_eq!(parsed.team.global_max_auto_review_workers, 2);
-        assert_eq!(parsed.team.per_project_max_workers, 1);
+        assert!(parsed.team.enabled);
+        assert_eq!(parsed.team.poll_interval_secs, 60);
+        assert_eq!(parsed.team.initial_lookback_hours, 24);
+        assert_eq!(parsed.team.global_max_auto_review_workers, 3);
+        assert_eq!(parsed.team.per_project_max_workers, 3);
         assert_eq!(parsed.team.ack_teardown_mode, "on_ack");
         assert_eq!(parsed.team.reject_max_queue_size, 5);
         assert!(parsed.team.reject_excluded_labels.contains(&"wip".to_string()));
@@ -166,17 +170,13 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_relay_url_with_and_without_scheme() {
+    fn clamps_poll_interval_and_lookback_safely() {
         let mut s = TeamOrchestrationSettings::default();
-        s.relay_url = "  10.20.30.40:8787/ ".to_string();
-        assert_eq!(
-            s.normalized_relay_base_url().as_deref(),
-            Some("http://10.20.30.40:8787")
-        );
-        s.relay_url = "https://relay.corp.local:8443///".to_string();
-        assert_eq!(
-            s.normalized_relay_base_url().as_deref(),
-            Some("https://relay.corp.local:8443")
-        );
+        s.poll_interval_secs = 5;
+        assert_eq!(s.effective_poll_interval_secs(), 30);
+        s.poll_interval_secs = 9999;
+        assert_eq!(s.effective_poll_interval_secs(), 300);
+        s.initial_lookback_hours = 0;
+        assert_eq!(s.effective_lookback_hours(), 1);
     }
 }

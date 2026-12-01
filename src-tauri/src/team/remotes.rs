@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use relay_protocol::{normalize_github_id, normalize_repo_list, normalize_repo_url};
+use crate::team::types::{normalize_github_id, normalize_repo_list, normalize_repo_url};
 use serde::Deserialize;
 use tokio::process::Command;
 use tokio::sync::Semaphore;

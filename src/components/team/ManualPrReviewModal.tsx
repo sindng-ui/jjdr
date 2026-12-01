@@ -101,7 +101,7 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
           manual: true,
         });
         onClose();
-        setReviewPickerTarget({ candidate, maxReviewers: 2 });
+        setReviewPickerTarget({ candidate, maxReviewers: 3 });
       } catch (err) {
         showToast(`PR #${prNumber} 조회 실패: ${String(err)}`, "error");
       } finally {

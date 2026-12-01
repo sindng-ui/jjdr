@@ -19,8 +19,8 @@ import {
   listenOverlayDismissed,
   listenOverlayOpenCard,
   listenStateBatch,
+  listenTeamAuthoredChanged,
   listenTeamStateChanged,
-  listenTeamStatusChanged,
   listenTeamWorktreesDirty,
   listenWorktreeTeardownResult,
   loadPersistedBundle,
@@ -302,36 +302,28 @@ export function useHerdrSync() {
     };
   }, []);
 
-  // 2.5 Subscribe to live Team Relay connection, peer directory, and auto-review job snapshots
+  // 2.5 Subscribe to live GitHub Auto-Review poller state, authored PRs, and auto-review job snapshots
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
     let unlistenTeam: (() => void) | null = null;
-    let unlistenStatus: (() => void) | null = null;
+    let unlistenAuthored: (() => void) | null = null;
     let unlistenJobs: (() => void) | null = null;
     let unlistenDirty: (() => void) | null = null;
 
     void listenTeamStateChanged((snapshot) => {
       if (!active) return;
-      const prevConnected = useAppStore.getState().teamSnapshot?.connected ?? false;
       useAppStore.getState().setTeamSnapshot(snapshot);
-      if (snapshot.connected && !prevConnected) {
-        void listAuthoredTeamReviews()
-          .then((list) => {
-            if (active) useAppStore.getState().setAuthoredReviews(list);
-          })
-          .catch(() => {});
-      }
     }).then((fn) => {
       if (active) unlistenTeam = fn;
       else fn();
     });
 
-    void listenTeamStatusChanged((evt) => {
+    void listenTeamAuthoredChanged((list) => {
       if (!active) return;
-      useAppStore.getState().applyTeamStatusEvent(evt);
+      useAppStore.getState().setAuthoredReviews(list);
     }).then((fn) => {
-      if (active) unlistenStatus = fn;
+      if (active) unlistenAuthored = fn;
       else fn();
     });
 
@@ -366,7 +358,7 @@ export function useHerdrSync() {
     return () => {
       active = false;
       if (unlistenTeam) unlistenTeam();
-      if (unlistenStatus) unlistenStatus();
+      if (unlistenAuthored) unlistenAuthored();
       if (unlistenJobs) unlistenJobs();
       if (unlistenDirty) unlistenDirty();
     };
