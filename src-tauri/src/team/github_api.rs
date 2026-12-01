@@ -57,6 +57,8 @@ pub struct GhRestPull {
     #[serde(default)]
     pub title: String,
     #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
     pub state: String,
     #[serde(default)]
     pub draft: bool,
@@ -480,6 +482,57 @@ impl GithubApiClient {
             let code = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
             return Err(format!("GitHub HTTP {}: {}", code, text.chars().take(200).collect::<String>()));
+        }
+        let pulls_url = format!(
+            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30",
+            base, owner, repo
+        );
+        self.clear_etag_for_url(&pulls_url);
+        Ok(())
+    }
+
+    pub async fn fetch_pr_body(&self, norm_repo: &str, pr_number: u64) -> Result<String, String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let url = format!("{}/repos/{}/{}/pulls/{}", base, owner, repo, pr_number);
+        match self.get_json_with_etag::<GhRestPull>(&host, &url, false).await? {
+            EtagFetch::Modified(pr) => Ok(pr.body.unwrap_or_default()),
+            EtagFetch::NotModified => Ok(String::new()),
+        }
+    }
+
+    pub async fn update_pr_body(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+        body: &str,
+    ) -> Result<(), String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let url = format!("{}/repos/{}/{}/pulls/{}", base, owner, repo, pr_number);
+        let token = self.resolve_token(&host).await?;
+        let resp = self
+            .http
+            .patch(&url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "body": body }))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to update PR body marker: {}", e))?;
+
+        self.update_rate_limit_headers(resp.headers());
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "GitHub HTTP {} updating PR body: {}",
+                code,
+                text.chars().take(180).collect::<String>()
+            ));
         }
         let pulls_url = format!(
             "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30",

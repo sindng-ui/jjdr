@@ -52,11 +52,12 @@ describe("teamReviews utilities", () => {
     expect(readonlyView).toBeNull();
   });
 
-  it("merges and sorts GitHub reviewers pinning recent picks first, excluding self, and deduplicating", () => {
+  it("merges and sorts GitHub reviewers pinning favorites then recent picks first, excluding self, and deduplicating", () => {
     const repoList = [
       makeCandidate("alice"),
       makeCandidate("dave"),
       makeCandidate("bob"),
+      makeCandidate("erin"),
     ];
     const searchList = [
       makeCandidate("bob", "search"),
@@ -66,12 +67,14 @@ describe("teamReviews utilities", () => {
       repoList,
       searchList,
       ["dave"],
-      "alice"
+      "alice",
+      ["erin"]
     );
-    expect(sorted.map((x) => x.login)).toEqual(["dave", "bob", "charlie"]);
-    expect(sorted[0].isRecent).toBe(true);
-    expect(sorted[1].source).toBe("collaborator");
-    expect(sorted[2].source).toBe("search");
+    expect(sorted.map((x) => x.login)).toEqual(["erin", "dave", "bob", "charlie"]);
+    expect(sorted[0].isFavorite).toBe(true);
+    expect(sorted[1].isRecent).toBe(true);
+    expect(sorted[2].source).toBe("collaborator");
+    expect(sorted[3].source).toBe("search");
   });
 
   it("formats GitHub review status chips accurately", () => {

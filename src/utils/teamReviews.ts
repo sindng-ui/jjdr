@@ -83,6 +83,49 @@ export function detectPrCreatedSignal(
 }
 
 const RECENT_REVIEWERS_STORAGE_KEY = "jjdr.recent_github_reviewers.v1";
+const FAVORITE_REVIEWERS_STORAGE_KEY = "jjdr.favorite_github_reviewers.v1";
+
+/** Read pinned favorite GitHub reviewer handles for a given normalized repo URL. */
+export function readFavoriteReviewers(repoUrl: string): string[] {
+  try {
+    const key = normalizeRepoKey(repoUrl);
+    if (!key) return [];
+    const raw = window.localStorage.getItem(FAVORITE_REVIEWERS_STORAGE_KEY);
+    if (!raw) return [];
+    const map = JSON.parse(raw) as Record<string, string[]>;
+    const list = map?.[key];
+    return Array.isArray(list) ? list.map(normalizeGithubHandle).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Toggle a verified GitHub reviewer handle in per-repo favorites (up to 8 per repo). */
+export function toggleFavoriteReviewer(repoUrl: string, handle: string): string[] {
+  const norm = normalizeGithubHandle(handle);
+  const key = normalizeRepoKey(repoUrl);
+  if (!key || !norm) return readFavoriteReviewers(repoUrl);
+  try {
+    const raw = window.localStorage.getItem(FAVORITE_REVIEWERS_STORAGE_KEY);
+    const map: Record<string, string[]> = raw
+      ? (JSON.parse(raw) as Record<string, string[]>)
+      : {};
+    const prev = Array.isArray(map[key])
+      ? map[key].map(normalizeGithubHandle).filter(Boolean)
+      : [];
+    let next: string[];
+    if (prev.includes(norm)) {
+      next = prev.filter((id) => id !== norm);
+    } else {
+      next = [...prev, norm].slice(0, 8);
+    }
+    map[key] = next;
+    window.localStorage.setItem(FAVORITE_REVIEWERS_STORAGE_KEY, JSON.stringify(map));
+    return next;
+  } catch {
+    return readFavoriteReviewers(repoUrl);
+  }
+}
 
 /** Read recently selected GitHub reviewer handles for a given normalized repo URL. */
 export function readRecentReviewers(repoUrl: string): string[] {
@@ -123,25 +166,35 @@ export function recordRecentReviewers(repoUrl: string, handles: string[]): void 
 
 /**
  * Merge and sort verified GitHub reviewer candidates:
- * 1) Recently picked for this repo
- * 2) Repo collaborators / assignees
- * 3) Live GitHub search matches
+ * 1) Pinned Favorites (★) for this repo
+ * 2) Recently picked for this repo
+ * 3) Repo collaborators / assignees
+ * 4) Live GitHub search matches
  * Always excludes `myGithubId` and deduplicates by lowercase handle.
  */
 export function mergeAndSortReviewerCandidates(
   repoCandidates: readonly GithubReviewerCandidate[],
   searchCandidates: readonly GithubReviewerCandidate[],
   recentHandles: readonly string[],
-  myGithubId?: string | null
-): Array<GithubReviewerCandidate & { isRecent: boolean }> {
+  myGithubId?: string | null,
+  favoriteHandles: readonly string[] = []
+): Array<GithubReviewerCandidate & { isRecent: boolean; isFavorite: boolean }> {
   const me = normalizeGithubHandle(myGithubId);
+  const favOrder = new Map<string, number>();
+  favoriteHandles.forEach((h, idx) => {
+    const norm = normalizeGithubHandle(h);
+    if (norm && norm !== me && !favOrder.has(norm)) favOrder.set(norm, idx);
+  });
   const recentOrder = new Map<string, number>();
   recentHandles.forEach((h, idx) => {
     const norm = normalizeGithubHandle(h);
     if (norm && !recentOrder.has(norm)) recentOrder.set(norm, idx);
   });
 
-  const byLogin = new Map<string, GithubReviewerCandidate & { isRecent: boolean }>();
+  const byLogin = new Map<
+    string,
+    GithubReviewerCandidate & { isRecent: boolean; isFavorite: boolean }
+  >();
   for (const item of [...repoCandidates, ...searchCandidates]) {
     const login = normalizeGithubHandle(item.login);
     if (!login || login === me) continue;
@@ -150,15 +203,23 @@ export function mergeAndSortReviewerCandidates(
       ...item,
       login,
       isRecent: recentOrder.has(login),
+      isFavorite: favOrder.has(login),
     });
   }
 
   return Array.from(byLogin.values()).sort((a, b) => {
+    const fa = favOrder.get(a.login);
+    const fb = favOrder.get(b.login);
+    if (fa !== undefined && fb !== undefined) return fa - fb;
+    if (fa !== undefined) return -1;
+    if (fb !== undefined) return 1;
+
     const ra = recentOrder.get(a.login);
     const rb = recentOrder.get(b.login);
     if (ra !== undefined && rb !== undefined) return ra - rb;
     if (ra !== undefined) return -1;
     if (rb !== undefined) return 1;
+
     const sa = a.source === "search" ? 1 : 0;
     const sb = b.source === "search" ? 1 : 0;
     if (sa !== sb) return sa - sb;

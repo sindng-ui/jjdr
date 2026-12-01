@@ -14,7 +14,7 @@ describe("teamSettings utilities", () => {
     const def = normalizeTeamSettings(undefined);
     expect(def.enabled).toBe(false);
     expect(def.poll_interval_secs).toBe(60);
-    expect(def.initial_lookback_hours).toBe(24);
+    expect(def.enabled_since_ms).toBeNull();
     expect(def.global_max_auto_review_workers).toBe(3);
     expect(def.per_project_max_workers).toBe(3);
     expect(def.ack_teardown_mode).toBe("on_ack");
@@ -23,13 +23,13 @@ describe("teamSettings utilities", () => {
     const clamped = normalizeTeamSettings({
       enabled: true,
       poll_interval_secs: 5,
-      initial_lookback_hours: 999,
+      enabled_since_ms: 1764601200000,
       global_max_auto_review_workers: 99,
       per_project_max_workers: 0,
       reject_max_queue_size: 100,
     });
     expect(clamped.poll_interval_secs).toBe(30);
-    expect(clamped.initial_lookback_hours).toBe(168);
+    expect(clamped.enabled_since_ms).toBe(1764601200000);
     expect(clamped.global_max_auto_review_workers).toBe(5);
     expect(clamped.per_project_max_workers).toBe(1);
     expect(clamped.reject_max_queue_size).toBe(20);

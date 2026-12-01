@@ -9,7 +9,6 @@ Instructions:
 2. 전체 마크다운 리뷰 리포트를 \`{{review_report_path}}\` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).`;
 
 export const DEFAULT_POLL_INTERVAL_SECS = 60;
-export const DEFAULT_INITIAL_LOOKBACK_HOURS = 24;
 
 export const REVIEW_PROMPT_VARIABLES = [
   { token: "{{pr_number}}", desc: "PR #" },
@@ -29,7 +28,7 @@ export function createDefaultTeamSettings(): TeamOrchestrationSettings {
     github_id_override: "",
     auto_review_paused: false,
     poll_interval_secs: DEFAULT_POLL_INTERVAL_SECS,
-    initial_lookback_hours: DEFAULT_INITIAL_LOOKBACK_HOURS,
+    enabled_since_ms: null,
     primary_agent: "",
     primary_model: "",
     fallback_agent: "",
@@ -63,12 +62,10 @@ export function normalizeTeamSettings(
       300,
       def.poll_interval_secs
     ),
-    initial_lookback_hours: clampInt(
-      raw.initial_lookback_hours,
-      1,
-      168,
-      def.initial_lookback_hours
-    ),
+    enabled_since_ms:
+      typeof raw.enabled_since_ms === "number" && Number.isFinite(raw.enabled_since_ms)
+        ? raw.enabled_since_ms
+        : null,
     primary_agent: typeof raw.primary_agent === "string" ? raw.primary_agent : "",
     primary_model: typeof raw.primary_model === "string" ? raw.primary_model : "",
     fallback_agent:

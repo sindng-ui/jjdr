@@ -161,7 +161,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
             ? replaceRequestId ?? item.request.request_id
             : undefined,
           replaceReviewerId,
-          maxReviewers: replaceReviewerId ? 1 : 3,
+          maxReviewers: replaceReviewerId ? 1 : 4,
         });
       } catch (err) {
         showToast(`PR 조회 실패: ${String(err)}`, "error");

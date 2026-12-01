@@ -80,3 +80,28 @@ Date: 2026-12-01
 - Authored PR event (`jjdr:team-authored-changed`) emitted only on actual state diff.
 - Zero `backdrop-blur` CSS added; all new/updated components wrapped in `React.memo` with `useMemo`/`useCallback`.
 - All modified and created files stay well below the 900-line ceiling (largest: `TeamOrchestrationSettingsTab.tsx` 794 lines, `poller.rs` 711 lines, `orchestrator.rs` 687 lines).
+
+
+============================================================
+4. Phase B Follow-up Verification (2026-12-02)
+============================================================
+[Implemented]
+1. Pre-enable review flood prevention (`enabled_since_ms` + `baseline.rs`):
+   - `commands/system.rs` records `enabled_since_ms` on `enabled: false -> true` transition and triggers immediate ETag-cleared baseline poll.
+   - `team/baseline.rs` persists `%APPDATA%/jjdr/auto_review_baseline.json` capturing every pre-existing open `(repo_url, pr_number, head_sha)` on each repo's first poll per enable session (with 5s clock-skew grace).
+   - Removed `initial_lookback_hours` from settings & UI (legacy JSON still deserializes cleanly).
+2. `jjdr`-only auto-review gate via hidden PR body marker (`marker.rs`):
+   - `submit_team_review_request` patches PR body with invisible `<!-- jjdr:auto-review {"v":1,"reviewers":[...],"sha":"...","ts":...} -->` (works even when PR was created earlier on GitHub Web/CLI and works on forked repos).
+   - `cancel_authored_team_review` removes the reviewer from the hidden marker (strips cleanly when empty).
+   - `poller.rs` (`extract_incoming_request_for_me`) rejects any PR lacking a `jjdr` marker for `my_github_id` while allowing 2nd/3rd review rounds on new commits.
+3. Fast per-repo ★ Favorite reviewers (individual 1-click chips, NO "Select All" button):
+   - `teamReviews.ts`: `readFavoriteReviewers` / `toggleFavoriteReviewer`, sorting Favorites -> Recent -> Collaborators/Assignees -> Search.
+   - `ReviewerPickerModal.tsx`: ★ pin toggle on each row + compact top quick-pick strip for 1-click-per-teammate selection (`maxReviewers` default 4).
+
+[Verification Results]
+- cargo check --manifest-path src-tauri/Cargo.toml : PASS (0 errors, 0 code warnings)
+- cargo test --manifest-path src-tauri/Cargo.toml --lib : PASS (114 passed; 0 failed)
+- npm run test : PASS (33 test files, 145 tests passed)
+- npm run build (tsc && vite build) : PASS (0 errors, built in 4.99s)
+- File size check: all modified files < 900 lines (poller.rs 880, TeamOrchestrationSettingsTab.tsx 816, ReviewerPickerModal.tsx 680, marker.rs 191, baseline.rs 159)
+- Zero `backdrop-blur` added.

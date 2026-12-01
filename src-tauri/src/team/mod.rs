@@ -1,8 +1,10 @@
 pub mod author;
+pub mod baseline;
 pub mod github_api;
 pub mod identity;
 pub mod jobs;
 pub mod lifecycle;
+pub mod marker;
 pub mod orchestrator;
 pub mod poller;
 pub mod recovery;

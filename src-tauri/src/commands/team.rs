@@ -14,6 +14,7 @@ use crate::team::author::{
     SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
 };
 use crate::team::jobs::AutoReviewJob;
+use crate::team::marker::{remove_reviewer_from_jjdr_marker, upsert_jjdr_review_marker};
 use crate::team::remotes::{extract_repo_url_from_pr_url, resolve_author_candidate_repos};
 use crate::team::reviewers::{list_assignable_repo_reviewers, search_github_reviewers_for_repo};
 use crate::team::types::{
@@ -318,6 +319,34 @@ pub async fn submit_team_review_request(
         return Err(format!("GitHub reviewer assignment failed: {}", err));
     }
 
+    // Embed hidden `<!-- jjdr:auto-review {...} -->` marker in PR body so ONLY reviews
+    // requested through jjdr trigger automatic AI reviews on reviewer PCs (even when the PR
+    // was created earlier on GitHub Web / CLI before requesting review from jjdr).
+    let now_ms = Utc::now().timestamp_millis();
+    let body_res = match state
+        .team_poller
+        .api()
+        .fetch_pr_body(&norm_repo, input.pr_number)
+        .await
+    {
+        Ok(current_body) => {
+            let next_body =
+                upsert_jjdr_review_marker(&current_body, &reviewers, &input.head_sha, now_ms);
+            state
+                .team_poller
+                .api()
+                .update_pr_body(&norm_repo, input.pr_number, &next_body)
+                .await
+        }
+        Err(err) => Err(err),
+    };
+    if let Err(err) = body_res {
+        return Err(format!(
+            "Reviewers were assigned on GitHub, but failed to tag PR for jjdr auto-review: {}",
+            err
+        ));
+    }
+
     let key = make_prompted_pr_key(&norm_repo, input.pr_number, &input.head_sha);
     if let Ok(mut guard) = state.prompted_prs.lock() {
         guard.mark(key);
@@ -451,8 +480,29 @@ pub async fn cancel_authored_team_review(
     state
         .team_poller
         .api()
-        .remove_pr_reviewers(&norm_repo, pr_number, &[reviewer])
+        .remove_pr_reviewers(&norm_repo, pr_number, std::slice::from_ref(&reviewer))
         .await?;
+
+    // Best-effort: remove cancelled reviewer from hidden jjdr PR body marker too
+    if let Ok(current_body) = state
+        .team_poller
+        .api()
+        .fetch_pr_body(&norm_repo, pr_number)
+        .await
+    {
+        let next_body = remove_reviewer_from_jjdr_marker(
+            &current_body,
+            &reviewer,
+            Utc::now().timestamp_millis(),
+        );
+        if next_body != current_body {
+            let _ = state
+                .team_poller
+                .api()
+                .update_pr_body(&norm_repo, pr_number, &next_body)
+                .await;
+        }
+    }
 
     let poller = Arc::clone(&state.team_poller);
     let store = Arc::clone(&state.store);

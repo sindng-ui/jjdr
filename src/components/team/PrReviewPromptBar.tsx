@@ -20,7 +20,7 @@ export const PrReviewPromptBar = React.memo(function PrReviewPromptBar() {
     setPendingPrReviewPrompt(null);
     setReviewPickerTarget({
       candidate,
-      maxReviewers: 3,
+      maxReviewers: 4,
     });
   };
 

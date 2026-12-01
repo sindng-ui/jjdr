@@ -76,7 +76,7 @@ pub fn run() {
     let gemini_bridge = GeminiBridgeRuntime::new();
     let store = Arc::new(PersistenceStore::new());
     let github_api = Arc::new(GithubApiClient::new());
-    let team_poller = GithubReviewPoller::new(github_api);
+    let team_poller = GithubReviewPoller::new(store.local_dir(), github_api);
     let prompted_prs = PromptedPrStore::load(store.local_dir());
     let auto_review = AutoReviewOrchestrator::new(
         store.local_dir(),

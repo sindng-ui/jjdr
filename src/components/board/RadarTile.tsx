@@ -386,7 +386,7 @@ export const RadarTile = React.memo(function RadarTile({
                         );
                         return;
                       }
-                      setReviewPickerTarget({ candidate, maxReviewers: 3 });
+                      setReviewPickerTarget({ candidate, maxReviewers: 4 });
                     })
                     .catch((err) => {
                       showToast(

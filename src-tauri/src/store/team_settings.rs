@@ -12,7 +12,6 @@ Instructions:
 pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
 pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
 pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
-pub const DEFAULT_INITIAL_LOOKBACK_HOURS: u32 = 24;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamOrchestrationSettings {
@@ -28,10 +27,11 @@ pub struct TeamOrchestrationSettings {
     /// GitHub ETag polling interval in seconds (default 60s, clamped 30..=300s).
     #[serde(default = "default_poll_interval_secs")]
     pub poll_interval_secs: u32,
-    /// Only auto-trigger incoming PR review requests updated within this lookback window (hours, default 24h)
-    /// so enabling auto-review never floods workers with weeks-old pending PRs.
-    #[serde(default = "default_initial_lookback_hours")]
-    pub initial_lookback_hours: u32,
+    /// Epoch ms timestamp when Auto-Review was enabled on this PC.
+    /// Review requests created before this timestamp (or present in the initial baseline snapshot)
+    /// are never auto-triggered so enabling Auto-Review never floods workers with older PRs.
+    #[serde(default)]
+    pub enabled_since_ms: Option<i64>,
 
     /// Primary AI CLI for ephemeral auto-review workers (empty = inherit project default_agent).
     #[serde(default)]
@@ -75,9 +75,6 @@ pub struct TeamOrchestrationSettings {
 fn default_poll_interval_secs() -> u32 {
     DEFAULT_POLL_INTERVAL_SECS
 }
-fn default_initial_lookback_hours() -> u32 {
-    DEFAULT_INITIAL_LOOKBACK_HOURS
-}
 fn default_global_max_workers() -> u32 {
     3
 }
@@ -104,7 +101,7 @@ impl Default for TeamOrchestrationSettings {
             github_id_override: String::new(),
             auto_review_paused: false,
             poll_interval_secs: default_poll_interval_secs(),
-            initial_lookback_hours: default_initial_lookback_hours(),
+            enabled_since_ms: None,
             primary_agent: String::new(),
             primary_model: String::new(),
             fallback_agent: String::new(),
@@ -127,10 +124,6 @@ impl TeamOrchestrationSettings {
     pub fn effective_poll_interval_secs(&self) -> u32 {
         self.poll_interval_secs
             .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS)
-    }
-
-    pub fn effective_lookback_hours(&self) -> u32 {
-        self.initial_lookback_hours.clamp(1, 168)
     }
 }
 
@@ -160,7 +153,7 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(legacy).expect("parse legacy settings");
         assert!(parsed.team.enabled);
         assert_eq!(parsed.team.poll_interval_secs, 60);
-        assert_eq!(parsed.team.initial_lookback_hours, 24);
+        assert_eq!(parsed.team.enabled_since_ms, None);
         assert_eq!(parsed.team.global_max_auto_review_workers, 3);
         assert_eq!(parsed.team.per_project_max_workers, 3);
         assert_eq!(parsed.team.ack_teardown_mode, "on_ack");
@@ -170,13 +163,11 @@ mod tests {
     }
 
     #[test]
-    fn clamps_poll_interval_and_lookback_safely() {
+    fn clamps_poll_interval_safely() {
         let mut s = TeamOrchestrationSettings::default();
         s.poll_interval_secs = 5;
         assert_eq!(s.effective_poll_interval_secs(), 30);
         s.poll_interval_secs = 9999;
         assert_eq!(s.effective_poll_interval_secs(), 300);
-        s.initial_lookback_hours = 0;
-        assert_eq!(s.effective_lookback_hours(), 1);
     }
 }

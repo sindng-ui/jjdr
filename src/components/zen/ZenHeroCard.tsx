@@ -121,7 +121,7 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
       }
       useUiStore
         .getState()
-        .setReviewPickerTarget({ candidate, maxReviewers: 3 });
+        .setReviewPickerTarget({ candidate, maxReviewers: 4 });
     } catch (err) {
       useUiStore
         .getState()

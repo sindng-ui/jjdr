@@ -22,8 +22,11 @@ import {
 import type { GithubReviewerCandidate } from "../../types/domain";
 import {
   mergeAndSortReviewerCandidates,
+  normalizeGithubHandle,
+  readFavoriteReviewers,
   readRecentReviewers,
   recordRecentReviewers,
+  toggleFavoriteReviewer,
 } from "../../utils/teamReviews";
 
 /**
@@ -40,6 +43,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [favoriteHandles, setFavoriteHandles] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [repoCandidates, setRepoCandidates] = useState<GithubReviewerCandidate[]>([]);
   const [searchCandidates, setSearchCandidates] = useState<GithubReviewerCandidate[]>([]);
@@ -49,7 +53,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const [submitting, setSubmitting] = useState(false);
 
   const searchGenRef = useRef(0);
-  const maxReviewers = target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 3);
+  const maxReviewers = target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 4);
   const isReplaceMode = Boolean(target?.replaceReviewerId);
 
   const myGithubId =
@@ -72,10 +76,11 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     []
   );
 
-  // Load assignable reviewers immediately when modal opens
+  // Load assignable reviewers & per-repo favorites immediately when modal opens
   useEffect(() => {
     if (!target) return;
     setSelectedIds([]);
+    setFavoriteHandles(readFavoriteReviewers(target.candidate.repo_url));
     setQuery("");
     setSearchCandidates([]);
     setSubmitting(false);
@@ -137,13 +142,19 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     [target]
   );
 
+  const favoriteQuickPicks = useMemo(() => {
+    const me = normalizeGithubHandle(myGithubId);
+    return favoriteHandles.filter((h) => h && h !== me);
+  }, [favoriteHandles, myGithubId]);
+
   const visibleCandidates = useMemo(() => {
     if (!target) return [];
     const merged = mergeAndSortReviewerCandidates(
       repoCandidates,
       searchCandidates,
       recentHandles,
-      myGithubId
+      myGithubId,
+      favoriteHandles
     );
     const q = query.trim().replace(/^@/, "").toLowerCase();
     if (!q) return merged;
@@ -152,7 +163,25 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         item.login.toLowerCase().includes(q) ||
         (item.name ?? "").toLowerCase().includes(q)
     );
-  }, [target, repoCandidates, searchCandidates, recentHandles, myGithubId, query]);
+  }, [
+    target,
+    repoCandidates,
+    searchCandidates,
+    recentHandles,
+    myGithubId,
+    favoriteHandles,
+    query,
+  ]);
+
+  const handleToggleFavorite = useCallback(
+    (login: string, e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (!target) return;
+      const updated = toggleFavoriteReviewer(target.candidate.repo_url, login);
+      setFavoriteHandles(updated);
+    },
+    [target]
+  );
 
   if (!target) return null;
   const { candidate } = target;
@@ -346,8 +375,55 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
             </span>
           </div>
 
+          {/* Pinned Favorites quick-pick strip (1-click per teammate, no select-all) */}
+          {favoriteQuickPicks.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-bold shrink-0"
+                style={{ color: "var(--warn-fg)" }}
+              >
+                <Star className="w-3 h-3 fill-current" />
+                즐겨찾기
+              </span>
+              {favoriteQuickPicks.map((login) => {
+                const isSelected = selectedIds.includes(login);
+                const atCap =
+                  !isSelected &&
+                  selectedIds.length >= maxReviewers &&
+                  maxReviewers > 1;
+                return (
+                  <button
+                    key={login}
+                    type="button"
+                    disabled={atCap}
+                    onClick={() => toggleReviewer(login)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold font-mono-code cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    style={{
+                      background: isSelected
+                        ? "var(--accent)"
+                        : "var(--warn-soft)",
+                      border: isSelected
+                        ? "1px solid var(--accent-border)"
+                        : "1px solid var(--divider)",
+                      color: isSelected ? "#ffffff" : "var(--text-primary)",
+                    }}
+                  >
+                    {isSelected && <Check className="w-3 h-3" />}
+                    <span>@{login}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {selectedIds.length > 0 && (
             <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className="text-[10px] font-semibold shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                선택됨:
+              </span>
               {selectedIds.map((id) => (
                 <button
                   key={id}
@@ -424,12 +500,23 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                 selectedIds.length >= maxReviewers &&
                 maxReviewers > 1;
               return (
-                <button
+                <div
                   key={item.login}
-                  type="button"
-                  disabled={atCap}
-                  onClick={() => toggleReviewer(item.login)}
-                  className="w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-opacity cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  role="button"
+                  tabIndex={atCap ? -1 : 0}
+                  aria-disabled={atCap}
+                  onClick={() => {
+                    if (!atCap) toggleReviewer(item.login);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!atCap && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      toggleReviewer(item.login);
+                    }
+                  }}
+                  className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-2 transition-opacity ${
+                    atCap ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+                  }`}
                   style={{
                     background: isSelected
                       ? "var(--accent-soft)"
@@ -481,15 +568,14 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-semibold">
-                    {item.isRecent && (
+                    {item.isRecent && !item.isFavorite && (
                       <span
                         className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full"
                         style={{
-                          background: "var(--warn-soft)",
-                          color: "var(--warn-fg)",
+                          background: "var(--pill-bg)",
+                          color: "var(--text-secondary)",
                         }}
                       >
-                        <Star className="w-2.5 h-2.5" />
                         Recent
                       </span>
                     )}
@@ -512,8 +598,32 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                         ? "Assignable"
                         : "GitHub Search"}
                     </span>
+                    <button
+                      type="button"
+                      onClick={(e) => handleToggleFavorite(item.login, e)}
+                      title={
+                        item.isFavorite
+                          ? "즐겨찾기에서 해제"
+                          : "자주 리뷰 요청하는 동료로 즐겨찾기 고정"
+                      }
+                      className="p-1 rounded-lg cursor-pointer hover:opacity-80"
+                      style={{
+                        background: item.isFavorite
+                          ? "var(--warn-soft)"
+                          : "transparent",
+                        color: item.isFavorite
+                          ? "var(--warn-fg)"
+                          : "var(--text-faint)",
+                      }}
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          item.isFavorite ? "fill-current" : ""
+                        }`}
+                      />
+                    </button>
                   </div>
-                </button>
+                </div>
               );
             })
           )}

@@ -298,7 +298,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <span
@@ -347,30 +347,11 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
               />
             </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                자동 수신 최근 기준 (시간 · 1~168)
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={168}
-                value={team.initial_lookback_hours}
-                onChange={(e) =>
-                  patchTeam({ initial_lookback_hours: Number(e.target.value) })
-                }
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-              `gh auth login` 토큰을 재사용하며 변경 없는 레포는 HTTP 304로 API 한도를 소모하지 않습니다. Fork 레포도 upstream 자동 감지됩니다.
+              활성화 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (활성화 이전·GitHub 웹 수동 지정 PR 자동 제외 · Fork 레포 upstream 자동 감지).
             </span>
 
             <button

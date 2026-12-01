@@ -136,7 +136,7 @@ export interface TeamOrchestrationSettings {
   github_id_override: string;
   auto_review_paused: boolean;
   poll_interval_secs: number;
-  initial_lookback_hours: number;
+  enabled_since_ms?: number | null;
   primary_agent: string;
   primary_model: string;
   fallback_agent: string;
