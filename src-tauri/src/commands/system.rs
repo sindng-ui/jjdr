@@ -19,10 +19,15 @@ pub async fn get_herdr_health(state: State<'_, AppState>) -> Result<HerdrHealth,
 
 #[tauri::command]
 pub async fn reconnect_herdr(state: State<'_, AppState>) -> Result<HerdrHealth, String> {
-    // Disconnect cleanly so the supervisor reconnects and re-subscribes `events.subscribe` immediately,
-    // or establish connection directly if currently idle.
-    let _ = state.herdr.connect().await;
-    state.hub.sync_terminals_now(&state.herdr).await;
+    // Route all reconnects through the supervisor so `events.subscribe` is always re-established
+    // without racing a parallel `hc connect` child process.
+    let mut seq_rx = state.hub.subscribe_reconnect_seq();
+    state.herdr.disconnect().await;
+    state.hub.request_reconnect();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(6), seq_rx.changed()).await;
+    if state.herdr.is_connected().await {
+        state.hub.sync_terminals_now(&state.herdr).await;
+    }
     Ok(state.herdr.health().await)
 }
 

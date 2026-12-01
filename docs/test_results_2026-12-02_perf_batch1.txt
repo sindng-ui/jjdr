@@ -1,0 +1,29 @@
+jjdr Batch 1 성능 및 안정성 개선 테스트 결과 (2026-12-02)
+==========================================================
+
+1. 적용 내역 요약
+- [Rust] commands/files.rs: read_text_file 2MB 스트리밍 캡 (File::open + take(MAX_READ_BYTES + 1)) 적용으로 대용량 파일 OOM 방지
+- [Rust] git/inspect.rs: get_worktree_diff 256KB 스트리밍 캡 + 조기 프로세스 종료 + 한글 멀티바이트 UTF-8 경계 안전 절삭 (truncate_utf8_bytes) + 단위 테스트 추가
+- [Rust] team/orchestrator.rs, lifecycle.rs: terminal.kill 파라미터 "address" -> "terminal" 수정 및 terminal.rm 추가 (좀비 자동 리뷰 터미널 누수 해결)
+- [Rust] team/recovery.rs, git/worktree.rs: 부팅 6초 후 고아 워크트리 정리를 팀 활성/작업 존재 시에만 수행하고 경량 list_worktree_paths_only(git worktree list --porcelain 단독) 사용
+- [Rust] herdr/client.rs: register_channel 원자적 잠금 순서(channels.write -> early_frames.lock) 및 closed_channels(상한 64) 추가로 프레임 유실/누수 방지
+- [Rust] herdr/events.rs, commands/system.rs: reconnect_herdr를 슈퍼바이저 Notify + watch::Sender 경로로 통합(이중 연결 경합/구독 누락 해결) 및 영구 오류 60초 백오프 적용
+- [Rust+TS] attach.rs, useXtermSession.ts: Tauri PTY 이벤트 리스너 마운트 1회 등록(빠른 탭 전환 누수 제거) 및 양단 resize/focus 중복 프레임 차단
+- [TS] htmlEscape.ts, fileTypes.ts, QuickFileModal.tsx, codeHighlighter.ts, markdownRenderer.ts: 순환/번들 누수 분리로 초기 메인 번들 ~102KB 절감 (840KB -> 738.77KB)
+- [TS] codeHighlighter.ts: JSON/YAML/TOML O(N²) 슬라이싱 제거(O(1) 룩어헤드), 단일문자 switch 이스케이프, 4000자 초과 줄 폴백 및 테스트 추가
+- [TS] CodeViewerBody.tsx, CodeViewerModal.tsx, useCodeNavigationHistory.ts: wordWrap 가상화(@tanstack/react-virtual measureElement), 줄별 구문 강조 캐시, ctrl-jump-ready DOM class 전환, useCodeNavigationHistory useMemo, 심볼 인덱스 구독 의존성 최적화
+- [Docs] APP_MAP.md 업데이트 완료
+
+2. 실행 테스트 결과
+- Vitest (`npm test`):
+  - Test Files: 34 passed (34)
+  - Tests: 152 passed (152)
+  - 신규/보강 테스트 포함: codeHighlighter.test.ts (3 tests passed)
+- TypeScript + Vite Production Build (`npm run build`):
+  - `tsc` 타입 체크 통과 (0 errors)
+  - `vite build` 성공 (3308 modules transformed, 22.16s)
+  - 메인 엔트리 번들 `dist/assets/index-C--LaDEk.js`: 738.77 kB (gzip: 198.47 kB)
+  - 코드 스플리팅 분리 확인: `githubMarkdown-B_YJnWk8.js` (92.93 kB), `codeHighlighter-mNnm12kh.js` (7.88 kB)
+- Rust Cargo Tests (`cargo test --manifest-path src-tauri/Cargo.toml`):
+  - `jjdr_lib` unittests: 121 passed, 0 failed, 0 ignored
+  - 신규 테스트 포함: `git::inspect::tests::truncate_utf8_bytes_never_splits_multibyte_korean_char` ok

@@ -57,7 +57,6 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(false);
-  const [ctrlHeld, setCtrlHeld] = useState(false);
   const [activeLine, setActiveLine] = useState<number>(1);
   const [landedLine, setLandedLine] = useState<number | null>(null);
 
@@ -67,6 +66,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
   const [findCursor, setFindCursor] = useState(0);
   const findInputRef = useRef<HTMLInputElement>(null);
   const scrollParentRef = useRef<HTMLDivElement>(null);
+  const modalContainerRef = useRef<HTMLDivElement>(null);
 
   // Symbol jump & Outline (Ctrl+Shift+O)
   const [symbolStatus, setSymbolStatus] = useState<SymbolIndexStatus | null>(null);
@@ -105,7 +105,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       setPickerState(null);
       setOutlineOpen(false);
       setLandedLine(null);
-      setCtrlHeld(false);
+      modalContainerRef.current?.classList.remove("ctrl-jump-ready");
       navHistory.reset();
       return;
     }
@@ -117,7 +117,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
 
   // Subscribe to background symbol index status for current project (only when enabled)
   useEffect(() => {
-    if (!target || !target.projectId || !symbolIndexEnabled) {
+    if (!target?.projectId || !symbolIndexEnabled) {
       setSymbolStatus(null);
       return;
     }
@@ -145,7 +145,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       cancelled = true;
       unlisten?.();
     };
-  }, [target?.projectId, target, symbolIndexEnabled]);
+  }, [target?.projectId, symbolIndexEnabled]);
 
   const lang = useMemo(
     () => (target ? detectCodeLanguage(target.relativePath) : "plain"),
@@ -187,17 +187,16 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       const idx = Math.min(Math.max(0, lineNo - 1), lines.length - 1);
       setActiveLine(idx + 1);
       setLandedLine(idx);
-      if (wordWrap) {
-        const el = scrollParentRef.current?.querySelector<HTMLElement>(
-          `[data-code-line="${idx}"]`
-        );
-        el?.scrollIntoView({ block: "center" });
-      } else {
-        rowVirtualizer.scrollToIndex(idx, { align: "center" });
-      }
+      rowVirtualizer.scrollToIndex(idx, { align: "center" });
     },
-    [lines.length, wordWrap, rowVirtualizer]
+    [lines.length, rowVirtualizer]
   );
+
+  useEffect(() => {
+    if (!resizing) {
+      rowVirtualizer.measure();
+    }
+  }, [wordWrap, resizing, rowVirtualizer]);
 
   useEffect(() => {
     if (!target?.initialLine || loading || lines.length === 0) return;
@@ -375,7 +374,9 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       const uiState = useUiStore.getState();
       if (uiState.workspaceSearchOpen || uiState.quickFileOpen) return;
 
-      if (e.key === "Control" || e.key === "Meta") setCtrlHeld(true);
+      if (e.key === "Control" || e.key === "Meta") {
+        modalContainerRef.current?.classList.add("ctrl-jump-ready");
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key.toLowerCase() === "o" || e.code === "KeyO")) {
         e.preventDefault();
@@ -439,9 +440,11 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setCtrlHeld(false);
+      if (e.key === "Control" || e.key === "Meta") {
+        modalContainerRef.current?.classList.remove("ctrl-jump-ready");
+      }
     };
-    const onBlur = () => setCtrlHeld(false);
+    const onBlur = () => modalContainerRef.current?.classList.remove("ctrl-jump-ready");
 
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
@@ -523,6 +526,13 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     [target, navigateToLocation]
   );
 
+  const handleOpenDefaultApp = useCallback(() => {
+    if (!target) return;
+    void openWithDefaultApp(target.absolutePath).catch((err) =>
+      showToast(String(err), "error")
+    );
+  }, [target, showToast]);
+
   if (!target) return null;
 
   const fileBaseName = target.relativePath.split("/").pop() ?? target.relativePath;
@@ -543,10 +553,9 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
+        ref={modalContainerRef}
         style={{ width: `${widthPx}px`, maxWidth: "96vw" }}
-        className={`jjdr-modal jjdr-code-viewer ${
-          ctrlHeld ? "ctrl-jump-ready" : ""
-        } relative h-[88vh] rounded-[22px] overflow-hidden flex flex-col`}
+        className="jjdr-modal jjdr-code-viewer relative h-[88vh] rounded-[22px] overflow-hidden flex flex-col"
       >
         {/* Left & Right Drag-to-Resize Handles */}
         <div
@@ -699,11 +708,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
           landedLine={landedLine}
           onCopyLineRef={handleCopyLineRef}
           onLineClick={handleLineClick}
-          onOpenDefaultApp={() =>
-            void openWithDefaultApp(target.absolutePath).catch((err) =>
-              showToast(String(err), "error")
-            )
-          }
+          onOpenDefaultApp={handleOpenDefaultApp}
         />
 
         <div

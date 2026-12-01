@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { ExternalLink } from "lucide-react";
 import type { TextFileContent } from "../../../services/tauriBridge";
@@ -48,6 +48,23 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
   onOpenDefaultApp,
 }: CodeViewerBodyProps) {
   const lineDigits = Math.max(3, String(lines.length).length);
+  const fileKey = fileData ? `${fileData.path}::${fileData.size_bytes}::${lang}` : "";
+  const highlightCacheRef = useRef<{ fileKey: string; map: Map<number, string> }>({
+    fileKey: "",
+    map: new Map(),
+  });
+  if (highlightCacheRef.current.fileKey !== fileKey) {
+    highlightCacheRef.current = { fileKey, map: new Map() };
+  }
+  const getHighlightedLine = (idx: number, rawLine: string): string => {
+    const cache = highlightCacheRef.current.map;
+    let html = cache.get(idx);
+    if (html === undefined) {
+      html = highlightCodeLine(rawLine, lang);
+      cache.set(idx, html);
+    }
+    return html;
+  };
 
   return (
     <div
@@ -107,112 +124,76 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
             </div>
           )}
 
-          {wordWrap ? (
-            <div className="py-3">
-              {lines.map((rawLine, idx) => {
-                const isMatch = matchLineSet.has(idx);
-                const isActiveMatch = idx === activeMatchLine;
-                const isLanded = idx === landedLine;
-                return (
-                  <div
-                    key={idx}
-                    data-code-line={idx}
-                    className={`jjdr-code-row flex items-start px-3 ${
-                      isActiveMatch
-                        ? "jjdr-code-row-match-active"
-                        : isMatch
-                        ? "jjdr-code-row-match"
-                        : isLanded
-                        ? "jjdr-code-row-landed"
-                        : ""
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onCopyLineRef(idx + 1)}
-                      title="클릭하여 파일경로:줄번호 복사"
-                      style={{
-                        width: `${lineDigits + 2}ch`,
-                        color: "var(--text-faint)",
-                      }}
-                      className="shrink-0 pr-3 text-right select-none cursor-pointer hover:underline"
-                    >
-                      {idx + 1}
-                    </button>
-                    <span
-                      onClick={(e) => onLineClick(e, idx, rawLine)}
-                      className="jjdr-code-line-text flex-1 whitespace-pre-wrap break-all"
-                      style={{ color: "var(--text-primary)" }}
-                      dangerouslySetInnerHTML={{
-                        __html: highlightCodeLine(rawLine, lang),
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div
-              style={{
-                height: `${rowVirtualizer.getTotalSize() + 24}px`,
-                position: "relative",
-                minWidth: "100%",
-                width: "max-content",
-              }}
-              className="py-3"
-            >
-              {rowVirtualizer.getVirtualItems().map((vRow) => {
-                const idx = vRow.index;
-                const rawLine = lines[idx] ?? "";
-                const isMatch = matchLineSet.has(idx);
-                const isActiveMatch = idx === activeMatchLine;
-                const isLanded = idx === landedLine;
-                return (
-                  <div
-                    key={vRow.key}
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize() + 24}px`,
+              position: "relative",
+              minWidth: "100%",
+              width: wordWrap ? "100%" : "max-content",
+            }}
+            className="py-3"
+          >
+            {rowVirtualizer.getVirtualItems().map((vRow) => {
+              const idx = vRow.index;
+              const rawLine = lines[idx] ?? "";
+              const isMatch = matchLineSet.has(idx);
+              const isActiveMatch = idx === activeMatchLine;
+              const isLanded = idx === landedLine;
+              return (
+                <div
+                  key={vRow.key}
+                  data-index={idx}
+                  ref={wordWrap ? rowVirtualizer.measureElement : undefined}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    minWidth: "100%",
+                    width: wordWrap ? "100%" : undefined,
+                    height: wordWrap ? undefined : `${vRow.size}px`,
+                    minHeight: wordWrap ? "22px" : undefined,
+                    transform: `translateY(${vRow.start + 12}px)`,
+                  }}
+                  className={`jjdr-code-row flex ${
+                    wordWrap ? "items-start" : "items-center"
+                  } px-3 ${
+                    isActiveMatch
+                      ? "jjdr-code-row-match-active"
+                      : isMatch
+                      ? "jjdr-code-row-match"
+                      : isLanded
+                      ? "jjdr-code-row-landed"
+                      : ""
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onCopyLineRef(idx + 1)}
+                    title="클릭하여 파일경로:줄번호 복사"
                     style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      minWidth: "100%",
-                      height: `${vRow.size}px`,
-                      transform: `translateY(${vRow.start + 12}px)`,
+                      width: `${lineDigits + 2}ch`,
+                      color: "var(--text-faint)",
                     }}
-                    className={`jjdr-code-row flex items-center px-3 ${
-                      isActiveMatch
-                        ? "jjdr-code-row-match-active"
-                        : isMatch
-                        ? "jjdr-code-row-match"
-                        : isLanded
-                        ? "jjdr-code-row-landed"
-                        : ""
-                    }`}
+                    className="shrink-0 pr-3 text-right select-none cursor-pointer hover:underline"
                   >
-                    <button
-                      type="button"
-                      onClick={() => onCopyLineRef(idx + 1)}
-                      title="클릭하여 파일경로:줄번호 복사"
-                      style={{
-                        width: `${lineDigits + 2}ch`,
-                        color: "var(--text-faint)",
-                      }}
-                      className="shrink-0 pr-3 text-right select-none cursor-pointer hover:underline"
-                    >
-                      {idx + 1}
-                    </button>
-                    <span
-                      onClick={(e) => onLineClick(e, idx, rawLine)}
-                      className="jjdr-code-line-text whitespace-pre pr-6"
-                      style={{ color: "var(--text-primary)" }}
-                      dangerouslySetInnerHTML={{
-                        __html: highlightCodeLine(rawLine, lang),
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                    {idx + 1}
+                  </button>
+                  <span
+                    onClick={(e) => onLineClick(e, idx, rawLine)}
+                    className={
+                      wordWrap
+                        ? "jjdr-code-line-text flex-1 whitespace-pre-wrap break-all"
+                        : "jjdr-code-line-text whitespace-pre pr-6"
+                    }
+                    style={{ color: "var(--text-primary)" }}
+                    dangerouslySetInnerHTML={{
+                      __html: getHighlightedLine(idx, rawLine),
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </>
       )}
     </div>

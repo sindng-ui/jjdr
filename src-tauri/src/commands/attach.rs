@@ -33,6 +33,8 @@ pub struct TermClosedEvent {
 
 pub struct AttachManager {
     active_channels: Mutex<HashMap<u32, String>>,
+    last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
+    last_focus: Mutex<HashMap<u32, bool>>,
     generation: AtomicU64,
 }
 
@@ -40,6 +42,8 @@ impl AttachManager {
     pub fn new() -> Self {
         Self {
             active_channels: Mutex::new(HashMap::new()),
+            last_sizes: Mutex::new(HashMap::new()),
+            last_focus: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
         }
     }
@@ -80,11 +84,16 @@ impl AttachManager {
         let mut guard = self.active_channels.lock().await;
         let keys: Vec<u32> = guard.keys().copied().collect();
         guard.clear();
+        drop(guard);
+        self.last_sizes.lock().await.clear();
+        self.last_focus.lock().await.clear();
         keys
     }
 
     pub async fn detach(&self, client: &Arc<HerdrClient>, channel: u32) {
         self.active_channels.lock().await.remove(&channel);
+        self.last_sizes.lock().await.remove(&channel);
+        self.last_focus.lock().await.remove(&channel);
         let client_bg = client.clone();
         tokio::spawn(async move {
             let _ = client_bg.send_frame(Frame::close(channel)).await;
@@ -112,14 +121,16 @@ pub async fn attach_terminal(
         state.attach.detach_all_background(&state.herdr).await;
     }
 
+    let norm_cols = cols.max(20);
+    let norm_rows = rows.max(5);
     let val = state
         .herdr
         .call(
             "terminal.attach",
             json!({
                 "terminal": address,
-                "cols": cols.max(20),
-                "rows": rows.max(5),
+                "cols": norm_cols,
+                "rows": norm_rows,
                 "history": 30,
                 "display": {
                     "bg": "#0e1322",
@@ -156,6 +167,12 @@ pub async fn attach_terminal(
         .lock()
         .await
         .insert(channel, address.clone());
+    state
+        .attach
+        .last_sizes
+        .lock()
+        .await
+        .insert(channel, (norm_cols, norm_rows));
 
     let client = state.herdr.clone();
     let addr_clone = address.clone();
@@ -282,9 +299,17 @@ pub async fn resize_terminal(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
+    let norm = (cols.max(20), rows.max(5));
+    {
+        let mut guard = state.attach.last_sizes.lock().await;
+        if guard.get(&channel).copied() == Some(norm) {
+            return Ok(());
+        }
+        guard.insert(channel, norm);
+    }
     state
         .herdr
-        .send_frame(Frame::resize(channel, cols.max(20), rows.max(5)))
+        .send_frame(Frame::resize(channel, norm.0, norm.1))
         .await
         .map_err(|e| e.to_string())
 }
@@ -295,6 +320,13 @@ pub async fn focus_terminal(
     channel: u32,
     focused: bool,
 ) -> Result<(), String> {
+    {
+        let mut guard = state.attach.last_focus.lock().await;
+        if guard.get(&channel).copied() == Some(focused) {
+            return Ok(());
+        }
+        guard.insert(channel, focused);
+    }
     state
         .herdr
         .send_frame(Frame::focus(channel, focused))

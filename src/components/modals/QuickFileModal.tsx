@@ -23,7 +23,7 @@ import {
 import type { SymbolIndexStatus } from "../../types/domain";
 import { SymbolIndexBadge } from "./codeViewer/SymbolIndexBadge";
 import { normalizePath } from "../../workers/dashboardLogic";
-import { isMarkdownFile } from "../../utils/markdownRenderer";
+import { isMarkdownFile } from "../../utils/fileTypes";
 
 interface TargetScope {
   projectId: string;

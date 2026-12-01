@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 export interface CodeNavLocation {
   absolutePath: string;
@@ -110,16 +110,28 @@ export function useCodeNavigationHistory(): CodeNavigationHistory {
   );
 
   const reset = useCallback(() => {
+    if (
+      stateRef.current.back.length === 0 &&
+      stateRef.current.forward.length === 0
+    ) {
+      return;
+    }
     stateRef.current = createCodeNavHistoryState();
     bump();
   }, [bump]);
 
-  return {
-    canBack: stateRef.current.back.length > 0,
-    canForward: stateRef.current.forward.length > 0,
-    pushLocation,
-    goBack,
-    goForward,
-    reset,
-  };
+  const canBack = stateRef.current.back.length > 0;
+  const canForward = stateRef.current.forward.length > 0;
+
+  return useMemo(
+    () => ({
+      canBack,
+      canForward,
+      pushLocation,
+      goBack,
+      goForward,
+      reset,
+    }),
+    [canBack, canForward, pushLocation, goBack, goForward, reset]
+  );
 }

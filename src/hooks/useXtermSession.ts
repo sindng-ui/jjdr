@@ -200,6 +200,11 @@ export function useXtermSession(
   const activeAddressRef = useRef<string | null>(null);
   const prevAddressRef = useRef<string | null>(null);
   const attachGenRef = useRef(0);
+  const pendingAttachGenRef = useRef(0);
+  const earlyChunksRef = useRef<Uint8Array[]>([]);
+  const detachedChannelsRef = useRef<Set<number>>(new Set());
+  const lastSentSizeRef = useRef<{ ch: number; cols: number; rows: number } | null>(null);
+  const lastSentFocusRef = useRef<{ ch: number; focused: boolean } | null>(null);
   const hasEverAttachedRef = useRef(false);
   const needsAtomicResetRef = useRef(false);
   const justAttachedUntilRef = useRef(0);
@@ -243,6 +248,15 @@ export function useXtermSession(
     [flushWriteQueue]
   );
 
+  const sendFocusIfChanged = useCallback((channel: number, focused: boolean) => {
+    const prev = lastSentFocusRef.current;
+    if (prev && prev.ch === channel && prev.focused === focused) {
+      return;
+    }
+    lastSentFocusRef.current = { ch: channel, focused };
+    void focusTerminal(channel, focused);
+  }, []);
+
   const fitNow = useCallback(() => {
     const term = termRef.current;
     const fitAddon = fitAddonRef.current;
@@ -257,8 +271,13 @@ export function useXtermSession(
       if (wasAtBottom || withinAttachWindow) {
         term.scrollToBottom();
       }
-      if (activeChannelRef.current !== null && term.cols > 0 && term.rows > 0) {
-        void resizeTerminal(activeChannelRef.current, term.cols, term.rows);
+      const ch = activeChannelRef.current;
+      if (ch !== null && term.cols > 0 && term.rows > 0) {
+        const prev = lastSentSizeRef.current;
+        if (!prev || prev.ch !== ch || prev.cols !== term.cols || prev.rows !== term.rows) {
+          lastSentSizeRef.current = { ch, cols: term.cols, rows: term.rows };
+          void resizeTerminal(ch, term.cols, term.rows);
+        }
       }
     } catch {
       // Ignore transient fit while hidden
@@ -287,9 +306,9 @@ export function useXtermSession(
     term.focus();
     term.textarea?.focus({ preventScroll: true });
     if (activeChannelRef.current !== null) {
-      void focusTerminal(activeChannelRef.current, true);
+      sendFocusIfChanged(activeChannelRef.current, true);
     }
-  }, []);
+  }, [sendFocusIfChanged]);
 
   // 1. Mount a single XTerm + WebGL instance for the lifetime of the open drawer
   useEffect(() => {
@@ -539,16 +558,56 @@ export function useXtermSession(
 
     const onFocusIn = () => {
       if (activeChannelRef.current !== null) {
-        void focusTerminal(activeChannelRef.current, true);
+        sendFocusIfChanged(activeChannelRef.current, true);
       }
     };
     const onFocusOut = () => {
       if (activeChannelRef.current !== null) {
-        void focusTerminal(activeChannelRef.current, false);
+        sendFocusIfChanged(activeChannelRef.current, false);
       }
     };
     hostEl.addEventListener("focusin", onFocusIn);
     hostEl.addEventListener("focusout", onFocusOut);
+
+    // Register Tauri PTY event listeners once per mounted XTerm lifecycle (prevents async listener leaks on rapid tab switches)
+    let disposed = false;
+    let unlistenData: (() => void) | null = null;
+    let unlistenClosed: (() => void) | null = null;
+
+    void listenTermData((ev) => {
+      if (disposed) return;
+      const targetAddr = activeAddressRef.current;
+      if (!targetAddr || ev.address !== targetAddr) return;
+      if (detachedChannelsRef.current.has(ev.channel)) return;
+
+      const bytes = decodeBase64ToBytes(ev.data_b64);
+      if (activeChannelRef.current === null) {
+        if (pendingAttachGenRef.current === attachGenRef.current) {
+          earlyChunksRef.current.push(bytes);
+        }
+      } else if (ev.channel === activeChannelRef.current) {
+        enqueueBytes(bytes);
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenData = fn;
+    });
+
+    void listenTermClosed((ev) => {
+      if (disposed) return;
+      const targetAddr = activeAddressRef.current;
+      if (!targetAddr || ev.address !== targetAddr) return;
+      if (detachedChannelsRef.current.has(ev.channel)) return;
+      if (
+        activeChannelRef.current === null ||
+        ev.channel === activeChannelRef.current
+      ) {
+        setStatusText("Closed");
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenClosed = fn;
+    });
 
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const resizeObserver = new ResizeObserver(() => {
@@ -565,12 +624,19 @@ export function useXtermSession(
     fitAddon.fit();
 
     return () => {
+      disposed = true;
+      if (unlistenData) unlistenData();
+      if (unlistenClosed) unlistenClosed();
       attachGenRef.current += 1;
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
       writeQueueRef.current = [];
+      earlyChunksRef.current = [];
+      detachedChannelsRef.current.clear();
+      lastSentSizeRef.current = null;
+      lastSentFocusRef.current = null;
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       hostEl.removeEventListener("paste", onPasteCapture, true);
@@ -591,7 +657,7 @@ export function useXtermSession(
       fitAddonRef.current = null;
       term.dispose();
     };
-  }, [containerRef, fitNow, showToast]);
+  }, [containerRef, enqueueBytes, fitNow, sendFocusIfChanged, showToast]);
 
   // 2. Live theme sync without recreating XTerm
   useEffect(() => {
@@ -616,11 +682,13 @@ export function useXtermSession(
   // 3. Switch attached stream smoothly without blank-screen flashing
   useEffect(() => {
     const gen = ++attachGenRef.current;
+    pendingAttachGenRef.current = gen;
     const prevAddr = prevAddressRef.current;
     prevAddressRef.current = attachedAddress;
     activeAddressRef.current = attachedAddress;
 
     writeQueueRef.current = [];
+    earlyChunksRef.current = [];
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
@@ -629,6 +697,12 @@ export function useXtermSession(
     if (activeChannelRef.current !== null) {
       const prevCh = activeChannelRef.current;
       activeChannelRef.current = null;
+      lastSentSizeRef.current = null;
+      lastSentFocusRef.current = null;
+      if (detachedChannelsRef.current.size > 32) {
+        detachedChannelsRef.current.clear();
+      }
+      detachedChannelsRef.current.add(prevCh);
       void detachTerminal(prevCh);
     }
 
@@ -644,9 +718,8 @@ export function useXtermSession(
     justAttachedUntilRef.current = Date.now() + 700;
 
     let cancelled = false;
-    let unlistenData: (() => void) | null = null;
-    let unlistenClosed: (() => void) | null = null;
-    const earlyChunks: Uint8Array[] = [];
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    let rafAttachId: number | null = null;
 
     setStatusText("Switching...");
 
@@ -663,38 +736,6 @@ export function useXtermSession(
         if (!currentTerm) return;
 
         try {
-          unlistenData = await listenTermData((ev) => {
-            if (
-              cancelled ||
-              gen !== attachGenRef.current ||
-              ev.address !== attachedAddress
-            ) {
-              return;
-            }
-            const bytes = decodeBase64ToBytes(ev.data_b64);
-            if (activeChannelRef.current === null) {
-              earlyChunks.push(bytes);
-            } else if (ev.channel === activeChannelRef.current) {
-              enqueueBytes(bytes);
-            }
-          });
-
-          unlistenClosed = await listenTermClosed((ev) => {
-            if (
-              cancelled ||
-              gen !== attachGenRef.current ||
-              ev.address !== attachedAddress
-            ) {
-              return;
-            }
-            if (
-              activeChannelRef.current === null ||
-              ev.channel === activeChannelRef.current
-            ) {
-              setStatusText("Closed");
-            }
-          });
-
           if (cancelled || gen !== attachGenRef.current) return;
 
           // Ensure exact viewport cols/rows right before attaching so PTY never overflows bottom lines
@@ -704,52 +745,73 @@ export function useXtermSession(
             // ignore transient layout
           }
 
+          const attachCols = Math.max(20, currentTerm.cols || 100);
+          const attachRows = Math.max(5, currentTerm.rows || 30);
           const res = await attachTerminal(
             attachedAddress,
-            currentTerm.cols || 100,
-            currentTerm.rows || 30,
+            attachCols,
+            attachRows,
             false
           );
 
           if (cancelled || gen !== attachGenRef.current) {
+            detachedChannelsRef.current.add(res.channel);
             void detachTerminal(res.channel);
             return;
           }
 
+          detachedChannelsRef.current.delete(res.channel);
           activeChannelRef.current = res.channel;
+          lastSentSizeRef.current = {
+            ch: res.channel,
+            cols: attachCols,
+            rows: attachRows,
+          };
+          lastSentFocusRef.current = null;
           justAttachedUntilRef.current = Date.now() + 700;
           setStatusText(`ch ${res.channel}`);
 
           // Re-sync PTY size after headers/tabs settle and immediately hand keyboard focus to the prompt
-          requestAnimationFrame(() => {
+          rafAttachId = requestAnimationFrame(() => {
+            rafAttachId = null;
             if (cancelled || gen !== attachGenRef.current) return;
             fitNow();
             termRef.current?.scrollToBottom();
             focusNow();
           });
-          setTimeout(() => {
-            if (!cancelled && gen === attachGenRef.current) {
-              fitNow();
-              termRef.current?.scrollToBottom();
-              focusNow();
-            }
-          }, 140);
-          setTimeout(() => {
-            if (!cancelled && gen === attachGenRef.current) {
-              termRef.current?.scrollToBottom();
-            }
-          }, 320);
+          timers.push(
+            setTimeout(() => {
+              if (!cancelled && gen === attachGenRef.current) {
+                fitNow();
+                termRef.current?.scrollToBottom();
+                focusNow();
+              }
+            }, 140)
+          );
+          timers.push(
+            setTimeout(() => {
+              if (!cancelled && gen === attachGenRef.current) {
+                termRef.current?.scrollToBottom();
+              }
+            }, 320)
+          );
 
-          if (earlyChunks.length > 0) {
-            enqueueBytes(concatBytes(earlyChunks.splice(0)));
+          if (earlyChunksRef.current.length > 0) {
+            enqueueBytes(concatBytes(earlyChunksRef.current.splice(0)));
           } else {
             // Fallback: if an empty terminal emits no initial frame within 150ms, clear stale screen
-            setTimeout(() => {
-              if (!cancelled && gen === attachGenRef.current && needsAtomicResetRef.current) {
-                needsAtomicResetRef.current = false;
-                termRef.current?.reset();
-              }
-            }, 150);
+            timers.push(
+              setTimeout(() => {
+                if (
+                  !cancelled &&
+                  gen === attachGenRef.current &&
+                  needsAtomicResetRef.current
+                ) {
+                  needsAtomicResetRef.current = false;
+                  termRef.current?.reset();
+                }
+              }, 150)
+            );
           }
         } catch (err) {
           if (!cancelled && gen === attachGenRef.current) {
@@ -771,8 +833,8 @@ export function useXtermSession(
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      if (unlistenData) unlistenData();
-      if (unlistenClosed) unlistenClosed();
+      if (rafAttachId !== null) cancelAnimationFrame(rafAttachId);
+      for (const t of timers) clearTimeout(t);
     };
   }, [attachedAddress, detachToEmptyDrawer, enqueueBytes, fitNow, focusNow, showToast]);
 

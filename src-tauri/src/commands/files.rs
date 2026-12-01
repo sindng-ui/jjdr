@@ -5,6 +5,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::Serialize;
 use tauri::State;
+use tokio::io::AsyncReadExt;
 
 use crate::store::file_index::FileSearchResult;
 use crate::AppState;
@@ -88,15 +89,21 @@ pub async fn read_text_file(path: String) -> Result<TextFileContent, String> {
         return Err("Target path is not a file".into());
     }
     let size_bytes = meta.len();
-    let raw = tokio::fs::read(&trimmed)
+    let file = tokio::fs::File::open(&trimmed)
+        .await
+        .map_err(|e| format!("Failed to open file: {}", e))?;
+    let cap = size_bytes.min(MAX_READ_BYTES + 1) as usize;
+    let mut buf = Vec::with_capacity(cap);
+    file.take(MAX_READ_BYTES + 1)
+        .read_to_end(&mut buf)
         .await
         .map_err(|e| format!("Failed to read file: {}", e))?;
 
-    let truncated = size_bytes > MAX_READ_BYTES;
-    let slice = if raw.len() as u64 > MAX_READ_BYTES {
-        &raw[..MAX_READ_BYTES as usize]
+    let truncated = size_bytes > MAX_READ_BYTES || (buf.len() as u64) > MAX_READ_BYTES;
+    let slice = if (buf.len() as u64) > MAX_READ_BYTES {
+        &buf[..MAX_READ_BYTES as usize]
     } else {
-        &raw[..]
+        &buf[..]
     };
 
     if looks_binary(slice) {

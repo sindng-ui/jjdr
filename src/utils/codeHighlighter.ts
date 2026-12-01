@@ -1,4 +1,33 @@
-import { escapeHtml } from "./markdownRenderer";
+import { escapeHtml } from "./htmlEscape";
+
+const MAX_HIGHLIGHT_LINE_LENGTH = 4000;
+
+function nextNonWsChar(line: string, start: number): string {
+  let k = start;
+  while (k < line.length) {
+    const c = line[k];
+    if (c !== " " && c !== "\t") return c;
+    k++;
+  }
+  return "";
+}
+
+function escapeHtmlChar(ch: string): string {
+  switch (ch) {
+    case "&":
+      return "&amp;";
+    case "<":
+      return "&lt;";
+    case ">":
+      return "&gt;";
+    case '"':
+      return "&quot;";
+    case "'":
+      return "&#39;";
+    default:
+      return ch;
+  }
+}
 
 export type CodeLanguage =
   | "cpp"
@@ -186,6 +215,9 @@ function wrapToken(cls: string, raw: string): string {
  */
 export function highlightCodeLine(line: string, lang: CodeLanguage): string {
   if (!line) return " ";
+  if (line.length > MAX_HIGHLIGHT_LINE_LENGTH) {
+    return escapeHtml(line);
+  }
 
   if (lang === "diff") {
     if (line.startsWith("+") && !line.startsWith("+++")) {
@@ -280,7 +312,7 @@ export function highlightCodeLine(line: string, lang: CodeLanguage): string {
       }
       const rawStr = line.slice(i, j);
       // JSON property key detection ("key":)
-      if (lang === "json" && /^\s*:/.test(line.slice(j))) {
+      if (lang === "json" && nextNonWsChar(line, j) === ":") {
         out += wrapToken("cv-prop", rawStr);
       } else {
         out += wrapToken("cv-string", rawStr);
@@ -313,7 +345,9 @@ export function highlightCodeLine(line: string, lang: CodeLanguage): string {
       const word = line.slice(i, j);
       const lookup = caseInsensitiveKw ? word.toLowerCase() : word;
 
-      if ((lang === "yaml" || lang === "toml") && /^\s*[:=]/.test(line.slice(j))) {
+      const nextCh =
+        lang === "yaml" || lang === "toml" ? nextNonWsChar(line, j) : "";
+      if (nextCh === ":" || nextCh === "=") {
         out += wrapToken("cv-prop", word);
       } else if (lang === "json" && (word === "true" || word === "false" || word === "null")) {
         out += wrapToken("cv-keyword", word);
@@ -330,7 +364,7 @@ export function highlightCodeLine(line: string, lang: CodeLanguage): string {
       continue;
     }
 
-    out += escapeHtml(ch);
+    out += escapeHtmlChar(ch);
     i += 1;
   }
 

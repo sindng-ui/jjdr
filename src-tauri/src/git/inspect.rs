@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 #[cfg(windows)]
@@ -286,6 +288,90 @@ fn parse_numstat(output: &str, files_out: &mut HashSet<String>) -> (usize, usize
     (added, deleted)
 }
 
+const MAX_DIFF_BYTES: usize = 256 * 1024;
+
+/// Truncates a byte slice at `max_bytes` without splitting a multi-byte UTF-8 character.
+fn truncate_utf8_bytes(bytes: &[u8], max_bytes: usize) -> String {
+    if bytes.len() <= max_bytes {
+        return String::from_utf8_lossy(bytes).to_string();
+    }
+    if max_bytes == 0 {
+        return String::new();
+    }
+    let mut end = max_bytes;
+    if bytes[max_bytes - 1] >= 0x80 {
+        let mut lead = max_bytes - 1;
+        let mut steps = 0;
+        while lead > 0 && (bytes[lead] & 0xC0) == 0x80 && steps < 3 {
+            lead -= 1;
+            steps += 1;
+        }
+        let b = bytes[lead];
+        if b >= 0xC0 {
+            let char_len = if b >= 0xF0 {
+                4
+            } else if b >= 0xE0 {
+                3
+            } else {
+                2
+            };
+            if lead + char_len > max_bytes {
+                end = lead;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes[..end]).to_string()
+}
+
+/// Stream-caps `git` stdout at `max_bytes` so huge diffs never spike RAM, and terminates early when exceeded.
+async fn run_git_capped(cwd: &Path, args: &[&str], max_bytes: usize) -> Result<(String, bool), String> {
+    let mut child = build_git_command(cwd)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Failed to spawn git: {}", e))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Missing git stdout".to_string())?;
+    let mut stderr = child.stderr.take();
+
+    let mut buf = Vec::with_capacity(max_bytes.min(64 * 1024));
+    let mut limited = stdout.take((max_bytes + 1) as u64);
+    let read_res = limited.read_to_end(&mut buf).await;
+
+    if let Err(err) = read_res {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err(format!("Failed reading git stdout: {}", err));
+    }
+
+    if buf.len() > max_bytes {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Ok((truncate_utf8_bytes(&buf, max_bytes), true));
+    }
+
+    let mut err_buf = Vec::new();
+    if let Some(ref mut s_err) = stderr {
+        let _ = s_err.take(16 * 1024).read_to_end(&mut err_buf).await;
+    }
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("Failed waiting for git: {}", e))?;
+    if !status.success() {
+        let stderr_str = String::from_utf8_lossy(&err_buf).trim().to_string();
+        let stdout_str = String::from_utf8_lossy(&buf).trim().to_string();
+        return Err(if !stderr_str.is_empty() { stderr_str } else { stdout_str });
+    }
+
+    Ok((String::from_utf8_lossy(&buf).to_string(), false))
+}
+
 pub async fn get_worktree_diff(
     worktree_path: &str,
     default_branch: &str,
@@ -302,14 +388,17 @@ pub async fn get_worktree_diff(
         .trim()
         .to_string();
 
-    let mut diff_text = run_git(&wt, &["diff", "HEAD"]).await.unwrap_or_default();
-    if diff_text.trim().is_empty() && !branch.is_empty() && branch != default_branch {
+    let (mut diff_text, mut truncated) = run_git_capped(&wt, &["diff", "HEAD"], MAX_DIFF_BYTES)
+        .await
+        .unwrap_or_default();
+    if diff_text.trim().is_empty() && !truncated && !branch.is_empty() && branch != default_branch {
         let range = format!("{}...HEAD", default_branch);
-        diff_text = run_git(&wt, &["diff", &range]).await.unwrap_or_default();
+        (diff_text, truncated) = run_git_capped(&wt, &["diff", &range], MAX_DIFF_BYTES)
+            .await
+            .unwrap_or_default();
     }
 
-    if diff_text.len() > 256 * 1024 {
-        diff_text.truncate(256 * 1024);
+    if truncated {
         diff_text.push_str("\n\n... [Diff truncated at 256 KB for performance] ...");
     }
 
@@ -326,4 +415,21 @@ pub async fn get_worktree_diff(
         diff_text,
         changed_files,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate_utf8_bytes;
+
+    #[test]
+    fn truncate_utf8_bytes_never_splits_multibyte_korean_char() {
+        // "가나다" is 9 bytes (3 bytes each)
+        let sample = "가나다라마바사".as_bytes();
+        let cut_mid = truncate_utf8_bytes(sample, 4);
+        assert_eq!(cut_mid, "가");
+        let cut_mid2 = truncate_utf8_bytes(sample, 5);
+        assert_eq!(cut_mid2, "가");
+        let cut_exact = truncate_utf8_bytes(sample, 6);
+        assert_eq!(cut_exact, "가나");
+    }
 }

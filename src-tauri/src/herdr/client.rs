@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -40,11 +40,17 @@ pub enum HerdrError {
     Serde(#[from] serde_json::Error),
 }
 
+#[derive(Default)]
+struct EarlyFrameBuffer {
+    pending: HashMap<u32, Vec<Frame>>,
+    closed: VecDeque<u32>,
+}
+
 struct ActiveConnection {
     tx: mpsc::UnboundedSender<Frame>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>>,
     channels: Arc<RwLock<HashMap<u32, mpsc::UnboundedSender<Frame>>>>,
-    early_frames: Arc<Mutex<HashMap<u32, Vec<Frame>>>>,
+    early_frames: Arc<Mutex<EarlyFrameBuffer>>,
     child: Arc<Mutex<Option<Child>>>,
 }
 
@@ -236,8 +242,8 @@ impl HerdrClient {
             Arc::new(Mutex::new(HashMap::new()));
         let channels: Arc<RwLock<HashMap<u32, mpsc::UnboundedSender<Frame>>>> =
             Arc::new(RwLock::new(HashMap::new()));
-        let early_frames: Arc<Mutex<HashMap<u32, Vec<Frame>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let early_frames: Arc<Mutex<EarlyFrameBuffer>> =
+            Arc::new(Mutex::new(EarlyFrameBuffer::default()));
         let child_arc = Arc::new(Mutex::new(Some(child)));
 
         let active = Arc::new(ActiveConnection {
@@ -269,15 +275,20 @@ impl HerdrClient {
                         if frame.channel == RPC_CHANNEL && frame.kind == FrameKind::Data {
                             handle_rpc_frame(&pending_r, &frame.payload).await;
                         } else {
-                            let target = { channels_r.read().await.get(&frame.channel).cloned() };
-                            if let Some(ch_tx) = target {
+                            // Hold channels.read across early_r.lock so register_channel (channels.write -> early_r.lock) is atomic.
+                            let ch_guard = channels_r.read().await;
+                            if let Some(ch_tx) = ch_guard.get(&frame.channel) {
                                 let _ = ch_tx.send(frame);
                             } else {
-                                // Buffer frames that arrive before register_channel (e.g. first paint on attach)
                                 let mut early = early_r.lock().await;
-                                let entry = early.entry(frame.channel).or_default();
-                                if entry.len() < 1024 {
-                                    entry.push(frame);
+                                if !early.closed.contains(&frame.channel)
+                                    && (early.pending.contains_key(&frame.channel)
+                                        || early.pending.len() < 32)
+                                {
+                                    let entry = early.pending.entry(frame.channel).or_default();
+                                    if entry.len() < 1024 {
+                                        entry.push(frame);
+                                    }
                                 }
                             }
                         }
@@ -294,7 +305,9 @@ impl HerdrClient {
                 let _ = waiter.send(Err(HerdrError::NotConnected));
             }
             channels_r.write().await.clear();
-            early_r.lock().await.clear();
+            let mut early = early_r.lock().await;
+            early.pending.clear();
+            early.closed.clear();
         });
 
         *self.conn.write().await = Some(active);
@@ -374,21 +387,33 @@ impl HerdrClient {
             .clone()
             .ok_or(HerdrError::NotConnected)?;
         let (tx, rx) = mpsc::unbounded_channel();
-        // Register first, then flush any early frames so ordering is preserved.
-        let buffered = active.early_frames.lock().await.remove(&channel);
+        // Hold channels.write across early_frames flush + insert so no frame slips between them.
+        let mut ch_guard = active.channels.write().await;
+        let buffered = {
+            let mut early = active.early_frames.lock().await;
+            early.closed.retain(|&c| c != channel);
+            early.pending.remove(&channel)
+        };
         if let Some(frames) = buffered {
             for f in frames {
                 let _ = tx.send(f);
             }
         }
-        active.channels.write().await.insert(channel, tx);
+        ch_guard.insert(channel, tx);
         Ok(rx)
     }
 
     pub async fn unregister_channel(&self, channel: u32) {
         if let Some(active) = self.conn.read().await.clone() {
             active.channels.write().await.remove(&channel);
-            active.early_frames.lock().await.remove(&channel);
+            let mut early = active.early_frames.lock().await;
+            early.pending.remove(&channel);
+            if !early.closed.contains(&channel) {
+                if early.closed.len() >= 64 {
+                    early.closed.pop_front();
+                }
+                early.closed.push_back(channel);
+            }
         }
     }
 

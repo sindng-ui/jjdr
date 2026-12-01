@@ -14,7 +14,7 @@ use tracing::info;
 
 #[cfg(not(test))]
 use crate::git::worktree::{
-    is_auto_review_worktree_dir, list_worktrees_with_status, normalize_path, remove_worktree,
+    is_auto_review_worktree_dir, list_worktree_paths_only, normalize_path, remove_worktree,
 };
 #[cfg(not(test))]
 use crate::team::jobs::{
@@ -120,7 +120,10 @@ impl AutoReviewOrchestrator {
             }
         }
 
-        self.cleanup_true_orphan_review_worktrees(app).await;
+        let team = self.store.get_settings().await.team;
+        if team.enabled || !jobs_snapshot.is_empty() {
+            self.cleanup_true_orphan_review_worktrees(app).await;
+        }
         self.emit_jobs(app);
     }
 
@@ -143,22 +146,20 @@ impl AutoReviewOrchestrator {
         let projects = self.store.list_projects().await;
         let mut cleaned_any = false;
         for proj in projects {
-            if let Ok(wts) =
-                list_worktrees_with_status(&proj.repo_path, Some(&proj.default_branch)).await
-            {
-                for wt in wts {
-                    if wt.is_main || !is_auto_review_worktree_dir(&wt.path) {
+            if let Ok(wts) = list_worktree_paths_only(&proj.repo_path).await {
+                for (wt_path, is_main) in wts {
+                    if is_main || !is_auto_review_worktree_dir(&wt_path) {
                         continue;
                     }
-                    let norm = normalize_path(&wt.path);
+                    let norm = normalize_path(&wt_path);
                     if tracked_paths.contains(&norm) || live_cwds.contains(&norm) {
                         continue;
                     }
                     info!(
                         "Cleaning orphaned ephemeral auto-review worktree: {}",
-                        wt.path
+                        wt_path
                     );
-                    let _ = remove_worktree(&proj.repo_path, &wt.path, None, true, false).await;
+                    let _ = remove_worktree(&proj.repo_path, &wt_path, None, true, false).await;
                     self.save_worktree_meta(norm, None).await;
                     cleaned_any = true;
                 }

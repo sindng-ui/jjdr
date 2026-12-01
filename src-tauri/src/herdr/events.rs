@@ -4,10 +4,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, watch, Notify, RwLock};
 use tracing::{info, warn};
 
-use super::client::HerdrClient;
+use super::client::{HerdrClient, HerdrError};
 use super::preview::spawn_preview_worker;
 use super::protocol::{Frame, FrameKind};
 use super::types::{StateBatchPayload, Status, SubscribeResult, Terminal, TerminalPreview};
@@ -28,11 +28,14 @@ pub struct TerminalStateHub {
     full_sync_pending: RwLock<bool>,
     preview_tx: mpsc::UnboundedSender<String>,
     preview_rx: tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    reconnect_notify: Notify,
+    reconnect_seq_tx: watch::Sender<u64>,
 }
 
 impl TerminalStateHub {
     pub fn new() -> Arc<Self> {
         let (preview_tx, preview_rx) = mpsc::unbounded_channel::<String>();
+        let (reconnect_seq_tx, _rx) = watch::channel(0u64);
         Arc::new(Self {
             terminals: RwLock::new(HashMap::new()),
             previews: RwLock::new(HashMap::new()),
@@ -44,7 +47,21 @@ impl TerminalStateHub {
             full_sync_pending: RwLock::new(true),
             preview_tx,
             preview_rx: tokio::sync::Mutex::new(Some(preview_rx)),
+            reconnect_notify: Notify::new(),
+            reconnect_seq_tx,
         })
+    }
+
+    pub fn request_reconnect(&self) {
+        self.reconnect_notify.notify_one();
+    }
+
+    pub fn subscribe_reconnect_seq(&self) -> watch::Receiver<u64> {
+        self.reconnect_seq_tx.subscribe()
+    }
+
+    fn mark_reconnect_attempt(&self) {
+        self.reconnect_seq_tx.send_modify(|v| *v = v.wrapping_add(1));
     }
 
     /// Apply a Gemini CLI lifecycle event (Layer 1 UDP hook or Layer 2 screen fallback)
@@ -516,13 +533,16 @@ pub fn spawn_herdr_supervisor(
         }
     });
 
+    let hub_sup = hub.clone();
     tauri::async_runtime::spawn(async move {
         let mut backoff_ms: u64 = 500;
         loop {
+            let mut permanent_err = false;
             match client.connect().await {
                 Ok(_hello) => {
                     backoff_ms = 500;
-                    if let Err(err) = run_subscribe_session(&app, &client, &hub).await {
+                    hub_sup.mark_reconnect_attempt();
+                    if let Err(err) = run_subscribe_session(&app, &client, &hub_sup).await {
                         warn!("herdr subscribe session ended: {}", err);
                     }
                     client
@@ -531,15 +551,25 @@ pub fn spawn_herdr_supervisor(
                             None,
                         )
                         .await;
-                    *hub.full_sync_pending.write().await = true;
+                    *hub_sup.full_sync_pending.write().await = true;
                 }
                 Err(err) => {
                     warn!("herdr connect attempt failed: {}", err);
-                    *hub.full_sync_pending.write().await = true;
+                    permanent_err = matches!(err, HerdrError::HcNotFound)
+                        || matches!(&err, HerdrError::Protocol(msg) if msg.contains("os error 5") || msg.contains("elevated"));
+                    *hub_sup.full_sync_pending.write().await = true;
+                    hub_sup.mark_reconnect_attempt();
                 }
             }
-            tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
-            backoff_ms = (backoff_ms * 2).min(8000);
+            let sleep_ms = if permanent_err { 60_000 } else { backoff_ms };
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {
+                    backoff_ms = if permanent_err { 60_000 } else { (backoff_ms * 2).min(8000) };
+                }
+                _ = hub_sup.reconnect_notify.notified() => {
+                    backoff_ms = 500;
+                }
+            }
         }
     });
 }

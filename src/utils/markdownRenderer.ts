@@ -1,6 +1,9 @@
 import DOMPurify from "dompurify";
 import { Marked, type Tokens } from "marked";
 import { detectCodeLanguage, highlightCodeLine } from "./codeHighlighter";
+import { escapeHtml } from "./htmlEscape";
+export { escapeHtml } from "./htmlEscape";
+export { isMarkdownFile } from "./fileTypes";
 
 export interface MarkdownHeading {
   id: string;
@@ -12,15 +15,6 @@ export interface MarkdownRenderResult {
   html: string;
   mermaidBlocks: string[];
   headings: MarkdownHeading[];
-}
-
-export function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 function isDangerousScheme(rawUrl: string): boolean {
@@ -359,13 +353,4 @@ export function renderMarkdownDocument(markdown: string): MarkdownRenderResult {
  */
 export function renderMarkdownToHtml(markdown: string): string {
   return renderMarkdownDocument(markdown).html;
-}
-
-export function isMarkdownFile(filePath: string): boolean {
-  const lower = filePath.toLowerCase();
-  return (
-    lower.endsWith(".md") ||
-    lower.endsWith(".markdown") ||
-    lower.endsWith(".mdx")
-  );
 }

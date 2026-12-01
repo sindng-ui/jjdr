@@ -116,7 +116,11 @@ impl AutoReviewOrchestrator {
         if let Some(ref addr) = job.terminal_address {
             let _ = self
                 .herdr
-                .call("terminal.kill", json!({ "address": addr }))
+                .call("terminal.kill", json!({ "terminal": addr }))
+                .await;
+            let _ = self
+                .herdr
+                .call("terminal.rm", json!({ "terminal": addr }))
                 .await;
         }
         if let Some(ref wt) = job.worktree_path {

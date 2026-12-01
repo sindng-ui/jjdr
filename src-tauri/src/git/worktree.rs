@@ -63,6 +63,23 @@ pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bo
     entries
 }
 
+/// Lightweight listing of `(path, is_main)` via a single `git worktree list --porcelain` call
+/// without spawning per-worktree `git status` or `git diff` subprocesses.
+pub async fn list_worktree_paths_only(repo_path: &str) -> Result<Vec<(String, bool)>, String> {
+    let root = PathBuf::from(repo_path);
+    let porcelain = run_git(&root, &["worktree", "list", "--porcelain"]).await?;
+    let parsed = parse_worktree_porcelain(&porcelain);
+    let main_norm = normalize_path(repo_path);
+    Ok(parsed
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (wt_path, _, _, _, _))| {
+            let is_main = idx == 0 || normalize_path(&wt_path) == main_norm;
+            (wt_path, is_main)
+        })
+        .collect())
+}
+
 /// Inspect all worktrees of a repository in parallel using Tokio tasks, including diff stats and merge overlap radar.
 pub async fn list_worktrees_with_status(
     repo_path: &str,
