@@ -263,6 +263,16 @@ export interface DownloadOutcome {
   dry_run: boolean;
 }
 
+export interface GeminiSessionDiagnostic {
+  address: string;
+  mode: "hook" | "screen" | "untracked" | string;
+  state: string;
+  turn: number;
+  last_event_name: string;
+  last_event_ms?: number | null;
+  acked_locked: boolean;
+}
+
 export interface GeminiBridgeStatus {
   running: boolean;
   port: number;
@@ -274,6 +284,7 @@ export interface GeminiBridgeStatus {
   last_event_name?: string | null;
   last_matched_terminal?: string | null;
   active_gemini_terminals: number;
+  sessions?: GeminiSessionDiagnostic[];
 }
 
 export interface BgOverlayPayload {

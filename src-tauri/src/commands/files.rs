@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use serde::Serialize;
 use tauri::State;
 
@@ -116,6 +118,114 @@ pub async fn read_text_file(path: String) -> Result<TextFileContent, String> {
         truncated,
         is_binary: false,
     })
+}
+
+fn image_mime_for_ext(ext: &str) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "svg" => Some("image/svg+xml"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn decode_basic_uri_percent(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(val) = u8::from_str_radix(hex, 16) {
+                out.push(val);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Safely resolve a local relative image referenced in Markdown and return a `data:` URL.
+/// Rejects remote/script schemes and restricts extensions and file size (8 MB cap).
+#[tauri::command]
+pub async fn read_local_image_data_url(
+    base_file_path: String,
+    src: String,
+    root_path: Option<String>,
+) -> Result<String, String> {
+    const MAX_IMG_BYTES: u64 = 8 * 1024 * 1024;
+    let raw_trimmed = src.trim();
+    if raw_trimmed.is_empty() {
+        return Err("Image source is empty".into());
+    }
+    let lower = raw_trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("javascript:")
+        || lower.starts_with("vbscript:")
+    {
+        return Err("Non-local image scheme rejected".into());
+    }
+
+    let without_frag = raw_trimmed
+        .split('#')
+        .next()
+        .unwrap_or(raw_trimmed)
+        .split('?')
+        .next()
+        .unwrap_or(raw_trimmed);
+    let decoded = decode_basic_uri_percent(without_frag).replace('\\', "/");
+    let rel = decoded.trim();
+    if rel.is_empty() {
+        return Err("Image path is empty".into());
+    }
+
+    let base_dir = std::path::Path::new(base_file_path.trim())
+        .parent()
+        .ok_or_else(|| "Cannot determine parent directory of markdown file".to_string())?;
+
+    let mut candidate = if rel.starts_with('/') {
+        if let Some(root) = root_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            std::path::Path::new(root).join(rel.trim_start_matches('/'))
+        } else {
+            base_dir.join(rel.trim_start_matches('/'))
+        }
+    } else {
+        base_dir.join(rel)
+    };
+
+    if !candidate.is_file() && rel.starts_with('/') {
+        candidate = base_dir.join(rel.trim_start_matches('/'));
+    }
+
+    let ext = candidate
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    let mime = image_mime_for_ext(ext)
+        .ok_or_else(|| format!("Unsupported image extension: .{}", ext))?;
+
+    let meta = tokio::fs::metadata(&candidate)
+        .await
+        .map_err(|e| format!("Image not found: {}", e))?;
+    if !meta.is_file() || meta.len() > MAX_IMG_BYTES {
+        return Err("Image is missing or exceeds 8MB limit".into());
+    }
+
+    let bytes = tokio::fs::read(&candidate)
+        .await
+        .map_err(|e| format!("Failed to read image: {}", e))?;
+    Ok(format!("data:{};base64,{}", mime, BASE64.encode(&bytes)))
 }
 
 #[tauri::command]

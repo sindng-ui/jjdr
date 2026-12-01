@@ -24,7 +24,7 @@ use crate::gemini::installer::{
     install_hooks_at, uninstall_hooks_at,
 };
 #[cfg(not(test))]
-use crate::gemini::{is_gemini_terminal, GeminiBridgeStatus};
+use crate::gemini::GeminiBridgeStatus;
 use crate::gemini::{GeminiHookPacket, GeminiStatusOverride, GeminiStatusSource};
 #[cfg(not(test))]
 use crate::herdr::events::{now_ms, TerminalStateHub};
@@ -186,12 +186,8 @@ impl GeminiBridgeRuntime {
         let port = *self.port.read().await;
         let hooks_installed = check_hooks_installed(&self.settings_path);
         let diag = self.diag.read().await;
-        let active_gemini_terminals = {
-            let map = hub.terminals.read().await;
-            map.values()
-                .filter(|t| t.state == "live" && is_gemini_terminal(t))
-                .count()
-        };
+        let sessions = hub.gemini_session_diagnostics().await;
+        let active_gemini_terminals = sessions.len();
 
         GeminiBridgeStatus {
             running: port > 0,
@@ -204,6 +200,7 @@ impl GeminiBridgeRuntime {
             last_event_name: diag.last_event_name.clone(),
             last_matched_terminal: diag.last_matched_terminal.clone(),
             active_gemini_terminals,
+            sessions,
         }
     }
 
@@ -308,6 +305,21 @@ pub fn map_hook_packet_to_status(packet: &GeminiHookPacket) -> Option<(Status, b
                 || msg_low.contains("allow")
                 || msg_low.contains("approve")
                 || msg_low.contains("confirm");
+            let is_question = ntype.contains("question")
+                || ntype.contains("prompt")
+                || ntype.contains("input")
+                || raw_msg.contains('?')
+                || msg_low.contains("choose")
+                || msg_low.contains("select")
+                || msg_low.contains("which");
+            let is_non_blocking_info = matches!(
+                ntype.as_str(),
+                "idle" | "info" | "update" | "tip" | "notice" | "complete" | "completed" | "done"
+            ) && !is_perm
+                && !is_question;
+            if is_non_blocking_info {
+                return None;
+            }
             let kind = if is_perm { "permission" } else { "question" };
             let msg = if raw_msg.is_empty() {
                 if is_perm {

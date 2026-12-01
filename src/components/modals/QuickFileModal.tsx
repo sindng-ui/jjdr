@@ -367,12 +367,10 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
 
   return (
     <div
-      onClick={() => setOpen(false)}
       className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-2xl rounded-[22px] overflow-hidden flex flex-col"
       >
         {/* Top Scope Strip */}
@@ -431,6 +429,15 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
                 ? "검색 중..."
                 : `${matches.length} / ${totalIndexed.toLocaleString()} files`}
             </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              title="닫기 (Esc)"
+              className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 

@@ -10,7 +10,11 @@ import {
   isPermissionApprovalPending,
   normalizePath,
 } from "../../workers/dashboardLogic";
-import { ackAutoReviewJob, sendTerminalKeys } from "../../services/tauriBridge";
+import {
+  ackAutoReviewJob,
+  acknowledgeGeminiSession,
+  sendTerminalKeys,
+} from "../../services/tauriBridge";
 import {
   computeNextSkippedOrder,
   incrementTodayClearedCount,
@@ -543,6 +547,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
           cardSnapshot.terminal.turn,
           digest
         );
+      void acknowledgeGeminiSession(cardSnapshot.address).catch(() => {});
       // If this card is an ephemeral Auto-Review worker, trigger background worktree teardown & next FIFO dispatch
       const autoJob =
         useAppStore.getState().autoReviewJobsByWorktree[

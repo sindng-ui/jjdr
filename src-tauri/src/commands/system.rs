@@ -117,12 +117,7 @@ pub async fn window_minimize(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn window_toggle_maximize(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        let is_max = win.is_maximized().unwrap_or(false);
-        if is_max {
-            win.unmaximize().map_err(|e| e.to_string())?;
-        } else {
-            win.maximize().map_err(|e| e.to_string())?;
-        }
+        crate::commands::window_bounds::toggle_maximize_safe(&win)?;
     }
     Ok(())
 }
@@ -138,6 +133,10 @@ pub async fn window_close(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn window_start_dragging(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
+        if !crate::commands::window_bounds::is_primary_mouse_button_down() {
+            crate::commands::window_bounds::release_stuck_mouse_capture();
+            return Ok(());
+        }
         win.start_dragging().map_err(|e| e.to_string())?;
     }
     Ok(())

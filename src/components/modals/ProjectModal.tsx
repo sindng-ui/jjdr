@@ -234,13 +234,11 @@ export const ProjectModal = React.memo(function ProjectModal() {
 
   return (
     <div
-      onClick={() => setTarget(null)}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-lg rounded-[22px] overflow-hidden"
       >
         <div

@@ -149,12 +149,10 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
 
   return (
     <div
-      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal zen-anim-rise w-full max-w-2xl max-h-[84vh] rounded-[24px] overflow-hidden flex flex-col"
       >
         {/* Header */}

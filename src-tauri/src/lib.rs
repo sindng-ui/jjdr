@@ -112,10 +112,15 @@ pub fn run() {
         .setup(move |app| {
             setup_tray(app)?;
             if let Some(main_win) = app.get_webview_window("main") {
+                commands::window_bounds::install_main_window_guards(&main_win);
                 let handle = app.handle().clone();
                 let overlay_gen = app.state::<AppState>().bg_overlay_gen.clone();
+                let main_for_events = main_win.clone();
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Focused(focused) => {
+                        if !*focused {
+                            commands::window_bounds::release_stuck_mouse_capture();
+                        }
                         if *focused {
                             // Keep explicit settings preview visible for its full 7s timer even when main regains focus
                             let is_preview = handle
@@ -131,6 +136,13 @@ pub fn run() {
                             }
                         }
                         let _ = handle.emit_to("main", "jjdr:main-bg-changed", !*focused);
+                    }
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        if main_for_events.is_maximized().unwrap_or(false) {
+                            commands::window_bounds::clamp_maximized_bounds_if_overflowing(
+                                &main_for_events,
+                            );
+                        }
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
                         commands::overlay::destroy_overlay_window(&handle);
@@ -162,6 +174,7 @@ pub fn run() {
             commands::files::warm_project_file_index,
             commands::files::search_project_files,
             commands::files::read_text_file,
+            commands::files::read_local_image_data_url,
             commands::files::open_with_default_app,
             commands::files::open_in_vscode,
             commands::files::search_workspace_text,
@@ -208,6 +221,7 @@ pub fn run() {
             commands::gemini_bridge::install_gemini_bridge_hooks,
             commands::gemini_bridge::uninstall_gemini_bridge_hooks,
             commands::gemini_bridge::test_gemini_bridge_event,
+            commands::gemini_bridge::acknowledge_gemini_session,
             commands::team::get_team_status,
             commands::team::test_github_auto_review_connection,
             commands::team::detect_team_github_id,

@@ -1,29 +1,71 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::gemini::bridge::build_override;
 use crate::gemini::screen::analyze_gemini_screen;
-use crate::gemini::{is_gemini_terminal, GeminiStatusOverride, GeminiStatusSource};
+use crate::gemini::{
+    is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusOverride, GeminiStatusSource,
+};
 use crate::git::worktree::normalize_path;
+use crate::herdr::protocol::strip_ansi;
 use crate::herdr::types::{Status, Terminal};
 
 pub const HOOK_AUTHORITY_WINDOW_MS: u64 = 15_000;
 
+/// Compute a fast deterministic FNV-1a 64-bit hash over the bottom 12 non-empty
+/// ANSI-stripped lines of a terminal screen, ignoring volatile timer/spinner noise.
+pub fn compute_screen_tail_hash(raw_text: &str) -> u64 {
+    let cleaned = strip_ansi(raw_text);
+    let non_empty: Vec<&str> = cleaned
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tail_start = non_empty.len().saturating_sub(12);
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for line in &non_empty[tail_start..] {
+        for b in line.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0x0a;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 /// Pure, testable state engine for Gemini CLI status overrides, terminal matching,
-/// user-approval recovery, and Layer-2 screen fallback arbitration.
+/// user-approval recovery, acknowledgement locking, and Layer-2 screen fallback arbitration.
 #[derive(Debug, Default)]
 pub struct GeminiStateEngine {
     overrides: HashMap<String, GeminiStatusOverride>,
+    /// Terminals that have received at least one genuine Layer-1 Hook event.
+    hook_sessions: HashSet<String>,
+    /// Terminals that transitioned through `working` since their last `done`/`user_acked`.
+    worked_since_done: HashSet<String>,
+    /// Last seen screen tail hash per terminal (captured during `apply_screen_fallback`).
+    last_screen_hashes: HashMap<String, u64>,
+    /// Locked screen tail hash captured when the user stamped CLEARED / acknowledged a card.
+    acked_screen_hashes: HashMap<String, u64>,
+    /// Deferred ack-lock when `apply_user_ack` runs before `apply_screen_fallback` saw a screen.
+    pending_ack_lock: HashSet<String>,
 }
 
 impl GeminiStateEngine {
     pub fn new() -> Self {
-        Self {
-            overrides: HashMap::new(),
-        }
+        Self::default()
     }
 
     pub fn remove_terminal(&mut self, addr: &str) {
         self.overrides.remove(addr);
+        self.hook_sessions.remove(addr);
+        self.worked_since_done.remove(addr);
+        self.last_screen_hashes.remove(addr);
+        self.acked_screen_hashes.remove(addr);
+        self.pending_ack_lock.remove(addr);
+    }
+
+    pub fn has_hook_authority(&self, addr: &str) -> bool {
+        self.hook_sessions.contains(addr)
     }
 
     pub fn has_recent_hook(&self, addr: &str, now_ms: u64, window_ms: u64) -> bool {
@@ -145,15 +187,39 @@ impl GeminiStateEngine {
             }
         }
 
+        if source == GeminiStatusSource::Hook {
+            self.hook_sessions.insert(addr.clone());
+        }
+
+        let prev_is_user_acked = prev_ov
+            .map(|o| o.last_event_name == "user_acked")
+            .unwrap_or(false);
+        let worked_in_turn = self.worked_since_done.contains(&addr);
+
+        // Guard #2b: If the user already acknowledged/stamped CLEARED and no new `working`
+        // phase occurred since then, ignore delayed/duplicate `done` events so the card never resurrects!
+        if status.state == "done" && prev_is_user_acked && !worked_in_turn {
+            return None;
+        }
+
+        if status.state == "working" {
+            self.worked_since_done.insert(addr.clone());
+            self.acked_screen_hashes.remove(&addr);
+            self.pending_ack_lock.remove(&addr);
+        } else if status.state == "done" || status.state == "idle" {
+            self.worked_since_done.remove(&addr);
+        }
+
         let prev_turn = prev_ov
             .map(|o| o.synthetic_turn)
             .unwrap_or(0)
             .max(term.turn);
-        // Despair guard #2: Deduplicate repeated `done` events within the same turn (no `working` in between)
+        // Despair guard #2: Only bump `turn` on genuine first completion or after a `working` phase,
         // so duplicate `AfterAgent` hooks never double-bump `turn` and resurrect an already-cleared card!
         let is_duplicate_done = bump_turn
             && status.state == "done"
-            && prev_ov.map(|o| o.status.state.as_str()) == Some("done");
+            && (prev_ov.map(|o| o.status.state.as_str()) == Some("done")
+                || (prev_ov.is_some() && !worked_in_turn));
         let next_turn = if bump_turn && !is_duplicate_done {
             prev_turn + 1
         } else {
@@ -196,6 +262,10 @@ impl GeminiStateEngine {
         let prev_turn = prev_ov.map(|o| o.synthetic_turn).unwrap_or(0).max(term.turn);
         let source = prev_ov.map(|o| o.source).unwrap_or(GeminiStatusSource::Screen);
 
+        self.worked_since_done.insert(addr.to_string());
+        self.acked_screen_hashes.remove(addr);
+        self.pending_ack_lock.remove(addr);
+
         let status = Status {
             state: "working".to_string(),
             app: Some("gemini".to_string()),
@@ -205,6 +275,52 @@ impl GeminiStateEngine {
             title: None,
         };
         let ov = build_override(status, ts, prev_turn, source, "user_approved");
+        self.overrides.insert(addr.to_string(), ov);
+        self.overlay_terminal(term);
+        true
+    }
+
+    /// Immediately transition a Gemini `done` / `error` / non-working `blocked` session to `idle`
+    /// when the user stamps CLEARED in Zen Mode (or acknowledges a Ready card), AND lock the
+    /// current screen tail hash so Screen Fallback never re-opens the same completed screen.
+    pub fn apply_user_ack(
+        &mut self,
+        terminals: &mut HashMap<String, Terminal>,
+        addr: &str,
+        ts: u64,
+    ) -> bool {
+        let Some(term) = terminals.get_mut(addr) else {
+            return false;
+        };
+        if term.state != "live" || !is_gemini_terminal(term) {
+            return false;
+        }
+        let cur = term.status.as_ref().map(|s| s.state.as_str());
+        if cur == Some("working") {
+            return false;
+        }
+
+        let prev_ov = self.overrides.get(addr);
+        let prev_turn = prev_ov.map(|o| o.synthetic_turn).unwrap_or(0).max(term.turn);
+        let source = prev_ov.map(|o| o.source).unwrap_or(GeminiStatusSource::Screen);
+
+        self.worked_since_done.remove(addr);
+        if let Some(&hash) = self.last_screen_hashes.get(addr) {
+            self.acked_screen_hashes.insert(addr.to_string(), hash);
+            self.pending_ack_lock.remove(addr);
+        } else {
+            self.pending_ack_lock.insert(addr.to_string());
+        }
+
+        let status = Status {
+            state: "idle".to_string(),
+            app: Some("gemini".to_string()),
+            kind: None,
+            msg: Some("Acknowledged".to_string()),
+            progress: None,
+            title: None,
+        };
+        let ov = build_override(status, ts, prev_turn, source, "user_acked");
         self.overrides.insert(addr.to_string(), ov);
         self.overlay_terminal(term);
         true
@@ -240,6 +356,8 @@ impl GeminiStateEngine {
         let prev_turn = prev_ov.map(|o| o.synthetic_turn).unwrap_or(0).max(term.turn);
         let source = prev_ov.map(|o| o.source).unwrap_or(GeminiStatusSource::Screen);
 
+        self.worked_since_done.remove(addr);
+
         let status = Status {
             state: "idle".to_string(),
             app: Some("gemini".to_string()),
@@ -259,8 +377,8 @@ impl GeminiStateEngine {
     }
 
     /// Passive Layer-2 screen parser fallback invoked when `terminal.read` completes.
-    /// Respects recent Layer-1 hooks EXCEPT when recovering out of `blocked` into `working`
-    /// (e.g., user approved directly in an external terminal window).
+    /// Respects permanent Hook authority for sessions that use Layer-1 hooks (EXCEPT `blocked -> working`
+    /// external approval recovery) and blocks re-triggering on already-acknowledged screens.
     pub fn apply_screen_fallback(
         &mut self,
         terminals: &mut HashMap<String, Terminal>,
@@ -275,12 +393,41 @@ impl GeminiStateEngine {
             _ => return None,
         };
 
+        let tail_hash = compute_screen_tail_hash(raw_text);
+        self.last_screen_hashes.insert(addr.to_string(), tail_hash);
+
+        if self.pending_ack_lock.remove(addr) {
+            self.acked_screen_hashes.insert(addr.to_string(), tail_hash);
+            return None;
+        }
+
+        if self.acked_screen_hashes.get(addr) == Some(&tail_hash) {
+            return None;
+        }
+
         let (status, bump_turn) = analyze_gemini_screen(raw_text, prev_state.as_deref())?;
 
-        // Respect Hook authority for 15s, EXCEPT allow immediate recovery from `blocked` -> `working`
         let recovering_from_blocked =
             prev_state.as_deref() == Some("blocked") && status.state == "working";
-        if !recovering_from_blocked && self.has_recent_hook(addr, ts, HOOK_AUTHORITY_WINDOW_MS) {
+
+        // Permanent Hook Authority: once a live session uses Layer-1 Hooks, Screen Fallback
+        // must NEVER override working -> done/blocked/error or resurrect idle -> working/done
+        // after 15s (only `blocked` -> `working` external approval recovery is permitted).
+        if !recovering_from_blocked
+            && (self.has_hook_authority(addr)
+                || self.has_recent_hook(addr, ts, HOOK_AUTHORITY_WINDOW_MS))
+        {
+            return None;
+        }
+
+        // If user explicitly stamped CLEARED on this terminal, never re-trigger `done` or `error`
+        // until a genuine new `working` phase has occurred first.
+        let prev_is_user_acked = self
+            .overrides
+            .get(addr)
+            .map(|o| o.last_event_name == "user_acked")
+            .unwrap_or(false);
+        if prev_is_user_acked && matches!(status.state.as_str(), "done" | "error") {
             return None;
         }
 
@@ -300,6 +447,46 @@ impl GeminiStateEngine {
             GeminiStatusSource::Screen,
             "screen_fallback",
         )
+    }
+
+    /// Return diagnostic status entries for all live Gemini terminals (Hook vs Screen mode).
+    pub fn diagnostics_for_terminals(
+        &self,
+        terminals: &HashMap<String, Terminal>,
+    ) -> Vec<GeminiSessionDiagnostic> {
+        let mut out: Vec<GeminiSessionDiagnostic> = terminals
+            .values()
+            .filter(|t| t.state == "live" && is_gemini_terminal(t))
+            .map(|t| {
+                let ov = self.overrides.get(&t.address);
+                let mode = if self.hook_sessions.contains(&t.address) {
+                    "hook"
+                } else if ov.map(|o| o.source) == Some(GeminiStatusSource::Screen) {
+                    "screen"
+                } else {
+                    "untracked"
+                };
+                let state = t
+                    .status
+                    .as_ref()
+                    .map(|s| s.state.clone())
+                    .unwrap_or_else(|| "idle".to_string());
+                GeminiSessionDiagnostic {
+                    address: t.address.clone(),
+                    mode: mode.to_string(),
+                    state,
+                    turn: t.turn,
+                    last_event_name: ov
+                        .map(|o| o.last_event_name.clone())
+                        .unwrap_or_else(|| "-".to_string()),
+                    last_event_ms: ov.map(|o| o.status_ms),
+                    acked_locked: self.acked_screen_hashes.contains_key(&t.address)
+                        || self.pending_ack_lock.contains(&t.address),
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.address.cmp(&b.address));
+        out
     }
 }
 

@@ -126,12 +126,10 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
 
   return (
     <div
-      onClick={onClose}
       className="fixed inset-0 z-[60] flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-[600px] rounded-[22px] overflow-hidden flex flex-col"
         style={{ maxHeight: "76vh" }}
       >

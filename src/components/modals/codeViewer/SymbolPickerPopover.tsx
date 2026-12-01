@@ -76,12 +76,11 @@ export const SymbolPickerPopover = React.memo(function SymbolPickerPopover({
 
   return (
     <div
+      data-code-viewer-suboverlay="true"
       className="absolute inset-0 z-30 flex items-start justify-center pt-16 px-4"
       style={{ background: "rgba(0, 0, 0, 0.35)" }}
-      onClick={onClose}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-[680px] rounded-2xl overflow-hidden flex flex-col"
         style={{ maxHeight: "62vh" }}
       >

@@ -37,6 +37,7 @@ mod win_vis {
     const GWL_EXSTYLE: i32 = -20;
     const WS_EX_TRANSPARENT: i32 = 0x0000_0020;
     const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
+    const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
     const DWMWA_CLOAKED: u32 = 14;
 
     #[link(name = "user32")]
@@ -47,6 +48,20 @@ mod win_vis {
         fn GetWindowRect(hwnd: Hwnd, rect: *mut Rect) -> Bool;
         fn GetWindow(hwnd: Hwnd, cmd: u32) -> Hwnd;
         fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
+        fn SetWindowLongW(hwnd: Hwnd, index: i32, new_long: i32) -> i32;
+    }
+
+    pub fn apply_overlay_non_activating_style(hwnd: Hwnd) {
+        if hwnd.is_null() {
+            return;
+        }
+        unsafe {
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let next = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if next != ex {
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+            }
+        }
     }
 
     #[link(name = "dwmapi")]
@@ -269,6 +284,10 @@ pub async fn show_bg_overlay(
     }
 
     position_overlay_window(&app, &overlay, &payload.position);
+    #[cfg(windows)]
+    if let Ok(hwnd) = overlay.hwnd() {
+        win_vis::apply_overlay_non_activating_style(hwnd.0);
+    }
     let _ = overlay.set_ignore_cursor_events(false);
     let _ = overlay.set_always_on_top(true);
     let _ = app.emit_to(OVERLAY_WINDOW_LABEL, "jjdr:bg-overlay-update", &payload);

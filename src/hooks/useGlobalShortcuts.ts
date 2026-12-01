@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
+import { windowToggleMaximize } from "../services/tauriBridge";
 import type { NavDirection } from "../utils/spatialNav";
 import {
   cancelKeyboardCardGrab,
@@ -36,6 +37,14 @@ export function useGlobalShortcuts() {
       // 0. While the top-most UpdateModal is open, block all app shortcuts (including Escape)
       // so the update prompt can never be dismissed or disrupted accidentally.
       if (ui.updateModalOpen) {
+        return;
+      }
+
+      // 0b. Intercept F11 so Windows never locks WebView2 into exclusive fullscreen across monitors
+      if (e.key === "F11" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        void windowToggleMaximize();
         return;
       }
 
@@ -266,6 +275,14 @@ export function useGlobalShortcuts() {
           return;
         }
         if (k === "f" || e.code === "KeyF") {
+          // Let MarkdownViewerModal / CodeViewerModal handle Ctrl+F for in-document search
+          if (
+            (ui.markdownViewerTarget || ui.codeViewerTarget) &&
+            !ui.workspaceSearchOpen &&
+            !ui.quickFileOpen
+          ) {
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           const isDispatchAssign =
@@ -347,6 +364,9 @@ export function useGlobalShortcuts() {
           ui.setManualReviewModalOpen(false);
           return;
         }
+        if (ui.reviewPickerTarget) {
+          return;
+        }
         if (ui.workspaceSearchOpen) {
           ui.setWorkspaceSearchOpen(false);
           return;
@@ -356,10 +376,24 @@ export function useGlobalShortcuts() {
           return;
         }
         if (ui.markdownViewerTarget) {
+          if (
+            document.querySelector(
+              "[data-md-mermaid-zoom='true'], [data-md-find-open='true']"
+            )
+          ) {
+            return;
+          }
           ui.setMarkdownViewerTarget(null);
           return;
         }
         if (ui.codeViewerTarget) {
+          if (
+            document.querySelector(
+              "[data-code-viewer-suboverlay='true'], [data-viewer-find-open='true']"
+            )
+          ) {
+            return;
+          }
           ui.setCodeViewerTarget(null);
           return;
         }

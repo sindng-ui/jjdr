@@ -156,13 +156,11 @@ export const LaunchSessionModal = React.memo(function LaunchSessionModal() {
 
   return (
     <div
-      onClick={() => setTarget(null)}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <form
         onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-md rounded-[22px] overflow-hidden"
       >
         <div

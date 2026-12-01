@@ -100,26 +100,52 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
     false
   );
 
-  const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    const target = e.target as Element | null;
-    if (
-      target?.closest(
-        "button, input, a, select, textarea, [data-no-drag='true']"
-      )
-    ) {
-      return;
-    }
-    if (e.detail === 2) {
-      void windowToggleMaximize();
-    } else if (e.detail === 1) {
-      void windowStartDragging();
-    }
+  const isInteractiveHeaderChild = (el: EventTarget | null) =>
+    (el as Element | null)?.closest(
+      "button, input, a, select, textarea, [data-no-drag='true']"
+    ) !== null;
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 || isInteractiveHeaderChild(e.target)) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let settled = false;
+
+    const cleanup = () => {
+      settled = true;
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", cleanup, true);
+      window.removeEventListener("pointercancel", cleanup, true);
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (settled) return;
+      if ((ev.buttons & 1) === 0) {
+        cleanup();
+        return;
+      }
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (dx * dx + dy * dy >= 16) {
+        cleanup();
+        void windowStartDragging();
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", cleanup, true);
+    window.addEventListener("pointercancel", cleanup, true);
+  };
+
+  const handleHeaderDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0 || isInteractiveHeaderChild(e.target)) return;
+    void windowToggleMaximize();
   };
 
   return (
     <header
-      onMouseDown={handleHeaderMouseDown}
+      onPointerDown={handleHeaderPointerDown}
+      onDoubleClick={handleHeaderDoubleClick}
       className="h-14 pl-3.5 pr-2.5 flex items-center justify-between gap-3 shrink-0 select-none"
     >
       {/* Left: Sidebar Toggle + Squircle Brand + Floating Status Capsule */}

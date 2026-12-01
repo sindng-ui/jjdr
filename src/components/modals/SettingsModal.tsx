@@ -187,12 +187,10 @@ export const SettingsModal = React.memo(function SettingsModal() {
 
   return (
     <div
-      onClick={() => setOpen(false)}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-[94vw] max-w-[940px] h-[min(84vh,760px)] rounded-[22px] overflow-hidden flex flex-col"
       >
         {/* Header */}

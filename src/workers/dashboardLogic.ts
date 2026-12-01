@@ -217,7 +217,9 @@ export function classifyBucket(
     const ackedBySnapshot = Boolean(
       ackedSnapshot &&
         t.turn <= ackedSnapshot.turn &&
-        (!ackedSnapshot.digest || currentDigest === ackedSnapshot.digest)
+        (t.turn === 0 ||
+          !ackedSnapshot.digest ||
+          currentDigest === ackedSnapshot.digest)
     );
     const alreadyAcked = ackedByTurn || ackedBySnapshot;
     const unackedDone = !alreadyAcked && t.turn > 0 && t.turn > ackTurn;

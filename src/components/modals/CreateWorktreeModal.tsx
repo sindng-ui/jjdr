@@ -195,13 +195,11 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
 
   return (
     <div
-      onClick={() => setProjectId(null)}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <form
         onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-lg rounded-[22px] overflow-hidden"
       >
         <div

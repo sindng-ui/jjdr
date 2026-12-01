@@ -25,10 +25,20 @@ fn is_strict_input_bar_line(low: &str) -> bool {
 }
 
 fn is_idle_prompt_line(low: &str) -> bool {
-    if is_confirmation_option_line(low) {
+    is_strict_input_bar_line(low)
+}
+
+/// Returns true when a trimmed line begins with a Unicode Braille spinner character
+/// (`\u{2800}..\u{28ff}`) followed by non-empty status text (e.g. `⠋ Analyzing...`, `⠹ Planning...`).
+fn starts_with_braille_spinner(orig: &str) -> bool {
+    let mut chars = orig.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !('\u{2800}'..='\u{28ff}').contains(&first) {
         return false;
     }
-    is_strict_input_bar_line(low) || low.contains("press ctrl+c")
+    chars.as_str().trim().chars().any(|c| c.is_alphanumeric())
 }
 
 /// Lightweight Layer-2 screen analyzer for Gemini CLI terminals.
@@ -54,32 +64,28 @@ pub fn analyze_gemini_screen(
     let tail = &non_empty[tail_start..];
     let tail_lower: Vec<String> = tail.iter().map(|l| l.to_lowercase()).collect();
 
-    // Active input bar at the very bottom (last 4 lines) means any confirmation box further up
+    // Active input bar at the very bottom (last 3 lines) means any confirmation box further up
     // in scrollback is historical and already resolved — prevents sticky false-positive `blocked`.
     // Uses `is_strict_input_bar_line` so radio selection cursors like `> Allow once` or `❯ Allow once`
     // are NEVER mistaken for an idle input prompt!
-    let bottom_4_start = tail_lower.len().saturating_sub(4);
-    let bottom_has_active_input = tail_lower[bottom_4_start..]
+    let bottom_3_start = tail_lower.len().saturating_sub(3);
+    let bottom_has_active_input = tail_lower[bottom_3_start..]
         .iter()
         .any(|l| is_strict_input_bar_line(l));
 
-    // Active spinner / streaming indicator (e.g., "⠋ Thinking... (esc to cancel, 4s)")
-    let has_spinner_or_cancel = tail.iter().zip(tail_lower.iter()).any(|(orig, low)| {
-        let has_braille = orig
-            .chars()
-            .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+    // Active spinner / streaming indicator in the bottom 8 lines only (avoids stale scrollback triggers)
+    let spinner_start = tail.len().saturating_sub(8);
+    let has_explicit_cancel = tail_lower[spinner_start..].iter().any(|low| {
         low.contains("esc to cancel")
+            || low.contains("ctrl+c to cancel")
             || low.contains("waiting for model")
             || low.contains("connecting to mcp servers")
-            || (has_braille
-                && (low.contains("thinking")
-                    || low.contains("responding")
-                    || low.contains("working")
-                    || low.contains("generating")
-                    || low.contains("executing")
-                    || low.contains("reading")
-                    || low.contains("searching")))
     });
+    let has_braille_spinner = tail[spinner_start..]
+        .iter()
+        .any(|orig| starts_with_braille_spinner(orig));
+    let has_spinner_or_cancel =
+        has_explicit_cancel || (has_braille_spinner && (!bottom_has_active_input || prev_state == Some("working")));
 
     // 1. Permission / Approval confirmation prompt (highest priority ONLY when not already back at input prompt)
     // Inspect bottom 12 lines so old scrollback confirmations don't re-trigger.
@@ -139,17 +145,16 @@ pub fn analyze_gemini_screen(
 
     // 2. Active working / streaming spinner
     if has_spinner_or_cancel {
-        let msg = tail
+        let msg = tail[spinner_start..]
             .iter()
             .rev()
             .find(|l| {
                 let low = l.to_lowercase();
                 low.contains("esc to cancel")
+                    || low.contains("ctrl+c to cancel")
                     || low.contains("waiting for model")
                     || low.contains("connecting to mcp servers")
-                    || low.contains("thinking")
-                    || low.contains("responding")
-                    || low.contains("working")
+                    || starts_with_braille_spinner(l)
             })
             .map(|l| {
                 l.trim_start_matches(|c: char| ('\u{2800}'..='\u{28ff}').contains(&c) || c == ' ')
@@ -173,39 +178,39 @@ pub fn analyze_gemini_screen(
         ));
     }
 
-    // 3. Fatal API / auth error banner on bottom lines (strictly match error banners, not prose mentioning "api error")
-    let recent_tail = &tail_lower[tail_lower.len().saturating_sub(6)..];
-    if let Some(err_line) = recent_tail.iter().rev().find(|l| {
-        let is_explicit_err_prefix = l.starts_with("error:")
-            || l.starts_with("api error:")
-            || l.starts_with("✕")
-            || l.starts_with("✖")
-            || l.starts_with("✗")
-            || l.starts_with("[error]");
-        let is_fatal_banner = l.contains("429 too many requests")
-            || l.contains("quota exceeded")
-            || l.contains("authentication failed")
-            || l.contains("no longer supported");
-        is_fatal_banner || (is_explicit_err_prefix && l.contains("api error"))
-    }) {
-        return Some((
-            Status {
-                state: "error".to_string(),
-                app: Some("gemini".to_string()),
-                kind: None,
-                msg: Some(err_line.chars().take(120).collect()),
-                progress: None,
-                title: None,
-            },
-            false,
-        ));
+    // 3. Fatal API / auth error banner on bottom 4 lines (never re-trigger if already idle/done at prompt)
+    if !bottom_has_active_input {
+        let recent_tail = &tail_lower[tail_lower.len().saturating_sub(4)..];
+        if let Some(err_line) = recent_tail.iter().rev().find(|l| {
+            let is_explicit_err_prefix = l.starts_with("error:")
+                || l.starts_with("api error:")
+                || l.starts_with("✕")
+                || l.starts_with("✖")
+                || l.starts_with("✗")
+                || l.starts_with("[error]");
+            let is_fatal_banner = l.contains("429 too many requests")
+                || l.contains("quota exceeded")
+                || l.contains("authentication failed")
+                || l.contains("no longer supported");
+            is_fatal_banner || (is_explicit_err_prefix && l.contains("api error"))
+        }) {
+            return Some((
+                Status {
+                    state: "error".to_string(),
+                    app: Some("gemini".to_string()),
+                    kind: None,
+                    msg: Some(err_line.chars().take(120).collect()),
+                    progress: None,
+                    title: None,
+                },
+                false,
+            ));
+        }
     }
 
     // 4. Transition from `working` back to idle prompt -> `done` (increment synthetic turn)
-    let has_idle_prompt = tail_lower
+    let has_idle_prompt = tail_lower[bottom_3_start..]
         .iter()
-        .rev()
-        .take(6)
         .any(|l| is_idle_prompt_line(l));
 
     if prev_state == Some("working") && has_idle_prompt {
@@ -388,5 +393,18 @@ Let me know if you want unit tests too.
             "50k-line flood took too long: {}ms",
             elapsed.as_millis()
         );
+    }
+
+    #[test]
+    fn detects_dynamic_braille_spinner_and_ignores_press_ctrl_c_during_working() {
+        // Dynamic Gemini CLI spinner phrase outside hardcoded 7 words
+        let s1 = "⠙ Analyzing repository architecture...\nPress Ctrl+C again to exit\n";
+        let (st1, bump1) = analyze_gemini_screen(s1, Some("working")).unwrap();
+        assert_eq!(st1.state, "working");
+        assert!(!bump1);
+
+        // Press Ctrl+C exit hint alone without strict input prompt must NEVER trigger `done` while working
+        let s2 = "Running tool output...\nPress Ctrl+C again to exit\n";
+        assert!(analyze_gemini_screen(s2, Some("working")).is_none());
     }
 }

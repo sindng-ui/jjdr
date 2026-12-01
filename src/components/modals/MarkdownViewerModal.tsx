@@ -1,21 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Code2,
   Copy,
   ExternalLink,
   FileText,
+  ListTree,
   RefreshCw,
+  Search,
   X,
 } from "lucide-react";
 import { useUiStore } from "../../store/useUiStore";
 import {
+  openExternalUrl,
   openInVsCode,
   openWithDefaultApp,
+  readLocalImageDataUrl,
   readTextFile,
   type TextFileContent,
 } from "../../services/tauriBridge";
-import { renderMarkdownToHtml } from "../../utils/markdownRenderer";
+import {
+  renderMarkdownDocument,
+  type MarkdownRenderResult,
+} from "../../utils/markdownRenderer";
+import {
+  applyFindHighlights,
+  clearFindHighlights,
+  setActiveFindMark,
+} from "../../utils/markdownFind";
 import { useResizableModalWidth } from "../../hooks/useResizableModalWidth";
+import { MermaidBlock } from "./markdownViewer/MermaidBlock";
+import { MarkdownFindBar } from "./markdownViewer/MarkdownFindBar";
+import { MarkdownTocPanel } from "./markdownViewer/MarkdownTocPanel";
 import "../../styles/githubMarkdown.css";
 
 function formatBytes(bytes: number): string {
@@ -23,6 +38,56 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
+
+const MERMAID_SLOT_RE = /<div class="md-mermaid-slot" data-mermaid-idx="(\d+)"><\/div>/g;
+
+/**
+ * Memoized segment renderer: prevents React from re-applying `dangerouslySetInnerHTML`
+ * during Ctrl+F find-bar updates, preserving DOM `<mark>` highlights and Mermaid SVGs.
+ */
+const MarkdownSegments = React.memo(function MarkdownSegments({
+  rendered,
+}: {
+  rendered: MarkdownRenderResult;
+}) {
+  const parts = useMemo(() => {
+    const out: Array<{ kind: "html"; html: string } | { kind: "mermaid"; idx: number }> = [];
+    let lastIdx = 0;
+    MERMAID_SLOT_RE.lastIndex = 0;
+    let m: RegExpExecArray | null = MERMAID_SLOT_RE.exec(rendered.html);
+    while (m) {
+      if (m.index > lastIdx) {
+        out.push({ kind: "html", html: rendered.html.slice(lastIdx, m.index) });
+      }
+      out.push({ kind: "mermaid", idx: Number(m[1]) });
+      lastIdx = m.index + m[0].length;
+      m = MERMAID_SLOT_RE.exec(rendered.html);
+    }
+    if (lastIdx < rendered.html.length) {
+      out.push({ kind: "html", html: rendered.html.slice(lastIdx) });
+    }
+    return out;
+  }, [rendered]);
+
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.kind === "mermaid" ? (
+          <MermaidBlock
+            key={`mmd-${part.idx}`}
+            code={rendered.mermaidBlocks[part.idx] ?? ""}
+          />
+        ) : (
+          <div
+            key={`seg-${i}`}
+            className="contents"
+            dangerouslySetInnerHTML={{ __html: part.html }}
+          />
+        )
+      )}
+    </>
+  );
+});
 
 export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
   const target = useUiStore((s) => s.markdownViewerTarget);
@@ -34,6 +99,23 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
   const [fileData, setFileData] = useState<TextFileContent | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // In-document Ctrl+F search state
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [matchCount, setMatchCount] = useState(0);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const marksRef = useRef<HTMLElement[]>([]);
+
+  // TOC sidebar toggle & active heading highlight
+  const [tocOpen, setTocOpen] = useState(false);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const mdBodyRef = useRef<HTMLDivElement>(null);
+  const localImgCacheRef = useRef<Map<string, string>>(new Map());
 
   const loadFile = useCallback(async (absPath: string) => {
     setLoading(true);
@@ -52,44 +134,195 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
   useEffect(() => {
     if (!target) {
       setFileData(null);
+      setFindOpen(false);
+      setFindQuery("");
+      setMatchCount(0);
+      setActiveMatchIdx(0);
+      setTocOpen(false);
+      setActiveHeadingId(null);
+      marksRef.current = [];
       return;
     }
     void loadFile(target.absolutePath);
   }, [target, loadFile]);
 
-  const renderedHtml = useMemo(
-    () => (fileData ? renderMarkdownToHtml(fileData.content) : ""),
+  const rendered = useMemo<MarkdownRenderResult>(
+    () =>
+      fileData
+        ? renderMarkdownDocument(fileData.content)
+        : { html: "", mermaidBlocks: [], headings: [] },
     [fileData]
   );
+
+  // Resolve local relative images (./assets/...) asynchronously via Rust data URL reader
+  useEffect(() => {
+    if (!target || !mdBodyRef.current || !rendered.html) return;
+    let cancelled = false;
+    const imgs = mdBodyRef.current.querySelectorAll<HTMLImageElement>(
+      "img[data-local-img-src]"
+    );
+    imgs.forEach((img) => {
+      const relSrc = img.dataset.localImgSrc;
+      if (!relSrc) return;
+      const cacheKey = `${target.absolutePath}::${relSrc}`;
+      const cached = localImgCacheRef.current.get(cacheKey);
+      if (cached) {
+        img.src = cached;
+        return;
+      }
+      void readLocalImageDataUrl(target.absolutePath, relSrc, target.rootPath)
+        .then((dataUrl) => {
+          if (cancelled || !dataUrl) return;
+          localImgCacheRef.current.set(cacheKey, dataUrl);
+          img.src = dataUrl;
+        })
+        .catch(() => {
+          // Keep alt text cleanly if local image does not exist
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rendered, target]);
+
+  // Apply / clear DOM find highlights whenever find state changes
+  useEffect(() => {
+    const container = mdBodyRef.current;
+    if (!container) return;
+    if (!findOpen || !findQuery) {
+      clearFindHighlights(container);
+      marksRef.current = [];
+      setMatchCount(0);
+      setActiveMatchIdx(0);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const marks = applyFindHighlights(container, findQuery, caseSensitive);
+      marksRef.current = marks;
+      setMatchCount(marks.length);
+      setActiveMatchIdx(0);
+      if (marks.length > 0) {
+        setActiveFindMark(marks, 0, true);
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [findOpen, findQuery, caseSensitive, rendered]);
+
+  useEffect(() => {
+    if (!findOpen || marksRef.current.length === 0) return;
+    const idx = activeMatchIdx % marksRef.current.length;
+    setActiveFindMark(marksRef.current, idx, true);
+  }, [activeMatchIdx, findOpen]);
+
+  const jumpFind = useCallback(
+    (delta: 1 | -1) => {
+      const total = marksRef.current.length;
+      if (total === 0) return;
+      setActiveMatchIdx((prev) => (prev + delta + total) % total);
+    },
+    []
+  );
+
+  const jumpToHeadingId = useCallback((rawId: string) => {
+    const body = mdBodyRef.current;
+    if (!body) return;
+    let decoded = rawId;
+    try {
+      decoded = decodeURIComponent(rawId);
+    } catch {
+      // keep raw
+    }
+    const headingEl =
+      body.querySelector<HTMLElement>(`[id="${CSS.escape(decoded)}"]`) ??
+      body.querySelector<HTMLElement>(`[id="${CSS.escape(decoded.toLowerCase())}"]`);
+    if (headingEl) {
+      setActiveHeadingId(headingEl.id);
+      headingEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
+
+  // Keyboard shortcuts inside MarkdownViewerModal (Ctrl+F + layered Esc)
+  useEffect(() => {
+    if (!target) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const uiState = useUiStore.getState();
+      if (uiState.workspaceSearchOpen || uiState.quickFileOpen) return;
+
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key.toLowerCase() === "f" || e.code === "KeyF")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        setFindOpen(true);
+        requestAnimationFrame(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        });
+        return;
+      }
+
+      if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (document.querySelector("[data-md-mermaid-zoom='true']")) {
+          return;
+        }
+        if (findOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setFindOpen(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [target, findOpen]);
 
   if (!target) return null;
 
   const handleBodyClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>(
-      "[data-copy-code]"
-    );
-    if (!btn) return;
-    const codeText =
-      btn.closest(".md-code-block")?.querySelector("pre code")?.textContent ??
-      "";
-    if (!codeText) return;
-    void navigator.clipboard.writeText(codeText).then(() => {
-      const prev = btn.textContent;
-      btn.textContent = "Copied!";
-      setTimeout(() => {
-        btn.textContent = prev || "Copy";
-      }, 1200);
-    });
+    const el = e.target as HTMLElement | null;
+    if (!el) return;
+
+    const btn = el.closest<HTMLButtonElement>("[data-copy-code]");
+    if (btn) {
+      const codeText =
+        btn.closest(".md-code-block")?.querySelector("pre code")?.textContent ??
+        "";
+      if (!codeText) return;
+      void navigator.clipboard.writeText(codeText).then(() => {
+        const prev = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => {
+          btn.textContent = prev || "Copy";
+        }, 1200);
+      });
+      return;
+    }
+
+    const anchor = el.closest<HTMLAnchorElement>("a[href]");
+    if (anchor) {
+      const href = anchor.getAttribute("href") ?? "";
+      if (href.startsWith("#")) {
+        e.preventDefault();
+        jumpToHeadingId(href.slice(1));
+        return;
+      }
+      if (/^https?:\/\//i.test(href)) {
+        e.preventDefault();
+        void openExternalUrl(href).catch((err) => showToast(String(err), "error"));
+      }
+    }
   };
 
   return (
     <div
-      onClick={() => setTarget(null)}
+      data-md-find-open={findOpen ? "true" : undefined}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{ width: `${widthPx}px`, maxWidth: "96vw" }}
         className="jjdr-modal relative h-[88vh] rounded-[22px] overflow-hidden flex flex-col"
       >
@@ -122,6 +355,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
             }}
           />
         </div>
+
         {/* Header */}
         <div
           className="px-5 py-3.5 flex items-center justify-between gap-3 shrink-0"
@@ -164,12 +398,45 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              disabled={rendered.headings.length === 0}
+              onClick={() => setTocOpen((v) => !v)}
+              title="목차 (Table of Contents)"
+              className={`jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] cursor-pointer disabled:opacity-40 ${
+                tocOpen ? "jjdr-pill-active font-semibold" : ""
+              }`}
+              style={tocOpen ? undefined : { color: "var(--text-secondary)" }}
+            >
+              <ListTree className="w-3 h-3" />
+              <span>목차</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFindOpen((v) => !v);
+                requestAnimationFrame(() => {
+                  findInputRef.current?.focus();
+                  findInputRef.current?.select();
+                });
+              }}
+              title="문서 내 검색 (Ctrl+F)"
+              className={`jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] cursor-pointer ${
+                findOpen ? "jjdr-pill-active font-semibold" : ""
+              }`}
+              style={findOpen ? undefined : { color: "var(--text-secondary)" }}
+            >
+              <Search className="w-3 h-3" />
+              <span>찾기</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void loadFile(target.absolutePath)}
               title="새로고침"
               className="jjdr-pill p-1.5 rounded-full cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+              />
             </button>
             <button
               type="button"
@@ -177,7 +444,9 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
                 if (!fileData) return;
                 void navigator.clipboard
                   .writeText(fileData.content)
-                  .then(() => showToast("Markdown 원문이 복사되었습니다.", "success"));
+                  .then(() =>
+                    showToast("Markdown 원문이 복사되었습니다.", "success")
+                  );
               }}
               title="원문 복사"
               className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] cursor-pointer"
@@ -226,47 +495,79 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
           </div>
         </div>
 
-        {/* Rendered GitHub-Style Markdown Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-8 py-6">
-          {error ? (
-            <div
-              className="p-4 rounded-2xl text-xs"
-              style={{
-                background: "var(--action-soft)",
-                border: "1px solid var(--action-border)",
-                color: "var(--action-fg)",
-              }}
-            >
-              {error}
-            </div>
-          ) : loading && !fileData ? (
-            <div
-              className="py-12 text-center text-xs"
-              style={{ color: "var(--text-muted)" }}
-            >
-              불러오는 중...
-            </div>
-          ) : (
-            <article className="w-full max-w-none">
-              {fileData?.truncated && (
-                <div
-                  className="mb-4 px-3.5 py-2 rounded-xl text-xs"
-                  style={{
-                    background: "var(--warn-soft)",
-                    border: "1px solid var(--warn-border)",
-                    color: "var(--warn-fg)",
-                  }}
-                >
-                  파일이 2MB를 초과하여 앞부분만 미리보기로 표시됩니다.
-                </div>
-              )}
-              <div
-                onClick={handleBodyClick}
-                className="jjdr-md-body"
-                dangerouslySetInnerHTML={{ __html: renderedHtml }}
-              />
-            </article>
+        {/* Ctrl+F Find Bar */}
+        {findOpen && (
+          <MarkdownFindBar
+            inputRef={findInputRef}
+            query={findQuery}
+            caseSensitive={caseSensitive}
+            matchCount={matchCount}
+            activeIndex={activeMatchIdx}
+            onChangeQuery={setFindQuery}
+            onToggleCase={() => setCaseSensitive((v) => !v)}
+            onPrev={() => jumpFind(-1)}
+            onNext={() => jumpFind(1)}
+            onClose={() => setFindOpen(false)}
+          />
+        )}
+
+        {/* Main Split: Optional TOC Sidebar + GitHub-Style Markdown Body */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {tocOpen && rendered.headings.length > 0 && (
+            <MarkdownTocPanel
+              headings={rendered.headings}
+              activeId={activeHeadingId}
+              onJumpHeading={jumpToHeadingId}
+              onClose={() => setTocOpen(false)}
+            />
           )}
+
+          <div
+            ref={scrollBodyRef}
+            className="flex-1 min-w-0 min-h-0 overflow-y-auto px-8 py-6"
+          >
+            {error ? (
+              <div
+                className="p-4 rounded-2xl text-xs"
+                style={{
+                  background: "var(--action-soft)",
+                  border: "1px solid var(--action-border)",
+                  color: "var(--action-fg)",
+                }}
+              >
+                {error}
+              </div>
+            ) : loading && !fileData ? (
+              <div
+                className="py-12 text-center text-xs"
+                style={{ color: "var(--text-muted)" }}
+              >
+                불러오는 중...
+              </div>
+            ) : (
+              <article className="w-full max-w-none">
+                {fileData?.truncated && (
+                  <div
+                    className="mb-4 px-3.5 py-2 rounded-xl text-xs"
+                    style={{
+                      background: "var(--warn-soft)",
+                      border: "1px solid var(--warn-border)",
+                      color: "var(--warn-fg)",
+                    }}
+                  >
+                    파일이 2MB를 초과하여 앞부분만 미리보기로 표시됩니다.
+                  </div>
+                )}
+                <div
+                  ref={mdBodyRef}
+                  onClick={handleBodyClick}
+                  className="jjdr-md-body"
+                >
+                  <MarkdownSegments rendered={rendered} />
+                </div>
+              </article>
+            )}
+          </div>
         </div>
       </div>
     </div>

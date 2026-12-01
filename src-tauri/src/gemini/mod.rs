@@ -48,6 +48,18 @@ pub struct GeminiStatusOverride {
     pub last_event_name: String,
 }
 
+/// Per-terminal diagnostic summary for the Settings -> Gemini Bridge panel.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GeminiSessionDiagnostic {
+    pub address: String,
+    pub mode: String,
+    pub state: String,
+    pub turn: u64,
+    pub last_event_name: String,
+    pub last_event_ms: Option<u64>,
+    pub acked_locked: bool,
+}
+
 /// Diagnostic snapshot exposed to the frontend Settings modal.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GeminiBridgeStatus {
@@ -61,6 +73,8 @@ pub struct GeminiBridgeStatus {
     pub last_event_name: Option<String>,
     pub last_matched_terminal: Option<String>,
     pub active_gemini_terminals: usize,
+    #[serde(default)]
+    pub sessions: Vec<GeminiSessionDiagnostic>,
 }
 
 fn normalize_bin(raw: &str) -> String {

@@ -405,6 +405,26 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
         handleGoForward();
         return;
       }
+      if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (pickerState) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPickerState(null);
+          return;
+        }
+        if (outlineOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOutlineOpen(false);
+          return;
+        }
+        if (findOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setFindOpen(false);
+          return;
+        }
+      }
       if (e.key === "F12" && !e.ctrlKey && !e.altKey && !e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -433,6 +453,9 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     };
   }, [
     target,
+    pickerState,
+    outlineOpen,
+    findOpen,
     openOutline,
     handleGoBack,
     handleGoForward,
@@ -506,7 +529,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
 
   return (
     <div
-      onClick={() => setTarget(null)}
+      data-viewer-find-open={findOpen ? "true" : undefined}
       onMouseUp={(e) => {
         if (e.button === 3) {
           e.preventDefault();
@@ -520,7 +543,6 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{ width: `${widthPx}px`, maxWidth: "96vw" }}
         className={`jjdr-modal jjdr-code-viewer ${
           ctrlHeld ? "ctrl-jump-ready" : ""

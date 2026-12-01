@@ -40,3 +40,12 @@ pub async fn test_gemini_bridge_event(
     state.gemini_bridge.handle_packet(packet, &state.hub).await;
     Ok(state.gemini_bridge.status(&state.hub).await)
 }
+
+#[tauri::command]
+pub async fn acknowledge_gemini_session(
+    state: State<'_, AppState>,
+    address: String,
+) -> Result<(), String> {
+    state.hub.notify_gemini_user_acked(&address).await;
+    Ok(())
+}

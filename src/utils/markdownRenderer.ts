@@ -1,7 +1,18 @@
-/**
- * Ultra-lightweight, zero-dependency GitHub Flavored Markdown (GFM) to HTML renderer.
- * Designed for <5ms rendering in the built-in viewer with strict XSS escaping.
- */
+import DOMPurify from "dompurify";
+import { Marked, type Tokens } from "marked";
+import { detectCodeLanguage, highlightCodeLine } from "./codeHighlighter";
+
+export interface MarkdownHeading {
+  id: string;
+  text: string;
+  level: number;
+}
+
+export interface MarkdownRenderResult {
+  html: string;
+  mermaidBlocks: string[];
+  headings: MarkdownHeading[];
+}
 
 export function escapeHtml(raw: string): string {
   return raw
@@ -12,87 +23,46 @@ export function escapeHtml(raw: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function sanitizeUrl(url: string): string {
-  const trimmed = url.trim();
-  if (
-    /^(https?:\/\/|mailto:|#|\/|\.\.?\/)/i.test(trimmed) &&
-    !/^javascript:/i.test(trimmed)
-  ) {
-    return escapeHtml(trimmed);
-  }
-  return "#";
-}
-
-function renderInline(raw: string): string {
-  const codeSpans: string[] = [];
-  // Extract inline code first so markdown inside backticks is never parsed
-  let text = raw.replace(/`([^`\n]+)`/g, (_m, code: string) => {
-    const idx = codeSpans.length;
-    codeSpans.push(`<code>${escapeHtml(code)}</code>`);
-    return `\u0000CODE${idx}\u0000`;
-  });
-
-  text = escapeHtml(text);
-
-  // Images ![alt](url)
-  text = text.replace(
-    /!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;([^&]*)&quot;)?\)/g,
-    (_m, alt: string, url: string) =>
-      `<img src="${sanitizeUrl(url)}" alt="${alt}" loading="lazy" />`
+function isDangerousScheme(rawUrl: string): boolean {
+  const cleaned = rawUrl.replace(/[\u0000-\u001F\s]+/g, "").toLowerCase();
+  return (
+    cleaned.startsWith("javascript:") ||
+    cleaned.startsWith("vbscript:") ||
+    cleaned.startsWith("data:text/html") ||
+    cleaned.startsWith("data:application/")
   );
+}
 
-  // Links [label](url)
-  text = text.replace(
-    /\[([^\]]+)\]\(([^)\s]+)\)/g,
-    (_m, label: string, url: string) =>
-      `<a href="${sanitizeUrl(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+function isRemoteOrDataImage(src: string): boolean {
+  const lower = src.trim().toLowerCase();
+  return (
+    lower.startsWith("http://") ||
+    lower.startsWith("https://") ||
+    lower.startsWith("data:image/") ||
+    lower.startsWith("blob:")
   );
-
-  // Bold + Italic
-  text = text.replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>");
-  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  text = text.replace(/__([^_]+)__/g, "<strong>$1</strong>");
-  text = text.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<em>$1</em>");
-  text = text.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-
-  // Restore inline code spans
-  text = text.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => {
-    return codeSpans[Number(idx)] ?? "";
-  });
-
-  return text;
-}
-
-function isTableSeparator(line: string): boolean {
-  const trimmed = line.trim();
-  if (!trimmed.includes("-")) return false;
-  return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(trimmed);
-}
-
-function splitTableRow(line: string): string[] {
-  let trimmed = line.trim();
-  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
-  return trimmed.split("|").map((c) => c.trim());
-}
-
-function parseAlignments(sepLine: string): Array<"left" | "center" | "right" | ""> {
-  return splitTableRow(sepLine).map((cell) => {
-    const left = cell.startsWith(":");
-    const right = cell.endsWith(":");
-    if (left && right) return "center";
-    if (right) return "right";
-    if (left) return "left";
-    return "";
-  });
 }
 
 function slugifyHeading(text: string): string {
-  return text
+  const slug = text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
     .trim()
     .replace(/\s+/g, "-");
+  return slug || "section";
+}
+
+function decodeBasicEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+function stripTagsToPlainText(html: string): string {
+  return decodeBasicEntities(html.replace(/<[^>]*>/g, "")).trim();
 }
 
 const ALERT_META: Record<string, { label: string; cls: string }> = {
@@ -103,183 +73,292 @@ const ALERT_META: Record<string, { label: string; cls: string }> = {
   CAUTION: { label: "Caution", cls: "md-alert-caution" },
 };
 
-export function renderMarkdownToHtml(markdown: string): string {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const out: string[] = [];
-  let i = 0;
+const ALLOWED_TAGS = [
+  "a",
+  "abbr",
+  "b",
+  "blockquote",
+  "br",
+  "code",
+  "dd",
+  "del",
+  "details",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "i",
+  "img",
+  "input",
+  "ins",
+  "kbd",
+  "li",
+  "mark",
+  "ol",
+  "p",
+  "picture",
+  "pre",
+  "q",
+  "rp",
+  "rt",
+  "ruby",
+  "s",
+  "samp",
+  "section",
+  "small",
+  "source",
+  "span",
+  "strong",
+  "sub",
+  "summary",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "tt",
+  "u",
+  "ul",
+  "var",
+  "button",
+];
 
-  while (i < lines.length) {
-    const line = lines[i];
-    const trimmed = line.trim();
+const ALLOWED_ATTR = [
+  "href",
+  "title",
+  "target",
+  "rel",
+  "src",
+  "alt",
+  "width",
+  "height",
+  "loading",
+  "id",
+  "class",
+  "align",
+  "type",
+  "disabled",
+  "checked",
+  "start",
+  "open",
+  "colspan",
+  "rowspan",
+  "data-copy-code",
+  "data-mermaid-idx",
+  "data-local-img-src",
+];
 
-    // Blank line
-    if (!trimmed) {
-      i++;
-      continue;
-    }
+function sanitizeNodeFallback(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<\/?(?:iframe|object|embed|form|meta|base|link)\b[^>]*>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript):[^"']*\2/gi,
+      '$1="#"'
+    );
+}
 
-    // Fenced code block (``` or ~~~)
-    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
-    if (fenceMatch) {
-      const fenceChar = fenceMatch[1][0];
-      const fenceLen = fenceMatch[1].length;
-      const lang = fenceMatch[2].trim().split(/\s+/)[0] || "";
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length) {
-        const closeLine = lines[i].trim();
-        if (
-          closeLine.startsWith(fenceChar.repeat(fenceLen)) &&
-          closeLine.replace(new RegExp(`^\\${fenceChar}+`), "").trim() === ""
-        ) {
-          i++;
-          break;
-        }
-        codeLines.push(lines[i]);
-        i++;
-      }
-      const rawCode = codeLines.join("\n");
-      const escapedCode = escapeHtml(rawCode);
-      const langBadge = lang
-        ? `<span class="md-code-lang">${escapeHtml(lang)}</span>`
-        : `<span class="md-code-lang">text</span>`;
-      out.push(
-        `<div class="md-code-block"><div class="md-code-header">${langBadge}<button type="button" class="md-copy-btn" data-copy-code="true">Copy</button></div><pre><code>${escapedCode}</code></pre></div>`
-      );
-      continue;
-    }
-
-    // Horizontal rule
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-      out.push("<hr />");
-      i++;
-      continue;
-    }
-
-    // ATX Heading (# .. ######)
-    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const content = headingMatch[2];
-      const id = slugifyHeading(content);
-      out.push(`<h${level} id="${escapeHtml(id)}">${renderInline(content)}</h${level}>`);
-      i++;
-      continue;
-    }
-
-    // GFM Table
-    if (
-      trimmed.includes("|") &&
-      i + 1 < lines.length &&
-      isTableSeparator(lines[i + 1])
-    ) {
-      const headers = splitTableRow(lines[i]);
-      const aligns = parseAlignments(lines[i + 1]);
-      i += 2;
-      const bodyRows: string[][] = [];
-      while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
-        bodyRows.push(splitTableRow(lines[i]));
-        i++;
-      }
-      const ths = headers
-        .map((h, idx) => {
-          const align = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "";
-          return `<th${align}>${renderInline(h)}</th>`;
-        })
-        .join("");
-      const trs = bodyRows
-        .map((row) => {
-          const tds = headers
-            .map((_h, idx) => {
-              const align = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "";
-              return `<td${align}>${renderInline(row[idx] ?? "")}</td>`;
-            })
-            .join("");
-          return `<tr>${tds}</tr>`;
-        })
-        .join("");
-      out.push(
-        `<div class="md-table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`
-      );
-      continue;
-    }
-
-    // Blockquote / GitHub Alert
-    if (trimmed.startsWith(">")) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && lines[i].trim().startsWith(">")) {
-        quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
-        i++;
-      }
-      const firstAlert = quoteLines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i);
-      if (firstAlert) {
-        const key = firstAlert[1].toUpperCase();
-        const meta = ALERT_META[key] ?? ALERT_META.NOTE;
-        const innerHtml = renderMarkdownToHtml(quoteLines.slice(1).join("\n"));
-        out.push(
-          `<div class="md-alert ${meta.cls}"><div class="md-alert-title">${meta.label}</div><div class="md-alert-body">${innerHtml}</div></div>`
-        );
-      } else {
-        const innerHtml = renderMarkdownToHtml(quoteLines.join("\n"));
-        out.push(`<blockquote>${innerHtml}</blockquote>`);
-      }
-      continue;
-    }
-
-    // Unordered or Ordered List (with task list checkboxes)
-    const ulMatch = line.match(/^(\s*)[-*+]\s+(.*)$/);
-    const olMatch = line.match(/^(\s*)\d+\.\s+(.*)$/);
-    if (ulMatch || olMatch) {
-      const isOrdered = Boolean(olMatch);
-      const tag = isOrdered ? "ol" : "ul";
-      const items: string[] = [];
-      while (i < lines.length) {
-        const cur = lines[i];
-        const m = isOrdered
-          ? cur.match(/^\s*\d+\.\s+(.*)$/)
-          : cur.match(/^\s*[-*+]\s+(.*)$/);
-        if (!m) break;
-        const itemText = m[1];
-        const taskMatch = !isOrdered && itemText.match(/^\[( |x|X)\]\s+(.*)$/);
-        if (taskMatch) {
-          const checked = taskMatch[1].toLowerCase() === "x";
-          items.push(
-            `<li class="md-task-item"><input type="checkbox" disabled ${
-              checked ? "checked" : ""
-            } /><span>${renderInline(taskMatch[2])}</span></li>`
-          );
-        } else {
-          items.push(`<li>${renderInline(itemText)}</li>`);
-        }
-        i++;
-      }
-      out.push(`<${tag}>${items.join("")}</${tag}>`);
-      continue;
-    }
-
-    // Paragraph (consume consecutive non-block lines)
-    const paraLines: string[] = [trimmed];
-    i++;
-    while (i < lines.length) {
-      const next = lines[i].trim();
-      if (
-        !next ||
-        /^(`{3,}|~{3,})/.test(next) ||
-        /^#{1,6}\s+/.test(next) ||
-        next.startsWith(">") ||
-        /^[-*+]\s+/.test(next) ||
-        /^\d+\.\s+/.test(next) ||
-        /^(-{3,}|\*{3,}|_{3,})$/.test(next)
-      ) {
-        break;
-      }
-      paraLines.push(next);
-      i++;
-    }
-    out.push(`<p>${paraLines.map((l) => renderInline(l)).join(" ")}</p>`);
+function sanitizeHtml(rawHtml: string): string {
+  if (typeof window !== "undefined" && typeof document !== "undefined") {
+    return DOMPurify.sanitize(rawHtml, {
+      ALLOWED_TAGS,
+      ALLOWED_ATTR,
+      ALLOW_DATA_ATTR: false,
+      ADD_ATTR: ["data-copy-code", "data-mermaid-idx", "data-local-img-src"],
+    });
   }
+  return sanitizeNodeFallback(rawHtml);
+}
 
-  return out.join("\n");
+/**
+ * Post-processes sanitized HTML so raw HTML `<img src="./foo.png">` tags get converted to
+ * `data-local-img-src` (for safe Rust base64 resolution) and external `<a>` tags get safe rel attrs.
+ */
+function postProcessHtml(html: string): string {
+  let out = html.replace(/<img\b([^>]*)>/gi, (full, attrs: string) => {
+    if (/\bdata-local-img-src\s*=/i.test(attrs)) return full;
+    const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (!srcMatch) return full;
+    const rawSrc = srcMatch[1] ?? srcMatch[2] ?? "";
+    if (!rawSrc || isDangerousScheme(rawSrc) || isRemoteOrDataImage(rawSrc)) {
+      return full;
+    }
+    const strippedAttrs = attrs.replace(
+      /\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i,
+      'src=""'
+    );
+    return `<img${strippedAttrs} data-local-img-src="${escapeHtml(rawSrc)}">`;
+  });
+
+  out = out.replace(/<a\b([^>]*)>/gi, (full, attrs: string) => {
+    const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    const href = hrefMatch ? hrefMatch[1] ?? hrefMatch[2] ?? "" : "";
+    if (href && isDangerousScheme(href)) {
+      return full.replace(
+        /\bhref\s*=\s*(?:"[^"]*"|'[^']*')/i,
+        'href="#"'
+      );
+    }
+    if (/^https?:\/\//i.test(href) && !/\btarget\s*=/i.test(attrs)) {
+      return `<a${attrs} target="_blank" rel="noopener noreferrer">`;
+    }
+    return full;
+  });
+
+  return out;
+}
+
+/**
+ * Renders GitHub Flavored Markdown (with safe GitHub HTML tags, nested task lists,
+ * alerts, syntax-highlighted code blocks, heading TOC metadata, and separated Mermaid blocks).
+ */
+export function renderMarkdownDocument(markdown: string): MarkdownRenderResult {
+  const mermaidBlocks: string[] = [];
+  const headings: MarkdownHeading[] = [];
+  const slugCounts = new Map<string, number>();
+
+  const instance = new Marked({
+    gfm: true,
+    breaks: false,
+  });
+
+  instance.use({
+    renderer: {
+      heading({ tokens, depth }: Tokens.Heading): string {
+        const innerHtml = this.parser.parseInline(tokens);
+        const plain = stripTagsToPlainText(innerHtml);
+        const base = slugifyHeading(plain);
+        const seen = slugCounts.get(base) ?? 0;
+        slugCounts.set(base, seen + 1);
+        const id = seen === 0 ? base : `${base}-${seen}`;
+        headings.push({ id, text: plain || id, level: depth });
+        return `<h${depth} id="${escapeHtml(id)}">${innerHtml}</h${depth}>\n`;
+      },
+
+      code({ text, lang }: Tokens.Code): string {
+        const cleanLang = (lang ?? "").trim().split(/\s+/)[0] || "";
+        if (cleanLang.toLowerCase() === "mermaid") {
+          const idx = mermaidBlocks.length;
+          mermaidBlocks.push(text);
+          return `<div class="md-mermaid-slot" data-mermaid-idx="${idx}"></div>\n`;
+        }
+        const hlLang = cleanLang
+          ? detectCodeLanguage(`snippet.${cleanLang}`)
+          : "plain";
+        const highlighted = text
+          .replace(/\r\n/g, "\n")
+          .split("\n")
+          .map((line) => highlightCodeLine(line, hlLang))
+          .join("\n");
+        const badge = escapeHtml(cleanLang || "text");
+        return `<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${badge}</span><button type="button" class="md-copy-btn" data-copy-code="true">Copy</button></div><pre><code>${highlighted}</code></pre></div>\n`;
+      },
+
+      checkbox({ checked }: Tokens.Checkbox): string {
+        return `<input type="checkbox" class="md-task-checkbox" disabled${
+          checked ? ' checked=""' : ""
+        } />`;
+      },
+
+      listitem(item: Tokens.ListItem): string {
+        const body = this.parser.parse(item.tokens);
+        if (item.task) {
+          return `<li class="md-task-item">${body}</li>\n`;
+        }
+        return `<li>${body}</li>\n`;
+      },
+
+      blockquote({ tokens }: Tokens.Blockquote): string {
+        const inner = this.parser.parse(tokens);
+        const alertMatch = inner.match(
+          /^\s*<p>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s*<\/p>|\s*<br\s*\/?>\s*|\s+)/i
+        );
+        if (alertMatch) {
+          const key = alertMatch[1].toUpperCase();
+          const meta = ALERT_META[key] ?? ALERT_META.NOTE;
+          const fullPrefix = alertMatch[0];
+          const cleaned = fullPrefix.trimEnd().endsWith("</p>")
+            ? inner.slice(fullPrefix.length)
+            : `<p>${inner.slice(fullPrefix.length)}`;
+          return `<div class="md-alert ${meta.cls}"><div class="md-alert-title">${meta.label}</div><div class="md-alert-body">${cleaned}</div></div>\n`;
+        }
+        return `<blockquote>${inner}</blockquote>\n`;
+      },
+
+      table(token: Tokens.Table): string {
+        const ths = token.header
+          .map((cell) => {
+            const align = cell.align ? ` align="${cell.align}"` : "";
+            return `<th${align}>${this.parser.parseInline(cell.tokens)}</th>`;
+          })
+          .join("");
+        const trs = token.rows
+          .map((row) => {
+            const tds = row
+              .map((cell) => {
+                const align = cell.align ? ` align="${cell.align}"` : "";
+                return `<td${align}>${this.parser.parseInline(cell.tokens)}</td>`;
+              })
+              .join("");
+            return `<tr>${tds}</tr>`;
+          })
+          .join("");
+        return `<div class="md-table-wrap"><table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>\n`;
+      },
+
+      link({ href, title, tokens }: Tokens.Link): string {
+        const inner = this.parser.parseInline(tokens);
+        if (!href || isDangerousScheme(href)) {
+          return inner;
+        }
+        const safeHref = escapeHtml(href);
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+        const targetAttr = /^https?:\/\//i.test(href)
+          ? ' target="_blank" rel="noopener noreferrer"'
+          : "";
+        return `<a href="${safeHref}"${titleAttr}${targetAttr}>${inner}</a>`;
+      },
+
+      image({ href, title, text }: Tokens.Image): string {
+        if (!href || isDangerousScheme(href)) {
+          return escapeHtml(text || "");
+        }
+        const altAttr = escapeHtml(text || "");
+        const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
+        if (isRemoteOrDataImage(href)) {
+          return `<img src="${escapeHtml(href)}" alt="${altAttr}" loading="lazy"${titleAttr} />`;
+        }
+        return `<img src="" data-local-img-src="${escapeHtml(
+          href
+        )}" alt="${altAttr}" loading="lazy"${titleAttr} />`;
+      },
+    },
+  });
+
+  const rawHtml = instance.parse(markdown.replace(/\r\n/g, "\n")) as string;
+  const sanitized = sanitizeHtml(rawHtml);
+  const html = postProcessHtml(sanitized);
+
+  return { html, mermaidBlocks, headings };
+}
+
+/**
+ * Convenience helper returning only the sanitized HTML string.
+ */
+export function renderMarkdownToHtml(markdown: string): string {
+  return renderMarkdownDocument(markdown).html;
 }
 
 export function isMarkdownFile(filePath: string): boolean {

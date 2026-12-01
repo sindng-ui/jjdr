@@ -12,7 +12,7 @@ use super::preview::spawn_preview_worker;
 use super::protocol::{Frame, FrameKind};
 use super::types::{StateBatchPayload, Status, SubscribeResult, Terminal, TerminalPreview};
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
-use crate::gemini::{is_gemini_terminal, GeminiStatusSource};
+use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
 
 pub const STATE_BATCH_EVENT: &str = "jjdr:state-batch";
 pub const DOC_CHANGED_EVENT: &str = "jjdr:doc-changed";
@@ -112,6 +112,27 @@ impl TerminalStateHub {
         }
     }
 
+    /// Immediately transition a Gemini `done` / `error` / non-working session to `idle`
+    /// when the user stamps CLEARED in Zen Mode, and lock its screen hash against re-opening.
+    pub async fn notify_gemini_user_acked(&self, addr: &str) {
+        let ts = now_ms();
+        let changed = {
+            let mut map = self.terminals.write().await;
+            let mut engine = self.gemini_state.write().await;
+            engine.apply_user_ack(&mut map, addr, ts)
+        };
+        if changed {
+            self.dirty_terminals.write().await.insert(addr.to_string());
+        }
+    }
+
+    /// Return diagnostic status entries for all live Gemini terminals.
+    pub async fn gemini_session_diagnostics(&self) -> Vec<GeminiSessionDiagnostic> {
+        let map = self.terminals.read().await;
+        let engine = self.gemini_state.read().await;
+        engine.diagnostics_for_terminals(&map)
+    }
+
     /// Passive Layer-2 fallback invoked from `preview.rs` when `terminal.read` completes.
     /// Skips work entirely for non-Gemini sessions or whenever a recent Layer-1 hook event exists
     /// (except when recovering out of `blocked` into `working`).
@@ -209,7 +230,8 @@ impl TerminalStateHub {
                         let needs_gemini_screen_check = is_live
                             && is_gemini_terminal(&t)
                             && (is_blocked
-                                || !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS));
+                                || (!engine.has_hook_authority(&addr)
+                                    && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
                         map.insert(addr.clone(), t);
                         if changed {
                             dirty.insert(addr.clone());
@@ -370,6 +392,10 @@ impl TerminalStateHub {
                         .and_then(|v| v.as_u64())
                         .or_else(|| Some(now_ms()));
                     trigger_preview = true;
+                }
+                {
+                    let engine = self.gemini_state.read().await;
+                    engine.overlay_terminal(term);
                 }
                 self.dirty_terminals.write().await.insert(addr.clone());
                 if trigger_preview {

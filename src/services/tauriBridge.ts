@@ -160,6 +160,19 @@ export async function readTextFile(path: string): Promise<TextFileContent> {
   return invoke<TextFileContent>("read_text_file", { path });
 }
 
+export async function readLocalImageDataUrl(
+  baseFilePath: string,
+  src: string,
+  rootPath?: string | null
+): Promise<string> {
+  if (!isTauriRuntime()) return "";
+  return invoke<string>("read_local_image_data_url", {
+    baseFilePath,
+    src,
+    rootPath: rootPath ?? null,
+  });
+}
+
 export async function openWithDefaultApp(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>("open_with_default_app", { path });
@@ -628,6 +641,11 @@ export async function testGeminiBridgeEvent(
   return invoke<GeminiBridgeStatus>("test_gemini_bridge_event", {
     eventName: eventName ?? null,
   });
+}
+
+export async function acknowledgeGeminiSession(address: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>("acknowledge_gemini_session", { address });
 }
 
 export async function getTeamStatus(): Promise<TeamStatusSnapshot> {

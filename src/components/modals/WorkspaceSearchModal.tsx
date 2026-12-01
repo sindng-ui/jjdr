@@ -297,12 +297,10 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
 
   return (
     <div
-      onClick={() => setOpen(false)}
       className="fixed inset-0 z-[60] flex items-start justify-center pt-16 px-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-3xl rounded-[22px] overflow-hidden flex flex-col"
         style={{ maxHeight: "76vh" }}
       >
@@ -352,16 +350,27 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
               </span>
             )}
           </div>
-          <span
-            className="font-mono-code tabular-nums shrink-0"
-            style={{ color: "var(--text-faint)" }}
-          >
-            {loading
-              ? "검색 중..."
-              : matches.length > 0
-              ? `${matches.length.toLocaleString()}건${truncated ? "+" : ""} · ${elapsedMs}ms`
-              : "Ctrl+Shift+F 전체 단어/정규식 찾기"}
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className="font-mono-code tabular-nums shrink-0"
+              style={{ color: "var(--text-faint)" }}
+            >
+              {loading
+                ? "검색 중..."
+                : matches.length > 0
+                ? `${matches.length.toLocaleString()}건${truncated ? "+" : ""} · ${elapsedMs}ms`
+                : "Ctrl+Shift+F 전체 단어/정규식 찾기"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              title="닫기 (Esc)"
+              className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Search Input + Option Toggles */}

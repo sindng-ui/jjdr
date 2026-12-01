@@ -8,4 +8,5 @@ pub mod system;
 pub mod team;
 pub mod terminals;
 pub mod update;
+pub mod window_bounds;
 pub mod worktrees;

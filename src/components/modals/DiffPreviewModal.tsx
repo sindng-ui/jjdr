@@ -26,12 +26,10 @@ export const DiffPreviewModal = React.memo(function DiffPreviewModal() {
 
   return (
     <div
-      onClick={() => setTarget(null)}
       className="fixed inset-0 z-50 flex items-center justify-center p-6"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-4xl h-[80vh] rounded-[22px] flex flex-col overflow-hidden"
       >
         <div

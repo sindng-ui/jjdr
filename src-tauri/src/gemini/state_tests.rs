@@ -624,3 +624,194 @@ fn despair_overlay_never_revives_crashed_or_finished_terminal() {
     assert_eq!(crashed.state, "finished");
     assert!(crashed.status.is_none());
 }
+
+#[test]
+fn hook_authority_persists_past_15s_and_prevents_chill_false_done_popup() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert(
+        "t-gem-1".into(),
+        make_terminal("t-gem-1", "gemini", "K:\\proj\\wt", Some("tag-1")),
+    );
+
+    // BeforeAgent hook arrives at t=10_000
+    engine.apply_event(
+        &mut map,
+        "t-gem-1",
+        "tag-1",
+        "K:\\proj\\wt",
+        Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Thinking...".into()),
+            progress: None,
+            title: None,
+        },
+        false,
+        10_000,
+        GeminiStatusSource::Hook,
+        "BeforeAgent",
+    );
+
+    // 60 seconds later (well past 15s!), Gemini is still working silently between tools
+    // and screen has bottom input bar visible -> Screen Fallback MUST NOT flip working -> done!
+    let false_done = engine.apply_screen_fallback(
+        &mut map,
+        "t-gem-1",
+        "Running heavy build...\n> Type your message or @path/to/file\n",
+        70_000,
+    );
+    assert!(false_done.is_none());
+    assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
+    assert_eq!(map["t-gem-1"].turn, 0);
+
+    // Genuine AfterAgent hook finishes turn cleanly
+    let real_done = engine.apply_event(
+        &mut map,
+        "t-gem-1",
+        "tag-1",
+        "K:\\proj\\wt",
+        Status {
+            state: "done".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("All done!".into()),
+            progress: None,
+            title: None,
+        },
+        true,
+        75_000,
+        GeminiStatusSource::Hook,
+        "AfterAgent",
+    );
+    assert!(real_done.is_some());
+    assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "done");
+    assert_eq!(map["t-gem-1"].turn, 1);
+}
+
+#[test]
+fn user_ack_locks_screen_and_prevents_infinite_reopen_in_both_hook_and_screen_modes() {
+    // 1. Hook mode: done -> user_ack -> idle -> delayed AfterAgent & repeated screen_fallback must NOT reopen!
+    let mut hook_engine = GeminiStateEngine::new();
+    let mut hook_map = HashMap::new();
+    hook_map.insert(
+        "t-hook".into(),
+        make_terminal("t-hook", "gemini", "K:\\proj\\wt", Some("tag-h")),
+    );
+    hook_engine.apply_event(
+        &mut hook_map,
+        "t-hook",
+        "tag-h",
+        "",
+        Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Thinking...".into()),
+            progress: None,
+            title: None,
+        },
+        false,
+        1_000,
+        GeminiStatusSource::Hook,
+        "BeforeAgent",
+    );
+    hook_engine.apply_event(
+        &mut hook_map,
+        "t-hook",
+        "tag-h",
+        "",
+        Status {
+            state: "done".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Completed".into()),
+            progress: None,
+            title: None,
+        },
+        true,
+        5_000,
+        GeminiStatusSource::Hook,
+        "AfterAgent",
+    );
+    assert!(hook_engine.apply_user_ack(&mut hook_map, "t-hook", 6_000));
+    assert_eq!(hook_map["t-hook"].status.as_ref().unwrap().state, "idle");
+    assert_eq!(hook_map["t-hook"].turn, 1);
+
+    // Delayed duplicate AfterAgent -> ignored!
+    assert!(hook_engine
+        .apply_event(
+            &mut hook_map,
+            "t-hook",
+            "tag-h",
+            "",
+            Status {
+                state: "done".into(),
+                app: Some("gemini".into()),
+                kind: None,
+                msg: Some("Completed".into()),
+                progress: None,
+                title: None,
+            },
+            true,
+            7_000,
+            GeminiStatusSource::Hook,
+            "AfterAgent",
+        )
+        .is_none());
+    assert_eq!(hook_map["t-hook"].status.as_ref().unwrap().state, "idle");
+    assert_eq!(hook_map["t-hook"].turn, 1);
+
+    // Screen fallback polls 8s later -> ignored!
+    assert!(hook_engine
+        .apply_screen_fallback(
+            &mut hook_map,
+            "t-hook",
+            "Error: API Error in old output\n> Type your message\n",
+            15_000,
+        )
+        .is_none());
+    assert_eq!(hook_map["t-hook"].status.as_ref().unwrap().state, "idle");
+
+    // 2. Screen-only mode: working -> done -> user_ack -> same/resized screen must NOT reopen!
+    let mut scr_engine = GeminiStateEngine::new();
+    let mut scr_map = HashMap::new();
+    scr_map.insert(
+        "t-scr".into(),
+        make_terminal("t-scr", "gemini", "K:\\proj\\wt", None),
+    );
+    assert!(scr_engine
+        .apply_screen_fallback(
+            &mut scr_map,
+            "t-scr",
+            "⠋ Planning changes... (esc to cancel, 2s)\n",
+            1_000,
+        )
+        .is_some());
+    let done_screen = "All edits complete!\n\n> Type your message or @path/to/file\n";
+    assert!(scr_engine
+        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 5_000)
+        .is_some());
+    assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "done");
+    assert_eq!(scr_map["t-scr"].turn, 1);
+
+    // Stamp CLEARED!
+    assert!(scr_engine.apply_user_ack(&mut scr_map, "t-scr", 6_000));
+    assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "idle");
+
+    // Repeated 8s sync with exact same screen OR slight reflow -> stays idle, turn remains 1!
+    assert!(scr_engine
+        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 14_000)
+        .is_none());
+    assert!(scr_engine
+        .apply_screen_fallback(
+            &mut scr_map,
+            "t-scr",
+            "All edits complete! (wrapped)\n> Type your message or @path/to/file\n",
+            22_000,
+        )
+        .is_none());
+    assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "idle");
+    assert_eq!(scr_map["t-scr"].turn, 1);
+}

@@ -128,13 +128,16 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   useEffect(() => {
     if (!target) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !submitting) {
+      if (e.key === "Escape") {
         e.preventDefault();
-        setReviewPickerTarget(null);
+        e.stopPropagation();
+        if (!submitting) {
+          setReviewPickerTarget(null);
+        }
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [target, submitting, setReviewPickerTarget]);
 
   const recentHandles = useMemo(
@@ -247,9 +250,6 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "rgba(0, 0, 0, 0.56)" }}
-      onClick={() => {
-        if (!submitting) setReviewPickerTarget(null);
-      }}
     >
       <div
         className="w-full max-w-[540px] rounded-[22px] shadow-2xl overflow-hidden flex flex-col max-h-[84vh]"
@@ -258,7 +258,6 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           border: "1px solid var(--modal-border)",
           color: "var(--text-primary)",
         }}
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div

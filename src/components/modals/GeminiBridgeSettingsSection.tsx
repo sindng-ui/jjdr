@@ -215,6 +215,88 @@ export const GeminiBridgeSettingsSection = React.memo(
           </div>
         )}
 
+        {status?.sessions && status.sessions.length > 0 && (
+          <div
+            className="rounded-xl px-3 py-2 space-y-1.5"
+            style={{
+              background: "var(--pill-bg)",
+              border: "1px solid var(--divider)",
+            }}
+          >
+            <div
+              className="text-[10px] font-semibold uppercase tracking-wide"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Active Gemini Sessions
+            </div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {status.sessions.map((sess) => {
+                const isHook = sess.mode === "hook";
+                const isScreen = sess.mode === "screen";
+                return (
+                  <div
+                    key={sess.address}
+                    className="flex items-center justify-between gap-2 text-[10.5px] font-mono-code"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="font-bold truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {sess.address}
+                      </span>
+                      <span
+                        className="px-1.5 py-0.2 rounded-full text-[9.5px] font-sans font-semibold shrink-0"
+                        style={{
+                          background: isHook
+                            ? "rgba(99, 102, 241, 0.14)"
+                            : isScreen
+                            ? "rgba(245, 158, 11, 0.14)"
+                            : "rgba(148, 163, 184, 0.14)",
+                          color: isHook
+                            ? "var(--accent)"
+                            : isScreen
+                            ? "var(--warn-fg)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {isHook ? "Hook" : isScreen ? "Screen" : "Untracked"}
+                      </span>
+                      <span
+                        className="px-1.5 py-0.2 rounded-full text-[9.5px] shrink-0"
+                        style={{
+                          background: "var(--input-bg)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {sess.state} · T{sess.turn}
+                      </span>
+                      {sess.acked_locked && (
+                        <span
+                          className="text-[9.5px] shrink-0"
+                          style={{ color: "var(--ready-fg)" }}
+                          title="Stamped CLEARED; screen fingerprint locked against re-open"
+                        >
+                          locked
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className="text-[10px] truncate shrink-0"
+                      style={{ color: "var(--text-faint)" }}
+                    >
+                      {sess.last_event_name}
+                      {sess.last_event_ms
+                        ? ` · ${formatLastEventAge(sess.last_event_ms)}`
+                        : ""}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"

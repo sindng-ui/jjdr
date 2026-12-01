@@ -1,0 +1,39 @@
+jjdr Bugfix & Commercial-Grade Markdown Viewer Test Results (2026-12-02)
+=========================================================================
+
+1. Rust Check & Unit Tests
+--------------------------
+Command: cargo check --manifest-path src-tauri/Cargo.toml
+Result : EXIT 0 (0 errors)
+
+Command: cargo test --manifest-path src-tauri/Cargo.toml --lib
+Result : 120 passed; 0 failed; 0 ignored
+Key New/Verified Tests:
+- gemini::state::tests::hook_authority_persists_past_15s_and_prevents_chill_false_done_popup ... ok
+- gemini::state::tests::user_ack_locks_screen_and_prevents_infinite_reopen_in_both_hook_and_screen_modes ... ok
+- gemini::screen::tests::detects_dynamic_braille_spinner_and_ignores_press_ctrl_c_during_working ... ok
+- store::window_bounds::tests::clamps_primary_monitor_with_bottom_taskbar ... ok
+- store::window_bounds::tests::clamps_negative_coordinate_left_monitor_with_mixed_dpi_and_top_taskbar ... ok
+- store::window_bounds::tests::clamps_left_side_taskbar_work_area_accurately ... ok
+
+2. Frontend Unit Tests (Vitest)
+-------------------------------
+Command: npm run test
+Result : 34 test files passed (34), 151 tests passed (151), 0 failed
+Key New/Verified Tests:
+- src/utils/markdownRenderer.test.ts (6 tests: headings/tables/code/alerts/tasks, nested 2-3 level checkboxes, safe HTML <a>/<details>/<kbd> + XSS blocking, mermaid slot separation + local image tagging, unique TOC slugs, extensions)
+- src/utils/markdownFind.test.ts (3 tests: case-insensitive, case-sensitive, empty query)
+- src/utils/geminiSimulation.test.ts (11 tests)
+- src/workers/dashboardLogic.test.ts (7 tests)
+
+3. TypeScript & Production Build (Vite)
+---------------------------------------
+Command: npm run build (tsc && vite build)
+Result : EXIT 0 (3306 modules transformed, mermaid dynamically code-split into separate lazy chunks)
+
+4. Rule Compliance Audit
+------------------------
+- Max file line count across src/ & src-tauri/src/: 828 lines (all files < 900 lines)
+- Zero-Blur CSS/TSX scan (backdrop-blur|backdrop-filter|filter: blur): 0 violations
+- Archived 7-day-old plans (2026-11-25) to docs/history/
+- Updated APP_MAP.md with all new & modified modules/interfaces

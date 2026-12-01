@@ -10,6 +10,7 @@ import {
   Search,
   Settings,
   Terminal,
+  X,
   Zap,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
@@ -181,12 +182,10 @@ export const CommandPalette = React.memo(function CommandPalette() {
 
   return (
     <div
-      onClick={() => setOpen(false)}
       className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-xl rounded-[22px] overflow-hidden"
       >
         <div
@@ -228,6 +227,15 @@ export const CommandPalette = React.memo(function CommandPalette() {
           >
             Esc
           </kbd>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            title="닫기 (Esc)"
+            className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-0.5">
