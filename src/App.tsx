@@ -6,7 +6,6 @@ import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useTrackBPrDetector } from "./hooks/useTrackBPrDetector";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
-import { SidebarProjects } from "./components/layout/SidebarProjects";
 import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
 import { StartupSplash } from "./components/shared/StartupSplash";
 import { AttentionBoard } from "./components/attention/AttentionBoard";
@@ -163,7 +162,6 @@ export function App() {
   const showDrawer = useUiStore(
     (s) => s.terminalDrawerOpen || Boolean(s.attachedAddress)
   );
-  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
 
   return (
     <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">
@@ -171,9 +169,8 @@ export function App() {
       <TopStatusBar />
       <HerdrHealthBanner />
 
-      {/* Frameless Shell Body -> Borderless Sidebar (Queue only; Radar integrates projects directly) + Floating 22px Rounded Stage */}
+      {/* Frameless Shell Body -> Floating 22px Rounded Stage */}
       <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-3">
-        {sidebarOpen && viewMode === "queue" && <SidebarProjects />}
         <main className="jjdr-stage flex-1 rounded-[22px] flex flex-col min-w-0 min-h-0 overflow-hidden">
           {startupReady && viewMode === "radar" && <RadarProjectDock />}
           <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">

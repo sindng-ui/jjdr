@@ -5,7 +5,6 @@ import {
   FileSearch,
   Inbox,
   Minus,
-  PanelLeft,
   Radar,
   RefreshCw,
   Search,
@@ -47,8 +46,6 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const updateInfo = useUiStore((s) => s.updateInfo);
   const openUpdateModal = useUiStore((s) => s.openUpdateModal);
-  const sidebarOpen = useUiStore((s) => s.sidebarOpen);
-  const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const showToast = useUiStore((s) => s.showToast);
 
   const handleRefreshGit = async () => {
@@ -148,21 +145,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
       onDoubleClick={handleHeaderDoubleClick}
       className="h-14 pl-3.5 pr-2.5 flex items-center justify-between gap-3 shrink-0 select-none"
     >
-      {/* Left: Sidebar Toggle (Queue only) + Squircle Brand + Floating Status Capsule */}
+      {/* Left: Squircle Brand + Floating Status Capsule */}
       <div className="flex items-center gap-2.5 min-w-0">
-        {viewMode === "queue" && (
-          <button
-            onClick={toggleSidebar}
-            title="사이드바 토글 (Ctrl+B)"
-            className="jjdr-pill w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            style={{
-              color: sidebarOpen ? "var(--text-primary)" : "var(--text-muted)",
-            }}
-          >
-            <PanelLeft className="w-3.5 h-3.5" />
-          </button>
-        )}
-
         <div className="flex items-center gap-2 pr-1.5">
           <div
             className="w-7 h-7 rounded-[10px] flex items-center justify-center shadow-sm shrink-0"

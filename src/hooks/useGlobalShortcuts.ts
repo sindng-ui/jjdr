@@ -382,12 +382,6 @@ export function useGlobalShortcuts() {
           ui.setViewMode("zen");
           return;
         }
-        if (k === "b" || e.code === "KeyB") {
-          e.preventDefault();
-          e.stopPropagation();
-          ui.toggleSidebar();
-          return;
-        }
       }
 
       // 5. Escape: card grab -> context menu -> modals -> input blur -> close terminal -> clear search -> clear project filter (#9)

@@ -131,7 +131,6 @@ export interface UiStoreState {
   zenHiringState: ZenHiringState | null;
   zenDismissedStamps: Record<string, string>;
   lastSessionByCardKey: Record<string, string>;
-  sidebarOpen: boolean;
   collapsedProjects: Record<string, boolean>;
   idleCollapsed: boolean;
   commandPaletteOpen: boolean;
@@ -201,7 +200,6 @@ export interface UiStoreState {
   setZenHiringState: (state: ZenHiringState | null) => void;
   dismissZenCardStamp: (cardKey: string, stamp: string) => void;
   rememberCardSession: (cardKey: string, addr: string) => void;
-  toggleSidebar: () => void;
   toggleProjectCollapsed: (projectId: string) => void;
   toggleIdleCollapsed: () => void;
   setCommandPaletteOpen: (open: boolean) => void;

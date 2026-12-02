@@ -92,7 +92,6 @@ export const useUiStore = create<UiStoreState>((set) => ({
   zenHiringState: null,
   zenDismissedStamps: {},
   lastSessionByCardKey: {},
-  sidebarOpen: true,
   collapsedProjects: {},
   idleCollapsed: false,
   commandPaletteOpen: false,
@@ -357,7 +356,6 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set((s) => ({
       lastSessionByCardKey: { ...s.lastSessionByCardKey, [cardKey]: addr },
     })),
-  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   toggleProjectCollapsed: (projectId) =>
     set((s) => ({
       collapsedProjects: {
