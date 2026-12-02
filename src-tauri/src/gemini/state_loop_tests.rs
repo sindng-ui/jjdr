@@ -304,56 +304,119 @@ fn transition_ring_buffer_is_bounded_and_exposed_in_diagnostics() {
 }
 
 #[test]
-fn native_done_race_within_ack_grace_does_not_reopen_cleared_card() {
+fn despair_t10f_ghost_native_working_done_turn_churn_after_ack_is_completely_suppressed() {
+    // Exact reproduction of real-world t10f diagnostic log:
+    // After user stamps CLEARED on T28, herdr-core repeatedly emits ghost native
+    // `working` -> `done (T29..T36)` every 3-4s with zero user input!
     let mut engine = GeminiStateEngine::new();
     let mut map = HashMap::new();
-    map.insert("t-gem".into(), make_gemini_term("t-gem", "K:\\proj\\wt"));
-
-    engine.apply_event(
-        &mut map,
-        "t-gem",
-        "",
-        "",
-        Status {
-            state: "done".into(),
-            app: Some("gemini".into()),
-            kind: None,
-            msg: Some("Done".into()),
-            progress: None,
-            title: None,
-        },
-        true,
-        5_000,
-        GeminiStatusSource::Hook,
-        "AfterAgent",
-    );
-    assert!(engine.apply_user_ack(&mut map, "t-gem", 6_000));
-
-    // Racing native `done` arriving 400ms after user_ack must NOT overwrite idle!
-    let mut racing_done = make_gemini_term("t-gem", "K:\\proj\\wt");
-    racing_done.status = Some(Status {
+    let mut t = make_gemini_term("t10f", "K:\\proj\\wt");
+    t.status = Some(Status {
         state: "done".into(),
         app: Some("gemini".into()),
         kind: None,
-        msg: Some("Native done".into()),
+        msg: Some("Done".into()),
         progress: None,
         title: None,
     });
-    racing_done.status_ms = Some(6_400);
-    engine.overlay_terminal(&mut racing_done);
-    assert_eq!(racing_done.status.as_ref().unwrap().state, "idle");
+    t.status_ms = Some(100_000);
+    t.turn = 28;
+    map.insert("t10f".into(), t);
 
-    // Genuine newer native `working` still yields cleanly
-    let mut fresh_working = make_gemini_term("t-gem", "K:\\proj\\wt");
-    fresh_working.status = Some(Status {
+    // User stamps CLEARED at T28
+    assert!(engine.apply_user_ack(&mut map, "t10f", 101_000));
+    assert_eq!(map["t10f"].status.as_ref().unwrap().state, "idle");
+    assert_eq!(map["t10f"].turn, 28);
+
+    // Simulate 8 rounds of ghost native `working` -> `done (T29..T36)` over 4 minutes
+    for round in 1u64..=8 {
+        let base_ts = 101_000 + round * 10_000;
+        let ghost_turn = 28 + round;
+
+        // 3.5s later: ghost native `working`
+        let mut ghost_working = make_gemini_term("t10f", "K:\\proj\\wt");
+        ghost_working.status = Some(Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Ghost working".into()),
+            progress: None,
+            title: None,
+        });
+        ghost_working.status_ms = Some(base_ts + 3_500);
+        ghost_working.turn = ghost_turn - 1;
+        engine.observe_native_terminal(&mut ghost_working, base_ts + 3_500);
+        assert_eq!(ghost_working.status.as_ref().unwrap().state, "idle");
+        assert_eq!(ghost_working.turn, 28);
+
+        // Another 3.5s later: ghost native `done` with incremented turn!
+        let mut ghost_done = make_gemini_term("t10f", "K:\\proj\\wt");
+        ghost_done.status = Some(Status {
+            state: "done".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Ghost done".into()),
+            progress: None,
+            title: None,
+        });
+        ghost_done.status_ms = Some(base_ts + 7_000);
+        ghost_done.turn = ghost_turn;
+        engine.observe_native_terminal(&mut ghost_done, base_ts + 7_000);
+        assert_eq!(ghost_done.status.as_ref().unwrap().state, "idle");
+        assert_eq!(
+            ghost_done.turn, 28,
+            "turn must stay pinned at 28 despite ghost native T{}",
+            ghost_turn
+        );
+    }
+
+    // Now the user ACTUALLY submits a new prompt inside jjdr!
+    assert!(engine.apply_user_prompt_submitted(&map, "t10f", 300_000));
+
+    // Stale pre-prompt native `done (T36)` arriving before `working` must STILL stay idle(T28)!
+    let mut stale_done = make_gemini_term("t10f", "K:\\proj\\wt");
+    stale_done.status = Some(Status {
+        state: "done".into(),
+        app: Some("gemini".into()),
+        kind: None,
+        msg: Some("Stale done".into()),
+        progress: None,
+        title: None,
+    });
+    stale_done.status_ms = Some(300_100);
+    stale_done.turn = 36;
+    engine.observe_native_terminal(&mut stale_done, 300_100);
+    assert_eq!(stale_done.status.as_ref().unwrap().state, "idle");
+    assert_eq!(stale_done.turn, 28);
+
+    // Genuine native `working` after prompt submission unlocks immediately!
+    let mut real_working = make_gemini_term("t10f", "K:\\proj\\wt");
+    real_working.status = Some(Status {
         state: "working".into(),
         app: Some("gemini".into()),
         kind: None,
-        msg: Some("Native working".into()),
+        msg: Some("Running real task".into()),
         progress: None,
         title: None,
     });
-    fresh_working.status_ms = Some(10_000);
-    engine.overlay_terminal(&mut fresh_working);
-    assert_eq!(fresh_working.status.as_ref().unwrap().state, "working");
+    real_working.status_ms = Some(300_500);
+    real_working.turn = 36;
+    engine.observe_native_terminal(&mut real_working, 300_500);
+    assert_eq!(real_working.status.as_ref().unwrap().state, "working");
+
+    // Genuine native `done (T37)` after real work finishes opens once cleanly!
+    let mut real_done = make_gemini_term("t10f", "K:\\proj\\wt");
+    real_done.status = Some(Status {
+        state: "done".into(),
+        app: Some("gemini".into()),
+        kind: None,
+        msg: Some("Real task complete".into()),
+        progress: None,
+        title: None,
+    });
+    real_done.status_ms = Some(310_000);
+    real_done.turn = 37;
+    engine.observe_native_terminal(&mut real_done, 310_000);
+    assert_eq!(real_done.status.as_ref().unwrap().state, "done");
+    assert_eq!(real_done.turn, 37);
 }

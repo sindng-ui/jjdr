@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::gemini::bridge::build_override;
 use crate::gemini::fingerprint::compute_stable_screen_fingerprint;
-use crate::gemini::resolver::{resolve_target_address, TransitionRingLog};
+use crate::gemini::resolver::{build_session_diagnostics, resolve_target_address, TransitionRingLog};
 use crate::gemini::screen::analyze_gemini_screen_detailed;
 use crate::gemini::{
     is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusOverride, GeminiStatusSource,
@@ -28,16 +28,16 @@ pub fn compute_screen_tail_hash(raw_text: &str) -> u64 {
 /// user-approval recovery, acknowledgement locking, and Layer-2 screen fallback arbitration.
 #[derive(Debug, Default)]
 pub struct GeminiStateEngine {
-    overrides: HashMap<String, GeminiStatusOverride>,
-    hook_sessions: HashSet<String>,
-    worked_since_done: HashSet<String>,
-    last_screen_hashes: HashMap<String, u64>,
-    acked_screen_hashes: HashMap<String, u64>,
-    acked_at_ms: HashMap<String, u64>,
-    pending_ack_lock: HashSet<String>,
-    user_input_since_ack: HashSet<String>,
-    pending_screen_working: HashMap<String, u64>,
-    transitions: TransitionRingLog,
+    pub(super) overrides: HashMap<String, GeminiStatusOverride>,
+    pub(super) hook_sessions: HashSet<String>,
+    pub(super) worked_since_done: HashSet<String>,
+    pub(super) last_screen_hashes: HashMap<String, u64>,
+    pub(super) acked_screen_hashes: HashMap<String, u64>,
+    pub(super) acked_at_ms: HashMap<String, u64>,
+    pub(super) pending_ack_lock: HashSet<String>,
+    pub(super) user_input_since_ack: HashSet<String>,
+    pub(super) pending_screen_working: HashMap<String, u64>,
+    pub(super) transitions: TransitionRingLog,
 }
 
 impl GeminiStateEngine {
@@ -69,32 +69,6 @@ impl GeminiStateEngine {
                 o.source == GeminiStatusSource::Hook && now_ms.saturating_sub(o.status_ms) < window_ms
             })
             .unwrap_or(false)
-    }
-
-    /// Overlay synthesized Gemini status onto a `Terminal`, yielding whenever `herdr-core`
-    /// provides a newer native status timestamp (except racing `done` right after user ack).
-    pub fn overlay_terminal(&self, term: &mut Terminal) {
-        let Some(ov) = self.overrides.get(&term.address) else {
-            return;
-        };
-        if term.state != "live" {
-            return;
-        }
-        if let Some(native_ms) = term.status_ms {
-            if native_ms > ov.status_ms && term.status.is_some() {
-                let native_is_done = term.status.as_ref().map(|s| s.state.as_str()) == Some("done");
-                let in_ack_grace = ov.last_event_name == "user_acked"
-                    && native_ms.saturating_sub(ov.status_ms) < NATIVE_ACK_GRACE_MS;
-                if !(native_is_done && in_ack_grace) {
-                    return;
-                }
-            }
-        }
-        term.status = Some(ov.status.clone());
-        term.status_ms = Some(ov.status_ms);
-        if ov.synthetic_turn > term.turn {
-            term.turn = ov.synthetic_turn;
-        }
     }
 
     pub fn resolve_target_address(
@@ -497,40 +471,14 @@ impl GeminiStateEngine {
         &self,
         terminals: &HashMap<String, Terminal>,
     ) -> Vec<GeminiSessionDiagnostic> {
-        let mut out: Vec<GeminiSessionDiagnostic> = terminals
-            .values()
-            .filter(|t| t.state == "live" && is_gemini_terminal(t))
-            .map(|t| {
-                let ov = self.overrides.get(&t.address);
-                let mode = if self.hook_sessions.contains(&t.address) {
-                    "hook"
-                } else if ov.map(|o| o.source) == Some(GeminiStatusSource::Screen) {
-                    "screen"
-                } else {
-                    "untracked"
-                };
-                let state = t
-                    .status
-                    .as_ref()
-                    .map(|s| s.state.clone())
-                    .unwrap_or_else(|| "idle".to_string());
-                GeminiSessionDiagnostic {
-                    address: t.address.clone(),
-                    mode: mode.to_string(),
-                    state,
-                    turn: t.turn,
-                    last_event_name: ov
-                        .map(|o| o.last_event_name.clone())
-                        .unwrap_or_else(|| "-".to_string()),
-                    last_event_ms: ov.map(|o| o.status_ms),
-                    acked_locked: self.acked_screen_hashes.contains_key(&t.address)
-                        || self.pending_ack_lock.contains(&t.address),
-                    recent_transitions: self.transitions.snapshot(&t.address),
-                }
-            })
-            .collect();
-        out.sort_by(|a, b| a.address.cmp(&b.address));
-        out
+        build_session_diagnostics(
+            terminals,
+            &self.overrides,
+            &self.hook_sessions,
+            &self.acked_screen_hashes,
+            &self.pending_ack_lock,
+            &self.transitions,
+        )
     }
 }
 

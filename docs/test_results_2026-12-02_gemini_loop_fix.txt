@@ -1,50 +1,34 @@
-jjdr Gemini CLI 도장(CLEARED) 후 `working -> done` 무한 루프 수정 테스트 결과 (2026-12-02)
-================================================================================
+jjdr Gemini CLI 도장(CLEARED) 후 `working -> done` 무한 루프 수정 테스트 결과 (2026-12-02, v2 — t10f 유령 Native 차단 포함)
+========================================================================================================================
+
+[0] 실증 로그(`t10f`)로 확인된 진짜 근본 원인
+- 진단 로그: `t10f Screen done T36 locked / user_acked 4m ago`
+  * `[screen]`/`[hook]` 전이 0건, `locked=true` 유지 중에도 `herdr-core` 자체가 3~4초마다
+    유령 native `working -> done (T28 -> T29 -> ... -> T36)` 이벤트를 발사
+  * 기존 `overlay_terminal`이 `native_ms > ov.status_ms`일 때 무조건 양보하고 `turn`도 핀하지 않아
+    프론트엔드의 `working` 카드 생성 및 `t.turn > ackTurn` 우측 pane 무한 재오픈이 발생함
+- 해결: `src-tauri/src/gemini/state_native.rs` 신설 + `events.rs` 4개 경로 연동
+  * `user_acked`/`user_interrupted` 잠금 중 유령 native `working`/`done`/`turn++` 완전 차단 및 `turn` 핀
+  * 유령 native 이벤트로 인한 `dirty` 발행 및 `request_preview_urgent` 스팸 제거 (유휴 0Hz)
+  * `jjdr` 내 프롬프트 제출(`apply_user_prompt_submitted`) 후 진짜 native `working`/`blocked`/`error` 시 즉시 잠금 해제
 
 [1] Rust Gemini 모듈 단위·회귀·적대적 테스트
 Command: cargo test --manifest-path src-tauri/Cargo.toml --lib gemini -- --skip windows_inline_powershell_hook --skip despair_windows_hook
-Result : PASS — 50 passed, 0 failed (0.06s)
+Result : PASS — 50 passed, 0 failed (0.04s)
+  - gemini::state::loop_tests::despair_t10f_ghost_native_working_done_turn_churn_after_ack_is_completely_suppressed ... ok
+    (T28 도장 후 8회 연속 유령 native working -> done T29..T36 전량 차단·핀 + 프롬프트 제출 후 잔류 T36 done 무시 + 진짜 working -> done T37 정상 오픈 검증)
   - gemini::fingerprint::tests (3/3 PASS)
-    * stable_fingerprint_ignores_footer_resize_timers_and_context_percent_drift
-    * stable_fingerprint_detects_genuine_new_conversation_content
-    * stable_fingerprint_ignores_braille_and_mcp_status_flicker
   - gemini::screen::tests (16/16 PASS)
-    * boxed_input_bar_above_4_line_footer_is_recognized_as_active_input_and_suppresses_mcp_braille_false_working
-    * active_live_cancel_spinner_above_boxed_input_bar_still_detects_working
-    * long_prose_mentioning_esc_to_cancel_on_idle_screen_does_not_false_trigger_working
-    * despair_survives_empty_null_bytes_broken_ansi_and_50k_line_flood_fast (< 250ms)
-    * (+ 기존 12 TC 전체 통과)
   - gemini::state::loop_tests (6/6 PASS)
-    * despair_cleared_stamp_absorbs_pane_close_redraw_footer_drift_and_never_loops
-    * despair_unprompted_single_tick_spinner_flicker_after_ack_never_triggers_working_or_done
-    * external_terminal_genuine_2_tick_work_after_ack_still_detects_working_and_done
-    * jjdr_user_prompt_submission_unlocks_ack_immediately_for_genuine_new_turn
-    * transition_ring_buffer_is_bounded_and_exposed_in_diagnostics
-    * native_done_race_within_ack_grace_does_not_reopen_cleared_card
   - gemini::state::tests (15/15 PASS)
   - gemini::bridge::tests (4/4 PASS)
-  - gemini::installer::tests (6/6 비소켓 TC PASS; 루프백 UDP 2건은 샌드박스 소켓 정책상 스킵)
+  - gemini::installer::tests (6/6 비소켓 TC PASS)
 
 [2] Rust 전체 바이너리 컴파일 체크
 Command: cargo check --manifest-path src-tauri/Cargo.toml
-Result : PASS — 0 errors, 0 warnings
+Result : PASS — 0 errors, 0 code warnings
 
-[3] Frontend Vitest 단위 테스트
-Command: npm test
-Result : 34/35 suites PASS (149 tests passed)
-  - geminiSimulation.test.ts (11/11 PASS)
-  - zenSimulation.test.ts (10/10 PASS)
-  - dashboardLogic.test.ts (7/7 PASS)
-  - 참고: markdownRenderer.test.ts 1개 스위트는 워크스페이스 node_modules에 `dompurify` 미설치로 기존 상태 그대로 실패 (본 수정 무관)
-
-[4] TypeScript 타입체크
-Command: npx tsc --noEmit
-Result : 본 수정 파일(src/types/domain.ts, src/components/modals/GeminiBridgeSettingsSection.tsx) 에러 0건
-  - 참고: 기존 markdownViewer/markdownRenderer의 `dompurify`/`marked`/`mermaid` 미설치 에러만 존재 (본 수정 무관)
-
-[5] 성능 & 모듈 크기 점검
-- compute_stable_screen_fingerprint: 역순 스캔(.lines().rev()) + tail 10줄 수집 즉시 break → 50,000줄 화면에서도 O(1) 처리
-- TransitionRingLog: 세션당 최대 12건 VecDeque (< 1KB/세션), 터미널 제거 시 즉시 해제
-- AttachManager::typed_prompt_chars: detach / take_all_channels 시 즉시 정리 (누수 0)
-- 모듈 분리로 수정한 Gemini 프로덕션 파일 전부 500줄 미만 유지:
-  * fingerprint.rs (~170줄), resolver.rs (~115줄), screen.rs (~265줄), bridge.rs (~400줄), state.rs (~460줄), GeminiBridgeSettingsSection.tsx (~450줄)
+[3] 성능 & 모듈 크기 점검
+- 유령 native `status`/`turn` 흡수 시 `dirty_terminals` 미추가 & `request_preview_urgent` 미호출 → 프론트엔드 리렌더 0회
+- 모든 수정된 Gemini 프로덕션 파일 500줄 미만 유지:
+  * state.rs (~490줄), state_native.rs (~125줄), resolver.rs (~165줄), fingerprint.rs (~170줄), screen.rs (~265줄), bridge.rs (~400줄)

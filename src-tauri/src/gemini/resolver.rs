@@ -1,6 +1,9 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::gemini::{is_gemini_terminal, GeminiTransitionEntry};
+use crate::gemini::{
+    is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusOverride, GeminiStatusSource,
+    GeminiTransitionEntry,
+};
 use crate::git::worktree::normalize_path;
 use crate::herdr::types::Terminal;
 
@@ -114,4 +117,56 @@ impl TransitionRingLog {
             .map(|q| q.iter().cloned().collect())
             .unwrap_or_default()
     }
+
+    pub fn last_note(&self, addr: &str) -> Option<&str> {
+        self.entries
+            .get(addr)
+            .and_then(|q| q.back())
+            .map(|e| e.note.as_str())
+    }
+}
+
+/// Build sorted diagnostic summaries for all live Gemini terminals.
+pub fn build_session_diagnostics(
+    terminals: &HashMap<String, Terminal>,
+    overrides: &HashMap<String, GeminiStatusOverride>,
+    hook_sessions: &HashSet<String>,
+    acked_screen_hashes: &HashMap<String, u64>,
+    pending_ack_lock: &HashSet<String>,
+    transitions: &TransitionRingLog,
+) -> Vec<GeminiSessionDiagnostic> {
+    let mut out: Vec<GeminiSessionDiagnostic> = terminals
+        .values()
+        .filter(|t| t.state == "live" && is_gemini_terminal(t))
+        .map(|t| {
+            let ov = overrides.get(&t.address);
+            let mode = if hook_sessions.contains(&t.address) {
+                "hook"
+            } else if ov.map(|o| o.source) == Some(GeminiStatusSource::Screen) {
+                "screen"
+            } else {
+                "untracked"
+            };
+            let state = t
+                .status
+                .as_ref()
+                .map(|s| s.state.clone())
+                .unwrap_or_else(|| "idle".to_string());
+            GeminiSessionDiagnostic {
+                address: t.address.clone(),
+                mode: mode.to_string(),
+                state,
+                turn: t.turn,
+                last_event_name: ov
+                    .map(|o| o.last_event_name.clone())
+                    .unwrap_or_else(|| "-".to_string()),
+                last_event_ms: ov.map(|o| o.status_ms),
+                acked_locked: acked_screen_hashes.contains_key(&t.address)
+                    || pending_ack_lock.contains(&t.address),
+                recent_transitions: transitions.snapshot(&t.address),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.address.cmp(&b.address));
+    out
 }

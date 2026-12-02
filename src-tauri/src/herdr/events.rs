@@ -270,14 +270,14 @@ impl TerminalStateHub {
                 if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val.clone()) {
                     let mut map = self.terminals.write().await;
                     let mut dirty = self.dirty_terminals.write().await;
-                    let engine = self.gemini_state.read().await;
+                    let mut engine = self.gemini_state.write().await;
                     let now = now_ms();
                     let mut live_set = HashSet::new();
                     for mut t in terms {
                         let addr = t.address.clone();
                         let is_live = t.state == "live";
                         live_set.insert(addr.clone());
-                        engine.overlay_terminal(&mut t);
+                        engine.observe_native_terminal(&mut t, now);
                         let changed = match map.get(&addr) {
                             Some(prev) => {
                                 prev.state != t.state
@@ -328,11 +328,12 @@ impl TerminalStateHub {
 
     pub async fn apply_full_snapshot(&self, terminals: Vec<Terminal>, seq: u64) {
         let mut map = self.terminals.write().await;
-        let engine = self.gemini_state.read().await;
+        let mut engine = self.gemini_state.write().await;
+        let now = now_ms();
         map.clear();
         for mut t in terminals {
             let addr = t.address.clone();
-            engine.overlay_terminal(&mut t);
+            engine.observe_native_terminal(&mut t, now);
             let should_preview = t.state == "live"
                 && (is_gemini_terminal(&t)
                     || matches!(
@@ -402,16 +403,34 @@ impl TerminalStateHub {
         if let Some(term_val) = raw.get("terminal").filter(|v| v.is_object()) {
             if let Ok(mut term) = serde_json::from_value::<Terminal>(term_val.clone()) {
                 let addr = term.address.clone();
-                let engine = self.gemini_state.read().await;
-                engine.overlay_terminal(&mut term);
-                drop(engine);
-                let trigger_preview = matches!(
-                    kind,
-                    "created" | "status" | "turn" | "finished" | "restarted"
-                );
-                self.terminals.write().await.insert(addr.clone(), term);
-                self.dirty_terminals.write().await.insert(addr.clone());
-                self.notify_dirty();
+                let now = now_ms();
+                {
+                    let mut engine = self.gemini_state.write().await;
+                    engine.observe_native_terminal(&mut term, now);
+                }
+                let mut map = self.terminals.write().await;
+                let unchanged = map
+                    .get(&addr)
+                    .map(|prev| {
+                        prev.state == term.state
+                            && prev.turn == term.turn
+                            && prev.status_ms == term.status_ms
+                            && prev.title == term.title
+                            && prev.status.as_ref().map(|s| (&s.state, &s.msg, &s.kind))
+                                == term.status.as_ref().map(|s| (&s.state, &s.msg, &s.kind))
+                    })
+                    .unwrap_or(false);
+                let trigger_preview = !unchanged
+                    && matches!(
+                        kind,
+                        "created" | "status" | "turn" | "finished" | "restarted"
+                    );
+                map.insert(addr.clone(), term);
+                drop(map);
+                if !unchanged {
+                    self.dirty_terminals.write().await.insert(addr.clone());
+                    self.notify_dirty();
+                }
                 if trigger_preview {
                     self.request_preview_urgent(addr);
                 }
@@ -422,17 +441,31 @@ impl TerminalStateHub {
         if let Some(addr) = extract_address(raw) {
             let mut map = self.terminals.write().await;
             if let Some(term) = map.get_mut(&addr) {
+                let before_sig = (
+                    term.state.clone(),
+                    term.turn,
+                    term.status_ms,
+                    term.title.clone(),
+                    term.status
+                        .as_ref()
+                        .map(|s| (s.state.clone(), s.msg.clone(), s.kind.clone())),
+                );
+                let now = now_ms();
                 let mut trigger_preview = false;
+                let mut got_status = false;
                 if let Some(status_val) = raw.get("status") {
                     if status_val.is_null() {
                         term.status = None;
                     } else if let Ok(st) = serde_json::from_value(status_val.clone()) {
                         term.status = Some(st);
+                        got_status = true;
                         trigger_preview = true;
                     }
                 }
                 if let Some(ms) = raw.get("status_ms").and_then(|v| v.as_u64()) {
                     term.status_ms = Some(ms);
+                } else if got_status {
+                    term.status_ms = Some(now);
                 }
                 if let Some(turn) = raw.get("turn").and_then(|v| v.as_u64()) {
                     term.turn = turn;
@@ -468,17 +501,30 @@ impl TerminalStateHub {
                     term.finished_ms = raw
                         .get("finished_ms")
                         .and_then(|v| v.as_u64())
-                        .or_else(|| Some(now_ms()));
+                        .or_else(|| Some(now));
                     trigger_preview = true;
                 }
                 {
-                    let engine = self.gemini_state.read().await;
-                    engine.overlay_terminal(term);
+                    let mut engine = self.gemini_state.write().await;
+                    engine.observe_native_terminal(term, now);
                 }
-                self.dirty_terminals.write().await.insert(addr.clone());
-                self.notify_dirty();
-                if trigger_preview {
-                    self.request_preview_urgent(addr);
+                let after_sig = (
+                    term.state.clone(),
+                    term.turn,
+                    term.status_ms,
+                    term.title.clone(),
+                    term.status
+                        .as_ref()
+                        .map(|s| (s.state.clone(), s.msg.clone(), s.kind.clone())),
+                );
+                let suppressed_noop = before_sig == after_sig && matches!(kind, "status" | "turn");
+                drop(map);
+                if !suppressed_noop {
+                    self.dirty_terminals.write().await.insert(addr.clone());
+                    self.notify_dirty();
+                    if trigger_preview {
+                        self.request_preview_urgent(addr);
+                    }
                 }
             }
         }

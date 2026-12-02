@@ -4,6 +4,7 @@ pub mod installer;
 pub mod resolver;
 pub mod screen;
 pub mod state;
+mod state_native;
 
 use serde::{Deserialize, Serialize};
 
