@@ -1,0 +1,56 @@
+============================================================
+jjdr Test Results — jjdr-Only Outgoing PRs, Incoming Vanish Fix & Completed Review MD Archive (2026-12-02)
+============================================================
+
+1. 변경 요약
+(A) '내가 올린 PR 리뷰 현황' jjdr 요청 PR 전용 필터링
+- src-tauri/src/team/poller.rs:
+  * Outgoing PR 폴링 시 `has_jjdr_requested_reviewers(pr)`가 false이거나
+    `entry.assignments.is_empty()`인 일반 PR은 `next_authored`에서 제외
+  * Request Review 모달(`ManualPrReviewModal` -> `list_my_open_prs`)은
+    독립적으로 `gh pr list --author @me --state open`을 조회하므로 내 오픈 PR 전체 표시 유지
+- src/components/zen/ZenOutgoingReviewsColumn.tsx:
+  * 빈 목록 문구를 "jjdr로 리뷰 요청한 내 PR이 없습니다"로 명확화
+
+(B) '나에게 온 리뷰' 코멘트 게시 완료 후 항목 증발 버그 수정 (2중 방어)
+- 원인: GitHub은 리뷰어가 리뷰(COMMENT/APPROVE/REQUEST_CHANGES)를 제출하는 순간
+  `requested_reviewers`에서 리뷰어를 자동 제거함. AI 세션 종료 전 60초 폴러가 돌면
+  `poller.rs`가 이를 원격 취소로 오인해 `ReviewCancelled`를 발행하고,
+  `lifecycle.rs`가 `guard.remove()`로 영구 삭제하던 버그.
+- 1차 방어 (src-tauri/src/team/poller_classifier.rs + poller.rs):
+  * `seen_requested_prs`에 `(repo_url, pr_number) -> head_sha` 저장
+  * `requested_reviewers`에서 사라진 PR이 여전히 open이면 `/reviews`를 확인해
+    `should_cancel_dropped_incoming_review`로 본인이 리뷰를 제출한 경우 취소 차단
+- 2차 방어 (src-tauri/src/team/lifecycle.rs):
+  * `handle_remote_cancel_pr` 수신 시 로컬 리포트 파일이 이미 작성되어 있으면(>20B)
+    삭제하지 않고 리포트 아카이브 + `Acked`(Completed) 이력으로 보존
+
+(C) Completed(Acked) 상태 Review MD 지원 — Cold Disk Archive
+- src-tauri/src/team/report_archive.rs (신규, 186줄):
+  * `%APPDATA%/jjdr/review_reports/pr-<N>-<fnv1a64>.md` (2MiB 캡, 외부 경로 삭제 방지 가드)
+  * 평상시 RAM 0B (경로 문자열 ~80B만 보유), 유휴 CPU 0% (클릭 시 On-Demand 읽기)
+  * `MAX_ACKED_HISTORY=100` 초과 Eviction(jobs.rs), Delete/Clear(lifecycle.rs),
+    앱 시작 고아 파일 정리(recovery.rs) 3중 자동 GC로 디스크 상한 보장
+  * 모든 파일 I/O를 `tokio::task::spawn_blocking`으로 논블로킹 처리
+- src/components/zen/ZenIncomingReviewsColumn.tsx:
+  * Completed 카드에서도 아카이브된 `job.report_path`로 `[Review MD]` 버튼 자동 활성화 및 툴팁 명확화
+
+2. 테스트 실행 결과
+[Rust] cargo check --manifest-path src-tauri/Cargo.toml --tests
+=> 코드 컴파일 경고 0건, 오류 0건
+
+[Rust] cargo test --manifest-path src-tauri/Cargo.toml --lib -- team::poller_classifier team::report_archive team::jobs
+- team::jobs::tests::enforces_dual_global_and_per_project_caps_with_fifo_order ... ok
+- team::jobs::tests::startup_reconcile_covers_reboot_and_offline_cutoff_cases ... ok
+- team::jobs::tests::detects_superseded_stale_sha_jobs_without_touching_ready_for_ack ... ok
+- team::jobs::tests::persists_and_reloads_job_journal ... ok
+- team::jobs::tests::evicting_old_acked_history_removes_archived_report_file ... ok
+- team::poller_classifier::tests::requires_jjdr_marker_and_blocks_pre_enable_or_manual_github_requests ... ok
+- team::poller_classifier::tests::builds_authored_review_statuses_only_for_jjdr_requested_reviewers ... ok
+- team::poller_classifier::tests::omits_jjdr_marked_reviewer_who_was_unrequested_without_submitting_review ... ok
+- team::poller_classifier::tests::does_not_cancel_in_flight_job_when_reviewer_just_submitted_review_comment ... ok
+- team::report_archive::tests::archives_reuses_removes_and_prunes_review_reports_safely ... ok
+=> 10 passed, 0 failed (1.34s)
+
+[Frontend] npx vitest run src/utils/teamReviews.test.ts src/utils/zenReviews.test.ts
+=> 2 test files passed, 8 tests passed

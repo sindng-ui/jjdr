@@ -232,7 +232,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                 type="button"
                 disabled={busyKey !== null}
                 onClick={() => void handleReplaceOrAdd(item)}
-                title="GitHub 리뷰어 추가 지정"
+                title="jjdr 리뷰어 추가 요청"
                 className="jjdr-pill inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
                 style={{ color: "var(--accent)" }}
               >
@@ -263,13 +263,13 @@ export const ZenOutgoingReviewsColumn = React.memo(
             </div>
           </div>
 
-          {/* GitHub Reviewer Status Chips */}
+          {/* jjdr-Requested Reviewer Status Chips */}
           {assignments.length === 0 ? (
             <div
               className="text-[11px] font-mono-code"
               style={{ color: "var(--text-faint)" }}
             >
-              지정된 리뷰어 없음 · 우측 [+ Add]로 GitHub 리뷰어를 지정하세요
+              jjdr로 요청한 리뷰어 없음 · 우측 [+ Add]로 리뷰를 요청하세요
             </div>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -364,10 +364,10 @@ export const ZenOutgoingReviewsColumn = React.memo(
           {totalCount === 0 ? (
             <div className="py-10 px-4 text-center space-y-2.5">
               <p className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-                감시 중인 레포에 내 오픈 PR이 없습니다
+                jjdr로 리뷰 요청한 내 PR이 없습니다
               </p>
               <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                상단 [+ Request Review] 버튼으로 PR을 골라 GitHub 리뷰어를 지정할 수 있습니다.
+                상단 [+ Request Review] 버튼으로 내 오픈 PR 중 원하는 PR을 선택해 리뷰를 요청할 수 있습니다.
               </p>
             </div>
           ) : (

@@ -1,0 +1,47 @@
+============================================================
+jjdr Test Results — jjdr-Only Reviewer Chips (2026-12-02)
+============================================================
+
+1. 변경 요약
+- src-tauri/src/team/poller_classifier.rs (신규, 359줄):
+  * poller.rs에서 순수 분류/추출 함수 및 테스트 분리 (poller.rs 922줄 -> 608줄)
+  * build_authored_review_entry(): PR 본문의 숨김 마커(`<!-- jjdr:auto-review {...} -->`)에
+    포함된 리뷰어만 assignments로 집계 (CODEOWNERS 등 정식 GitHub 리뷰어 제외)
+  * has_jjdr_requested_reviewers(): 마커 유무 판별 헬퍼 추가
+- src-tauri/src/team/poller.rs:
+  * poller_classifier re-export로 기존 공개 인터페이스 100% 하위 호환 유지
+  * Outgoing PR 폴링 시 `has_jjdr_requested_reviewers(pr)`가 true인 PR만
+    `/reviews` GitHub API 조회 (불필요한 API 호출 제거)
+- src/components/zen/ZenOutgoingReviewsColumn.tsx:
+  * 빈 리뷰어 안내 문구 및 툴팁을 `jjdr` 요청 리뷰어 기준으로 명확화
+- src/components/zen/ZenHeroCard.tsx:
+  * `authoredReviews` 전체 배열 구독 -> `authoredReviewsByPr`/`authoredReviewsByBranch`
+    사전 인덱스 버킷 구독으로 리렌더링 최적화 (jjdr 요청 리뷰어만 AuthorReviewStatusBar 표시)
+- src/utils/teamReviews.ts:
+  * `formatAssignmentChip` requested 툴팁에 `via jjdr` 명시
+
+2. 테스트 실행 결과
+[Rust] cargo test --manifest-path src-tauri/Cargo.toml team::poller_classifier
+- test team::poller_classifier::tests::requires_jjdr_marker_and_blocks_pre_enable_or_manual_github_requests ... ok
+- test team::poller_classifier::tests::builds_authored_review_statuses_only_for_jjdr_requested_reviewers ... ok
+- test team::poller_classifier::tests::omits_jjdr_marked_reviewer_who_was_unrequested_without_submitting_review ... ok
+=> 3 passed, 0 failed (0.00s)
+
+[Rust] cargo test --manifest-path src-tauri/Cargo.toml team::
+=> 33 passed, 2 failed (샌드박스 로컬 HTTP 바인딩 제한으로 인한 기존 네트워크 테스트 2건:
+   team::github_api::tests::conditional_etag_returns_200_then_304_and_tracks_rate_limit,
+   team::reviewers::tests::falls_back_from_403_collaborators_to_assignees)
+   ※ 코드 컴파일 경고 0건 (`cargo check --tests` 확인)
+
+[Frontend] npx vitest run src/utils/teamReviews.test.ts src/utils/zenReviews.test.ts
+- src/utils/zenReviews.test.ts (4 tests) ... PASS
+- src/utils/teamReviews.test.ts (4 tests) ... PASS
+=> 2 test files passed, 8 tests passed
+
+[Frontend] npm run test (전체)
+=> 34 test files passed (148 tests passed), 1 pre-existing env failure
+   (src/utils/markdownRenderer.test.ts: node_modules 내 dompurify 미설치)
+
+[TypeScript] npx tsc --noEmit
+=> 수정 파일(ZenOutgoingReviewsColumn.tsx, ZenHeroCard.tsx, teamReviews.ts) 오류 0건
+   (기존 node_modules 내 marked/dompurify/mermaid 미설치 오류만 존재)

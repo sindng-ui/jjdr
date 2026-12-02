@@ -1,30 +1,35 @@
+use std::collections::HashMap;
 #[cfg(not(test))]
 use std::collections::HashSet;
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
 use std::time::Duration;
 
+#[cfg(not(test))]
 use chrono::Utc;
 use tokio::sync::{mpsc, watch, RwLock};
 
 use crate::store::projects::PersistenceStore;
 use crate::store::team_settings::TeamOrchestrationSettings;
 #[cfg(not(test))]
-use crate::team::baseline::AutoReviewBaselineStore;
-use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
+use crate::team::baseline::{AutoReviewBaselineStore, BASELINE_CLOCK_SKEW_GRACE_MS};
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
-use crate::team::github_api::{parse_rfc3339_ms, GhRestPull, GhRestReview, GithubApiClient};
+use crate::team::github_api::{GhRestPull, GhRestReview, GithubApiClient};
 use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred_github_host};
+#[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
+pub use crate::team::poller_classifier::{
+    build_authored_review_entry, extract_incoming_request_for_me, has_already_reviewed_sha,
+    has_jjdr_requested_reviewers, should_cancel_dropped_incoming_review,
+};
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
 };
 use crate::team::types::{
-    make_github_request_id, normalize_github_id, GithubTestResult, ReviewAssignmentStatus,
-    ReviewAssignmentView, ReviewRequestPayload, ReviewRequestWithAssignments, TeamStatusSnapshot,
+    normalize_github_id, GithubTestResult, ReviewRequestPayload, ReviewRequestWithAssignments,
+    TeamStatusSnapshot,
 };
 
 #[cfg(not(test))]
@@ -43,211 +48,6 @@ pub enum PollerOrchestratorEvent {
     },
 }
 
-/// Pure classifier: convert a GitHub REST Pull + its reviews into a `ReviewRequestWithAssignments`
-/// for the author's Outgoing Reviews dashboard & card status bar.
-pub fn build_authored_review_entry(
-    repo_url: &str,
-    pr: &GhRestPull,
-    reviews: &[GhRestReview],
-) -> ReviewRequestWithAssignments {
-    let created_ms = parse_rfc3339_ms(&pr.created_at).unwrap_or_else(|| Utc::now().timestamp_millis());
-    let updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(created_ms);
-    let author_id = pr
-        .user
-        .as_ref()
-        .and_then(|u| normalize_github_id(&u.login))
-        .unwrap_or_default();
-    let request_id = make_github_request_id(repo_url, pr.number, &pr.head.sha);
-
-    let mut latest_by_reviewer: HashMap<String, (ReviewAssignmentStatus, i64, Option<String>)> =
-        HashMap::new();
-
-    // 1. Apply submitted GitHub reviews in chronological order (latest verdict wins per reviewer)
-    for rev in reviews {
-        let Some(login) = rev.user.as_ref().and_then(|u| normalize_github_id(&u.login)) else {
-            continue;
-        };
-        if login == author_id {
-            continue;
-        }
-        let status = match rev.state.trim().to_ascii_uppercase().as_str() {
-            "APPROVED" => ReviewAssignmentStatus::Approved,
-            "CHANGES_REQUESTED" => ReviewAssignmentStatus::ChangesRequested,
-            "COMMENTED" => ReviewAssignmentStatus::Commented,
-            "DISMISSED" => ReviewAssignmentStatus::Dismissed,
-            _ => continue,
-        };
-        let ts = rev
-            .submitted_at
-            .as_deref()
-            .and_then(parse_rfc3339_ms)
-            .unwrap_or(updated_ms);
-        let commit_matches = rev
-            .commit_id
-            .as_deref()
-            .map(|c| c.eq_ignore_ascii_case(&pr.head.sha))
-            .unwrap_or(true);
-        let detail = if commit_matches {
-            None
-        } else {
-            Some("Reviewed older commit".to_string())
-        };
-        match latest_by_reviewer.get(&login) {
-            Some((_, prev_ts, _)) if *prev_ts > ts => {}
-            _ => {
-                latest_by_reviewer.insert(login, (status, ts, detail));
-            }
-        }
-    }
-
-    // 2. Any currently pending `requested_reviewers` override older verdicts back to `Requested`
-    //    (e.g. author re-requested review after pushing fixes).
-    for req_user in &pr.requested_reviewers {
-        let Some(login) = normalize_github_id(&req_user.login) else {
-            continue;
-        };
-        if login == author_id {
-            continue;
-        }
-        latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, updated_ms, None));
-    }
-
-    let mut assignments: Vec<ReviewAssignmentView> = latest_by_reviewer
-        .into_iter()
-        .map(|(reviewer_id, (status, ts, detail))| ReviewAssignmentView {
-            request_id: request_id.clone(),
-            reviewer_id,
-            status,
-            detail,
-            updated_ms: ts,
-        })
-        .collect();
-    assignments.sort_by(|a, b| a.reviewer_id.cmp(&b.reviewer_id));
-
-    let request = ReviewRequestPayload {
-        request_id,
-        repo_url: repo_url.to_string(),
-        pr_number: pr.number,
-        pr_url: pr.html_url.clone(),
-        pr_title: pr.title.clone(),
-        base_branch: pr.base.ref_name.clone(),
-        head_branch: pr.head.ref_name.clone(),
-        head_sha: pr.head.sha.clone(),
-        author_id,
-        created_ms,
-        updated_ms,
-        is_draft: pr.draft,
-        labels: pr.labels.iter().map(|l| l.name.clone()).collect(),
-    };
-
-    ReviewRequestWithAssignments {
-        request,
-        assignments,
-    }
-}
-
-/// Pure check: returns true if `me` already submitted a non-dismissed review on `head_sha`.
-pub fn has_already_reviewed_sha(
-    reviews: &[GhRestReview],
-    my_github_id: &str,
-    head_sha: &str,
-) -> bool {
-    reviews.iter().any(|r| {
-        let same_user = r
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .as_deref()
-            == Some(my_github_id);
-        let same_sha = r
-            .commit_id
-            .as_deref()
-            .map(|c| c.eq_ignore_ascii_case(head_sha))
-            .unwrap_or(false);
-        let substantive = matches!(
-            r.state.trim().to_ascii_uppercase().as_str(),
-            "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"
-        );
-        same_user && same_sha && substantive
-    })
-}
-
-/// Pure check: extract incoming `ReviewRequestPayload` if and only if:
-/// 1. `pr` is open, authored by someone else, and currently requests `my_github_id` on GitHub.
-/// 2. `pr.body` carries a hidden `<!-- jjdr:auto-review {...} -->` marker that includes `my_github_id`
-///    (guaranteeing manual GitHub Web review requests never trigger automated AI reviews).
-/// 3. The request occurred at/after `enabled_since_ms` (or a new commit was pushed after enable on
-///    an already-marked PR) and was not captured in the pre-enable baseline snapshot.
-pub fn extract_incoming_request_for_me(
-    repo_url: &str,
-    pr: &GhRestPull,
-    my_github_id: &str,
-    now_ms: i64,
-    enabled_since_ms: Option<i64>,
-    is_baseline_skipped: bool,
-) -> Option<ReviewRequestPayload> {
-    if !pr.state.eq_ignore_ascii_case("open") || pr.number == 0 || pr.head.sha.trim().is_empty() {
-        return None;
-    }
-    let author_id = pr
-        .user
-        .as_ref()
-        .and_then(|u| normalize_github_id(&u.login))
-        .unwrap_or_default();
-    if author_id == my_github_id {
-        return None;
-    }
-
-    let requested_me = pr.requested_reviewers.iter().any(|u| {
-        normalize_github_id(&u.login).as_deref() == Some(my_github_id)
-    });
-    if !requested_me {
-        return None;
-    }
-
-    // Only PRs explicitly requested via `jjdr` (hidden HTML comment marker) qualify for auto-review.
-    let marker = pr.body.as_deref().and_then(parse_jjdr_review_marker)?;
-    if !marker.includes_reviewer(my_github_id) {
-        return None;
-    }
-
-    let created_ms = parse_rfc3339_ms(&pr.created_at).unwrap_or(now_ms);
-    let updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(created_ms);
-
-    if let Some(cutoff_ms) = enabled_since_ms {
-        let fresh_explicit_request = marker.ts > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS;
-        if is_baseline_skipped && !fresh_explicit_request {
-            return None;
-        }
-        let is_fresh_marker = marker.ts >= cutoff_ms;
-        let is_new_commit_after_enable = !marker.sha.is_empty()
-            && !marker.sha.eq_ignore_ascii_case(&pr.head.sha)
-            && updated_ms >= cutoff_ms;
-        if !is_fresh_marker && !is_new_commit_after_enable {
-            return None;
-        }
-    } else if is_baseline_skipped {
-        return None;
-    }
-
-    let request_id = make_github_request_id(repo_url, pr.number, &pr.head.sha);
-    Some(ReviewRequestPayload {
-        request_id,
-        repo_url: repo_url.to_string(),
-        pr_number: pr.number,
-        pr_url: pr.html_url.clone(),
-        pr_title: pr.title.clone(),
-        base_branch: pr.base.ref_name.clone(),
-        head_branch: pr.head.ref_name.clone(),
-        head_sha: pr.head.sha.clone(),
-        author_id,
-        created_ms,
-        updated_ms,
-        is_draft: pr.draft,
-        labels: pr.labels.iter().map(|l| l.name.clone()).collect(),
-    })
-}
-
 /// Background GitHub / GHE ETag polling runtime for automated team PR reviews.
 pub struct GithubReviewPoller {
     api: Arc<GithubApiClient>,
@@ -261,9 +61,10 @@ pub struct GithubReviewPoller {
     reviews_by_pr: RwLock<HashMap<(String, u64), Vec<GhRestReview>>>,
     /// Latest authored PRs with reviewer statuses exposed to frontend.
     authored_reviews: RwLock<Vec<ReviewRequestWithAssignments>>,
-    /// Track PRs that were previously requested to `me` so unrequest/close triggers auto-cancel.
+    /// Track PRs `(repo_url, pr_number) -> head_sha` that were previously requested to `me`
+    /// so genuine unrequest/close triggers auto-cancel without cancelling just-submitted reviews.
     #[cfg(not(test))]
-    seen_requested_prs: Mutex<HashSet<(String, u64)>>,
+    seen_requested_prs: Mutex<HashMap<(String, u64), String>>,
     /// Persistent first-enable baseline preventing any pre-enable review requests from flooding.
     #[cfg(not(test))]
     baseline: Mutex<AutoReviewBaselineStore>,
@@ -297,7 +98,7 @@ impl GithubReviewPoller {
             reviews_by_pr: RwLock::new(HashMap::new()),
             authored_reviews: RwLock::new(Vec::new()),
             #[cfg(not(test))]
-            seen_requested_prs: Mutex::new(HashSet::new()),
+            seen_requested_prs: Mutex::new(HashMap::new()),
             #[cfg(not(test))]
             baseline: Mutex::new(AutoReviewBaselineStore::load(config_dir)),
             orchestrator_tx: Mutex::new(None),
@@ -514,7 +315,7 @@ impl GithubReviewPoller {
 
         let mut last_error: Option<String> = None;
         let mut any_repo_changed = false;
-        let mut current_requested_prs: HashSet<(String, u64)> = HashSet::new();
+        let mut current_requested_prs: HashMap<(String, u64), String> = HashMap::new();
         let mut next_authored: Vec<ReviewRequestWithAssignments> = Vec::new();
         let now_ms = Utc::now().timestamp_millis();
         let cutoff_ms = {
@@ -598,12 +399,16 @@ impl GithubReviewPoller {
                     .and_then(|u| normalize_github_id(&u.login))
                     .unwrap_or_default();
 
-                // A) Outgoing PRs authored by me
+                // A) Outgoing PRs authored by me — include ONLY PRs with jjdr-requested reviewers
                 if author_id == github_id {
-                    let reviews = self
-                        .fetch_pr_reviews_cached(repo_url, pr.number)
-                        .await;
-                    next_authored.push(build_authored_review_entry(repo_url, pr, &reviews));
+                    if !has_jjdr_requested_reviewers(pr) {
+                        continue;
+                    }
+                    let reviews = self.fetch_pr_reviews_cached(repo_url, pr.number).await;
+                    let entry = build_authored_review_entry(repo_url, pr, &reviews);
+                    if !entry.assignments.is_empty() {
+                        next_authored.push(entry);
+                    }
                     continue;
                 }
 
@@ -614,7 +419,7 @@ impl GithubReviewPoller {
                 if !requested_me {
                     continue;
                 }
-                current_requested_prs.insert((repo_url.clone(), pr.number));
+                current_requested_prs.insert((repo_url.clone(), pr.number), pr.head.sha.clone());
 
                 if team.auto_review_paused {
                     continue;
@@ -658,17 +463,39 @@ impl GithubReviewPoller {
 
         // Detect PRs that were previously requested to me and are now closed/merged/unrequested
         if last_error.is_none() {
-            let removed: Vec<(String, u64)> = {
+            let removed: Vec<((String, u64), String)> = {
                 let mut seen = self.seen_requested_prs.lock().unwrap_or_else(|e| e.into_inner());
-                let dropped: Vec<(String, u64)> = seen
+                let dropped: Vec<((String, u64), String)> = seen
                     .iter()
-                    .filter(|pair| !current_requested_prs.contains(*pair))
-                    .cloned()
+                    .filter(|(pair, _)| !current_requested_prs.contains_key(*pair))
+                    .map(|(pair, sha)| (pair.clone(), sha.clone()))
                     .collect();
                 *seen = current_requested_prs;
                 dropped
             };
-            for (repo_url, pr_number) in removed {
+            for ((repo_url, pr_number), tracked_sha) in removed {
+                let open_pr = {
+                    self.pulls_by_repo
+                        .read()
+                        .await
+                        .get(&repo_url)
+                        .and_then(|list| list.iter().find(|p| p.number == pr_number).cloned())
+                };
+                if let Some(ref pr) = open_pr {
+                    let reviews = self.fetch_pr_reviews_cached(&repo_url, pr_number).await;
+                    if !should_cancel_dropped_incoming_review(
+                        Some(pr),
+                        &reviews,
+                        &github_id,
+                        Some(&tracked_sha),
+                    ) {
+                        info!(
+                            "PR #{} ({}) removed @{} from requested_reviewers after review submission; keeping local review job intact",
+                            pr_number, repo_url, github_id
+                        );
+                        continue;
+                    }
+                }
                 info!(
                     "PR #{} ({}) no longer requests @{}; cancelling local in-flight review",
                     pr_number, repo_url, github_id
@@ -802,121 +629,5 @@ impl GithubReviewPoller {
             snap.last_error = last_error;
         }
         self.emit_snapshot(app).await;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::team::github_api::{GhRestBranchRef, GhRestUser};
-    use crate::team::marker::upsert_jjdr_review_marker;
-
-    fn sample_pull(
-        author: &str,
-        reviewers: &[&str],
-        updated_at: &str,
-        head_sha: &str,
-        body: Option<String>,
-    ) -> GhRestPull {
-        GhRestPull {
-            number: 42,
-            html_url: "https://github.corp.com/org/app/pull/42".into(),
-            title: "Add ETag polling".into(),
-            state: "open".into(),
-            draft: false,
-            body,
-            created_at: updated_at.into(),
-            updated_at: updated_at.into(),
-            user: Some(GhRestUser {
-                login: author.into(),
-                name: None,
-                avatar_url: None,
-            }),
-            base: GhRestBranchRef {
-                ref_name: "main".into(),
-                sha: "base111".into(),
-            },
-            head: GhRestBranchRef {
-                ref_name: "feat/etag".into(),
-                sha: head_sha.into(),
-            },
-            labels: vec![],
-            requested_reviewers: reviewers
-                .iter()
-                .map(|r| GhRestUser {
-                    login: (*r).into(),
-                    name: None,
-                    avatar_url: None,
-                })
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn requires_jjdr_marker_and_blocks_pre_enable_or_manual_github_requests() {
-        let enabled_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
-        let now_ms = enabled_ms + 60_000;
-
-        // 1. Plain PR requested on GitHub Web (no jjdr hidden marker) -> REJECTED
-        let manual_pr = sample_pull("alice", &["bob"], "2026-12-01T12:00:30Z", "head999", Some("Plain PR".into()));
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &manual_pr, "bob", now_ms, Some(enabled_ms), false).is_none());
-
-        // 2. PR with jjdr marker only for bob, while charlie was added on GitHub Web -> bob OK, charlie REJECTED
-        let post_body = upsert_jjdr_review_marker("Summary", &["bob".into()], "head999", enabled_ms + 10_000);
-        let post_pr = sample_pull("alice", &["bob", "charlie"], "2026-12-01T12:00:10Z", "head999", Some(post_body));
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &post_pr, "bob", now_ms, Some(enabled_ms), false).is_some());
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &post_pr, "charlie", now_ms, Some(enabled_ms), false).is_none());
-
-        // 3. Pre-enable jjdr PR (ts < enabled_ms, same SHA), even if commented later -> REJECTED
-        let pre_body = upsert_jjdr_review_marker("Old PR", &["bob".into()], "head999", enabled_ms - 60_000);
-        let pre_pr = sample_pull("alice", &["bob"], "2026-12-01T12:00:45Z", "head999", Some(pre_body.clone()));
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &pre_pr, "bob", now_ms, Some(enabled_ms), false).is_none());
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &pre_pr, "bob", now_ms, Some(enabled_ms), true).is_none());
-
-        // 4. 2nd review round: author pushes new commit `head_v2` after enable -> ACCEPTED
-        let round2_pr = sample_pull("alice", &["bob"], "2026-12-01T12:00:45Z", "head_v2", Some(pre_body));
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &round2_pr, "bob", now_ms, Some(enabled_ms), false).is_some());
-
-        // 5. PR was in baseline (requested on GitHub Web before enable) then explicitly requested via jjdr after enable -> ACCEPTED
-        let retro_body = upsert_jjdr_review_marker("Created earlier", &["bob".into()], "head999", enabled_ms + 30_000);
-        let retro_pr = sample_pull("alice", &["bob"], "2026-12-01T12:00:30Z", "head999", Some(retro_body));
-        assert!(extract_incoming_request_for_me("github.corp.com/org/app", &retro_pr, "bob", now_ms, Some(enabled_ms), true).is_some());
-    }
-
-    #[test]
-    fn builds_authored_review_statuses_from_github_reviews_and_pending_requests() {
-        let pr = sample_pull("alice", &["charlie"], "2026-12-01T11:30:00Z", "head999", None);
-        let reviews = vec![
-            GhRestReview {
-                user: Some(GhRestUser {
-                    login: "bob".into(),
-                    name: None,
-                    avatar_url: None,
-                }),
-                state: "APPROVED".into(),
-                commit_id: Some("head999".into()),
-                submitted_at: Some("2026-12-01T11:40:00Z".into()),
-            },
-            GhRestReview {
-                user: Some(GhRestUser {
-                    login: "charlie".into(),
-                    name: None,
-                    avatar_url: None,
-                }),
-                state: "CHANGES_REQUESTED".into(),
-                commit_id: Some("oldsha".into()),
-                submitted_at: Some("2026-12-01T11:00:00Z".into()),
-            },
-        ];
-
-        let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &reviews);
-        assert_eq!(entry.assignments.len(), 2);
-        assert_eq!(entry.assignments[0].reviewer_id, "bob");
-        assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Approved);
-        assert_eq!(entry.assignments[1].reviewer_id, "charlie");
-        assert_eq!(entry.assignments[1].status, ReviewAssignmentStatus::Requested);
-
-        assert!(has_already_reviewed_sha(&reviews, "bob", "head999"));
-        assert!(!has_already_reviewed_sha(&reviews, "charlie", "head999"));
     }
 }

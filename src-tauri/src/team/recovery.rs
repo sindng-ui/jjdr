@@ -22,6 +22,8 @@ use crate::team::jobs::{
 };
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
+#[cfg(not(test))]
+use crate::team::report_archive::prune_orphan_archived_reports;
 
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
@@ -123,6 +125,23 @@ impl AutoReviewOrchestrator {
         let team = self.store.get_settings().await.team;
         if team.enabled || !jobs_snapshot.is_empty() {
             self.cleanup_true_orphan_review_worktrees(app).await;
+        }
+        let referenced_reports: Vec<String> = self
+            .list_jobs()
+            .into_iter()
+            .filter_map(|j| j.report_path)
+            .collect();
+        let cfg_dir = self.config_dir.clone();
+        let pruned_reports = tokio::task::spawn_blocking(move || {
+            prune_orphan_archived_reports(&cfg_dir, &referenced_reports)
+        })
+        .await
+        .unwrap_or(0);
+        if pruned_reports > 0 {
+            info!(
+                "Pruned {} orphaned archived review report(s)",
+                pruned_reports
+            );
         }
         self.emit_jobs(app);
     }

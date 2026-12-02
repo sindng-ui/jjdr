@@ -15,6 +15,10 @@ use crate::git::worktree::{normalize_path, remove_worktree};
 use crate::team::jobs::{pick_next_queued_job, AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
+#[cfg(not(test))]
+use crate::team::report_archive::{
+    archive_review_report_sync, remove_archived_report_sync, report_file_is_substantive,
+};
 
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
@@ -54,7 +58,7 @@ impl AutoReviewOrchestrator {
         pr_number: u64,
         reason: &str,
     ) {
-        let target_ids: Vec<String> = self
+        let targets: Vec<(String, Option<String>)> = self
             .jobs
             .lock()
             .ok()
@@ -66,20 +70,31 @@ impl AutoReviewOrchestrator {
                             && j.pr_number == pr_number
                             && j.phase.is_in_flight()
                     })
-                    .map(|j| j.request_id.clone())
+                    .map(|j| (j.request_id.clone(), j.report_path.clone()))
                     .collect()
             })
             .unwrap_or_default();
 
-        if target_ids.is_empty() {
+        if targets.is_empty() {
             return;
         }
-        for id in target_ids {
-            info!(
-                "Cancelling auto-review job {} ({}): {}",
-                id, pr_number, reason
-            );
-            self.abort_and_cleanup_job(app, &id, false).await;
+        for (id, report_path) in targets {
+            // 2nd-line safety net: if the AI already wrote a substantive review report before
+            // the PR was closed/merged/unrequested, preserve it as `Acked` (Completed) with
+            // archived MD instead of erasing the reviewer's history.
+            if report_file_is_substantive(report_path.as_deref()) {
+                info!(
+                    "Remote cancel for PR #{} ({}), but review report already exists; archiving and preserving as Completed",
+                    pr_number, id
+                );
+                self.cleanup_job_with_mode(app, &id, false, true).await;
+            } else {
+                info!(
+                    "Cancelling auto-review job {} ({}): {}",
+                    id, pr_number, reason
+                );
+                self.abort_and_cleanup_job(app, &id, false).await;
+            }
         }
         self.trigger_dispatch_next_queued(app);
     }
@@ -123,6 +138,27 @@ impl AutoReviewOrchestrator {
                 .call("terminal.rm", json!({ "terminal": addr }))
                 .await;
         }
+        // Before removing the ephemeral worktree, copy any finished review report into our
+        // lightweight Cold Disk Archive (`%APPDATA%/jjdr/review_reports/`) off the async runtime
+        // so Completed history cards can open `[Review MD]` on demand with zero RAM/CPU overhead.
+        let archived_report_path = if preserve_as_acked {
+            if let Some(src) = job.report_path.clone() {
+                let cfg_dir = self.config_dir.clone();
+                let req_id = job.request_id.clone();
+                let pr_num = job.pr_number;
+                tokio::task::spawn_blocking(move || {
+                    archive_review_report_sync(&cfg_dir, &req_id, pr_num, &src)
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         if let Some(ref wt) = job.worktree_path {
             let norm_wt = normalize_path(wt);
             let _ = remove_worktree(&job.repo_path, wt, None, true, false).await;
@@ -137,13 +173,20 @@ impl AutoReviewOrchestrator {
             job.phase = AutoReviewJobPhase::Acked;
             job.terminal_address = None;
             job.worktree_path = None;
-            job.report_path = None;
+            job.report_path = archived_report_path;
             job.last_error = None;
             job.updated_ms = Utc::now().timestamp_millis();
             if let Ok(mut guard) = self.jobs.lock() {
                 guard.upsert(job);
             }
         } else if !keep_failed {
+            if let Some(old_report) = job.report_path.clone() {
+                let cfg_dir = self.config_dir.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    remove_archived_report_sync(&cfg_dir, Some(&old_report));
+                })
+                .await;
+            }
             if let Ok(mut guard) = self.jobs.lock() {
                 guard.remove(request_id);
             }

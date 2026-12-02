@@ -285,7 +285,7 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
         label: "Requested",
         shortLabel: "Requested",
         tone: "run",
-        tooltip: `@${a.reviewer_id} is currently requested on GitHub`,
+        tooltip: `@${a.reviewer_id} is currently requested via jjdr on GitHub`,
         canReplace: true,
         canCancel: true,
       };

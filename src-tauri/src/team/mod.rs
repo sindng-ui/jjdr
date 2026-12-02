@@ -7,9 +7,11 @@ pub mod lifecycle;
 pub mod marker;
 pub mod orchestrator;
 pub mod poller;
+pub mod poller_classifier;
 pub mod recovery;
 pub mod reject;
 pub mod remotes;
+pub mod report_archive;
 pub mod reviewers;
 pub mod types;
 

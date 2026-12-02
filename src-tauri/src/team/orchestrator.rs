@@ -1,7 +1,7 @@
 #[cfg(not(test))]
 use std::collections::{HashMap, HashSet};
 #[cfg(not(test))]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 #[cfg(not(test))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
@@ -50,6 +50,7 @@ use crate::team::types::{ReviewRequestPayload};
 
 #[cfg(not(test))]
 pub struct AutoReviewOrchestrator {
+    pub(crate) config_dir: PathBuf,
     pub(crate) store: Arc<PersistenceStore>,
     pub(crate) herdr: Arc<HerdrClient>,
     pub(crate) hub: Arc<TerminalStateHub>,
@@ -74,6 +75,7 @@ impl AutoReviewOrchestrator {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let store_jobs = AutoReviewJobStore::load(config_dir);
         Arc::new(Self {
+            config_dir: config_dir.to_path_buf(),
             store,
             herdr,
             hub,

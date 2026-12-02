@@ -50,7 +50,6 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
   const autoMission = useAppStore((s) => s.autoMissionByWorktree[normWtPath]);
   const autoReviewJob = useAppStore((s) => s.autoReviewJobsByWorktree[normWtPath]);
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const authoredReviews = useAppStore((s) => s.authoredReviews);
 
   const handleOpenReviewMarkdown = useCallback(async () => {
     if (!autoReviewJob?.report_path) return;
@@ -88,16 +87,23 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
     ]
   );
 
+  // Subscribe only to this card's PR or branch bucket instead of the entire authoredReviews array
+  const candidateReviews = useAppStore((s) => {
+    if (!teamEnabled || autoReviewJob) return undefined;
+    if (mission.prNumber !== null) return s.authoredReviewsByPr[mission.prNumber];
+    return session.branch ? s.authoredReviewsByBranch[session.branch] : undefined;
+  });
+
   const authoredReview = useMemo(
     () =>
-      teamEnabled && !autoReviewJob && authoredReviews.length > 0
-        ? findAuthoredReviewForCard(authoredReviews, {
+      candidateReviews && candidateReviews.length > 0
+        ? findAuthoredReviewForCard(candidateReviews, {
             prNumber: mission.prNumber,
             prUrl: mission.prUrl,
             branch: session.branch,
           })
         : null,
-    [teamEnabled, autoReviewJob, authoredReviews, mission.prNumber, mission.prUrl, session.branch]
+    [candidateReviews, mission.prNumber, mission.prUrl, session.branch]
   );
 
   const handleRequestTeamReview = useCallback(async () => {

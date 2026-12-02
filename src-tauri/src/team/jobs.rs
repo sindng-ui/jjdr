@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::team::report_archive::remove_archived_report_sync;
+
 pub const MAX_AUTO_RESUME_ATTEMPTS: u32 = 2;
 /// Interrupted reviews older than 1 hour on PC reboot are aborted & cleaned up instead of auto-resuming.
 pub const MAX_REBOOT_RESUME_AGE_MS: i64 = 60 * 60 * 1000;
@@ -64,6 +66,7 @@ pub struct AutoReviewJob {
 
 /// Persistent disk journal (`%APPDATA%/jjdr/auto_review_jobs.json`) for crash-safe reboot resume.
 pub struct AutoReviewJobStore {
+    config_dir: PathBuf,
     path: PathBuf,
     jobs: Vec<AutoReviewJob>,
 }
@@ -75,7 +78,11 @@ impl AutoReviewJobStore {
             .ok()
             .and_then(|raw| serde_json::from_str::<Vec<AutoReviewJob>>(&raw).ok())
             .unwrap_or_default();
-        Self { path, jobs }
+        Self {
+            config_dir: config_dir.to_path_buf(),
+            path,
+            jobs,
+        }
     }
 
     pub fn jobs(&self) -> &[AutoReviewJob] {
@@ -124,6 +131,9 @@ impl AutoReviewJobStore {
                 .take(to_drop)
                 .map(|(_, id)| id)
                 .collect();
+            for evicted in self.jobs.iter().filter(|j| drop_set.contains(&j.request_id)) {
+                remove_archived_report_sync(&self.config_dir, evicted.report_path.as_deref());
+            }
             self.jobs.retain(|j| !drop_set.contains(&j.request_id));
         }
         self.persist();
@@ -401,6 +411,43 @@ mod tests {
 
         let reloaded = AutoReviewJobStore::load(&dir);
         assert_eq!(reloaded.jobs().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn evicting_old_acked_history_removes_archived_report_file() {
+        use crate::team::report_archive::archive_review_report_sync;
+
+        let dir = std::env::temp_dir().join(format!("jjdr_jobs_evict_{}", Uuid::new_v4()));
+        let src_dir = dir.join("tmp_src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        let src_md = src_dir.join("pr-1.md");
+        std::fs::write(&src_md, "# Review Report\nAll checks passed.").unwrap();
+
+        let mut store = AutoReviewJobStore::load(&dir);
+        let oldest_archived = archive_review_report_sync(&dir, "r-0", 0, src_md.to_str().unwrap())
+            .expect("archived report");
+        assert!(Path::new(&oldest_archived).is_file());
+
+        let mut first = mk_job("r-0", "p1", 0, "sha0", AutoReviewJobPhase::Acked, 1);
+        first.report_path = Some(oldest_archived.clone());
+        store.upsert(first);
+
+        for i in 1..=(MAX_ACKED_HISTORY + 1) {
+            let mut j = mk_job(
+                &format!("r-{}", i),
+                "p1",
+                i as u64,
+                &format!("sha{}", i),
+                AutoReviewJobPhase::Acked,
+                (i + 10) as i64,
+            );
+            j.report_path = None;
+            store.upsert(j);
+        }
+
+        assert!(store.find("r-0").is_none());
+        assert!(!Path::new(&oldest_archived).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

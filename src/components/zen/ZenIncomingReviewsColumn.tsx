@@ -306,6 +306,11 @@ export const ZenIncomingReviewsColumn = React.memo(
               <button
                 type="button"
                 onClick={() => handleOpenReport(job)}
+                title={
+                  job.phase === "acked"
+                    ? "보관된 리뷰 마크다운 리포트 열기"
+                    : "리뷰 마크다운 리포트 열기"
+                }
                 className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
                 style={{ color: "var(--accent)" }}
               >
