@@ -2,13 +2,18 @@ import React, { useMemo } from "react";
 import { Sparkles, Terminal } from "lucide-react";
 import { AGENT_OPTIONS } from "../../../utils/agents";
 import { formatAutoReviewCommandPreview } from "../../../utils/teamSettings";
-import type { TeamOrchestrationSettings } from "../../../types/domain";
+import type {
+  ReviewRoundModelRule,
+  TeamOrchestrationSettings,
+} from "../../../types/domain";
+import { TeamRereviewModelTiersSection } from "./TeamRereviewModelTiersSection";
 
 interface TeamWorkerAiSectionProps {
   primaryAgent: string;
   primaryModel: string;
   fallbackAgent: string;
   fallbackModel: string;
+  rereviewModelTiers: ReviewRoundModelRule[];
   globalMaxAutoReviewWorkers: number;
   perProjectMaxWorkers: number;
   ackTeardownMode: TeamOrchestrationSettings["ack_teardown_mode"];
@@ -20,6 +25,7 @@ export const TeamWorkerAiSection = React.memo(function TeamWorkerAiSection({
   primaryModel,
   fallbackAgent,
   fallbackModel,
+  rereviewModelTiers,
   globalMaxAutoReviewWorkers,
   perProjectMaxWorkers,
   ackTeardownMode,
@@ -143,6 +149,14 @@ export const TeamWorkerAiSection = React.memo(function TeamWorkerAiSection({
         />
         <span className="truncate">{effectiveCmdPreview}</span>
       </div>
+
+      {/* Round-based Re-Review AI / Model Tiers */}
+      <TeamRereviewModelTiersSection
+        primaryAgent={primaryAgent}
+        primaryModel={primaryModel}
+        tiers={rereviewModelTiers}
+        onPatchTeam={onPatchTeam}
+      />
 
       <div className="grid grid-cols-3 gap-3 pt-1">
         <label className="space-y-1">

@@ -733,6 +733,12 @@ export async function cancelAutoReviewJob(requestId: string): Promise<void> {
   return invoke<void>("cancel_auto_review_job", { requestId });
 }
 
+export async function rerunAutoReviewAsRereview(
+  requestId: string
+): Promise<AutoReviewJob> {
+  return invoke<AutoReviewJob>("rerun_auto_review_as_rereview", { requestId });
+}
+
 export async function listenAutoReviewJobsChanged(
   cb: (payload: AutoReviewJob[]) => void
 ): Promise<UnlistenFn> {

@@ -128,7 +128,9 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                   color: "var(--accent)",
                 }}
               >
-                REV
+                {autoReviewJob.is_rereview
+                  ? `RE-REV #${autoReviewJob.review_round ?? 2}`
+                  : "REV"}
               </span>
             )}
           </div>
@@ -254,9 +256,11 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                     color: "var(--accent)",
                     border: "1px solid var(--accent-border)",
                   }}
-                  title={`Auto-Review · PR #${autoReviewJob.pr_number} by @${autoReviewJob.author_id}`}
+                  title={`${autoReviewJob.is_rereview ? `Re-Review #${autoReviewJob.review_round ?? 2}` : "Auto-Review"} · PR #${autoReviewJob.pr_number} by @${autoReviewJob.author_id}`}
                 >
-                  AUTO-REVIEW
+                  {autoReviewJob.is_rereview
+                    ? `RE-REVIEW #${autoReviewJob.review_round ?? 2}`
+                    : "AUTO-REVIEW"}
                 </span>
               )}
               <span className="truncate">

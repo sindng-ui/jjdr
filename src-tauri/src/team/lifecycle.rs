@@ -109,7 +109,7 @@ impl AutoReviewOrchestrator {
             .await;
     }
 
-    async fn cleanup_job_with_mode(
+    pub(crate) async fn cleanup_job_with_mode(
         &self,
         app: &AppHandle,
         request_id: &str,

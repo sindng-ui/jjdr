@@ -221,7 +221,7 @@ export function useXtermSession(
       fontSize: 13,
       lineHeight: 1.25,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
-      scrollback: 2000,
+      scrollback: 5000,
       rightClickSelectsWord: false,
       theme: initialXtermTheme,
     });

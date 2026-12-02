@@ -130,6 +130,9 @@ pub fn build_authored_review_entry(
         updated_ms,
         is_draft: pr.draft,
         labels: pr.labels.iter().map(|l| l.name.clone()).collect(),
+        is_rereview: false,
+        review_round: 1,
+        previous_reviewed_sha: None,
     };
 
     ReviewRequestWithAssignments {
@@ -267,6 +270,9 @@ pub fn extract_incoming_request_for_me(
         updated_ms,
         is_draft: pr.draft,
         labels: pr.labels.iter().map(|l| l.name.clone()).collect(),
+        is_rereview: false,
+        review_round: 1,
+        previous_reviewed_sha: None,
     })
 }
 

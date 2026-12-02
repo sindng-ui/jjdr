@@ -1,18 +1,15 @@
 import React, { useState } from "react";
-import { RotateCcw, ShieldAlert } from "lucide-react";
-import {
-  DEFAULT_AUTO_REVIEW_PROMPT,
-  formatCsvTokens,
-  parseCsvTokens,
-  REVIEW_PROMPT_VARIABLES,
-} from "../../../utils/teamSettings";
+import { ShieldAlert } from "lucide-react";
+import { formatCsvTokens, parseCsvTokens } from "../../../utils/teamSettings";
 import type {
   ProjectConfig,
   TeamOrchestrationSettings,
 } from "../../../types/domain";
+import { TeamReviewPromptsSection } from "./TeamReviewPromptsSection";
 
 interface TeamPromptAndFilterSectionProps {
   reviewPromptTemplate: string;
+  rereviewPromptTemplate: string;
   rejectExcludedLabels: string[];
   rejectExcludedBranches: string[];
   rejectAllowedAuthors: string[];
@@ -26,6 +23,7 @@ interface TeamPromptAndFilterSectionProps {
 export const TeamPromptAndFilterSection = React.memo(
   function TeamPromptAndFilterSection({
     reviewPromptTemplate,
+    rereviewPromptTemplate,
     rejectExcludedLabels,
     rejectExcludedBranches,
     rejectAllowedAuthors,
@@ -56,86 +54,14 @@ export const TeamPromptAndFilterSection = React.memo(
       onPatchTeam({ reject_disabled_project_ids: Array.from(set) });
     };
 
-    const appendPromptToken = (token: string) => {
-      const sep =
-        reviewPromptTemplate.endsWith(" ") ||
-        reviewPromptTemplate.endsWith("\n")
-          ? ""
-          : " ";
-      onPatchTeam({
-        review_prompt_template: `${reviewPromptTemplate}${sep}${token}`,
-      });
-    };
-
     return (
       <>
-        {/* Section 3: Pre-defined Review Prompt */}
-        <div
-          className="rounded-2xl p-3.5 space-y-2.5"
-          style={{
-            background: "var(--input-bg)",
-            border: "1px solid var(--input-border)",
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <span
-                className="font-bold text-xs"
-                style={{ color: "var(--text-primary)" }}
-              >
-                3. Pre-defined 자동 리뷰 프롬프트 (스킬 호출 포함)
-              </span>
-              <p
-                className="text-[11px] mt-0.5"
-                style={{ color: "var(--text-muted)" }}
-              >
-                PR 코멘트 등록과 `{"{{review_report_path}}"}` 저장 지침을 포함하면
-                완료 후 내장 Markdown 뷰어로 1클릭 열람할 수 있습니다.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                onPatchTeam({
-                  review_prompt_template: DEFAULT_AUTO_REVIEW_PROMPT,
-                })
-              }
-              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <RotateCcw className="w-3 h-3" />
-              기본값 복원
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {REVIEW_PROMPT_VARIABLES.map((v) => (
-              <button
-                key={v.token}
-                type="button"
-                onClick={() => appendPromptToken(v.token)}
-                title={`${v.desc} 삽입`}
-                className="px-2 py-0.5 rounded-full text-[10px] font-mono-code cursor-pointer"
-                style={{
-                  background: "var(--pill-bg)",
-                  color: "var(--accent)",
-                  border: "1px solid var(--pill-border)",
-                }}
-              >
-                {v.token}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            rows={5}
-            value={reviewPromptTemplate}
-            onChange={(e) =>
-              onPatchTeam({ review_prompt_template: e.target.value })
-            }
-            className="jjdr-input w-full px-3 py-2 rounded-xl font-mono-code text-[11px] leading-relaxed resize-y"
-          />
-        </div>
+        {/* Section 3: Pre-defined Review & Re-Review Prompts */}
+        <TeamReviewPromptsSection
+          reviewPromptTemplate={reviewPromptTemplate}
+          rereviewPromptTemplate={rereviewPromptTemplate}
+          onPatchTeam={onPatchTeam}
+        />
 
         {/* Section 4: Layer-2 Local Reject Rules */}
         <div

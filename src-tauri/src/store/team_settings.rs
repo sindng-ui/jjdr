@@ -9,9 +9,36 @@ Instructions:
 1. `pr-review` 스킬 기반으로 PR #{{pr_number}} ({{pr_url}})를 리뷰해줘.
 2. 전체 마크다운 리뷰 리포트를 `{{review_report_path}}` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).";
 
+pub const DEFAULT_AUTO_REREVIEW_PROMPT: &str = "\
+You are performing a follow-up re-review (round #{{review_round}}) for PR #{{pr_number}} ({{pr_url}}).
+Title: {{pr_title}}
+Branch: {{head_branch}} -> {{base_branch}} (commit {{head_sha}}, previous reviewed commit {{previous_reviewed_sha}}, author @{{author}})
+
+Instructions:
+1. 내가 이전에 남긴 리뷰 코멘트가 이번 커밋({{head_sha}})에서 제대로 반영되었는지 확인하고, 새로 변경된 코드 위주로 PR #{{pr_number}} ({{pr_url}})를 재-리뷰해줘.
+2. 이전 지적사항 반영 여부와 신규 이슈를 정리한 전체 마크다운 리뷰 리포트를 `{{review_report_path}}` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).";
+
 pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
 pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
 pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
+pub const MIN_REREVIEW_TIER_ROUND: u32 = 2;
+pub const MAX_REREVIEW_TIER_ROUND: u32 = 20;
+pub const MAX_REREVIEW_MODEL_TIERS: usize = 5;
+
+/// Round-based AI CLI / model override rule for re-reviews (2nd+ review rounds).
+/// Example: `[min_round=2, model="sonnet"]`, `[min_round=4, agent="gemini", model="gemini-2.5-flash"]`
+/// -> Round 1 uses primary AI/model, Rounds 2~3 use tier 1, Round 4+ uses tier 2.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewRoundModelRule {
+    /// 1-based starting review round for this rule (clamped 2..=20).
+    pub min_round: u32,
+    /// Optional AI CLI override (empty = inherit primary_agent / project default_agent).
+    #[serde(default)]
+    pub agent: String,
+    /// Optional model ID override (empty = inherit primary_model if same agent, else CLI default).
+    #[serde(default)]
+    pub model: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TeamOrchestrationSettings {
@@ -46,6 +73,9 @@ pub struct TeamOrchestrationSettings {
     pub fallback_agent: String,
     #[serde(default)]
     pub fallback_model: String,
+    /// Optional tiered AI/model overrides for re-reviews (2nd+ rounds), ordered by `min_round`.
+    #[serde(default)]
+    pub rereview_model_tiers: Vec<ReviewRoundModelRule>,
 
     /// Global concurrent cap across all projects on this PC (1..=5, default 3).
     #[serde(default = "default_global_max_workers")]
@@ -59,6 +89,10 @@ pub struct TeamOrchestrationSettings {
 
     #[serde(default = "default_review_prompt")]
     pub review_prompt_template: String,
+    /// Pre-defined prompt template for 2nd+ reviews (re-reviews) by my GitHub ID on the same PR.
+    /// When explicitly cleared (empty/whitespace), falls back to `review_prompt_template`.
+    #[serde(default = "default_rereview_prompt")]
+    pub rereview_prompt_template: String,
 
     // Layer-2 local reject rules
     #[serde(default = "default_excluded_labels")]
@@ -90,6 +124,9 @@ fn default_ack_teardown_mode() -> String {
 fn default_review_prompt() -> String {
     DEFAULT_AUTO_REVIEW_PROMPT.to_string()
 }
+fn default_rereview_prompt() -> String {
+    DEFAULT_AUTO_REREVIEW_PROMPT.to_string()
+}
 fn default_excluded_labels() -> Vec<String> {
     vec!["wip".to_string(), "no-ai-review".to_string()]
 }
@@ -110,10 +147,12 @@ impl Default for TeamOrchestrationSettings {
             primary_model: String::new(),
             fallback_agent: String::new(),
             fallback_model: String::new(),
+            rereview_model_tiers: Vec::new(),
             global_max_auto_review_workers: default_global_max_workers(),
             per_project_max_workers: default_per_project_max_workers(),
             ack_teardown_mode: default_ack_teardown_mode(),
             review_prompt_template: default_review_prompt(),
+            rereview_prompt_template: default_rereview_prompt(),
             reject_excluded_labels: default_excluded_labels(),
             reject_excluded_branches: Vec::new(),
             reject_disabled_project_ids: Vec::new(),
@@ -165,6 +204,43 @@ mod tests {
         assert_eq!(parsed.team.reject_max_queue_size, 5);
         assert!(parsed.team.reject_excluded_labels.contains(&"wip".to_string()));
         assert!(parsed.team.review_prompt_template.contains("{{review_report_path}}"));
+        assert!(parsed.team.rereview_prompt_template.contains("{{review_round}}"));
+        assert!(parsed
+            .team
+            .rereview_prompt_template
+            .contains("{{previous_reviewed_sha}}"));
+        assert!(parsed.team.rereview_model_tiers.is_empty());
+    }
+
+    #[test]
+    fn deserializes_rereview_model_tiers_cleanly() {
+        let json = r#"{
+            "enabled": true,
+            "rereview_model_tiers": [
+                { "min_round": 2, "model": "claude-sonnet-4-5" },
+                { "min_round": 4, "agent": "gemini", "model": "gemini-2.5-flash" }
+            ]
+        }"#;
+        let parsed: TeamOrchestrationSettings =
+            serde_json::from_str(json).expect("parse rereview_model_tiers");
+        assert_eq!(parsed.rereview_model_tiers.len(), 2);
+        assert_eq!(parsed.rereview_model_tiers[0].min_round, 2);
+        assert_eq!(parsed.rereview_model_tiers[0].agent, "");
+        assert_eq!(parsed.rereview_model_tiers[0].model, "claude-sonnet-4-5");
+        assert_eq!(parsed.rereview_model_tiers[1].min_round, 4);
+        assert_eq!(parsed.rereview_model_tiers[1].agent, "gemini");
+    }
+
+    #[test]
+    fn preserves_explicitly_empty_rereview_prompt_for_fallback() {
+        let json = r#"{
+            "enabled": true,
+            "rereview_prompt_template": ""
+        }"#;
+        let parsed: TeamOrchestrationSettings =
+            serde_json::from_str(json).expect("parse empty rereview prompt");
+        assert_eq!(parsed.rereview_prompt_template, "");
+        assert!(!parsed.review_prompt_template.is_empty());
     }
 
     #[test]

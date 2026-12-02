@@ -138,6 +138,10 @@ fn strip_default_port(host: &str) -> &str {
     host
 }
 
+fn default_review_round() -> u32 {
+    1
+}
+
 /// Immutable PR metadata attached to a GitHub review request (incoming or outgoing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewRequestPayload {
@@ -157,6 +161,15 @@ pub struct ReviewRequestPayload {
     pub is_draft: bool,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// True when my GitHub ID has already reviewed this PR at least once before (2nd+ review).
+    #[serde(default)]
+    pub is_rereview: bool,
+    /// 1-based review round for my GitHub ID on this PR (1 = first review, 2+ = re-review).
+    #[serde(default = "default_review_round")]
+    pub review_round: u32,
+    /// Most recent commit SHA previously reviewed by my GitHub ID on this PR (if known).
+    #[serde(default)]
+    pub previous_reviewed_sha: Option<String>,
 }
 
 /// Standardized local reject reasons for Layer-2 filtering.

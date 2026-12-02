@@ -24,6 +24,8 @@ pub use crate::team::poller_classifier::{
     build_authored_review_entry, extract_incoming_request_for_me, has_already_reviewed_sha,
     has_jjdr_requested_reviewers, should_cancel_dropped_incoming_review,
 };
+#[cfg(not(test))]
+use crate::team::rereview::assess_github_rereview;
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
 };
@@ -430,7 +432,7 @@ impl GithubReviewPoller {
                     bl.is_skipped(repo_url, pr.number, &pr.head.sha)
                 };
 
-                let Some(payload) = extract_incoming_request_for_me(
+                let Some(mut payload) = extract_incoming_request_for_me(
                     repo_url,
                     pr,
                     &github_id,
@@ -452,6 +454,12 @@ impl GithubReviewPoller {
                     );
                     continue;
                 }
+
+                // Determine whether this is a 2nd+ review (re-review) by my GitHub ID on this PR
+                let rereview = assess_github_rereview(&reviews, &github_id, &payload.head_sha);
+                payload.is_rereview = rereview.is_rereview;
+                payload.review_round = rereview.review_round;
+                payload.previous_reviewed_sha = rereview.previous_reviewed_sha;
 
                 if let Ok(guard) = self.orchestrator_tx.lock() {
                     if let Some(ref tx) = *guard {

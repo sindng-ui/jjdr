@@ -373,6 +373,9 @@ mod tests {
             updated_ms: 1000,
             is_draft: false,
             labels: vec!["enhancement".into()],
+            is_rereview: false,
+            review_round: 1,
+            previous_reviewed_sha: None,
         }
     }
 

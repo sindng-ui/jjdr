@@ -15,6 +15,12 @@ use crate::herdr::types::AttachResult;
 use crate::AppState;
 
 pub const TERM_CLOSED_EVENT: &str = "jjdr:term-closed";
+/// Number of scrollback history lines requested from `herdr-core` on `terminal.attach`.
+/// With binary Channels, DEC-2026 atomic swaps, 100ms switch debounce, and generation cancellation,
+/// 1000 lines restores long AI CLI conversations cleanly without switching lag.
+pub const ATTACH_HISTORY_LINES: u32 = 1000;
+const INITIAL_BURST_CHUNK_LIMIT: usize = 131_072;
+const STEADY_STREAM_CHUNK_LIMIT: usize = 16_384;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TermClosedEvent {
@@ -163,7 +169,7 @@ pub async fn attach_terminal(
         "terminal": address,
         "cols": norm_cols,
         "rows": norm_rows,
-        "history": 30,
+        "history": ATTACH_HISTORY_LINES,
         "display": {
             "bg": "#0e1322",
             "fg": "#eef2ff",
@@ -248,8 +254,12 @@ pub async fn attach_terminal(
                             FrameKind::Data => {
                                 in_flight_bytes = in_flight_bytes.saturating_add(frame.payload.len() as u32);
                                 buf.extend_from_slice(&frame.payload);
-                                // Coalesce initial screen dump into one atomic chunk so tabs swap without scrolling flash
-                                let chunk_limit = if first_paint_done { 16384 } else { 65536 };
+                                // Coalesce initial screen + scrollback dump into minimal chunks so tabs swap without scrolling flash
+                                let chunk_limit = if first_paint_done {
+                                    STEADY_STREAM_CHUNK_LIMIT
+                                } else {
+                                    INITIAL_BURST_CHUNK_LIMIT
+                                };
                                 if buf.len() >= chunk_limit {
                                     if !send_binary_chunk(&on_data, &mut buf) {
                                         break;

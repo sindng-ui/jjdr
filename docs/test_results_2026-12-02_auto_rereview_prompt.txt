@@ -1,0 +1,64 @@
+============================================================
+jjdr Test Results — Team Orchestration 자동 재-리뷰(Re-Review) 프롬프트 및 판정 기준 (2026-12-02)
+============================================================
+
+1. 변경 요약
+(A) 재-리뷰(Re-Review · 2회차 이상) 판정 엔진 (신규 모듈 분리, 추가 API 호출 0회)
+- src-tauri/src/team/rereview.rs (신규, 407줄 · 단위 테스트 포함):
+  * 1순위 기준 (`assess_github_rereview`): 기존 `poller.rs`가 ETag 304 캐시로 이미 받아온
+    `GET /repos/{owner}/{repo}/pulls/{n}/reviews?per_page=100` 응답에서 내 GitHub ID의
+    실제 제출된 리뷰(`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, `DISMISSED`; `PENDING` 제외) 건수 집계.
+    1건 이상이면 `is_rereview = true`, `review_round = previous_review_count + 1`,
+    최신 이전 리뷰 커밋 SHA(`previous_reviewed_sha`) 추출.
+  * 2순위 보조 기준 (`merge_local_completed_rereview`): AI 스킬이 일반 이슈 코멘트(`gh pr comment`)로만
+    1차 리뷰를 남겼을 경우에도 로컬 `AutoReviewJobStore`에 같은 `(repo_url, pr_number)`의
+    다른 SHA 완료(`ReadyForAck` / `Acked`) 이력이 1건 이상 있으면 재-리뷰로 승격.
+    진행 중(`Queued`/`CreatingWt`/`Reviewing`) 또는 `Failed` 상태에서 Supersede된 미완료 작업은 제외.
+  * 프롬프트 선택·렌더링 (`select_review_prompt_template`, `render_review_prompt_for_job`):
+    `is_rereview == true`이고 `rereview_prompt_template`이 비어 있지 않으면 재-리뷰 프롬프트 사용,
+    사용자가 의도적으로 비워둔 경우 1차 리뷰 프롬프트(`review_prompt_template`)로 안전 폴백.
+    재-리뷰 전용 변수 `{{review_round}}`, `{{previous_reviewed_sha}}` 치환 지원.
+
+(B) 백엔드 설정/도메인/폴러/오케스트레이터 연동
+- src-tauri/src/store/team_settings.rs: `DEFAULT_AUTO_REREVIEW_PROMPT`, `rereview_prompt_template` 추가 (레거시 JSON 하위 호환 + 빈 문자열 폴백 보존).
+- src-tauri/src/team/types.rs & jobs.rs: `ReviewRequestPayload`, `AutoReviewJob`에 `is_rereview`, `review_round`, `previous_reviewed_sha` (`#[serde(default)]`) 추가.
+- src-tauri/src/team/github_api.rs: `fetch_pr_reviews_with_etag` `per_page=50` -> `100` 상향.
+- src-tauri/src/team/poller.rs: 수신 PR payload에 `assess_github_rereview` 결과 채움.
+- src-tauri/src/team/orchestrator.rs: `merge_local_completed_rereview` 병합, `render_review_prompt_for_job` 적용, Worktree note에 `Re-Review #N` 표기.
+
+(C) 프론트엔드 설정 UI 및 Zen 배지
+- src/types/domain.ts & src/utils/teamSettings.ts: `DEFAULT_AUTO_REREVIEW_PROMPT`, `REREVIEW_PROMPT_VARIABLES`, `rereview_prompt_template` 정규화(미존재 시 기본값 / 빈 문자열 유지).
+- src/components/modals/settings/TeamReviewPromptsSection.tsx (신규 분리, 229줄):
+  * `TeamPromptAndFilterSection`에서 섹션 3을 `React.memo` 컴포넌트로 분리해 CSV 필터 입력 시 리렌더 격리.
+  * 1차 리뷰 프롬프트 칸 + 재-리뷰 전용 프롬프트 칸, 판단 기준 안내, 재-리뷰 변수 칩(`{{review_round}}`, `{{previous_reviewed_sha}}`), 빈 칸 폴백 배지, 각 칸별 기본값 복원 버튼 제공.
+- src/components/zen/ZenIncomingReviewsColumn.tsx & ZenRunningMissionCard.tsx:
+  * 재-리뷰 작업에 `Re-Review #N` / `RE-REVIEW #N` 배지 표시.
+
+2. 테스트 실행 결과
+[Rust] cargo check --manifest-path src-tauri/Cargo.toml --tests
+=> 코드 컴파일 경고 0건, 오류 0건
+
+[Rust] cargo test --manifest-path src-tauri/Cargo.toml --lib -- store::team_settings team::rereview team::poller_classifier team::jobs team::reject team::types
+- store::team_settings::tests::clamps_poll_interval_safely ... ok
+- store::team_settings::tests::legacy_settings_json_with_or_without_relay_fields_deserializes_cleanly ... ok
+- store::team_settings::tests::preserves_explicitly_empty_rereview_prompt_for_fallback ... ok
+- team::rereview::tests::classifies_first_review_ignoring_other_reviewers_and_pending_drafts ... ok
+- team::rereview::tests::classifies_second_and_third_reviews_with_latest_commit_sha ... ok
+- team::rereview::tests::counts_dismissed_prior_review_as_rereview ... ok
+- team::rereview::tests::merges_local_completed_jobs_without_counting_superseded_or_failed_jobs ... ok
+- team::rereview::tests::selects_and_renders_first_vs_rereview_prompts_with_empty_fallback ... ok
+- team::poller_classifier::tests (4건) ... ok
+- team::jobs::tests (5건) ... ok
+- team::reject::tests (3건) ... ok
+- team::types::tests (3건) ... ok
+=> 23 passed, 0 failed (1.27s)
+
+[Frontend] npx vitest run src/utils/teamSettings.test.ts src/utils/teamReviews.test.ts src/utils/zenReviews.test.ts
+- src/utils/teamSettings.test.ts (4 tests) ... passed
+- src/utils/teamReviews.test.ts (4 tests) ... passed
+- src/utils/zenReviews.test.ts (4 tests) ... passed
+=> 3 test files passed, 12 tests passed (817ms)
+
+[Frontend] npx tsc --noEmit
+=> 변경/신규 파일 전체 타입 오류 0건
+   (기존 node_modules 미설치 패키지 dompurify/marked/mermaid 관련 markdownRenderer.ts/MermaidBlock.tsx 항목만 존재)

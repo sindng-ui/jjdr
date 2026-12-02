@@ -240,6 +240,7 @@ pub fn run() {
             commands::team::list_auto_review_jobs,
             commands::team::ack_auto_review_job,
             commands::team::cancel_auto_review_job,
+            commands::team::rerun_auto_review_as_rereview,
             commands::team::inspect_pr_for_review_request,
             commands::team::submit_team_review_request,
             commands::team::dismiss_pr_review_prompt,

@@ -131,6 +131,15 @@ export type RadarDensity = "comfortable" | "balanced" | "compact";
 export type RootCardMode = "header_chip" | "card" | "hidden";
 export type BgOverlayPosition = "top_center" | "bottom_center" | "bottom_right";
 
+export interface ReviewRoundModelRule {
+  /** 1-based starting review round for this tier (2..=20). */
+  min_round: number;
+  /** Optional AI CLI override (empty = inherit primary_agent / project default). */
+  agent: string;
+  /** Optional model ID override (empty = inherit primary_model if same CLI, else CLI default). */
+  model: string;
+}
+
 export interface TeamOrchestrationSettings {
   enabled: boolean;
   github_host_override: string;
@@ -142,10 +151,12 @@ export interface TeamOrchestrationSettings {
   primary_model: string;
   fallback_agent: string;
   fallback_model: string;
+  rereview_model_tiers: ReviewRoundModelRule[];
   global_max_auto_review_workers: number;
   per_project_max_workers: number;
   ack_teardown_mode: "on_ack" | "immediate" | string;
   review_prompt_template: string;
+  rereview_prompt_template: string;
   reject_excluded_labels: string[];
   reject_excluded_branches: string[];
   reject_disabled_project_ids: string[];
@@ -219,6 +230,9 @@ export interface AutoReviewJob {
   last_error?: string | null;
   created_ms: number;
   updated_ms: number;
+  is_rereview?: boolean;
+  review_round?: number;
+  previous_reviewed_sha?: string | null;
 }
 
 export interface AppSettings {
@@ -446,6 +460,9 @@ export interface ReviewRequestPayload {
   updated_ms?: number;
   is_draft?: boolean;
   labels?: string[];
+  is_rereview?: boolean;
+  review_round?: number;
+  previous_reviewed_sha?: string | null;
 }
 
 export interface ReviewAssignmentView {

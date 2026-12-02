@@ -162,6 +162,24 @@ pub async fn cancel_auto_review_job(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn rerun_auto_review_as_rereview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+) -> Result<AutoReviewJob, String> {
+    let my_github_id = resolve_my_github_id(&state).await;
+    state
+        .auto_review
+        .rerun_job_as_rereview(
+            &app,
+            state.team_poller.api(),
+            my_github_id.as_deref(),
+            &request_id,
+        )
+        .await
+}
+
 async fn resolve_my_github_id(state: &State<'_, AppState>) -> Option<String> {
     let snap = state.team_poller.snapshot().await;
     if let Some(id) = snap.github_id.and_then(|s| normalize_github_id(&s)) {

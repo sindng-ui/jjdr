@@ -424,15 +424,17 @@ export const TeamOrchestrationSettingsTab = React.memo(
           primaryModel={team.primary_model}
           fallbackAgent={team.fallback_agent}
           fallbackModel={team.fallback_model}
+          rereviewModelTiers={team.rereview_model_tiers}
           globalMaxAutoReviewWorkers={team.global_max_auto_review_workers}
           perProjectMaxWorkers={team.per_project_max_workers}
           ackTeardownMode={team.ack_teardown_mode}
           onPatchTeam={patchTeam}
         />
 
-        {/* Section 3 & 4: Pre-defined Review Prompt & Local Reject Rules */}
+        {/* Section 3 & 4: Pre-defined Review & Re-Review Prompts + Local Reject Rules */}
         <TeamPromptAndFilterSection
           reviewPromptTemplate={team.review_prompt_template}
+          rereviewPromptTemplate={team.rereview_prompt_template}
           rejectExcludedLabels={team.reject_excluded_labels}
           rejectExcludedBranches={team.reject_excluded_branches}
           rejectAllowedAuthors={team.reject_allowed_authors}

@@ -34,6 +34,10 @@ impl AutoReviewJobPhase {
     }
 }
 
+fn default_job_review_round() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoReviewJob {
     pub request_id: String,
@@ -62,6 +66,15 @@ pub struct AutoReviewJob {
     pub last_error: Option<String>,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// True when my GitHub ID had already reviewed this PR previously (2nd+ review).
+    #[serde(default)]
+    pub is_rereview: bool,
+    /// 1-based review round for my GitHub ID on this PR (1 = first review, 2+ = re-review).
+    #[serde(default = "default_job_review_round")]
+    pub review_round: u32,
+    /// Previous commit SHA reviewed by my GitHub ID on this PR (if known).
+    #[serde(default)]
+    pub previous_reviewed_sha: Option<String>,
 }
 
 /// Persistent disk journal (`%APPDATA%/jjdr/auto_review_jobs.json`) for crash-safe reboot resume.
@@ -327,6 +340,9 @@ mod tests {
             last_error: None,
             created_ms,
             updated_ms: created_ms,
+            is_rereview: false,
+            review_round: 1,
+            previous_reviewed_sha: None,
         }
     }
 

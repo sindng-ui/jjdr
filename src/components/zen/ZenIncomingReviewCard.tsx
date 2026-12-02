@@ -1,0 +1,301 @@
+import React from "react";
+import {
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  RefreshCw,
+  Terminal,
+  X,
+} from "lucide-react";
+import type { AutoReviewJob } from "../../types/domain";
+import { openExternalUrl } from "../../services/tauriBridge";
+import { formatElapsed } from "../../utils/format";
+
+const PHASE_META: Record<
+  string,
+  { label: string; bg: string; border: string; fg: string; pulse?: boolean }
+> = {
+  ready_for_ack: {
+    label: "Ready for Ack",
+    bg: "var(--ready-soft)",
+    border: "var(--ready-border)",
+    fg: "var(--ready-fg)",
+  },
+  acked: {
+    label: "Completed",
+    bg: "var(--pill-bg)",
+    border: "var(--ready-border)",
+    fg: "var(--ready-fg)",
+  },
+  reviewing: {
+    label: "Reviewing",
+    bg: "var(--run-soft)",
+    border: "var(--run-border)",
+    fg: "var(--run-fg)",
+    pulse: true,
+  },
+  creating_wt: {
+    label: "Preparing WT",
+    bg: "var(--run-soft)",
+    border: "var(--run-border)",
+    fg: "var(--run-fg)",
+    pulse: true,
+  },
+  queued: {
+    label: "Queued",
+    bg: "var(--pill-bg)",
+    border: "var(--pill-border)",
+    fg: "var(--text-secondary)",
+  },
+  cleaning_up: {
+    label: "Cleaning Up",
+    bg: "var(--pill-bg)",
+    border: "var(--pill-border)",
+    fg: "var(--text-muted)",
+  },
+  failed: {
+    label: "Failed",
+    bg: "var(--action-soft)",
+    border: "var(--action-border)",
+    fg: "var(--action-fg)",
+  },
+};
+
+interface ZenIncomingReviewCardProps {
+  job: AutoReviewJob;
+  liveTerminalAddr: string | null;
+  isBusy: boolean;
+  isRerunning: boolean;
+  hasInFlightForSamePr: boolean;
+  onPeekTerminal: (address: string) => void;
+  onOpenReport: (job: AutoReviewJob) => void;
+  onAck: (job: AutoReviewJob) => void;
+  onRerunAsRereview: (job: AutoReviewJob) => void;
+  onCancel: (job: AutoReviewJob) => void;
+}
+
+export const ZenIncomingReviewCard = React.memo(
+  function ZenIncomingReviewCard({
+    job,
+    liveTerminalAddr,
+    isBusy,
+    isRerunning,
+    hasInFlightForSamePr,
+    onPeekTerminal,
+    onOpenReport,
+    onAck,
+    onRerunAsRereview,
+    onCancel,
+  }: ZenIncomingReviewCardProps) {
+    const meta = PHASE_META[job.phase] ?? PHASE_META.queued;
+    const canRerunAsRereview =
+      job.phase === "ready_for_ack" ||
+      job.phase === "acked" ||
+      job.phase === "failed";
+
+    return (
+      <div
+        className={`rounded-2xl p-3 space-y-2 ${
+          job.phase === "acked" ? "opacity-80" : ""
+        }`}
+        style={{
+          background: "var(--card-bg)",
+          border: `1px solid ${
+            job.phase === "ready_for_ack"
+              ? "var(--ready-border)"
+              : "var(--card-border)"
+          }`,
+        }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span
+                className="inline-flex items-center gap-1 text-[10.5px] font-mono-code font-bold px-2 py-0.5 rounded-full"
+                style={{
+                  background: meta.bg,
+                  border: `1px solid ${meta.border}`,
+                  color: meta.fg,
+                }}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    meta.pulse ? "jjdr-dot-pulse" : ""
+                  }`}
+                  style={{ background: meta.fg }}
+                />
+                {meta.label}
+              </span>
+              {job.is_rereview && (
+                <span
+                  className="inline-flex items-center text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full"
+                  style={{
+                    background: "var(--accent-soft)",
+                    border: "1px solid var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                  title={
+                    job.previous_reviewed_sha
+                      ? `재-리뷰 #${job.review_round ?? 2} (이전 리뷰 커밋 ${job.previous_reviewed_sha.slice(0, 7)})`
+                      : `재-리뷰 #${job.review_round ?? 2}`
+                  }
+                >
+                  Re-Review #{job.review_round ?? 2}
+                </span>
+              )}
+              <span
+                className="text-[10.5px] font-mono-code font-semibold"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {job.project_name} · PR #{job.pr_number}
+              </span>
+              <span
+                className="text-[10.5px] font-mono-code"
+                style={{ color: "var(--text-muted)" }}
+              >
+                by @{job.author_id}
+              </span>
+            </div>
+
+            <div
+              className="text-xs font-bold mt-1 truncate"
+              style={{ color: "var(--text-primary)" }}
+              title={job.pr_title}
+            >
+              {job.pr_title || `PR #${job.pr_number}`}
+            </div>
+
+            <div
+              className="text-[10.5px] font-mono-code flex items-center gap-2 flex-wrap mt-0.5"
+              style={{ color: "var(--text-faint)" }}
+            >
+              <span>
+                {job.agent_id}
+                {job.model ? ` (${job.model})` : ""}
+              </span>
+              <span>· {formatElapsed(Date.now() - job.created_ms)}</span>
+              {job.fallback_used && (
+                <span style={{ color: "var(--warn-fg)" }}>· Fallback</span>
+              )}
+            </div>
+
+            {job.last_error && (
+              <div
+                className="mt-1.5 text-[11px] font-mono-code px-2.5 py-1 rounded-lg"
+                style={{
+                  background: "var(--action-soft)",
+                  color: "var(--action-fg)",
+                }}
+              >
+                {job.last_error}
+              </div>
+            )}
+          </div>
+
+          {job.pr_url && (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(job.pr_url)}
+              title="GitHub에서 PR 열기"
+              className="jjdr-pill p-1.5 rounded-full cursor-pointer shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        {/* Quick Actions */}
+        <div className="flex items-center justify-end gap-1.5 flex-wrap pt-0.5">
+          {liveTerminalAddr && (
+            <button
+              type="button"
+              onClick={() => onPeekTerminal(liveTerminalAddr)}
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+              style={{ color: "var(--run-fg)" }}
+            >
+              <Terminal className="w-3 h-3" />
+              <span>Peek</span>
+            </button>
+          )}
+          {job.report_path && (
+            <button
+              type="button"
+              onClick={() => onOpenReport(job)}
+              title={
+                job.phase === "acked"
+                  ? "보관된 리뷰 마크다운 리포트 열기"
+                  : "리뷰 마크다운 리포트 열기"
+              }
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+              style={{ color: "var(--accent)" }}
+            >
+              <FileText className="w-3 h-3" />
+              <span>Review MD</span>
+            </button>
+          )}
+          {canRerunAsRereview && (
+            <button
+              type="button"
+              disabled={isBusy || hasInFlightForSamePr}
+              onClick={() => onRerunAsRereview(job)}
+              title={
+                hasInFlightForSamePr
+                  ? "이 PR의 리뷰가 이미 진행 중입니다"
+                  : "최신 커밋 기준으로 재-리뷰 프롬프트와 회차별 모델을 적용해 다시 리뷰합니다"
+              }
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+              style={{ color: "var(--accent)" }}
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${isRerunning ? "animate-spin" : ""}`}
+              />
+              <span>Re-Review</span>
+            </button>
+          )}
+          {job.phase === "ready_for_ack" && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onAck(job)}
+              className="jjdr-primary-btn inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-40"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Ack & Cleanup</span>
+            </button>
+          )}
+          {(job.phase === "queued" ||
+            job.phase === "reviewing" ||
+            job.phase === "creating_wt" ||
+            job.phase === "failed" ||
+            job.phase === "acked") && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onCancel(job)}
+              title={
+                job.phase === "acked" || job.phase === "failed"
+                  ? "완료된 이력 삭제"
+                  : "진행 중 리뷰 취소"
+              }
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+              style={{
+                color:
+                  job.phase === "acked"
+                    ? "var(--text-muted)"
+                    : "var(--action-fg)",
+              }}
+            >
+              <X className="w-3 h-3" />
+              <span>
+                {job.phase === "acked" || job.phase === "failed"
+                  ? "Delete"
+                  : "Cancel"}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+);

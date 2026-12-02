@@ -1,0 +1,49 @@
+============================================================
+jjdr Test Results — 회차별 모델 라우팅 & Zen Reviews 수동 Re-Review 재실행 (2026-12-02)
+============================================================
+
+1. 변경 요약
+(A) 재-리뷰 회차별 AI / 모델 구간 라우팅 (아이디어 2 확장)
+- src-tauri/src/store/team_settings.rs:
+  * `ReviewRoundModelRule { min_round, agent, model }` 및 `TeamOrchestrationSettings.rereview_model_tiers` 추가 (최대 5구간, 2..=20차, 레거시 JSON 100% 하위 호환).
+- src-tauri/src/team/model_routing.rs (신규, 226줄):
+  * `normalize_rereview_model_tiers`: 클램프(2..=20), 중복 회차 정리, 빈 행 무시, 오름차순 정렬.
+  * `resolve_worker_spec_for_round`: 1차는 1순위 AI/모델, 2차 이상은 `min_round <= review_round` 최댓값 구간 선택. AI CLI 벤더 전환 시 타 벤더 모델명 누수 차단.
+- src-tauri/src/team/orchestrator.rs:
+  * `handle_incoming_review`와 `launch_job`(`!job.fallback_used`) 모두 `resolve_worker_spec_for_round` 사용으로 통일.
+- src/utils/teamSettings.ts & src/components/modals/settings/TeamRereviewModelTiersSection.tsx (신규, 237줄):
+  * 실시간 회차별 라우팅 타임라인(`1차 → 2~3차 → 4차+`), 시작 회차/AI/모델 편집 및 자동 범위 라벨(`2~3차`, `4차 이후`, 중복 회차 경고) 제공.
+
+(B) Zen Reviews 원클릭 수동 재-리뷰 재실행 (아이디어 3)
+- src-tauri/src/team/github_api.rs:
+  * 단건 PR 상세 조회 `fetch_pr_detail` 추가 (`fetch_pr_body` 내부 재사용).
+- src-tauri/src/team/manual_rereview.rs (신규, 409줄):
+  * `compute_manual_rereview_plan`: GitHub 제출 리뷰 수 + 로컬 완료 이력 + 기준 잡 회차 중 최댓값으로 다음 재-리뷰 회차(`>= 2`)와 `previous_reviewed_sha` 계산.
+  * `make_manual_rereview_request_id`: 기존 `Acked` 완료 이력 및 아카이브 `.md`를 덮어쓰지 않는 고유 ID 생성.
+  * `AutoReviewOrchestrator::rerun_job_as_rereview`: 중복 진행 중 PR 차단, 최신 PR SHA/제목 갱신, `ReadyForAck` 기존 리포트 아카이브 정리, 회차별 모델 라우팅 적용 후 즉시 실행(슬롯 초과 시 큐잉).
+- src-tauri/src/commands/team.rs & src-tauri/src/lib.rs & src/services/tauriBridge.ts:
+  * `rerun_auto_review_as_rereview` / `rerunAutoReviewAsRereview` IPC 커맨드 연동.
+- src/components/zen/ZenIncomingReviewCard.tsx (신규 분리, 301줄) & ZenIncomingReviewsColumn.tsx (347줄로 축소):
+  * 개별 카드를 `React.memo` 컴포넌트로 분리해 리렌더 격리 및 500줄 미만 유지.
+  * `Ready for Ack` / `Completed` / `Failed` 카드에 `[Re-Review]` 원클릭 버튼 추가 (동일 PR 진행 중 시 자동 비활성화, 시작 시 선택된 회차·AI·모델 토스트 안내).
+
+2. 테스트 실행 결과
+[Rust] cargo test --manifest-path src-tauri/Cargo.toml --lib -- store::team_settings team::model_routing team::manual_rereview team::rereview team::poller_classifier team::jobs team::reject team::types
+- store::team_settings::tests (4건: `deserializes_rereview_model_tiers_cleanly` 포함) ... ok
+- team::model_routing::tests (3건: 1차/2~3차/4차+ 라우팅, 크로스-벤더 모델 누수 방지, 정규화) ... ok
+- team::manual_rereview::tests (2건: 단조 증가 회차 계산, 고유 request_id 발급) ... ok
+- team::rereview::tests (5건) ... ok
+- team::poller_classifier::tests (4건) ... ok
+- team::jobs::tests (5건) ... ok
+- team::reject::tests (3건) ... ok
+- team::types::tests (3건) ... ok
+=> 29 passed, 0 failed (1.33s)
+
+[Frontend] npx vitest run src/utils/teamSettings.test.ts src/utils/teamReviews.test.ts src/utils/zenReviews.test.ts
+- src/utils/teamSettings.test.ts (5 tests: 회차별 구간 요약·범위 라벨 포함) ... passed
+- src/utils/teamReviews.test.ts (4 tests) ... passed
+- src/utils/zenReviews.test.ts (4 tests) ... passed
+=> 3 test files passed, 13 tests passed (774ms)
+
+[Frontend] npx tsc --noEmit
+=> 변경/신규 파일 전체 타입 오류 0건

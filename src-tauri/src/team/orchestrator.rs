@@ -36,12 +36,18 @@ use crate::team::jobs::{
     AutoReviewJobPhase, AutoReviewJobStore,
 };
 #[cfg(not(test))]
+use crate::team::model_routing::resolve_worker_spec_for_round;
+#[cfg(not(test))]
 use crate::team::poller::PollerOrchestratorEvent;
 #[cfg(not(test))]
 use crate::team::reject::{
     agent_supports_continue, build_review_agent_argv, detect_folder_trust_prompt,
     detect_quota_exhausted, evaluate_layer2_reject, is_gemini_bin, normalize_model_flag_value,
-    render_review_prompt, PrLiveMeta,
+    PrLiveMeta,
+};
+#[cfg(not(test))]
+use crate::team::rereview::{
+    merge_local_completed_rereview, render_review_prompt_for_job, RereviewAssessment,
 };
 #[cfg(not(test))]
 use crate::team::remotes::match_project_for_repo;
@@ -111,6 +117,18 @@ impl AutoReviewOrchestrator {
                 g.clear();
             }
             g.insert(key);
+        }
+    }
+
+    pub(crate) fn clear_sha_dismissed(&self, repo_url: &str, pr_number: u64, head_sha: &str) {
+        let key = format!(
+            "{}#{}#{}",
+            repo_url.to_ascii_lowercase(),
+            pr_number,
+            head_sha.to_ascii_lowercase()
+        );
+        if let Ok(mut g) = self.dismissed_shas.lock() {
+            g.remove(&key);
         }
     }
 
@@ -262,13 +280,36 @@ impl AutoReviewOrchestrator {
             self.abort_and_cleanup_job(app, &old_id, false).await;
         }
 
-        // 4. Enqueue job into persistent journal
-        let agent_id = if team.primary_agent.trim().is_empty() {
-            project.default_agent.clone()
-        } else {
-            team.primary_agent.trim().to_string()
+        // 4. Enqueue job into persistent journal (combining GitHub review history + local completed history)
+        let gh_assessment = RereviewAssessment {
+            is_rereview: request.is_rereview,
+            review_round: request.review_round.max(1),
+            previous_review_count: if request.is_rereview {
+                request.review_round.saturating_sub(1).max(1)
+            } else {
+                0
+            },
+            previous_reviewed_sha: request.previous_reviewed_sha.clone(),
         };
-        let clean_model = normalize_model_flag_value(&team.primary_model);
+        let final_rereview = self
+            .jobs
+            .lock()
+            .map(|g| {
+                merge_local_completed_rereview(
+                    gh_assessment.clone(),
+                    g.jobs(),
+                    &request.repo_url,
+                    request.pr_number,
+                    &request.head_sha,
+                )
+            })
+            .unwrap_or(gh_assessment);
+
+        let worker_spec = resolve_worker_spec_for_round(
+            &team,
+            &project.default_agent,
+            final_rereview.review_round.max(1),
+        );
         let now = Utc::now().timestamp_millis();
         let job = AutoReviewJob {
             request_id: request.request_id.clone(),
@@ -287,14 +328,17 @@ impl AutoReviewOrchestrator {
             worktree_path: None,
             report_path: None,
             terminal_address: None,
-            agent_id,
-            model: clean_model,
+            agent_id: worker_spec.agent_id,
+            model: worker_spec.model,
             phase: AutoReviewJobPhase::Queued,
             fallback_used: false,
             resume_attempts: 0,
             last_error: None,
             created_ms: now,
             updated_ms: now,
+            is_rereview: final_rereview.is_rereview,
+            review_round: final_rereview.review_round,
+            previous_reviewed_sha: final_rereview.previous_reviewed_sha,
         };
 
         let should_launch_now = {
@@ -334,12 +378,23 @@ impl AutoReviewOrchestrator {
         };
         let team = self.store.get_settings().await.team;
 
-        // Always pick up the latest configured primary model if this is a fresh (non-fallback) launch
+        // Always pick up the latest configured round-matched AI/model if this is a fresh (non-fallback) launch
         if !job.fallback_used {
-            let latest_model = normalize_model_flag_value(&team.primary_model);
-            if !latest_model.is_empty() && job.model != latest_model {
-                job.model = latest_model;
-            }
+            let project_default_agent = self
+                .store
+                .list_projects()
+                .await
+                .into_iter()
+                .find(|p| p.id == job.project_id)
+                .map(|p| p.default_agent)
+                .unwrap_or_else(|| job.agent_id.clone());
+            let spec = resolve_worker_spec_for_round(
+                &team,
+                &project_default_agent,
+                job.review_round.max(1),
+            );
+            job.agent_id = spec.agent_id;
+            job.model = spec.model;
         }
 
         // Step A: Create or reuse detached PR worktree (skip_bootstrap)
@@ -386,9 +441,14 @@ impl AutoReviewOrchestrator {
 
         // Attach worktree card metadata so Zen Working immediately shows Review + PR# + author
         let norm_wt = normalize_path(&wt_path);
+        let review_note = if job.is_rereview {
+            format!("Re-Review #{} · by @{}", job.review_round.max(2), job.author_id)
+        } else {
+            format!("Auto-Review · by @{}", job.author_id)
+        };
         let meta = WorktreeCardMeta {
             display_name: Some(format!("PR #{} · {}", job.pr_number, job.pr_title)),
-            note: Some(format!("Auto-Review · by @{}", job.author_id)),
+            note: Some(review_note),
             mission_kind: Some("review".to_string()),
             pr_number: Some(job.pr_number as u32),
             pr_url: Some(job.pr_url.clone()),
@@ -409,9 +469,12 @@ impl AutoReviewOrchestrator {
             updated_ms: job.updated_ms,
             is_draft: false,
             labels: Vec::new(),
+            is_rereview: job.is_rereview,
+            review_round: job.review_round.max(1),
+            previous_reviewed_sha: job.previous_reviewed_sha.clone(),
         };
-        let prompt = render_review_prompt(
-            &team.review_prompt_template,
+        let prompt = render_review_prompt_for_job(
+            &team,
             &req_payload,
             &job.project_name,
             &report_rel,
@@ -476,8 +539,10 @@ impl AutoReviewOrchestrator {
         }
 
         info!(
-            "Launching auto-review PR #{} with argv={:?} env_keys={:?}",
+            "Launching {} PR #{} (round={}) with argv={:?} env_keys={:?}",
+            if job.is_rereview { "re-review" } else { "auto-review" },
             job.pr_number,
+            job.review_round.max(1),
             argv,
             env_map.keys().collect::<Vec<_>>()
         );

@@ -345,7 +345,7 @@ impl GithubApiClient {
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         let base = api_base_url_for_host(&host);
         let url = format!(
-            "{}/repos/{}/{}/pulls/{}/reviews?per_page=50",
+            "{}/repos/{}/{}/pulls/{}/reviews?per_page=100",
             base, owner, repo, pr_number
         );
         self.get_json_with_etag(&host, &url, use_etag).await
@@ -497,15 +497,24 @@ impl GithubApiClient {
         Ok(())
     }
 
-    pub async fn fetch_pr_body(&self, norm_repo: &str, pr_number: u64) -> Result<String, String> {
+    pub async fn fetch_pr_detail(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+    ) -> Result<GhRestPull, String> {
         let (host, owner, repo) = split_normalized_repo(norm_repo)
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         let base = api_base_url_for_host(&host);
         let url = format!("{}/repos/{}/{}/pulls/{}", base, owner, repo, pr_number);
         match self.get_json_with_etag::<GhRestPull>(&host, &url, false).await? {
-            EtagFetch::Modified(pr) => Ok(pr.body.unwrap_or_default()),
-            EtagFetch::NotModified => Ok(String::new()),
+            EtagFetch::Modified(pr) => Ok(pr),
+            EtagFetch::NotModified => Err(format!("Unexpected 304 for PR #{}", pr_number)),
         }
+    }
+
+    pub async fn fetch_pr_body(&self, norm_repo: &str, pr_number: u64) -> Result<String, String> {
+        let pr = self.fetch_pr_detail(norm_repo, pr_number).await?;
+        Ok(pr.body.unwrap_or_default())
     }
 
     pub async fn update_pr_body(
