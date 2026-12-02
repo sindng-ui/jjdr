@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 #[cfg(not(test))]
-use crate::commands::terminals::{call_terminal_run_safe, normalize_agent_argv};
+use crate::commands::terminals::{call_terminal_run_safe, normalize_auto_review_agent_argv};
 #[cfg(not(test))]
 use crate::git::worktree::{create_detached_pr_worktree, normalize_path};
 #[cfg(not(test))]
@@ -176,7 +176,7 @@ impl AutoReviewOrchestrator {
         let clean_model = normalize_model_flag_value(&job.model);
         let use_continue = resume_existing_wt && agent_supports_continue(&job.agent_id);
         let raw_argv = build_review_agent_argv(&job.agent_id, &clean_model, use_continue);
-        let argv = normalize_agent_argv(raw_argv, Some(cli_prompt), true);
+        let argv = normalize_auto_review_agent_argv(raw_argv, Some(cli_prompt));
 
         let mut labels = serde_json::Map::new();
         labels.insert("jjdr.project".into(), json!(job.project_id));

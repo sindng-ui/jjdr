@@ -140,6 +140,16 @@ describe("teamSettings utilities", () => {
     expect(preview).toContain("gemini --model gemini-3.1-pro-preview -y");
   });
 
+  it("formats Claude auto-review CLI preview with --permission-mode auto and without bypass flags", () => {
+    const preview = formatAutoReviewCommandPreview(
+      "claude",
+      "claude-sonnet-4-5"
+    );
+    expect(preview).toContain("claude --model claude-sonnet-4-5 --permission-mode auto");
+    expect(preview).not.toContain("--dangerously-skip-permissions");
+    expect(preview).not.toContain("bypassPermissions");
+  });
+
   it("validates enabled settings poll interval without requiring any relay fields", () => {
     const def = createDefaultTeamSettings();
     expect(validateTeamSettings(def)).toBeNull();

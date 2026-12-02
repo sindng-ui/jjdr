@@ -1,35 +1,31 @@
 import React from "react";
 import { Check, LayoutGrid, Palette } from "lucide-react";
-import { RADAR_DENSITY_PRESETS, THEME_PRESETS } from "../../../utils/themes";
+import { THEME_PRESETS } from "../../../utils/themes";
 import {
-  getRadarColumnWidthPx,
-  MAX_RADAR_COLUMN_WIDTH_PX,
-  MIN_RADAR_COLUMN_WIDTH_PX,
-  RADAR_COLUMN_WIDTH_STEP_PX,
-} from "../../../utils/radarLayout";
+  DEFAULT_RADAR_NAV_WIDTH_PX,
+  MAX_RADAR_NAV_WIDTH_PX,
+  MIN_RADAR_NAV_WIDTH_PX,
+} from "../../../utils/terminalSplit";
 import type {
   AppSettings,
-  RadarDensity,
   RootCardMode,
   ThemeId,
 } from "../../../types/domain";
 
 interface AppearanceSettingsTabProps {
   draft: AppSettings;
-  radarColumnWidthPx: number | null;
+  radarNavWidthPx: number;
   onSelectTheme: (themeId: ThemeId) => void;
-  onSelectDensity: (density: RadarDensity) => void;
   onSelectRootMode: (mode: RootCardMode) => void;
-  onChangeRadarColumnWidth: (px: number | null) => void;
+  onChangeRadarNavWidth: (px: number) => void;
 }
 
 export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
   draft,
-  radarColumnWidthPx,
+  radarNavWidthPx,
   onSelectTheme,
-  onSelectDensity,
   onSelectRootMode,
-  onChangeRadarColumnWidth,
+  onChangeRadarNavWidth,
 }: AppearanceSettingsTabProps) {
   return (
     <div className="space-y-5">
@@ -143,7 +139,7 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
         </div>
       </div>
 
-      {/* Radar Row Density Switcher */}
+      {/* Radar Navigator Width Slider */}
       <div
         className="pt-4 space-y-2.5"
         style={{ borderTop: "1px solid var(--divider)" }}
@@ -158,64 +154,14 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
               className="font-bold text-xs"
               style={{ color: "var(--text-primary)" }}
             >
-              레이더 한 줄 카드 수 (기본 / 터미널 열림)
+              Radar 좌측 통합 트리 너비
             </span>
           </div>
           <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-            원클릭 즉시 적용
+            경계선 드래그로도 조절 가능
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5">
-          {RADAR_DENSITY_PRESETS.map((opt) => {
-            const active = draft.radar_density === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onSelectDensity(opt.id)}
-                className="jjdr-card-lift text-left rounded-2xl p-3 cursor-pointer flex flex-col gap-1.5"
-                style={{
-                  background: active ? "var(--accent-soft)" : "var(--input-bg)",
-                  border: `1.5px solid ${
-                    active ? "var(--accent)" : "var(--input-border)"
-                  }`,
-                }}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span
-                    className="font-bold text-xs"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {opt.label}
-                  </span>
-                  {active && (
-                    <span
-                      className="w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0"
-                      style={{ background: "var(--accent)", color: "#ffffff" }}
-                    >
-                      <Check className="w-2.5 h-2.5" />
-                    </span>
-                  )}
-                </div>
-                <span
-                  className="text-[10px] font-medium"
-                  style={{ color: "var(--accent)" }}
-                >
-                  {opt.tagline}
-                </span>
-                <span
-                  className="text-[11px] leading-snug"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {opt.description}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Radar Columns Mode Custom Width Slider */}
         <div
           className="rounded-2xl p-3.5 space-y-2"
           style={{
@@ -229,11 +175,11 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
                 className="text-xs font-bold"
                 style={{ color: "var(--text-primary)" }}
               >
-                Columns Mode Column Width
+                좌측 프로젝트·Worktree 트리 폭
               </div>
               <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                Wide range ({MIN_RADAR_COLUMN_WIDTH_PX}px –{" "}
-                {MAX_RADAR_COLUMN_WIDTH_PX}px) for any monitor resolution
+                Glance 및 터미널 모드에서 동일한 경계선을 유지합니다 ({MIN_RADAR_NAV_WIDTH_PX}px –{" "}
+                {MAX_RADAR_NAV_WIDTH_PX}px)
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -241,38 +187,38 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
                 className="text-xs font-mono-code font-bold tabular-nums px-2 py-0.5 rounded-full"
                 style={{ background: "var(--pill-bg)", color: "var(--accent)" }}
               >
-                {getRadarColumnWidthPx(draft.radar_density, radarColumnWidthPx)}px
+                {radarNavWidthPx}px
               </span>
-              {radarColumnWidthPx !== null && (
+              {radarNavWidthPx !== DEFAULT_RADAR_NAV_WIDTH_PX && (
                 <button
                   type="button"
-                  onClick={() => onChangeRadarColumnWidth(null)}
+                  onClick={() => onChangeRadarNavWidth(DEFAULT_RADAR_NAV_WIDTH_PX)}
                   className="text-[11px] font-semibold hover:underline cursor-pointer"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  Auto
+                  기본값
                 </button>
               )}
             </div>
           </div>
           <input
             type="range"
-            min={MIN_RADAR_COLUMN_WIDTH_PX}
-            max={MAX_RADAR_COLUMN_WIDTH_PX}
-            step={RADAR_COLUMN_WIDTH_STEP_PX}
-            value={getRadarColumnWidthPx(draft.radar_density, radarColumnWidthPx)}
-            onChange={(e) => onChangeRadarColumnWidth(Number(e.target.value))}
-            aria-label="Radar columns width"
+            min={MIN_RADAR_NAV_WIDTH_PX}
+            max={MAX_RADAR_NAV_WIDTH_PX}
+            step={10}
+            value={radarNavWidthPx}
+            onChange={(e) => onChangeRadarNavWidth(Number(e.target.value))}
+            aria-label="Radar navigator width"
             className="w-full h-1.5 cursor-pointer accent-[var(--accent)]"
           />
           <div
             className="flex items-center justify-between text-[10px] font-mono-code tabular-nums"
             style={{ color: "var(--text-faint)" }}
           >
-            <span>{MIN_RADAR_COLUMN_WIDTH_PX}px</span>
-            <span>340px</span>
-            <span>450px</span>
-            <span>{MAX_RADAR_COLUMN_WIDTH_PX}px</span>
+            <span>{MIN_RADAR_NAV_WIDTH_PX}px</span>
+            <span>{DEFAULT_RADAR_NAV_WIDTH_PX}px</span>
+            <span>480px</span>
+            <span>{MAX_RADAR_NAV_WIDTH_PX}px</span>
           </div>
         </div>
       </div>

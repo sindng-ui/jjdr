@@ -104,6 +104,17 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
   if (ev.altKey && !hasCtrl && !ev.shiftKey && ev.key === "Enter") {
     return true;
   }
+  // Block Alt+ArrowUp/ArrowDown (split terminal focus switch) and Alt+0..9 (Radar project jump)
+  if (
+    ev.altKey &&
+    !hasCtrl &&
+    !ev.shiftKey &&
+    (ev.key === "ArrowUp" ||
+      ev.key === "ArrowDown" ||
+      /^Digit[0-9]$/.test(ev.code))
+  ) {
+    return true;
+  }
   if (ev.type !== "keydown") return false;
   const isPlainCtrl = hasCtrl && !ev.altKey && !ev.shiftKey;
   const isCtrlShift = hasCtrl && !ev.altKey && ev.shiftKey;
@@ -115,6 +126,8 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
         ev.code === "KeyT" ||
         k === "a" ||
         ev.code === "KeyA" ||
+        k === "s" ||
+        ev.code === "KeyS" ||
         k === "r" ||
         ev.code === "KeyR" ||
         k === "f" ||

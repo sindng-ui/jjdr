@@ -12,7 +12,7 @@ const PLAIN_SHELL_LABELS = new Set([
   "fish",
 ]);
 
-export const MAX_SHELLS_PER_WORKTREE = 2;
+export const MAX_SHELLS_PER_WORKTREE = 6;
 
 export function isPlainShellSession(session: EnrichedSession): boolean {
   const lbl = (session.agentLabel || "").trim().toLowerCase();

@@ -1,0 +1,34 @@
+=== jjdr Test & Build Results (2026-12-02) — Radar v2 & Per-Tab Split Terminal ===
+
+1. Unit Tests (`npm run test` / Vitest 3.2.7)
+- Status: PASS
+- Test Files: 35 passed (35)
+- Tests: 158 passed (158)
+- Includes new `src/utils/terminalSplit.test.ts` (4 tests: nav width/ratio clamping, paired AI+Shell tab folding, orphan shell promotion, primary tab resolution & tab cycling) and updated `src/utils/worktreeSessions.test.ts` (`MAX_SHELLS_PER_WORKTREE === 6`).
+
+2. TypeScript & Production Build (`npm run build` / `tsc && vite build`)
+- Status: PASS (0 TS errors, 3,326 modules transformed, built in 27.00s)
+
+3. APP_MAP Integrity Check (`npm run check:map`)
+- Status: PASS
+- Mapped entries: 236 | Checked in 61ms
+- Updated files: `APP_MAP.md`, `docs/app_map/frontend_views.md`, `docs/app_map/frontend_core.md`, `docs/app_map/frontend_modals_viewers.md`
+
+4. Performance & Architecture Checklist
+- Zero-Blur Compliance: PASS (0 occurrences of `backdrop-blur`, `filter: blur`, or `blur-` across all added/modified files)
+- File Size Limit (< 900 lines): PASS
+  - RadarProjectDock.tsx: 258 lines
+  - RadarProjectNest.tsx: 496 lines
+  - RadarWorktreeRow.tsx: 380 lines
+  - RadarGlanceStage.tsx: 748 lines (refactored from 956 lines by extracting RadarFleetGlance.tsx)
+  - RadarFleetGlance.tsx: 252 lines
+  - RadarBoardView.tsx: 281 lines
+  - ExternalShellTray.tsx: 194 lines
+  - AttachedTerminalDrawer.tsx: 820 lines
+  - SplitShellPane.tsx: 128 lines
+  - TerminalDrawerHeader.tsx: 145 lines
+  - TerminalSessionTabs.tsx: 233 lines
+  - terminalSplit.ts: 256 lines
+- Glance Stage XTerm Overhead: 0 XTerm DOM instances when terminal drawer is closed.
+- Split Terminal WebGL Overhead: Primary XTerm reused (1 instance); companion bottom SplitShellPane mounted only when split is open (max 2 instances total) with `keepExisting: true` independent channel detach.
+- Re-render Isolation: Atomic boolean Zustand selectors + `React.memo` on all new Radar/Split components.

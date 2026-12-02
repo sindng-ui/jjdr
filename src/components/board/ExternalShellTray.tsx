@@ -2,20 +2,14 @@ import React from "react";
 import { Plus, Terminal, Trash2 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import { useUiStore } from "../../store/useUiStore";
-import { StatusBadge } from "../shared/StatusBadge";
 import { shortPath } from "../../utils/format";
 import { killTerminal, launchSession } from "../../services/tauriBridge";
-import type { RadarLayoutMode } from "../../utils/radarLayout";
 
 interface ExternalShellTrayProps {
   unassigned: EnrichedSession[];
-  activeCols: number;
-  layout?: RadarLayoutMode;
-  columnWidthPx?: number;
-  focusedMode?: boolean;
 }
 
-const ExternalShellCard = React.memo(function ExternalShellCard({
+const ExternalShellRow = React.memo(function ExternalShellRow({
   session,
 }: {
   session: EnrichedSession;
@@ -27,6 +21,16 @@ const ExternalShellCard = React.memo(function ExternalShellCard({
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
   const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
+  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
+
+  const dotColor =
+    session.bucket === "needs_you"
+      ? "var(--action-fg)"
+      : session.bucket === "ready"
+      ? "var(--ready-fg)"
+      : session.bucket === "running"
+      ? "var(--run-fg)"
+      : "var(--text-faint)";
 
   return (
     <div
@@ -48,36 +52,38 @@ const ExternalShellCard = React.memo(function ExternalShellCard({
         setSelectedAddress(session.address);
         if (session.terminal.state === "live") {
           setAttachedAddress(session.address);
+          requestTerminalFocus();
         }
       }}
-      className="jjdr-card-lift group rounded-[18px] p-3.5 flex items-center justify-between gap-2 cursor-pointer select-none min-w-0"
+      className="group rounded-[14px] px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none min-w-0 transition-colors"
       style={{
-        background: isSelected ? "var(--card-bg)" : "var(--card-idle-bg)",
+        background: isSelected ? "var(--card-hover-bg)" : "var(--card-idle-bg)",
         border: isSelected
-          ? "1px solid var(--accent-border)"
-          : "1px dashed var(--card-idle-border)",
-        boxShadow: isSelected
-          ? "var(--card-selected-shadow)"
-          : "var(--card-shadow)",
+          ? "1.5px solid var(--accent-border)"
+          : "1px solid transparent",
       }}
     >
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <StatusBadge bucket={session.bucket} compact />
-          <span
-            className="text-[13px] font-mono-code font-bold truncate"
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: dotColor }}
+        />
+        <div className="min-w-0">
+          <div
+            className="text-[14px] font-bold truncate"
             style={{ color: "var(--text-primary)" }}
           >
             {session.terminal.name || session.address}
-          </span>
-        </div>
-        <div
-          className="mt-1.5 text-xs font-mono-code truncate"
-          style={{ color: "var(--text-muted)" }}
-        >
-          {session.agentLabel} · {shortPath(session.worktreePath)}
+          </div>
+          <div
+            className="text-[11.5px] font-mono-code truncate"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {shortPath(session.worktreePath)}
+          </div>
         </div>
       </div>
+
       <div
         onClick={(e) => e.stopPropagation()}
         className="flex items-center gap-1 shrink-0"
@@ -94,8 +100,8 @@ const ExternalShellCard = React.memo(function ExternalShellCard({
             void killTerminal(session.address, true);
             if (isAttached) detachToEmptyDrawer();
           }}
-          title="Close terminal"
-          className="hidden group-hover:inline-flex p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
+          title="터미널 종료"
+          className="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-black/15 cursor-pointer transition-opacity"
           style={{ color: "var(--action-fg)" }}
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -107,14 +113,11 @@ const ExternalShellCard = React.memo(function ExternalShellCard({
 
 export const ExternalShellTray = React.memo(function ExternalShellTray({
   unassigned,
-  activeCols,
-  layout = "rows",
-  columnWidthPx = 276,
-  focusedMode = false,
 }: ExternalShellTrayProps) {
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
+  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
   const showToast = useUiStore((s) => s.showToast);
 
   const handleLaunchStandaloneShell = async () => {
@@ -127,99 +130,65 @@ export const ExternalShellTray = React.memo(function ExternalShellTray({
         setSelectedCardKey(`ext::${addr}`);
         setSelectedAddress(addr);
         setAttachedAddress(addr);
+        requestTerminalFocus();
       }
     } catch (err) {
-      showToast(`Failed to launch shell: ${String(err)}`, "error");
+      showToast(`Shell 실행 실패: ${String(err)}`, "error");
     }
   };
 
-  const isColumns = layout === "columns";
+  if (unassigned.length === 0) return null;
 
   return (
     <section
-      style={
-        isColumns
-          ? focusedMode
-            ? { width: "100%" }
-            : { width: `${columnWidthPx}px` }
-          : undefined
-      }
-      className={
-        isColumns
-          ? "jjdr-tray shrink-0 h-full min-h-0 rounded-[22px] p-3 flex flex-col gap-2.5 min-w-0 transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
-          : "jjdr-tray w-full rounded-[22px] p-3.5 space-y-3 min-w-0"
-      }
+      className="jjdr-tray rounded-[20px] p-3 select-none min-w-0"
+      style={{ border: "1px solid var(--tray-border)" }}
     >
-      <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
+      <div className="flex items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className="w-6 h-6 rounded-[9px] flex items-center justify-center shrink-0"
+            className="w-7 h-7 rounded-[10px] flex items-center justify-center shrink-0"
             style={{
               background: "var(--pill-bg)",
               border: "1px solid var(--pill-border)",
-              color: "var(--text-muted)",
+              color: "var(--text-secondary)",
             }}
           >
-            <Terminal className="w-3 h-3" />
+            <Terminal className="w-3.5 h-3.5" />
           </span>
           <span
-            className="text-[13px] font-bold tracking-tight truncate"
+            className="text-[14.5px] font-bold tracking-tight truncate"
             style={{ color: "var(--text-secondary)" }}
           >
-            Shells &amp; External
+            독립 Shell
           </span>
           <span
-            className="text-xs font-mono-code tabular-nums shrink-0"
+            className="text-xs font-mono-code tabular-nums"
             style={{ color: "var(--text-faint)" }}
           >
             {unassigned.length}
           </span>
         </div>
+
         <button
           type="button"
           onClick={() => void handleLaunchStandaloneShell()}
-          className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors shrink-0 cursor-pointer whitespace-nowrap"
-          style={{ color: "var(--text-secondary)" }}
-          title="Open new PowerShell terminal"
+          className="jjdr-pill w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer"
+          style={{ color: "var(--text-primary)" }}
+          title="새 독립 PowerShell 열기"
         >
-          <Plus className="w-3 h-3" />
-          <span>Shell</span>
+          <Plus className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {unassigned.length > 0 ? (
-        <div
-          data-radar-col-scroll={isColumns ? "true" : undefined}
-          className={
-            isColumns
-              ? "flex-1 min-h-0 overflow-y-auto flex flex-col gap-2.5 -mx-2 px-2 py-2"
-              : "grid gap-3"
-          }
-          style={
-            isColumns
-              ? undefined
-              : {
-                  gridTemplateColumns: `repeat(${activeCols}, minmax(0, 1fr))`,
-                }
-          }
-        >
-          {unassigned.map((s) => (
-            <ExternalShellCard key={s.address} session={s} />
-          ))}
-        </div>
-      ) : (
-        isColumns && (
-          <div
-            className="flex-1 flex items-center justify-center text-center p-4 rounded-2xl text-[11px]"
-            style={{
-              color: "var(--text-faint)",
-              border: "1px dashed var(--divider)",
-            }}
-          >
-            No standalone shells
-          </div>
-        )
-      )}
+      <div
+        className="mt-2.5 ml-3 pl-3 flex flex-col gap-2"
+        style={{ borderLeft: "3px solid var(--divider)" }}
+      >
+        {unassigned.map((s) => (
+          <ExternalShellRow key={s.address} session={s} />
+        ))}
+      </div>
     </section>
   );
 });

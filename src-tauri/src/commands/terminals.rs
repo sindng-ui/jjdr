@@ -71,9 +71,28 @@ pub fn sanitize_argv_prompt(raw: &str) -> String {
 
 /// Normalize CLI flags for interactive herdr-core execution and default autonomous (YOLO) mode.
 pub fn normalize_agent_argv(
+    argv: Vec<String>,
+    initial_prompt: Option<String>,
+    autonomous: bool,
+) -> Vec<String> {
+    normalize_agent_argv_with_claude_mode(argv, initial_prompt, autonomous, false)
+}
+
+/// Normalize CLI argv specifically for unattended auto-review workers.
+/// Uses Claude Code's `--permission-mode auto` (safety-classifier auto mode) instead of
+/// `--dangerously-skip-permissions --permission-mode bypassPermissions`.
+pub fn normalize_auto_review_agent_argv(
+    argv: Vec<String>,
+    initial_prompt: Option<String>,
+) -> Vec<String> {
+    normalize_agent_argv_with_claude_mode(argv, initial_prompt, true, true)
+}
+
+fn normalize_agent_argv_with_claude_mode(
     mut argv: Vec<String>,
     initial_prompt: Option<String>,
     autonomous: bool,
+    claude_auto_mode: bool,
 ) -> Vec<String> {
     if argv.is_empty() {
         return argv;
@@ -103,7 +122,7 @@ pub fn normalize_agent_argv(
                 }
             }
             "claude" => {
-                if !argv.iter().any(|a| a == "--dangerously-skip-permissions") {
+                if !claude_auto_mode && !argv.iter().any(|a| a == "--dangerously-skip-permissions") {
                     argv.push("--dangerously-skip-permissions".into());
                 }
                 if !argv
@@ -111,7 +130,11 @@ pub fn normalize_agent_argv(
                     .any(|a| a == "--permission-mode" || a.starts_with("--permission-mode="))
                 {
                     argv.push("--permission-mode".into());
-                    argv.push("bypassPermissions".into());
+                    argv.push(if claude_auto_mode {
+                        "auto".into()
+                    } else {
+                        "bypassPermissions".into()
+                    });
                 }
             }
             "gemini" => {
@@ -413,7 +436,7 @@ pub async fn popout_external_terminal(address: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_agent_argv;
+    use super::{normalize_agent_argv, normalize_auto_review_agent_argv};
 
     #[test]
     fn claude_adds_bypass_permission_mode_and_skip_permissions() {
@@ -460,6 +483,40 @@ mod tests {
         );
         assert_eq!(out, vec!["gemini", "-y", "Line 1 Line 2 Line 3"]);
         assert!(out.iter().all(|a| !a.contains('\n') && !a.contains('\r')));
+    }
+
+    #[test]
+    fn auto_review_claude_enables_auto_permission_mode_without_skip_permissions() {
+        let out = normalize_auto_review_agent_argv(
+            vec![
+                "claude".into(),
+                "--continue".into(),
+                "--model".into(),
+                "claude-sonnet-4-5".into(),
+            ],
+            Some("Read .jjdr-review/prompt-12.md".into()),
+        );
+        assert_eq!(
+            out,
+            vec![
+                "claude",
+                "--continue",
+                "--model",
+                "claude-sonnet-4-5",
+                "--permission-mode",
+                "auto",
+                "Read .jjdr-review/prompt-12.md",
+            ]
+        );
+    }
+
+    #[test]
+    fn auto_review_claude_preserves_explicit_permission_mode() {
+        let out = normalize_auto_review_agent_argv(
+            vec!["claude".into(), "--permission-mode=acceptEdits".into()],
+            None,
+        );
+        assert_eq!(out, vec!["claude", "--permission-mode=acceptEdits"]);
     }
 
     #[test]

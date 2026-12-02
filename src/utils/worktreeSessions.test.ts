@@ -85,7 +85,7 @@ describe("worktreeSessions", () => {
     const sAi = mockSession("t4", "gemini", 3000, "live", "K:/repo/wt-a", "proj-1");
     const sOther = mockSession("t5", "shell", 4000, "live", "K:/repo/wt-b", "proj-1");
 
-    expect(MAX_SHELLS_PER_WORKTREE).toBe(2);
+    expect(MAX_SHELLS_PER_WORKTREE).toBe(6);
     expect(
       countWorktreeLiveShells([s1, s2, sDead, sAi, sOther], "k:\\repo\\wt-a", "proj-1")
     ).toBe(2);

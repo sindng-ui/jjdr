@@ -26,6 +26,19 @@ import {
   SYNC_START,
 } from "../utils/xtermHelpers";
 
+export interface UseXtermSessionOptions {
+  /** Keep other active terminal channels open when attaching (required for split top/bottom terminals). */
+  keepExisting?: boolean;
+  /** Focus nonce to observe; defaults to primary `terminalFocusNonce`. */
+  slot?: "primary" | "split";
+  /** Auto-focus xterm right after attaching a new stream (default true). */
+  autoFocusOnAttach?: boolean;
+  /** Invoked when the attached terminal is already finished or not found on attach. */
+  onTerminalUnavailable?: () => void;
+  /** Invoked whenever this xterm receives user focus. */
+  onFocused?: () => void;
+}
+
 /**
  * Reuses a single XTerm + WebGL instance while the drawer stays open and performs
  * atomic DEC-2026 synchronized screen swaps so switching tabs (Ctrl+Tab) or cards
@@ -33,12 +46,28 @@ import {
  */
 export function useXtermSession(
   containerRef: React.RefObject<HTMLDivElement | null>,
-  attachedAddress: string | null
+  attachedAddress: string | null,
+  options?: UseXtermSessionOptions
 ) {
+  const slot = options?.slot ?? "primary";
+  const keepExisting = options?.keepExisting ?? true;
+  const autoFocusOnAttach = options?.autoFocusOnAttach ?? true;
+
   const themeId = useAppStore((s) => s.settings.theme);
-  const terminalFocusNonce = useUiStore((s) => s.terminalFocusNonce);
+  const focusNonce = useUiStore((s) =>
+    slot === "split" ? s.splitFocusNonce : s.terminalFocusNonce
+  );
   const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
   const showToast = useUiStore((s) => s.showToast);
+
+  const keepExistingRef = useRef(keepExisting);
+  keepExistingRef.current = keepExisting;
+  const autoFocusOnAttachRef = useRef(autoFocusOnAttach);
+  autoFocusOnAttachRef.current = autoFocusOnAttach;
+  const onUnavailableRef = useRef(options?.onTerminalUnavailable);
+  onUnavailableRef.current = options?.onTerminalUnavailable;
+  const onFocusedRef = useRef(options?.onFocused);
+  onFocusedRef.current = options?.onFocused;
 
   const termRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -454,6 +483,7 @@ export function useXtermSession(
     });
 
     const onFocusIn = () => {
+      onFocusedRef.current?.();
       if (activeChannelRef.current !== null) {
         sendFocusIfChanged(activeChannelRef.current, true);
       }
@@ -551,9 +581,9 @@ export function useXtermSession(
     }
   }, [themeId]);
 
-  // 2b. Explicit focus requests (e.g. Ctrl+Arrow card switch, Ctrl+N jump, or Zen card rise)
+  // 2b. Explicit focus requests (e.g. Ctrl+Arrow card switch, Ctrl+N jump, Alt+Up/Down split jump, or Zen card rise)
   useEffect(() => {
-    if (terminalFocusNonce === 0 || !attachedAddress) return;
+    if (focusNonce === 0 || !attachedAddress) return;
     const raf = requestAnimationFrame(() => focusNow());
     const t1 = setTimeout(() => focusNow(), 70);
     const t2 = setTimeout(() => focusNow(), 180);
@@ -562,7 +592,7 @@ export function useXtermSession(
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [terminalFocusNonce, attachedAddress, focusNow]);
+  }, [focusNonce, attachedAddress, focusNow]);
 
   // 3. Switch attached stream smoothly without blank-screen flashing
   useEffect(() => {
@@ -644,7 +674,7 @@ export function useXtermSession(
             attachedAddress,
             attachCols,
             attachRows,
-            false,
+            keepExistingRef.current,
             (bytes) => {
               if (cancelled || gen !== attachGenRef.current) return;
               if (bytes.byteLength === 0) return;
@@ -678,14 +708,14 @@ export function useXtermSession(
             if (cancelled || gen !== attachGenRef.current) return;
             fitNow();
             termRef.current?.scrollToBottom();
-            focusNow();
+            if (autoFocusOnAttachRef.current) focusNow();
           });
           timers.push(
             setTimeout(() => {
               if (!cancelled && gen === attachGenRef.current) {
                 fitNow();
                 termRef.current?.scrollToBottom();
-                focusNow();
+                if (autoFocusOnAttachRef.current) focusNow();
               }
             }, 140)
           );
@@ -716,7 +746,11 @@ export function useXtermSession(
           if (!cancelled && gen === attachGenRef.current) {
             const msg = String(err);
             if (msg.includes("has finished") || msg.includes("not_found")) {
-              detachToEmptyDrawer();
+              if (onUnavailableRef.current) {
+                onUnavailableRef.current();
+              } else {
+                detachToEmptyDrawer();
+              }
               showToast("종료된 세션입니다. 새 세션을 시작하세요.", "info");
             } else {
               setStatusText("Error");

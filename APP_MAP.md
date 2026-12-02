@@ -50,7 +50,7 @@
 | 하위 맵 | 담당 영역 | 핵심 키워드 |
 | :--- | :--- | :--- |
 | [frontend_core.md](docs/app_map/frontend_core.md) | 진입점, 도메인 타입, Tauri 브릿지, Web Worker, Zustand 스토어, 공용 훅/유틸, 레이아웃·HUD | `useAppStore`, `useUiStore`, `useHerdrSync`, `useXtermSession`, `dashboardLogic`, `TopStatusBar`, `BgOverlayToast` |
-| [frontend_views.md](docs/app_map/frontend_views.md) | Radar 보드(`Ctrl+1`), Attention Queue(`Ctrl+2`), 우측 하이브리드 XTerm 터미널 드로어 | `RadarBoardView`, `ProjectTray`, `RadarTile`, `AttentionBoard`, `AttachedTerminalDrawer` |
+| [frontend_views.md](docs/app_map/frontend_views.md) | Radar v2 2-Pane 보드(`Ctrl+1`), Attention Queue(`Ctrl+2`), 우측 하이브리드·탭별 상하 분할 XTerm 터미널 드로어 | `RadarBoardView`, `RadarProjectDock`, `RadarProjectNest`, `RadarWorktreeRow`, `RadarGlanceStage`, `AttentionBoard`, `AttachedTerminalDrawer`, `SplitShellPane` |
 | [frontend_zen.md](docs/app_map/frontend_zen.md) | Zen(놈팽이) 모드(`Ctrl+3`) Inbox/Dispatch, 몬스터 페르소나, 2D 픽셀/사진 배경 & Chill 사운드, Recap | `ZenModeView`, `ZenHeroCard`, `ZenDispatchView`, `ZenChillBackdropCanvas`, `ChillSoundscapeEngine`, `ZenRecapModal` |
 | [frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) | 검색/팔레트/프로젝트/Worktree/Diff/업데이트 모달, 내장 Markdown·Code 뷰어, 일반/외관/브릿지 설정 | `QuickFileModal`, `WorkspaceSearchModal`, `MarkdownViewerModal`, `CodeViewerModal`, `SettingsModal`, `UpdateModal` |
 | [frontend_team.md](docs/app_map/frontend_team.md) | GitHub 자동 리뷰 프론트엔드 훅/유틸, 리뷰어별 3-Tier 피커, Zen `Reviews` 대시보드·풀-폭 세부 설정 워크스페이스, Settings 연결 탭 | `ZenReviewsView`, `ZenReviewSettingsWorkspace`, `ReviewerPickerModal`, `ManualPrReviewModal`, `TeamOrchestrationSettingsTab`, `useTrackBPrDetector` |

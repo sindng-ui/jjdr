@@ -11,6 +11,7 @@ import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
 import { StartupSplash } from "./components/shared/StartupSplash";
 import { AttentionBoard } from "./components/attention/AttentionBoard";
 import { RadarBoardView } from "./components/board/RadarBoardView";
+import { RadarProjectDock } from "./components/board/RadarProjectDock";
 import { ZenModeView } from "./components/zen/ZenModeView";
 import { WorktreeContextMenu } from "./components/board/WorktreeContextMenu";
 import { CommandPalette } from "./components/modals/CommandPalette";
@@ -170,42 +171,47 @@ export function App() {
       <TopStatusBar />
       <HerdrHealthBanner />
 
-      {/* Frameless Shell Body -> Borderless Sidebar (hidden in Zen Mode) + Floating 22px Rounded Stage */}
+      {/* Frameless Shell Body -> Borderless Sidebar (Queue only; Radar integrates projects directly) + Floating 22px Rounded Stage */}
       <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-3">
-        {sidebarOpen && viewMode !== "zen" && <SidebarProjects />}
-        <main className="jjdr-stage flex-1 rounded-[22px] flex min-w-0 min-h-0 overflow-hidden">
-          {!startupReady ? (
-            <StartupSplash />
-          ) : viewMode === "radar" ? (
-            <RadarBoardView />
-          ) : viewMode === "queue" ? (
-            <AttentionBoard />
-          ) : (
-            <ZenModeView />
-          )}
-          {startupReady && showDrawer && (
-            <Suspense
-              fallback={
-                <div
-                  style={{ width: "50%" }}
-                  className="min-w-[360px] max-w-[78%] shrink-0 p-2.5 pl-0"
-                >
+        {sidebarOpen && viewMode === "queue" && <SidebarProjects />}
+        <main className="jjdr-stage flex-1 rounded-[22px] flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {startupReady && viewMode === "radar" && <RadarProjectDock />}
+          <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+            {!startupReady ? (
+              <StartupSplash />
+            ) : viewMode === "radar" ? (
+              <RadarBoardView />
+            ) : viewMode === "queue" ? (
+              <AttentionBoard />
+            ) : (
+              <ZenModeView />
+            )}
+            {startupReady && showDrawer && (
+              <Suspense
+                fallback={
                   <div
-                    className="h-full rounded-[18px] flex items-center justify-center text-xs"
-                    style={{
-                      background: "var(--term-bg)",
-                      border: "1px solid var(--term-border)",
-                      color: "var(--text-muted)",
-                    }}
+                    style={viewMode === "radar" ? undefined : { width: "50%" }}
+                    className={`${
+                      viewMode === "radar" ? "flex-1" : "max-w-[78%] shrink-0"
+                    } min-w-[360px] p-2.5 pl-0`}
                   >
-                    Opening terminal...
+                    <div
+                      className="h-full rounded-[18px] flex items-center justify-center text-xs"
+                      style={{
+                        background: "var(--term-bg)",
+                        border: "1px solid var(--term-border)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      Opening terminal...
+                    </div>
                   </div>
-                </div>
-              }
-            >
-              <AttachedTerminalDrawer />
-            </Suspense>
-          )}
+                }
+              >
+                <AttachedTerminalDrawer />
+              </Suspense>
+            )}
+          </div>
         </main>
       </div>
 

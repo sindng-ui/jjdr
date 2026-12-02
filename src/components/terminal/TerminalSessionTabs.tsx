@@ -1,42 +1,55 @@
 import React from "react";
-import { Bot, FolderOpen, Plus, Terminal, X } from "lucide-react";
-import type { EnrichedSession } from "../../types/domain";
+import {
+  Bot,
+  FolderOpen,
+  Plus,
+  Rows2,
+  Terminal,
+  X,
+} from "lucide-react";
 import { StatusBadge } from "../shared/StatusBadge";
 import {
   isPlainShellSession,
   MAX_SHELLS_PER_WORKTREE,
 } from "../../utils/worktreeSessions";
+import type { WorkspaceTabSlot } from "../../utils/terminalSplit";
 
 interface TerminalSessionTabsProps {
-  tabs: EnrichedSession[];
-  activeAddress: string;
+  slots: WorkspaceTabSlot[];
+  activePrimaryAddress: string;
+  activeSplitOpen: boolean;
+  activeHasSplitShell: boolean;
   canSpawnInWorktree: boolean;
   spawningShell: boolean;
   shellCount: number;
-  onSelectTab: (address: string) => void;
-  onCloseTab: (address: string) => void;
+  onSelectTab: (primaryAddress: string) => void;
+  onCloseTab: (primaryAddress: string) => void;
+  onToggleSplit: () => void;
   onOpenFolder?: () => void;
   onAddShell: () => void;
   onAddAi: () => void;
 }
 
 export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
-  tabs,
-  activeAddress,
+  slots,
+  activePrimaryAddress,
+  activeSplitOpen,
+  activeHasSplitShell,
   canSpawnInWorktree,
   spawningShell,
   shellCount,
   onSelectTab,
   onCloseTab,
+  onToggleSplit,
   onOpenFolder,
   onAddShell,
   onAddAi,
 }: TerminalSessionTabsProps) {
-  if (!canSpawnInWorktree && tabs.length <= 1) return null;
+  if (!canSpawnInWorktree && slots.length <= 1) return null;
 
   const labelCounts = new Map<string, number>();
-  for (const t of tabs) {
-    const key = (t.agentLabel || "shell").toLowerCase();
+  for (const slot of slots) {
+    const key = (slot.primary.agentLabel || "shell").toLowerCase();
     labelCounts.set(key, (labelCounts.get(key) ?? 0) + 1);
   }
   const labelSeen = new Map<string, number>();
@@ -50,10 +63,11 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
         borderBottom: "1px solid rgba(255, 255, 255, 0.06)",
       }}
     >
-      {/* Left: Scrollable Worktree Session Tabs */}
+      {/* Left: Workspace Tabs (each tab holds 1 Primary + optional companion Split Shell) */}
       <div className="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0">
-        {tabs.map((tab) => {
-          const isActive = tab.address === activeAddress;
+        {slots.map((slot) => {
+          const tab = slot.primary;
+          const isActive = tab.address === activePrimaryAddress;
           const isShell = isPlainShellSession(tab);
           const rawLabel = tab.agentLabel || (isShell ? "shell" : "AI");
           const lowerKey = rawLabel.toLowerCase();
@@ -65,15 +79,17 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
             <div
               key={tab.address}
               onClick={() => onSelectTab(tab.address)}
-              title={`${rawLabel} (${tab.address}) · Ctrl+Tab으로 탭 전환`}
-              className={`group inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-[11px] cursor-pointer shrink-0 transition-colors ${
+              title={`${rawLabel}${
+                slot.splitShell ? " + Shell 분할" : ""
+              } · Ctrl+Tab으로 탭 전환`}
+              className={`group inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full text-xs cursor-pointer shrink-0 transition-colors ${
                 isActive
                   ? "bg-white/16 text-white font-semibold"
                   : "bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white"
               }`}
               style={
                 isActive
-                  ? { boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.18)" }
+                  ? { boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.20)" }
                   : undefined
               }
             >
@@ -83,79 +99,132 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
                 compact
               />
               {isShell ? (
-                <Terminal className="w-3 h-3 text-slate-300 shrink-0" />
+                <Terminal className="w-3.5 h-3.5 text-slate-300 shrink-0" />
               ) : (
-                <Bot className="w-3 h-3 text-sky-300 shrink-0" />
+                <Bot className="w-3.5 h-3.5 text-sky-300 shrink-0" />
               )}
               <span className="font-mono-code">
                 {rawLabel}
                 {hasDup ? ` #${dupIndex}` : ""}
               </span>
+              {slot.splitShell && (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code"
+                  style={{
+                    background: slot.splitOpen
+                      ? "var(--accent-soft)"
+                      : "rgba(255,255,255,0.08)",
+                    color: slot.splitOpen
+                      ? "var(--accent)"
+                      : "rgba(203,213,225,0.72)",
+                  }}
+                  title={
+                    slot.splitOpen
+                      ? "하단 Shell 분할 열림"
+                      : "하단 Shell 접힘 (백그라운드 유지)"
+                  }
+                >
+                  <Rows2 className="w-2.5 h-2.5" />
+                  <span>sh</span>
+                </span>
+              )}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onCloseTab(tab.address);
                 }}
-                title="이 터미널 세션 종료"
+                title={
+                  slot.splitShell
+                    ? "이 탭 종료 (상단 + 하단 Shell 함께 종료)"
+                    : "이 터미널 세션 종료"
+                }
                 className={`p-0.5 rounded-full hover:bg-rose-500/30 hover:text-rose-200 transition-opacity cursor-pointer ${
                   isActive
                     ? "text-slate-300 opacity-75 hover:opacity-100"
                     : "text-slate-400 opacity-0 group-hover:opacity-100"
                 }`}
               >
-                <X className="w-2.5 h-2.5" />
+                <X className="w-3 h-3" />
               </button>
             </div>
           );
         })}
 
-        {tabs.length > 1 && (
+        {slots.length > 1 && (
           <kbd className="hidden xl:inline-block ml-1 text-[10px] font-mono-code text-slate-500 shrink-0">
             Ctrl+Tab
           </kbd>
         )}
       </div>
 
-      {/* Right: Folder Open / + Shell / + AI Controls in Current Worktree */}
+      {/* Right: Per-Tab Vertical Split Toggle + Folder + Add AI / Shell Tabs */}
       {canSpawnInWorktree && (
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={spawningShell || (!activeHasSplitShell && shellLimitReached)}
+            onClick={onToggleSplit}
+            title={
+              activeSplitOpen
+                ? "하단 Shell 접기 (세션은 유지 · Ctrl+Shift+S)"
+                : activeHasSplitShell
+                ? "접혀있는 하단 Shell 다시 펼치기 (Ctrl+Shift+S)"
+                : "현재 탭 아래에 Shell 상하 분할 추가 (Ctrl+Shift+S)"
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            style={
+              activeSplitOpen
+                ? {
+                    background: "var(--accent-soft)",
+                    border: "1px solid var(--accent-border)",
+                    color: "#ffffff",
+                  }
+                : {
+                    background: "rgba(255,255,255,0.08)",
+                    border: "1px solid rgba(255,255,255,0.10)",
+                    color: "#e2e8f0",
+                  }
+            }
+          >
+            <Rows2 className="w-3.5 h-3.5" />
+            <span>{activeSplitOpen ? "분할 ON" : "Shell 분할"}</span>
+          </button>
+
           {onOpenFolder && (
             <button
               type="button"
               onClick={onOpenFolder}
               title="이 Worktree 폴더를 파일 탐색기에서 열기"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/7 hover:bg-white/15 text-slate-200 hover:text-white transition-colors cursor-pointer"
+              className="p-1.5 rounded-full bg-white/7 hover:bg-white/15 text-slate-200 hover:text-white transition-colors cursor-pointer"
             >
-              <FolderOpen className="w-3 h-3" />
-              <span>Folder</span>
+              <FolderOpen className="w-3.5 h-3.5" />
             </button>
           )}
+
           <button
             type="button"
             disabled={spawningShell || shellLimitReached}
             onClick={onAddShell}
             title={
               shellLimitReached
-                ? `한 Worktree당 PowerShell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 가능합니다 (${shellCount}/${MAX_SHELLS_PER_WORKTREE})`
-                : `이 Worktree에 PowerShell 탭 추가 (${shellCount}/${MAX_SHELLS_PER_WORKTREE} · Ctrl+Shift+T)`
+                ? `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 가능합니다`
+                : `새 독립 Shell 탭 추가 (${shellCount}/${MAX_SHELLS_PER_WORKTREE} · Ctrl+Shift+T)`
             }
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/7 hover:bg-white/15 text-slate-200 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-white/7 hover:bg-white/15 text-slate-200 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             <Plus className="w-3 h-3" />
-            <span>
-              Shell
-              {shellCount > 0 ? ` ${shellCount}/${MAX_SHELLS_PER_WORKTREE}` : ""}
-            </span>
+            <span>Shell</span>
           </button>
+
           <button
             type="button"
             onClick={onAddAi}
-            title="이 Worktree에 AI CLI 탭 추가 (Ctrl+Shift+A)"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-200 hover:text-white transition-colors cursor-pointer"
+            title="새 AI 탭 추가 (Ctrl+Shift+A)"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-100 hover:text-white transition-colors cursor-pointer"
           >
             <Plus className="w-3 h-3" />
-            <span>AI</span>
+            <span>AI 탭</span>
           </button>
         </div>
       )}

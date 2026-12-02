@@ -349,11 +349,7 @@ export function formatAutoReviewCommandPreview(
   if (bin === "gemini") {
     parts.push("-y");
   } else if (bin === "claude") {
-    parts.push(
-      "--dangerously-skip-permissions",
-      "--permission-mode",
-      "bypassPermissions"
-    );
+    parts.push("--permission-mode", "auto");
   } else if (bin === "codex") {
     parts.push("--no-daemon", "--dangerously-bypass-approvals-and-sandbox");
   } else if (bin === "agy") {

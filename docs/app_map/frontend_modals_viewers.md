@@ -63,7 +63,7 @@
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
 | `src/components/modals/SettingsModal.tsx` | 넓은 2컬럼(`max-w-[940px]`, Zero-Blur) 4-탭 설정 모달 쉘(`Appearance`/`General & HUD`/`Team Orchestration`/`Bridges & Updates`) + GitHub Auto-Review 상태 점 | `SettingsModal` |
-| `src/components/modals/settings/AppearanceSettingsTab.tsx` | 테마 4종 원클릭 스위처, 레이더 밀도·Columns 너비 슬라이더, ROOT 카드 표시 방식 탭 (`React.memo`) | `AppearanceSettingsTab` |
+| `src/components/modals/settings/AppearanceSettingsTab.tsx` | 테마 4종 원클릭 스위처, Radar 좌측 통합 트리 너비 슬라이더(`280~560px`), ROOT 카드 표시 방식 탭 (`React.memo`) | `AppearanceSettingsTab` |
 | `src/components/modals/settings/GeneralSettingsTab.tsx` | 백그라운드 최우선 카드 HUD(ON/OFF·위치·미리보기), Stuck/알림/Overlap, 심볼 인덱싱 설정 탭 (`React.memo`) | `GeneralSettingsTab` |
 | `src/components/modals/settings/SymbolIndexSettingsSection.tsx` | Settings `General & HUD` 내 심볼 인덱싱 ON/OFF(기본 OFF) 토글, 실시간 RAM/디스크 캐시 사용량 표시 및 원클릭 캐시 비우기 섹션 (`React.memo`) | `SymbolIndexSettingsSection` |
 | `src/components/modals/settings/IntegrationsSettingsTab.tsx` | Gemini CLI 상태 브릿지 및 앱 업데이트 설정 통합 탭 (`React.memo`) | `IntegrationsSettingsTab` |

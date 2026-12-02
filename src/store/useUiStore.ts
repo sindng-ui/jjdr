@@ -1,10 +1,16 @@
 import { create } from "zustand";
 import {
-  readStoredRadarColumnWidth,
-  readStoredRadarLayout,
-  writeStoredRadarColumnWidthDebounced,
-  writeStoredRadarLayout,
-} from "../utils/radarLayout";
+  clampRadarNavWidthPx,
+  clampSplitPaneRatio,
+  readStoredRadarNavWidth,
+  readStoredRadarQuietStandby,
+  readStoredSplitRatio,
+  readStoredTabSplits,
+  writeStoredRadarNavWidthDebounced,
+  writeStoredRadarQuietStandby,
+  writeStoredSplitRatioDebounced,
+  writeStoredTabSplits,
+} from "../utils/terminalSplit";
 import type { UiStoreState, ViewMode } from "./uiStoreTypes";
 
 export type {
@@ -57,9 +63,8 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 export const useUiStore = create<UiStoreState>((set) => ({
   startupReady: false,
   viewMode: "zen",
-  radarLayoutMode: readStoredRadarLayout(),
-  radarColumnWidthPx: readStoredRadarColumnWidth(),
-  radarFocusSlideDir: null,
+  radarNavWidthPx: readStoredRadarNavWidth(),
+  radarQuietStandby: readStoredRadarQuietStandby(),
   activeGroup: "All",
   selectedProjectId: null,
   searchQuery: "",
@@ -70,6 +75,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
   terminalDrawerOpen: false,
   terminalWidthPx: null,
   terminalFocusNonce: 0,
+  splitFocusNonce: 0,
+  focusedTerminalSlot: "primary",
+  splitPaneRatio: readStoredSplitRatio(),
+  tabSplitsByPrimary: readStoredTabSplits(),
   lastTerminalSubmit: null,
   zenSkipNonce: 0,
   zenPrevNonce: 0,
@@ -129,15 +138,21 @@ export const useUiStore = create<UiStoreState>((set) => ({
         zenReviewSettingsOpen: viewMode === "zen" ? s.zenReviewSettingsOpen : false,
       };
     }),
-  setRadarLayoutMode: (radarLayoutMode) => {
-    writeStoredRadarLayout(radarLayoutMode);
-    set({ radarLayoutMode });
+  setRadarNavWidthPx: (radarNavWidthPx) => {
+    const clamped = clampRadarNavWidthPx(radarNavWidthPx);
+    writeStoredRadarNavWidthDebounced(clamped);
+    set({ radarNavWidthPx: clamped });
   },
-  setRadarColumnWidthPx: (radarColumnWidthPx) => {
-    writeStoredRadarColumnWidthDebounced(radarColumnWidthPx);
-    set({ radarColumnWidthPx });
+  setRadarQuietStandby: (radarQuietStandby) => {
+    writeStoredRadarQuietStandby(radarQuietStandby);
+    set({ radarQuietStandby });
   },
-  setRadarFocusSlideDir: (radarFocusSlideDir) => set({ radarFocusSlideDir }),
+  toggleRadarQuietStandby: () =>
+    set((s) => {
+      const next = !s.radarQuietStandby;
+      writeStoredRadarQuietStandby(next);
+      return { radarQuietStandby: next };
+    }),
   completeStartupRouting: (tab = "inbox") =>
     set((s) => {
       if (s.startupReady && s.viewMode !== "zen") {
@@ -219,7 +234,35 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   setTerminalWidthPx: (terminalWidthPx) => set({ terminalWidthPx }),
   requestTerminalFocus: () =>
-    set((s) => ({ terminalFocusNonce: s.terminalFocusNonce + 1 })),
+    set((s) => ({
+      terminalFocusNonce: s.terminalFocusNonce + 1,
+      focusedTerminalSlot: "primary",
+    })),
+  requestSplitFocus: () =>
+    set((s) => ({
+      splitFocusNonce: s.splitFocusNonce + 1,
+      focusedTerminalSlot: "split",
+    })),
+  setFocusedTerminalSlot: (focusedTerminalSlot) => set({ focusedTerminalSlot }),
+  setSplitPaneRatio: (ratio) => {
+    const clamped = clampSplitPaneRatio(ratio);
+    writeStoredSplitRatioDebounced(clamped);
+    set({ splitPaneRatio: clamped });
+  },
+  setTabSplit: (primaryAddress, entry) =>
+    set((s) => {
+      const next = { ...s.tabSplitsByPrimary, [primaryAddress]: entry };
+      writeStoredTabSplits(next);
+      return { tabSplitsByPrimary: next };
+    }),
+  clearTabSplit: (primaryAddress) =>
+    set((s) => {
+      if (!(primaryAddress in s.tabSplitsByPrimary)) return s;
+      const next = { ...s.tabSplitsByPrimary };
+      delete next[primaryAddress];
+      writeStoredTabSplits(next);
+      return { tabSplitsByPrimary: next };
+    }),
   recordTerminalSubmit: (address) =>
     set({ lastTerminalSubmit: { address, atMs: Date.now() } }),
   requestZenSkip: () =>

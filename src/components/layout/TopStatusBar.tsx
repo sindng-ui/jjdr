@@ -148,18 +148,20 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
       onDoubleClick={handleHeaderDoubleClick}
       className="h-14 pl-3.5 pr-2.5 flex items-center justify-between gap-3 shrink-0 select-none"
     >
-      {/* Left: Sidebar Toggle + Squircle Brand + Floating Status Capsule */}
+      {/* Left: Sidebar Toggle (Queue only) + Squircle Brand + Floating Status Capsule */}
       <div className="flex items-center gap-2.5 min-w-0">
-        <button
-          onClick={toggleSidebar}
-          title="사이드바 토글 (Ctrl+B)"
-          className="jjdr-pill w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          style={{
-            color: sidebarOpen ? "var(--text-primary)" : "var(--text-muted)",
-          }}
-        >
-          <PanelLeft className="w-3.5 h-3.5" />
-        </button>
+        {viewMode === "queue" && (
+          <button
+            onClick={toggleSidebar}
+            title="사이드바 토글 (Ctrl+B)"
+            className="jjdr-pill w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            style={{
+              color: sidebarOpen ? "var(--text-primary)" : "var(--text-muted)",
+            }}
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <div className="flex items-center gap-2 pr-1.5">
           <div

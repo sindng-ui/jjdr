@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  ArrowLeft,
   ExternalLink,
   FileDiff,
   OctagonX,
@@ -11,9 +12,11 @@ import { StatusBadge } from "../shared/StatusBadge";
 interface TerminalDrawerHeaderProps {
   session: EnrichedSession | null;
   attachedAddress: string | null;
+  displayName?: string;
   fallbackTitle?: string;
   fallbackBranch?: string;
   statusText: string;
+  isRadarMode?: boolean;
   onOpenDiff?: () => void;
   onInterrupt?: () => void;
   onPopout?: () => void;
@@ -23,88 +26,120 @@ interface TerminalDrawerHeaderProps {
 export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   session,
   attachedAddress,
+  displayName,
   fallbackTitle,
   fallbackBranch,
   statusText,
+  isRadarMode = false,
   onOpenDiff,
   onInterrupt,
   onPopout,
   onClose,
 }: TerminalDrawerHeaderProps) {
+  const projectLabel = session ? session.projectName : fallbackTitle || "Terminal";
+  const branchLabel = session?.branch || fallbackBranch || "";
+  const primaryTitle = displayName || branchLabel || projectLabel;
+  const showProjectPrefix = primaryTitle !== projectLabel;
+
   return (
     <div
-      className="h-11 px-4 flex items-center justify-between gap-2 shrink-0 select-none"
-        style={{
-          background: "var(--term-header-bg)",
-          borderBottom: "1px solid rgba(255,255,255,0.06)",
-        }}
+      className="h-12 px-4 flex items-center justify-between gap-3 shrink-0 select-none"
+      style={{
+        background: "var(--term-header-bg)",
+        borderBottom: "1px solid rgba(255,255,255,0.06)",
+      }}
+    >
+      <div
+        className="flex items-center gap-2.5 min-w-0"
+        title={
+          attachedAddress
+            ? `${projectLabel} / ${branchLabel || primaryTitle} (${attachedAddress} · ${statusText})`
+            : `${projectLabel} / ${branchLabel || primaryTitle}`
+        }
       >
-        <div className="flex items-center gap-2 min-w-0">
-          {session && (
-            <StatusBadge
-              bucket={session.bucket}
-              status={session.terminal.status}
-              compact
-            />
-          )}
-          <span className="text-xs font-medium text-slate-300 truncate">
-            {session ? session.projectName : fallbackTitle || "Terminal"}
+        {session && (
+          <StatusBadge
+            bucket={session.bucket}
+            status={session.terminal.status}
+            compact
+          />
+        )}
+        {showProjectPrefix && (
+          <>
+            <span className="text-xs font-semibold text-slate-400 truncate max-w-[140px]">
+              {projectLabel}
+            </span>
+            <span className="text-slate-600">/</span>
+          </>
+        )}
+        <span className="text-[14px] font-bold tracking-tight text-white truncate">
+          {primaryTitle}
+        </span>
+        {displayName && branchLabel && displayName !== branchLabel && (
+          <span className="hidden xl:inline text-[11px] font-mono-code text-slate-400 truncate max-w-[140px]">
+            {branchLabel}
           </span>
-          {(session?.branch || fallbackBranch) && (
+        )}
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {onOpenDiff && (
+          <button
+            type="button"
+            onClick={onOpenDiff}
+            title="Git Diff 보기"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <FileDiff className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Diff</span>
+          </button>
+        )}
+        {attachedAddress && onInterrupt && (
+          <button
+            type="button"
+            onClick={onInterrupt}
+            title="현재 포커스된 터미널에 중단 시그널(Ctrl+C) 전송"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-white/8 hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
+          >
+            <OctagonX className="w-3.5 h-3.5" />
+            <span>Stop</span>
+          </button>
+        )}
+        {attachedAddress && onPopout && (
+          <button
+            type="button"
+            onClick={onPopout}
+            title="외부 터미널 창으로 팝아웃"
+            className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          title={
+            isRadarMode
+              ? "Glance 브리핑으로 돌아가기 (Ctrl+`)"
+              : "터미널 닫기 (Ctrl+`)"
+          }
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/18 text-slate-100 transition-colors cursor-pointer"
+        >
+          {isRadarMode ? (
             <>
-              <span className="text-slate-500">/</span>
-              <span className="text-xs font-mono-code font-bold text-white truncate">
-                {session?.branch || fallbackBranch}
-              </span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Glance</span>
+            </>
+          ) : (
+            <>
+              <X className="w-3.5 h-3.5" />
+              <kbd className="text-[10px] text-slate-300 font-mono-code">
+                Ctrl+`
+              </kbd>
             </>
           )}
-          {attachedAddress && (
-            <span className="text-[11px] font-mono-code text-slate-400 shrink-0">
-              {attachedAddress} · {statusText}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onOpenDiff && (
-            <button
-              onClick={onOpenDiff}
-              title="View Git Diff"
-              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
-            >
-              <FileDiff className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {attachedAddress && onInterrupt && (
-            <button
-              onClick={onInterrupt}
-              title="Send interrupt signal"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] bg-white/8 hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
-            >
-              <OctagonX className="w-3 h-3" />
-              Stop
-            </button>
-          )}
-          {attachedAddress && onPopout && (
-            <button
-              onClick={onPopout}
-              title="Pop out in external terminal"
-              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            onClick={onClose}
-            title="Close terminal pane (Ctrl+`)"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] bg-white/10 hover:bg-white/15 text-slate-100 transition-colors cursor-pointer"
-          >
-            <X className="w-3 h-3" />
-            <kbd className="text-[10px] text-slate-300 font-mono-code">
-              Ctrl+`
-            </kbd>
-          </button>
-        </div>
+        </button>
       </div>
+    </div>
   );
 });

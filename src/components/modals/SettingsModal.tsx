@@ -30,7 +30,6 @@ import { IntegrationsSettingsTab } from "./settings/IntegrationsSettingsTab";
 import type {
   AppSettings,
   BgOverlayPosition,
-  RadarDensity,
   RootCardMode,
   ThemeId,
 } from "../../types/domain";
@@ -72,8 +71,8 @@ const SETTINGS_TABS: Array<{
 export const SettingsModal = React.memo(function SettingsModal() {
   const open = useUiStore((s) => s.settingsOpen);
   const setOpen = useUiStore((s) => s.setSettingsOpen);
-  const radarColumnWidthPx = useUiStore((s) => s.radarColumnWidthPx);
-  const setRadarColumnWidthPx = useUiStore((s) => s.setRadarColumnWidthPx);
+  const radarNavWidthPx = useUiStore((s) => s.radarNavWidthPx);
+  const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
   const showToast = useUiStore((s) => s.showToast);
   const current = useAppStore((s) => s.settings);
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
@@ -100,10 +99,6 @@ export const SettingsModal = React.memo(function SettingsModal() {
 
   const handleSelectTheme = (themeId: ThemeId) => {
     persistImmediate({ ...draft, theme: themeId });
-  };
-
-  const handleSelectDensity = (density: RadarDensity) => {
-    persistImmediate({ ...draft, radar_density: density });
   };
 
   const handleSelectRootMode = (mode: RootCardMode) => {
@@ -296,11 +291,10 @@ export const SettingsModal = React.memo(function SettingsModal() {
             {activeTab === "appearance" && (
               <AppearanceSettingsTab
                 draft={draft}
-                radarColumnWidthPx={radarColumnWidthPx}
+                radarNavWidthPx={radarNavWidthPx}
                 onSelectTheme={handleSelectTheme}
-                onSelectDensity={handleSelectDensity}
                 onSelectRootMode={handleSelectRootMode}
-                onChangeRadarColumnWidth={setRadarColumnWidthPx}
+                onChangeRadarNavWidth={setRadarNavWidthPx}
               />
             )}
             {activeTab === "general" && (

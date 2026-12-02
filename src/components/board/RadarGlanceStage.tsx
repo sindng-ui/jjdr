@@ -1,0 +1,748 @@
+import React, { useCallback, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Bot,
+  Check,
+  FileDiff,
+  FolderOpen,
+  GitBranch,
+  Pencil,
+  Play,
+  Plus,
+  Rows2,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
+import { useUiStore } from "../../store/useUiStore";
+import {
+  isPermissionApprovalPending,
+  normalizePath,
+} from "../../workers/dashboardLogic";
+import {
+  countWorktreeLiveShells,
+  isPlainShellSession,
+  MAX_SHELLS_PER_WORKTREE,
+  pickPreferredWorktreeSession,
+} from "../../utils/worktreeSessions";
+import { formatElapsed } from "../../utils/format";
+import {
+  launchSession,
+  openInExplorer,
+  sendTerminalKeys,
+} from "../../services/tauriBridge";
+import { findAuthoredReviewForCard } from "../../utils/teamReviews";
+import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
+import {
+  RadarExternalGlance,
+  RadarFleetOverview,
+  type MergedWorktreeCandidate,
+} from "./RadarFleetGlance";
+
+/**
+ * 0ms Right-Side Quick Glance Stage (zero xterm DOM nodes):
+ * displays big, high-contrast status, live preview snippet, and one-click actions
+ * (including 1-click AI + Shell vertical split launch) as the user moves across worktrees.
+ */
+export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
+  const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
+  const unassigned = useAppStore((s) => s.computed.unassignedSessions);
+  const allSessions = useAppStore((s) => s.computed.allSessions);
+  const globalCounts = useAppStore((s) => s.computed.globalCounts);
+  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
+  const autoMissionByWorktree = useAppStore((s) => s.autoMissionByWorktree);
+  const autoReviewJobsByWorktree = useAppStore(
+    (s) => s.autoReviewJobsByWorktree
+  );
+  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
+  const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
+  const authoredReviewsByPr = useAppStore((s) => s.authoredReviewsByPr);
+  const authoredReviewsByBranch = useAppStore((s) => s.authoredReviewsByBranch);
+
+  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
+  const lastSessionByCardKey = useUiStore((s) => s.lastSessionByCardKey);
+  const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
+  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
+  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
+  const rememberCardSession = useUiStore((s) => s.rememberCardSession);
+  const setTabSplit = useUiStore((s) => s.setTabSplit);
+  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
+  const requestSplitFocus = useUiStore((s) => s.requestSplitFocus);
+  const setDiffTarget = useUiStore((s) => s.setDiffTarget);
+  const setEditWorktreeTarget = useUiStore((s) => s.setEditWorktreeTarget);
+  const setLaunchTarget = useUiStore((s) => s.setLaunchTarget);
+  const setTeardownTarget = useUiStore((s) => s.setTeardownTarget);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const [busyAction, setBusyAction] = useState(false);
+
+  const resolvedWorktree = useMemo(() => {
+    if (!selectedCardKey || !selectedCardKey.startsWith("wt::")) return null;
+    for (const lane of matrixLanes) {
+      for (const cell of lane.cells) {
+        const normPath = normalizePath(cell.worktree.path);
+        const key = `wt::${lane.project.id}::${normPath}`;
+        if (key === selectedCardKey) {
+          return {
+            key,
+            normPath,
+            project: lane.project,
+            worktree: cell.worktree,
+            sessions: cell.sessions,
+          };
+        }
+      }
+    }
+    return null;
+  }, [selectedCardKey, matrixLanes]);
+
+  const resolvedExternal = useMemo(() => {
+    if (!selectedCardKey || !selectedCardKey.startsWith("ext::")) return null;
+    const addr = selectedCardKey.slice(5);
+    return unassigned.find((s) => s.address === addr) ?? null;
+  }, [selectedCardKey, unassigned]);
+
+  const mergedWorktrees = useMemo(() => {
+    const list: MergedWorktreeCandidate[] = [];
+    for (const lane of matrixLanes) {
+      for (const cell of lane.cells) {
+        if (cell.worktree.is_merged && !cell.worktree.is_main) {
+          list.push({
+            projectId: lane.project.id,
+            projectName: lane.project.name,
+            projectColor: lane.project.color,
+            worktreePath: cell.worktree.path,
+            branch: cell.worktree.branch || "(detached)",
+            dirtyCount: cell.worktree.dirty_count,
+            terminalAddresses: cell.sessions.map((s) => s.address),
+          });
+        }
+      }
+    }
+    return list;
+  }, [matrixLanes]);
+
+  const openSessionInTerminal = useCallback(
+    (cardKey: string, addr: string) => {
+      setSelectedAddress(addr);
+      setAttachedAddress(addr);
+      rememberCardSession(cardKey, addr);
+      requestTerminalFocus();
+    },
+    [
+      setSelectedAddress,
+      setAttachedAddress,
+      rememberCardSession,
+      requestTerminalFocus,
+    ]
+  );
+
+  // External Shell Glance
+  if (resolvedExternal) {
+    return (
+      <RadarExternalGlance
+        session={resolvedExternal}
+        onOpenTerminal={openSessionInTerminal}
+      />
+    );
+  }
+
+  // Fleet Overview Glance when no specific worktree is selected
+  if (!resolvedWorktree) {
+    return (
+      <RadarFleetOverview
+        globalCounts={globalCounts}
+        mergedWorktrees={mergedWorktrees}
+      />
+    );
+  }
+
+  // Worktree Quick Glance
+  const { key: cardKey, normPath, project, worktree, sessions } = resolvedWorktree;
+  const rememberedAddr = lastSessionByCardKey[cardKey] ?? null;
+  const primary = pickPreferredWorktreeSession(sessions, rememberedAddr);
+  const liveSessions = sessions.filter((s) => s.terminal.state === "live");
+  const isLive = Boolean(primary && primary.terminal.state === "live");
+  const bucket = primary?.bucket ?? "idle";
+  const isNeedsYou = bucket === "needs_you";
+  const isReady = bucket === "ready";
+  const isRunning = bucket === "running";
+  const canQuickApprove = Boolean(
+    primary && isLive && isPermissionApprovalPending(primary.terminal)
+  );
+
+  const cardMeta = worktreeMeta[normPath];
+  const autoMission = autoMissionByWorktree[normPath];
+  const isAutoReviewWt = Boolean(autoReviewJobsByWorktree[normPath]);
+  const displayName = cardMeta?.display_name?.trim() || "";
+  const customNote = cardMeta?.note?.trim() || "";
+  const branchText = worktree.branch || "(detached)";
+  const titleText = displayName || branchText;
+
+  const prNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
+  const prUrl = cardMeta?.pr_url ?? autoMission?.prUrl ?? null;
+  const candidateReviews =
+    teamEnabled && !isAutoReviewWt
+      ? prNumber !== null
+        ? authoredReviewsByPr[prNumber]
+        : worktree.branch
+        ? authoredReviewsByBranch[worktree.branch]
+        : undefined
+      : undefined;
+  const authoredReview =
+    candidateReviews && candidateReviews.length > 0
+      ? findAuthoredReviewForCard(candidateReviews, {
+          prNumber,
+          prUrl,
+          branch: worktree.branch,
+        })
+      : null;
+
+  const previewLines = primary?.previewLines.slice(-8) ?? [];
+  const statusBannerText = primary?.terminal.status?.msg || "";
+  const hasGitChanges =
+    worktree.dirty_count > 0 ||
+    worktree.added_lines > 0 ||
+    worktree.deleted_lines > 0;
+
+  const stateMeta = isNeedsYou
+    ? {
+        label: "확인 필요",
+        bg: "var(--action-soft)",
+        border: "var(--action-border)",
+        fg: "var(--action-fg)",
+        pulse: true,
+      }
+    : isReady
+    ? {
+        label: "완료 · 대기 중",
+        bg: "var(--ready-soft)",
+        border: "var(--ready-border)",
+        fg: "var(--ready-fg)",
+        pulse: false,
+      }
+    : isRunning
+    ? {
+        label: "작업 중",
+        bg: "var(--run-soft)",
+        border: "var(--run-border)",
+        fg: "var(--run-fg)",
+        pulse: true,
+      }
+    : {
+        label: "대기 (Standby)",
+        bg: "var(--pill-bg)",
+        border: "var(--pill-border)",
+        fg: "var(--text-muted)",
+        pulse: false,
+      };
+
+  const handleLaunchDefaultAi = async (withSplitShell: boolean) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    try {
+      let primaryAddr: string | null =
+        primary && isLive ? primary.address : null;
+
+      if (!primaryAddr) {
+        const defaultCmd = project.default_agent || "agy";
+        const argv = defaultCmd.split(/\s+/).filter(Boolean);
+        primaryAddr = await launchSession({
+          project_id: project.id,
+          cwd: worktree.path,
+          branch: worktree.branch,
+          argv,
+          name: `${project.name}-${worktree.branch || "main"}`,
+          autonomous: true,
+        });
+        useAppStore.getState().recordLastAgent(normPath, argv);
+      }
+
+      if (!primaryAddr) return;
+
+      if (withSplitShell) {
+        const existingSplit = tabSplitsByPrimary[primaryAddr];
+        const existingShellLive = existingSplit?.shellAddress
+          ? liveSessions.some((s) => s.address === existingSplit.shellAddress)
+          : false;
+
+        if (existingShellLive && existingSplit?.shellAddress) {
+          setTabSplit(primaryAddr, {
+            shellAddress: existingSplit.shellAddress,
+            open: true,
+          });
+        } else {
+          const curShells = countWorktreeLiveShells(
+            allSessions,
+            worktree.path,
+            project.id
+          );
+          if (curShells < MAX_SHELLS_PER_WORKTREE) {
+            const shellAddr = await launchSession({
+              project_id: project.id,
+              cwd: worktree.path,
+              branch: worktree.branch,
+              argv: [],
+              name: `${project.name}-${worktree.branch || "main"}-sh`,
+            });
+            if (shellAddr) {
+              setTabSplit(primaryAddr, { shellAddress: shellAddr, open: true });
+            }
+          } else {
+            showToast(
+              `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
+              "info"
+            );
+          }
+        }
+      }
+
+      setSelectedAddress(primaryAddr);
+      setAttachedAddress(primaryAddr);
+      rememberCardSession(cardKey, primaryAddr);
+      if (withSplitShell) {
+        requestSplitFocus();
+      } else {
+        requestTerminalFocus();
+      }
+    } catch (err) {
+      showToast(`세션 시작 실패: ${String(err)}`, "error");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleLaunchShellOnly = async () => {
+    if (busyAction) return;
+    const curShells = countWorktreeLiveShells(
+      allSessions,
+      worktree.path,
+      project.id
+    );
+    if (curShells >= MAX_SHELLS_PER_WORKTREE) {
+      showToast(
+        `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
+        "info"
+      );
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const shellAddr = await launchSession({
+        project_id: project.id,
+        cwd: worktree.path,
+        branch: worktree.branch,
+        argv: [],
+        name: `${project.name}-${worktree.branch || "main"}-sh`,
+      });
+      if (shellAddr) {
+        openSessionInTerminal(cardKey, shellAddr);
+      }
+    } catch (err) {
+      showToast(`Shell 시작 실패: ${String(err)}`, "error");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleOpenFolder = async () => {
+    try {
+      await openInExplorer(worktree.path);
+    } catch (err) {
+      showToast(`폴더 열기 실패: ${String(err)}`, "error");
+    }
+  };
+
+  return (
+    <div className="flex-1 min-w-0 h-full overflow-y-auto px-7 py-6 select-none">
+      <div className="max-w-3xl w-full mx-auto space-y-6">
+        {/* 1. Big Hero Header */}
+        <div className="space-y-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span
+              className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold"
+              style={{
+                backgroundColor: `${project.color}22`,
+                color: project.color,
+                border: `1px solid ${project.color}45`,
+              }}
+            >
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: project.color }}
+              />
+              {project.name}
+            </span>
+
+            <span
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold"
+              style={{
+                background: stateMeta.bg,
+                border: `1px solid ${stateMeta.border}`,
+                color: stateMeta.fg,
+              }}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  stateMeta.pulse ? "jjdr-dot-pulse" : ""
+                }`}
+                style={{ backgroundColor: stateMeta.fg }}
+              />
+              {stateMeta.label}
+            </span>
+
+            {primary && (
+              <span
+                className="text-xs font-mono-code font-semibold tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {primary.agentLabel} · {formatElapsed(primary.elapsedMs)}
+              </span>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <h1
+              className="text-[24px] font-extrabold tracking-tight leading-tight break-words"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {titleText}
+            </h1>
+            {displayName && displayName !== branchText && (
+              <div
+                className="inline-flex items-center gap-1.5 text-xs font-mono-code"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <GitBranch className="w-3.5 h-3.5" />
+                <span>{branchText}</span>
+              </div>
+            )}
+          </div>
+
+          {statusBannerText && (
+            <p
+              className="text-[14px] font-medium leading-relaxed"
+              style={{
+                color: isNeedsYou
+                  ? "var(--action-fg)"
+                  : "var(--text-secondary)",
+              }}
+            >
+              {statusBannerText}
+            </p>
+          )}
+        </div>
+
+        {/* 2. Big High-Visibility Action Bar */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {canQuickApprove && primary && (
+            <button
+              type="button"
+              onClick={() => void sendTerminalKeys(primary.address, ["enter"])}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold cursor-pointer shadow-sm transition-opacity hover:opacity-90"
+              style={{
+                background: "var(--action-fg)",
+                color: "#ffffff",
+              }}
+            >
+              <Check className="w-4 h-4" />
+              <span>바로 승인 (Enter)</span>
+            </button>
+          )}
+
+          {isLive && primary ? (
+            <>
+              <button
+                type="button"
+                onClick={() => openSessionInTerminal(cardKey, primary.address)}
+                className="jjdr-primary-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold cursor-pointer shadow-sm"
+              >
+                <Terminal className="w-4 h-4" />
+                <span>터미널 열기</span>
+                <kbd className="text-[11px] font-mono-code opacity-80">
+                  Enter
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleLaunchDefaultAi(true)}
+                className="jjdr-pill inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold cursor-pointer disabled:opacity-50"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Rows2 className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                <span>AI + Shell 분할 열기</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleLaunchDefaultAi(false)}
+                className="jjdr-primary-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold cursor-pointer shadow-sm disabled:opacity-50"
+              >
+                <Play className="w-4 h-4" />
+                <span>{project.default_agent || "agy"} 시작</span>
+                <kbd className="text-[11px] font-mono-code opacity-80">
+                  Enter
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleLaunchDefaultAi(true)}
+                className="jjdr-pill inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-bold cursor-pointer disabled:opacity-50"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Rows2 className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                <span>AI + Shell 함께 시작</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => void handleLaunchShellOnly()}
+                className="jjdr-pill inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-50"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Terminal className="w-4 h-4" />
+                <span>Shell</span>
+              </button>
+            </>
+          )}
+
+          {/* Secondary Compact Pills */}
+          <div className="flex items-center gap-1.5 ml-auto">
+            {hasGitChanges && (
+              <button
+                type="button"
+                onClick={() =>
+                  setDiffTarget({
+                    projectId: project.id,
+                    worktreePath: worktree.path,
+                    branch: worktree.branch,
+                  })
+                }
+                className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-bold cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <FileDiff className="w-3.5 h-3.5" />
+                <span>
+                  Diff{worktree.dirty_count > 0 ? ` (${worktree.dirty_count})` : ""}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleOpenFolder()}
+              title="탐색기에서 폴더 열기"
+              className="jjdr-pill p-2 rounded-full cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <FolderOpen className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setEditWorktreeTarget({
+                  projectId: project.id,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                  isMain: worktree.is_main,
+                })
+              }
+              title="이름 / 메모 수정"
+              className="jjdr-pill p-2 rounded-full cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setLaunchTarget({
+                  projectId: project.id,
+                  cwd: worktree.path,
+                  branch: worktree.branch,
+                  defaultAgent: project.default_agent,
+                })
+              }
+              title="다른 AI / 세션 선택 실행"
+              className="jjdr-pill p-2 rounded-full cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* 3. Merged Cleanup Banner (only when merged & removable) */}
+        {worktree.is_merged && !worktree.is_main && (
+          <div
+            className="rounded-[16px] px-4 py-3 flex items-center justify-between gap-3"
+            style={{
+              background: "var(--ready-bg)",
+              border: "1px solid var(--ready-border)",
+            }}
+          >
+            <span
+              className="text-sm font-semibold"
+              style={{ color: "var(--text-primary)" }}
+            >
+              이미 머지된 Worktree입니다. 깔끔하게 정리할 수 있어요.
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setTeardownTarget({
+                  projectId: project.id,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                  isMerged: true,
+                  dirtyCount: worktree.dirty_count,
+                  terminalAddresses: sessions.map((s) => s.address),
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer shrink-0"
+              style={{
+                background: "var(--action-soft)",
+                border: "1px solid var(--action-border)",
+                color: "var(--action-fg)",
+              }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Worktree 정리</span>
+            </button>
+          </div>
+        )}
+
+        {/* 4. Live Output Preview Snippet (0ms, no xterm) */}
+        {isLive && previewLines.length > 0 && (
+          <div
+            onClick={() => primary && openSessionInTerminal(cardKey, primary.address)}
+            title="클릭하여 터미널로 들어가기"
+            className="rounded-[18px] overflow-hidden cursor-pointer transition-colors"
+            style={{
+              background: "var(--term-bg)",
+              border: "1px solid var(--term-border)",
+            }}
+          >
+            <div
+              className="px-4 py-2 flex items-center justify-between text-xs font-semibold"
+              style={{
+                background: "var(--term-header-bg)",
+                borderBottom: "1px solid rgba(255,255,255,0.06)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <span>최근 출력 미리보기</span>
+              <span style={{ color: "var(--accent)" }}>클릭해서 열기 →</span>
+            </div>
+            <div className="p-4 font-mono-code text-[13px] leading-relaxed text-slate-200 space-y-0.5 overflow-x-auto">
+              {previewLines.map((line, idx) => (
+                <div key={idx} className="truncate">
+                  {line || "\u00A0"}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 5. Conditional Context Blocks (rendered ONLY when present) */}
+        {customNote && (
+          <div
+            className="rounded-[16px] px-4 py-3 text-sm leading-relaxed"
+            style={{
+              background: "var(--card-bg)",
+              border: "1px solid var(--card-border)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {customNote}
+          </div>
+        )}
+
+        {showOverlap && worktree.overlap_files.length > 0 && (
+          <div
+            className="rounded-[16px] px-4 py-3 space-y-1.5"
+            style={{
+              background: "var(--warn-soft)",
+              border: "1px solid var(--warn-border)",
+            }}
+          >
+            <div
+              className="inline-flex items-center gap-1.5 text-xs font-bold"
+              style={{ color: "var(--warn-fg)" }}
+            >
+              <AlertTriangle className="w-4 h-4" />
+              <span>다른 Worktree와 겹치는 수정 파일 ({worktree.overlap_files.length})</span>
+            </div>
+            <div
+              className="text-xs font-mono-code space-y-0.5"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {worktree.overlap_files.slice(0, 5).map((f) => (
+                <div key={f} className="truncate">
+                  {f}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {authoredReview && (
+          <AuthorReviewStatusBar
+            review={authoredReview}
+            projectId={project.id}
+            projectName={project.name}
+            worktreePath={worktree.path}
+          />
+        )}
+
+        {liveSessions.length > 0 && (
+          <div className="space-y-2">
+            <div
+              className="text-xs font-bold"
+              style={{ color: "var(--text-muted)" }}
+            >
+              열린 세션 ({liveSessions.length})
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {liveSessions.map((sess) => {
+                const isShell = isPlainShellSession(sess);
+                return (
+                  <button
+                    key={sess.address}
+                    type="button"
+                    onClick={() => openSessionInTerminal(cardKey, sess.address)}
+                    className="jjdr-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {isShell ? (
+                      <Terminal className="w-3.5 h-3.5 text-slate-300" />
+                    ) : (
+                      <Bot className="w-3.5 h-3.5 text-sky-400" />
+                    )}
+                    <span className="font-mono-code">{sess.agentLabel}</span>
+                    <span
+                      className="text-[11px] font-mono-code"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {formatElapsed(sess.elapsedMs)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});

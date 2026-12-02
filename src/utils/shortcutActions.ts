@@ -11,16 +11,14 @@ import { swapIds } from "../hooks/usePointerReorder";
 import {
   cardKeyForSession,
   countWorktreeLiveShells,
-  getCycledSession,
   getWorktreeLiveSessions,
   MAX_SHELLS_PER_WORKTREE,
-  pickPreferredWorktreeSession,
 } from "./worktreeSessions";
 import {
-  pickPreferredCellForLane,
-  resolveFocusedRadarColumn,
-  type FocusedRadarColumn,
-} from "./radarLayout";
+  buildWorkspaceTabSlots,
+  getCycledWorkspaceTab,
+  resolvePrimaryAddressForTab,
+} from "./terminalSplit";
 
 export interface DomBoardCard extends CardRect {
   el: HTMLElement;
@@ -137,91 +135,34 @@ export async function toggleSelectedTerminal(fromXterm: boolean) {
   await openOrLaunchCard(currentCard, targetAddr);
 }
 
-function cycleFocusedRadarColumn(
-  delta: 1 | -1,
-  syncAttachedPane: boolean,
-  focusTerminalPane: boolean
-): boolean {
+/**
+ * Selects a project filter in Radar v2 by 1-based index (Alt+1..9) or clears to All (Alt+0).
+ */
+export function selectRadarProjectByIndex(oneBasedIndex: number): boolean {
   const ui = useUiStore.getState();
-  const { matrixLanes, unassignedSessions, allSessions } =
-    useAppStore.getState().computed;
-
-  const targets: NonNullable<FocusedRadarColumn>[] = [
-    ...matrixLanes.map((l) => ({ kind: "project" as const, projectId: l.project.id })),
-    ...(unassignedSessions.length > 0 ? [{ kind: "external" as const }] : []),
-  ];
-  if (targets.length <= 1) return false;
-
-  const current = resolveFocusedRadarColumn({
-    lanes: matrixLanes,
-    unassigned: unassignedSessions,
-    allSessions,
-    attachedAddress: ui.attachedAddress,
-    selectedCardKey: ui.selectedCardKey,
-    selectedProjectId: ui.selectedProjectId,
-  });
-
-  const curIdx = targets.findIndex((t) => {
-    if (!current || t.kind !== current.kind) return false;
-    if (t.kind === "project" && current.kind === "project") {
-      return t.projectId === current.projectId;
-    }
-    return true;
-  });
-
-  const nextTarget =
-    targets[
-      curIdx === -1
-        ? delta > 0
-          ? 0
-          : targets.length - 1
-        : (curIdx + delta + targets.length) % targets.length
-    ];
-
-  const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
-  const shouldSync = syncAttachedPane && (drawerOpen || focusTerminalPane);
-  ui.setRadarFocusSlideDir(delta > 0 ? "next" : "prev");
-
-  if (nextTarget.kind === "project") {
-    const lane = matrixLanes.find((l) => l.project.id === nextTarget.projectId);
-    if (!lane) return false;
-    const cell = pickPreferredCellForLane(lane);
-    if (!cell) return false;
-    const cardKey = `wt::${lane.project.id}::${normalizePath(cell.worktree.path)}`;
-    const remembered = ui.lastSessionByCardKey[cardKey] ?? null;
-    const target = pickPreferredWorktreeSession(cell.sessions, remembered);
-
-    ui.setSelectedCardKey(cardKey);
-    ui.setSelectedAddress(target?.address ?? null);
-    if (shouldSync) {
-      if (target && target.terminal.state === "live") {
-        ui.setAttachedAddress(target.address);
-        ui.rememberCardSession(cardKey, target.address);
-        if (focusTerminalPane) ui.requestTerminalFocus();
-      } else if (drawerOpen) {
-        ui.detachToEmptyDrawer();
-      }
-    }
+  if (ui.viewMode !== "radar") return false;
+  if (oneBasedIndex === 0) {
+    ui.setSelectedProjectId(null);
     return true;
   }
-
-  const ext =
-    unassignedSessions.find((s) => s.bucket === "needs_you") ??
-    unassignedSessions.find((s) => s.bucket === "ready") ??
-    unassignedSessions.find((s) => s.bucket === "running") ??
-    unassignedSessions[0];
-  if (!ext) return false;
-  ui.setSelectedCardKey(`ext::${ext.address}`);
-  ui.setSelectedAddress(ext.address);
-  if (shouldSync) {
-    if (ext.terminal.state === "live") {
-      ui.setAttachedAddress(ext.address);
-      if (focusTerminalPane) ui.requestTerminalFocus();
-    } else if (drawerOpen) {
-      ui.detachToEmptyDrawer();
-    }
-  }
+  const projects = useAppStore.getState().projects;
+  const target = projects[oneBasedIndex - 1];
+  if (!target) return false;
+  ui.toggleSelectedProjectId(target.id);
   return true;
+}
+
+function cycleRadarProjectFilter(delta: 1 | -1): void {
+  const ui = useUiStore.getState();
+  const projects = useAppStore.getState().projects;
+  if (projects.length === 0) return;
+
+  // Cycle order: All (null) -> project[0] -> ... -> project[n-1] -> All
+  const order: Array<string | null> = [null, ...projects.map((p) => p.id)];
+  const curIdx = order.indexOf(ui.selectedProjectId);
+  const start = curIdx === -1 ? 0 : curIdx;
+  const nextId = order[(start + delta + order.length) % order.length] ?? null;
+  ui.setSelectedProjectId(nextId);
 }
 
 export function moveRadarSpatial(
@@ -232,27 +173,25 @@ export function moveRadarSpatial(
   const ui = useUiStore.getState();
   const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
 
-  // In Radar Columns Focus Mode (single project column visible), Left/Right cycles projects cleanly
-  if (
-    ui.radarLayoutMode === "columns" &&
-    drawerOpen &&
-    (dir === "left" || dir === "right")
-  ) {
-    cycleFocusedRadarColumn(
-      dir === "right" ? 1 : -1,
-      syncAttachedPane,
-      focusTerminalPane
-    );
+  // Left/Right cycles the top Project Pulse Dock filter cleanly
+  if (dir === "left" || dir === "right") {
+    cycleRadarProjectFilter(dir === "right" ? 1 : -1);
     return;
   }
 
   const cards = readBoardCards();
   if (cards.length === 0) return;
 
-  const nextKey = findNextCardInDirection(cards, ui.selectedCardKey, dir);
-  if (!nextKey) return;
-
-  const nextCard = cards.find((c) => c.key === nextKey);
+  // Single-column linear navigation (Up/Down) across visible project nests
+  const curIdx = cards.findIndex((c) => c.key === ui.selectedCardKey);
+  const step = dir === "down" ? 1 : -1;
+  const nextIdx =
+    curIdx === -1
+      ? step > 0
+        ? 0
+        : cards.length - 1
+      : (curIdx + step + cards.length) % cards.length;
+  const nextCard = cards[nextIdx];
   if (!nextCard) return;
 
   ui.setSelectedCardKey(nextCard.key);
@@ -277,7 +216,6 @@ export function moveRadarSpatial(
       }
     }
     if (drawerOpen) {
-      // Instant 0ms empty drawer state when passing over empty cards (#11, #13)
       ui.detachToEmptyDrawer();
     }
   }
@@ -472,14 +410,122 @@ export function cycleCurrentWorktreeTab(delta: 1 | -1) {
   if (!current) return;
 
   const tabs = getWorktreeLiveSessions(allSessions, current);
-  const next = getCycledSession(tabs, ui.attachedAddress, delta);
-  if (next) {
-    ui.setSelectedAddress(next.address);
-    ui.setAttachedAddress(next.address);
-    ui.rememberCardSession(cardKeyForSession(next), next.address);
+  const slots = buildWorkspaceTabSlots(tabs, ui.tabSplitsByPrimary);
+  const primaryAddr =
+    resolvePrimaryAddressForTab(tabs, ui.tabSplitsByPrimary, ui.attachedAddress) ??
+    ui.attachedAddress;
+  const nextSlot = getCycledWorkspaceTab(slots, primaryAddr, delta);
+  if (nextSlot) {
+    ui.setSelectedAddress(nextSlot.primary.address);
+    ui.setAttachedAddress(nextSlot.primary.address);
+    ui.setFocusedTerminalSlot("primary");
+    ui.rememberCardSession(
+      cardKeyForSession(nextSlot.primary),
+      nextSlot.primary.address
+    );
   } else if (current.projectId) {
-    ui.showToast("열린 탭이 1개입니다 · Ctrl+Shift+T로 Shell 탭 추가", "info");
+    ui.showToast("열린 탭이 1개입니다 · Ctrl+Shift+S로 Shell 분할 추가", "info");
   }
+}
+
+let togglingSplitShell = false;
+
+/**
+ * Toggles vertical AI + Shell split for the currently active terminal tab (Ctrl+Shift+S).
+ * Spawns a companion PowerShell session on demand if the tab doesn't have one yet.
+ */
+export async function toggleActiveTabSplit(): Promise<void> {
+  if (togglingSplitShell) return;
+  const ui = useUiStore.getState();
+  if (!ui.attachedAddress) return;
+  const allSessions = useAppStore.getState().computed.allSessions;
+  const raw =
+    allSessions.find((s) => s.address === ui.attachedAddress) ?? null;
+  if (!raw || !raw.worktreePath) return;
+
+  const tabs = getWorktreeLiveSessions(allSessions, raw);
+  const primaryAddr =
+    resolvePrimaryAddressForTab(tabs, ui.tabSplitsByPrimary, ui.attachedAddress) ??
+    raw.address;
+  const slots = buildWorkspaceTabSlots(tabs, ui.tabSplitsByPrimary);
+  const activeSlot = slots.find((s) => s.primary.address === primaryAddr);
+
+  if (activeSlot?.splitShell) {
+    const nextOpen = !activeSlot.splitOpen;
+    ui.setTabSplit(primaryAddr, {
+      shellAddress: activeSlot.splitShell.address,
+      open: nextOpen,
+    });
+    if (nextOpen) {
+      ui.requestSplitFocus();
+    } else {
+      ui.requestTerminalFocus();
+    }
+    return;
+  }
+
+  const curShells = countWorktreeLiveShells(
+    allSessions,
+    raw.worktreePath,
+    raw.projectId
+  );
+  if (curShells >= MAX_SHELLS_PER_WORKTREE) {
+    ui.showToast(
+      `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
+      "info"
+    );
+    return;
+  }
+
+  togglingSplitShell = true;
+  try {
+    const newShellAddr = await launchSession({
+      project_id: raw.projectId ?? undefined,
+      cwd: raw.worktreePath,
+      branch: raw.branch || undefined,
+      argv: [],
+      name: raw.projectName
+        ? `${raw.projectName}-${raw.branch || "main"}-sh`
+        : undefined,
+    });
+    if (newShellAddr) {
+      ui.setTabSplit(primaryAddr, {
+        shellAddress: newShellAddr,
+        open: true,
+      });
+      ui.requestSplitFocus();
+    }
+  } catch (err) {
+    ui.showToast(`하단 Shell 분할 생성 실패: ${String(err)}`, "error");
+  } finally {
+    togglingSplitShell = false;
+  }
+}
+
+/**
+ * Switches keyboard focus between top Primary terminal and bottom Split Shell (Alt+Up / Alt+Down).
+ */
+export function switchSplitTerminalFocus(dir: "up" | "down"): boolean {
+  const ui = useUiStore.getState();
+  if (!ui.attachedAddress) return false;
+  const allSessions = useAppStore.getState().computed.allSessions;
+  const raw =
+    allSessions.find((s) => s.address === ui.attachedAddress) ?? null;
+  if (!raw) return false;
+  const tabs = getWorktreeLiveSessions(allSessions, raw);
+  const primaryAddr =
+    resolvePrimaryAddressForTab(tabs, ui.tabSplitsByPrimary, ui.attachedAddress) ??
+    raw.address;
+  const slots = buildWorkspaceTabSlots(tabs, ui.tabSplitsByPrimary);
+  const activeSlot = slots.find((s) => s.primary.address === primaryAddr);
+  if (!activeSlot?.splitOpen || !activeSlot.splitShell) return false;
+
+  if (dir === "up") {
+    ui.requestTerminalFocus();
+  } else {
+    ui.requestSplitFocus();
+  }
+  return true;
 }
 
 let spawningShortcutShell = false;

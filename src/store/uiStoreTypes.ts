@@ -5,7 +5,7 @@ import type {
   UpdateCheckResult,
   WorktreeInfo,
 } from "../types/domain";
-import type { RadarLayoutMode } from "../utils/radarLayout";
+import type { TabSplitEntry, TerminalSlot } from "../utils/terminalSplit";
 
 export type ViewMode = "radar" | "queue" | "zen";
 export type ZenModeTab = "inbox" | "dispatch" | "reviews";
@@ -102,9 +102,8 @@ export interface ReviewPickerTarget {
 export interface UiStoreState {
   startupReady: boolean;
   viewMode: ViewMode;
-  radarLayoutMode: RadarLayoutMode;
-  radarColumnWidthPx: number | null;
-  radarFocusSlideDir: "next" | "prev" | null;
+  radarNavWidthPx: number;
+  radarQuietStandby: boolean;
   activeGroup: string;
   selectedProjectId: string | null;
   searchQuery: string;
@@ -115,6 +114,10 @@ export interface UiStoreState {
   terminalDrawerOpen: boolean;
   terminalWidthPx: number | null;
   terminalFocusNonce: number;
+  splitFocusNonce: number;
+  focusedTerminalSlot: TerminalSlot;
+  splitPaneRatio: number;
+  tabSplitsByPrimary: Record<string, TabSplitEntry>;
   lastTerminalSubmit: { address: string; atMs: number } | null;
   zenSkipNonce: number;
   zenPrevNonce: number;
@@ -155,9 +158,9 @@ export interface UiStoreState {
   toast: { message: string; kind: "info" | "error" | "success" } | null;
 
   setViewMode: (mode: ViewMode) => void;
-  setRadarLayoutMode: (mode: RadarLayoutMode) => void;
-  setRadarColumnWidthPx: (widthPx: number | null) => void;
-  setRadarFocusSlideDir: (dir: "next" | "prev" | null) => void;
+  setRadarNavWidthPx: (widthPx: number) => void;
+  setRadarQuietStandby: (enabled: boolean) => void;
+  toggleRadarQuietStandby: () => void;
   completeStartupRouting: (tab?: ZenModeTab) => void;
   toggleViewMode: () => void;
   setActiveGroup: (group: string) => void;
@@ -174,6 +177,11 @@ export interface UiStoreState {
   closeTerminalDrawer: () => void;
   setTerminalWidthPx: (widthPx: number | null) => void;
   requestTerminalFocus: () => void;
+  requestSplitFocus: () => void;
+  setFocusedTerminalSlot: (slot: TerminalSlot) => void;
+  setSplitPaneRatio: (ratio: number) => void;
+  setTabSplit: (primaryAddress: string, entry: TabSplitEntry) => void;
+  clearTabSplit: (primaryAddress: string) => void;
   recordTerminalSubmit: (address: string) => void;
   requestZenSkip: () => void;
   requestZenPrev: () => void;

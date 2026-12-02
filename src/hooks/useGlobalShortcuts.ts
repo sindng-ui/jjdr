@@ -14,8 +14,11 @@ import {
   openContextMenuForSelectedCard,
   openOrLaunchCard,
   readBoardCards,
+  selectRadarProjectByIndex,
   spawnShellTabInAttachedWorktree,
   stepKeyboardCardGrab,
+  switchSplitTerminalFocus,
+  toggleActiveTabSplit,
   toggleSelectedTerminal,
 } from "../utils/shortcutActions";
 
@@ -182,6 +185,38 @@ export function useGlobalShortcuts() {
         }
       }
 
+      // 3a-2. Alt+ArrowUp / Alt+ArrowDown: switch focus between top AI and bottom split Shell
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
+        if (switchSplitTerminalFocus(e.key === "ArrowUp" ? "up" : "down")) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
+      // 3a-3. Alt+0..9: instant Project Pulse Dock switch in Radar mode
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        /^Digit[0-9]$/.test(e.code) &&
+        ui.viewMode === "radar"
+      ) {
+        const digit = Number(e.code.slice(5));
+        if (selectRadarProjectByIndex(digit)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
       // 3b. Ctrl+Tab / Ctrl+Shift+Tab: Cycle between AI & Shell tabs inside current worktree
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -196,7 +231,7 @@ export function useGlobalShortcuts() {
         }
       }
 
-      // 3c. Ctrl+Shift+T (+Shell tab) / Ctrl+Shift+A (+Session modal)
+      // 3c. Ctrl+Shift+S (Split Shell toggle) / Ctrl+Shift+T (+Shell tab) / Ctrl+Shift+A (+Session modal)
       if (
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
@@ -204,6 +239,12 @@ export function useGlobalShortcuts() {
         (ui.terminalDrawerOpen || ui.attachedAddress)
       ) {
         const k = e.key.toLowerCase();
+        if (k === "s" || e.code === "KeyS") {
+          e.preventDefault();
+          e.stopPropagation();
+          void toggleActiveTabSplit();
+          return;
+        }
         if (k === "t" || e.code === "KeyT") {
           e.preventDefault();
           e.stopPropagation();
