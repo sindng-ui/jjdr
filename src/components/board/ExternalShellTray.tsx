@@ -181,13 +181,35 @@ export const ExternalShellTray = React.memo(function ExternalShellTray({
         </button>
       </div>
 
-      <div
-        className="mt-2.5 ml-3 pl-3 flex flex-col gap-2"
-        style={{ borderLeft: "3px solid var(--divider)" }}
-      >
-        {unassigned.map((s) => (
-          <ExternalShellRow key={s.address} session={s} />
-        ))}
+      <div className="mt-2 ml-[21px] flex flex-col gap-1.5">
+        {unassigned.map((s, idx) => {
+          const isLast = idx === unassigned.length - 1;
+          return (
+            <div key={s.address} className="relative pl-3.5">
+              {isLast ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
+                  style={{ borderColor: "var(--divider)" }}
+                />
+              ) : (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 top-0 -bottom-1.5 w-0 border-l"
+                    style={{ borderColor: "var(--divider)" }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
+                    style={{ background: "var(--divider)" }}
+                  />
+                </>
+              )}
+              <ExternalShellRow session={s} />
+            </div>
+          );
+        })}
       </div>
     </section>
   );

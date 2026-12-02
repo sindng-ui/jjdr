@@ -26,9 +26,9 @@ interface RadarWorktreeRowProps {
 }
 
 /**
- * High-legibility calm Worktree row inside a Project Nest:
- * - Big bold title (14.5px), bold 10px status dot, generous padding
- * - Line 2 shown ONLY for Needs You / Ready so Running & Standby stay visually quiet
+ * High-legibility calm 1-line Worktree row inside a Project Nest:
+ * - Uniform compact 1-line height across all states (Needs You / Ready / Running / Standby)
+ * - Status-ringed dot + subtle surface tint for instant visual state recognition
  * - Zero noisy hover button bar: only 1-click Approve (when waiting) + calm overflow menu
  */
 export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
@@ -90,16 +90,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const displayName = cardMeta?.display_name?.trim() || "";
   const branchText = worktree.branch || "(detached)";
   const titleText = displayName || branchText;
-
-  // Calm summary shown ONLY for Needs You / Ready
-  const calmDigest = (() => {
-    if (!session || (!isNeedsYou && !isReady)) return "";
-    if (session.terminal.status?.msg) return session.terminal.status.msg;
-    if (session.previewLines.length > 0) {
-      return session.previewLines[session.previewLines.length - 1];
-    }
-    return isNeedsYou ? "확인이 필요합니다" : "작업 완료 · 확인 대기";
-  })();
 
   const openOrLaunch = async () => {
     setSelectedCardKey(cardKey);
@@ -242,7 +232,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         void openOrLaunch();
       }}
       style={rowStyle}
-      className="group relative rounded-[14px] px-3.5 py-2.5 cursor-pointer select-none transition-colors min-w-0"
+      className="group relative rounded-[12px] px-3 py-2 cursor-pointer select-none transition-colors min-w-0"
     >
       {(isGrabSource || showSwapTargetHighlight) && (
         <span
@@ -256,7 +246,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         </span>
       )}
 
-      {/* Primary Row: Large Status Dot + Big Bold Name + Clean Right Metric / Approve */}
+      {/* Single-line Row: Status Ring Dot + Name + Clean Right Status/Metric */}
       <div className="flex items-center justify-between gap-2.5 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <span
@@ -265,7 +255,14 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             }`}
             style={{
               backgroundColor: dotColor,
-              opacity: isStandby ? 0.45 : 1,
+              opacity: isStandby ? 0.4 : 1,
+              boxShadow: isNeedsYou
+                ? "0 0 0 3px var(--action-soft)"
+                : isReady
+                ? "0 0 0 3px var(--ready-soft)"
+                : isRunning
+                ? "0 0 0 3px var(--run-soft)"
+                : undefined,
             }}
           />
 
@@ -278,7 +275,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           )}
 
           <span
-            className="text-[14.5px] font-bold tracking-tight truncate"
+            className="text-[14px] font-bold tracking-tight truncate"
             title={
               displayName ? `${displayName} (${branchText})` : branchText
             }
@@ -361,20 +358,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           </button>
         </div>
       </div>
-
-      {/* Line 2: Calm single-line reason shown ONLY when Needs You or Ready */}
-      {calmDigest && (
-        <p
-          className="mt-1.5 pl-5 text-[12.5px] leading-snug truncate"
-          style={{
-            color: isNeedsYou
-              ? "var(--text-primary)"
-              : "var(--text-secondary)",
-          }}
-        >
-          {calmDigest}
-        </p>
-      )}
     </div>
   );
 });

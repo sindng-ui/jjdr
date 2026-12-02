@@ -270,6 +270,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
           needsCount > 0
             ? "1px solid var(--action-border)"
             : "1px solid var(--tray-border)",
+        boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.03)",
       }}
     >
       {/* Project Nest Header */}
@@ -282,7 +283,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
             onSoloToggle(project.id);
           }}
           title="클릭: 접기/펼치기 · 더블클릭: 이 프로젝트만 집중(Solo)"
-          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer py-0.5"
+          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer py-0.5"
         >
           {collapsed ? (
             <ChevronRight
@@ -297,15 +298,12 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
           )}
 
           <span
-            className="w-7 h-7 rounded-[10px] flex items-center justify-center text-xs font-extrabold shrink-0"
+            className="w-2.5 h-2.5 rounded-full shrink-0"
             style={{
-              backgroundColor: `${project.color}28`,
-              color: project.color,
-              border: `1.5px solid ${project.color}55`,
+              backgroundColor: project.color,
+              boxShadow: `0 0 0 3px ${project.color}24`,
             }}
-          >
-            {project.name.slice(0, 1).toUpperCase()}
-          </span>
+          />
 
           <span
             className="text-[15px] font-extrabold tracking-tight truncate"
@@ -443,28 +441,45 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
         </div>
       </div>
 
-      {/* Nested Worktrees with Strong Project Color Spine */}
+      {/* Nested Worktrees with Clean Outliner Indent (terminates at └─ on last row) */}
       {!collapsed && (
-        <div
-          className="mt-2.5 ml-3 pl-3 flex flex-col gap-2"
-          style={{
-            borderLeft: `3px solid ${project.color}66`,
-          }}
-        >
-          <div ref={listRef} className="flex flex-col gap-2">
-            {visibleCells.map(({ worktree, sessions }) => {
+        <div className="mt-2 ml-[21px] flex flex-col gap-1.5">
+          <div ref={listRef} className="flex flex-col gap-1.5">
+            {visibleCells.map(({ worktree, sessions }, idx) => {
               const normId = normalizePath(worktree.path);
+              const isLast = idx === visibleCells.length - 1;
               return (
-                <RadarWorktreeRow
-                  key={worktree.path}
-                  project={project}
-                  worktree={worktree}
-                  sessions={sessions}
-                  isDragging={draggingId === normId}
-                  isDropTarget={overId === normId && draggingId !== null}
-                  onStartDrag={startDrag}
-                  shouldSuppressClick={shouldSuppressClick}
-                />
+                <div key={worktree.path} className="relative pl-3.5">
+                  {isLast ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
+                      style={{ borderColor: "var(--divider)" }}
+                    />
+                  ) : (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-0 -bottom-1.5 w-0 border-l"
+                        style={{ borderColor: "var(--divider)" }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
+                        style={{ background: "var(--divider)" }}
+                      />
+                    </>
+                  )}
+                  <RadarWorktreeRow
+                    project={project}
+                    worktree={worktree}
+                    sessions={sessions}
+                    isDragging={draggingId === normId}
+                    isDropTarget={overId === normId && draggingId !== null}
+                    onStartDrag={startDrag}
+                    shouldSuppressClick={shouldSuppressClick}
+                  />
+                </div>
               );
             })}
           </div>
@@ -474,7 +489,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
             <button
               type="button"
               onClick={() => setStandbyExpanded((v) => !v)}
-              className="self-start inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors hover:bg-white/5 cursor-pointer"
+              className="self-start ml-3.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors hover:bg-white/5 cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
               {standbyExpanded ? (

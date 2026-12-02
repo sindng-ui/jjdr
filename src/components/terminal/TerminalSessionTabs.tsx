@@ -26,7 +26,6 @@ interface TerminalSessionTabsProps {
   onCloseTab: (primaryAddress: string) => void;
   onToggleSplit: () => void;
   onOpenFolder?: () => void;
-  onAddShell: () => void;
   onAddAi: () => void;
 }
 
@@ -42,7 +41,6 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
   onCloseTab,
   onToggleSplit,
   onOpenFolder,
-  onAddShell,
   onAddAi,
 }: TerminalSessionTabsProps) {
   if (!canSpawnInWorktree && slots.length <= 1) return null;
@@ -158,7 +156,7 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
         )}
       </div>
 
-      {/* Right: Per-Tab Vertical Split Toggle + Folder + Add AI / Shell Tabs */}
+      {/* Right: Per-Tab Vertical Split Toggle + Folder + Add AI Tab */}
       {canSpawnInWorktree && (
         <div className="flex items-center gap-1.5 shrink-0">
           <button
@@ -201,21 +199,6 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
               <FolderOpen className="w-3.5 h-3.5" />
             </button>
           )}
-
-          <button
-            type="button"
-            disabled={spawningShell || shellLimitReached}
-            onClick={onAddShell}
-            title={
-              shellLimitReached
-                ? `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 가능합니다`
-                : `새 독립 Shell 탭 추가 (${shellCount}/${MAX_SHELLS_PER_WORKTREE} · Ctrl+Shift+T)`
-            }
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-white/7 hover:bg-white/15 text-slate-200 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <Plus className="w-3 h-3" />
-            <span>Shell</span>
-          </button>
 
           <button
             type="button"

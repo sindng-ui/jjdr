@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useRef } from "react";
-import { Eye, EyeOff, FolderPlus, Layers } from "lucide-react";
+import { Eye, EyeOff, Layers, Plus } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { reorderProjects } from "../../services/tauriBridge";
@@ -215,9 +215,20 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setProjectModalProject("new")}
+          title="새 Git 프로젝트 등록"
+          aria-label="새 Git 프로젝트 등록"
+          className="jjdr-pill w-7 h-7 inline-flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
       </div>
 
-      {/* Right: Quiet Standby Toggle + Add Project */}
+      {/* Right: Quiet Standby Toggle */}
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
@@ -240,17 +251,6 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
             <Eye className="w-3.5 h-3.5" />
           )}
           <span>Active 집중</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setProjectModalProject("new")}
-          title="새 Git 프로젝트 등록"
-          className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer"
-          style={{ color: "var(--text-primary)" }}
-        >
-          <FolderPlus className="w-3.5 h-3.5" />
-          <span>프로젝트</span>
         </button>
       </div>
     </div>

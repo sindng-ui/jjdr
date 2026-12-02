@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ExternalLink,
   FileDiff,
-  OctagonX,
   X,
 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
@@ -18,7 +17,6 @@ interface TerminalDrawerHeaderProps {
   statusText: string;
   isRadarMode?: boolean;
   onOpenDiff?: () => void;
-  onInterrupt?: () => void;
   onPopout?: () => void;
   onClose: () => void;
 }
@@ -32,7 +30,6 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   statusText,
   isRadarMode = false,
   onOpenDiff,
-  onInterrupt,
   onPopout,
   onClose,
 }: TerminalDrawerHeaderProps) {
@@ -92,17 +89,6 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
           >
             <FileDiff className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Diff</span>
-          </button>
-        )}
-        {attachedAddress && onInterrupt && (
-          <button
-            type="button"
-            onClick={onInterrupt}
-            title="현재 포커스된 터미널에 중단 시그널(Ctrl+C) 전송"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-white/8 hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
-          >
-            <OctagonX className="w-3.5 h-3.5" />
-            <span>Stop</span>
           </button>
         )}
         {attachedAddress && onPopout && (

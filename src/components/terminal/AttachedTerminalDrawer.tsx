@@ -3,7 +3,6 @@ import "@xterm/xterm/css/xterm.css";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
-  interruptTerminal,
   killTerminal,
   launchSession,
   openInExplorer,
@@ -615,16 +614,6 @@ export const AttachedTerminalDrawer = React.memo(
       }
     }, [session, showToast]);
 
-    const handleInterruptActive = useCallback(() => {
-      const targetAddr =
-        focusedTerminalSlot === "split" && activeSplitOpen && activeSplitShell
-          ? activeSplitShell.address
-          : primaryStreamAddr;
-      if (targetAddr) {
-        void interruptTerminal(targetAddr);
-      }
-    }, [focusedTerminalSlot, activeSplitOpen, activeSplitShell, primaryStreamAddr]);
-
     if (!terminalDrawerOpen && !attachedAddress) return null;
 
     const canSpawnInWorktree = Boolean(session?.projectId && session.worktreePath);
@@ -696,7 +685,6 @@ export const AttachedTerminalDrawer = React.memo(
                     })
                 : undefined
             }
-            onInterrupt={primaryStreamAddr ? handleInterruptActive : undefined}
             onPopout={
               primaryStreamAddr
                 ? () => void popoutExternalTerminal(primaryStreamAddr)
@@ -718,7 +706,6 @@ export const AttachedTerminalDrawer = React.memo(
               onCloseTab={(addr) => void handleCloseTab(addr)}
               onToggleSplit={() => void handleToggleSplit()}
               onOpenFolder={() => void handleOpenFolder()}
-              onAddShell={() => void handleAddShell()}
               onAddAi={handleAddAi}
             />
           )}
