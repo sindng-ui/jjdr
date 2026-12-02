@@ -133,6 +133,7 @@ export type BgOverlayPosition = "top_center" | "bottom_center" | "bottom_right";
 
 export interface TeamOrchestrationSettings {
   enabled: boolean;
+  github_host_override: string;
   github_id_override: string;
   auto_review_paused: boolean;
   poll_interval_secs: number;

@@ -17,6 +17,9 @@ pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
 pub struct TeamOrchestrationSettings {
     #[serde(default)]
     pub enabled: bool,
+    /// Optional manual override for GitHub / corporate GHE host (e.g. `github.sec.samsung.net`; auto-detected when empty).
+    #[serde(default)]
+    pub github_host_override: String,
     /// Optional manual override for GitHub / corporate GHE login ID (auto-detected via `gh api user` when empty).
     #[serde(default)]
     pub github_id_override: String,
@@ -98,6 +101,7 @@ impl Default for TeamOrchestrationSettings {
     fn default() -> Self {
         Self {
             enabled: false,
+            github_host_override: String::new(),
             github_id_override: String::new(),
             auto_review_paused: false,
             poll_interval_secs: default_poll_interval_secs(),
@@ -152,6 +156,7 @@ mod tests {
         }"#;
         let parsed: AppSettings = serde_json::from_str(legacy).expect("parse legacy settings");
         assert!(parsed.team.enabled);
+        assert_eq!(parsed.team.github_host_override, "");
         assert_eq!(parsed.team.poll_interval_secs, 60);
         assert_eq!(parsed.team.enabled_since_ms, None);
         assert_eq!(parsed.team.global_max_auto_review_workers, 3);

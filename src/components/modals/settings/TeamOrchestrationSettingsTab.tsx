@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   GitPullRequest,
   Loader2,
@@ -6,10 +6,6 @@ import {
   PlayCircle,
   PlugZap,
   RefreshCw,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  Terminal,
 } from "lucide-react";
 import { useAppStore } from "../../../store/useAppStore";
 import { useUiStore } from "../../../store/useUiStore";
@@ -18,24 +14,29 @@ import {
   pollGithubReviewsNow,
   testGithubAutoReviewConnection,
 } from "../../../services/tauriBridge";
-import { AGENT_OPTIONS } from "../../../utils/agents";
-import {
-  DEFAULT_AUTO_REVIEW_PROMPT,
-  formatAutoReviewCommandPreview,
-  formatCsvTokens,
-  normalizeTeamSettings,
-  parseCsvTokens,
-  REVIEW_PROMPT_VARIABLES,
-} from "../../../utils/teamSettings";
+import { normalizeTeamSettings } from "../../../utils/teamSettings";
 import type {
   AppSettings,
   GithubTestResult,
   TeamOrchestrationSettings,
 } from "../../../types/domain";
+import { TeamWorkerAiSection } from "./TeamWorkerAiSection";
+import { TeamPromptAndFilterSection } from "./TeamPromptAndFilterSection";
 
 interface TeamOrchestrationSettingsTabProps {
   draft: AppSettings;
   onChangeDraft: (updater: (prev: AppSettings) => AppSettings) => void;
+}
+
+function isAuthTokenError(err?: string | null): boolean {
+  if (!err) return false;
+  const low = err.toLowerCase();
+  return (
+    low.includes("oauth") ||
+    low.includes("token") ||
+    low.includes("auth") ||
+    low.includes("login")
+  );
 }
 
 export const TeamOrchestrationSettingsTab = React.memo(
@@ -43,8 +44,10 @@ export const TeamOrchestrationSettingsTab = React.memo(
     draft,
     onChangeDraft,
   }: TeamOrchestrationSettingsTabProps) {
-    const team = normalizeTeamSettings(draft.team);
-    const savedTeamEnabled = Boolean(useAppStore((s) => s.settings.team?.enabled));
+    const team = useMemo(() => normalizeTeamSettings(draft.team), [draft.team]);
+    const savedTeamEnabled = Boolean(
+      useAppStore((s) => s.settings.team?.enabled)
+    );
     const snapshot = useAppStore((s) => s.teamSnapshot);
     const projects = useAppStore((s) => s.projects);
     const showToast = useUiStore((s) => s.showToast);
@@ -54,43 +57,38 @@ export const TeamOrchestrationSettingsTab = React.memo(
     const [detectingId, setDetectingId] = useState(false);
     const [syncing, setSyncing] = useState(false);
 
-    // Local text mirrors for CSV fields so users can type trailing commas smoothly
-    const [labelsText, setLabelsText] = useState(() =>
-      formatCsvTokens(team.reject_excluded_labels)
+    const patchTeam = useCallback(
+      (patch: Partial<TeamOrchestrationSettings>) => {
+        onChangeDraft((prev) => ({
+          ...prev,
+          team: {
+            ...normalizeTeamSettings(prev.team),
+            ...patch,
+          },
+        }));
+      },
+      [onChangeDraft]
     );
-    const [branchesText, setBranchesText] = useState(() =>
-      formatCsvTokens(team.reject_excluded_branches)
-    );
-    const [allowedText, setAllowedText] = useState(() =>
-      formatCsvTokens(team.reject_allowed_authors)
-    );
-    const [blockedText, setBlockedText] = useState(() =>
-      formatCsvTokens(team.reject_blocked_authors)
-    );
-
-    const patchTeam = (patch: Partial<TeamOrchestrationSettings>) => {
-      onChangeDraft((prev) => ({
-        ...prev,
-        team: {
-          ...normalizeTeamSettings(prev.team),
-          ...patch,
-        },
-      }));
-    };
 
     const handleTestGithub = async () => {
       setTesting(true);
       setTestResult(null);
       try {
-        const res = await testGithubAutoReviewConnection();
+        const res = await testGithubAutoReviewConnection(
+          team.github_host_override
+        );
         setTestResult(res);
         if (res.ok) {
           showToast(
-            `GitHub 연결 성공 (${res.latency_ms}ms · @${res.github_id ?? "ok"} · 감시 레포 ${res.watched_repos_count}개)`,
+            `GitHub 연결 성공 (${res.latency_ms}ms · @${res.github_id ?? "ok"} · ${res.api_host ?? "github.com"} · 감시 레포 ${res.watched_repos_count}개)`,
             "success"
           );
         } else {
-          showToast(res.error || "GitHub 연결 테스트 실패", "error");
+          const hostLabel = res.api_host ? ` (${res.api_host})` : "";
+          showToast(
+            `${res.error || "GitHub 연결 테스트 실패"}${hostLabel}`,
+            "error"
+          );
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "error");
@@ -119,7 +117,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
     const handleDetectGithubId = async () => {
       setDetectingId(true);
       try {
-        const id = await detectTeamGithubId();
+        const id = await detectTeamGithubId(team.github_host_override);
         patchTeam({ github_id_override: id });
         showToast(`GitHub ID 감지됨: @${id}`, "success");
       } catch (err) {
@@ -131,29 +129,6 @@ export const TeamOrchestrationSettingsTab = React.memo(
         setDetectingId(false);
       }
     };
-
-    const toggleDisabledProject = (projectId: string) => {
-      const set = new Set(team.reject_disabled_project_ids);
-      if (set.has(projectId)) set.delete(projectId);
-      else set.add(projectId);
-      patchTeam({ reject_disabled_project_ids: Array.from(set) });
-    };
-
-    const appendPromptToken = (token: string) => {
-      const sep =
-        team.review_prompt_template.endsWith(" ") ||
-        team.review_prompt_template.endsWith("\n")
-          ? ""
-          : " ";
-      patchTeam({
-        review_prompt_template: `${team.review_prompt_template}${sep}${token}`,
-      });
-    };
-
-    const effectiveCmdPreview = useMemo(
-      () => formatAutoReviewCommandPreview(team.primary_agent, team.primary_model),
-      [team.primary_agent, team.primary_model]
-    );
 
     const statusState = snapshot?.state ?? (team.enabled ? "active" : "disabled");
     const statusBadgeColor =
@@ -173,6 +148,12 @@ export const TeamOrchestrationSettingsTab = React.memo(
         : statusState === "error"
         ? "var(--action-soft)"
         : "var(--pill-bg)";
+
+    const suggestedHost =
+      team.github_host_override.trim() ||
+      (testResult?.api_host && testResult.api_host !== "github.com"
+        ? testResult.api_host
+        : "github.sec.samsung.net");
 
     return (
       <div className="space-y-4">
@@ -298,7 +279,25 @@ export const TeamOrchestrationSettingsTab = React.memo(
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
+            <label className="space-y-1">
+              <span
+                className="text-[11px] font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                GitHub / GHE Host (선택)
+              </span>
+              <input
+                type="text"
+                value={team.github_host_override}
+                onChange={(e) =>
+                  patchTeam({ github_host_override: e.target.value })
+                }
+                placeholder="비우면 자동 감지 (예: github.sec.samsung.net)"
+                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
+              />
+            </label>
+
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <span
@@ -350,7 +349,10 @@ export const TeamOrchestrationSettingsTab = React.memo(
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            <span
+              className="text-[11px]"
+              style={{ color: "var(--text-muted)" }}
+            >
               활성화 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (활성화 이전·GitHub 웹 수동 지정 PR 자동 제외 · Fork 레포 upstream 자동 감지).
             </span>
 
@@ -386,7 +388,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
 
           {testResult && (
             <div
-              className="rounded-xl px-3 py-2 text-[11px] font-mono-code"
+              className="rounded-xl px-3 py-2 text-[11px] font-mono-code space-y-1"
               style={{
                 background: testResult.ok
                   ? "var(--ready-soft)"
@@ -394,422 +396,52 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 color: testResult.ok ? "var(--ready-fg)" : "var(--action-fg)",
               }}
             >
-              {testResult.ok
-                ? `OK · @${testResult.github_id ?? "unknown"} (${testResult.api_host}) · ${testResult.latency_ms}ms · 감시 레포 ${testResult.watched_repos_count}개${
-                    testResult.rate_limit_remaining != null
-                      ? ` · RateLimit ${testResult.rate_limit_remaining}`
-                      : ""
-                  }`
-                : `FAIL · ${testResult.error}`}
+              <div>
+                {testResult.ok
+                  ? `OK · @${testResult.github_id ?? "unknown"} (${testResult.api_host}) · ${testResult.latency_ms}ms · 감시 레포 ${testResult.watched_repos_count}개${
+                      testResult.rate_limit_remaining != null
+                        ? ` · RateLimit ${testResult.rate_limit_remaining}`
+                        : ""
+                    }`
+                  : `FAIL (${testResult.api_host ?? "unknown"}) · ${testResult.error}`}
+              </div>
+              {!testResult.ok && isAuthTokenError(testResult.error) && (
+                <div className="text-[10.5px] opacity-90">
+                  팁: 사내 GHE를 사용 중이라면 위 Host에{" "}
+                  <span className="underline">{suggestedHost}</span>를 입력하거나,
+                  터미널에서{" "}
+                  <code>gh auth login --hostname {suggestedHost}</code>를 실행해
+                  주세요.
+                </div>
+              )}
             </div>
           )}
         </div>
 
         {/* Section 2: Ephemeral Worker AI / Model / Fallback & Concurrency Caps */}
-        <div
-          className="rounded-2xl p-3.5 space-y-3"
-          style={{
-            background: "var(--input-bg)",
-            border: "1px solid var(--input-border)",
-          }}
-        >
-          <div className="flex items-center gap-1.5">
-            <Sparkles
-              className="w-3.5 h-3.5"
-              style={{ color: "var(--accent)" }}
-            />
-            <span
-              className="font-bold text-xs"
-              style={{ color: "var(--text-primary)" }}
-            >
-              2. 자동 리뷰 일꾼 AI / 한도 초과 Fallback & 동시 상한
-            </span>
-          </div>
+        <TeamWorkerAiSection
+          primaryAgent={team.primary_agent}
+          primaryModel={team.primary_model}
+          fallbackAgent={team.fallback_agent}
+          fallbackModel={team.fallback_model}
+          globalMaxAutoReviewWorkers={team.global_max_auto_review_workers}
+          perProjectMaxWorkers={team.per_project_max_workers}
+          ackTeardownMode={team.ack_teardown_mode}
+          onPatchTeam={patchTeam}
+        />
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                1순위 리뷰 AI CLI
-              </span>
-              <select
-                value={team.primary_agent}
-                onChange={(e) => patchTeam({ primary_agent: e.target.value })}
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl text-xs"
-              >
-                <option value="">프로젝트 기본 AI 상속</option>
-                {AGENT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                1순위 모델명 (선택 · 플래그 없이 모델명만)
-              </span>
-              <input
-                type="text"
-                value={team.primary_model}
-                onChange={(e) => patchTeam({ primary_model: e.target.value })}
-                placeholder="예: gemini-3.1-pro-preview"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                2순위 Fallback AI (429/한도 초과 시 자동 전환)
-              </span>
-              <select
-                value={team.fallback_agent}
-                onChange={(e) => patchTeam({ fallback_agent: e.target.value })}
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl text-xs"
-              >
-                <option value="">사용 안 함 (한도 초과 시 중단)</option>
-                {AGENT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                2순위 Fallback 모델명 (선택)
-              </span>
-              <input
-                type="text"
-                value={team.fallback_model}
-                onChange={(e) => patchTeam({ fallback_model: e.target.value })}
-                placeholder="예: gemini-2.5-pro"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-          </div>
-
-          {/* Live Effective CLI Command Preview */}
-          <div
-            className="rounded-xl px-3 py-2 flex items-center gap-2 text-[11px] font-mono-code overflow-x-auto"
-            style={{
-              background: "var(--pill-bg)",
-              border: "1px solid var(--divider)",
-              color: "var(--text-secondary)",
-            }}
-            title="자동 리뷰 워커 기동 시 실제 전달되는 명령어 및 환경변수"
-          >
-            <Terminal
-              className="w-3.5 h-3.5 shrink-0"
-              style={{ color: "var(--accent)" }}
-            />
-            <span className="truncate">{effectiveCmdPreview}</span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 pt-1">
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                PC 전체 동시 상한 (1~5 · 기본 3)
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={5}
-                value={team.global_max_auto_review_workers}
-                onChange={(e) =>
-                  patchTeam({
-                    global_max_auto_review_workers: Number(e.target.value),
-                  })
-                }
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                프로젝트당 동시 상한 (1~3 · 기본 3)
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={3}
-                value={team.per_project_max_workers}
-                onChange={(e) =>
-                  patchTeam({ per_project_max_workers: Number(e.target.value) })
-                }
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                임시 Worktree 자동 삭제 시점
-              </span>
-              <select
-                value={team.ack_teardown_mode}
-                onChange={(e) =>
-                  patchTeam({
-                    ack_teardown_mode:
-                      e.target.value === "immediate" ? "immediate" : "on_ack",
-                  })
-                }
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl text-xs"
-              >
-                <option value="on_ack">Zen 도장(Ack) 시 삭제 (추천)</option>
-                <option value="immediate">AI 완료 즉시 삭제</option>
-              </select>
-            </label>
-          </div>
-        </div>
-
-        {/* Section 3: Pre-defined Review Prompt */}
-        <div
-          className="rounded-2xl p-3.5 space-y-2.5"
-          style={{
-            background: "var(--input-bg)",
-            border: "1px solid var(--input-border)",
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <span
-                className="font-bold text-xs"
-                style={{ color: "var(--text-primary)" }}
-              >
-                3. Pre-defined 자동 리뷰 프롬프트 (스킬 호출 포함)
-              </span>
-              <p
-                className="text-[11px] mt-0.5"
-                style={{ color: "var(--text-muted)" }}
-              >
-                PR 코멘트 등록과 `{"{{review_report_path}}"}` 저장 지침을 포함하면
-                완료 후 내장 Markdown 뷰어로 1클릭 열람할 수 있습니다.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                patchTeam({ review_prompt_template: DEFAULT_AUTO_REVIEW_PROMPT })
-              }
-              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <RotateCcw className="w-3 h-3" />
-              기본값 복원
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {REVIEW_PROMPT_VARIABLES.map((v) => (
-              <button
-                key={v.token}
-                type="button"
-                onClick={() => appendPromptToken(v.token)}
-                title={`${v.desc} 삽입`}
-                className="px-2 py-0.5 rounded-full text-[10px] font-mono-code cursor-pointer"
-                style={{
-                  background: "var(--pill-bg)",
-                  color: "var(--accent)",
-                  border: "1px solid var(--pill-border)",
-                }}
-              >
-                {v.token}
-              </button>
-            ))}
-          </div>
-
-          <textarea
-            rows={5}
-            value={team.review_prompt_template}
-            onChange={(e) =>
-              patchTeam({ review_prompt_template: e.target.value })
-            }
-            className="jjdr-input w-full px-3 py-2 rounded-xl font-mono-code text-[11px] leading-relaxed resize-y"
-          />
-        </div>
-
-        {/* Section 4: Layer-2 Local Reject Rules */}
-        <div
-          className="rounded-2xl p-3.5 space-y-3"
-          style={{
-            background: "var(--input-bg)",
-            border: "1px solid var(--input-border)",
-          }}
-        >
-          <div className="flex items-center gap-1.5">
-            <ShieldAlert
-              className="w-3.5 h-3.5"
-              style={{ color: "var(--warn-fg)" }}
-            />
-            <span
-              className="font-bold text-xs"
-              style={{ color: "var(--text-primary)" }}
-            >
-              4. 자동 리뷰 제외 조건 (로컬 필터 정책)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                제외 라벨 (콤마 구분)
-              </span>
-              <input
-                type="text"
-                value={labelsText}
-                onChange={(e) => {
-                  setLabelsText(e.target.value);
-                  patchTeam({
-                    reject_excluded_labels: parseCsvTokens(e.target.value),
-                  });
-                }}
-                placeholder="wip, no-ai-review, chore"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                제외 브랜치 패턴 (콤마 구분)
-              </span>
-              <input
-                type="text"
-                value={branchesText}
-                onChange={(e) => {
-                  setBranchesText(e.target.value);
-                  patchTeam({
-                    reject_excluded_branches: parseCsvTokens(e.target.value),
-                  });
-                }}
-                placeholder="release/*, dependabot/*"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                허용 작성자 화이트리스트 (비우면 전체 허용)
-              </span>
-              <input
-                type="text"
-                value={allowedText}
-                onChange={(e) => {
-                  setAllowedText(e.target.value);
-                  patchTeam({
-                    reject_allowed_authors: parseCsvTokens(e.target.value),
-                  });
-                }}
-                placeholder="alice, bob (선택)"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                차단 작성자 목록 (콤마 구분)
-              </span>
-              <input
-                type="text"
-                value={blockedText}
-                onChange={(e) => {
-                  setBlockedText(e.target.value);
-                  patchTeam({
-                    reject_blocked_authors: parseCsvTokens(e.target.value),
-                  });
-                }}
-                placeholder="bot-user (선택)"
-                className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="flex items-center gap-2 text-[11px]">
-              <span style={{ color: "var(--text-secondary)" }}>
-                로컬 대기 큐 상한 (1~20)
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={team.reject_max_queue_size}
-                onChange={(e) =>
-                  patchTeam({ reject_max_queue_size: Number(e.target.value) })
-                }
-                className="jjdr-input w-20 px-2.5 py-1 rounded-xl font-mono-code text-xs"
-              />
-            </label>
-
-            {projects.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span
-                  className="text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  제외 프로젝트:
-                </span>
-                {projects.map((p) => {
-                  const disabled = team.reject_disabled_project_ids.includes(
-                    p.id
-                  );
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => toggleDisabledProject(p.id)}
-                      className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer"
-                      style={{
-                        background: disabled
-                          ? "var(--action-soft)"
-                          : "var(--pill-bg)",
-                        color: disabled
-                          ? "var(--action-fg)"
-                          : "var(--text-secondary)",
-                        border: "1px solid var(--pill-border)",
-                      }}
-                    >
-                      {disabled ? `✕ ${p.name}` : p.name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
+        {/* Section 3 & 4: Pre-defined Review Prompt & Local Reject Rules */}
+        <TeamPromptAndFilterSection
+          reviewPromptTemplate={team.review_prompt_template}
+          rejectExcludedLabels={team.reject_excluded_labels}
+          rejectExcludedBranches={team.reject_excluded_branches}
+          rejectAllowedAuthors={team.reject_allowed_authors}
+          rejectBlockedAuthors={team.reject_blocked_authors}
+          rejectDisabledProjectIds={team.reject_disabled_project_ids}
+          rejectMaxQueueSize={team.reject_max_queue_size}
+          projects={projects}
+          onPatchTeam={patchTeam}
+        />
       </div>
     );
   }

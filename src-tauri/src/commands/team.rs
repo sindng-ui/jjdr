@@ -53,13 +53,23 @@ pub async fn get_team_status(state: State<'_, AppState>) -> Result<TeamStatusSna
 #[tauri::command]
 pub async fn test_github_auto_review_connection(
     state: State<'_, AppState>,
+    host_override: Option<String>,
 ) -> Result<GithubTestResult, String> {
-    Ok(state.team_poller.test_github_connection(&state.store).await)
+    Ok(state
+        .team_poller
+        .test_github_connection_with_host(&state.store, host_override.as_deref())
+        .await)
 }
 
 #[tauri::command]
-pub async fn detect_team_github_id(state: State<'_, AppState>) -> Result<String, String> {
-    state.team_poller.detect_github_id(&state.store).await
+pub async fn detect_team_github_id(
+    state: State<'_, AppState>,
+    host_override: Option<String>,
+) -> Result<String, String> {
+    state
+        .team_poller
+        .detect_github_id_with_host(&state.store, host_override.as_deref())
+        .await
 }
 
 #[tauri::command]

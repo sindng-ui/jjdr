@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use tokio::process::Command;
 
+use crate::team::identity::normalize_github_host;
 use crate::team::types::{normalize_github_id, split_normalized_repo, GithubTestResult};
 
 const MAX_ETAG_CACHE_ENTRIES: usize = 512;
@@ -96,9 +97,13 @@ pub struct GhUserSearchResponse {
     pub items: Vec<GhRestUser>,
 }
 
+fn canonical_host_key(host: &str) -> String {
+    normalize_github_host(host).unwrap_or_else(|| host.trim().to_ascii_lowercase())
+}
+
 /// Build the REST API base URL for GitHub.com, corporate GHE hosts, or localhost test servers.
 pub fn api_base_url_for_host(host: &str) -> String {
-    let trimmed = host.trim().to_ascii_lowercase();
+    let trimmed = canonical_host_key(host);
     if trimmed == "github.com" {
         "https://api.github.com".to_string()
     } else if trimmed.starts_with("127.0.0.1:") || trimmed.starts_with("localhost:") {
@@ -195,7 +200,7 @@ impl GithubApiClient {
     }
 
     pub async fn resolve_token(&self, host: &str) -> Result<String, String> {
-        let key = host.trim().to_ascii_lowercase();
+        let key = canonical_host_key(host);
         if let Ok(guard) = self.tokens.read() {
             if let Some(tok) = guard.get(&key) {
                 return Ok(tok.clone());
@@ -209,8 +214,9 @@ impl GithubApiClient {
     }
 
     fn invalidate_token(&self, host: &str) {
+        let key = canonical_host_key(host);
         if let Ok(mut guard) = self.tokens.write() {
-            guard.remove(&host.to_ascii_lowercase());
+            guard.remove(&key);
         }
     }
 

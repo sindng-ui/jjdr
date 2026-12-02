@@ -25,6 +25,7 @@ export const REVIEW_PROMPT_VARIABLES = [
 export function createDefaultTeamSettings(): TeamOrchestrationSettings {
   return {
     enabled: false,
+    github_host_override: "",
     github_id_override: "",
     auto_review_paused: false,
     poll_interval_secs: DEFAULT_POLL_INTERVAL_SECS,
@@ -53,6 +54,10 @@ export function normalizeTeamSettings(
   if (!raw) return def;
   return {
     enabled: Boolean(raw.enabled),
+    github_host_override:
+      typeof raw.github_host_override === "string"
+        ? raw.github_host_override
+        : "",
     github_id_override:
       typeof raw.github_id_override === "string" ? raw.github_id_override : "",
     auto_review_paused: Boolean(raw.auto_review_paused),

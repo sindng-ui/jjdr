@@ -665,12 +665,20 @@ export async function getTeamStatus(): Promise<TeamStatusSnapshot> {
   return invoke<TeamStatusSnapshot>("get_team_status");
 }
 
-export async function testGithubAutoReviewConnection(): Promise<GithubTestResult> {
-  return invoke<GithubTestResult>("test_github_auto_review_connection");
+export async function testGithubAutoReviewConnection(
+  hostOverride?: string
+): Promise<GithubTestResult> {
+  return invoke<GithubTestResult>("test_github_auto_review_connection", {
+    hostOverride: hostOverride?.trim() || null,
+  });
 }
 
-export async function detectTeamGithubId(): Promise<string> {
-  return invoke<string>("detect_team_github_id");
+export async function detectTeamGithubId(
+  hostOverride?: string
+): Promise<string> {
+  return invoke<string>("detect_team_github_id", {
+    hostOverride: hostOverride?.trim() || null,
+  });
 }
 
 export async function pollGithubReviewsNow(

@@ -17,7 +17,7 @@ use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
 use crate::team::github_api::{parse_rfc3339_ms, GhRestPull, GhRestReview, GithubApiClient};
-use crate::team::identity::detect_github_id_via_gh;
+use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred_github_host};
 use crate::team::marker::parse_jjdr_review_marker;
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
@@ -340,10 +340,28 @@ impl GithubReviewPoller {
     }
 
     pub async fn detect_github_id(&self, store: &PersistenceStore) -> Result<String, String> {
+        self.detect_github_id_with_host(store, None).await
+    }
+
+    pub async fn detect_github_id_with_host(
+        &self,
+        store: &PersistenceStore,
+        host_override: Option<&str>,
+    ) -> Result<String, String> {
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
         let local_repos = urls_from_scanned_remotes(&scanned);
-        let detected = detect_github_id_via_gh(&local_repos).await?;
+        let team = store.get_settings().await.team;
+        let effective_host_override = host_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let saved = team.github_host_override.trim();
+                (!saved.is_empty()).then_some(saved)
+            });
+
+        let detected =
+            detect_github_id_via_gh_with_host(&local_repos, effective_host_override).await?;
         let repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&detected)).await;
         *self.detected_github_id.write().await = Some(detected.clone());
         {
@@ -365,26 +383,50 @@ impl GithubReviewPoller {
         if let Some(cached) = self.detected_github_id.read().await.clone() {
             return Ok(cached);
         }
-        let detected = detect_github_id_via_gh(repos).await?;
+        let host_override = (!team.github_host_override.trim().is_empty())
+            .then_some(team.github_host_override.as_str());
+        let detected = detect_github_id_via_gh_with_host(repos, host_override).await?;
         *self.detected_github_id.write().await = Some(detected.clone());
         Ok(detected)
     }
 
     pub async fn test_github_connection(&self, store: &PersistenceStore) -> GithubTestResult {
+        self.test_github_connection_with_host(store, None).await
+    }
+
+    pub async fn test_github_connection_with_host(
+        &self,
+        store: &PersistenceStore,
+        host_override: Option<&str>,
+    ) -> GithubTestResult {
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
         let local_repos = urls_from_scanned_remotes(&scanned);
         let team = store.get_settings().await.team;
-        let gh_id = self.resolve_github_id(&team, &local_repos).await.ok();
+
+        let effective_host_override = host_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let saved = team.github_host_override.trim();
+                (!saved.is_empty()).then_some(saved)
+            });
+
+        let gh_id = if local_repos.is_empty() {
+            None
+        } else if let Some(manual) = normalize_github_id(&team.github_id_override) {
+            Some(manual)
+        } else if let Some(cached) = self.detected_github_id.read().await.clone() {
+            Some(cached)
+        } else {
+            detect_github_id_via_gh_with_host(&local_repos, effective_host_override)
+                .await
+                .ok()
+        };
         let watched = urls_from_scanned_remotes_with_forks(&scanned, gh_id.as_deref()).await;
 
-        let preferred_host = watched
-            .iter()
-            .filter_map(|r| r.split('/').next())
-            .find(|h| !h.eq_ignore_ascii_case("github.com"))
-            .or_else(|| watched.first().and_then(|r| r.split('/').next()))
-            .unwrap_or("github.com")
-            .to_string();
+        let preferred_host =
+            resolve_preferred_github_host(effective_host_override, &watched).await;
 
         let res = self.api.test_connection(&preferred_host, watched.len()).await;
         if let Some(ref login) = res.github_id {
