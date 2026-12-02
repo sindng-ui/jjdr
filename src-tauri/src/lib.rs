@@ -39,6 +39,8 @@ use symbols::SymbolIndexStore;
 #[cfg(not(test))]
 use team::author::PromptedPrStore;
 #[cfg(not(test))]
+use team::diagnostics::TeamDiagnosticLog;
+#[cfg(not(test))]
 use team::github_api::GithubApiClient;
 #[cfg(not(test))]
 use team::orchestrator::AutoReviewOrchestrator;
@@ -52,6 +54,7 @@ pub struct AppState {
     pub hub: Arc<TerminalStateHub>,
     pub gemini_bridge: Arc<GeminiBridgeRuntime>,
     pub team_poller: Arc<GithubReviewPoller>,
+    pub team_diagnostics: Arc<TeamDiagnosticLog>,
     pub auto_review: Arc<AutoReviewOrchestrator>,
     pub prompted_prs: Mutex<PromptedPrStore>,
     pub store: Arc<PersistenceStore>,
@@ -78,13 +81,21 @@ pub fn run() {
     let gemini_bridge = GeminiBridgeRuntime::new();
     let store = Arc::new(PersistenceStore::new());
     let github_api = Arc::new(GithubApiClient::new());
-    let team_poller = GithubReviewPoller::new(store.local_dir(), github_api);
+    let team_diagnostics = Arc::new(TeamDiagnosticLog::new());
+    let team_poller = GithubReviewPoller::new(
+        store.local_dir(),
+        github_api.clone(),
+        team_diagnostics.clone(),
+    );
     let prompted_prs = PromptedPrStore::load(store.local_dir());
     let auto_review = AutoReviewOrchestrator::new(
         store.local_dir(),
         store.clone(),
         herdr.clone(),
         hub.clone(),
+        github_api,
+        team_diagnostics.clone(),
+        team_poller.detected_github_id_handle(),
     );
     team_poller.attach_orchestrator_tx(auto_review.event_sender());
     let attach = Arc::new(AttachManager::new());
@@ -97,6 +108,7 @@ pub fn run() {
         hub: hub.clone(),
         gemini_bridge: gemini_bridge.clone(),
         team_poller: team_poller.clone(),
+        team_diagnostics: team_diagnostics.clone(),
         auto_review: auto_review.clone(),
         prompted_prs: Mutex::new(prompted_prs),
         store: store.clone(),
@@ -232,6 +244,8 @@ pub fn run() {
             commands::gemini_bridge::test_gemini_bridge_event,
             commands::gemini_bridge::acknowledge_gemini_session,
             commands::team::get_team_status,
+            commands::team::get_team_diagnostics,
+            commands::team::clear_team_diagnostics,
             commands::team::test_github_auto_review_connection,
             commands::team::detect_team_github_id,
             commands::team::poll_github_reviews_now,
@@ -241,12 +255,13 @@ pub fn run() {
             commands::team::ack_auto_review_job,
             commands::team::cancel_auto_review_job,
             commands::team::rerun_auto_review_as_rereview,
-            commands::team::inspect_pr_for_review_request,
-            commands::team::submit_team_review_request,
-            commands::team::dismiss_pr_review_prompt,
-            commands::team::list_my_open_prs,
-            commands::team::list_authored_team_reviews,
-            commands::team::cancel_authored_team_review,
+            commands::team_author::inspect_pr_for_review_request,
+            commands::team_author::submit_team_review_request,
+            commands::team_author::dismiss_pr_review_prompt,
+            commands::team_author::list_my_open_prs,
+            commands::team_author::list_authored_team_reviews,
+            commands::team_author::cancel_authored_team_review,
+            commands::team_author::rerequest_authored_team_review,
         ])
         .build(tauri::generate_context!())
         .expect("error while building jjdr tauri application");

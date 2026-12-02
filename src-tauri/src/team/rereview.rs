@@ -134,6 +134,10 @@ pub fn merge_local_completed_rereview(
         ) {
             continue;
         }
+        // Unverified ghost completions (e.g. failed without report/comment) must NOT promote round 1 -> 2
+        if job.review_verified == Some(false) {
+            continue;
+        }
         if !job.repo_url.eq_ignore_ascii_case(repo_url) || job.pr_number != pr_number {
             continue;
         }
@@ -259,6 +263,9 @@ mod tests {
             is_rereview: false,
             review_round: 1,
             previous_reviewed_sha: None,
+            requested_at_ms: updated_ms,
+            review_verified: None,
+            completion_evidence: None,
         }
     }
 
@@ -346,6 +353,19 @@ mod tests {
         assert_eq!(rerev.previous_review_count, 2);
         assert_eq!(rerev.review_round, 3);
         assert_eq!(rerev.previous_reviewed_sha.as_deref(), Some("sha_v2"));
+
+        // Unverified ghost completion (`review_verified == Some(false)`) must NOT promote round 1 -> 2
+        let mut ghost = mk_job("ghost", 42, "sha_v1", AutoReviewJobPhase::Acked, 100);
+        ghost.review_verified = Some(false);
+        let not_promoted = merge_local_completed_rereview(
+            RereviewAssessment::default(),
+            &[ghost],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v2",
+        );
+        assert!(!not_promoted.is_rereview);
+        assert_eq!(not_promoted.review_round, 1);
     }
 
     #[test]
@@ -372,6 +392,7 @@ mod tests {
             is_rereview: false,
             review_round: 1,
             previous_reviewed_sha: None,
+            requested_at_ms: 1000,
         };
         let rendered_first =
             render_review_prompt_for_job(&team, &first_req, "jjdr", ".jjdr-review/pr-77.md", None);

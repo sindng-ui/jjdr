@@ -20,6 +20,7 @@ import {
   inspectPrForReviewRequest,
   listAuthoredTeamReviews,
   openExternalUrl,
+  rerequestAuthoredTeamReview,
 } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -109,6 +110,32 @@ export const ZenOutgoingReviewsColumn = React.memo(
         showToast(`GitHub에서 @${reviewerId} 리뷰 요청을 제거했습니다`, "info", 1800);
       } catch (err) {
         showToast(`제거 실패: ${String(err)}`, "error");
+      } finally {
+        setBusyKey(null);
+      }
+    };
+
+    const handleRerequest = async (
+      item: ReviewRequestWithAssignments,
+      reviewerId: string
+    ) => {
+      const key = `rereq:${item.request.request_id}:${reviewerId}`;
+      setBusyKey(key);
+      try {
+        await rerequestAuthoredTeamReview(
+          item.request.repo_url,
+          item.request.pr_number,
+          reviewerId
+        );
+        const refreshed = await listAuthoredTeamReviews();
+        setAuthoredReviews(refreshed);
+        showToast(
+          `PR #${item.request.pr_number} · @${reviewerId}에게 리뷰 재요청 완료`,
+          "success",
+          2200
+        );
+      } catch (err) {
+        showToast(`재요청 실패: ${String(err)}`, "error", 3200);
       } finally {
         setBusyKey(null);
       }
@@ -278,7 +305,10 @@ export const ZenOutgoingReviewsColumn = React.memo(
                 const tone = TONE_STYLE[chip.tone];
                 const isBusy =
                   busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
+                  busyKey === `rereq:${request.request_id}:${a.reviewer_id}` ||
                   busyKey === `pick:${request.request_id}:${a.reviewer_id}`;
+                const isRerequesting =
+                  busyKey === `rereq:${request.request_id}:${a.reviewer_id}`;
                 return (
                   <div
                     key={`${request.request_id}:${a.reviewer_id}`}
@@ -292,6 +322,20 @@ export const ZenOutgoingReviewsColumn = React.memo(
                   >
                     <span className="font-semibold">@{a.reviewer_id}</span>
                     <span>{chip.shortLabel}</span>
+                    {chip.canRerequest && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleRerequest(item, a.reviewer_id)}
+                        title={`@${a.reviewer_id}에게 리뷰 재요청 (동일 커밋 재트리거 포함)`}
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                      >
+                        <RefreshCw
+                          className={`w-2.5 h-2.5 ${isRerequesting ? "animate-spin" : ""}`}
+                        />
+                        <span>Re-req</span>
+                      </button>
+                    )}
                     {chip.canReplace && (
                       <button
                         type="button"

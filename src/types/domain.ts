@@ -187,6 +187,23 @@ export interface TeamStatusSnapshot {
   last_error?: string | null;
 }
 
+export interface TeamDiagnosticEvent {
+  ts_ms: number;
+  source: "poller" | "orchestrator" | "monitor" | "author" | string;
+  kind:
+    | "skipped"
+    | "rerequested"
+    | "cancelled"
+    | "completed"
+    | "failed"
+    | "zombie_recovered"
+    | string;
+  repo_url: string;
+  pr_number: number;
+  reason: string;
+  detail?: string | null;
+}
+
 export interface GithubTestResult {
   ok: boolean;
   latency_ms: number;
@@ -233,6 +250,9 @@ export interface AutoReviewJob {
   is_rereview?: boolean;
   review_round?: number;
   previous_reviewed_sha?: string | null;
+  requested_at_ms?: number;
+  review_verified?: boolean | null;
+  completion_evidence?: "gh_and_md" | "gh_only" | "md_only" | string | null;
 }
 
 export interface AppSettings {
@@ -474,6 +494,9 @@ export interface ReviewRequestPayload {
   is_rereview?: boolean;
   review_round?: number;
   previous_reviewed_sha?: string | null;
+  requested_at_ms?: number;
+  review_verified?: boolean | null;
+  completion_evidence?: "gh_and_md" | "gh_only" | "md_only" | string | null;
 }
 
 export interface ReviewAssignmentView {

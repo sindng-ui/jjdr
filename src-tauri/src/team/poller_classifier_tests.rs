@@ -1,0 +1,380 @@
+use super::*;
+use crate::team::github_api::{GhRestBranchRef, GhRestUser};
+use crate::team::marker::{remove_reviewer_from_jjdr_marker, upsert_jjdr_review_marker};
+
+fn sample_pull(
+    author: &str,
+    reviewers: &[&str],
+    updated_at: &str,
+    head_sha: &str,
+    body: Option<String>,
+) -> GhRestPull {
+    GhRestPull {
+        number: 42,
+        html_url: "https://github.corp.com/org/app/pull/42".into(),
+        title: "Add ETag polling".into(),
+        state: "open".into(),
+        draft: false,
+        body,
+        created_at: updated_at.into(),
+        updated_at: updated_at.into(),
+        user: Some(GhRestUser {
+            login: author.into(),
+            name: None,
+            avatar_url: None,
+        }),
+        base: GhRestBranchRef {
+            ref_name: "main".into(),
+            sha: "base111".into(),
+        },
+        head: GhRestBranchRef {
+            ref_name: "feat/etag".into(),
+            sha: head_sha.into(),
+        },
+        labels: vec![],
+        requested_reviewers: reviewers
+            .iter()
+            .map(|r| GhRestUser {
+                login: (*r).into(),
+                name: None,
+                avatar_url: None,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn requires_jjdr_marker_and_blocks_pre_enable_or_manual_github_requests() {
+    let enabled_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
+    let now_ms = enabled_ms + 60_000;
+
+    // 1. Plain PR requested on GitHub Web (no jjdr hidden marker) -> REJECTED
+    let manual_pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:00:30Z",
+        "head999",
+        Some("Plain PR".into()),
+    );
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &manual_pr,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        false
+    )
+    .is_none());
+
+    // 2. PR with jjdr marker only for bob, while charlie was added on GitHub Web -> bob OK, charlie REJECTED
+    let post_body = upsert_jjdr_review_marker("Summary", &["bob".into()], "head999", enabled_ms + 10_000);
+    let post_pr = sample_pull(
+        "alice",
+        &["bob", "charlie"],
+        "2026-12-01T12:00:10Z",
+        "head999",
+        Some(post_body),
+    );
+    let bob_req = extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &post_pr,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        false,
+    )
+    .expect("bob accepted");
+    assert_eq!(bob_req.requested_at_ms, enabled_ms + 10_000);
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &post_pr,
+        "charlie",
+        now_ms,
+        Some(enabled_ms),
+        false
+    )
+    .is_none());
+
+    // 3. Pre-enable jjdr PR (ts < enabled_ms, same SHA), even if commented later -> REJECTED
+    let pre_body = upsert_jjdr_review_marker("Old PR", &["bob".into()], "head999", enabled_ms - 60_000);
+    let pre_pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:00:45Z",
+        "head999",
+        Some(pre_body.clone()),
+    );
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pre_pr,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        false
+    )
+    .is_none());
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pre_pr,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        true
+    )
+    .is_none());
+
+    // 4. 2nd review round: author pushes new commit `head_v2` after enable -> ACCEPTED
+    let round2_pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:00:45Z",
+        "head_v2",
+        Some(pre_body),
+    );
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &round2_pr,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        false
+    )
+    .is_some());
+
+    // 5. PR was in baseline then explicitly requested via jjdr after enable -> ACCEPTED
+    let retro_body = upsert_jjdr_review_marker(
+        "Created earlier",
+        &["bob".into()],
+        "head999",
+        enabled_ms + 30_000,
+    );
+    let retro_pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:00:30Z",
+        "head999",
+        Some(retro_body),
+    );
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &retro_pr,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        true
+    )
+    .is_some());
+}
+
+#[test]
+fn adding_or_cancelling_another_teammate_never_retriggers_pre_enable_baseline_reviewer() {
+    let enabled_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
+    let now_ms = enabled_ms + 60_000;
+
+    // Bob was requested BEFORE bob enabled Auto-Review -> captured in baseline
+    let body1 = upsert_jjdr_review_marker("Old PR", &["bob".into()], "head999", enabled_ms - 60_000);
+    // Author adds Charlie AFTER bob enabled Auto-Review
+    let body2 = upsert_jjdr_review_marker(&body1, &["charlie".into()], "head999", enabled_ms + 20_000);
+    let pr_with_charlie = sample_pull(
+        "alice",
+        &["bob", "charlie"],
+        "2026-12-01T12:00:20Z",
+        "head999",
+        Some(body2.clone()),
+    );
+    // Bob must stay skipped (his own timestamp is still enabled_ms - 60_000), while Charlie is accepted!
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pr_with_charlie,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        true
+    )
+    .is_none());
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pr_with_charlie,
+        "charlie",
+        now_ms,
+        Some(enabled_ms),
+        false
+    )
+    .is_some());
+
+    // Author later cancels Charlie -> Bob must STILL stay skipped!
+    let body3 = remove_reviewer_from_jjdr_marker(&body2, "charlie", enabled_ms + 40_000);
+    let pr_after_cancel = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:00:40Z",
+        "head999",
+        Some(body3),
+    );
+    assert!(extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pr_after_cancel,
+        "bob",
+        now_ms,
+        Some(enabled_ms),
+        true
+    )
+    .is_none());
+}
+
+#[test]
+fn explicit_same_sha_rerequest_bypasses_already_reviewed_when_newer_than_submission() {
+    let submitted_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
+    let reviews = vec![GhRestReview {
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "COMMENTED".into(),
+        commit_id: Some("sha_v1".into()),
+        submitted_at: Some("2026-12-01T12:00:00Z".into()),
+    }];
+
+    // Request timestamp older than or within 2s of submitted review -> still considered already reviewed
+    assert!(has_already_reviewed_sha_since(&reviews, "bob", "sha_v1", submitted_ms - 5_000));
+    assert!(has_already_reviewed_sha_since(&reviews, "bob", "sha_v1", submitted_ms + 1_000));
+    // Author explicitly re-requested 10s AFTER bob's review -> allowed to run again!
+    assert!(!has_already_reviewed_sha_since(&reviews, "bob", "sha_v1", submitted_ms + 10_000));
+}
+
+#[test]
+fn builds_authored_review_statuses_only_for_jjdr_requested_reviewers() {
+    let plain_pr = sample_pull(
+        "alice",
+        &["formal_lead", "charlie"],
+        "2026-12-01T11:30:00Z",
+        "head999",
+        Some("Normal PR body without jjdr marker".into()),
+    );
+    let reviews = vec![
+        GhRestReview {
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "APPROVED".into(),
+            commit_id: Some("head999".into()),
+            submitted_at: Some("2026-12-01T11:40:00Z".into()),
+        },
+        GhRestReview {
+            user: Some(GhRestUser {
+                login: "charlie".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "CHANGES_REQUESTED".into(),
+            commit_id: Some("oldsha".into()),
+            submitted_at: Some("2026-12-01T11:00:00Z".into()),
+        },
+        GhRestReview {
+            user: Some(GhRestUser {
+                login: "formal_approver".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "APPROVED".into(),
+            commit_id: Some("head999".into()),
+            submitted_at: Some("2026-12-01T11:45:00Z".into()),
+        },
+    ];
+
+    assert!(!has_jjdr_requested_reviewers(&plain_pr));
+    let plain_entry = build_authored_review_entry("github.corp.com/org/app", &plain_pr, &reviews);
+    assert!(plain_entry.assignments.is_empty());
+
+    let marked_body = upsert_jjdr_review_marker(
+        "PR body",
+        &["bob".into(), "charlie".into()],
+        "head999",
+        1_700_000_000_000,
+    );
+    let marked_pr = sample_pull(
+        "alice",
+        &["formal_lead", "charlie"],
+        "2026-12-01T11:30:00Z",
+        "head999",
+        Some(marked_body.clone()),
+    );
+    assert!(has_jjdr_requested_reviewers(&marked_pr));
+
+    let entry = build_authored_review_entry("github.corp.com/org/app", &marked_pr, &reviews);
+    assert_eq!(entry.assignments.len(), 2);
+    assert_eq!(entry.assignments[0].reviewer_id, "bob");
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Approved);
+    assert_eq!(entry.assignments[1].reviewer_id, "charlie");
+    assert_eq!(entry.assignments[1].status, ReviewAssignmentStatus::Requested);
+
+    let removed_body = remove_reviewer_from_jjdr_marker(&marked_body, "charlie", 1_700_000_005_000);
+    let after_remove_pr = sample_pull(
+        "alice",
+        &["formal_lead", "charlie"],
+        "2026-12-01T11:35:00Z",
+        "head999",
+        Some(removed_body),
+    );
+    let after_entry = build_authored_review_entry("github.corp.com/org/app", &after_remove_pr, &reviews);
+    assert_eq!(after_entry.assignments.len(), 1);
+    assert_eq!(after_entry.assignments[0].reviewer_id, "bob");
+
+    assert!(has_already_reviewed_sha(&reviews, "bob", "head999"));
+    assert!(!has_already_reviewed_sha(&reviews, "charlie", "head999"));
+}
+
+#[test]
+fn omits_jjdr_marked_reviewer_who_was_unrequested_without_submitting_review() {
+    let body = upsert_jjdr_review_marker("PR", &["ghost".into()], "head999", 1_700_000_000_000);
+    let pr = sample_pull("alice", &["formal_only"], "2026-12-01T11:30:00Z", "head999", Some(body));
+    let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &[]);
+    assert!(entry.assignments.is_empty());
+}
+
+#[test]
+fn does_not_cancel_in_flight_job_when_reviewer_just_submitted_review_comment() {
+    let open_pr = sample_pull("alice", &[], "2026-12-01T12:10:00Z", "sha_v2", None);
+    let submitted_v2 = vec![GhRestReview {
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "COMMENTED".into(),
+        commit_id: Some("sha_v2".into()),
+        submitted_at: Some("2026-12-01T12:09:50Z".into()),
+    }];
+
+    assert!(!should_cancel_dropped_incoming_review(
+        Some(&open_pr),
+        &submitted_v2,
+        "bob",
+        Some("sha_v2")
+    ));
+
+    let newer_pr = sample_pull("alice", &[], "2026-12-01T12:11:00Z", "sha_v3", None);
+    assert!(!should_cancel_dropped_incoming_review(
+        Some(&newer_pr),
+        &submitted_v2,
+        "bob",
+        Some("sha_v2")
+    ));
+
+    assert!(should_cancel_dropped_incoming_review(
+        Some(&open_pr),
+        &[],
+        "bob",
+        Some("sha_v2")
+    ));
+
+    assert!(should_cancel_dropped_incoming_review(
+        None,
+        &submitted_v2,
+        "bob",
+        Some("sha_v2")
+    ));
+}

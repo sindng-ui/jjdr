@@ -1,12 +1,17 @@
 pub mod author;
 pub mod baseline;
+pub mod completion;
+pub mod diagnostics;
+pub mod dismissed;
 pub mod github_api;
 pub mod identity;
 pub mod jobs;
+pub mod launcher;
 pub mod lifecycle;
 pub mod manual_rereview;
 pub mod marker;
 pub mod model_routing;
+pub mod monitor;
 pub mod orchestrator;
 pub mod poller;
 pub mod poller_classifier;
@@ -18,6 +23,7 @@ pub mod rereview;
 pub mod reviewers;
 pub mod types;
 
+pub use diagnostics::TeamDiagnosticEvent;
 pub use types::{
     GithubReviewerCandidate, GithubTestResult, RejectReason, ReviewAssignmentStatus,
     ReviewAssignmentView, ReviewRequestPayload, ReviewRequestWithAssignments, TeamStatusSnapshot,

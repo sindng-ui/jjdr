@@ -14,6 +14,7 @@ use crate::store::projects::PersistenceStore;
 use crate::store::team_settings::TeamOrchestrationSettings;
 #[cfg(not(test))]
 use crate::team::baseline::{AutoReviewBaselineStore, BASELINE_CLOCK_SKEW_GRACE_MS};
+use crate::team::diagnostics::TeamDiagnosticLog;
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
 use crate::team::github_api::{GhRestPull, GhRestReview, GithubApiClient};
@@ -22,7 +23,8 @@ use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred
 use crate::team::marker::parse_jjdr_review_marker;
 pub use crate::team::poller_classifier::{
     build_authored_review_entry, extract_incoming_request_for_me, has_already_reviewed_sha,
-    has_jjdr_requested_reviewers, should_cancel_dropped_incoming_review,
+    has_already_reviewed_sha_since, has_jjdr_requested_reviewers,
+    should_cancel_dropped_incoming_review,
 };
 #[cfg(not(test))]
 use crate::team::rereview::assess_github_rereview;
@@ -53,8 +55,10 @@ pub enum PollerOrchestratorEvent {
 /// Background GitHub / GHE ETag polling runtime for automated team PR reviews.
 pub struct GithubReviewPoller {
     api: Arc<GithubApiClient>,
+    #[allow(dead_code)]
+    diagnostics: Arc<TeamDiagnosticLog>,
     snapshot: RwLock<TeamStatusSnapshot>,
-    detected_github_id: RwLock<Option<String>>,
+    detected_github_id: Arc<RwLock<Option<String>>>,
     /// Per-repo latest open pulls snapshot cached in memory so `304 Not Modified` preserves state.
     #[allow(dead_code)]
     pulls_by_repo: RwLock<HashMap<String, Vec<GhRestPull>>>,
@@ -78,10 +82,15 @@ pub struct GithubReviewPoller {
 
 impl GithubReviewPoller {
     #[allow(unused_variables)]
-    pub fn new(config_dir: &Path, api: Arc<GithubApiClient>) -> Arc<Self> {
+    pub fn new(
+        config_dir: &Path,
+        api: Arc<GithubApiClient>,
+        diagnostics: Arc<TeamDiagnosticLog>,
+    ) -> Arc<Self> {
         let (wakeup_tx, wakeup_rx) = watch::channel(0u64);
         Arc::new(Self {
             api,
+            diagnostics,
             snapshot: RwLock::new(TeamStatusSnapshot {
                 enabled: false,
                 state: "disabled".to_string(),
@@ -95,7 +104,7 @@ impl GithubReviewPoller {
                 rate_limit_reset_ms: None,
                 last_error: None,
             }),
-            detected_github_id: RwLock::new(None),
+            detected_github_id: Arc::new(RwLock::new(None)),
             pulls_by_repo: RwLock::new(HashMap::new()),
             reviews_by_pr: RwLock::new(HashMap::new()),
             authored_reviews: RwLock::new(Vec::new()),
@@ -107,6 +116,10 @@ impl GithubReviewPoller {
             wakeup_tx,
             wakeup_rx,
         })
+    }
+
+    pub fn detected_github_id_handle(&self) -> Arc<RwLock<Option<String>>> {
+        Arc::clone(&self.detected_github_id)
     }
 
     pub fn api(&self) -> &Arc<GithubApiClient> {
@@ -377,7 +390,10 @@ impl GithubReviewPoller {
                             .body
                             .as_deref()
                             .and_then(parse_jjdr_review_marker)
-                            .map(|m| m.ts > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS)
+                            .map(|m| {
+                                m.effective_ts_for(&github_id)
+                                    > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS
+                            })
                             .unwrap_or(false);
                         if !is_clearly_post_enable {
                             bl.record_skipped(repo_url, pr.number, &pr.head.sha);
@@ -440,17 +456,48 @@ impl GithubReviewPoller {
                     Some(cutoff_ms),
                     is_baseline_skipped,
                 ) else {
+                    let skip_reason = match pr.body.as_deref().and_then(parse_jjdr_review_marker) {
+                        None => "no_jjdr_marker",
+                        Some(ref m) if !m.includes_reviewer(&github_id) => "not_in_jjdr_marker",
+                        Some(_) if is_baseline_skipped => "pre_enable_baseline",
+                        Some(_) => "before_enable_cutoff",
+                    };
+                    self.diagnostics.record(
+                        "poller",
+                        "skipped",
+                        repo_url,
+                        pr.number,
+                        skip_reason,
+                        Some(format!("SHA {}", pr.head.sha.chars().take(8).collect::<String>())),
+                    );
                     continue;
                 };
 
-                // Check if I already reviewed this exact commit on GitHub Web / another PC
+                // Check if I already reviewed this exact commit (unless author explicitly re-requested afterwards)
                 let reviews = self
                     .fetch_pr_reviews_cached(repo_url, pr.number)
                     .await;
-                if has_already_reviewed_sha(&reviews, &github_id, &payload.head_sha) {
+                if has_already_reviewed_sha_since(
+                    &reviews,
+                    &github_id,
+                    &payload.head_sha,
+                    payload.requested_at_ms,
+                ) {
                     debug!(
                         "Skipping PR #{} ({}): @{} already reviewed SHA {}",
                         payload.pr_number, repo_url, github_id, payload.head_sha
+                    );
+                    self.diagnostics.record(
+                        "poller",
+                        "skipped",
+                        repo_url,
+                        payload.pr_number,
+                        "already_reviewed_sha",
+                        Some(format!(
+                            "@{} 이미 커밋 {} 리뷰 완료",
+                            github_id,
+                            payload.head_sha.chars().take(8).collect::<String>()
+                        )),
                     );
                     continue;
                 }

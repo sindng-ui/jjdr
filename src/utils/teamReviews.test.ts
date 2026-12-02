@@ -3,6 +3,7 @@ import {
   detectPrCreatedSignal,
   findAuthoredReviewForCard,
   formatAssignmentChip,
+  formatCompletionEvidenceBadge,
   mergeAndSortReviewerCandidates,
   normalizeRepoKey,
 } from "./teamReviews";
@@ -105,6 +106,26 @@ describe("teamReviews utilities", () => {
     });
     expect(changes.tone).toBe("action");
     expect(changes.shortLabel).toBe("Changes");
+    expect(changes.canRerequest).toBe(true);
+    expect(req.canRerequest).toBe(true);
+    expect(approved.canRerequest).toBe(true);
+  });
+
+  it("formats verified completion evidence badges for GH Posted vs Local MD", () => {
+    expect(formatCompletionEvidenceBadge("gh_and_md")).toMatchObject({
+      label: "GH Posted",
+      tone: "ready",
+    });
+    expect(formatCompletionEvidenceBadge("gh_only")).toMatchObject({
+      label: "GH Posted",
+      tone: "ready",
+    });
+    expect(formatCompletionEvidenceBadge("md_only")).toMatchObject({
+      label: "Local MD",
+      tone: "warn",
+    });
+    expect(formatCompletionEvidenceBadge(null)).toBeNull();
+    expect(formatCompletionEvidenceBadge(undefined)).toBeNull();
   });
 
   it("matches authored review by PR number or branch and normalizes repo URLs", () => {

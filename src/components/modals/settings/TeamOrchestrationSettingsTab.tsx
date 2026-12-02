@@ -22,6 +22,7 @@ import type {
 } from "../../../types/domain";
 import { TeamWorkerAiSection } from "./TeamWorkerAiSection";
 import { TeamPromptAndFilterSection } from "./TeamPromptAndFilterSection";
+import { TeamDiagnosticsSection } from "./TeamDiagnosticsSection";
 
 interface TeamOrchestrationSettingsTabProps {
   draft: AppSettings;
@@ -444,6 +445,9 @@ export const TeamOrchestrationSettingsTab = React.memo(
           projects={projects}
           onPatchTeam={patchTeam}
         />
+
+        {/* Section 5: On-demand Auto-Review Diagnostics Ring Buffer */}
+        <TeamDiagnosticsSection />
       </div>
     );
   }

@@ -170,6 +170,10 @@ pub struct ReviewRequestPayload {
     /// Most recent commit SHA previously reviewed by my GitHub ID on this PR (if known).
     #[serde(default)]
     pub previous_reviewed_sha: Option<String>,
+    /// Per-reviewer explicit `jjdr` request timestamp (epoch ms) from the PR body marker.
+    /// Used to distinguish explicit same-SHA re-requests from already-completed/dismissed runs.
+    #[serde(default)]
+    pub requested_at_ms: i64,
 }
 
 /// Standardized local reject reasons for Layer-2 filtering.

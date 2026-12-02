@@ -1,0 +1,379 @@
+#[cfg(not(test))]
+use std::path::Path;
+#[cfg(not(test))]
+use std::sync::Arc;
+#[cfg(not(test))]
+use std::time::{Duration, Instant};
+
+#[cfg(not(test))]
+use chrono::Utc;
+#[cfg(not(test))]
+use serde_json::json;
+#[cfg(not(test))]
+use tauri::AppHandle;
+#[cfg(not(test))]
+use tracing::{info, warn};
+
+#[cfg(not(test))]
+use crate::git::inspect::run_git;
+#[cfg(not(test))]
+use crate::team::completion::{
+    classify_terminal_outcome, has_gh_issue_comment_evidence, has_gh_review_evidence,
+    TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS, ZOMBIE_MISSING_TERMINAL_SECS,
+};
+#[cfg(not(test))]
+use crate::team::github_api::EtagFetch;
+#[cfg(not(test))]
+use crate::team::jobs::{count_queued_jobs, AutoReviewJob, AutoReviewJobPhase};
+#[cfg(not(test))]
+use crate::team::orchestrator::AutoReviewOrchestrator;
+#[cfg(not(test))]
+use crate::team::reject::{
+    detect_folder_trust_prompt, detect_quota_exhausted, normalize_model_flag_value,
+};
+#[cfg(not(test))]
+use crate::team::report_archive::report_file_is_substantive;
+
+#[cfg(not(test))]
+impl AutoReviewOrchestrator {
+    pub(crate) async fn poll_active_jobs(self: &Arc<Self>, app: &AppHandle) {
+        let team = self.store.get_settings().await.team;
+
+        let reviewing: Vec<AutoReviewJob> = self
+            .jobs
+            .lock()
+            .map(|g| {
+                g.jobs()
+                    .iter()
+                    .filter(|j| j.phase == AutoReviewJobPhase::Reviewing)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for job in reviewing {
+            let Some(ref addr) = job.terminal_address else {
+                continue;
+            };
+            let (term_opt, preview_opt) = self.hub.get_terminal_and_preview(addr).await;
+
+            // 0. Zombie terminal recovery when `term == None` persists for >= 10s
+            let Some(term) = term_opt.as_ref() else {
+                let expired = self
+                    .missing_terminal_since
+                    .lock()
+                    .ok()
+                    .map(|mut map| {
+                        let first_seen = map
+                            .entry(job.request_id.clone())
+                            .or_insert_with(Instant::now);
+                        first_seen.elapsed() >= Duration::from_secs(ZOMBIE_MISSING_TERMINAL_SECS)
+                    })
+                    .unwrap_or(false);
+                if expired {
+                    if let Ok(mut map) = self.missing_terminal_since.lock() {
+                        map.remove(&job.request_id);
+                    }
+                    let report_ok = report_file_is_substantive(job.report_path.as_deref());
+                    let gh_ok = self.check_github_review_evidence(&job, &team).await;
+                    if report_ok || gh_ok {
+                        let evidence = match (gh_ok, report_ok) {
+                            (true, true) => "gh_and_md",
+                            (true, false) => "gh_only",
+                            (false, true) => "md_only",
+                            (false, false) => unreachable!(),
+                        };
+                        info!(
+                            "Recovered missing terminal for PR #{} ({}) with verified evidence={}",
+                            job.pr_number, job.request_id, evidence
+                        );
+                        self.diagnostics.record(
+                            "monitor",
+                            "zombie_recovered",
+                            &job.repo_url,
+                            job.pr_number,
+                            evidence,
+                            Some("터미널 연결 유실 후 리뷰 산출물 확인되어 완료 복구".to_string()),
+                        );
+                        self.mark_job_verified_complete(app, &job, evidence, false, None, &team)
+                            .await;
+                    } else {
+                        let msg =
+                            "리뷰 터미널 세션 연결이 유실되었습니다 (산출물 없음).".to_string();
+                        self.diagnostics.record(
+                            "monitor",
+                            "zombie_recovered",
+                            &job.repo_url,
+                            job.pr_number,
+                            "terminal_lost",
+                            Some(msg.clone()),
+                        );
+                        self.fail_job(app, &job, msg).await;
+                    }
+                }
+                continue;
+            };
+
+            if let Ok(mut map) = self.missing_terminal_since.lock() {
+                map.remove(&job.request_id);
+            }
+
+            let preview_lines: Vec<String> = preview_opt.map(|p| p.lines).unwrap_or_default();
+            let status_msg = term.status.as_ref().and_then(|s| s.msg.as_deref());
+            let status_state = term
+                .status
+                .as_ref()
+                .map(|s| s.state.as_str())
+                .unwrap_or("");
+            let is_finished = term.state != "live";
+
+            // 1. Auto-confirm Folder Trust prompt on our own ephemeral detached PR worktree
+            if !is_finished && detect_folder_trust_prompt(status_msg, &preview_lines) {
+                let should_send = self
+                    .trust_attempts
+                    .lock()
+                    .ok()
+                    .map(|mut map| {
+                        let entry = map
+                            .entry(job.request_id.clone())
+                            .or_insert((0, Instant::now() - Duration::from_secs(30)));
+                        if entry.0 < 2 && entry.1.elapsed() >= Duration::from_secs(5) {
+                            entry.0 += 1;
+                            entry.1 = Instant::now();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if should_send {
+                    info!(
+                        "Auto-confirming Folder Trust prompt for ephemeral auto-review PR #{} ({})",
+                        job.pr_number, addr
+                    );
+                    let _ = self
+                        .herdr
+                        .call(
+                            "terminal.keys",
+                            json!({ "terminal": addr, "keys": ["Enter"] }),
+                        )
+                        .await;
+                    self.hub.notify_gemini_user_approved(addr).await;
+                    continue;
+                }
+            }
+
+            // 2. Check for rate-limit / quota exhaustion -> automatic 1-time Fallback AI switch
+            if let Some(quota_msg) = detect_quota_exhausted(status_msg, &preview_lines) {
+                if !job.fallback_used && !team.fallback_agent.trim().is_empty() {
+                    info!(
+                        "Quota exhausted on {} for PR #{}; switching to fallback {}",
+                        job.agent_id, job.pr_number, team.fallback_agent
+                    );
+                    self.trigger_fallback_ai(
+                        app,
+                        &job,
+                        &team.fallback_agent,
+                        &team.fallback_model,
+                    )
+                    .await;
+                    continue;
+                } else {
+                    let msg = format!("AI quota exhausted: {}", quota_msg);
+                    self.diagnostics.record(
+                        "monitor",
+                        "failed",
+                        &job.repo_url,
+                        job.pr_number,
+                        "quota_exhausted",
+                        Some(msg.clone()),
+                    );
+                    self.fail_job(app, &job, msg).await;
+                    continue;
+                }
+            }
+
+            // 3. Only verify completion when terminal actually exited, errored, or settled into `done`
+            let elapsed_ms = Utc::now()
+                .timestamp_millis()
+                .saturating_sub(job.updated_ms.max(job.created_ms));
+            let candidate_terminal = is_finished
+                || status_state.eq_ignore_ascii_case("error")
+                || (status_state == "done" && elapsed_ms >= MIN_LIVE_DONE_AGE_MS);
+            if !candidate_terminal {
+                continue;
+            }
+
+            let report_ok = report_file_is_substantive(job.report_path.as_deref());
+            // One-shot GitHub verification ONLY at completion transition (zero cost while running)
+            let gh_ok = self.check_github_review_evidence(&job, &team).await;
+
+            match classify_terminal_outcome(
+                is_finished,
+                term.exit_code,
+                term.signal,
+                status_state,
+                status_msg,
+                &preview_lines,
+                elapsed_ms,
+                report_ok,
+                gh_ok,
+            ) {
+                TerminalCompletionOutcome::StillRunning => {}
+                TerminalCompletionOutcome::VerifiedComplete {
+                    evidence,
+                    allow_immediate_ack,
+                    warning,
+                } => {
+                    self.diagnostics.record(
+                        "monitor",
+                        "completed",
+                        &job.repo_url,
+                        job.pr_number,
+                        evidence,
+                        warning.clone(),
+                    );
+                    self.mark_job_verified_complete(
+                        app,
+                        &job,
+                        evidence,
+                        allow_immediate_ack,
+                        warning,
+                        &team,
+                    )
+                    .await;
+                }
+                TerminalCompletionOutcome::Failed { reason } => {
+                    warn!(
+                        "Auto-review PR #{} ({}) failed completion verification: {}",
+                        job.pr_number, job.request_id, reason
+                    );
+                    self.diagnostics.record(
+                        "monitor",
+                        "failed",
+                        &job.repo_url,
+                        job.pr_number,
+                        "verification_failed",
+                        Some(reason.clone()),
+                    );
+                    self.fail_job(app, &job, reason).await;
+                }
+            }
+        }
+
+        if !team.auto_review_paused {
+            let has_queued = self
+                .jobs
+                .lock()
+                .map(|g| count_queued_jobs(g.jobs()) > 0)
+                .unwrap_or(false);
+            if has_queued {
+                self.trigger_dispatch_next_queued(app);
+            }
+        }
+    }
+
+    async fn check_github_review_evidence(
+        &self,
+        job: &AutoReviewJob,
+        team: &crate::store::team_settings::TeamOrchestrationSettings,
+    ) -> bool {
+        let Some(my_id) = self.resolve_effective_github_id(team).await else {
+            return false;
+        };
+        let since_ms = job.created_ms;
+
+        if let Ok(EtagFetch::Modified(reviews)) = self
+            .api
+            .fetch_pr_reviews_with_etag(&job.repo_url, job.pr_number, false)
+            .await
+        {
+            if has_gh_review_evidence(&reviews, &my_id, &job.head_sha, since_ms) {
+                return true;
+            }
+        }
+
+        if let Ok(comments) = self
+            .api
+            .fetch_pr_issue_comments(&job.repo_url, job.pr_number)
+            .await
+        {
+            if has_gh_issue_comment_evidence(&comments, &my_id, since_ms) {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    async fn mark_job_verified_complete(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        evidence: &str,
+        allow_immediate_ack: bool,
+        warning: Option<String>,
+        team: &crate::store::team_settings::TeamOrchestrationSettings,
+    ) {
+        let mut updated = job.clone();
+        updated.phase = AutoReviewJobPhase::ReadyForAck;
+        updated.review_verified = Some(true);
+        updated.completion_evidence = Some(evidence.to_string());
+        updated.last_error = warning;
+        updated.updated_ms = Utc::now().timestamp_millis();
+        if let Ok(mut guard) = self.jobs.lock() {
+            guard.upsert(updated.clone());
+        }
+        self.emit_jobs(app);
+
+        if allow_immediate_ack && team.ack_teardown_mode == "immediate" {
+            self.ack_job(app, &updated.request_id).await;
+        } else {
+            self.trigger_dispatch_next_queued(app);
+        }
+    }
+
+    pub(crate) async fn trigger_fallback_ai(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        fallback_agent: &str,
+        fallback_model: &str,
+    ) {
+        if let Some(ref addr) = job.terminal_address {
+            let _ = self
+                .herdr
+                .call("terminal.kill", json!({ "terminal": addr }))
+                .await;
+            let _ = self
+                .herdr
+                .call("terminal.rm", json!({ "terminal": addr }))
+                .await;
+        }
+        if let Some(ref wt) = job.worktree_path {
+            let _ = run_git(Path::new(wt), &["checkout", "--", "."]).await;
+        }
+        // Remove any partial untracked report left behind by the rate-limited primary AI
+        if let Some(ref report) = job.report_path {
+            let _ = std::fs::remove_file(report);
+        }
+        let mut next = job.clone();
+        next.agent_id = fallback_agent.trim().to_string();
+        next.model = normalize_model_flag_value(fallback_model);
+        next.fallback_used = true;
+        next.terminal_address = None;
+        next.updated_ms = Utc::now().timestamp_millis();
+        if let Ok(mut guard) = self.jobs.lock() {
+            guard.upsert(next);
+        }
+        self.emit_jobs(app);
+
+        self.launch_job(
+            app,
+            &job.request_id,
+            true,
+            Some("Previous AI hit rate limit/quota. Check existing comments on this PR first to avoid duplicates, then complete the review."),
+        )
+        .await;
+    }
+}

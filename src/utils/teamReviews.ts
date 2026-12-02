@@ -19,6 +19,41 @@ export interface AssignmentChipInfo {
   tooltip: string;
   canReplace: boolean;
   canCancel: boolean;
+  canRerequest: boolean;
+}
+
+export interface CompletionEvidenceBadge {
+  label: string;
+  tone: "ready" | "warn";
+  tooltip: string;
+}
+
+/** Format verified completion evidence badge (`GH Posted` vs `Local MD`) for Incoming Review cards. */
+export function formatCompletionEvidenceBadge(
+  evidence?: string | null
+): CompletionEvidenceBadge | null {
+  switch (evidence) {
+    case "gh_and_md":
+      return {
+        label: "GH Posted",
+        tone: "ready",
+        tooltip: "GitHub PR 리뷰/코멘트 등록 및 로컬 마크다운 리포트가 모두 확인되었습니다",
+      };
+    case "gh_only":
+      return {
+        label: "GH Posted",
+        tone: "ready",
+        tooltip: "GitHub PR에 리뷰/코멘트가 정상 등록되었습니다",
+      };
+    case "md_only":
+      return {
+        label: "Local MD",
+        tone: "warn",
+        tooltip: "로컬 마크다운 리포트는 생성되었으나 GitHub 리뷰 제출이 아직 확인되지 않았습니다",
+      };
+    default:
+      return null;
+  }
 }
 
 const PR_URL_RE =
@@ -288,6 +323,7 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
         tooltip: `@${a.reviewer_id} is currently requested via jjdr on GitHub`,
         canReplace: true,
         canCancel: true,
+        canRerequest: true,
       };
     case "approved":
       return {
@@ -299,6 +335,7 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
         tooltip: `@${a.reviewer_id} approved this PR${a.detail ? ` (${a.detail})` : ""}`,
         canReplace: false,
         canCancel: false,
+        canRerequest: true,
       };
     case "changes_requested":
       return {
@@ -310,6 +347,7 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
         tooltip: `@${a.reviewer_id} requested changes${a.detail ? ` (${a.detail})` : ""}`,
         canReplace: false,
         canCancel: false,
+        canRerequest: true,
       };
     case "commented":
       return {
@@ -321,6 +359,7 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
         tooltip: `@${a.reviewer_id} posted review comments${a.detail ? ` (${a.detail})` : ""}`,
         canReplace: false,
         canCancel: false,
+        canRerequest: true,
       };
     case "dismissed":
     default:
@@ -333,6 +372,7 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
         tooltip: `@${a.reviewer_id}'s previous review was dismissed`,
         canReplace: true,
         canCancel: false,
+        canRerequest: true,
       };
   }
 }

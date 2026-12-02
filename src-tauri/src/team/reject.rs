@@ -322,7 +322,7 @@ pub fn detect_quota_exhausted(status_msg: Option<&str>, preview_lines: &[String]
     if let Some(m) = status_msg {
         candidates.push(m);
     }
-    for line in preview_lines.iter().rev().take(12) {
+    for line in preview_lines.iter().rev().take(30) {
         let trimmed = line.trim();
         if trimmed.is_empty()
             || trimmed.starts_with('+')
@@ -376,6 +376,7 @@ mod tests {
             is_rereview: false,
             review_round: 1,
             previous_reviewed_sha: None,
+            requested_at_ms: 1000,
         }
     }
 

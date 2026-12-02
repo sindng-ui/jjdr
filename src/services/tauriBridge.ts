@@ -28,6 +28,7 @@ import type {
   SymbolCacheStats,
   SymbolIndexStatus,
   SymbolMatch,
+  TeamDiagnosticEvent,
   TeamStatusSnapshot,
   TemplateInfo,
   TermClosedEvent,
@@ -665,6 +666,14 @@ export async function getTeamStatus(): Promise<TeamStatusSnapshot> {
   return invoke<TeamStatusSnapshot>("get_team_status");
 }
 
+export async function getTeamDiagnostics(): Promise<TeamDiagnosticEvent[]> {
+  return invoke<TeamDiagnosticEvent[]>("get_team_diagnostics");
+}
+
+export async function clearTeamDiagnostics(): Promise<void> {
+  return invoke<void>("clear_team_diagnostics");
+}
+
 export async function testGithubAutoReviewConnection(
   hostOverride?: string
 ): Promise<GithubTestResult> {
@@ -811,6 +820,18 @@ export async function cancelAuthoredTeamReview(
   reviewerId: string
 ): Promise<void> {
   return invoke<void>("cancel_authored_team_review", {
+    repoUrl,
+    prNumber,
+    reviewerId,
+  });
+}
+
+export async function rerequestAuthoredTeamReview(
+  repoUrl: string,
+  prNumber: number,
+  reviewerId: string
+): Promise<void> {
+  return invoke<void>("rerequest_authored_team_review", {
     repoUrl,
     prNumber,
     reviewerId,

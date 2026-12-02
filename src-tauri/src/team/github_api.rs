@@ -92,6 +92,16 @@ pub struct GhRestReview {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct GhRestIssueComment {
+    #[serde(default)]
+    pub user: Option<GhRestUser>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct GhUserSearchResponse {
     #[serde(default)]
     pub items: Vec<GhRestUser>,
@@ -349,6 +359,29 @@ impl GithubApiClient {
             base, owner, repo, pr_number
         );
         self.get_json_with_etag(&host, &url, use_etag).await
+    }
+
+    /// One-shot fetch of recent PR issue comments (`gh pr comment` path) used ONLY at job
+    /// completion verification time (never inside periodic polling loops).
+    pub async fn fetch_pr_issue_comments(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+    ) -> Result<Vec<GhRestIssueComment>, String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let url = format!(
+            "{}/repos/{}/{}/issues/{}/comments?per_page=30&sort=updated&direction=desc",
+            base, owner, repo, pr_number
+        );
+        match self
+            .get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &url, false)
+            .await?
+        {
+            EtagFetch::Modified(list) => Ok(list),
+            EtagFetch::NotModified => Ok(Vec::new()),
+        }
     }
 
     pub async fn fetch_collaborators_or_assignees(

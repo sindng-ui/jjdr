@@ -10,6 +10,7 @@ import {
 import type { AutoReviewJob } from "../../types/domain";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { formatElapsed } from "../../utils/format";
+import { formatCompletionEvidenceBadge } from "../../utils/teamReviews";
 
 const PHASE_META: Record<
   string,
@@ -92,6 +93,10 @@ export const ZenIncomingReviewCard = React.memo(
       job.phase === "ready_for_ack" ||
       job.phase === "acked" ||
       job.phase === "failed";
+    const evidenceBadge =
+      job.phase === "ready_for_ack" || job.phase === "acked"
+        ? formatCompletionEvidenceBadge(job.completion_evidence)
+        : null;
 
     return (
       <div
@@ -126,6 +131,29 @@ export const ZenIncomingReviewCard = React.memo(
                 />
                 {meta.label}
               </span>
+              {evidenceBadge && (
+                <span
+                  className="inline-flex items-center text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full"
+                  style={{
+                    background:
+                      evidenceBadge.tone === "ready"
+                        ? "var(--ready-soft)"
+                        : "var(--warn-soft)",
+                    border: `1px solid ${
+                      evidenceBadge.tone === "ready"
+                        ? "var(--ready-border)"
+                        : "var(--warn-border)"
+                    }`,
+                    color:
+                      evidenceBadge.tone === "ready"
+                        ? "var(--ready-fg)"
+                        : "var(--warn-fg)",
+                  }}
+                  title={evidenceBadge.tooltip}
+                >
+                  {evidenceBadge.label}
+                </span>
+              )}
               {job.is_rereview && (
                 <span
                   className="inline-flex items-center text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full"

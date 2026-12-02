@@ -1,0 +1,343 @@
+use crate::team::github_api::{parse_rfc3339_ms, GhRestIssueComment, GhRestReview};
+use crate::team::types::normalize_github_id;
+
+/// Minimum elapsed time (ms) after launch before accepting a live terminal's `done` status,
+/// preventing immediate startup idle/done spikes from prematurely closing a review.
+pub const MIN_LIVE_DONE_AGE_MS: i64 = 4_000;
+/// Grace period (secs) before treating a vanished terminal (`term == None`) as a zombie session.
+pub const ZOMBIE_MISSING_TERMINAL_SECS: u64 = 10;
+/// Margin (ms) before job creation to match a GitHub review/comment posted during this job run.
+const EVIDENCE_TIME_MARGIN_MS: i64 = 10_000;
+
+/// Pure deterministic outcome for evaluating a reviewing job's terminal state at completion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalCompletionOutcome {
+    StillRunning,
+    VerifiedComplete {
+        evidence: &'static str,
+        allow_immediate_ack: bool,
+        warning: Option<String>,
+    },
+    Failed {
+        reason: String,
+    },
+}
+
+/// Extract a concise error snippet from the tail of terminal preview lines when a worker crashes.
+pub fn extract_error_snippet(status_msg: Option<&str>, preview_lines: &[String]) -> Option<String> {
+    if let Some(msg) = status_msg.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(msg.chars().take(180).collect());
+    }
+    for line in preview_lines.iter().rev().take(20) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if low.contains("error")
+            || low.contains("failed")
+            || low.contains("exception")
+            || low.contains("unauthorized")
+            || low.contains("forbidden")
+            || low.contains("not found")
+            || low.contains("invalid")
+        {
+            return Some(trimmed.chars().take(180).collect());
+        }
+    }
+    preview_lines
+        .iter()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .map(|l| l.trim().chars().take(180).collect())
+}
+
+/// Returns true if `my_github_id` submitted a GitHub PR review on `head_sha` at/after `since_ms`
+/// (or any substantive review on `head_sha` when `since_ms <= 0`).
+pub fn has_gh_review_evidence(
+    reviews: &[GhRestReview],
+    my_github_id: &str,
+    head_sha: &str,
+    since_ms: i64,
+) -> bool {
+    let Some(my_norm) = normalize_github_id(my_github_id) else {
+        return false;
+    };
+    let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
+    reviews.iter().any(|r| {
+        let same_user = r
+            .user
+            .as_ref()
+            .and_then(|u| normalize_github_id(&u.login))
+            .as_deref()
+            == Some(my_norm.as_str());
+        let substantive = matches!(
+            r.state.trim().to_ascii_uppercase().as_str(),
+            "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"
+        );
+        if !same_user || !substantive {
+            return false;
+        }
+        let same_sha = r
+            .commit_id
+            .as_deref()
+            .map(|c| c.eq_ignore_ascii_case(head_sha))
+            .unwrap_or(false);
+        let recent = r
+            .submitted_at
+            .as_deref()
+            .and_then(parse_rfc3339_ms)
+            .map(|ts| ts >= floor_ms)
+            .unwrap_or(false);
+        same_sha && (since_ms <= 0 || recent)
+    })
+}
+
+/// Returns true if `my_github_id` posted a PR issue comment (`gh pr comment`) at/after `since_ms`.
+pub fn has_gh_issue_comment_evidence(
+    comments: &[GhRestIssueComment],
+    my_github_id: &str,
+    since_ms: i64,
+) -> bool {
+    let Some(my_norm) = normalize_github_id(my_github_id) else {
+        return false;
+    };
+    let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
+    comments.iter().any(|c| {
+        let same_user = c
+            .user
+            .as_ref()
+            .and_then(|u| normalize_github_id(&u.login))
+            .as_deref()
+            == Some(my_norm.as_str());
+        if !same_user {
+            return false;
+        }
+        let ts = parse_rfc3339_ms(&c.updated_at)
+            .or_else(|| parse_rfc3339_ms(&c.created_at))
+            .unwrap_or(0);
+        ts >= floor_ms
+    })
+}
+
+/// Pure verifier preventing "ghost completions" where an AI CLI exits or goes idle without
+/// writing a review report or posting a GitHub review/comment.
+#[allow(clippy::too_many_arguments)]
+pub fn classify_terminal_outcome(
+    is_finished: bool,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    status_state: &str,
+    status_msg: Option<&str>,
+    preview_lines: &[String],
+    elapsed_ms: i64,
+    report_substantive: bool,
+    github_posted: bool,
+) -> TerminalCompletionOutcome {
+    let nonzero_exit = is_finished && (exit_code.is_some_and(|c| c != 0) || signal.is_some());
+    let is_error_state = status_state.eq_ignore_ascii_case("error");
+
+    if is_error_state || nonzero_exit {
+        let snippet = extract_error_snippet(status_msg, preview_lines);
+        if github_posted || report_substantive {
+            let evidence = match (github_posted, report_substantive) {
+                (true, true) => "gh_and_md",
+                (true, false) => "gh_only",
+                (false, true) => "md_only",
+                (false, false) => unreachable!(),
+            };
+            let warn_msg = if let Some(code) = exit_code.filter(|&c| c != 0) {
+                format!(
+                    "AI 프로세스가 종료 코드 {}로 종료되었으나 리뷰 산출물이 확인되었습니다.",
+                    code
+                )
+            } else {
+                "AI 세션이 오류 상태로 종료되었으나 리뷰 산출물이 확인되었습니다.".to_string()
+            };
+            return TerminalCompletionOutcome::VerifiedComplete {
+                evidence,
+                allow_immediate_ack: false,
+                warning: Some(warn_msg),
+            };
+        }
+
+        let base_reason = if let Some(code) = exit_code.filter(|&c| c != 0) {
+            format!("AI 리뷰 세션 비정상 종료 (exit code {})", code)
+        } else if let Some(sig) = signal {
+            format!("AI 리뷰 세션 시그널 종료 (signal {})", sig)
+        } else {
+            "AI 리뷰 세션 오류 상태로 종료됨".to_string()
+        };
+        let reason = match snippet {
+            Some(s) => format!("{}: {}", base_reason, s),
+            None => base_reason,
+        };
+        return TerminalCompletionOutcome::Failed { reason };
+    }
+
+    let reached_done = is_finished || (status_state == "done" && elapsed_ms >= MIN_LIVE_DONE_AGE_MS);
+    if !reached_done {
+        return TerminalCompletionOutcome::StillRunning;
+    }
+
+    match (github_posted, report_substantive) {
+        (true, true) => TerminalCompletionOutcome::VerifiedComplete {
+            evidence: "gh_and_md",
+            allow_immediate_ack: true,
+            warning: None,
+        },
+        (true, false) => TerminalCompletionOutcome::VerifiedComplete {
+            evidence: "gh_only",
+            allow_immediate_ack: true,
+            warning: None,
+        },
+        (false, true) => TerminalCompletionOutcome::VerifiedComplete {
+            evidence: "md_only",
+            allow_immediate_ack: true,
+            warning: None,
+        },
+        (false, false) => {
+            let snippet = extract_error_snippet(status_msg, preview_lines);
+            let reason = match snippet {
+                Some(s) => format!(
+                    "리뷰 리포트와 GitHub 코멘트가 생성되지 않아 완료로 인정되지 않았습니다 ({})",
+                    s
+                ),
+                None => "리뷰 리포트와 GitHub 코멘트가 생성되지 않아 완료로 인정되지 않았습니다."
+                    .to_string(),
+            };
+            TerminalCompletionOutcome::Failed { reason }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::team::github_api::GhRestUser;
+
+    #[test]
+    fn rejects_ghost_completions_without_report_or_github_review() {
+        let res = classify_terminal_outcome(
+            true,
+            Some(0),
+            None,
+            "done",
+            None,
+            &["Error: gh auth token expired".into()],
+            20_000,
+            false,
+            false,
+        );
+        match res {
+            TerminalCompletionOutcome::Failed { reason } => {
+                assert!(reason.contains("리뷰 리포트와 GitHub 코멘트가 생성되지 않아"));
+                assert!(reason.contains("gh auth token expired"));
+            }
+            other => panic!("expected Failed, got {:?}", other),
+        }
+
+        let crash = classify_terminal_outcome(
+            true,
+            Some(1),
+            None,
+            "idle",
+            None,
+            &["fatal: unknown flag --model".into()],
+            5_000,
+            false,
+            false,
+        );
+        assert!(matches!(crash, TerminalCompletionOutcome::Failed { .. }));
+
+        let spike = classify_terminal_outcome(
+            false,
+            None,
+            None,
+            "done",
+            None,
+            &[],
+            1_500,
+            false,
+            false,
+        );
+        assert_eq!(spike, TerminalCompletionOutcome::StillRunning);
+    }
+
+    #[test]
+    fn classifies_verified_evidence_tiers_accurately() {
+        assert_eq!(
+            classify_terminal_outcome(false, None, None, "done", None, &[], 30_000, true, true),
+            TerminalCompletionOutcome::VerifiedComplete {
+                evidence: "gh_and_md",
+                allow_immediate_ack: true,
+                warning: None,
+            }
+        );
+        assert_eq!(
+            classify_terminal_outcome(false, None, None, "done", None, &[], 30_000, false, true),
+            TerminalCompletionOutcome::VerifiedComplete {
+                evidence: "gh_only",
+                allow_immediate_ack: true,
+                warning: None,
+            }
+        );
+        assert_eq!(
+            classify_terminal_outcome(false, None, None, "done", None, &[], 30_000, true, false),
+            TerminalCompletionOutcome::VerifiedComplete {
+                evidence: "md_only",
+                allow_immediate_ack: true,
+                warning: None,
+            }
+        );
+
+        let partial =
+            classify_terminal_outcome(true, Some(1), None, "error", None, &[], 30_000, false, true);
+        assert!(matches!(
+            partial,
+            TerminalCompletionOutcome::VerifiedComplete {
+                evidence: "gh_only",
+                allow_immediate_ack: false,
+                warning: Some(_),
+            }
+        ));
+    }
+
+    #[test]
+    fn matches_github_review_and_issue_comment_evidence_by_timestamp() {
+        let base_ms = parse_rfc3339_ms("2026-12-02T10:00:00Z").unwrap();
+        let reviews = vec![GhRestReview {
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "COMMENTED".into(),
+            commit_id: Some("sha_v1".into()),
+            submitted_at: Some("2026-12-02T10:02:00Z".into()),
+        }];
+        assert!(has_gh_review_evidence(&reviews, "bob", "sha_v1", base_ms));
+        assert!(!has_gh_review_evidence(
+            &reviews,
+            "bob",
+            "sha_v1",
+            base_ms + 10 * 60_000
+        ));
+
+        let comments = vec![GhRestIssueComment {
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            created_at: "2026-12-02T10:03:00Z".into(),
+            updated_at: "2026-12-02T10:03:00Z".into(),
+        }];
+        assert!(has_gh_issue_comment_evidence(&comments, "bob", base_ms));
+        assert!(!has_gh_issue_comment_evidence(
+            &comments,
+            "bob",
+            base_ms + 10 * 60_000
+        ));
+    }
+}

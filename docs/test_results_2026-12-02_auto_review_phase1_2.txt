@@ -1,0 +1,59 @@
+================================================================================
+jjdr Auto-Review Phase 1 & Phase 2 + Bonus Ideas (1, 2, 3) Test & Audit Results
+Date: 2026-12-02
+================================================================================
+
+1. Rust Production Build Check (`cargo check --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (exit code 0, 0 compiler warnings/errors in project code)
+
+2. Rust Unit Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Team module non-loopback unit tests: 56 / 56 PASSED
+     - team::marker (v2 reviewer_ts, v1 backfill, cancel non-bump)
+     - team::dismissed (disk persistence, timestamp unblock on newer re-request, 500 cap eviction)
+     - team::diagnostics (ring buffer 40 cap, 5-min dedup coalescing)
+     - team::completion (ghost completion rejection, nonzero exit, 4s live-done spike guard, GH review & issue comment evidence tiers)
+     - team::jobs (decide_incoming_job_action same-SHA re-request after Acked/Failed, unique ID generation, atomic persist)
+     - team::poller_classifier (per-reviewer baseline protection, has_already_reviewed_sha_since)
+     - team::rereview (unverified ghost completion does NOT promote round 1 -> 2)
+   - Full Rust suite (excluding 7 Windows sandbox loopback TCP/UDP socket tests): 157 / 157 PASSED
+
+3. Frontend Tests (`npx vitest run`)
+   - Team & Zen Review suites (`teamReviews.test.ts`, `zenReviews.test.ts`, `teamSettings.test.ts`):
+     3 / 3 files PASSED, 14 / 14 tests PASSED
+   - Full Vitest suite: 34 / 35 files PASSED (150 / 150 tests PASSED)
+     (Pre-existing 1 failure: `markdownRenderer.test.ts` missing `dompurify` in workspace node_modules — unrelated)
+
+4. TypeScript Type Check (`npx tsc --noEmit`)
+   - All modified & newly added TS/TSX files: 0 type errors
+     (Only pre-existing missing `mermaid`/`dompurify`/`marked` module errors in Markdown viewer)
+
+5. File Size Audit (All touched & newly created files strictly < 500 lines)
+   - src-tauri/src/team/marker.rs                             278 lines
+   - src-tauri/src/team/dismissed.rs                          191 lines
+   - src-tauri/src/team/diagnostics.rs                        154 lines
+   - src-tauri/src/team/completion.rs                         343 lines
+   - src-tauri/src/team/monitor.rs                            379 lines
+   - src-tauri/src/team/launcher.rs                           319 lines
+   - src-tauri/src/team/orchestrator.rs                       457 lines (down from 814)
+   - src-tauri/src/team/jobs.rs                               398 lines
+   - src-tauri/src/team/jobs_tests.rs                         210 lines
+   - src-tauri/src/team/poller_classifier.rs                  339 lines
+   - src-tauri/src/team/poller_classifier_tests.rs            380 lines
+   - src-tauri/src/team/lifecycle.rs                          261 lines
+   - src-tauri/src/team/rereview.rs                           428 lines
+   - src-tauri/src/team/reject.rs                             487 lines
+   - src-tauri/src/commands/team.rs                           175 lines (down from 544)
+   - src-tauri/src/commands/team_author.rs                    473 lines
+   - src/components/modals/settings/TeamDiagnosticsSection.tsx 256 lines
+   - src/components/modals/settings/TeamOrchestrationSettingsTab.tsx 452 lines
+   - src/components/zen/ZenIncomingReviewCard.tsx             329 lines
+   - src/components/zen/ZenOutgoingReviewsColumn.tsx          493 lines
+   - src/utils/teamReviews.ts                                 378 lines
+
+6. Performance / CPU / Memory Verification Checklist
+   - Idle CPU (0 reviewing jobs): 0% maintained via `poll_wakeup.notified().await`
+   - GitHub completion evidence check: executed ONLY once on terminal completion transition (0 API calls during running)
+   - Diagnostics ring buffer: bounded VecDeque (MAX=40, < 10KB RAM) + 5-min dedup; UI collapsed by default (0 background IPC)
+   - Dismissed store: bounded 500 entries on disk (~25KB max) + atomic `.tmp -> rename` persist
+   - Missing terminal tracker: bounded to active reviewing jobs (<= 5), pruned immediately on completion/fail/cleanup
+   - Frontend rendering: `React.memo` preserved on all modified/new components; 0 extra re-renders on streaming terminals

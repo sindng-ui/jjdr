@@ -36,10 +36,11 @@ impl AutoReviewOrchestrator {
             .ok()
             .and_then(|g| g.find(request_id).cloned());
         if let Some(ref job) = existing {
-            // Remember dismissed commit SHA so the 60s GitHub ETag poller does not immediately re-enqueue it
-            if job.phase.is_in_flight() || job.phase == AutoReviewJobPhase::ReadyForAck {
-                self.mark_sha_dismissed(&job.repo_url, job.pr_number, &job.head_sha);
-            }
+            // Persist dismissed `(repo, pr, sha, requested_at_ms)` for ALL phases (including Acked/Failed
+            // deletion) so deleting/clearing Completed history never re-triggers `gh pr comment` PRs,
+            // while a strictly newer author re-request automatically unblocks.
+            let dismiss_ts = job.requested_at_ms.max(job.created_ms);
+            self.mark_sha_dismissed(&job.repo_url, job.pr_number, &job.head_sha, dismiss_ts);
         }
         let is_history_dismiss = matches!(
             existing.as_ref().map(|j| j.phase),
@@ -87,11 +88,27 @@ impl AutoReviewOrchestrator {
                     "Remote cancel for PR #{} ({}), but review report already exists; archiving and preserving as Completed",
                     pr_number, id
                 );
+                self.diagnostics.record(
+                    "orchestrator",
+                    "completed",
+                    repo_url,
+                    pr_number,
+                    "preserved_on_remote_cancel",
+                    Some("원격 취소 감지 시 기존 리포트가 확인되어 Completed로 보존".to_string()),
+                );
                 self.cleanup_job_with_mode(app, &id, false, true).await;
             } else {
                 info!(
                     "Cancelling auto-review job {} ({}): {}",
                     id, pr_number, reason
+                );
+                self.diagnostics.record(
+                    "orchestrator",
+                    "cancelled",
+                    repo_url,
+                    pr_number,
+                    "remote_cancelled",
+                    Some(reason.to_string()),
                 );
                 self.abort_and_cleanup_job(app, &id, false).await;
             }
@@ -168,6 +185,9 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.trust_attempts.lock() {
             guard.remove(request_id);
         }
+        if let Ok(mut guard) = self.missing_terminal_since.lock() {
+            guard.remove(request_id);
+        }
 
         if preserve_as_acked {
             job.phase = AutoReviewJobPhase::Acked;
@@ -202,8 +222,12 @@ impl AutoReviewOrchestrator {
         err: String,
     ) {
         warn!("Auto-review job {} failed: {}", job.request_id, err);
+        if let Ok(mut guard) = self.missing_terminal_since.lock() {
+            guard.remove(&job.request_id);
+        }
         let mut failed = job.clone();
         failed.phase = AutoReviewJobPhase::Failed;
+        failed.review_verified = Some(false);
         failed.last_error = Some(err);
         failed.updated_ms = Utc::now().timestamp_millis();
         if let Ok(mut guard) = self.jobs.lock() {

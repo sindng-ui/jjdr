@@ -255,6 +255,9 @@ impl AutoReviewOrchestrator {
             is_rereview: true,
             review_round: plan.review_round,
             previous_reviewed_sha: plan.previous_reviewed_sha,
+            requested_at_ms: now,
+            review_verified: None,
+            completion_evidence: None,
         };
 
         let should_launch_now = {
@@ -335,6 +338,9 @@ mod tests {
             is_rereview: review_round >= 2,
             review_round,
             previous_reviewed_sha: None,
+            requested_at_ms: updated_ms,
+            review_verified: None,
+            completion_evidence: None,
         }
     }
 

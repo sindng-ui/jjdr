@@ -1,0 +1,210 @@
+use super::*;
+use uuid::Uuid;
+
+fn mk_job(
+    id: &str,
+    proj: &str,
+    pr: u64,
+    sha: &str,
+    phase: AutoReviewJobPhase,
+    created_ms: i64,
+) -> AutoReviewJob {
+    AutoReviewJob {
+        request_id: id.to_string(),
+        repo_url: "github.corp.com/team/jjdr".to_string(),
+        project_id: proj.to_string(),
+        project_name: proj.to_string(),
+        repo_path: format!("K:/repos/{}", proj),
+        fetch_remote: Some("origin".to_string()),
+        pr_number: pr,
+        pr_url: format!("https://github.corp.com/team/jjdr/pull/{}", pr),
+        pr_title: format!("PR #{}", pr),
+        base_branch: "main".to_string(),
+        head_branch: format!("feat/pr-{}", pr),
+        head_sha: sha.to_string(),
+        author_id: "alice".to_string(),
+        worktree_path: Some(format!("K:/repos/{}-rev-pr{}-abc", proj, pr)),
+        report_path: Some(format!(
+            "K:/repos/{}-rev-pr{}-abc/.jjdr-review/pr-{}.md",
+            proj, pr, pr
+        )),
+        terminal_address: Some("t1".to_string()),
+        agent_id: "claude".to_string(),
+        model: String::new(),
+        phase,
+        fallback_used: false,
+        resume_attempts: 0,
+        last_error: None,
+        created_ms,
+        updated_ms: created_ms,
+        is_rereview: false,
+        review_round: 1,
+        previous_reviewed_sha: None,
+        requested_at_ms: created_ms,
+        review_verified: None,
+        completion_evidence: None,
+    }
+}
+
+#[test]
+fn decides_same_sha_rerequest_vs_duplicate_cleanly() {
+    let acked = mk_job("r1", "p1", 42, "sha_v1", AutoReviewJobPhase::Acked, 10_000);
+
+    // Same timestamp -> already handled
+    assert_eq!(
+        decide_incoming_job_action(&[acked.clone()], "github.corp.com/team/jjdr", 42, "sha_v1", 10_000),
+        IncomingJobDecision::SkipAlreadyHandled
+    );
+
+    // Newer explicit re-request on same SHA -> accepted even while Completed history remains!
+    assert_eq!(
+        decide_incoming_job_action(&[acked.clone()], "github.corp.com/team/jjdr", 42, "sha_v1", 20_000),
+        IncomingJobDecision::AcceptSameShaRerequest {
+            prior_phase: AutoReviewJobPhase::Acked
+        }
+    );
+
+    // Failed job + newer explicit re-request -> accepted!
+    let failed = mk_job("r2", "p1", 42, "sha_v1", AutoReviewJobPhase::Failed, 15_000);
+    assert_eq!(
+        decide_incoming_job_action(&[failed], "github.corp.com/team/jjdr", 42, "sha_v1", 20_000),
+        IncomingJobDecision::AcceptSameShaRerequest {
+            prior_phase: AutoReviewJobPhase::Failed
+        }
+    );
+
+    // Active / ReadyForAck job for same SHA -> always skipped to prevent duplicate concurrent work
+    let ready = mk_job("r3", "p1", 42, "sha_v1", AutoReviewJobPhase::ReadyForAck, 10_000);
+    assert_eq!(
+        decide_incoming_job_action(&[ready], "github.corp.com/team/jjdr", 42, "sha_v1", 99_000),
+        IncomingJobDecision::SkipActiveOrReady
+    );
+
+    // Brand new SHA -> AcceptNew
+    assert_eq!(
+        decide_incoming_job_action(&[acked], "github.corp.com/team/jjdr", 42, "sha_v2", 20_000),
+        IncomingJobDecision::AcceptNew
+    );
+
+    let new_id = make_rerequest_job_id("github.corp.com/team/jjdr", 42, "ABCDEF1234567890", 20_000);
+    assert_eq!(new_id, "gh:github.corp.com/team/jjdr#42@abcdef123456:req-20000");
+}
+
+#[test]
+fn enforces_dual_global_and_per_project_caps_with_fifo_order() {
+    let jobs = vec![
+        mk_job("j1", "proj-a", 1, "sha1", AutoReviewJobPhase::Reviewing, 100),
+        mk_job("j2", "proj-a", 2, "sha2", AutoReviewJobPhase::Queued, 200),
+        mk_job("j3", "proj-b", 3, "sha3", AutoReviewJobPhase::Queued, 300),
+    ];
+
+    assert!(can_start_job(&jobs, "proj-a", 3, 3));
+    assert_eq!(
+        pick_next_queued_job(&jobs, 3, 3).map(|j| j.request_id.as_str()),
+        Some("j2")
+    );
+
+    assert!(!can_start_job(&jobs, "proj-a", 2, 1));
+    assert!(can_start_job(&jobs, "proj-b", 2, 1));
+    assert_eq!(
+        pick_next_queued_job(&jobs, 2, 1).map(|j| j.request_id.as_str()),
+        Some("j3")
+    );
+}
+
+#[test]
+fn detects_superseded_stale_sha_jobs_without_touching_ready_for_ack() {
+    let jobs = vec![
+        mk_job("old-run", "p1", 412, "sha_v1", AutoReviewJobPhase::Reviewing, 100),
+        mk_job("old-q", "p1", 412, "sha_v1", AutoReviewJobPhase::Queued, 150),
+        mk_job("done-ack", "p1", 412, "sha_v0", AutoReviewJobPhase::ReadyForAck, 50),
+    ];
+    let superseded =
+        find_superseded_request_ids(&jobs, "github.corp.com/team/jjdr", 412, "sha_v2");
+    assert_eq!(superseded, vec!["old-run".to_string(), "old-q".to_string()]);
+}
+
+#[test]
+fn startup_reconcile_covers_reboot_and_offline_cutoff_cases() {
+    let mut job = mk_job("r1", "p1", 10, "sha1", AutoReviewJobPhase::Reviewing, 100);
+    let now_quick = 100 + 10 * 60 * 1000;
+    let now_next_day = 100 + 12 * 60 * 60 * 1000;
+
+    assert_eq!(
+        decide_startup_reconcile_action(&job, true, true, false, now_quick),
+        StartupReconcileAction::KeepAttached
+    );
+    assert_eq!(
+        decide_startup_reconcile_action(&job, false, true, true, now_next_day),
+        StartupReconcileAction::PromoteToReadyForAck
+    );
+    assert_eq!(
+        decide_startup_reconcile_action(&job, false, true, false, now_quick),
+        StartupReconcileAction::ResumeReview
+    );
+    assert_eq!(
+        decide_startup_reconcile_action(&job, false, true, false, now_next_day),
+        StartupReconcileAction::AbortExpiredAfterOffline
+    );
+
+    job.resume_attempts = MAX_AUTO_RESUME_ATTEMPTS;
+    assert_eq!(
+        decide_startup_reconcile_action(&job, false, true, false, now_quick),
+        StartupReconcileAction::MarkResumeLimitFailed
+    );
+
+    job.phase = AutoReviewJobPhase::ReadyForAck;
+    assert_eq!(
+        decide_startup_reconcile_action(&job, false, true, true, now_next_day),
+        StartupReconcileAction::PreserveReadyForAck
+    );
+}
+
+#[test]
+fn persists_and_reloads_job_journal() {
+    let dir = std::env::temp_dir().join(format!("jjdr_jobs_test_{}", Uuid::new_v4()));
+    let mut store = AutoReviewJobStore::load(&dir);
+    store.upsert(mk_job("r1", "p1", 10, "sha1", AutoReviewJobPhase::Reviewing, 100));
+    assert!(store.has_pr_sha("github.corp.com/team/jjdr", 10, "SHA1"));
+
+    let reloaded = AutoReviewJobStore::load(&dir);
+    assert_eq!(reloaded.jobs().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn evicting_old_acked_history_removes_archived_report_file() {
+    use crate::team::report_archive::archive_review_report_sync;
+
+    let dir = std::env::temp_dir().join(format!("jjdr_jobs_evict_{}", Uuid::new_v4()));
+    let src_dir = dir.join("tmp_src");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    let src_md = src_dir.join("pr-1.md");
+    std::fs::write(&src_md, "# Review Report\nAll checks passed.").unwrap();
+
+    let mut store = AutoReviewJobStore::load(&dir);
+    let oldest_archived = archive_review_report_sync(&dir, "r-0", 0, src_md.to_str().unwrap())
+        .expect("archived report");
+    assert!(Path::new(&oldest_archived).is_file());
+
+    let mut first = mk_job("r-0", "p1", 0, "sha0", AutoReviewJobPhase::Acked, 1);
+    first.report_path = Some(oldest_archived.clone());
+    store.upsert(first);
+
+    for i in 1..=(MAX_ACKED_HISTORY + 1) {
+        let mut j = mk_job(
+            &format!("r-{}", i),
+            "p1",
+            i as u64,
+            &format!("sha{}", i),
+            AutoReviewJobPhase::Acked,
+            (i + 10) as i64,
+        );
+        j.report_path = None;
+        store.upsert(j);
+    }
+
+    assert!(store.find("r-0").is_none());
+    assert!(!Path::new(&oldest_archived).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
