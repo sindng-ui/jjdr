@@ -1,0 +1,71 @@
+# Frontend Modals, Viewers & Settings Map
+
+> [← 전체 지도 (`APP_MAP.md`)](../../APP_MAP.md) · 관련 맵: [Backend Symbols](backend_symbols.md) · [Backend Gemini](backend_gemini.md) · [Frontend Team](frontend_team.md) · [Frontend Core](frontend_core.md)
+
+커맨드 팔레트, 파일/워크스페이스 검색, 프로젝트·Worktree·세션·Diff·업데이트 모달, 내장 Markdown/Code 뷰어 및 일반/외관/브릿지 설정 모달을 정의합니다.
+
+---
+
+## 1. Command, Search, Project, Worktree & Update Modals
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/modals/CommandPalette.tsx` | `Ctrl+K` 통합 커맨드 팔레트 | `CommandPalette` |
+| `src/components/modals/QuickFileModal.tsx` | `Ctrl+P` 빠른 파일 검색 전용 모달 (Rust Shared Base+Delta + Fuzzy/Glob(`*.cpp`)/Regex(`.*`, `Alt+R`), Settings `symbol_index_enabled` ON 시 현재 활성 프로젝트 1개만 백그라운드 심볼 인덱싱 Lazy 시동 및 진행 배지 표시, `Enter`: 내장 MD/코드 뷰어 / `Shift+Enter`: 기본 앱) | `QuickFileModal` |
+| `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`Ctrl+P`와 동일 레벨 스코프 드랍다운, `git grep` 멀티스레드 검색, 결과 클릭 시 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
+| `src/components/modals/ProjectDefaultsSection.tsx` | 프로젝트 모달 기본 AI CLI·그룹 선택 섹션 | `ProjectDefaultsSection` |
+| `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드) 섹션 | `ProjectAdvancedSection` |
+| `src/components/modals/ProjectModal.tsx` | Git 프로젝트 등록/수정 모달 (폴더 자동 분석 + **Git 브랜치 드랍다운 선택** + 기본 AI + 그룹) | `ProjectModal` |
+| `src/components/modals/CreateWorktreeModal.tsx` | 현재 브랜치 자동 베이스 Worktree 생성 + 객관식 AI CLI 기동 모달 (0ms 즉시 모달 닫기·백그라운드 비동기 생성/부트스트랩/실행, Zen 일 시키기 고용 흐름 연계 — First Task 유무에 따라 결재함 복귀 또는 새 일꾼 자동 착지) | `CreateWorktreeModal` |
+| `src/components/modals/EditWorktreeModal.tsx` | Worktree 카드 편집 모달 (표시 이름/별칭, 간단 메모, 일반 Worktree 로컬 Git 브랜치 개명 `git branch -m`) | `EditWorktreeModal` |
+| `src/components/modals/LaunchSessionModal.tsx` | **새 세션 추가 모달**: **AI CLI** 그룹과 **터미널(PowerShell / cmd)** 그룹을 명확히 구분하여 실행 (0ms 즉시 모달 닫기·백그라운드 비동기 실행 및 타 카드 작업 비방해 자동 연결) | `LaunchSessionModal` |
+| `src/components/modals/TeardownModal.tsx` | 0ms 즉시 모달 닫기·낙관적 카드 제거·백그라운드 비동기 Worktree 정리 요청 모달 (완료/실패 토스트는 `jjdr:worktree-teardown-result` 이벤트로 수신) | `TeardownModal` |
+| `src/components/modals/DiffPreviewModal.tsx` | `React.lazy` 가상 스크롤(`@tanstack/react-virtual`) Git Diff 뷰어 모달 (`cancelled` 가드 및 닫힘 시 상태 해제) | `DiffPreviewModal` |
+| `src/components/modals/UpdateModal.tsx` | `React.lazy` 최상위(`z-[80]`) 업데이트 팝업: 배경 클릭·`Esc` 오닫힘 완전 차단(명시적 버튼 전용 닫기 + 다운로드 중 `updateModalBusy` 잠금), 버전 비교 배지, What's New GFM 마크다운 렌더링, 실시간 다운로드 진행률 바, 업데이트/Skip/나중에 버튼 및 GitHub 웹페이지 폴백 | `UpdateModal` |
+
+---
+
+## 2. Markdown Viewer (`markdownViewer/` & Utils/CSS)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/utils/markdownRenderer.ts` | `marked` + `DOMPurify` 기반 상용급 GitHub Flavored Markdown(GFM) 렌더러 (중첩 리스트/체크박스, 안전 HTML `<a>`/`<details>`/`<kbd>`, 구문 강조 코드블록, Alerts, Mermaid 슬롯 분리, TOC 헤딩 추출, 로컬 이미지 마킹, XSS 방어) | `renderMarkdownDocument`, `renderMarkdownToHtml`, `isMarkdownFile`, `escapeHtml`, `MarkdownHeading`, `MarkdownRenderResult` |
+| `src/utils/markdownFind.ts` | DOM `TreeWalker` 기반 Markdown 문서 내 `Ctrl+F` 텍스트 검색·`<mark>` 하이라이트·활성 매치 중앙 스크롤 엔진 (+ `markdownFind.test.ts`) | `findMatchRangesInText`, `applyFindHighlights`, `clearFindHighlights`, `setActiveFindMark` |
+| `src/styles/githubMarkdown.css` | 4종 테마 CSS 토큰 연동 GitHub 스타일 Markdown 뷰어 전용 스타일시트 | `.jjdr-md-body` |
+| `src/components/modals/MarkdownViewerModal.tsx` | `React.lazy` 넓은 폭·좌우 드래그 리사이즈(`localStorage` 저장)·**외부 클릭 닫힘 차단(명시적 닫기/`Esc` 계층)** 지원 상용급 GitHub Markdown 뷰어 모달 (`Ctrl+F` 문서 내 검색, TOC 사이드바, 동적 Mermaid 다이어그램, 로컬 이미지 자동 표시, 앵커 스크롤·외부 링크 열기) | `MarkdownViewerModal` |
+| `src/components/modals/markdownViewer/MermaidBlock.tsx` | 동적 코드 스플리팅(`import("mermaid")`)·4테마 동기화·SVG 캐시·확대/축소/리셋/소스 토글/복사/전체화면 드래그·휠 인스펙터·오류 폴백 지원 Mermaid 다이어그램 렌더러 (`React.memo`, Zero-Blur) | `MermaidBlock` |
+| `src/components/modals/markdownViewer/MarkdownFindBar.tsx` | `MarkdownViewerModal` 전용 `Ctrl+F` 인라인 검색 바 (`Aa` 대소문자 토글, 매치 카운트, `Enter`/`Shift+Enter` 점프, `Esc` 닫기, `React.memo`) | `MarkdownFindBar` |
+| `src/components/modals/markdownViewer/MarkdownTocPanel.tsx` | `MarkdownViewerModal` 접이식 목차(H1~H6) 클릭 점프 사이드바 (`React.memo`) | `MarkdownTocPanel` |
+
+---
+
+## 3. Code Viewer & Symbol Jump (`codeViewer/` & Utils/Hooks/CSS)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/utils/codeHighlighter.ts` | 0-dependency 초경량 단일 패스 행 단위 코드 구문 강조기 (O(1) 키 룩어헤드, 4000자 초과 줄 안전 폴백, C/C++, C#, Rust, TS/JS, Python, Go, Java/Kotlin, JSON, TOML, YAML, CSS/HTML, Shell, SQL, Diff 지원, XSS 방어) | `detectCodeLanguage`, `getLanguageLabel`, `highlightCodeLine`, `CodeLanguage` |
+| `src/utils/symbolClickTarget.ts` | 코드뷰어 클릭 지점 문자 컬럼 계산(`caretRangeFromPoint`) 및 식별자·앞쪽 한정자(`Foo::Bar`/`Foo.Bar`/`ptr->Bar`)·`#include "..."` 추출 순수 유틸 (+ `symbolClickTarget.test.ts`) | `SymbolClickTarget`, `extractSymbolClickTarget`, `resolveClickColumnInLineElement` |
+| `src/hooks/useCodeNavigationHistory.ts` | 코드뷰어 파일/줄 점프 히스토리 스택(`Alt+←`/`Alt+→`, 마우스 4/5버튼, 최대 60건) 상태 머신 및 훅 (+ `useCodeNavigationHistory.test.ts`) | `CodeNavLocation`, `CodeNavHistoryState`, `createCodeNavHistoryState`, `pushNavLocation`, `stepNavBack`, `stepNavForward`, `useCodeNavigationHistory` |
+| `src/styles/codeViewer.css` | 4종 테마(다크/라이트) 연동 내장 코드뷰어 구문 강조·검색 매치 스타일시트 | `.jjdr-code-viewer`, `.jjdr-code-row` |
+| `src/components/modals/CodeViewerModal.tsx` | `React.lazy` 내장 코드뷰어 모달: 가상 스크롤, C# 포함 구문 강조, `Ctrl+Click`/`F12` 심볼 정의 점프 & `#include` 파일 점프, `Ctrl+Shift+O` 파일 내 심볼 아웃라인, `Alt+←/→` 점프 히스토리, `VS Code -g 줄번호` 연동, `Ctrl+F` 파일 내 검색 | `CodeViewerModal` |
+| `src/components/modals/codeViewer/CodeViewerHeader.tsx` | `CodeViewerModal` 분리 헤더 (히스토리 뒤로/앞으로, 파일 메타, `SymbolIndexBadge`, Outline/Find/Wrap/Refresh/Copy/DefaultApp/VS Code 버튼) | `CodeViewerHeader` |
+| `src/components/modals/codeViewer/CodeViewerBody.tsx` | `CodeViewerModal` 분리 가상 스크롤(`wordWrap` 동적 높이 측정 포함)·줄별 구문 강조 캐시 본문 렌더러 (도착 줄 플래시 하이라이트, 줄번호 참조 복사, `Ctrl+Click` 핸들러) | `CodeViewerBody` |
+| `src/components/modals/codeViewer/SymbolIndexBadge.tsx` | 코드뷰어·`Ctrl+P` 공용 백그라운드 심볼 인덱싱 진행률/준비 상태 컴팩트 배지 (`React.memo`, OFF 시 미렌더링) | `SymbolIndexBadge` |
+| `src/components/modals/codeViewer/SymbolPickerPopover.tsx` | 다중 정의 후보 키보드 선택 Zero-Blur 팝오버 (`↑/↓/Enter/Esc`, 심볼 종류·`def`/`decl`/`partial` 배지, 1줄 코드 미리보기) | `SymbolPickerPopover` |
+| `src/components/modals/codeViewer/CodeOutlinePopover.tsx` | `Ctrl+Shift+O` 현재 파일 내 심볼 검색·점프 Zero-Blur 팝오버 (인덱스 OFF여도 즉석 파싱 동작) | `CodeOutlinePopover` |
+
+---
+
+## 4. Settings Modal & Non-Team Tabs (`settings/` & Integration Sections)
+
+> 팀 설정 탭(`Team*.tsx`)은 [Frontend Team Map](frontend_team.md) 참조.
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/modals/SettingsModal.tsx` | 넓은 2컬럼(`max-w-[940px]`, Zero-Blur) 4-탭 설정 모달 쉘(`Appearance`/`General & HUD`/`Team Orchestration`/`Bridges & Updates`) + GitHub Auto-Review 상태 점 | `SettingsModal` |
+| `src/components/modals/settings/AppearanceSettingsTab.tsx` | 테마 4종 원클릭 스위처, 레이더 밀도·Columns 너비 슬라이더, ROOT 카드 표시 방식 탭 (`React.memo`) | `AppearanceSettingsTab` |
+| `src/components/modals/settings/GeneralSettingsTab.tsx` | 백그라운드 최우선 카드 HUD(ON/OFF·위치·미리보기), Stuck/알림/Overlap, 원클릭 프롬프트 프리셋 탭 (`React.memo`) | `GeneralSettingsTab` |
+| `src/components/modals/settings/SymbolIndexSettingsSection.tsx` | Settings `General & HUD` 내 심볼 인덱싱 ON/OFF(기본 OFF) 토글, 실시간 RAM/디스크 캐시 사용량 표시 및 원클릭 캐시 비우기 섹션 (`React.memo`) | `SymbolIndexSettingsSection` |
+| `src/components/modals/settings/IntegrationsSettingsTab.tsx` | Gemini CLI 상태 브릿지 및 앱 업데이트 설정 통합 탭 (`React.memo`) | `IntegrationsSettingsTab` |
+| `src/components/modals/GeminiBridgeSettingsSection.tsx` | 설정 모달 내 분리된 Gemini CLI 상태 브릿지 섹션 (UDP 포트·활성 세션·이벤트 진단·세션별 Hook/Screen 모드 및 ack-lock 표시·**클릭 확장 최근 12건 상태 전이 타임라인·`Copy Diagnostics`·Hook 무응답 안내 뱃지**, 3-Event 훅 활성화/복구, 0-Hook Screen-Only 모드 전환, 루프백 자가 테스트) | `GeminiBridgeSettingsSection` |
+| `src/components/modals/UpdateSettingsSection.tsx` | 설정 모달 내 분리된 앱 업데이트 섹션 (현재 버전, 수동 확인, Skip 해제, DEV Mock 미리보기) | `UpdateSettingsSection` |

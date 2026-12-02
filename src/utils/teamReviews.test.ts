@@ -84,8 +84,11 @@ describe("teamReviews utilities", () => {
       reviewer_id: "minsu",
       status: "requested",
       updated_ms: 100,
+      requested_tier: "high",
     });
     expect(req.tone).toBe("run");
+    expect(req.requestedTier).toBe("high");
+    expect(req.tooltip).toContain("고급");
     expect(req.canReplace).toBe(true);
     expect(req.canCancel).toBe(true);
 

@@ -131,12 +131,12 @@ export type RadarDensity = "comfortable" | "balanced" | "compact";
 export type RootCardMode = "header_chip" | "card" | "hidden";
 export type BgOverlayPosition = "top_center" | "bottom_center" | "bottom_right";
 
-export interface ReviewRoundModelRule {
-  /** 1-based starting review round for this tier (2..=20). */
-  min_round: number;
-  /** Optional AI CLI override (empty = inherit primary_agent / project default). */
+export type ReviewModelTier = "high" | "medium" | "low";
+
+export interface ReviewModelTierConfig {
+  /** Optional AI CLI override (empty = inherit project default_agent). */
   agent: string;
-  /** Optional model ID override (empty = inherit primary_model if same CLI, else CLI default). */
+  /** Optional model ID override (empty = CLI default model). */
   model: string;
 }
 
@@ -147,11 +147,14 @@ export interface TeamOrchestrationSettings {
   auto_review_paused: boolean;
   poll_interval_secs: number;
   enabled_since_ms?: number | null;
-  primary_agent: string;
-  primary_model: string;
-  fallback_agent: string;
-  fallback_model: string;
-  rereview_model_tiers: ReviewRoundModelRule[];
+  model_tier_high: ReviewModelTierConfig;
+  model_tier_medium: ReviewModelTierConfig;
+  model_tier_low: ReviewModelTierConfig;
+  /** Legacy fields kept optional only for smooth one-way JSON migration in `normalizeTeamSettings`. */
+  primary_agent?: string;
+  primary_model?: string;
+  fallback_agent?: string;
+  fallback_model?: string;
   global_max_auto_review_workers: number;
   per_project_max_workers: number;
   ack_teardown_mode: "on_ack" | "immediate" | string;
@@ -196,6 +199,7 @@ export interface TeamDiagnosticEvent {
     | "cancelled"
     | "completed"
     | "failed"
+    | "fallback"
     | "zombie_recovered"
     | string;
   repo_url: string;
@@ -253,6 +257,8 @@ export interface AutoReviewJob {
   requested_at_ms?: number;
   review_verified?: boolean | null;
   completion_evidence?: "gh_and_md" | "gh_only" | "md_only" | string | null;
+  requested_tier?: ReviewModelTier;
+  actual_tier?: ReviewModelTier;
 }
 
 export interface AppSettings {
@@ -497,6 +503,7 @@ export interface ReviewRequestPayload {
   requested_at_ms?: number;
   review_verified?: boolean | null;
   completion_evidence?: "gh_and_md" | "gh_only" | "md_only" | string | null;
+  requested_tier?: ReviewModelTier;
 }
 
 export interface ReviewAssignmentView {
@@ -505,6 +512,7 @@ export interface ReviewAssignmentView {
   status: ReviewAssignmentStatus;
   detail?: string | null;
   updated_ms: number;
+  requested_tier?: ReviewModelTier | null;
 }
 
 export interface ReviewRequestWithAssignments {
@@ -542,6 +550,7 @@ export interface SubmitTeamReviewInput {
   head_branch: string;
   head_sha: string;
   reviewer_ids: string[];
+  reviewer_tiers?: Record<string, ReviewModelTier>;
 }
 
 export interface SubmitTeamReviewResult {

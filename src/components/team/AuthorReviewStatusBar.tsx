@@ -7,7 +7,10 @@ import {
   cancelAuthoredTeamReview,
   listAuthoredTeamReviews,
 } from "../../services/tauriBridge";
-import { formatAssignmentChip } from "../../utils/teamReviews";
+import {
+  formatAssignmentChip,
+  REVIEW_MODEL_TIER_META,
+} from "../../utils/teamReviews";
 
 interface AuthorReviewStatusBarProps {
   review: ReviewRequestWithAssignments;
@@ -157,6 +160,11 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
               style={{ background: st.dot }}
             />
             <span className="font-bold">@{chip.reviewerId}</span>
+            {chip.requestedTier && (
+              <span className="opacity-85 font-sans font-bold">
+                [{REVIEW_MODEL_TIER_META[chip.requestedTier].shortLabel}]
+              </span>
+            )}
             <span className="opacity-90">
               {compact ? chip.shortLabel : chip.label}
             </span>

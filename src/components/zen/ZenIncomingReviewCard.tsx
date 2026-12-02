@@ -10,7 +10,11 @@ import {
 import type { AutoReviewJob } from "../../types/domain";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { formatElapsed } from "../../utils/format";
-import { formatCompletionEvidenceBadge } from "../../utils/teamReviews";
+import {
+  formatCompletionEvidenceBadge,
+  normalizeReviewModelTier,
+  REVIEW_MODEL_TIER_META,
+} from "../../utils/teamReviews";
 
 const PHASE_META: Record<
   string,
@@ -99,6 +103,12 @@ export const ZenIncomingReviewCard = React.memo(
       job.phase === "ready_for_ack" || job.phase === "acked"
         ? formatCompletionEvidenceBadge(job.completion_evidence)
         : null;
+    const requestedTier = normalizeReviewModelTier(job.requested_tier);
+    const actualTier = normalizeReviewModelTier(
+      job.actual_tier ?? (job.fallback_used ? "low" : requestedTier)
+    );
+    const tierMeta = REVIEW_MODEL_TIER_META[actualTier];
+    const requestedMeta = REVIEW_MODEL_TIER_META[requestedTier];
 
     return (
       <div
@@ -156,6 +166,27 @@ export const ZenIncomingReviewCard = React.memo(
                   {evidenceBadge.label}
                 </span>
               )}
+              <span
+                className="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-full"
+                style={{
+                  background: job.fallback_used
+                    ? "var(--warn-soft)"
+                    : tierMeta.bg,
+                  border: `1px solid ${
+                    job.fallback_used ? "var(--warn-border)" : tierMeta.border
+                  }`,
+                  color: job.fallback_used ? "var(--warn-fg)" : tierMeta.fg,
+                }}
+                title={
+                  job.fallback_used
+                    ? `요청 등급(${requestedMeta.label}) 실행 불가로 하급(Fallback) 모델로 자동 전환됨`
+                    : `요청된 AI 모델 등급: ${requestedMeta.label} (${requestedMeta.enLabel})`
+                }
+              >
+                {job.fallback_used
+                  ? `${requestedMeta.label} → 하급 Fallback`
+                  : tierMeta.label}
+              </span>
               {job.is_rereview && (
                 <span
                   className="inline-flex items-center text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full"
@@ -204,9 +235,6 @@ export const ZenIncomingReviewCard = React.memo(
                 {job.model ? ` (${job.model})` : ""}
               </span>
               <span>· {formatElapsed(Date.now() - job.created_ms)}</span>
-              {job.fallback_used && (
-                <span style={{ color: "var(--warn-fg)" }}>· Fallback</span>
-              )}
             </div>
 
             {job.last_error && (
@@ -274,7 +302,7 @@ export const ZenIncomingReviewCard = React.memo(
                   ? "이 PR의 리뷰가 이미 진행 중입니다"
                   : isFirstRoundFailedRetry
                   ? "실패한 1회차 리뷰를 최신 커밋 기준으로 다시 실행합니다"
-                  : "최신 커밋 기준으로 재-리뷰 프롬프트와 회차별 모델을 적용해 다시 리뷰합니다"
+                  : "최신 커밋 기준으로 재-리뷰 프롬프트를 적용해 다시 리뷰합니다"
               }
               className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
               style={{ color: "var(--accent)" }}

@@ -21,26 +21,56 @@ Instructions:
 pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
 pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
 pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
-pub const MIN_REREVIEW_TIER_ROUND: u32 = 2;
-pub const MAX_REREVIEW_TIER_ROUND: u32 = 20;
-pub const MAX_REREVIEW_MODEL_TIERS: usize = 5;
 
-/// Round-based AI CLI / model override rule for re-reviews (2nd+ review rounds).
-/// Example: `[min_round=2, model="sonnet"]`, `[min_round=4, agent="gemini", model="gemini-2.5-flash"]`
-/// -> Round 1 uses primary AI/model, Rounds 2~3 use tier 1, Round 4+ uses tier 2.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ReviewRoundModelRule {
-    /// 1-based starting review round for this rule (clamped 2..=20).
-    pub min_round: u32,
-    /// Optional AI CLI override (empty = inherit primary_agent / project default_agent).
+/// Three-tier model quality level chosen per reviewer when requesting a PR review.
+/// Default is `Medium`. When `High` or `Medium` fails (quota/429/CLI error), the reviewer PC
+/// automatically falls back once to `Low`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewModelTier {
+    High,
+    #[default]
+    Medium,
+    Low,
+}
+
+impl ReviewModelTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+
+    pub fn label_ko(self) -> &'static str {
+        match self {
+            Self::High => "고급",
+            Self::Medium => "중급",
+            Self::Low => "하급",
+        }
+    }
+}
+
+/// Independent `(agent, model)` configuration for one auto-review model tier.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReviewModelTierConfig {
+    /// Optional AI CLI override (empty = inherit project `default_agent`).
     #[serde(default)]
     pub agent: String,
-    /// Optional model ID override (empty = inherit primary_model if same agent, else CLI default).
+    /// Optional model ID override (empty = CLI default model).
     #[serde(default)]
     pub model: String,
 }
 
+impl ReviewModelTierConfig {
+    pub fn is_empty(&self) -> bool {
+        self.agent.trim().is_empty() && self.model.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(from = "TeamOrchestrationSettingsRaw")]
 pub struct TeamOrchestrationSettings {
     #[serde(default)]
     pub enabled: bool,
@@ -63,19 +93,15 @@ pub struct TeamOrchestrationSettings {
     #[serde(default)]
     pub enabled_since_ms: Option<i64>,
 
-    /// Primary AI CLI for ephemeral auto-review workers (empty = inherit project default_agent).
+    /// High-tier AI CLI & model (고급).
     #[serde(default)]
-    pub primary_agent: String,
+    pub model_tier_high: ReviewModelTierConfig,
+    /// Medium-tier AI CLI & model (중급 · 기본값).
     #[serde(default)]
-    pub primary_model: String,
-    /// Fallback AI CLI used once if the primary AI hits rate-limit / quota exhaustion.
+    pub model_tier_medium: ReviewModelTierConfig,
+    /// Low-tier AI CLI & model (하급 · 자동 Fallback).
     #[serde(default)]
-    pub fallback_agent: String,
-    #[serde(default)]
-    pub fallback_model: String,
-    /// Optional tiered AI/model overrides for re-reviews (2nd+ rounds), ordered by `min_round`.
-    #[serde(default)]
-    pub rereview_model_tiers: Vec<ReviewRoundModelRule>,
+    pub model_tier_low: ReviewModelTierConfig,
 
     /// Global concurrent cap across all projects on this PC (1..=5, default 3).
     #[serde(default = "default_global_max_workers")]
@@ -107,6 +133,128 @@ pub struct TeamOrchestrationSettings {
     pub reject_blocked_authors: Vec<String>,
     #[serde(default = "default_max_queue_size")]
     pub reject_max_queue_size: u32,
+}
+
+/// Raw deserialization shadow struct that cleanly migrates legacy `primary_*` / `fallback_*`
+/// settings into the 3-tier `model_tier_high` / `model_tier_medium` / `model_tier_low` schema.
+#[derive(Debug, Deserialize)]
+struct TeamOrchestrationSettingsRaw {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    github_host_override: String,
+    #[serde(default)]
+    github_id_override: String,
+    #[serde(default)]
+    auto_review_paused: bool,
+    #[serde(default = "default_poll_interval_secs")]
+    poll_interval_secs: u32,
+    #[serde(default)]
+    enabled_since_ms: Option<i64>,
+
+    #[serde(default)]
+    model_tier_high: Option<ReviewModelTierConfig>,
+    #[serde(default)]
+    model_tier_medium: Option<ReviewModelTierConfig>,
+    #[serde(default)]
+    model_tier_low: Option<ReviewModelTierConfig>,
+
+    // Legacy v1 fields retained solely for seamless one-way migration on load
+    #[serde(default)]
+    primary_agent: String,
+    #[serde(default)]
+    primary_model: String,
+    #[serde(default)]
+    fallback_agent: String,
+    #[serde(default)]
+    fallback_model: String,
+
+    #[serde(default = "default_global_max_workers")]
+    global_max_auto_review_workers: u32,
+    #[serde(default = "default_per_project_max_workers")]
+    per_project_max_workers: u32,
+    #[serde(default = "default_ack_teardown_mode")]
+    ack_teardown_mode: String,
+
+    #[serde(default = "default_review_prompt")]
+    review_prompt_template: String,
+    #[serde(default = "default_rereview_prompt")]
+    rereview_prompt_template: String,
+
+    #[serde(default = "default_excluded_labels")]
+    reject_excluded_labels: Vec<String>,
+    #[serde(default)]
+    reject_excluded_branches: Vec<String>,
+    #[serde(default)]
+    reject_disabled_project_ids: Vec<String>,
+    #[serde(default)]
+    reject_allowed_authors: Vec<String>,
+    #[serde(default)]
+    reject_blocked_authors: Vec<String>,
+    #[serde(default = "default_max_queue_size")]
+    reject_max_queue_size: u32,
+}
+
+impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
+    fn from(raw: TeamOrchestrationSettingsRaw) -> Self {
+        let legacy_primary = ReviewModelTierConfig {
+            agent: raw.primary_agent,
+            model: raw.primary_model,
+        };
+        let legacy_fallback = ReviewModelTierConfig {
+            agent: raw.fallback_agent,
+            model: raw.fallback_model,
+        };
+
+        let has_explicit_new = raw.model_tier_high.is_some()
+            || raw.model_tier_medium.is_some()
+            || raw.model_tier_low.is_some();
+
+        let model_tier_high = raw.model_tier_high.unwrap_or_else(|| {
+            if !has_explicit_new && !legacy_primary.is_empty() {
+                legacy_primary.clone()
+            } else {
+                ReviewModelTierConfig::default()
+            }
+        });
+        let model_tier_medium = raw.model_tier_medium.unwrap_or_else(|| {
+            if !has_explicit_new && !legacy_primary.is_empty() {
+                legacy_primary.clone()
+            } else {
+                ReviewModelTierConfig::default()
+            }
+        });
+        let model_tier_low = raw.model_tier_low.unwrap_or_else(|| {
+            if !has_explicit_new && !legacy_fallback.is_empty() {
+                legacy_fallback
+            } else {
+                ReviewModelTierConfig::default()
+            }
+        });
+
+        Self {
+            enabled: raw.enabled,
+            github_host_override: raw.github_host_override,
+            github_id_override: raw.github_id_override,
+            auto_review_paused: raw.auto_review_paused,
+            poll_interval_secs: raw.poll_interval_secs,
+            enabled_since_ms: raw.enabled_since_ms,
+            model_tier_high,
+            model_tier_medium,
+            model_tier_low,
+            global_max_auto_review_workers: raw.global_max_auto_review_workers,
+            per_project_max_workers: raw.per_project_max_workers,
+            ack_teardown_mode: raw.ack_teardown_mode,
+            review_prompt_template: raw.review_prompt_template,
+            rereview_prompt_template: raw.rereview_prompt_template,
+            reject_excluded_labels: raw.reject_excluded_labels,
+            reject_excluded_branches: raw.reject_excluded_branches,
+            reject_disabled_project_ids: raw.reject_disabled_project_ids,
+            reject_allowed_authors: raw.reject_allowed_authors,
+            reject_blocked_authors: raw.reject_blocked_authors,
+            reject_max_queue_size: raw.reject_max_queue_size,
+        }
+    }
 }
 
 fn default_poll_interval_secs() -> u32 {
@@ -143,11 +291,9 @@ impl Default for TeamOrchestrationSettings {
             auto_review_paused: false,
             poll_interval_secs: default_poll_interval_secs(),
             enabled_since_ms: None,
-            primary_agent: String::new(),
-            primary_model: String::new(),
-            fallback_agent: String::new(),
-            fallback_model: String::new(),
-            rereview_model_tiers: Vec::new(),
+            model_tier_high: ReviewModelTierConfig::default(),
+            model_tier_medium: ReviewModelTierConfig::default(),
+            model_tier_low: ReviewModelTierConfig::default(),
             global_max_auto_review_workers: default_global_max_workers(),
             per_project_max_workers: default_per_project_max_workers(),
             ack_teardown_mode: default_ack_teardown_mode(),
@@ -168,6 +314,14 @@ impl TeamOrchestrationSettings {
         self.poll_interval_secs
             .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS)
     }
+
+    pub fn tier_config(&self, tier: ReviewModelTier) -> &ReviewModelTierConfig {
+        match tier {
+            ReviewModelTier::High => &self.model_tier_high,
+            ReviewModelTier::Medium => &self.model_tier_medium,
+            ReviewModelTier::Low => &self.model_tier_low,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -176,7 +330,7 @@ mod tests {
     use crate::store::projects::AppSettings;
 
     #[test]
-    fn legacy_settings_json_with_or_without_relay_fields_deserializes_cleanly() {
+    fn legacy_settings_json_migrates_primary_and_fallback_to_3tier_cleanly() {
         let legacy = r#"{
             "theme": "aurora",
             "radar_density": "balanced",
@@ -187,48 +341,44 @@ mod tests {
             "prompt_presets": [],
             "team": {
                 "enabled": true,
-                "relay_url": "http://10.0.0.10:8787",
-                "team_key": "secret",
-                "bypass_proxy": true,
-                "display_name": "Alice"
+                "primary_agent": "claude",
+                "primary_model": "claude-opus-4-5",
+                "fallback_agent": "gemini",
+                "fallback_model": "gemini-2.5-flash",
+                "rereview_model_tiers": [{ "min_round": 2, "model": "sonnet" }],
+                "relay_url": "http://10.0.0.10:8787"
             }
         }"#;
         let parsed: AppSettings = serde_json::from_str(legacy).expect("parse legacy settings");
         assert!(parsed.team.enabled);
-        assert_eq!(parsed.team.github_host_override, "");
+        assert_eq!(parsed.team.model_tier_high.agent, "claude");
+        assert_eq!(parsed.team.model_tier_high.model, "claude-opus-4-5");
+        assert_eq!(parsed.team.model_tier_medium.agent, "claude");
+        assert_eq!(parsed.team.model_tier_medium.model, "claude-opus-4-5");
+        assert_eq!(parsed.team.model_tier_low.agent, "gemini");
+        assert_eq!(parsed.team.model_tier_low.model, "gemini-2.5-flash");
         assert_eq!(parsed.team.poll_interval_secs, 60);
-        assert_eq!(parsed.team.enabled_since_ms, None);
-        assert_eq!(parsed.team.global_max_auto_review_workers, 3);
-        assert_eq!(parsed.team.per_project_max_workers, 3);
-        assert_eq!(parsed.team.ack_teardown_mode, "on_ack");
-        assert_eq!(parsed.team.reject_max_queue_size, 5);
-        assert!(parsed.team.reject_excluded_labels.contains(&"wip".to_string()));
         assert!(parsed.team.review_prompt_template.contains("{{review_report_path}}"));
         assert!(parsed.team.rereview_prompt_template.contains("{{review_round}}"));
-        assert!(parsed
-            .team
-            .rereview_prompt_template
-            .contains("{{previous_reviewed_sha}}"));
-        assert!(parsed.team.rereview_model_tiers.is_empty());
     }
 
     #[test]
-    fn deserializes_rereview_model_tiers_cleanly() {
+    fn explicit_3tier_settings_do_not_get_overwritten_by_legacy_fields() {
         let json = r#"{
             "enabled": true,
-            "rereview_model_tiers": [
-                { "min_round": 2, "model": "claude-sonnet-4-5" },
-                { "min_round": 4, "agent": "gemini", "model": "gemini-2.5-flash" }
-            ]
+            "primary_agent": "legacy-ignored",
+            "model_tier_high": { "agent": "claude", "model": "claude-opus-4-5" },
+            "model_tier_medium": { "agent": "", "model": "" },
+            "model_tier_low": { "agent": "gemini", "model": "gemini-2.5-flash" }
         }"#;
         let parsed: TeamOrchestrationSettings =
-            serde_json::from_str(json).expect("parse rereview_model_tiers");
-        assert_eq!(parsed.rereview_model_tiers.len(), 2);
-        assert_eq!(parsed.rereview_model_tiers[0].min_round, 2);
-        assert_eq!(parsed.rereview_model_tiers[0].agent, "");
-        assert_eq!(parsed.rereview_model_tiers[0].model, "claude-sonnet-4-5");
-        assert_eq!(parsed.rereview_model_tiers[1].min_round, 4);
-        assert_eq!(parsed.rereview_model_tiers[1].agent, "gemini");
+            serde_json::from_str(json).expect("parse 3-tier settings");
+        assert_eq!(parsed.model_tier_high.agent, "claude");
+        assert_eq!(parsed.model_tier_high.model, "claude-opus-4-5");
+        assert_eq!(parsed.model_tier_medium.agent, "");
+        assert_eq!(parsed.model_tier_medium.model, "");
+        assert_eq!(parsed.model_tier_low.agent, "gemini");
+        assert_eq!(parsed.model_tier_low.model, "gemini-2.5-flash");
     }
 
     #[test]

@@ -1,0 +1,57 @@
+# Frontend Team Auto-Review Map
+
+> [← 전체 지도 (`APP_MAP.md`)](../../APP_MAP.md) · 관련 맵: [Backend Team Auto-Review](backend_team.md) · [Frontend Zen Mode](frontend_zen.md) · [Frontend Modals & Settings](frontend_modals_viewers.md)
+
+GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리티, 리뷰어별 등급 지정 UI, Zen `Reviews` 대시보드 및 풀-폭 리뷰 세부 설정 워크스페이스, Settings 연결 탭을 정의합니다.
+
+---
+
+## 1. Hooks & Pure Utils
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/hooks/useTrackBPrDetector.ts` | 팀 모드 활성 시 라이브 터미널 프리뷰를 세션별 시그니처 캐시로 변경분만 스캔해 `gh pr create` 신규 PR을 감지, `mountedRef` 기반 안전 비동기 3단 검증(`inspectPrForReviewRequest`) 후 비방해 퀵 바를 띄우는 훅 (리뷰 임시 Worktree 제외, OFF 시 오버헤드 0%) | `useTrackBPrDetector` |
+| `src/utils/teamSettings.ts` | GitHub 자동 리뷰 설정 기본값(동시 상한 `3/3`, ETag 폴링 `60초`, 1차·재-리뷰 기본 프롬프트, **3-Tier(`model_tier_high`/`medium`/`low`) 정규화 & 레거시 `primary_*`/`fallback_*` 자동 이관**), **Fallback 동일 모델/미설정 경고 분석기(`analyzeModelTierWarnings`)**, 요약 포맷터(`formatTierSummaryLabel`), 모델 플래그 정제(`normalizeModelFlagValue`), 실행 CLI/ENV 미리보기(`formatAutoReviewCommandPreview`), 유효성 검사 순수 엔진 (+ `teamSettings.test.ts`) | `DEFAULT_AUTO_REVIEW_PROMPT`, `DEFAULT_AUTO_REREVIEW_PROMPT`, `DEFAULT_POLL_INTERVAL_SECS`, `DEFAULT_REVIEW_MODEL_TIER`, `REVIEW_PROMPT_VARIABLES`, `REREVIEW_PROMPT_VARIABLES`, `ModelTierWarning`, `createEmptyTierConfig`, `normalizeTierConfig`, `isTierConfigEmpty`, `createDefaultTeamSettings`, `normalizeTeamSettings`, `analyzeModelTierWarnings`, `formatTierSummaryLabel`, `parseCsvTokens`, `formatCsvTokens`, `normalizeModelFlagValue`, `formatAutoReviewCommandPreview`, `validateTeamSettings` |
+| `src/utils/teamReviews.ts` | Track B PR 생성 프리뷰 시그널 감지, **3-Tier 메타(`REVIEW_MODEL_TIER_META`/`REVIEW_MODEL_TIER_ORDER`/`normalizeReviewModelTier`)**, 레포별 즐겨찾기/최근 리뷰어 영속화, 검증된 GitHub 리뷰어 후보 병합·정렬, 작성자 카드 PR 매칭, GitHub 리뷰 상태 칩 포맷터(`requestedTier`/`canRerequest` 포함) 및 완료 증거 배지 포맷터(`formatCompletionEvidenceBadge`) (+ `teamReviews.test.ts`) | `REVIEW_MODEL_TIER_ORDER`, `REVIEW_MODEL_TIER_META`, `normalizeReviewModelTier`, `detectPrCreatedSignal`, `readFavoriteReviewers`, `toggleFavoriteReviewer`, `readRecentReviewers`, `recordRecentReviewers`, `mergeAndSortReviewerCandidates`, `findAuthoredReviewForCard`, `formatAssignmentChip`, `formatCompletionEvidenceBadge` |
+| `src/utils/zenReviews.ts` | Zen `Reviews` 대시보드 순수 유틸: Edge-Triggered 새 승인/완료 태스크 도착 시 자동 `Inbox` 복귀 판정(`shouldAutoReturnFromReviews`), 보낸/받은 리뷰 배지 요약(`summarizeTeamReviews`, `acked` 완료 이력 배지 제외), 상단 진행 중/하단 완료 이력 분리, 접이식 이력 펼침 상태 영속화, 우선순위 정렬, PR 번호/URL 파서 (+ `zenReviews.test.ts`) | `AutoReturnDecision`, `TeamReviewsSummary`, `PartitionedOutgoingReviews`, `PartitionedIncomingReviews`, `ReviewsHistoryOpenState`, `shouldAutoReturnFromReviews`, `summarizeTeamReviews`, `sortOutgoingReviews`, `sortIncomingAutoReviews`, `partitionOutgoingReviews`, `partitionIncomingAutoReviews`, `readReviewsHistoryOpen`, `writeReviewsHistoryOpen`, `parsePrNumberOrUrl` |
+
+---
+
+## 2. Team PR Request & Status Components (`src/components/team/`)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/team/ManualPrReviewModal.tsx` | 수동 팀 리뷰 요청 Zero-Blur 모달: 프로젝트 선택 → `list_my_open_prs`(20초 캐시) 내 오픈 PR 자동 목록 또는 PR 번호/URL 직접 입력 → `ReviewerPickerModal` 연결 | `ManualPrReviewModal` |
+| `src/components/team/PrReviewPromptBar.tsx` | Track B 신규 PR 검증 통과 시 하단 중앙에 뜨는 Zero-Blur 비방해 퀵 바 (`[Select Reviewers]` / `[Dismiss]`, `React.memo`) | `PrReviewPromptBar` |
+| `src/components/team/ReviewerPickerModal.tsx` | 검증된 GitHub 지정 가능 리뷰어 선택·검색 + **리뷰어별 3-Tier(`고급`/`중급`/`하급`) 지정** Zero-Blur 모달 (Collaborators→Assignees 자동 로드 + 즐겨찾기 칩 바 + 300ms 실시간 검색, 주관식 불가, 최대 4명, `reviewer_tiers` 포함 전송, `React.memo`) | `ReviewerPickerModal` |
+| `src/components/team/ReviewerTierSegmentedControl.tsx` | `[고급 \| 중급 \| 하급]` 콤팩트 3단 세그먼트 버튼 (`React.memo`) | `ReviewerTierSegmentedControl` |
+| `src/components/team/SelectedReviewersTierPanel.tsx` | `ReviewerPickerModal` 분리 기본 등급 스위처(기본 `중급`) + 선택된 리뷰어별 개별 모델 등급 지정 리스트 (`React.memo`) | `SelectedReviewersTierPanel` |
+| `src/components/team/ReviewerCandidateList.tsx` | `ReviewerPickerModal` 분리 로딩/에러/빈 상태/후보 목록 스크롤 컨테이너 (`React.memo`) | `ReviewerCandidateList` |
+| `src/components/team/ReviewerCandidateRow.tsx` | `ReviewerCandidateList` 분리 개별 GitHub 리뷰어 후보 행 (`React.memo`) | `ReviewerCandidateRow` |
+| `src/components/team/AuthorReviewStatusBar.tsx` | 작성자 PR 카드 하단 GitHub 리뷰 상태바 (`compact`/`full` 모드, `@id [등급] Requested / Approved / Changes / Commented`, 원클릭 `[Replace]` 및 `[×]` GitHub 요청 제거, `React.memo`) | `AuthorReviewStatusBar` |
+
+---
+
+## 3. Zen `Reviews` Dashboard & Full-Width Settings (`src/components/zen/`)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/zen/ZenReviewsView.tsx` | Zen 3번째 탭 GitHub 자동 PR 리뷰 대시보드 (`Ctrl+Shift+R` 토글 / `Esc` 복귀): `[+ Request Review]`·`[Sync]`·GitHub ETag 상태 배지·`Receiving ON/Paused` 토글·**`[⚙ Settings]` 풀-폭 세부 설정 전환 버튼**(Fallback 경고 인디케이터 포함) + 양쪽 컬럼 Active/Completed 파티셔닝 (`React.memo`, Zero-Blur) | `ZenReviewsView` |
+| `src/components/zen/ZenOutgoingReviewsColumn.tsx` | Zen `Reviews` 좌측 📤 내 오픈 PR 리뷰 현황 컨테이너 (상단 Active + 하단 접이식 `Reviewed` 이력, `ZenOutgoingReviewCard` 조합, `React.memo`) | `ZenOutgoingReviewsColumn` |
+| `src/components/zen/ZenOutgoingReviewCard.tsx` | `ZenOutgoingReviewsColumn` 분리 개별 Outgoing PR 카드 (`React.memo`, 리뷰어별 지정 등급 배지 + **클릭 시 등급 변경 즉시 재요청 미니 메뉴** + 1클릭 현 등급 유지 `[↻ Re-req]` + `Add`/`Replace`/`Remove`/`Dismiss`) | `ZenOutgoingReviewCard` |
+| `src/components/zen/ZenIncomingReviewsColumn.tsx` | Zen `Reviews` 우측 📥 나에게 온 자동 리뷰 목록 컨테이너 (상단 Active 집중 영역 + 하단 접이식 `Completed` 이력 및 일괄 `Clear`, `ZenIncomingReviewCard` 조합) | `ZenIncomingReviewsColumn` |
+| `src/components/zen/ZenIncomingReviewCard.tsx` | `ZenIncomingReviewsColumn` 분리 개별 자동 리뷰 카드 (`React.memo`, **요청 등급 배지(`고급`/`중급`/`하급`) & `요청 → 하급 Fallback` 배지**, `GH Posted`/`Local MD` 증거 배지, `Re-Review #N`, `Peek`·`Review MD`·`Retry`/`Re-Review`·`Ack & Cleanup`·`Cancel`/`Delete`) | `ZenIncomingReviewCard` |
+| `src/components/zen/settings/ZenReviewSettingsWorkspace.tsx` | `Zen → Reviews` 내부 **풀-폭(Full-Width) 자동 리뷰 세부 설정 워크스페이스** (`[← Back to Reviews]`, 4-서브탭 `Models & Workers`/`Prompts`/`Filters`/`Diagnostics`, 미저장 배지, `[Reset]`/`[Save Changes]` 최신 스토어 안전 머지 저장, `React.memo`) | `ZenReviewSettingsWorkspace` |
+| `src/components/zen/settings/ZenReviewModelsPanel.tsx` | 풀-폭 3열 가로 카드(`고급`/`중급(기본)`/`하급(Fallback)`) 큼직한 입력부 + 카드별 실시간 CLI/ENV 미리보기 + **Fallback 동일 모델/미설정 경고 배너** + 동시 상한 & Worktree 정리 정책 (`React.memo`) | `ZenReviewModelsPanel` |
+| `src/components/zen/settings/ZenReviewPromptsPanel.tsx` | 풀-폭 좌/우 2열 분할 (`1차 자동 리뷰` \| `재-리뷰 2회차+`) 프롬프트 편집기 + 변수 칩 삽입 + 기본값 복원 + 풀-높이 textarea (`React.memo`) | `ZenReviewPromptsPanel` |
+| `src/components/zen/settings/ZenReviewFiltersPanel.tsx` | 풀-폭 2×2 Layer-2 로컬 제외 필터(라벨/브랜치/허용·차단 작성자) + 대기 큐 상한 + 제외 프로젝트 토글 (`React.memo`) | `ZenReviewFiltersPanel` |
+| `src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx` | 풀-폭 Auto-Review 진단 로그 뷰어 (탭 마운트 시에만 `getTeamDiagnostics()` 조회, `Fallback`/`Skipped`/`Re-Requested`/`Verified`/`Failed`/`Cancelled` 필터 칩 + `Refresh`/`Clear`, `React.memo`) | `ZenReviewDiagnosticsPanel` |
+
+---
+
+## 4. Settings → Team Orchestration Tab (`src/components/modals/settings/Team*.tsx`)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/modals/settings/TeamOrchestrationSettingsTab.tsx` | Settings 내 GitHub ETag 자동 리뷰 인프라/연결 전용 탭: 마스터 `Enabled/Disabled`·`[Sync Now]`·`[Test GitHub Auth]`(사내 GHE 팁 포함)·Host/ID 오버라이드·`gh` ID 자동 감지·폴링 주기(60초)·수신 ON/PAUSE + `TeamReviewSettingsBridgeCard` 조합 (`React.memo`) | `TeamOrchestrationSettingsTab` |
+| `src/components/modals/settings/TeamReviewSettingsBridgeCard.tsx` | Settings 팀 탭 하단 현재 3-Tier 모델·동시 상한 요약 + Fallback 확인 배지 + **`[Zen → Reviews 세부 설정 열기 →]`** 1클릭 점프 카드 (`React.memo`) | `TeamReviewSettingsBridgeCard` |

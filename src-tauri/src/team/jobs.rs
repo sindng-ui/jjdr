@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::store::team_settings::ReviewModelTier;
 use crate::team::disk_io::schedule_atomic_json_write;
 use crate::team::report_archive::remove_archived_report_sync;
 use crate::team::types::make_github_request_id;
@@ -87,6 +88,12 @@ pub struct AutoReviewJob {
     /// Verified completion evidence badge: `"gh_and_md" | "gh_only" | "md_only"`.
     #[serde(default)]
     pub completion_evidence: Option<String>,
+    /// Model tier originally requested by the PR author (`high` / `medium` / `low`).
+    #[serde(default)]
+    pub requested_tier: ReviewModelTier,
+    /// Actual model tier running/completed on this reviewer PC (`low` if fallback triggered).
+    #[serde(default)]
+    pub actual_tier: ReviewModelTier,
 }
 
 /// Deterministic decision when an incoming GitHub review request arrives for `(repo, pr, head_sha)`.

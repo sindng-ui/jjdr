@@ -1,0 +1,44 @@
+# Test Results — Auto-Review 3-Tier Model Routing & Zen Reviews Full-Width Settings
+Date: 2026-12-02
+
+## 1. Backend Rust Unit Tests (Team & Settings)
+Command:
+  cargo test --manifest-path src-tauri/Cargo.toml --lib -- store::team_settings team::marker team::model_routing team::poller_classifier team::jobs team::rereview team::manual_rereview team::reject team::author team::completion team::diagnostics team::dismissed team::baseline
+Result:
+  PASS — 44 passed; 0 failed; 0 ignored (2.31s)
+Key Verified Cases:
+  - store::team_settings: legacy primary_*/fallback_* -> model_tier_high/medium/low migration & explicit 3-tier preservation
+  - team::marker: per-reviewer `reviewer_tiers` upsert/merge/remove + legacy v1/v2 default Medium
+  - team::model_routing: independent 3-tier resolution, same-CLI model downgrade fallback (even with inherited agent), Low & identical-spec fallback block
+  - team::poller_classifier: per-reviewer tier propagation to outgoing assignments & incoming ReviewRequestPayload
+
+Note on full `cargo test`:
+  - 163/170 passed inside sandbox; the 7 failures are pre-existing localhost HTTP/UDP loopback socket tests blocked by sandbox network isolation (unrelated to this change).
+  - `cargo check`: 0 errors, 0 code warnings.
+
+## 2. Frontend Vitest Unit Tests
+Command (targeted):
+  npx vitest run src/utils/teamSettings.test.ts src/utils/teamReviews.test.ts src/utils/zenReviews.test.ts src/store/useUiStore.test.ts src/utils/modalGuard.test.ts
+Result:
+  PASS — 5 test files, 23 passed (0 failed)
+
+Command (full suite):
+  npm run test
+Result:
+  34 passed / 1 failed (152 passed tests)
+  - Sole failure: pre-existing `src/utils/markdownRenderer.test.ts` due to missing `dompurify` package in local `node_modules` (run `npm install`).
+
+## 3. TypeScript Type-Check (`npx tsc --noEmit`)
+Result:
+  - 0 errors across all modified and newly created files.
+  - Only pre-existing errors in `MermaidBlock.tsx` / `markdownRenderer.ts` due to missing `mermaid`/`dompurify`/`marked` in local `node_modules`.
+
+## 4. APP_MAP Integrity Check (`npm run check:map`)
+Result:
+  PASS — 232 mapped entries verified in 52ms (all links, paths, coverage, and file-size budgets satisfied).
+
+## 5. Performance & Modularity Verification
+- All newly created & refactored UI components wrapped in `React.memo` with memoized warning/summary selectors.
+- Outgoing per-reviewer tier badges parsed from existing PR body marker (0 extra GitHub API calls).
+- Full-width Diagnostics panel fetches `getTeamDiagnostics()` only while Diagnostics tab is active (0 idle IPC/CPU).
+- Refactored `ReviewerPickerModal.tsx` (679 -> 475 lines), `useUiStore.ts` (564 -> 389 lines), `ZenOutgoingReviewsColumn.tsx` (488 -> 344 lines), and `TeamOrchestrationSettingsTab.tsx` (436 lines) all under 500 lines.

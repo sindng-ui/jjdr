@@ -377,6 +377,7 @@ mod tests {
             review_round: 1,
             previous_reviewed_sha: None,
             requested_at_ms: 1000,
+            requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
         }
     }
 

@@ -1,5 +1,6 @@
 import type {
-  ReviewRoundModelRule,
+  ReviewModelTier,
+  ReviewModelTierConfig,
   TeamOrchestrationSettings,
 } from "../types/domain";
 
@@ -20,9 +21,7 @@ Instructions:
 2. 이전 지적사항 반영 여부와 신규 이슈를 정리한 전체 마크다운 리뷰 리포트를 \`{{review_report_path}}\` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).`;
 
 export const DEFAULT_POLL_INTERVAL_SECS = 60;
-export const MIN_REREVIEW_TIER_ROUND = 2;
-export const MAX_REREVIEW_TIER_ROUND = 20;
-export const MAX_REREVIEW_MODEL_TIERS = 5;
+export const DEFAULT_REVIEW_MODEL_TIER: ReviewModelTier = "medium";
 
 export const REVIEW_PROMPT_VARIABLES = [
   { token: "{{pr_number}}", desc: "PR #" },
@@ -46,6 +45,24 @@ export const REREVIEW_PROMPT_VARIABLES = [
   },
 ] as const;
 
+export function createEmptyTierConfig(): ReviewModelTierConfig {
+  return { agent: "", model: "" };
+}
+
+export function normalizeTierConfig(
+  raw?: Partial<ReviewModelTierConfig> | null
+): ReviewModelTierConfig {
+  return {
+    agent: typeof raw?.agent === "string" ? raw.agent : "",
+    model: typeof raw?.model === "string" ? raw.model : "",
+  };
+}
+
+export function isTierConfigEmpty(cfg?: Partial<ReviewModelTierConfig> | null): boolean {
+  if (!cfg) return true;
+  return !(cfg.agent ?? "").trim() && !(cfg.model ?? "").trim();
+}
+
 export function createDefaultTeamSettings(): TeamOrchestrationSettings {
   return {
     enabled: false,
@@ -54,11 +71,9 @@ export function createDefaultTeamSettings(): TeamOrchestrationSettings {
     auto_review_paused: false,
     poll_interval_secs: DEFAULT_POLL_INTERVAL_SECS,
     enabled_since_ms: null,
-    primary_agent: "",
-    primary_model: "",
-    fallback_agent: "",
-    fallback_model: "",
-    rereview_model_tiers: [],
+    model_tier_high: createEmptyTierConfig(),
+    model_tier_medium: createEmptyTierConfig(),
+    model_tier_low: createEmptyTierConfig(),
     global_max_auto_review_workers: 3,
     per_project_max_workers: 3,
     ack_teardown_mode: "on_ack",
@@ -78,6 +93,42 @@ export function normalizeTeamSettings(
 ): TeamOrchestrationSettings {
   const def = createDefaultTeamSettings();
   if (!raw) return def;
+
+  const hasExplicitNew =
+    raw.model_tier_high !== undefined ||
+    raw.model_tier_medium !== undefined ||
+    raw.model_tier_low !== undefined;
+
+  const legacyPrimary: ReviewModelTierConfig = {
+    agent: typeof raw.primary_agent === "string" ? raw.primary_agent : "",
+    model: typeof raw.primary_model === "string" ? raw.primary_model : "",
+  };
+  const legacyFallback: ReviewModelTierConfig = {
+    agent: typeof raw.fallback_agent === "string" ? raw.fallback_agent : "",
+    model: typeof raw.fallback_model === "string" ? raw.fallback_model : "",
+  };
+
+  const model_tier_high =
+    raw.model_tier_high !== undefined
+      ? normalizeTierConfig(raw.model_tier_high)
+      : !hasExplicitNew && !isTierConfigEmpty(legacyPrimary)
+      ? { ...legacyPrimary }
+      : createEmptyTierConfig();
+
+  const model_tier_medium =
+    raw.model_tier_medium !== undefined
+      ? normalizeTierConfig(raw.model_tier_medium)
+      : !hasExplicitNew && !isTierConfigEmpty(legacyPrimary)
+      ? { ...legacyPrimary }
+      : createEmptyTierConfig();
+
+  const model_tier_low =
+    raw.model_tier_low !== undefined
+      ? normalizeTierConfig(raw.model_tier_low)
+      : !hasExplicitNew && !isTierConfigEmpty(legacyFallback)
+      ? { ...legacyFallback }
+      : createEmptyTierConfig();
+
   return {
     enabled: Boolean(raw.enabled),
     github_host_override:
@@ -97,15 +148,9 @@ export function normalizeTeamSettings(
       typeof raw.enabled_since_ms === "number" && Number.isFinite(raw.enabled_since_ms)
         ? raw.enabled_since_ms
         : null,
-    primary_agent: typeof raw.primary_agent === "string" ? raw.primary_agent : "",
-    primary_model: typeof raw.primary_model === "string" ? raw.primary_model : "",
-    fallback_agent:
-      typeof raw.fallback_agent === "string" ? raw.fallback_agent : "",
-    fallback_model:
-      typeof raw.fallback_model === "string" ? raw.fallback_model : "",
-    rereview_model_tiers: normalizeRereviewModelTiersDraft(
-      raw.rereview_model_tiers
-    ),
+    model_tier_high,
+    model_tier_medium,
+    model_tier_low,
     global_max_auto_review_workers: clampInt(
       raw.global_max_auto_review_workers,
       1,
@@ -196,14 +241,107 @@ export function normalizeModelFlagValue(raw?: string | null): string {
   return s.trim().replace(/^['"]+|['"]+$/g, "").trim();
 }
 
-/** Format a live preview of the exact CLI command & env override that will run for auto-review. */
+function normalizeAgentBinForCompare(raw?: string | null): string {
+  return (raw ?? "")
+    .trim()
+    .split(/\s+/)[0]
+    .toLowerCase()
+    .replace(/\.(exe|cmd|bat)$/, "");
+}
+
+function tierSignature(cfg: ReviewModelTierConfig): string {
+  const bin = normalizeAgentBinForCompare(cfg.agent);
+  const model = normalizeModelFlagValue(cfg.model).toLowerCase();
+  return `${bin}::${model}`;
+}
+
+export interface ModelTierWarning {
+  id: string;
+  tier?: ReviewModelTier;
+  severity: "warn" | "info";
+  message: string;
+}
+
+/**
+ * Analyze the 3-tier model configuration and warn users when Low Fallback cannot trigger
+ * because it resolves identically to High/Medium or when all tiers are still unset.
+ */
+export function analyzeModelTierWarnings(
+  team: Pick<
+    TeamOrchestrationSettings,
+    "model_tier_high" | "model_tier_medium" | "model_tier_low"
+  >
+): ModelTierWarning[] {
+  const warnings: ModelTierWarning[] = [];
+  const high = normalizeTierConfig(team.model_tier_high);
+  const medium = normalizeTierConfig(team.model_tier_medium);
+  const low = normalizeTierConfig(team.model_tier_low);
+
+  const highEmpty = isTierConfigEmpty(high);
+  const midEmpty = isTierConfigEmpty(medium);
+  const lowEmpty = isTierConfigEmpty(low);
+
+  if (highEmpty && midEmpty && lowEmpty) {
+    warnings.push({
+      id: "all_tiers_empty",
+      severity: "info",
+      message:
+        "3개 모델 등급이 모두 비어 있습니다. 프로젝트 기본 AI로 실행되며, 하급(Fallback) 모델을 별도로 지정해야 한도 초과 시 자동 전환이 동작합니다.",
+    });
+    return warnings;
+  }
+
+  const highSig = tierSignature(high);
+  const midSig = tierSignature(medium);
+  const lowSig = tierSignature(low);
+
+  if (highSig === lowSig) {
+    warnings.push({
+      id: "high_same_as_low",
+      tier: "high",
+      severity: "warn",
+      message:
+        "고급 모델과 하급(Fallback) 모델이 동일합니다. 고급 Quota 초과 시 하급 자동 Fallback이 동작하지 않습니다.",
+    });
+  }
+  if (midSig === lowSig) {
+    warnings.push({
+      id: "medium_same_as_low",
+      tier: "medium",
+      severity: "warn",
+      message:
+        "중급 모델과 하급(Fallback) 모델이 동일합니다. 중급 Quota 초과 시 하급 자동 Fallback이 동작하지 않습니다.",
+    });
+  }
+  if (lowEmpty && (!highEmpty || !midEmpty)) {
+    warnings.push({
+      id: "low_unset",
+      tier: "low",
+      severity: "info",
+      message:
+        "하급(Fallback) 모델이 비어 있어 프로젝트 기본 AI로 폴백됩니다. 경량/여유 모델을 명시해 두는 것을 권장합니다.",
+    });
+  }
+
+  return warnings;
+}
+
+/** Format a compact 1-line summary of one tier for Settings summary cards. */
+export function formatTierSummaryLabel(cfg?: Partial<ReviewModelTierConfig> | null): string {
+  const norm = normalizeTierConfig(cfg);
+  const agent = norm.agent.trim() || "프로젝트 기본";
+  const model = normalizeModelFlagValue(norm.model);
+  return model ? `${agent} · ${model}` : `${agent} (기본 모델)`;
+}
+
+/** Format a live preview of the exact CLI command & env override that will run for a tier. */
 export function formatAutoReviewCommandPreview(
-  primaryAgent: string,
-  primaryModel: string
+  agentRaw: string,
+  modelRaw: string
 ): string {
-  const agent = primaryAgent.trim() || "<project-default>";
-  const bin = agent.split(/\s+/)[0].toLowerCase().replace(/\.(exe|cmd|bat)$/, "");
-  const model = normalizeModelFlagValue(primaryModel);
+  const agent = agentRaw.trim() || "<project-default>";
+  const bin = normalizeAgentBinForCompare(agent);
+  const model = normalizeModelFlagValue(modelRaw);
   const parts: string[] = [agent];
   if (model) {
     parts.push("--model", model);
@@ -211,7 +349,11 @@ export function formatAutoReviewCommandPreview(
   if (bin === "gemini") {
     parts.push("-y");
   } else if (bin === "claude") {
-    parts.push("--dangerously-skip-permissions", "--permission-mode", "bypassPermissions");
+    parts.push(
+      "--dangerously-skip-permissions",
+      "--permission-mode",
+      "bypassPermissions"
+    );
   } else if (bin === "codex") {
     parts.push("--no-daemon", "--dangerously-bypass-approvals-and-sandbox");
   } else if (bin === "agy") {
@@ -221,151 +363,6 @@ export function formatAutoReviewCommandPreview(
 
   const envPrefix = bin === "gemini" && model ? `GEMINI_MODEL=${model} ` : "";
   return `${envPrefix}${parts.join(" ")}`;
-}
-
-/** Normalize draft tier list while preserving in-progress blank rows for smooth UI editing. */
-export function normalizeRereviewModelTiersDraft(
-  raw?: Partial<ReviewRoundModelRule>[] | null
-): ReviewRoundModelRule[] {
-  if (!Array.isArray(raw)) return [];
-  const out: ReviewRoundModelRule[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    out.push({
-      min_round: clampInt(
-        item.min_round,
-        MIN_REREVIEW_TIER_ROUND,
-        MAX_REREVIEW_TIER_ROUND,
-        MIN_REREVIEW_TIER_ROUND
-      ),
-      agent: typeof item.agent === "string" ? item.agent : "",
-      model: typeof item.model === "string" ? item.model : "",
-    });
-    if (out.length >= MAX_REREVIEW_MODEL_TIERS) break;
-  }
-  return out;
-}
-
-export interface ReviewRoundSummarySegment {
-  label: string;
-  agentLabel: string;
-  modelLabel: string;
-  isPrimary: boolean;
-}
-
-/**
- * Build a human-readable ordered timeline of review rounds and their effective AI/model.
- * Example: `[1차: 기본]`, `[2~3차: claude · sonnet]`, `[4차+: gemini · flash]`.
- */
-export function buildReviewRoundTierSummary(
-  primaryAgent: string,
-  primaryModel: string,
-  tiers: ReviewRoundModelRule[]
-): ReviewRoundSummarySegment[] {
-  const baseAgent = primaryAgent.trim() || "프로젝트 기본";
-  const baseModel = normalizeModelFlagValue(primaryModel);
-
-  const byRound = new Map<number, ReviewRoundModelRule>();
-  for (const t of tiers) {
-    const agent = t.agent.trim();
-    const model = normalizeModelFlagValue(t.model);
-    if (!agent && !model) continue;
-    const minRound = clampInt(
-      t.min_round,
-      MIN_REREVIEW_TIER_ROUND,
-      MAX_REREVIEW_TIER_ROUND,
-      MIN_REREVIEW_TIER_ROUND
-    );
-    byRound.set(minRound, { min_round: minRound, agent, model });
-  }
-  const active = Array.from(byRound.values()).sort(
-    (a, b) => a.min_round - b.min_round
-  );
-
-  if (active.length === 0) {
-    return [
-      {
-        label: "전체 회차",
-        agentLabel: baseAgent,
-        modelLabel: baseModel || "기본 모델",
-        isPrimary: true,
-      },
-    ];
-  }
-
-  const segments: ReviewRoundSummarySegment[] = [];
-  const firstTierStart = active[0].min_round;
-  segments.push({
-    label: firstTierStart <= 2 ? "1차" : `1~${firstTierStart - 1}차`,
-    agentLabel: baseAgent,
-    modelLabel: baseModel || "기본 모델",
-    isPrimary: true,
-  });
-
-  const primaryBin = primaryAgent
-    .trim()
-    .split(/\s+/)[0]
-    .toLowerCase()
-    .replace(/\.(exe|cmd|bat)$/, "");
-
-  for (let i = 0; i < active.length; i++) {
-    const cur = active[i];
-    const next = active[i + 1];
-    const label = next
-      ? cur.min_round === next.min_round - 1
-        ? `${cur.min_round}차`
-        : `${cur.min_round}~${next.min_round - 1}차`
-      : `${cur.min_round}차+`;
-
-    const effAgent = cur.agent || baseAgent;
-    const effBin = (cur.agent || primaryAgent)
-      .trim()
-      .split(/\s+/)[0]
-      .toLowerCase()
-      .replace(/\.(exe|cmd|bat)$/, "");
-    const effModel =
-      cur.model ||
-      (cur.agent && effBin !== primaryBin ? "" : baseModel);
-
-    segments.push({
-      label,
-      agentLabel: effAgent,
-      modelLabel: effModel || "CLI 기본 모델",
-      isPrimary: false,
-    });
-  }
-
-  return segments;
-}
-
-/** Compute the visual round range badge for a row at `index` inside the draft tier array. */
-export function describeTierRowRange(
-  tiers: ReviewRoundModelRule[],
-  index: number
-): { label: string; isDuplicate: boolean } {
-  const cur = tiers[index];
-  if (!cur) return { label: "", isDuplicate: false };
-  const curRound = clampInt(
-    cur.min_round,
-    MIN_REREVIEW_TIER_ROUND,
-    MAX_REREVIEW_TIER_ROUND,
-    MIN_REREVIEW_TIER_ROUND
-  );
-  const isDuplicate = tiers.some(
-    (t, i) => i !== index && Math.round(t.min_round) === curRound
-  );
-  const nextHigher = tiers
-    .map((t) => Math.round(t.min_round))
-    .filter((r) => r > curRound)
-    .sort((a, b) => a - b)[0];
-
-  if (!nextHigher) {
-    return { label: `${curRound}차 이후`, isDuplicate };
-  }
-  if (nextHigher === curRound + 1) {
-    return { label: `${curRound}차 전용`, isDuplicate };
-  }
-  return { label: `${curRound}~${nextHigher - 1}차`, isDuplicate };
 }
 
 /** Validate GitHub auto-review settings before saving. */

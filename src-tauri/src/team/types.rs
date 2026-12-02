@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::store::team_settings::ReviewModelTier;
+
 /// Normalize a GitHub / GHE user identifier: strip leading '@', trim whitespace, lowercase.
 pub fn normalize_github_id(raw: &str) -> Option<String> {
     let cleaned = raw.trim().trim_start_matches('@').trim().to_ascii_lowercase();
@@ -174,6 +176,9 @@ pub struct ReviewRequestPayload {
     /// Used to distinguish explicit same-SHA re-requests from already-completed/dismissed runs.
     #[serde(default)]
     pub requested_at_ms: i64,
+    /// Reviewer-specific AI model tier requested by the PR author (`high` / `medium` / `low`).
+    #[serde(default)]
+    pub requested_tier: ReviewModelTier,
 }
 
 /// Standardized local reject reasons for Layer-2 filtering.
@@ -217,6 +222,9 @@ pub struct ReviewAssignmentView {
     #[serde(default)]
     pub detail: Option<String>,
     pub updated_ms: i64,
+    /// Explicitly assigned model tier for this reviewer from the hidden PR marker.
+    #[serde(default)]
+    pub requested_tier: Option<ReviewModelTier>,
 }
 
 /// Combined authored PR and its GitHub reviewer statuses.

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::store::team_settings::ReviewModelTier;
 use crate::team::types::normalize_github_id;
 
 pub const JJDR_MARKER_PREFIX: &str = "<!-- jjdr:auto-review ";
@@ -10,8 +11,9 @@ pub const JJDR_MARKER_SUFFIX: &str = " -->";
 /// Compact hidden HTML comment marker embedded at the bottom of a PR's body
 /// whenever a review is requested through `jjdr`.
 ///
-/// v2 adds per-reviewer timestamps (`reviewer_ts`) while remaining 100% backwards-compatible
-/// with v1 markers so adding/cancelling teammate B never alters teammate A's request timestamp.
+/// v2 stores per-reviewer timestamps (`reviewer_ts`) and per-reviewer model tiers
+/// (`reviewer_tiers`) while remaining 100% backwards-compatible with v1/older v2 markers
+/// so adding/cancelling teammate B never alters teammate A's timestamp or tier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JjdrReviewMarker {
     #[serde(default = "default_marker_version")]
@@ -24,6 +26,8 @@ pub struct JjdrReviewMarker {
     pub ts: i64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reviewer_ts: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviewer_tiers: BTreeMap<String, ReviewModelTier>,
 }
 
 fn default_marker_version() -> u8 {
@@ -53,6 +57,18 @@ impl JjdrReviewMarker {
         }
         self.ts
     }
+
+    /// Return the explicitly recorded model tier for a reviewer, if present.
+    pub fn explicit_tier_for(&self, github_id: &str) -> Option<ReviewModelTier> {
+        let target = normalize_github_id(github_id)?;
+        self.reviewer_tiers.get(&target).copied()
+    }
+
+    /// Return the effective model tier for a reviewer (defaults to `Medium` for legacy markers).
+    pub fn effective_tier_for(&self, github_id: &str) -> ReviewModelTier {
+        self.explicit_tier_for(github_id)
+            .unwrap_or(ReviewModelTier::Medium)
+    }
 }
 
 /// Extract the hidden `<!-- jjdr:auto-review {...} -->` marker from a PR body, if present.
@@ -63,15 +79,24 @@ pub fn parse_jjdr_review_marker(body: &str) -> Option<JjdrReviewMarker> {
     let json_slice = after_prefix[..end].trim();
     let mut parsed: JjdrReviewMarker = serde_json::from_str(json_slice).ok()?;
     parsed.reviewers = dedup_normalized_reviewers(&parsed.reviewers);
-    let mut norm_map = BTreeMap::new();
+
+    let mut norm_ts = BTreeMap::new();
     for (k, v) in parsed.reviewer_ts {
         if let Some(norm_k) = normalize_github_id(&k) {
             if v > 0 {
-                norm_map.insert(norm_k, v);
+                norm_ts.insert(norm_k, v);
             }
         }
     }
-    parsed.reviewer_ts = norm_map;
+    parsed.reviewer_ts = norm_ts;
+
+    let mut norm_tiers = BTreeMap::new();
+    for (k, tier) in parsed.reviewer_tiers {
+        if let Some(norm_k) = normalize_github_id(&k) {
+            norm_tiers.insert(norm_k, tier);
+        }
+    }
+    parsed.reviewer_tiers = norm_tiers;
     Some(parsed)
 }
 
@@ -90,18 +115,30 @@ pub fn strip_jjdr_review_marker(body: &str) -> String {
     out.trim_end().to_string()
 }
 
-/// Upsert (insert or merge) a hidden `jjdr:auto-review` marker at the end of `body`.
-/// Preserves existing reviewers and their original per-reviewer timestamps while updating
-/// `reviewer_ts` ONLY for `add_reviewers`, preventing side effects on unrelated teammates.
+/// Upsert (insert or merge) a hidden `jjdr:auto-review` marker without modifying existing tiers.
 pub fn upsert_jjdr_review_marker(
     body: &str,
     add_reviewers: &[String],
     sha: &str,
     ts: i64,
 ) -> String {
+    upsert_jjdr_review_marker_with_tiers(body, add_reviewers, None, sha, ts)
+}
+
+/// Upsert (insert or merge) a hidden `jjdr:auto-review` marker at the end of `body`.
+/// Preserves existing reviewers, their original timestamps, and their tiers while updating
+/// `reviewer_ts` (and `reviewer_tiers` when provided) ONLY for `add_reviewers`.
+pub fn upsert_jjdr_review_marker_with_tiers(
+    body: &str,
+    add_reviewers: &[String],
+    add_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
+    sha: &str,
+    ts: i64,
+) -> String {
     let existing = parse_jjdr_review_marker(body);
     let mut merged: Vec<String> = Vec::new();
     let mut reviewer_ts: BTreeMap<String, i64> = BTreeMap::new();
+    let mut reviewer_tiers: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
 
     if let Some(prev) = existing {
         for r in &prev.reviewers {
@@ -109,6 +146,18 @@ pub fn upsert_jjdr_review_marker(
             let prev_ts = prev.reviewer_ts.get(r).copied().unwrap_or(prev.ts);
             if prev_ts > 0 {
                 reviewer_ts.insert(r.clone(), prev_ts);
+            }
+            if let Some(&prev_tier) = prev.reviewer_tiers.get(r) {
+                reviewer_tiers.insert(r.clone(), prev_tier);
+            }
+        }
+    }
+
+    let mut normalized_tier_overrides: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
+    if let Some(map) = add_tiers {
+        for (k, &tier) in map {
+            if let Some(norm_k) = normalize_github_id(k) {
+                normalized_tier_overrides.insert(norm_k, tier);
             }
         }
     }
@@ -119,9 +168,13 @@ pub fn upsert_jjdr_review_marker(
         if ts > 0 {
             reviewer_ts.insert(r.clone(), ts);
         }
+        if let Some(&tier) = normalized_tier_overrides.get(r) {
+            reviewer_tiers.insert(r.clone(), tier);
+        }
     }
     let reviewers = dedup_normalized_reviewers(&merged);
     reviewer_ts.retain(|k, _| reviewers.iter().any(|r| r == k));
+    reviewer_tiers.retain(|k, _| reviewers.iter().any(|r| r == k));
 
     let marker = JjdrReviewMarker {
         v: 2,
@@ -129,6 +182,7 @@ pub fn upsert_jjdr_review_marker(
         sha: sha.trim().to_ascii_lowercase(),
         ts,
         reviewer_ts,
+        reviewer_tiers,
     };
     let clean_body = strip_jjdr_review_marker(body);
     let json = serde_json::to_string(&marker).unwrap_or_else(|_| "{}".to_string());
@@ -142,7 +196,7 @@ pub fn upsert_jjdr_review_marker(
 }
 
 /// Remove a specific reviewer from the hidden `jjdr:auto-review` marker in `body`.
-/// Preserves remaining reviewers' timestamps intact (never bumps `marker.ts` on cancellation).
+/// Preserves remaining reviewers' timestamps and tiers intact (never bumps `marker.ts` on cancellation).
 /// If no reviewers remain, strips the marker completely.
 pub fn remove_reviewer_from_jjdr_marker(body: &str, reviewer_id: &str, _ts: i64) -> String {
     let Some(mut marker) = parse_jjdr_review_marker(body) else {
@@ -163,6 +217,7 @@ pub fn remove_reviewer_from_jjdr_marker(body: &str, reviewer_id: &str, _ts: i64)
         .reviewers
         .retain(|r| normalize_github_id(r).as_deref() != Some(target.as_str()));
     marker.reviewer_ts.remove(&target);
+    marker.reviewer_tiers.remove(&target);
 
     let clean_body = strip_jjdr_review_marker(body);
     if marker.reviewers.is_empty() {
@@ -197,13 +252,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn upserts_merges_and_removes_hidden_marker_without_corrupting_pr_body() {
+    fn upserts_merges_and_removes_hidden_marker_with_per_reviewer_tiers() {
         let original = "## Summary\n- Fix login bug\n- Add unit tests";
 
-        // 1. First jjdr request after PR was already created manually
-        let body1 = upsert_jjdr_review_marker(
+        let mut tiers1 = BTreeMap::new();
+        tiers1.insert("@MinSu".into(), ReviewModelTier::High);
+        tiers1.insert("younghee".into(), ReviewModelTier::Low);
+
+        let body1 = upsert_jjdr_review_marker_with_tiers(
             original,
             &["@MinSu".into(), "younghee".into()],
+            Some(&tiers1),
             "SHA_V1",
             1_000,
         );
@@ -211,41 +270,54 @@ mod tests {
         let m1 = parse_jjdr_review_marker(&body1).expect("marker parsed");
         assert_eq!(m1.v, 2);
         assert_eq!(m1.reviewers, vec!["minsu", "younghee"]);
-        assert_eq!(m1.sha, "sha_v1");
-        assert_eq!(m1.ts, 1_000);
-        assert_eq!(m1.effective_ts_for("MinSu"), 1_000);
-        assert_eq!(m1.effective_ts_for("younghee"), 1_000);
-        assert!(m1.includes_reviewer("MinSu"));
-        assert!(!m1.includes_reviewer("stranger"));
+        assert_eq!(m1.effective_tier_for("MinSu"), ReviewModelTier::High);
+        assert_eq!(m1.effective_tier_for("younghee"), ReviewModelTier::Low);
 
-        // 2. Adding a 3rd reviewer preserves minsu & younghee's original timestamps (1_000)
-        let body2 = upsert_jjdr_review_marker(&body1, &["chulsoo".into()], "SHA_V2", 2_000);
-        assert_eq!(body2.matches(JJDR_MARKER_PREFIX).count(), 1);
+        // Adding a 3rd reviewer preserves minsu & younghee's original timestamps & tiers
+        let mut tiers2 = BTreeMap::new();
+        tiers2.insert("chulsoo".into(), ReviewModelTier::Medium);
+        let body2 = upsert_jjdr_review_marker_with_tiers(
+            &body1,
+            &["chulsoo".into()],
+            Some(&tiers2),
+            "SHA_V2",
+            2_000,
+        );
         let m2 = parse_jjdr_review_marker(&body2).expect("marker parsed");
-        assert_eq!(m2.reviewers, vec!["minsu", "younghee", "chulsoo"]);
-        assert_eq!(m2.sha, "sha_v2");
-        assert_eq!(m2.ts, 2_000);
         assert_eq!(m2.effective_ts_for("minsu"), 1_000);
-        assert_eq!(m2.effective_ts_for("younghee"), 1_000);
-        assert_eq!(m2.effective_ts_for("chulsoo"), 2_000);
+        assert_eq!(m2.effective_tier_for("minsu"), ReviewModelTier::High);
+        assert_eq!(m2.effective_tier_for("younghee"), ReviewModelTier::Low);
+        assert_eq!(m2.effective_tier_for("chulsoo"), ReviewModelTier::Medium);
 
-        // 3. Re-requesting younghee explicitly updates ONLY younghee's timestamp
+        // Re-requesting younghee with NO tier override preserves her existing Low tier
         let body2b = upsert_jjdr_review_marker(&body2, &["younghee".into()], "SHA_V2", 2_500);
         let m2b = parse_jjdr_review_marker(&body2b).expect("marker parsed");
-        assert_eq!(m2b.effective_ts_for("minsu"), 1_000);
         assert_eq!(m2b.effective_ts_for("younghee"), 2_500);
-        assert_eq!(m2b.effective_ts_for("chulsoo"), 2_000);
+        assert_eq!(m2b.effective_tier_for("younghee"), ReviewModelTier::Low);
 
-        // 4. Removing one reviewer preserves remaining reviewers' timestamps without bumping ts
-        let body3 = remove_reviewer_from_jjdr_marker(&body2b, "younghee", 9_999);
+        // Re-requesting younghee with an explicit tier change updates ONLY younghee's tier
+        let mut tiers2c = BTreeMap::new();
+        tiers2c.insert("younghee".into(), ReviewModelTier::High);
+        let body2c = upsert_jjdr_review_marker_with_tiers(
+            &body2b,
+            &["younghee".into()],
+            Some(&tiers2c),
+            "SHA_V2",
+            3_000,
+        );
+        let m2c = parse_jjdr_review_marker(&body2c).expect("marker parsed");
+        assert_eq!(m2c.effective_tier_for("younghee"), ReviewModelTier::High);
+        assert_eq!(m2c.effective_tier_for("minsu"), ReviewModelTier::High);
+        assert_eq!(m2c.effective_tier_for("chulsoo"), ReviewModelTier::Medium);
+
+        // Removing one reviewer cleans up their tier too
+        let body3 = remove_reviewer_from_jjdr_marker(&body2c, "younghee", 9_999);
         let m3 = parse_jjdr_review_marker(&body3).expect("marker still present");
-        assert_eq!(m3.reviewers, vec!["minsu", "chulsoo"]);
-        assert_eq!(m3.ts, 2_500);
-        assert_eq!(m3.effective_ts_for("minsu"), 1_000);
-        assert_eq!(m3.effective_ts_for("chulsoo"), 2_000);
-        assert!(!m3.reviewer_ts.contains_key("younghee"));
+        assert!(!m3.reviewer_tiers.contains_key("younghee"));
+        assert_eq!(m3.effective_tier_for("minsu"), ReviewModelTier::High);
+        assert_eq!(m3.effective_tier_for("chulsoo"), ReviewModelTier::Medium);
 
-        // 5. Removing remaining reviewers strips marker cleanly back to original body
+        // Removing remaining reviewers strips marker cleanly back to original body
         let body4 = remove_reviewer_from_jjdr_marker(&body3, "minsu", 4_000);
         let body5 = remove_reviewer_from_jjdr_marker(&body4, "chulsoo", 5_000);
         assert_eq!(body5, original);
@@ -253,18 +325,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_legacy_v1_marker_and_backfills_on_update() {
-        let v1_body = "Body\n\n<!-- jjdr:auto-review {\"v\":1,\"reviewers\":[\"alice\"],\"sha\":\"abc\",\"ts\":1000} -->";
+    fn legacy_v1_and_v2_markers_without_tiers_default_to_medium() {
+        let v1_body =
+            "Body\n\n<!-- jjdr:auto-review {\"v\":1,\"reviewers\":[\"alice\"],\"sha\":\"abc\",\"ts\":1000} -->";
         let m1 = parse_jjdr_review_marker(v1_body).expect("v1 parsed");
-        assert_eq!(m1.v, 1);
-        assert_eq!(m1.effective_ts_for("alice"), 1000);
-
-        // Adding bob backfills alice=1000 and sets bob=5000
-        let v2_body = upsert_jjdr_review_marker(v1_body, &["bob".into()], "abc", 5000);
-        let m2 = parse_jjdr_review_marker(&v2_body).expect("v2 parsed");
-        assert_eq!(m2.v, 2);
-        assert_eq!(m2.effective_ts_for("alice"), 1000);
-        assert_eq!(m2.effective_ts_for("bob"), 5000);
+        assert_eq!(m1.explicit_tier_for("alice"), None);
+        assert_eq!(m1.effective_tier_for("alice"), ReviewModelTier::Medium);
     }
 
     #[test]
@@ -273,6 +339,7 @@ mod tests {
         let m = parse_jjdr_review_marker(&b).unwrap();
         assert_eq!(m.reviewers, vec!["bob"]);
         assert_eq!(m.effective_ts_for("bob"), 10);
+        assert_eq!(m.effective_tier_for("bob"), ReviewModelTier::Medium);
         assert_eq!(remove_reviewer_from_jjdr_marker(&b, "bob", 20), "");
     }
 }

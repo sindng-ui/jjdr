@@ -20,9 +20,7 @@ import type {
   GithubTestResult,
   TeamOrchestrationSettings,
 } from "../../../types/domain";
-import { TeamWorkerAiSection } from "./TeamWorkerAiSection";
-import { TeamPromptAndFilterSection } from "./TeamPromptAndFilterSection";
-import { TeamDiagnosticsSection } from "./TeamDiagnosticsSection";
+import { TeamReviewSettingsBridgeCard } from "./TeamReviewSettingsBridgeCard";
 
 interface TeamOrchestrationSettingsTabProps {
   draft: AppSettings;
@@ -50,7 +48,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
       useAppStore((s) => s.settings.team?.enabled)
     );
     const snapshot = useAppStore((s) => s.teamSnapshot);
-    const projects = useAppStore((s) => s.projects);
+    const openZenReviewSettings = useUiStore((s) => s.openZenReviewSettings);
     const showToast = useUiStore((s) => s.showToast);
 
     const [testing, setTesting] = useState(false);
@@ -158,9 +156,9 @@ export const TeamOrchestrationSettingsTab = React.memo(
 
     return (
       <div className="space-y-4">
-        {/* Live GitHub ETag Auto-Review Banner */}
+        {/* Live GitHub ETag Auto-Review Master Switch Banner */}
         <div
-          className="rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
           style={{
             background: "var(--input-bg)",
             border: "1px solid var(--input-border)",
@@ -243,9 +241,9 @@ export const TeamOrchestrationSettingsTab = React.memo(
           </div>
         </div>
 
-        {/* Section 1: GitHub Identity & ETag Polling */}
+        {/* Section 1: GitHub Identity & ETag Polling Infrastructure */}
         <div
-          className="rounded-2xl p-3.5 space-y-3"
+          className="rounded-2xl p-4 space-y-3.5"
           style={{
             background: "var(--input-bg)",
             border: "1px solid var(--input-border)",
@@ -261,7 +259,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 className="font-bold text-xs"
                 style={{ color: "var(--text-primary)" }}
               >
-                1. GitHub / GHE 계정 & ETag 폴링 설정
+                GitHub / GHE 계정 & ETag 폴링 연결 설정
               </span>
             </div>
             <button
@@ -280,7 +278,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <label className="space-y-1">
               <span
                 className="text-[11px] font-medium"
@@ -354,7 +352,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
               className="text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
-              활성화 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (활성화 이전·GitHub 웹 수동 지정 PR 자동 제외 · Fork 레포 upstream 자동 감지).
+              활성화 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (기존·수동 지정 PR 자동 제외 · Fork upstream 자동 감지).
             </span>
 
             <button
@@ -419,35 +417,12 @@ export const TeamOrchestrationSettingsTab = React.memo(
           )}
         </div>
 
-        {/* Section 2: Ephemeral Worker AI / Model / Fallback & Concurrency Caps */}
-        <TeamWorkerAiSection
-          primaryAgent={team.primary_agent}
-          primaryModel={team.primary_model}
-          fallbackAgent={team.fallback_agent}
-          fallbackModel={team.fallback_model}
-          rereviewModelTiers={team.rereview_model_tiers}
-          globalMaxAutoReviewWorkers={team.global_max_auto_review_workers}
-          perProjectMaxWorkers={team.per_project_max_workers}
-          ackTeardownMode={team.ack_teardown_mode}
-          onPatchTeam={patchTeam}
+        {/* Section 2: Quick Jump to Full-Width Zen Reviews Settings */}
+        <TeamReviewSettingsBridgeCard
+          team={team}
+          savedTeamEnabled={savedTeamEnabled}
+          onOpenZenReviewSettings={openZenReviewSettings}
         />
-
-        {/* Section 3 & 4: Pre-defined Review & Re-Review Prompts + Local Reject Rules */}
-        <TeamPromptAndFilterSection
-          reviewPromptTemplate={team.review_prompt_template}
-          rereviewPromptTemplate={team.rereview_prompt_template}
-          rejectExcludedLabels={team.reject_excluded_labels}
-          rejectExcludedBranches={team.reject_excluded_branches}
-          rejectAllowedAuthors={team.reject_allowed_authors}
-          rejectBlockedAuthors={team.reject_blocked_authors}
-          rejectDisabledProjectIds={team.reject_disabled_project_ids}
-          rejectMaxQueueSize={team.reject_max_queue_size}
-          projects={projects}
-          onPatchTeam={patchTeam}
-        />
-
-        {/* Section 5: On-demand Auto-Review Diagnostics Ring Buffer */}
-        <TeamDiagnosticsSection />
       </div>
     );
   }

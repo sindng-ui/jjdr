@@ -150,24 +150,37 @@ export const SettingsModal = React.memo(function SettingsModal() {
   };
 
   const handleSave = async () => {
-    const normalizedTeam = normalizeTeamSettings(draft.team);
-    const validationErr = validateTeamSettings(normalizedTeam);
+    const latestState = useAppStore.getState().settings;
+    const latestTeam = normalizeTeamSettings(latestState.team);
+    const draftTeam = normalizeTeamSettings(draft.team);
+    // Preserve detailed review settings managed in Zen -> Reviews while saving Settings infra fields
+    const mergedTeam = {
+      ...latestTeam,
+      enabled: draftTeam.enabled,
+      github_host_override: draftTeam.github_host_override,
+      github_id_override: draftTeam.github_id_override,
+      auto_review_paused: draftTeam.auto_review_paused,
+      poll_interval_secs: draftTeam.poll_interval_secs,
+    };
+    const validationErr = validateTeamSettings(mergedTeam);
     if (validationErr) {
       setActiveTab("team");
       showToast(validationErr, "error");
       return;
     }
 
-    const latestSkipped =
-      useAppStore.getState().settings.skipped_update_version ?? null;
+    const latestSkipped = latestState.skipped_update_version ?? null;
     const toSave: AppSettings = {
       ...draft,
-      team: normalizedTeam,
+      team: mergedTeam,
       skipped_update_version: latestSkipped,
     };
     try {
       await saveSettings(toSave);
       useAppStore.getState().setSettings(toSave);
+      if (!mergedTeam.enabled) {
+        useUiStore.getState().setZenReviewSettingsOpen(false);
+      }
       showToast("설정이 저장되었습니다", "success");
       setOpen(false);
     } catch (err) {

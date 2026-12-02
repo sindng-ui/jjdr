@@ -72,6 +72,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
 
   const zenModeTab = useUiStore((s) => s.zenModeTab);
+  const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
   const openZenDispatch = useUiStore((s) => s.openZenDispatch);
   const openZenReviews = useUiStore((s) => s.openZenReviews);
   const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
@@ -311,7 +312,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
       keys
     );
     reviewsBaselineKeysRef.current = decision.nextBaselineKeys;
-    if (decision.shouldReturn) {
+    // Do NOT interrupt the user while editing Review Settings inside Zen Reviews
+    if (decision.shouldReturn && !zenReviewSettingsOpen) {
       returnToZenInbox();
       showToast(
         "새 승인/완료 태스크가 도착해 Inbox로 자동 전환했습니다",
@@ -319,7 +321,13 @@ export const ZenModeView = React.memo(function ZenModeView() {
         2200
       );
     }
-  }, [isReviewsTab, actionableKeysSig, returnToZenInbox, showToast]);
+  }, [
+    isReviewsTab,
+    zenReviewSettingsOpen,
+    actionableKeysSig,
+    returnToZenInbox,
+    showToast,
+  ]);
 
   const handleSelectDispatchTab = useCallback(() => {
     openZenDispatch(null);

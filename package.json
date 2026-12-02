@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "check:map": "node scripts/check-app-map.mjs",
     "test:update-mock": "node scripts/mock-update-server.mjs",
     "release:notes": "node scripts/generate-release-notes.mjs",
     "tauri": "tauri",

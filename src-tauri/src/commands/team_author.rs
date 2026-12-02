@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -8,13 +8,17 @@ use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
+use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
     assign_pr_reviewers_via_gh, evaluate_track_b_candidate, fetch_pr_for_author_review,
     list_my_open_prs_via_gh, make_prompted_pr_key, normalize_selected_reviewers,
     resolve_project_repo_url, MyOpenPrItem, PrReviewCandidate, SubmitTeamReviewInput,
     SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
 };
-use crate::team::marker::{remove_reviewer_from_jjdr_marker, upsert_jjdr_review_marker};
+use crate::team::marker::{
+    remove_reviewer_from_jjdr_marker, upsert_jjdr_review_marker,
+    upsert_jjdr_review_marker_with_tiers,
+};
 use crate::team::remotes::{
     extract_repo_url_from_pr_url, match_project_for_repo, resolve_author_candidate_repos,
 };
@@ -216,6 +220,22 @@ pub async fn submit_team_review_request(
         return Err(format!("GitHub reviewer assignment failed: {}", err));
     }
 
+    // Normalize per-reviewer tiers (default to Medium for any selected reviewer without an explicit tier)
+    let mut normalized_tiers: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
+    for (k, &tier) in &input.reviewer_tiers {
+        if let Some(norm_k) = normalize_github_id(k) {
+            normalized_tiers.insert(norm_k, tier);
+        }
+    }
+    let mut selected_tiers: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
+    for r in &reviewers {
+        let tier = normalized_tiers
+            .get(r)
+            .copied()
+            .unwrap_or(ReviewModelTier::Medium);
+        selected_tiers.insert(r.clone(), tier);
+    }
+
     // Fetch latest PR detail in 1 API call so we embed both the latest `body` and the fresh
     // `head.sha` (preventing stale cached modal SHAs from corrupting the hidden marker).
     let now_ms = Utc::now().timestamp_millis();
@@ -231,8 +251,13 @@ pub async fn submit_team_review_request(
             if !pr_detail.head.sha.trim().is_empty() {
                 effective_sha = pr_detail.head.sha;
             }
-            let next_body =
-                upsert_jjdr_review_marker(&current_body, &reviewers, &effective_sha, now_ms);
+            let next_body = upsert_jjdr_review_marker_with_tiers(
+                &current_body,
+                &reviewers,
+                Some(&selected_tiers),
+                &effective_sha,
+                now_ms,
+            );
             state
                 .team_poller
                 .api()
@@ -263,7 +288,13 @@ pub async fn submit_team_review_request(
             "요청 대상: {}",
             reviewers
                 .iter()
-                .map(|r| format!("@{}", r))
+                .map(|r| {
+                    let tier = selected_tiers
+                        .get(r)
+                        .copied()
+                        .unwrap_or(ReviewModelTier::Medium);
+                    format!("@{}({})", r, tier.label_ko())
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         )),
@@ -287,8 +318,8 @@ pub async fn submit_team_review_request(
 }
 
 /// 1-click author re-request for a specific reviewer chip on Outgoing Reviews.
-/// Re-assigns the reviewer on GitHub AND updates ONLY that reviewer's `reviewer_ts` in the hidden
-/// v2 marker with the latest PR `head.sha`, so same-SHA re-requests trigger cleanly on their PC.
+/// Re-assigns the reviewer on GitHub AND updates ONLY that reviewer's `reviewer_ts` (and optional
+/// `model_tier`) in the hidden v2 marker with the latest PR `head.sha`.
 #[tauri::command]
 pub async fn rerequest_authored_team_review(
     app: AppHandle,
@@ -296,6 +327,7 @@ pub async fn rerequest_authored_team_review(
     repo_url: String,
     pr_number: u64,
     reviewer_id: String,
+    model_tier: Option<ReviewModelTier>,
 ) -> Result<(), String> {
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
@@ -319,8 +351,19 @@ pub async fn rerequest_authored_team_review(
 
     let current_body = pr_detail.body.unwrap_or_default();
     let now_ms = Utc::now().timestamp_millis();
-    let next_body =
-        upsert_jjdr_review_marker(&current_body, &reviewers, &pr_detail.head.sha, now_ms);
+    let next_body = if let Some(tier) = model_tier {
+        let mut tier_map = BTreeMap::new();
+        tier_map.insert(reviewer.clone(), tier);
+        upsert_jjdr_review_marker_with_tiers(
+            &current_body,
+            &reviewers,
+            Some(&tier_map),
+            &pr_detail.head.sha,
+            now_ms,
+        )
+    } else {
+        upsert_jjdr_review_marker(&current_body, &reviewers, &pr_detail.head.sha, now_ms)
+    };
     state
         .team_poller
         .api()
@@ -328,13 +371,16 @@ pub async fn rerequest_authored_team_review(
         .await
         .map_err(|e| format!("PR 마커 갱신 실패: {}", e))?;
 
+    let tier_note = model_tier
+        .map(|t| format!(" ({})", t.label_ko()))
+        .unwrap_or_default();
     state.team_diagnostics.record(
         "author",
         "rerequested",
         &norm_repo,
         pr_number,
         "one_click_rerequest",
-        Some(format!("@{} 원클릭 리뷰 재요청 완료", reviewer)),
+        Some(format!("@{}{} 원클릭 리뷰 재요청 완료", reviewer, tier_note)),
     );
 
     let poller = Arc::clone(&state.team_poller);

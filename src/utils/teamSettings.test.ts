@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildReviewRoundTierSummary,
+  analyzeModelTierWarnings,
   createDefaultTeamSettings,
-  describeTierRowRange,
   formatAutoReviewCommandPreview,
   formatCsvTokens,
+  formatTierSummaryLabel,
   normalizeModelFlagValue,
   normalizeTeamSettings,
   parseCsvTokens,
@@ -12,12 +12,15 @@ import {
 } from "./teamSettings";
 
 describe("teamSettings utilities", () => {
-  it("normalizes partial/legacy settings with safe defaults (3/3 concurrency & 60s ETag poll)", () => {
+  it("normalizes partial settings with safe defaults (3/3 concurrency, 60s ETag poll, 3-tier models)", () => {
     const def = normalizeTeamSettings(undefined);
     expect(def.enabled).toBe(false);
     expect(def.github_host_override).toBe("");
     expect(def.poll_interval_secs).toBe(60);
     expect(def.enabled_since_ms).toBeNull();
+    expect(def.model_tier_high).toEqual({ agent: "", model: "" });
+    expect(def.model_tier_medium).toEqual({ agent: "", model: "" });
+    expect(def.model_tier_low).toEqual({ agent: "", model: "" });
     expect(def.global_max_auto_review_workers).toBe(3);
     expect(def.per_project_max_workers).toBe(3);
     expect(def.ack_teardown_mode).toBe("on_ack");
@@ -41,8 +44,70 @@ describe("teamSettings utilities", () => {
     expect(clamped.global_max_auto_review_workers).toBe(5);
     expect(clamped.per_project_max_workers).toBe(1);
     expect(clamped.reject_max_queue_size).toBe(20);
-    // Explicitly cleared re-review prompt stays empty so backend falls back to 1st-review prompt
     expect(clamped.rereview_prompt_template).toBe("");
+  });
+
+  it("migrates legacy primary/fallback fields into 3-tier settings when new tier fields are absent", () => {
+    const migrated = normalizeTeamSettings({
+      enabled: true,
+      primary_agent: "claude",
+      primary_model: "claude-opus-4-5",
+      fallback_agent: "gemini",
+      fallback_model: "gemini-2.5-flash",
+    });
+    expect(migrated.model_tier_high).toEqual({
+      agent: "claude",
+      model: "claude-opus-4-5",
+    });
+    expect(migrated.model_tier_medium).toEqual({
+      agent: "claude",
+      model: "claude-opus-4-5",
+    });
+    expect(migrated.model_tier_low).toEqual({
+      agent: "gemini",
+      model: "gemini-2.5-flash",
+    });
+
+    // Explicit 3-tier fields are never clobbered by legacy fields
+    const explicit = normalizeTeamSettings({
+      enabled: true,
+      primary_agent: "ignored",
+      model_tier_high: { agent: "claude", model: "claude-opus-4-5" },
+      model_tier_medium: { agent: "", model: "" },
+      model_tier_low: { agent: "gemini", model: "gemini-2.5-flash" },
+    });
+    expect(explicit.model_tier_medium).toEqual({ agent: "", model: "" });
+  });
+
+  it("analyzes 3-tier model warnings for identical fallback specs and empty tiers", () => {
+    const allEmpty = analyzeModelTierWarnings({
+      model_tier_high: { agent: "", model: "" },
+      model_tier_medium: { agent: "", model: "" },
+      model_tier_low: { agent: "", model: "" },
+    });
+    expect(allEmpty.map((w) => w.id)).toEqual(["all_tiers_empty"]);
+
+    const sameAsLow = analyzeModelTierWarnings({
+      model_tier_high: { agent: "gemini", model: "gemini-2.5-flash" },
+      model_tier_medium: { agent: "gemini", model: "gemini-2.5-pro" },
+      model_tier_low: { agent: "gemini.cmd", model: "--model GEMINI-2.5-FLASH" },
+    });
+    expect(sameAsLow).toHaveLength(1);
+    expect(sameAsLow[0]).toMatchObject({
+      id: "high_same_as_low",
+      tier: "high",
+      severity: "warn",
+    });
+
+    const distinct = analyzeModelTierWarnings({
+      model_tier_high: { agent: "claude", model: "claude-opus-4-5" },
+      model_tier_medium: { agent: "claude", model: "claude-sonnet-4-5" },
+      model_tier_low: { agent: "gemini", model: "gemini-2.5-flash" },
+    });
+    expect(distinct).toEqual([]);
+    expect(formatTierSummaryLabel({ agent: "", model: "gemini-2.5-flash" })).toBe(
+      "프로젝트 기본 · gemini-2.5-flash"
+    );
   });
 
   it("parses and formats CSV tokens with case-insensitive deduplication", () => {
@@ -82,42 +147,5 @@ describe("teamSettings utilities", () => {
     expect(
       validateTeamSettings({ ...def, enabled: true, poll_interval_secs: 10 })
     ).not.toBeNull();
-  });
-
-  it("builds round-based re-review model tier summaries and range labels", () => {
-    const tiers = [
-      { min_round: 2, agent: "", model: "claude-sonnet-4-5" },
-      { min_round: 4, agent: "gemini", model: "gemini-2.5-flash" },
-    ];
-    const summary = buildReviewRoundTierSummary(
-      "claude",
-      "claude-opus-4-5",
-      tiers
-    );
-    expect(summary.map((s) => s.label)).toEqual(["1차", "2~3차", "4차+"]);
-    expect(summary[0]).toMatchObject({
-      agentLabel: "claude",
-      modelLabel: "claude-opus-4-5",
-      isPrimary: true,
-    });
-    expect(summary[1]).toMatchObject({
-      agentLabel: "claude",
-      modelLabel: "claude-sonnet-4-5",
-      isPrimary: false,
-    });
-    expect(summary[2]).toMatchObject({
-      agentLabel: "gemini",
-      modelLabel: "gemini-2.5-flash",
-      isPrimary: false,
-    });
-
-    expect(describeTierRowRange(tiers, 0)).toEqual({
-      label: "2~3차",
-      isDuplicate: false,
-    });
-    expect(describeTierRowRange(tiers, 1)).toEqual({
-      label: "4차 이후",
-      isDuplicate: false,
-    });
   });
 });

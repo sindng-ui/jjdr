@@ -5,6 +5,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Settings,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -14,7 +15,10 @@ import {
   pollGithubReviewsNow,
   saveSettings,
 } from "../../services/tauriBridge";
-import { normalizeTeamSettings } from "../../utils/teamSettings";
+import {
+  analyzeModelTierWarnings,
+  normalizeTeamSettings,
+} from "../../utils/teamSettings";
 import {
   partitionIncomingAutoReviews,
   partitionOutgoingReviews,
@@ -24,6 +28,7 @@ import {
 import { formatElapsed } from "../../utils/format";
 import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
 import { ZenIncomingReviewsColumn } from "./ZenIncomingReviewsColumn";
+import { ZenReviewSettingsWorkspace } from "./settings/ZenReviewSettingsWorkspace";
 
 const AUTO_REFRESH_COOLDOWN_MS = 5_000;
 let lastAutoRefreshMs = 0;
@@ -40,6 +45,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const setAutoReviewJobs = useAppStore((s) => s.setAutoReviewJobs);
 
   const setManualModalOpen = useUiStore((s) => s.setManualReviewModalOpen);
+  const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
+  const setZenReviewSettingsOpen = useUiStore(
+    (s) => s.setZenReviewSettingsOpen
+  );
   const dismissedAuthoredReviewIds = useUiStore(
     (s) => s.dismissedAuthoredReviewIds
   );
@@ -146,6 +155,11 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     }
   }, [settings, setSettings, showToast]);
 
+  const hasTierWarning = useMemo(() => {
+    const norm = normalizeTeamSettings(settings.team);
+    return analyzeModelTierWarnings(norm).some((w) => w.severity === "warn");
+  }, [settings.team]);
+
   const handlePeekTerminal = useCallback(
     (address: string) => {
       setSelectedAddress(address);
@@ -154,6 +168,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     },
     [setSelectedAddress, setAttachedAddress, requestTerminalFocus]
   );
+
+  if (zenReviewSettingsOpen) {
+    return <ZenReviewSettingsWorkspace />;
+  }
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 pt-3">
@@ -269,6 +287,25 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
                 <Pause className="w-3 h-3" />
                 <span>Receiving ON</span>
               </>
+            )}
+          </button>
+
+          {/* 1-Click Full-Width Auto-Review Settings Entry */}
+          <button
+            type="button"
+            onClick={() => setZenReviewSettingsOpen(true)}
+            className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+            style={{ color: "var(--text-primary)" }}
+            title="AI 모델(고급/중급/하급 Fallback), 프롬프트, 로컬 필터 및 진단 로그 설정"
+          >
+            <Settings className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+            <span>Settings</span>
+            {hasTierWarning && (
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ background: "var(--warn-fg)" }}
+                title="모델 Fallback 설정 경고가 있습니다"
+              />
             )}
           </button>
         </div>

@@ -2,8 +2,63 @@ import type {
   GithubReviewerCandidate,
   ReviewAssignmentStatus,
   ReviewAssignmentView,
+  ReviewModelTier,
   ReviewRequestWithAssignments,
 } from "../types/domain";
+
+export const REVIEW_MODEL_TIER_ORDER: readonly ReviewModelTier[] = [
+  "high",
+  "medium",
+  "low",
+] as const;
+
+export const REVIEW_MODEL_TIER_META: Record<
+  ReviewModelTier,
+  {
+    label: string;
+    shortLabel: string;
+    enLabel: string;
+    desc: string;
+    bg: string;
+    border: string;
+    fg: string;
+  }
+> = {
+  high: {
+    label: "고급",
+    shortLabel: "고급",
+    enLabel: "High",
+    desc: "핵심/고난도 PR 정밀 리뷰용 최상위 모델",
+    bg: "var(--accent-soft)",
+    border: "var(--accent-border)",
+    fg: "var(--accent)",
+  },
+  medium: {
+    label: "중급",
+    shortLabel: "중급",
+    enLabel: "Mid",
+    desc: "일반 PR 기본 권장 균형 모델 (Default)",
+    bg: "var(--run-soft)",
+    border: "var(--run-border)",
+    fg: "var(--run-fg)",
+  },
+  low: {
+    label: "하급",
+    shortLabel: "하급",
+    enLabel: "Low",
+    desc: "경량 리뷰 및 고급/중급 Quota 초과 시 자동 Fallback 모델",
+    bg: "var(--warn-soft)",
+    border: "var(--warn-border)",
+    fg: "var(--warn-fg)",
+  },
+};
+
+export function normalizeReviewModelTier(
+  raw?: string | null
+): ReviewModelTier {
+  if (raw === "high" || raw === "medium" || raw === "low") return raw;
+  return "medium";
+}
 
 export interface PrCreateSignal {
   prNumber: number;
@@ -13,6 +68,7 @@ export interface PrCreateSignal {
 export interface AssignmentChipInfo {
   reviewerId: string;
   status: ReviewAssignmentStatus;
+  requestedTier: ReviewModelTier | null;
   label: string;
   shortLabel: string;
   tone: "run" | "ready" | "warn" | "action" | "muted";
@@ -312,15 +368,26 @@ export function findAuthoredReviewForCard(
 
 /** Format a GitHub-authoritative reviewer slot chip for cards and Zen Reviews Outgoing column. */
 export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInfo {
+  const requestedTier =
+    a.requested_tier === "high" ||
+    a.requested_tier === "medium" ||
+    a.requested_tier === "low"
+      ? a.requested_tier
+      : null;
+  const tierSuffix = requestedTier
+    ? ` · 모델 등급: ${REVIEW_MODEL_TIER_META[requestedTier].label}`
+    : "";
+
   switch (a.status) {
     case "requested":
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
+        requestedTier,
         label: "Requested",
         shortLabel: "Requested",
         tone: "run",
-        tooltip: `@${a.reviewer_id} is currently requested via jjdr on GitHub`,
+        tooltip: `@${a.reviewer_id} is currently requested via jjdr on GitHub${tierSuffix}`,
         canReplace: true,
         canCancel: true,
         canRerequest: true,
@@ -329,10 +396,11 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
+        requestedTier,
         label: "Approved",
         shortLabel: "Approved",
         tone: "ready",
-        tooltip: `@${a.reviewer_id} approved this PR${a.detail ? ` (${a.detail})` : ""}`,
+        tooltip: `@${a.reviewer_id} approved this PR${a.detail ? ` (${a.detail})` : ""}${tierSuffix}`,
         canReplace: false,
         canCancel: false,
         canRerequest: true,
@@ -341,10 +409,11 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
+        requestedTier,
         label: "Changes Req",
         shortLabel: "Changes",
         tone: "action",
-        tooltip: `@${a.reviewer_id} requested changes${a.detail ? ` (${a.detail})` : ""}`,
+        tooltip: `@${a.reviewer_id} requested changes${a.detail ? ` (${a.detail})` : ""}${tierSuffix}`,
         canReplace: false,
         canCancel: false,
         canRerequest: true,
@@ -353,10 +422,11 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
+        requestedTier,
         label: "Commented",
         shortLabel: "Commented",
         tone: "ready",
-        tooltip: `@${a.reviewer_id} posted review comments${a.detail ? ` (${a.detail})` : ""}`,
+        tooltip: `@${a.reviewer_id} posted review comments${a.detail ? ` (${a.detail})` : ""}${tierSuffix}`,
         canReplace: false,
         canCancel: false,
         canRerequest: true,
@@ -366,10 +436,11 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
       return {
         reviewerId: a.reviewer_id,
         status: a.status,
+        requestedTier,
         label: "Dismissed",
         shortLabel: "Dismissed",
         tone: "muted",
-        tooltip: `@${a.reviewer_id}'s previous review was dismissed`,
+        tooltip: `@${a.reviewer_id}'s previous review was dismissed${tierSuffix}`,
         canReplace: true,
         canCancel: false,
         canRerequest: true,

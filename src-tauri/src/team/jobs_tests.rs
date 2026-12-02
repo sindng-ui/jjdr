@@ -43,6 +43,8 @@ fn mk_job(
         requested_at_ms: created_ms,
         review_verified: None,
         completion_evidence: None,
+        requested_tier: ReviewModelTier::Medium,
+        actual_tier: ReviewModelTier::Medium,
     }
 }
 

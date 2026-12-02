@@ -1,0 +1,337 @@
+import React, { useState } from "react";
+import {
+  ExternalLink,
+  GitPullRequest,
+  Plus,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import type {
+  ReviewModelTier,
+  ReviewRequestWithAssignments,
+} from "../../types/domain";
+import { openExternalUrl } from "../../services/tauriBridge";
+import {
+  formatAssignmentChip,
+  REVIEW_MODEL_TIER_META,
+  REVIEW_MODEL_TIER_ORDER,
+} from "../../utils/teamReviews";
+import { formatElapsed } from "../../utils/format";
+
+const TONE_STYLE: Record<
+  "run" | "ready" | "warn" | "action" | "muted",
+  { bg: string; border: string; fg: string }
+> = {
+  run: { bg: "var(--run-soft)", border: "var(--run-border)", fg: "var(--run-fg)" },
+  ready: {
+    bg: "var(--ready-soft)",
+    border: "var(--ready-border)",
+    fg: "var(--ready-fg)",
+  },
+  warn: {
+    bg: "var(--warn-soft)",
+    border: "var(--warn-border)",
+    fg: "var(--warn-fg)",
+  },
+  action: {
+    bg: "var(--action-soft)",
+    border: "var(--action-border)",
+    fg: "var(--action-fg)",
+  },
+  muted: {
+    bg: "var(--pill-bg)",
+    border: "var(--pill-border)",
+    fg: "var(--text-muted)",
+  },
+};
+
+interface ZenOutgoingReviewCardProps {
+  item: ReviewRequestWithAssignments;
+  isCompleted: boolean;
+  busyKey: string | null;
+  onReplaceOrAdd: (
+    item: ReviewRequestWithAssignments,
+    replaceReviewerId?: string,
+    replaceRequestId?: string
+  ) => void;
+  onRerequest: (
+    item: ReviewRequestWithAssignments,
+    reviewerId: string,
+    modelTier?: ReviewModelTier
+  ) => void;
+  onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
+  onDismissCard: (item: ReviewRequestWithAssignments) => void;
+}
+
+export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
+  item,
+  isCompleted,
+  busyKey,
+  onReplaceOrAdd,
+  onRerequest,
+  onCancel,
+  onDismissCard,
+}: ZenOutgoingReviewCardProps) {
+  const [tierPickerReviewer, setTierPickerReviewer] = useState<string | null>(
+    null
+  );
+  const { request, assignments } = item;
+  const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
+
+  return (
+    <div
+      className={`rounded-2xl p-3 space-y-2 ${isCompleted ? "opacity-80" : ""}`}
+      style={{
+        background: "var(--card-bg)",
+        border: "1px solid var(--card-border)",
+      }}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span
+              className="inline-flex items-center gap-1 text-[10.5px] font-mono-code font-bold px-2 py-0.5 rounded-full"
+              style={{
+                background: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+            >
+              <GitPullRequest className="w-3 h-3" />
+              PR #{request.pr_number}
+            </span>
+            <span
+              className="text-[10.5px] font-mono-code"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {repoShort}
+            </span>
+            <span
+              className="text-[10px] font-mono-code"
+              style={{ color: "var(--text-faint)" }}
+            >
+              ·{" "}
+              {formatElapsed(
+                Date.now() - (request.updated_ms ?? request.created_ms)
+              )}
+            </span>
+          </div>
+          <div
+            className="text-xs font-bold mt-1 truncate"
+            style={{ color: "var(--text-primary)" }}
+            title={request.pr_title}
+          >
+            {request.pr_title || `PR #${request.pr_number}`}
+          </div>
+          <div
+            className="text-[10.5px] font-mono-code truncate"
+            style={{ color: "var(--text-faint)" }}
+          >
+            {request.head_branch} → {request.base_branch}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={busyKey !== null}
+            onClick={() => onReplaceOrAdd(item)}
+            title="jjdr 리뷰어 추가 요청"
+            className="jjdr-pill inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
+            style={{ color: "var(--accent)" }}
+          >
+            <Plus className="w-3 h-3" />
+            <span>Add</span>
+          </button>
+          {request.pr_url && (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(request.pr_url)}
+              title="GitHub에서 PR 열기"
+              className="jjdr-pill p-1.5 rounded-full cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busyKey !== null}
+            onClick={() => onDismissCard(item)}
+            title="이 PR 카드를 목록에서 숨기기"
+            className="jjdr-pill p-1.5 rounded-full cursor-pointer disabled:opacity-40"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* jjdr-Requested Reviewer Status Chips */}
+      {assignments.length === 0 ? (
+        <div
+          className="text-[11px] font-mono-code"
+          style={{ color: "var(--text-faint)" }}
+        >
+          jjdr로 요청한 리뷰어 없음 · 우측 [+ Add]로 리뷰를 요청하세요
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {assignments.map((a) => {
+            const chip = formatAssignmentChip(a);
+            const tone = TONE_STYLE[chip.tone];
+            const isBusy =
+              busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
+              busyKey === `rereq:${request.request_id}:${a.reviewer_id}` ||
+              busyKey === `pick:${request.request_id}:${a.reviewer_id}`;
+            const isRerequesting =
+              busyKey === `rereq:${request.request_id}:${a.reviewer_id}`;
+            const tierMeta = chip.requestedTier
+              ? REVIEW_MODEL_TIER_META[chip.requestedTier]
+              : null;
+            const isTierMenuOpen = tierPickerReviewer === a.reviewer_id;
+
+            return (
+              <div
+                key={`${request.request_id}:${a.reviewer_id}`}
+                title={chip.tooltip}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono-code flex-wrap"
+                style={{
+                  background: tone.bg,
+                  border: `1px solid ${tone.border}`,
+                  color: tone.fg,
+                }}
+              >
+                <span className="font-semibold">@{a.reviewer_id}</span>
+
+                {chip.canRerequest ? (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      setTierPickerReviewer((prev) =>
+                        prev === a.reviewer_id ? null : a.reviewer_id
+                      )
+                    }
+                    title="클릭하여 AI 모델 등급을 변경해 재요청"
+                    className="px-1.5 py-0.2 rounded-full text-[10px] font-sans font-bold cursor-pointer hover:opacity-85 disabled:opacity-40"
+                    style={{
+                      background: tierMeta ? tierMeta.bg : "var(--pill-bg)",
+                      border: `1px solid ${
+                        tierMeta ? tierMeta.border : "var(--pill-border)"
+                      }`,
+                      color: tierMeta ? tierMeta.fg : "var(--text-secondary)",
+                    }}
+                  >
+                    {tierMeta ? tierMeta.label : "중급"} ▾
+                  </button>
+                ) : (
+                  tierMeta && (
+                    <span
+                      className="px-1.5 py-0.2 rounded-full text-[10px] font-sans font-bold"
+                      style={{
+                        background: tierMeta.bg,
+                        border: `1px solid ${tierMeta.border}`,
+                        color: tierMeta.fg,
+                      }}
+                    >
+                      {tierMeta.label}
+                    </span>
+                  )
+                )}
+
+                <span>{chip.shortLabel}</span>
+
+                {isTierMenuOpen && (
+                  <span
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-sans"
+                    style={{
+                      background: "var(--card-bg)",
+                      border: "1px solid var(--divider)",
+                    }}
+                  >
+                    {REVIEW_MODEL_TIER_ORDER.map((t) => {
+                      const m = REVIEW_MODEL_TIER_META[t];
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setTierPickerReviewer(null);
+                            onRerequest(item, a.reviewer_id, t);
+                          }}
+                          title={`@${a.reviewer_id}에게 '${m.label}' 등급으로 즉시 재요청`}
+                          className="px-1.5 py-0.2 rounded-full text-[10px] font-bold cursor-pointer hover:opacity-85"
+                          style={{
+                            background: m.bg,
+                            border: `1px solid ${m.border}`,
+                            color: m.fg,
+                          }}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => setTierPickerReviewer(null)}
+                      className="p-0.5 rounded-full hover:bg-black/10 cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                      title="닫기"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </span>
+                )}
+
+                {chip.canRerequest && !isTierMenuOpen && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => onRerequest(item, a.reviewer_id)}
+                    title={`@${a.reviewer_id}에게 현재 등급 그대로 리뷰 재요청 (동일 커밋 재트리거 포함)`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                  >
+                    <RefreshCw
+                      className={`w-2.5 h-2.5 ${
+                        isRerequesting ? "animate-spin" : ""
+                      }`}
+                    />
+                    <span>Re-req</span>
+                  </button>
+                )}
+
+                {chip.canReplace && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      onReplaceOrAdd(item, a.reviewer_id, request.request_id)
+                    }
+                    title="다른 GitHub 리뷰어로 교체"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" />
+                    <span>Replace</span>
+                  </button>
+                )}
+
+                {chip.canCancel && (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => onCancel(item, a.reviewer_id)}
+                    title="GitHub 리뷰 요청 제거"
+                    className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+});

@@ -109,12 +109,16 @@ pub fn build_authored_review_entry(
 
         assignments = latest_by_reviewer
             .into_iter()
-            .map(|(reviewer_id, (status, ts, detail))| ReviewAssignmentView {
-                request_id: request_id.clone(),
-                reviewer_id,
-                status,
-                detail,
-                updated_ms: ts,
+            .map(|(reviewer_id, (status, ts, detail))| {
+                let requested_tier = marker.explicit_tier_for(&reviewer_id);
+                ReviewAssignmentView {
+                    request_id: request_id.clone(),
+                    reviewer_id,
+                    status,
+                    detail,
+                    updated_ms: ts,
+                    requested_tier,
+                }
             })
             .collect();
         assignments.sort_by(|a, b| a.reviewer_id.cmp(&b.reviewer_id));
@@ -138,6 +142,7 @@ pub fn build_authored_review_entry(
         review_round: 1,
         previous_reviewed_sha: None,
         requested_at_ms: 0,
+        requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
     };
 
     ReviewRequestWithAssignments {
@@ -313,6 +318,7 @@ pub fn extract_incoming_request_for_me(
     }
 
     let request_id = make_github_request_id(repo_url, pr.number, &pr.head.sha);
+    let requested_tier = marker.effective_tier_for(my_github_id);
     Some(ReviewRequestPayload {
         request_id,
         repo_url: repo_url.to_string(),
@@ -331,6 +337,7 @@ pub fn extract_incoming_request_for_me(
         review_round: 1,
         previous_reviewed_sha: None,
         requested_at_ms: effective_ts.max(0),
+        requested_tier,
     })
 }
 

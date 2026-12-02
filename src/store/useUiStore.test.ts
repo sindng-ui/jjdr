@@ -85,4 +85,28 @@ describe("useUiStore Zen view transitions", () => {
     store.setUpdateModalOpen(false);
     expect(useUiStore.getState().updateModalOpen).toBe(false);
   });
+
+  it("manages Zen Review Settings workspace open/close and SettingsModal jump cleanly", () => {
+    const store = useUiStore.getState();
+    store.setViewMode("radar");
+    store.setSettingsOpen(true);
+
+    // Jumping from Settings -> Zen Reviews Settings closes SettingsModal and opens full-width workspace
+    store.openZenReviewSettings();
+    expect(useUiStore.getState().viewMode).toBe("zen");
+    expect(useUiStore.getState().zenModeTab).toBe("reviews");
+    expect(useUiStore.getState().zenReviewSettingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsOpen).toBe(false);
+
+    // Closing workspace returns to Reviews board without leaving Reviews tab
+    store.setZenReviewSettingsOpen(false);
+    expect(useUiStore.getState().zenModeTab).toBe("reviews");
+    expect(useUiStore.getState().zenReviewSettingsOpen).toBe(false);
+
+    // Leaving Reviews tab via returnToZenInbox also closes review settings
+    store.setZenReviewSettingsOpen(true);
+    store.returnToZenInbox();
+    expect(useUiStore.getState().zenModeTab).toBe("inbox");
+    expect(useUiStore.getState().zenReviewSettingsOpen).toBe(false);
+  });
 });

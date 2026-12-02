@@ -829,12 +829,14 @@ export async function cancelAuthoredTeamReview(
 export async function rerequestAuthoredTeamReview(
   repoUrl: string,
   prNumber: number,
-  reviewerId: string
+  reviewerId: string,
+  modelTier?: "high" | "medium" | "low" | null
 ): Promise<void> {
   return invoke<void>("rerequest_authored_team_review", {
     repoUrl,
     prNumber,
     reviewerId,
+    modelTier: modelTier ?? null,
   });
 }
 

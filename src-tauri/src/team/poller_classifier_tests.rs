@@ -378,3 +378,59 @@ fn does_not_cancel_in_flight_job_when_reviewer_just_submitted_review_comment() {
         Some("sha_v2")
     ));
 }
+
+#[test]
+fn propagates_per_reviewer_model_tiers_to_outgoing_and_incoming_payloads() {
+    use std::collections::BTreeMap;
+    use crate::store::team_settings::ReviewModelTier;
+    use crate::team::marker::upsert_jjdr_review_marker_with_tiers;
+
+    let enabled_ms = 1_700_000_000_000i64;
+    let mut tiers = BTreeMap::new();
+    tiers.insert("bob".into(), ReviewModelTier::High);
+    tiers.insert("charlie".into(), ReviewModelTier::Low);
+
+    let body = upsert_jjdr_review_marker_with_tiers(
+        "PR description",
+        &["bob".into(), "charlie".into()],
+        Some(&tiers),
+        "head999",
+        enabled_ms + 5_000,
+    );
+    let pr = sample_pull(
+        "alice",
+        &["bob", "charlie"],
+        "2026-12-01T12:00:00Z",
+        "head999",
+        Some(body),
+    );
+
+    let outgoing = build_authored_review_entry("github.corp.com/org/app", &pr, &[]);
+    assert_eq!(outgoing.assignments.len(), 2);
+    assert_eq!(outgoing.assignments[0].reviewer_id, "bob");
+    assert_eq!(outgoing.assignments[0].requested_tier, Some(ReviewModelTier::High));
+    assert_eq!(outgoing.assignments[1].reviewer_id, "charlie");
+    assert_eq!(outgoing.assignments[1].requested_tier, Some(ReviewModelTier::Low));
+
+    let bob_incoming = extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pr,
+        "bob",
+        enabled_ms + 10_000,
+        Some(enabled_ms),
+        false,
+    )
+    .expect("bob incoming");
+    assert_eq!(bob_incoming.requested_tier, ReviewModelTier::High);
+
+    let charlie_incoming = extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pr,
+        "charlie",
+        enabled_ms + 10_000,
+        Some(enabled_ms),
+        false,
+    )
+    .expect("charlie incoming");
+    assert_eq!(charlie_incoming.requested_tier, ReviewModelTier::Low);
+}

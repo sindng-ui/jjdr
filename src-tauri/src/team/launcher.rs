@@ -23,7 +23,7 @@ use crate::store::projects::WorktreeCardMeta;
 #[cfg(not(test))]
 use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
-use crate::team::model_routing::resolve_worker_spec_for_round;
+use crate::team::model_routing::resolve_worker_spec_for_tier;
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
@@ -63,13 +63,14 @@ impl AutoReviewOrchestrator {
                 .find(|p| p.id == job.project_id)
                 .map(|p| p.default_agent)
                 .unwrap_or_else(|| job.agent_id.clone());
-            let spec = resolve_worker_spec_for_round(
+            let spec = resolve_worker_spec_for_tier(
                 &team,
                 &project_default_agent,
-                job.review_round.max(1),
+                job.requested_tier,
             );
             job.agent_id = spec.agent_id;
             job.model = spec.model;
+            job.actual_tier = spec.tier;
         }
 
         // Step A: Create or reuse detached PR worktree (skip_bootstrap)
@@ -147,6 +148,7 @@ impl AutoReviewOrchestrator {
             review_round: job.review_round.max(1),
             previous_reviewed_sha: job.previous_reviewed_sha.clone(),
             requested_at_ms: job.requested_at_ms,
+            requested_tier: job.requested_tier,
         };
         let prompt = render_review_prompt_for_job(
             &team,

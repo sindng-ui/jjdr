@@ -480,7 +480,11 @@ export function useGlobalShortcuts() {
         }
         if (!inXterm && ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
           e.preventDefault();
-          ui.returnToZenInbox();
+          if (ui.zenReviewSettingsOpen) {
+            ui.setZenReviewSettingsOpen(false);
+          } else {
+            ui.returnToZenInbox();
+          }
           return;
         }
         if (!inXterm && ui.viewMode === "zen" && ui.zenModeTab === "dispatch") {

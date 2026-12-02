@@ -13,7 +13,7 @@ use crate::team::github_api::GithubApiClient;
 use crate::team::github_api::GhRestReview;
 use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
-use crate::team::model_routing::resolve_worker_spec_for_round;
+use crate::team::model_routing::resolve_worker_spec_for_tier;
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 use crate::team::rereview::{
@@ -233,7 +233,7 @@ impl AutoReviewOrchestrator {
             .unwrap_or_else(|| base_job.agent_id.clone());
 
         let worker_spec =
-            resolve_worker_spec_for_round(&team, &project_default_agent, plan.review_round);
+            resolve_worker_spec_for_tier(&team, &project_default_agent, base_job.requested_tier);
 
         let now = Utc::now().timestamp_millis();
         let new_request_id = make_manual_rereview_request_id(
@@ -277,6 +277,8 @@ impl AutoReviewOrchestrator {
             requested_at_ms: now,
             review_verified: None,
             completion_evidence: None,
+            requested_tier: base_job.requested_tier,
+            actual_tier: worker_spec.tier,
         };
 
         let claimed_job = {
@@ -363,6 +365,8 @@ mod tests {
             requested_at_ms: updated_ms,
             review_verified: None,
             completion_evidence: None,
+            requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
+            actual_tier: crate::store::team_settings::ReviewModelTier::Medium,
         }
     }
 

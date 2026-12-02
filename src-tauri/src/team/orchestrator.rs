@@ -37,7 +37,7 @@ use crate::team::jobs::{
     IncomingJobDecision,
 };
 #[cfg(not(test))]
-use crate::team::model_routing::resolve_worker_spec_for_round;
+use crate::team::model_routing::resolve_worker_spec_for_tier;
 #[cfg(not(test))]
 use crate::team::poller::PollerOrchestratorEvent;
 #[cfg(not(test))]
@@ -375,10 +375,10 @@ impl AutoReviewOrchestrator {
             })
             .unwrap_or(gh_assessment);
 
-        let worker_spec = resolve_worker_spec_for_round(
+        let worker_spec = resolve_worker_spec_for_tier(
             &team,
             &project.default_agent,
-            final_rereview.review_round.max(1),
+            request.requested_tier,
         );
         let now = Utc::now().timestamp_millis();
         let job = AutoReviewJob {
@@ -412,6 +412,8 @@ impl AutoReviewOrchestrator {
             requested_at_ms: request.requested_at_ms.max(now),
             review_verified: None,
             completion_evidence: None,
+            requested_tier: request.requested_tier,
+            actual_tier: worker_spec.tier,
         };
 
         let claimed_for_launch = {

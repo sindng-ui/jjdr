@@ -17,6 +17,8 @@ use tracing::{info, warn};
 #[cfg(not(test))]
 use crate::git::inspect::run_git;
 #[cfg(not(test))]
+use crate::store::team_settings::ReviewModelTier;
+#[cfg(not(test))]
 use crate::team::completion::{
     classify_terminal_outcome, has_gh_issue_comment_evidence, has_gh_review_evidence,
     TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS, ZOMBIE_MISSING_TERMINAL_SECS,
@@ -25,6 +27,8 @@ use crate::team::completion::{
 use crate::team::github_api::EtagFetch;
 #[cfg(not(test))]
 use crate::team::jobs::{count_queued_jobs, AutoReviewJob, AutoReviewJobPhase};
+#[cfg(not(test))]
+use crate::team::model_routing::resolve_fallback_worker_spec;
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
@@ -163,34 +167,25 @@ impl AutoReviewOrchestrator {
                 }
             }
 
-            // 2. Check for rate-limit / quota exhaustion -> automatic 1-time Fallback AI switch
+            // 2. Check for rate-limit / quota exhaustion -> automatic 1-time Low-tier Fallback switch
             if let Some(quota_msg) = detect_quota_exhausted(status_msg, &preview_lines) {
-                if !job.fallback_used && !team.fallback_agent.trim().is_empty() {
-                    info!(
-                        "Quota exhausted on {} for PR #{}; switching to fallback {}",
-                        job.agent_id, job.pr_number, team.fallback_agent
-                    );
-                    self.trigger_fallback_ai(
-                        app,
-                        &job,
-                        &team.fallback_agent,
-                        &team.fallback_model,
-                    )
-                    .await;
-                    continue;
-                } else {
-                    let msg = format!("AI quota exhausted: {}", quota_msg);
-                    self.diagnostics.record(
-                        "monitor",
-                        "failed",
-                        &job.repo_url,
-                        job.pr_number,
-                        "quota_exhausted",
-                        Some(msg.clone()),
-                    );
-                    self.fail_job(app, &job, msg).await;
+                if self
+                    .try_fallback_to_low_tier(app, &job, &team, "quota_exhausted", &quota_msg)
+                    .await
+                {
                     continue;
                 }
+                let msg = format!("AI quota exhausted: {}", quota_msg);
+                self.diagnostics.record(
+                    "monitor",
+                    "failed",
+                    &job.repo_url,
+                    job.pr_number,
+                    "quota_exhausted",
+                    Some(msg.clone()),
+                );
+                self.fail_job(app, &job, msg).await;
+                continue;
             }
 
             // 3. Only verify completion when terminal actually exited, errored, or settled into `done`
@@ -244,6 +239,20 @@ impl AutoReviewOrchestrator {
                     .await;
                 }
                 TerminalCompletionOutcome::Failed { reason } => {
+                    if !report_ok
+                        && !gh_ok
+                        && self
+                            .try_fallback_to_low_tier(
+                                app,
+                                &job,
+                                &team,
+                                "verification_failed",
+                                &reason,
+                            )
+                            .await
+                    {
+                        continue;
+                    }
                     warn!(
                         "Auto-review PR #{} ({}) failed completion verification: {}",
                         job.pr_number, job.request_id, reason
@@ -333,6 +342,70 @@ impl AutoReviewOrchestrator {
         }
     }
 
+    async fn try_fallback_to_low_tier(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        team: &crate::store::team_settings::TeamOrchestrationSettings,
+        trigger_code: &str,
+        trigger_detail: &str,
+    ) -> bool {
+        if job.fallback_used {
+            return false;
+        }
+        let project_default_agent = self
+            .store
+            .list_projects()
+            .await
+            .into_iter()
+            .find(|p| p.id == job.project_id)
+            .map(|p| p.default_agent)
+            .unwrap_or_else(|| job.agent_id.clone());
+
+        let Some(low_spec) = resolve_fallback_worker_spec(
+            team,
+            &project_default_agent,
+            job.actual_tier,
+            &job.agent_id,
+            &job.model,
+        ) else {
+            return false;
+        };
+
+        info!(
+            "Auto-review PR #{} ({}) failed on {} ({} {}) via {}; switching to Low fallback ({} {})",
+            job.pr_number,
+            job.request_id,
+            job.actual_tier.as_str(),
+            job.agent_id,
+            job.model,
+            trigger_code,
+            low_spec.agent_id,
+            low_spec.model
+        );
+        self.diagnostics.record(
+            "monitor",
+            "fallback",
+            &job.repo_url,
+            job.pr_number,
+            trigger_code,
+            Some(format!(
+                "{} 실패({}) → 하급 Fallback ({}{}) 자동 전환",
+                job.actual_tier.label_ko(),
+                trigger_detail,
+                low_spec.agent_id,
+                if low_spec.model.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", low_spec.model)
+                }
+            )),
+        );
+        self.trigger_fallback_ai(app, job, &low_spec.agent_id, &low_spec.model)
+            .await;
+        true
+    }
+
     pub(crate) async fn trigger_fallback_ai(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -360,6 +433,7 @@ impl AutoReviewOrchestrator {
         let mut next = job.clone();
         next.agent_id = fallback_agent.trim().to_string();
         next.model = normalize_model_flag_value(fallback_model);
+        next.actual_tier = ReviewModelTier::Low;
         next.fallback_used = true;
         next.terminal_address = None;
         next.updated_ms = Utc::now().timestamp_millis();
@@ -372,7 +446,7 @@ impl AutoReviewOrchestrator {
             app,
             &job.request_id,
             true,
-            Some("Previous AI hit rate limit/quota. Check existing comments on this PR first to avoid duplicates, then complete the review."),
+            Some("Previous AI could not complete the review (quota/error). Check existing comments on this PR first to avoid duplicates, then complete the review."),
         )
         .await;
     }

@@ -1,0 +1,227 @@
+import type {
+  EnrichedSession,
+  PrReviewCandidate,
+  ProjectConfig,
+  UpdateCheckResult,
+  WorktreeInfo,
+} from "../types/domain";
+import type { RadarLayoutMode } from "../utils/radarLayout";
+
+export type ViewMode = "radar" | "queue" | "zen";
+export type ZenModeTab = "inbox" | "dispatch" | "reviews";
+export type ZenDispatchStep = "pick_project" | "pick_action" | "browse_worker";
+
+export interface ZenHiredSoloState {
+  cardKey: string;
+  projectId: string;
+  worktreePath: string;
+  branchName: string;
+  address: string | null;
+  confirmed: boolean;
+}
+
+export interface ZenHiringState {
+  projectId: string;
+  projectName: string;
+  projectColor: string;
+  branchName: string;
+  startedAt: number;
+}
+
+export interface DiffModalTarget {
+  projectId: string;
+  worktreePath: string;
+  branch: string;
+}
+
+export interface TeardownModalTarget {
+  projectId: string;
+  worktreePath: string;
+  branch: string;
+  isMerged: boolean;
+  dirtyCount: number;
+  terminalAddresses: string[];
+}
+
+export interface LaunchModalTarget {
+  projectId?: string;
+  cwd: string;
+  branch?: string;
+  defaultAgent?: string;
+}
+
+export interface EditWorktreeTarget {
+  projectId: string;
+  worktreePath: string;
+  branch: string;
+  isMain: boolean;
+}
+
+export interface WorktreeContextMenuTarget {
+  x: number;
+  y: number;
+  cardKey: string;
+  project: ProjectConfig;
+  worktree: WorktreeInfo;
+  sessions: EnrichedSession[];
+}
+
+export interface MarkdownViewerTarget {
+  absolutePath: string;
+  relativePath: string;
+  projectName: string;
+  rootPath: string;
+}
+
+export interface CodeViewerTarget {
+  absolutePath: string;
+  relativePath: string;
+  projectName: string;
+  rootPath: string;
+  projectId?: string;
+  repoPath?: string;
+  initialLine?: number;
+  initialCol?: number;
+}
+
+export interface CardGrabState {
+  projectId: string;
+  sourceKey: string;
+  sourceNormPath: string;
+  targetKey: string;
+  targetNormPath: string;
+}
+
+export interface ReviewPickerTarget {
+  candidate: PrReviewCandidate;
+  replaceRequestId?: string;
+  replaceReviewerId?: string;
+  maxReviewers?: number;
+}
+
+export interface UiStoreState {
+  startupReady: boolean;
+  viewMode: ViewMode;
+  radarLayoutMode: RadarLayoutMode;
+  radarColumnWidthPx: number | null;
+  radarFocusSlideDir: "next" | "prev" | null;
+  activeGroup: string;
+  selectedProjectId: string | null;
+  searchQuery: string;
+  selectedCardKey: string | null;
+  selectedAddress: string | null;
+  hoveredAddress: string | null;
+  attachedAddress: string | null;
+  terminalDrawerOpen: boolean;
+  terminalWidthPx: number | null;
+  terminalFocusNonce: number;
+  lastTerminalSubmit: { address: string; atMs: number } | null;
+  zenSkipNonce: number;
+  zenPrevNonce: number;
+  zenApproveNonce: number;
+  zenModeTab: ZenModeTab;
+  zenReviewSettingsOpen: boolean;
+  zenDispatchStep: ZenDispatchStep;
+  zenDispatchProjectId: string | null;
+  zenRecentAckedAt: Record<string, number>;
+  zenHiredSolo: ZenHiredSoloState | null;
+  zenHiringState: ZenHiringState | null;
+  zenDismissedStamps: Record<string, string>;
+  lastSessionByCardKey: Record<string, string>;
+  sidebarOpen: boolean;
+  collapsedProjects: Record<string, boolean>;
+  idleCollapsed: boolean;
+  commandPaletteOpen: boolean;
+  quickFileOpen: boolean;
+  workspaceSearchOpen: boolean;
+  markdownViewerTarget: MarkdownViewerTarget | null;
+  codeViewerTarget: CodeViewerTarget | null;
+  cardGrabState: CardGrabState | null;
+  projectModalProject: ProjectConfig | "new" | null;
+  createWorktreeProjectId: string | null;
+  editWorktreeTarget: EditWorktreeTarget | null;
+  contextMenu: WorktreeContextMenuTarget | null;
+  diffTarget: DiffModalTarget | null;
+  teardownTarget: TeardownModalTarget | null;
+  launchTarget: LaunchModalTarget | null;
+  settingsOpen: boolean;
+  pendingPrReviewPrompt: PrReviewCandidate | null;
+  reviewPickerTarget: ReviewPickerTarget | null;
+  manualReviewModalOpen: boolean;
+  dismissedAuthoredReviewIds: Record<string, true>;
+  updateInfo: UpdateCheckResult | null;
+  updateModalOpen: boolean;
+  updateModalBusy: boolean;
+  toast: { message: string; kind: "info" | "error" | "success" } | null;
+
+  setViewMode: (mode: ViewMode) => void;
+  setRadarLayoutMode: (mode: RadarLayoutMode) => void;
+  setRadarColumnWidthPx: (widthPx: number | null) => void;
+  setRadarFocusSlideDir: (dir: "next" | "prev" | null) => void;
+  completeStartupRouting: (tab?: ZenModeTab) => void;
+  toggleViewMode: () => void;
+  setActiveGroup: (group: string) => void;
+  setSelectedProjectId: (id: string | null) => void;
+  toggleSelectedProjectId: (id: string) => void;
+  clearFilters: () => void;
+  setSearchQuery: (q: string) => void;
+  setSelectedCardKey: (key: string | null) => void;
+  setSelectedAddress: (addr: string | null) => void;
+  setHoveredAddress: (addr: string | null) => void;
+  setAttachedAddress: (addr: string | null) => void;
+  setTerminalDrawerOpen: (open: boolean) => void;
+  detachToEmptyDrawer: () => void;
+  closeTerminalDrawer: () => void;
+  setTerminalWidthPx: (widthPx: number | null) => void;
+  requestTerminalFocus: () => void;
+  recordTerminalSubmit: (address: string) => void;
+  requestZenSkip: () => void;
+  requestZenPrev: () => void;
+  requestZenApprove: () => void;
+  setZenModeTab: (tab: ZenModeTab) => void;
+  setZenReviewSettingsOpen: (open: boolean) => void;
+  openZenDispatch: (projectId?: string | null) => void;
+  openZenReviews: () => void;
+  openZenReviewSettings: () => void;
+  setZenDispatchStep: (step: ZenDispatchStep) => void;
+  setZenDispatchProjectId: (projectId: string | null) => void;
+  returnToZenInbox: () => void;
+  recordZenAcked: (cardKey: string, nowMs?: number) => void;
+  landZenHiredWorker: (target: Omit<ZenHiredSoloState, "confirmed">) => void;
+  confirmZenHiredSolo: () => void;
+  clearZenHiredSolo: () => void;
+  setZenHiringState: (state: ZenHiringState | null) => void;
+  dismissZenCardStamp: (cardKey: string, stamp: string) => void;
+  rememberCardSession: (cardKey: string, addr: string) => void;
+  toggleSidebar: () => void;
+  toggleProjectCollapsed: (projectId: string) => void;
+  toggleIdleCollapsed: () => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  setQuickFileOpen: (open: boolean) => void;
+  setWorkspaceSearchOpen: (open: boolean) => void;
+  setMarkdownViewerTarget: (t: MarkdownViewerTarget | null) => void;
+  setCodeViewerTarget: (t: CodeViewerTarget | null) => void;
+  setCardGrabState: (state: CardGrabState | null) => void;
+  setProjectModalProject: (p: ProjectConfig | "new" | null) => void;
+  setCreateWorktreeProjectId: (id: string | null) => void;
+  setEditWorktreeTarget: (t: EditWorktreeTarget | null) => void;
+  setContextMenu: (m: WorktreeContextMenuTarget | null) => void;
+  setDiffTarget: (t: DiffModalTarget | null) => void;
+  setTeardownTarget: (t: TeardownModalTarget | null) => void;
+  setLaunchTarget: (t: LaunchModalTarget | null) => void;
+  setSettingsOpen: (open: boolean) => void;
+  setPendingPrReviewPrompt: (candidate: PrReviewCandidate | null) => void;
+  setReviewPickerTarget: (target: ReviewPickerTarget | null) => void;
+  setManualReviewModalOpen: (open: boolean) => void;
+  dismissAuthoredReview: (requestIds: string | string[]) => void;
+  setUpdateInfo: (info: UpdateCheckResult | null) => void;
+  setUpdateModalOpen: (open: boolean) => void;
+  setUpdateModalBusy: (busy: boolean) => void;
+  openUpdateModal: (info: UpdateCheckResult) => void;
+  showToast: (
+    message: string,
+    kind?: "info" | "error" | "success",
+    durationMs?: number
+  ) => void;
+  clearToast: () => void;
+}

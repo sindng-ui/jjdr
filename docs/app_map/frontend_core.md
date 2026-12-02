@@ -1,0 +1,81 @@
+# Frontend Core Map (`src/` Entry, Stores, Workers, Core Hooks & Utils)
+
+> [← 전체 지도 (`APP_MAP.md`)](../../APP_MAP.md) · 관련 맵: [Backend Core](backend_core.md) · [Frontend Views](frontend_views.md) · [Frontend Zen](frontend_zen.md) · [Frontend Modals & Viewers](frontend_modals_viewers.md) · [Frontend Team](frontend_team.md)
+
+프론트엔드 진입점, 도메인 타입, Tauri IPC 브릿지, Web Worker & Zustand 스토어, 공용 훅/유틸리티, 전역 레이아웃·배지·백그라운드 오버레이 HUD를 정의합니다.
+
+---
+
+## 1. Entry, Types, IPC Bridge & Global Styles
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/main.tsx` | 앱 엔트리 포인트 (`?overlay=1` 쿼리 시 초경량 `<BgOverlayToast />`만 단독 마운트, 일반 실행 시 `<App />`) | `main` |
+| `src/App.tsx` | 외곽 쉘(`h-full overflow-hidden`) + 22px 플로팅 라운드 캔버스 레이아웃, `<AppSyncControllers />`(전역 훅 5종 격리)·`<AppModals />`(닫힌 모달 미마운트)·`<AppToast />` 분리, `Suspense` 지연 로드 터미널 드로어·MD 뷰어·코드 뷰어·`DiffPreviewModal`·`UpdateModal` | `App` |
+| `src/index.css` | 4-Theme(`aurora`/`lounge`/`nordic`/`botanical`) Floating Canvas & Squircle Zero-Blur 디자인 시스템 전역 CSS 변수 및 포커스/스크롤바 스타일시트 | `:root[data-theme=*]`, Tailwind v4 entry |
+| `src/types/domain.ts` | 프론트엔드 전체 도메인, `RootCardMode`, `BgOverlayPosition`/`BgOverlayPayload`, Worktree 카드 메타, UI 영속화, 업데이트 체크/진행률, Gemini CLI 브릿지 상태(`GeminiTransitionEntry`/`GeminiSessionDiagnostic`/`GeminiBridgeStatus`), GitHub ETag 팀 자동 리뷰(`TeamOrchestrationSettings`/`TeamStatusSnapshot`/`TeamDiagnosticEvent`/`GithubTestResult`/`GithubReviewerCandidate`/`AutoReviewJob`(요청 시각 `requested_at_ms`·완료 검증 `review_verified`·증거 `completion_evidence` 포함)/`PrReviewCandidate`/`ReviewRequestWithAssignments`/`SubmitTeamReviewResult`) 및 Worker 결과 타입 | `TerminalInfo`, `ProjectConfig`, `WorktreeInfo`, `WorktreeCardMeta`, `RootCardMode`, `BgOverlayPosition`, `BgOverlayPayload`, `OverlayOpenCardEvent`, `PersistedUiState`, `UpdateCheckResult`, `UpdateProgressEvent`, `DownloadOutcome`, `GeminiTransitionEntry`, `GeminiSessionDiagnostic`, `GeminiBridgeStatus`, `TeamOrchestrationSettings`, `TeamStatusSnapshot`, `TeamDiagnosticEvent`, `GithubTestResult`, `GithubReviewerCandidate`, `AutoReviewJob`, `PrReviewCandidate`, `ReviewRequestWithAssignments`, `SubmitTeamReviewResult`, `EnrichedSession`, `DashboardWorkerResult` |
+| `src/services/tauriBridge.ts` | Tauri `invoke` / `Channel<ArrayBuffer>` / `listen` 타입 안전 래퍼 | 모든 백엔드 커맨드(`attachTerminal(..., onBytes)` 바이너리 채널, `ackTerminalBytes`, `getTeamStatus`, `getTeamDiagnostics`, `clearTeamDiagnostics`, `testGithubAutoReviewConnection`, `detectTeamGithubId`, `pollGithubReviewsNow`, `listRepoReviewers`, `searchGithubReviewers`, `listAutoReviewJobs`, `ackAutoReviewJob`, `cancelAutoReviewJob`, `rerunAutoReviewAsRereview`, `inspectPrForReviewRequest`, `submitTeamReviewRequest`, `rerequestAuthoredTeamReview`, `dismissPrReviewPrompt`, `listAuthoredTeamReviews`, `cancelAuthoredTeamReview`, `showBgOverlay`, `hideBgOverlay`, `dismissBgOverlay`, `getBgOverlayPayload`, `focusMainFromOverlay`, `searchProjectFiles(useRegex)`, `readTextFile(is_binary)`, `reorderProjects`, `renameWorktreeBranch`, `getAppVersion`, `checkForUpdate`, `downloadAndInstallUpdate`, `openExternalUrl`, `getGeminiBridgeStatus`, `installGeminiBridgeHooks`, `uninstallGeminiBridgeHooks`, `testGeminiBridgeEvent` 포함) 및 `listenStateBatch`, `listenTermClosed`, `listenTeamStateChanged`, `listenTeamAuthoredChanged`, `listenAutoReviewJobsChanged`, `listenTeamWorktreesDirty`, `listenBgOverlayUpdate`, `listenOverlayOpenCard`, `listenOverlayDismissed`, `listenMainBgChanged`, `listenUpdateProgress` |
+
+---
+
+## 2. Web Worker & Zustand Stores
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/workers/dashboardLogic.ts` | 순수 함수: live 세션 전용 필터링, OS 시스템 경로 고아 차단, 일반 Shell `Ready` 오분류 방지(`isPlainShellTerminal`), 무인 자동 리뷰 Folder Trust 대기(`isAutoReviewFolderTrustPending`) 시 `running` 버킷 유지(우측 드로어 팝업/포커스 탈취 차단), Queue Worktree 카드 단위 중복 제거(`byBucket`/`sessions`/`counts`), `permission` 전용 승인 판별, 장시간 `working` 세션의 `running` 버킷 유지(Zen/노티 오노출 방지, `isStuck`은 경고 뱃지 전용), 라벨+CWD 재매핑, 커스텀 순서 정렬 | `classifyBucket`, `computeDashboard`, `normalizePath`, `isSystemPath`, `isPlainShellTerminal`, `isPermissionApprovalPending`, `isAutoReviewFolderTrustPending` |
+| `src/workers/dashboardWorker.ts` | 전용 Web Worker 엔트리 | `onmessage` → `computeDashboard` → `postMessage` |
+| `src/utils/reconcileDashboard.ts` | `DashboardWorkerResult` 구조적 공유 리컨실러 (변화 없는 레인·셀·세션·그룹·카운트 객체 참조 유지로 대시보드 리렌더링 폭주 차단 + `reconcileDashboard.test.ts`) | `reconcileDashboardResult` |
+| `src/store/useAppStore.ts` | 도메인 상태 Atomic Zustand 스토어 (구조적 공유 `reconcileDashboardResult` 적용, `applyBatch` 무변경 클론/Health 스킵 + `ackedSnapshots`/`queuedPrompts` 통합 정리 + 완료된 프롬프트 미션 파싱 단축, Worktree 삭제 시 캐시 정리, `mergeWorktreeMeta` 배치 병합, `authoredReviewsByPr`/`authoredReviewsByBranch` 사전 인덱싱) | `terminals`, `previews`, `projects`, `worktreesByProject`, `removingWorktreePaths`, `markWorktreeRemoving`, `finishWorktreeRemoving`, `ackedSnapshots`, `acknowledgeSession`, `clearAckedSnapshot`, `worktreeMeta`, `mergeWorktreeMeta`, `autoMissionByWorktree`, `recordWorktreePromptMission`, `recordTerminalPromptMission`, `worktreeOrderByProject`, `teamSnapshot`, `setTeamSnapshot`, `autoReviewJobs`, `autoReviewJobsByWorktree`, `setAutoReviewJobs`, `authoredReviews`, `authoredReviewsByPr`, `authoredReviewsByBranch`, `setAuthoredReviews`, `upsertAuthoredReview`, `computed` |
+| `src/store/uiStoreTypes.ts` | `useUiStore` 분리 도메인 타입 정의 (`UiStoreState`, `ViewMode`, `ZenModeTab`, 모달/드로어/리뷰 피커 타겟 인터페이스) | `UiStoreState`, `ViewMode`, `ZenModeTab`, `ZenDispatchStep`, `ZenHiredSoloState`, `ZenHiringState`, `ReviewPickerTarget`, `DiffModalTarget`, `TeardownModalTarget`, `LaunchModalTarget`, `EditWorktreeTarget`, `WorktreeContextMenuTarget`, `MarkdownViewerTarget`, `CodeViewerTarget`, `CardGrabState` |
+| `src/store/useUiStore.ts` | UI/모달/선택/3대 뷰 모드(`radar`/`queue`/`zen`)/Radar 레이아웃/Zen 결재·일 시키기·리뷰 풀-폭 설정(`zenModeTab`/`zenReviewSettingsOpen`/`openZenReviewSettings`)/드로어·내장 뷰어·키보드 카드 그랩·팀 리뷰 프롬프트/피커·업데이트 팝업 Zustand 스토어 | `useUiStore`, `setZenReviewSettingsOpen`, `openZenReviewSettings`, `openZenReviews`, `openZenDispatch`, `returnToZenInbox`, `setSettingsOpen`, `setReviewPickerTarget`, `openUpdateModal` (+ `uiStoreTypes.ts` re-export) |
+
+---
+
+## 3. Core Hooks (`src/hooks/`)
+
+> 도메인 전용 훅은 [Frontend Zen](frontend_zen.md), [Frontend Modals & Viewers](frontend_modals_viewers.md), [Frontend Team](frontend_team.md) 참조.
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/hooks/useHerdrSync.ts` | Worker 라이프사이클(80ms 쓰로틀 + `searchQuery` 120ms 디바운스 + 분리된 30초 경과 타이머 유휴/백그라운드 스킵), 초기 Hydration & Zen 시작 라우팅(앱 시작 시 항상 Zen Inbox 자동 진입), 완료 시 1.5초 디바운스/in-flight 가드 Git 리프레시, `mergeWorktreeMeta` 배치 동기화, `notifiedBlockedRef` 상한(300), GitHub ETag 폴러 상태·작성 PR·자동 리뷰 작업·Worktree 변경 실시간 동기화, 앱 포커스 복귀 시 열린 우측 터미널 자동 포커스 복원(`hasBlockingModalOpen` 가드), 45초 Git 변경분-전용 동기화, 재실행 Attach 복원, 백그라운드 전용 Calm 알림(기본 OFF), 백그라운드 HUD 동기화(기본 OFF·OFF 시 오버레이 창 destroy), 트레이 동기화, UI 상태 자동 저장 | `useHerdrSync` |
+| `src/hooks/useGlobalShortcuts.ts` | 키보드 퍼스트 전역 단축키 바인딩(`UpdateModal` 오픈 시 `Esc` 포함 전체 단축키 완전 차단, `Ctrl+N/F/K/P/M/1/2/3/B`, `Ctrl+Shift+D` 비-Zen 탭에서 Zen Inbox 진입 / Zen 내부 Inbox↔Dispatch 토글·xterm `Ctrl+D` EOF 미충돌, `Ctrl+↑↓←→` 이동+포커스·Zen Assign `Ctrl+↑`/`Ctrl+F` 일꾼 검색창 포커스 & `Ctrl+↓`/`Esc` 우측 터미널 복귀, `Ctrl+Shift+Alt+↑↓←→` 카드 1:1 교환, `Ctrl+\``, `Ctrl+Tab`, `Ctrl+Shift+T/A`, `Alt+Enter`, `Enter`, `Esc` 순차 해제) | `useGlobalShortcuts`, `jumpToNextActionable` |
+| `src/hooks/useXtermSession.ts` | 단일 `xterm.js`(`scrollback: 5000`) + WebGL 인스턴스 재사용, per-attach Tauri 바이너리 `Channel<ArrayBuffer>` 직결 스트리밍(Base64/JSON/초기버퍼 레이스 제로) + `term.write` 완료 콜백 기반 End-to-End `ackTerminalBytes` 흐름제어(백그라운드 숨김 시 `setTimeout` 폴백) + 중복 `resize`/`focus` IPC 제거, attach 전후 강제 `fitNow` + 모달 비방해 `focusNow`, Claude CLI 마우스 트래킹/리드로우 대응 드래그→우클릭 복사 보호(`mousedown` capture + 선택 캐시 + OSC 52 핸들러), 스마트 `Ctrl+C` & 네이티브 `Ctrl+V`/`Ctrl+Shift+V` 텍스트 붙여넣기(이미지 전용 클립보드 시 `^V` 전달), 실제 프롬프트 Enter 전송 기록(`recordTerminalSubmit`), DEC-2026 무깜빡임 스트림 교체 | `useXtermSession` |
+| `src/hooks/usePointerReorder.ts` | Tauri v2 Windows WebView2 호환 Pointer Events 기반 드래그 순서 변경 공용 훅 (`insert` 및 1:1 `swap` 모드, 6px 임계값, 드래그 시작 시 DOM Rect 캐시 + `scroll`/`resize` 무효화 + `requestAnimationFrame` 히트테스트 쓰로틀) | `usePointerReorder`, `reorderIds`, `swapIds` |
+| `src/hooks/useResizableModalWidth.ts` | 내장 Markdown/Code 뷰어 공용 좌·우 드래그 폭 리사이즈 + `localStorage`(`jjdr.viewer_width_px`) 영속화 + 더블클릭 기본 폭 복원 훅 | `useResizableModalWidth` |
+| `src/hooks/useFileIndexWarmup.ts` | 포커스된 카드의 프로젝트만 450ms 디바운스 후 백그라운드 파일 인덱스 워밍 트리거 (미포커스 프로젝트 스캔 0) | `useFileIndexWarmup` |
+| `src/hooks/useUpdateChecker.ts` | 초기 Hydration + 시작 라우팅(`startupReady`) 완료 2.5초 후 비동기 GitHub 릴리즈 체크, 수동 업데이트 확인 및 Skip 버전 영속화/초기화 훅 | `useUpdateChecker`, `runManualUpdateCheck`, `skipUpdateVersion`, `clearSkippedUpdateVersion` |
+
+---
+
+## 4. Core Pure Utils (`src/utils/`)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/utils/bgOverlay.ts` | 백그라운드 최우선 카드 HUD 후보 선정(전역 `needs_you` > `ready`, Worktree 중복 제거), 페이로드/미리보기 빌더, 위치 프리셋 | `BG_OVERLAY_POSITION_PRESETS`, `normalizeBgOverlayPosition`, `selectTopBgOverlayCandidate`, `buildBgOverlayPayload`, `buildPreviewBgOverlayPayload` |
+| `src/utils/shortcutActions.ts` | DOM 카드 조회(`ROOT` 헤더 칩 포함, `unreorderable` 스왑 제외), 2D 공간 이동 + Columns Focus Mode `Ctrl+Left/Right` 프로젝트 순환 + 자동 터미널 포커스, 카드 단위 안정 `Ctrl+N` 점프(`buildActionableCardList`), 키보드 그랩-교환(`stepKeyboardCardGrab`/`commitKeyboardCardGrab`), 세션 탭 순환, Shell/AI 단축 실행 | `readBoardCards`, `openOrLaunchCard`, `toggleSelectedTerminal`, `moveRadarSpatial`, `buildActionableCardList`, `jumpToNextActionable`, `moveQueueSelection`, `stepKeyboardCardGrab`, `commitKeyboardCardGrab`, `cancelKeyboardCardGrab`, `cycleCurrentWorktreeTab`, `spawnShellTabInAttachedWorktree`, `openAiLauncherForAttachedWorktree` |
+| `src/utils/xtermHelpers.ts` | `useXtermSession` 분리 순수 헬퍼 (DEC-2026 동기 프레임 상수, 바이트 결합, 클립보드 복사/OSC 52 디코더, 실제 프롬프트 제출 판별, 전역 단축키 보호 필터, 동일 Worktree 전환 판별) | `SYNC_START`, `SYNC_END`, `decodeBase64ToBytes`, `concatBytes`, `copyTextToClipboard`, `decodeOsc52Payload`, `isRealPromptSubmission`, `isReservedGlobalShortcut`, `isSameWorktreeSwitch` |
+| `src/utils/modalGuard.ts` | 블로킹 모달·컨텍스트 메뉴 열림 여부를 판별하는 공용 순수 가드 (`UpdateModal`/`ReviewerPickerModal` 포함, 단축키 누수·xterm 포커스 탈취 차단 + `modalGuard.test.ts`) | `BlockingModalState`, `hasBlockingModalOpen` |
+| `src/utils/updatePolicy.ts` | 업데이트 팝업 표시 정책(`Skip` 반영), 바이트/날짜 포맷, What's New 폴백 및 DEV Mock 빌더 순수 함수 | `normalizeVersion`, `shouldShowUpdatePopup`, `formatBytes`, `formatReleaseDate`, `resolveReleaseNotesMarkdown`, `buildMockUpdateResult` |
+| `src/utils/htmlEscape.ts` | 0-dependency HTML 엔티티 이스케이프 공용 유틸 (`codeHighlighter`·`markdownRenderer` 번들 순환 참조 분리) | `escapeHtml` |
+| `src/utils/fileTypes.ts` | 0-dependency 파일 확장자 판별 유틸 (`QuickFileModal` 초기 번들 경량화 분리) | `isMarkdownFile` |
+| `src/utils/format.ts` | 경과 시간/경로 포맷터, 프로젝트 컬러 팔레트 | `formatElapsed`, `shortPath`, `PROJECT_COLORS` |
+| `src/utils/themes.ts` | 4종 내장 테마(`aurora`: Aurora Dusk / `lounge`: Obsidian Copper / `nordic`: Titanium Studio / `botanical`: Celadon Ink) 및 레이더 한 줄 카드 밀도 프리셋, xterm 팔레트 동기화 | `THEME_PRESETS`, `RADAR_DENSITY_PRESETS`, `getThemePreset`, `getRadarDensityPreset`, `applyThemeToDom`, `readStoredTheme` |
+| `src/utils/radarLayout.ts` | Radar 레이아웃 모드(`columns` 기본 / `rows`) 및 Columns 커스텀 너비(`210~560px`, `jjdr.radar_col_width_px`, 200ms 디바운스 쓰기 `writeStoredRadarColumnWidthDebounced`) `localStorage` 영속화, 밀도별 Overview·Focus 컬럼 폭 매핑, Focus Mode 단일 포커스 대상 해석 및 대표 셀 선택 | `RadarLayoutMode`, `FocusedRadarColumn`, `DEFAULT_RADAR_LAYOUT`, `MIN_RADAR_COLUMN_WIDTH_PX`, `MAX_RADAR_COLUMN_WIDTH_PX`, `clampRadarColumnWidthPx`, `readStoredRadarColumnWidth`, `writeStoredRadarColumnWidth`, `writeStoredRadarColumnWidthDebounced`, `readStoredRadarLayout`, `writeStoredRadarLayout`, `getRadarColumnWidthPx`, `getRadarFocusedColumnWidthPx`, `extractProjectIdFromCardKey`, `resolveFocusedRadarColumn`, `pickPreferredCellForLane` |
+| `src/utils/spatialNav.ts` | Board 뷰 2D 화면 좌표 기반 상/하/좌/우 카드 탐색 로직 | `findNextCardInDirection`, `CardRect`, `NavDirection` |
+| `src/utils/worktreeSessions.ts` | 같은 Worktree 내 다중 live 세션 안정 정렬(`created_ms`), Worktree당 PowerShell 최대 2개 카운트(`countWorktreeLiveShells`), 탭 순환, AI/마지막 탭 우선 선택 헬퍼 | `MAX_SHELLS_PER_WORKTREE`, `isPlainShellSession`, `countWorktreeLiveShells`, `cardKeyForSession`, `getWorktreeLiveSessions`, `pickPreferredWorktreeSession`, `getCycledSession` |
+| `src/utils/agents.ts` | AI CLI 객관식 프리셋, 자율성(YOLO) 플래그 프리뷰, 재개 옵션, 기본 그룹, 브랜치 prefix | `AGENT_OPTIONS`, `RESUME_AGENT_OPTIONS`, `formatEffectiveCommand`, `DEFAULT_PROJECT_GROUPS`, `BRANCH_PREFIXES` |
+| `src/utils/missionDetector.ts` | Zero-Input 자동 미션 감지기 (프롬프트·AI 터미널 출력·브랜치에서 `Dev`/`Review`/`Fix`/`Refactor` 작업 유형 및 GitHub/GitLab PR 번호·URL 추출, 수동 오버라이드 우선 합성) | `MISSION_KINDS`, `MISSION_KIND_META`, `parseMissionFromText`, `parseMissionFromBranch`, `mergeAutoMission`, `resolveEffectiveMission`, `normalizeMissionKind`, `normalizePrNumber`, `normalizePrUrl` |
+
+---
+
+## 5. Layout, Shared & Overlay HUD Components
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/overlay/BgOverlayToast.tsx` | 백그라운드 최우선 카드 고시인성 플로팅 HUD 창 UI (4종 테마 동기화, Zero-Blur, 7초 자동 숨김 & 하단 카운트다운 바, 클릭 시 앱 복귀·카드 자동 포커스, `×` 숨김) | `BgOverlayToast` |
+| `src/components/shared/MissionBadges.tsx` | 초슬림 미션 배지(`MissionBadges`: 작업 유형 + PR# 원클릭 브라우저 열기), 1줄 공용 태그 피커(`MissionTagPicker`), Hire 모달용 접이식 1줄 바(`MissionOptionalTagBar`) | `MissionBadges`, `MissionTagPicker`, `MissionOptionalTagBar` |
+| `src/components/shared/StatusBadge.tsx` | 상태 알약 뱃지 (`React.memo`) | `StatusBadge` |
+| `src/components/shared/HerdrHealthBanner.tsx` | `herdr-core` 연결 장애 안내 & 재연결 배너 | `HerdrHealthBanner` |
+| `src/components/shared/StartupSplash.tsx` | 초기 Hydration + `herdr-core` 첫 스냅샷 판정 완료 전 표시되는 초경량 Zero-Blur 시작 스플래시 및 공용 Zen 마스코트 브랜드 아이콘(`BrandMascotIcon`) | `StartupSplash`, `BrandMascotIcon` |
+| `src/components/layout/TopStatusBar.tsx` | 프레임리스 통합 타이틀바 + `BrandMascotIcon`, 글로벌 카운터 캡슐, Next Action, 그룹 필터, `Ctrl+F` 검색창 + 우측 `Files (Ctrl+P)` 빠른 파일 검색 버튼, 3단 뷰 토글(`Radar`/`Queue`/`Zen`), 새 버전 원클릭 재오픈 배지(`vX.Y.Z`), Palette/Settings | `TopStatusBar` |
+| `src/components/layout/SidebarProjects.tsx` | 프로젝트 CRUD 사이드바 + 마우스 드래그 프로젝트 순서 변경(`usePointerReorder` + `reorderProjects` 영속화) | `SidebarProjects` |

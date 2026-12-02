@@ -1,226 +1,170 @@
-use std::collections::BTreeMap;
-
-use crate::store::team_settings::{
-    ReviewRoundModelRule, TeamOrchestrationSettings, MAX_REREVIEW_MODEL_TIERS,
-    MAX_REREVIEW_TIER_ROUND, MIN_REREVIEW_TIER_ROUND,
-};
+use crate::store::team_settings::{ReviewModelTier, TeamOrchestrationSettings};
 use crate::team::reject::{normalize_agent_base_bin, normalize_model_flag_value};
 
-/// Resolved AI CLI + model ID selected for a specific review round.
+/// Resolved AI CLI + model ID selected for a specific review model tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedWorkerSpec {
     pub agent_id: String,
     pub model: String,
-    /// `Some(min_round)` when a re-review tier rule matched; `None` when using primary AI/model.
-    pub matched_tier_min_round: Option<u32>,
+    pub tier: ReviewModelTier,
 }
 
-/// Normalize, clamp (`2..=20`), deduplicate by `min_round` (later entry wins), sort ascending,
-/// and cap to `MAX_REREVIEW_MODEL_TIERS` entries.
-pub fn normalize_rereview_model_tiers(
-    rules: &[ReviewRoundModelRule],
-) -> Vec<ReviewRoundModelRule> {
-    let mut by_round: BTreeMap<u32, ReviewRoundModelRule> = BTreeMap::new();
-    for rule in rules {
-        let min_round = rule
-            .min_round
-            .clamp(MIN_REREVIEW_TIER_ROUND, MAX_REREVIEW_TIER_ROUND);
-        let agent = rule.agent.trim().to_string();
-        let model = normalize_model_flag_value(&rule.model);
-        if agent.is_empty() && model.is_empty() {
-            continue;
-        }
-        by_round.insert(
-            min_round,
-            ReviewRoundModelRule {
-                min_round,
-                agent,
-                model,
-            },
-        );
-    }
-    by_round
-        .into_values()
-        .take(MAX_REREVIEW_MODEL_TIERS)
-        .collect()
-}
-
-/// Resolve the effective `(agent_id, model)` for an auto-review worker at `review_round`.
+/// Resolve the effective `(agent_id, model)` for an auto-review worker using the requested tier
+/// (`High` / `Medium` / `Low`).
 ///
-/// - Round 1 always uses the primary AI CLI (`team.primary_agent` or `project_default_agent`)
-///   and `team.primary_model`.
-/// - Round 2+ checks `team.rereview_model_tiers` and picks the highest `min_round <= review_round`.
-/// - Cross-vendor model leak guard: if a tier switches AI CLI (e.g. `claude` -> `gemini`) while
-///   leaving `model` empty, the primary model from another vendor is NOT carried over.
-pub fn resolve_worker_spec_for_round(
+/// - Each tier is fully independent so cross-vendor model IDs can never leak between tiers.
+/// - When `tier.agent` is empty, inherits `project_default_agent` (or `"claude"` if also empty).
+/// - `tier.model` is sanitized via `normalize_model_flag_value` (empty = CLI default model).
+pub fn resolve_worker_spec_for_tier(
     team: &TeamOrchestrationSettings,
     project_default_agent: &str,
-    review_round: u32,
+    tier: ReviewModelTier,
 ) -> ResolvedWorkerSpec {
-    let primary_agent = if !team.primary_agent.trim().is_empty() {
-        team.primary_agent.trim().to_string()
+    let cfg = team.tier_config(tier);
+    let agent_id = if !cfg.agent.trim().is_empty() {
+        cfg.agent.trim().to_string()
     } else if !project_default_agent.trim().is_empty() {
         project_default_agent.trim().to_string()
     } else {
         "claude".to_string()
     };
-    let primary_model = normalize_model_flag_value(&team.primary_model);
-
-    if review_round <= 1 {
-        return ResolvedWorkerSpec {
-            agent_id: primary_agent,
-            model: primary_model,
-            matched_tier_min_round: None,
-        };
-    }
-
-    let tiers = normalize_rereview_model_tiers(&team.rereview_model_tiers);
-    let matched = tiers
-        .into_iter()
-        .filter(|t| t.min_round <= review_round)
-        .max_by_key(|t| t.min_round);
-
-    let Some(tier) = matched else {
-        return ResolvedWorkerSpec {
-            agent_id: primary_agent,
-            model: primary_model,
-            matched_tier_min_round: None,
-        };
-    };
-
-    let primary_base = normalize_agent_base_bin(&primary_agent);
-    let effective_agent = if !tier.agent.is_empty() {
-        tier.agent.clone()
-    } else {
-        primary_agent.clone()
-    };
-    let effective_base = normalize_agent_base_bin(&effective_agent);
-
-    let effective_model = if !tier.model.is_empty() {
-        tier.model
-    } else if effective_base == primary_base {
-        primary_model
-    } else {
-        // Switched to a different AI CLI with no explicit model -> let the new CLI use its own default
-        String::new()
-    };
+    let model = normalize_model_flag_value(&cfg.model);
 
     ResolvedWorkerSpec {
-        agent_id: effective_agent,
-        model: effective_model,
-        matched_tier_min_round: Some(tier.min_round),
+        agent_id,
+        model,
+        tier,
     }
+}
+
+/// Resolve the 1-time `Low` fallback worker spec when a `High` or `Medium` review cannot proceed
+/// (quota/429 or CLI failure without review output).
+///
+/// Returns `None` when:
+/// - `current_tier` is already `Low` (never fallback from `Low` to `Low`), OR
+/// - the resolved `Low` spec is identical to `(current_agent, current_model)` (same CLI base bin
+///   and same sanitized model ID), preventing pointless duplicate retries on the exact same model.
+///
+/// Crucially, supports same-CLI model downgrades (e.g. `gemini / gemini-3.1-pro` ->
+/// `gemini / gemini-2.5-flash`) even when `model_tier_low.agent` is left blank to inherit the
+/// project default AI CLI.
+pub fn resolve_fallback_worker_spec(
+    team: &TeamOrchestrationSettings,
+    project_default_agent: &str,
+    current_tier: ReviewModelTier,
+    current_agent: &str,
+    current_model: &str,
+) -> Option<ResolvedWorkerSpec> {
+    if current_tier == ReviewModelTier::Low {
+        return None;
+    }
+
+    let low_spec = resolve_worker_spec_for_tier(team, project_default_agent, ReviewModelTier::Low);
+
+    let cur_base = normalize_agent_base_bin(current_agent);
+    let low_base = normalize_agent_base_bin(&low_spec.agent_id);
+    let cur_model = normalize_model_flag_value(current_model).to_ascii_lowercase();
+    let low_model = low_spec.model.to_ascii_lowercase();
+
+    if cur_base == low_base && cur_model == low_model {
+        return None;
+    }
+
+    Some(low_spec)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::team_settings::ReviewModelTierConfig;
 
     fn mk_team() -> TeamOrchestrationSettings {
         TeamOrchestrationSettings {
-            primary_agent: "claude".into(),
-            primary_model: "claude-opus-4-5".into(),
-            rereview_model_tiers: vec![
-                ReviewRoundModelRule {
-                    min_round: 4,
-                    agent: "gemini".into(),
-                    model: "gemini-2.5-flash".into(),
-                },
-                ReviewRoundModelRule {
-                    min_round: 2,
-                    agent: String::new(),
-                    model: "--model claude-sonnet-4-5".into(),
-                },
-            ],
+            model_tier_high: ReviewModelTierConfig {
+                agent: "claude".into(),
+                model: "--model claude-opus-4-5".into(),
+            },
+            model_tier_medium: ReviewModelTierConfig {
+                agent: String::new(), // inherit project default
+                model: "gemini-3.1-pro-preview".into(),
+            },
+            model_tier_low: ReviewModelTierConfig {
+                agent: String::new(), // inherit project default
+                model: "gemini-2.5-flash".into(),
+            },
             ..TeamOrchestrationSettings::default()
         }
     }
 
     #[test]
-    fn routes_round_1_to_primary_and_rereview_rounds_to_highest_matching_tier() {
+    fn resolves_each_tier_independently_with_sanitized_models() {
         let team = mk_team();
 
-        // Round 1 -> primary
-        let r1 = resolve_worker_spec_for_round(&team, "codex", 1);
-        assert_eq!(r1.agent_id, "claude");
-        assert_eq!(r1.model, "claude-opus-4-5");
-        assert_eq!(r1.matched_tier_min_round, None);
+        let high = resolve_worker_spec_for_tier(&team, "gemini", ReviewModelTier::High);
+        assert_eq!(high.agent_id, "claude");
+        assert_eq!(high.model, "claude-opus-4-5");
+        assert_eq!(high.tier, ReviewModelTier::High);
 
-        // Rounds 2 & 3 -> tier min_round=2 (inherits primary agent, overrides sanitized model)
-        let r2 = resolve_worker_spec_for_round(&team, "codex", 2);
-        assert_eq!(r2.agent_id, "claude");
-        assert_eq!(r2.model, "claude-sonnet-4-5");
-        assert_eq!(r2.matched_tier_min_round, Some(2));
+        let mid = resolve_worker_spec_for_tier(&team, "gemini", ReviewModelTier::Medium);
+        assert_eq!(mid.agent_id, "gemini");
+        assert_eq!(mid.model, "gemini-3.1-pro-preview");
+        assert_eq!(mid.tier, ReviewModelTier::Medium);
 
-        let r3 = resolve_worker_spec_for_round(&team, "codex", 3);
-        assert_eq!(r3.agent_id, "claude");
-        assert_eq!(r3.model, "claude-sonnet-4-5");
-        assert_eq!(r3.matched_tier_min_round, Some(2));
-
-        // Rounds 4 & 7 -> tier min_round=4 (switches both agent & model)
-        let r4 = resolve_worker_spec_for_round(&team, "codex", 4);
-        assert_eq!(r4.agent_id, "gemini");
-        assert_eq!(r4.model, "gemini-2.5-flash");
-        assert_eq!(r4.matched_tier_min_round, Some(4));
-
-        let r7 = resolve_worker_spec_for_round(&team, "codex", 7);
-        assert_eq!(r7.agent_id, "gemini");
-        assert_eq!(r7.model, "gemini-2.5-flash");
-        assert_eq!(r7.matched_tier_min_round, Some(4));
+        let low = resolve_worker_spec_for_tier(&team, "gemini", ReviewModelTier::Low);
+        assert_eq!(low.agent_id, "gemini");
+        assert_eq!(low.model, "gemini-2.5-flash");
+        assert_eq!(low.tier, ReviewModelTier::Low);
     }
 
     #[test]
-    fn falls_back_to_primary_for_rounds_below_first_tier_and_prevents_cross_vendor_model_leak() {
-        let mut team = TeamOrchestrationSettings::default();
-        team.primary_agent = "claude".into();
-        team.primary_model = "claude-opus-4-5".into();
-        team.rereview_model_tiers = vec![ReviewRoundModelRule {
-            min_round: 3,
+    fn supports_same_cli_model_downgrade_fallback_even_with_inherited_agent() {
+        let team = mk_team();
+
+        // Medium inherits `gemini` + `gemini-3.1-pro-preview`, Low inherits `gemini` + `gemini-2.5-flash`
+        let fb = resolve_fallback_worker_spec(
+            &team,
+            "gemini",
+            ReviewModelTier::Medium,
+            "gemini",
+            "gemini-3.1-pro-preview",
+        )
+        .expect("same-CLI downgrade fallback should trigger");
+        assert_eq!(fb.agent_id, "gemini");
+        assert_eq!(fb.model, "gemini-2.5-flash");
+        assert_eq!(fb.tier, ReviewModelTier::Low);
+    }
+
+    #[test]
+    fn blocks_fallback_when_already_low_or_identical_to_low_spec() {
+        let team = mk_team();
+
+        // Already Low -> no fallback
+        assert!(resolve_fallback_worker_spec(
+            &team,
+            "gemini",
+            ReviewModelTier::Low,
+            "gemini",
+            "gemini-2.5-flash",
+        )
+        .is_none());
+
+        // High configured identically to Low -> no pointless duplicate retry
+        let mut same = TeamOrchestrationSettings::default();
+        same.model_tier_high = ReviewModelTierConfig {
             agent: "gemini".into(),
-            model: String::new(),
-        }];
-
-        // Round 2 is below first tier (min_round=3) -> stays on primary
-        let r2 = resolve_worker_spec_for_round(&team, "codex", 2);
-        assert_eq!(r2.agent_id, "claude");
-        assert_eq!(r2.model, "claude-opus-4-5");
-        assert_eq!(r2.matched_tier_min_round, None);
-
-        // Round 3 switches to gemini with empty model -> MUST NOT leak `claude-opus-4-5`!
-        let r3 = resolve_worker_spec_for_round(&team, "codex", 3);
-        assert_eq!(r3.agent_id, "gemini");
-        assert_eq!(r3.model, "");
-        assert_eq!(r3.matched_tier_min_round, Some(3));
-    }
-
-    #[test]
-    fn normalizes_clamps_deduplicates_and_ignores_blank_rules() {
-        let normalized = normalize_rereview_model_tiers(&[
-            ReviewRoundModelRule {
-                min_round: 1, // clamped to 2
-                agent: "".into(),
-                model: "first".into(),
-            },
-            ReviewRoundModelRule {
-                min_round: 2, // overrides duplicate round 2
-                agent: "".into(),
-                model: "second".into(),
-            },
-            ReviewRoundModelRule {
-                min_round: 3, // completely blank -> ignored
-                agent: "  ".into(),
-                model: "  ".into(),
-            },
-            ReviewRoundModelRule {
-                min_round: 99, // clamped to 20
-                agent: "codex".into(),
-                model: "o3-mini".into(),
-            },
-        ]);
-        assert_eq!(normalized.len(), 2);
-        assert_eq!(normalized[0].min_round, 2);
-        assert_eq!(normalized[0].model, "second");
-        assert_eq!(normalized[1].min_round, 20);
-        assert_eq!(normalized[1].agent, "codex");
+            model: "gemini-2.5-flash".into(),
+        };
+        same.model_tier_low = ReviewModelTierConfig {
+            agent: "gemini.cmd".into(),
+            model: "GEMINI-2.5-FLASH".into(),
+        };
+        assert!(resolve_fallback_worker_spec(
+            &same,
+            "claude",
+            ReviewModelTier::High,
+            "gemini",
+            "gemini-2.5-flash",
+        )
+        .is_none());
     }
 }
