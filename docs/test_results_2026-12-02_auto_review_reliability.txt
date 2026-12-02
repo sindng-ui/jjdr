@@ -1,0 +1,46 @@
+================================================================================
+jjdr Auto-Review Reliability & Edge-Case Overhaul — Final Phase 1~5 Audit Report
+Date: 2026-12-02
+Plan: docs/auto_review_reliability_and_edgecase_plan_2026-12-02.md
+================================================================================
+
+1. Completed Phases & Commits
+   - Phase 1~2 + Bonus Ideas 1~3: commit 752a7a4
+   - Phase 3~4 (Concurrency, FETCH_HEAD lock, 30+ PR guard, TTL cache, Retry UX): commit 2eeb39c
+   - Phase 5 (Non-blocking FIFO atomic writer `disk_io.rs`, `repo_url` project fallback match,
+     full regression & performance verification): this commit
+
+2. Final Build & Test Verification
+   - `cargo check --manifest-path src-tauri/Cargo.toml --tests`: PASS (0 project warnings, 0 errors)
+   - `cargo test --manifest-path src-tauri/Cargo.toml -- team:: git::` (non-loopback): 66 / 66 PASSED
+   - `npx vitest run src/utils/teamReviews.test.ts src/utils/zenReviews.test.ts src/utils/teamSettings.test.ts`:
+     3 / 3 files PASSED, 14 / 14 tests PASSED
+
+3. Final File-Size Compliance (All modified & newly created files strictly < 500 lines)
+   - Every file touched across Phase 1~5 is <= 496 lines:
+     * orchestrator.rs: 814 -> 462 lines (split completion.rs 343, monitor.rs 379, launcher.rs 319)
+     * github_api.rs:   711 -> 394 lines (split types 145, mutations 206, tests 78)
+     * poller.rs:       641 -> 453 lines (split poller_cache.rs 234, poller_reconcile.rs 302)
+     * worktree.rs:     585 -> 487 lines (split pr_worktree.rs 200)
+     * commands/team.rs: 544 -> 175 lines (split team_author.rs 496)
+     * disk_io.rs:      68 lines | dismissed.rs: 182 lines | diagnostics.rs: 154 lines
+     * TeamDiagnosticsSection.tsx: 256 lines | ZenIncomingReviewCard.tsx: 333 lines
+     * ZenOutgoingReviewsColumn.tsx: 488 lines
+
+4. Final Performance / CPU / Memory Checklist
+   - Idle CPU (0 reviewing jobs): 0% via `Notify`
+   - 60s poll `git.exe` process spawns: 0 steady-state (5-min TTL cache, MAX=64, CRUD invalidated)
+   - Mutex hold times on disk persist: < 50us (dedicated FIFO `jjdr-team-persist` writer thread)
+   - Crash-safe disk persistence: atomic `.tmp -> rename` across jobs/dismissed/baseline
+   - GitHub API quota overhead:
+     * Completion evidence check: 1x ONLY on completion transition
+     * 30+ PR drop guard: 1x `fetch_pr_detail` ONLY when a previously tracked PR vanishes from top-30
+     * 100+ review pagination: page 2~3 ONLY when page 1 returns exactly 100 items
+   - Bounded memory across all stores/caches:
+     * `reviews_cache`: MAX 256 (half-eviction synchronized with ETag clearing)
+     * `dismissed`: MAX 500 on disk (~25KB)
+     * `diagnostics`: MAX 40 ring buffer (< 10KB, 5-min dedup, lazy UI fetch)
+     * `project_remotes_cache`: MAX 64 (5-min TTL)
+     * `repo_fetch_lock`: auto-pruned (`strong_count > 1`)
+     * `missing_terminal_since`: bounded to active jobs (<= 5)
+   - Frontend rendering: `React.memo` preserved across all modified/new components

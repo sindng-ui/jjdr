@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::team::disk_io::schedule_atomic_json_write;
+
 /// Bounded cap on persisted dismissed `(repo, pr, sha) -> marker_ts` entries (~25KB max on disk).
 pub const MAX_DISMISSED_ENTRIES: usize = 500;
 
@@ -120,22 +122,11 @@ impl DismissedReviewStore {
     }
 
     fn persist(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
         let payload = DismissedFile {
             entries: self.entries.clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&payload) {
-            let tmp_path = self.path.with_extension("json.tmp");
-            if fs::write(&tmp_path, &json).is_ok() {
-                if fs::rename(&tmp_path, &self.path).is_err() {
-                    let _ = fs::write(&self.path, &json);
-                    let _ = fs::remove_file(&tmp_path);
-                }
-            } else {
-                let _ = fs::write(&self.path, &json);
-            }
+            schedule_atomic_json_write(self.path.clone(), json);
         }
     }
 }

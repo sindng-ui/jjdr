@@ -167,16 +167,12 @@ export const ZenOutgoingReviewsColumn = React.memo(
       replaceRequestId?: string
     ) => {
       const project = findProjectForReview(item, projects);
-      if (!project) {
-        showToast("매칭되는 등록 프로젝트를 찾지 못했습니다.", "error");
-        return;
-      }
       const key = `pick:${item.request.request_id}:${replaceReviewerId ?? "add"}`;
       setBusyKey(key);
       try {
         const candidate = await inspectPrForReviewRequest({
-          projectId: project.id,
-          worktreePath: project.repo_path,
+          projectId: project?.id ?? "",
+          worktreePath: project?.repo_path ?? "",
           prNumber: item.request.pr_number,
           prUrlHint: item.request.pr_url,
           manual: true,

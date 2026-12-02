@@ -2,6 +2,7 @@ pub mod author;
 pub mod baseline;
 pub mod completion;
 pub mod diagnostics;
+pub mod disk_io;
 pub mod dismissed;
 pub mod github_api;
 pub mod github_api_mutations;

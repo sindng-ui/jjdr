@@ -15,7 +15,9 @@ use crate::team::author::{
     SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
 };
 use crate::team::marker::{remove_reviewer_from_jjdr_marker, upsert_jjdr_review_marker};
-use crate::team::remotes::{extract_repo_url_from_pr_url, resolve_author_candidate_repos};
+use crate::team::remotes::{
+    extract_repo_url_from_pr_url, match_project_for_repo, resolve_author_candidate_repos,
+};
 use crate::team::types::{
     normalize_github_id, normalize_repo_url, ReviewRequestWithAssignments,
 };
@@ -53,12 +55,33 @@ pub async fn inspect_pr_for_review_request(
     manual: bool,
 ) -> Result<PrReviewCandidate, String> {
     let projects = state.store.list_projects().await;
-    let project = projects
-        .into_iter()
-        .find(|p| p.id == project_id)
-        .ok_or_else(|| format!("Project not found: {}", project_id))?;
-
     let my_github_id = resolve_my_github_id(&state).await;
+
+    let project = if let Some(found) = projects.iter().find(|p| p.id == project_id).cloned() {
+        found
+    } else if let Some(hint_repo) = pr_url_hint
+        .as_deref()
+        .and_then(extract_repo_url_from_pr_url)
+    {
+        match_project_for_repo(&projects, &hint_repo, my_github_id.as_deref())
+            .await
+            .map(|(p, _)| p)
+            .ok_or_else(|| {
+                format!(
+                    "등록된 로컬 프로젝트 중 '{}'와 일치하는 레포를 찾지 못했습니다.",
+                    hint_repo
+                )
+            })?
+    } else {
+        return Err(format!("Project not found: {}", project_id));
+    };
+
+    let effective_worktree_path = if worktree_path.trim().is_empty() {
+        project.repo_path.clone()
+    } else {
+        worktree_path
+    };
+
     let candidate_repos = resolve_author_candidate_repos(
         Path::new(&project.repo_path),
         pr_url_hint.as_deref(),
@@ -117,7 +140,7 @@ pub async fn inspect_pr_for_review_request(
         repo_url,
         project_id: project.id,
         project_name: project.name,
-        worktree_path,
+        worktree_path: effective_worktree_path,
         pr_number: details.pr_number,
         pr_url,
         pr_title: details.pr_title,

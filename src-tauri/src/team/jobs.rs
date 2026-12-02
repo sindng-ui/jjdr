@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::team::disk_io::schedule_atomic_json_write;
 use crate::team::report_archive::remove_archived_report_sync;
 use crate::team::types::make_github_request_id;
 
@@ -283,19 +284,8 @@ impl AutoReviewJobStore {
     }
 
     pub fn persist(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         if let Ok(text) = serde_json::to_string_pretty(&self.jobs) {
-            let tmp_path = self.path.with_extension("json.tmp");
-            if std::fs::write(&tmp_path, &text).is_ok() {
-                if std::fs::rename(&tmp_path, &self.path).is_err() {
-                    let _ = std::fs::write(&self.path, &text);
-                    let _ = std::fs::remove_file(&tmp_path);
-                }
-            } else {
-                let _ = std::fs::write(&self.path, &text);
-            }
+            schedule_atomic_json_write(self.path.clone(), text);
         }
     }
 }

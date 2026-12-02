@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::team::disk_io::schedule_atomic_json_write;
+
 /// Clock-skew grace window (ms) when seeding the baseline snapshot right after enabling Auto-Review.
 /// Any PR already open at enable time whose marker timestamp is at or within 5s of `cutoff_ms`
 /// is captured into `skipped_keys` so pre-enable review requests never flood the reviewer.
@@ -98,9 +100,6 @@ impl AutoReviewBaselineStore {
     }
 
     fn persist(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
         let mut seeded_repos: Vec<String> = self.seeded_repos.iter().cloned().collect();
         seeded_repos.sort();
         let mut skipped_keys: Vec<String> = self.skipped_keys.iter().cloned().collect();
@@ -112,15 +111,7 @@ impl AutoReviewBaselineStore {
             skipped_keys,
         };
         if let Ok(json) = serde_json::to_string_pretty(&payload) {
-            let tmp_path = self.path.with_extension("json.tmp");
-            if fs::write(&tmp_path, &json).is_ok() {
-                if fs::rename(&tmp_path, &self.path).is_err() {
-                    let _ = fs::write(&self.path, &json);
-                    let _ = fs::remove_file(&tmp_path);
-                }
-            } else {
-                let _ = fs::write(&self.path, &json);
-            }
+            schedule_atomic_json_write(self.path.clone(), json);
         }
     }
 }
