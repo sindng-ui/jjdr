@@ -5,180 +5,26 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import {
+  ackTerminalBytes,
   attachTerminal,
   detachTerminal,
   focusTerminal,
   listenTermClosed,
-  listenTermData,
   resizeTerminal,
   writeTerminalInput,
 } from "../services/tauriBridge";
 import { getThemePreset } from "../utils/themes";
-import { cardKeyForSession } from "../utils/worktreeSessions";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
-
-// DEC Mode 2026 (Synchronized Output): lets xterm.js paint an entire screen swap in one atomic frame
-const SYNC_START = new TextEncoder().encode("\x1b[?2026h");
-const SYNC_END = new TextEncoder().encode("\x1b[?2026l");
-
-function decodeBase64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function concatBytes(chunks: Uint8Array[]): Uint8Array {
-  if (chunks.length === 1) return chunks[0];
-  let total = 0;
-  for (const c of chunks) total += c.length;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (!text) return false;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fallback below for restricted WebView2 focus states
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.position = "fixed";
-    ta.style.top = "0";
-    ta.style.left = "0";
-    ta.style.opacity = "0";
-    ta.style.pointerEvents = "none";
-    document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
-function decodeOsc52Payload(payload: string): string {
-  const semi = payload.indexOf(";");
-  if (semi === -1) return "";
-  const b64 = payload.slice(semi + 1).trim();
-  if (!b64 || b64 === "?") return "";
-  try {
-    const bytes = decodeBase64ToBytes(b64);
-    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  } catch {
-    return "";
-  }
-}
-
-/**
- * Detect whether a line buffer represents a genuine prompt submission rather than
- * a bare Enter or single-key confirmation (`y`/`n`/`1`/`2`) on a Folder Trust prompt.
- */
-function isRealPromptSubmission(buf: string): boolean {
-  const trimmed = buf.trim();
-  if (!trimmed) return false;
-  if (/^[yYnN123]$/.test(trimmed)) return false;
-  return true;
-}
-
-function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
-  const hasCtrl = ev.ctrlKey || ev.metaKey;
-  // Block Ctrl+Shift+Alt+Arrow (keyboard card grab/swap) across ALL phases
-  if (
-    hasCtrl &&
-    ev.shiftKey &&
-    ev.altKey &&
-    (ev.key === "ArrowUp" ||
-      ev.key === "ArrowDown" ||
-      ev.key === "ArrowLeft" ||
-      ev.key === "ArrowRight")
-  ) {
-    return true;
-  }
-  // Block Ctrl+Tab / Ctrl+Shift+Tab and Alt+Enter across ALL key phases so they never leak into xterm
-  if (hasCtrl && !ev.altKey && (ev.key === "Tab" || ev.code === "Tab")) {
-    return true;
-  }
-  if (ev.altKey && !hasCtrl && !ev.shiftKey && ev.key === "Enter") {
-    return true;
-  }
-  if (ev.type !== "keydown") return false;
-  const isPlainCtrl = hasCtrl && !ev.altKey && !ev.shiftKey;
-  const isCtrlShift = hasCtrl && !ev.altKey && ev.shiftKey;
-  const k = ev.key.toLowerCase();
-
-  return (
-    (isCtrlShift &&
-      (k === "t" ||
-        ev.code === "KeyT" ||
-        k === "a" ||
-        ev.code === "KeyA" ||
-        k === "r" ||
-        ev.code === "KeyR" ||
-        k === "f" ||
-        ev.code === "KeyF" ||
-        k === "d" ||
-        ev.code === "KeyD")) ||
-    (isPlainCtrl &&
-      (ev.code === "Backquote" ||
-        ev.key === "`" ||
-        ev.key === "ArrowUp" ||
-        ev.key === "ArrowDown" ||
-        ev.key === "ArrowLeft" ||
-        ev.key === "ArrowRight" ||
-        k === "n" ||
-        ev.code === "KeyN" ||
-        k === "f" ||
-        ev.code === "KeyF" ||
-        k === "k" ||
-        ev.code === "KeyK" ||
-        k === "p" ||
-        ev.code === "KeyP" ||
-        k === "m" ||
-        ev.code === "KeyM" ||
-        k === "b" ||
-        ev.code === "KeyB" ||
-        k === "1" ||
-        ev.code === "Digit1" ||
-        k === "2" ||
-        ev.code === "Digit2" ||
-        k === "3" ||
-        ev.code === "Digit3" ||
-        (ev.key === "Enter" && useUiStore.getState().viewMode === "zen") ||
-        ev.key === "\\" ||
-        ev.code === "Backslash")) ||
-    (ev.altKey && (ev.key === "Escape" || ev.key === "Enter"))
-  );
-}
-
-function isSameWorktreeSwitch(
-  prevAddr: string | null,
-  nextAddr: string | null
-): boolean {
-  if (!prevAddr || !nextAddr) return false;
-  const all = useAppStore.getState().computed.allSessions;
-  const prev = all.find((s) => s.address === prevAddr);
-  const next = all.find((s) => s.address === nextAddr);
-  if (!prev || !next) return false;
-  return cardKeyForSession(prev) === cardKeyForSession(next);
-}
+import {
+  concatBytes,
+  copyTextToClipboard,
+  decodeOsc52Payload,
+  isRealPromptSubmission,
+  isReservedGlobalShortcut,
+  isSameWorktreeSwitch,
+  SYNC_END,
+  SYNC_START,
+} from "../utils/xtermHelpers";
 
 /**
  * Reuses a single XTerm + WebGL instance while the drawer stays open and performs
@@ -200,8 +46,6 @@ export function useXtermSession(
   const activeAddressRef = useRef<string | null>(null);
   const prevAddressRef = useRef<string | null>(null);
   const attachGenRef = useRef(0);
-  const pendingAttachGenRef = useRef(0);
-  const earlyChunksRef = useRef<Uint8Array[]>([]);
   const detachedChannelsRef = useRef<Set<number>>(new Set());
   const lastSentSizeRef = useRef<{ ch: number; cols: number; rows: number } | null>(null);
   const lastSentFocusRef = useRef<{ ch: number; focused: boolean } | null>(null);
@@ -210,15 +54,59 @@ export function useXtermSession(
   const justAttachedUntilRef = useRef(0);
   const writeQueueRef = useRef<Uint8Array[]>([]);
   const rafIdRef = useRef<number | null>(null);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAckRef = useRef<{ gen: number; bytes: number }>({ gen: 0, bytes: 0 });
+  const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [statusText, setStatusText] = useState<string>("Ready");
 
+  const flushPendingAck = useCallback(() => {
+    if (ackTimerRef.current !== null) {
+      clearTimeout(ackTimerRef.current);
+      ackTimerRef.current = null;
+    }
+    const ch = activeChannelRef.current;
+    const pending = pendingAckRef.current;
+    if (ch === null || pending.gen !== attachGenRef.current || pending.bytes <= 0) {
+      return;
+    }
+    const bytes = pending.bytes;
+    pending.bytes = 0;
+    void ackTerminalBytes(ch, bytes).catch(() => {});
+  }, []);
+
+  const reportConsumedBytes = useCallback(
+    (gen: number, byteLen: number) => {
+      if (gen !== attachGenRef.current || byteLen <= 0) return;
+      const pending = pendingAckRef.current;
+      if (pending.gen !== gen) {
+        pending.gen = gen;
+        pending.bytes = byteLen;
+      } else {
+        pending.bytes += byteLen;
+      }
+      if (activeChannelRef.current === null) {
+        // Channel id is not yet returned from attach_terminal; flushed immediately once resolved.
+        return;
+      }
+      if (pending.bytes >= 16384) {
+        flushPendingAck();
+      } else if (ackTimerRef.current === null) {
+        ackTimerRef.current = setTimeout(flushPendingAck, 24);
+      }
+    },
+    [flushPendingAck]
+  );
+
   const flushWriteQueue = useCallback(() => {
     rafIdRef.current = null;
+    flushTimerRef.current = null;
     const term = termRef.current;
     if (!term || writeQueueRef.current.length === 0) return;
     const batch = writeQueueRef.current.splice(0);
     const merged = concatBytes(batch);
+    const consumedLen = merged.byteLength;
+    const writeGen = attachGenRef.current;
     const forceBottom =
       needsAtomicResetRef.current || Date.now() < justAttachedUntilRef.current;
 
@@ -228,21 +116,30 @@ export function useXtermSession(
       term.reset();
       term.write(concatBytes([SYNC_START, merged, SYNC_END]), () => {
         term.scrollToBottom();
+        reportConsumedBytes(writeGen, consumedLen);
       });
     } else if (forceBottom) {
       term.write(merged, () => {
         term.scrollToBottom();
+        reportConsumedBytes(writeGen, consumedLen);
       });
     } else {
-      term.write(merged);
+      term.write(merged, () => {
+        reportConsumedBytes(writeGen, consumedLen);
+      });
     }
-  }, []);
+  }, [reportConsumedBytes]);
 
   const enqueueBytes = useCallback(
     (bytes: Uint8Array) => {
       writeQueueRef.current.push(bytes);
-      if (rafIdRef.current === null) {
-        rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+      if (rafIdRef.current === null && flushTimerRef.current === null) {
+        // When hidden, rAF is paused by the browser; use a 16ms timer so xterm parsing & credit flow never stall.
+        if (document.hidden) {
+          flushTimerRef.current = setTimeout(flushWriteQueue, 16);
+        } else {
+          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+        }
       }
     },
     [flushWriteQueue]
@@ -569,29 +466,10 @@ export function useXtermSession(
     hostEl.addEventListener("focusin", onFocusIn);
     hostEl.addEventListener("focusout", onFocusOut);
 
-    // Register Tauri PTY event listeners once per mounted XTerm lifecycle (prevents async listener leaks on rapid tab switches)
+    // Register Tauri closed-stream listener once per mounted XTerm lifecycle;
+    // PTY output bytes stream directly over a per-attach binary Tauri Channel (zero Base64/JSON).
     let disposed = false;
-    let unlistenData: (() => void) | null = null;
     let unlistenClosed: (() => void) | null = null;
-
-    void listenTermData((ev) => {
-      if (disposed) return;
-      const targetAddr = activeAddressRef.current;
-      if (!targetAddr || ev.address !== targetAddr) return;
-      if (detachedChannelsRef.current.has(ev.channel)) return;
-
-      const bytes = decodeBase64ToBytes(ev.data_b64);
-      if (activeChannelRef.current === null) {
-        if (pendingAttachGenRef.current === attachGenRef.current) {
-          earlyChunksRef.current.push(bytes);
-        }
-      } else if (ev.channel === activeChannelRef.current) {
-        enqueueBytes(bytes);
-      }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlistenData = fn;
-    });
 
     void listenTermClosed((ev) => {
       if (disposed) return;
@@ -625,15 +503,22 @@ export function useXtermSession(
 
     return () => {
       disposed = true;
-      if (unlistenData) unlistenData();
       if (unlistenClosed) unlistenClosed();
       attachGenRef.current += 1;
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      if (ackTimerRef.current !== null) {
+        clearTimeout(ackTimerRef.current);
+        ackTimerRef.current = null;
+      }
+      pendingAckRef.current = { gen: 0, bytes: 0 };
       writeQueueRef.current = [];
-      earlyChunksRef.current = [];
       detachedChannelsRef.current.clear();
       lastSentSizeRef.current = null;
       lastSentFocusRef.current = null;
@@ -657,7 +542,7 @@ export function useXtermSession(
       fitAddonRef.current = null;
       term.dispose();
     };
-  }, [containerRef, enqueueBytes, fitNow, sendFocusIfChanged, showToast]);
+  }, [containerRef, fitNow, sendFocusIfChanged, showToast]);
 
   // 2. Live theme sync without recreating XTerm
   useEffect(() => {
@@ -682,16 +567,23 @@ export function useXtermSession(
   // 3. Switch attached stream smoothly without blank-screen flashing
   useEffect(() => {
     const gen = ++attachGenRef.current;
-    pendingAttachGenRef.current = gen;
     const prevAddr = prevAddressRef.current;
     prevAddressRef.current = attachedAddress;
     activeAddressRef.current = attachedAddress;
 
     writeQueueRef.current = [];
-    earlyChunksRef.current = [];
+    pendingAckRef.current = { gen, bytes: 0 };
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
+    }
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    if (ackTimerRef.current !== null) {
+      clearTimeout(ackTimerRef.current);
+      ackTimerRef.current = null;
     }
 
     if (activeChannelRef.current !== null) {
@@ -720,6 +612,7 @@ export function useXtermSession(
     let cancelled = false;
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     let rafAttachId: number | null = null;
+    let receivedAnyBytes = false;
 
     setStatusText("Switching...");
 
@@ -751,7 +644,13 @@ export function useXtermSession(
             attachedAddress,
             attachCols,
             attachRows,
-            false
+            false,
+            (bytes) => {
+              if (cancelled || gen !== attachGenRef.current) return;
+              if (bytes.byteLength === 0) return;
+              receivedAnyBytes = true;
+              enqueueBytes(bytes);
+            }
           );
 
           if (cancelled || gen !== attachGenRef.current) {
@@ -762,6 +661,8 @@ export function useXtermSession(
 
           detachedChannelsRef.current.delete(res.channel);
           activeChannelRef.current = res.channel;
+          // Flush any credits accumulated from initial frames that arrived before invoke resolved
+          flushPendingAck();
           lastSentSizeRef.current = {
             ch: res.channel,
             cols: attachCols,
@@ -796,9 +697,7 @@ export function useXtermSession(
             }, 320)
           );
 
-          if (earlyChunksRef.current.length > 0) {
-            enqueueBytes(concatBytes(earlyChunksRef.current.splice(0)));
-          } else {
+          if (!receivedAnyBytes) {
             // Fallback: if an empty terminal emits no initial frame within 150ms, clear stale screen
             timers.push(
               setTimeout(() => {
@@ -836,7 +735,15 @@ export function useXtermSession(
       if (rafAttachId !== null) cancelAnimationFrame(rafAttachId);
       for (const t of timers) clearTimeout(t);
     };
-  }, [attachedAddress, detachToEmptyDrawer, enqueueBytes, fitNow, focusNow, showToast]);
+  }, [
+    attachedAddress,
+    detachToEmptyDrawer,
+    enqueueBytes,
+    fitNow,
+    flushPendingAck,
+    focusNow,
+    showToast,
+  ]);
 
   return { statusText, fitNow, focusNow };
 }

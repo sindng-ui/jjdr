@@ -20,8 +20,12 @@ pub async fn get_herdr_health(state: State<'_, AppState>) -> Result<HerdrHealth,
 #[tauri::command]
 pub async fn reconnect_herdr(state: State<'_, AppState>) -> Result<HerdrHealth, String> {
     // Route all reconnects through the supervisor so `events.subscribe` is always re-established
-    // without racing a parallel `hc connect` child process.
+    // without racing a parallel `hc connect` child process. Also reset the dedicated stream pipe
+    // and clear cached doc versions so post-reconnect writes stay strictly consistent.
     let mut seq_rx = state.hub.subscribe_reconnect_seq();
+    state.attach.detach_all(&state.stream_herdr).await;
+    state.stream_herdr.disconnect().await;
+    state.store.clear_doc_versions().await;
     state.herdr.disconnect().await;
     state.hub.request_reconnect();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(6), seq_rx.changed()).await;
@@ -107,7 +111,7 @@ pub async fn request_preview_refresh(
     address: String,
 ) -> Result<(), String> {
     let hub: Arc<_> = state.hub.clone();
-    hub.request_preview(address);
+    hub.request_preview_urgent(address);
     Ok(())
 }
 

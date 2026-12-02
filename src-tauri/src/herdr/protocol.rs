@@ -132,53 +132,64 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Frame, P
     })
 }
 
-/// Strip ANSI CSI / OSC escape sequences for lightweight card preview lines.
+/// Single-pass bulk-slice ANSI CSI / OSC escape stripper (fast-paths plain strings with 0 per-char decode).
 pub fn strip_ansi(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
+    if !bytes.iter().any(|&b| b == 0x1b || b == b'\r') {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == 0x1b {
+        let chunk_start = i;
+        while i < bytes.len() && bytes[i] != 0x1b && bytes[i] != b'\r' {
             i += 1;
-            if i >= bytes.len() {
-                break;
-            }
-            match bytes[i] {
-                b'[' => {
-                    // CSI sequence
+        }
+        if i > chunk_start {
+            // Safe: 0x1b and 0x0d are single-byte ASCII and can never appear inside a UTF-8 continuation sequence.
+            out.push_str(&input[chunk_start..i]);
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i] == b'\r' {
+            i += 1;
+            continue;
+        }
+        // bytes[i] == 0x1b
+        i += 1;
+        if i >= bytes.len() {
+            break;
+        }
+        match bytes[i] {
+            b'[' => {
+                // CSI sequence
+                i += 1;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
                     i += 1;
-                    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                        i += 1;
-                    }
-                    if i < bytes.len() {
-                        i += 1;
-                    }
                 }
-                b']' => {
-                    // OSC sequence terminated by BEL or ST (ESC \)
-                    i += 1;
-                    while i < bytes.len() {
-                        if bytes[i] == 0x07 {
-                            i += 1;
-                            break;
-                        }
-                        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
-                            i += 2;
-                            break;
-                        }
-                        i += 1;
-                    }
-                }
-                _ => {
+                if i < bytes.len() {
                     i += 1;
                 }
             }
-        } else {
-            let ch = input[i..].chars().next().unwrap();
-            if ch != '\r' {
-                out.push(ch);
+            b']' => {
+                // OSC sequence terminated by BEL or ST (ESC \)
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == 0x07 {
+                        i += 1;
+                        break;
+                    }
+                    if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                        i += 2;
+                        break;
+                    }
+                    i += 1;
+                }
             }
-            i += ch.len_utf8();
+            _ => {
+                i += 1;
+            }
         }
     }
     out
@@ -233,6 +244,13 @@ mod tests {
     }
 
     #[test]
+    fn strip_ansi_preserves_multibyte_utf8_and_fast_paths_plain_text() {
+        assert_eq!(strip_ansi("형님 안녕 🚀"), "형님 안녕 🚀");
+        let mixed = "\x1b[1;36m형님\x1b[0m 🚀 \x1b]0;title\x1b\\완료!\r\n";
+        assert_eq!(strip_ansi(mixed), "형님 🚀 완료!\n");
+    }
+
+    #[test]
     fn smart_preview_filters_tui_chrome_and_keeps_answer() {
         let sample = "\
   ████   Antigravity CLI 1.5.15
@@ -263,20 +281,20 @@ auto · Gemini 3.8 Flash · medium
 /// by stripping ANSI codes, box-drawing dividers, empty prompts, and footer status bars.
 pub fn extract_smart_preview_lines(raw_text: &str, max_lines: usize) -> Vec<String> {
     let clean = strip_ansi(raw_text);
-    let mut meaningful = Vec::<String>::new();
-    let mut fallback = Vec::<String>::new();
+    let mut meaningful = Vec::<&str>::new();
+    let mut fallback = Vec::<&str>::new();
 
     for raw_line in clean.lines() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        fallback.push(trimmed.to_string());
+        fallback.push(trimmed);
 
         if is_tui_chrome_line(trimmed) {
             continue;
         }
-        meaningful.push(trimmed.to_string());
+        meaningful.push(trimmed);
     }
 
     let source = if meaningful.is_empty() {
@@ -285,7 +303,7 @@ pub fn extract_smart_preview_lines(raw_text: &str, max_lines: usize) -> Vec<Stri
         &meaningful
     };
     let start = source.len().saturating_sub(max_lines);
-    source[start..].to_vec()
+    source[start..].iter().map(|s| (*s).to_string()).collect()
 }
 
 fn is_tui_chrome_line(line: &str) -> bool {

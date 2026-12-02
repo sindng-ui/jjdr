@@ -48,6 +48,7 @@ use team::poller::GithubReviewPoller;
 #[cfg(not(test))]
 pub struct AppState {
     pub herdr: Arc<HerdrClient>,
+    pub stream_herdr: Arc<HerdrClient>,
     pub hub: Arc<TerminalStateHub>,
     pub gemini_bridge: Arc<GeminiBridgeRuntime>,
     pub team_poller: Arc<GithubReviewPoller>,
@@ -72,6 +73,7 @@ pub fn run() {
         .try_init();
 
     let herdr = Arc::new(HerdrClient::new());
+    let stream_herdr = Arc::new(HerdrClient::new());
     let hub = TerminalStateHub::new();
     let gemini_bridge = GeminiBridgeRuntime::new();
     let store = Arc::new(PersistenceStore::new());
@@ -91,6 +93,7 @@ pub fn run() {
 
     let state = AppState {
         herdr: herdr.clone(),
+        stream_herdr: stream_herdr.clone(),
         hub: hub.clone(),
         gemini_bridge: gemini_bridge.clone(),
         team_poller: team_poller.clone(),
@@ -150,7 +153,12 @@ pub fn run() {
                     _ => {}
                 });
             }
-            spawn_herdr_supervisor(app.handle().clone(), herdr.clone(), hub.clone());
+            spawn_herdr_supervisor(
+                app.handle().clone(),
+                herdr.clone(),
+                hub.clone(),
+                store.clone(),
+            );
             gemini_bridge.start(hub.clone());
             team_poller.spawn_supervisor(app.handle().clone(), store.clone());
             auto_review.start_workers(app.handle().clone());
@@ -202,6 +210,7 @@ pub fn run() {
             commands::terminals::interrupt_terminal,
             commands::terminals::kill_terminal,
             commands::attach::attach_terminal,
+            commands::attach::ack_terminal_bytes,
             commands::attach::detach_terminal,
             commands::attach::write_terminal_input,
             commands::attach::resize_terminal,
@@ -242,14 +251,16 @@ pub fn run() {
         .expect("error while building jjdr tauri application");
 
     let herdr_exit = app.state::<AppState>().herdr.clone();
+    let stream_herdr_exit = app.state::<AppState>().stream_herdr.clone();
     let attach_exit = app.state::<AppState>().attach.clone();
 
     app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
             commands::overlay::destroy_overlay_window(app_handle);
-            // Gracefully close only our hc connect bridge; herdr-core & all AI sessions remain alive!
+            // Gracefully close only our hc connect bridges; herdr-core & all AI sessions remain alive!
             tauri::async_runtime::block_on(async {
-                attach_exit.detach_all(&herdr_exit).await;
+                attach_exit.detach_all(&stream_herdr_exit).await;
+                stream_herdr_exit.disconnect().await;
                 herdr_exit.disconnect().await;
             });
         }

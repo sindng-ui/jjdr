@@ -3,27 +3,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine;
 use serde::Serialize;
 use serde_json::json;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 
-use crate::herdr::client::HerdrClient;
+use crate::herdr::client::{HerdrClient, HerdrError};
 use crate::herdr::protocol::{Frame, FrameKind};
 use crate::herdr::types::AttachResult;
 use crate::AppState;
 
-pub const TERM_DATA_EVENT: &str = "jjdr:term-data";
 pub const TERM_CLOSED_EVENT: &str = "jjdr:term-closed";
-
-#[derive(Debug, Clone, Serialize)]
-pub struct TermDataEvent {
-    pub channel: u32,
-    pub address: String,
-    pub data_b64: String,
-}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TermClosedEvent {
@@ -33,6 +24,7 @@ pub struct TermClosedEvent {
 
 pub struct AttachManager {
     active_channels: Mutex<HashMap<u32, String>>,
+    credit_txs: Mutex<HashMap<u32, mpsc::UnboundedSender<u32>>>,
     last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
     last_focus: Mutex<HashMap<u32, bool>>,
     generation: AtomicU64,
@@ -42,6 +34,7 @@ impl AttachManager {
     pub fn new() -> Self {
         Self {
             active_channels: Mutex::new(HashMap::new()),
+            credit_txs: Mutex::new(HashMap::new()),
             last_sizes: Mutex::new(HashMap::new()),
             last_focus: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
@@ -56,7 +49,32 @@ impl AttachManager {
         self.generation.load(Ordering::SeqCst)
     }
 
-    /// Synchronously detach all channels (used on app exit).
+    /// Lazily connect the dedicated stream pipe (`hc connect`) so heavy terminal output
+    /// never head-of-line blocks control RPCs (`events.subscribe`, `terminal.list`, `doc.set`).
+    pub async fn ensure_stream_connected(
+        &self,
+        stream_client: &Arc<HerdrClient>,
+        control_client: &Arc<HerdrClient>,
+    ) -> Result<(), String> {
+        if stream_client.is_connected().await {
+            return Ok(());
+        }
+        if control_client.is_connected().await {
+            stream_client
+                .connect_fast()
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else {
+            stream_client
+                .connect()
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    /// Synchronously detach all channels (used on app exit / reconnect).
     pub async fn detach_all(&self, client: &Arc<HerdrClient>) {
         let channels = self.take_all_channels().await;
         for ch in channels {
@@ -85,6 +103,7 @@ impl AttachManager {
         let keys: Vec<u32> = guard.keys().copied().collect();
         guard.clear();
         drop(guard);
+        self.credit_txs.lock().await.clear();
         self.last_sizes.lock().await.clear();
         self.last_focus.lock().await.clear();
         keys
@@ -92,6 +111,7 @@ impl AttachManager {
 
     pub async fn detach(&self, client: &Arc<HerdrClient>, channel: u32) {
         self.active_channels.lock().await.remove(&channel);
+        self.credit_txs.lock().await.remove(&channel);
         self.last_sizes.lock().await.remove(&channel);
         self.last_focus.lock().await.remove(&channel);
         let client_bg = client.clone();
@@ -99,6 +119,15 @@ impl AttachManager {
             let _ = client_bg.send_frame(Frame::close(channel)).await;
             client_bg.unregister_channel(channel).await;
         });
+    }
+
+    pub async fn acknowledge_bytes(&self, channel: u32, bytes: u32) {
+        if bytes == 0 {
+            return;
+        }
+        if let Some(tx) = self.credit_txs.lock().await.get(&channel).cloned() {
+            let _ = tx.send(bytes);
+        }
     }
 
     pub async fn address_for_channel(&self, channel: u32) -> Option<String> {
@@ -114,40 +143,59 @@ pub async fn attach_terminal(
     cols: u16,
     rows: u16,
     keep_existing: Option<bool>,
+    on_data: Channel<InvokeResponseBody>,
 ) -> Result<AttachResult, String> {
     let my_gen = state.attach.next_generation();
+    let stream_client = state.stream_herdr.clone();
 
     if !keep_existing.unwrap_or(false) {
-        state.attach.detach_all_background(&state.herdr).await;
+        state.attach.detach_all_background(&stream_client).await;
     }
+
+    state
+        .attach
+        .ensure_stream_connected(&stream_client, &state.herdr)
+        .await?;
 
     let norm_cols = cols.max(20);
     let norm_rows = rows.max(5);
-    let val = state
-        .herdr
-        .call(
-            "terminal.attach",
-            json!({
-                "terminal": address,
-                "cols": norm_cols,
-                "rows": norm_rows,
-                "history": 30,
-                "display": {
-                    "bg": "#0e1322",
-                    "fg": "#eef2ff",
-                    "cursor": "#818cf8"
-                }
-            }),
-        )
+    let attach_params = json!({
+        "terminal": address,
+        "cols": norm_cols,
+        "rows": norm_rows,
+        "history": 30,
+        "display": {
+            "bg": "#0e1322",
+            "fg": "#eef2ff",
+            "cursor": "#818cf8"
+        }
+    });
+
+    // Retry once if the dedicated stream pipe had dropped silently before attach.
+    let val = match stream_client
+        .call("terminal.attach", attach_params.clone())
         .await
-        .map_err(|e| e.to_string())?;
+    {
+        Ok(v) => v,
+        Err(HerdrError::NotConnected) => {
+            stream_client
+                .connect_fast()
+                .await
+                .map_err(|e| e.to_string())?;
+            stream_client
+                .call("terminal.attach", attach_params)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
 
     let attach_res: AttachResult = serde_json::from_value(val).map_err(|e| e.to_string())?;
     let channel = attach_res.channel;
 
     // Drop stale attach if the user already flipped to a newer card.
     if !keep_existing.unwrap_or(false) && state.attach.current_generation() != my_gen {
-        let client_bg = state.herdr.clone();
+        let client_bg = stream_client.clone();
         tokio::spawn(async move {
             let _ = client_bg.send_frame(Frame::close(channel)).await;
             client_bg.unregister_channel(channel).await;
@@ -155,12 +203,12 @@ pub async fn attach_terminal(
         return Ok(attach_res);
     }
 
-    let mut rx = state
-        .herdr
+    let mut rx = stream_client
         .register_channel(channel)
         .await
         .map_err(|e| e.to_string())?;
 
+    let (credit_tx, mut credit_rx) = mpsc::unbounded_channel::<u32>();
     state
         .attach
         .active_channels
@@ -169,19 +217,28 @@ pub async fn attach_terminal(
         .insert(channel, address.clone());
     state
         .attach
+        .credit_txs
+        .lock()
+        .await
+        .insert(channel, credit_tx);
+    state
+        .attach
         .last_sizes
         .lock()
         .await
         .insert(channel, (norm_cols, norm_rows));
 
-    let client = state.herdr.clone();
+    let client = stream_client;
+    let attach_mgr = state.attach.clone();
     let addr_clone = address.clone();
     tokio::spawn(async move {
         let mut buf = Vec::<u8>::with_capacity(16384);
-        let mut uncredited: u32 = 0;
+        let mut pending_credit: u32 = 0;
+        let mut in_flight_bytes: u32 = 0;
         let started_at = tokio::time::Instant::now();
         let mut first_paint_done = false;
         let mut flush_deadline: Option<tokio::time::Instant> = None;
+        let mut credit_deadline: Option<tokio::time::Instant> = None;
 
         loop {
             tokio::select! {
@@ -189,19 +246,17 @@ pub async fn attach_terminal(
                     match maybe_frame {
                         Some(frame) => match frame.kind {
                             FrameKind::Data => {
-                                uncredited = uncredited.saturating_add(frame.payload.len() as u32);
+                                in_flight_bytes = in_flight_bytes.saturating_add(frame.payload.len() as u32);
                                 buf.extend_from_slice(&frame.payload);
                                 // Coalesce initial screen dump into one atomic chunk so tabs swap without scrolling flash
                                 let chunk_limit = if first_paint_done { 16384 } else { 65536 };
                                 if buf.len() >= chunk_limit {
-                                    emit_term_chunk(&app, channel, &addr_clone, &mut buf);
+                                    if !send_binary_chunk(&on_data, &mut buf) {
+                                        break;
+                                    }
                                     first_paint_done = true;
                                 }
-                                if uncredited >= 8192 {
-                                    let _ = client.send_frame(Frame::credit(channel, uncredited)).await;
-                                    uncredited = 0;
-                                }
-                                if !buf.is_empty() || uncredited > 0 {
+                                if !buf.is_empty() {
                                     if flush_deadline.is_none() {
                                         let delay = if first_paint_done {
                                             Duration::from_millis(16)
@@ -218,7 +273,7 @@ pub async fn attach_terminal(
                             }
                             FrameKind::Close => {
                                 if !buf.is_empty() {
-                                    emit_term_chunk(&app, channel, &addr_clone, &mut buf);
+                                    let _ = send_binary_chunk(&on_data, &mut buf);
                                 }
                                 let _ = app.emit_to("main", TERM_CLOSED_EVENT, TermClosedEvent { channel, address: addr_clone.clone() });
                                 break;
@@ -227,11 +282,28 @@ pub async fn attach_terminal(
                         },
                         None => {
                             if !buf.is_empty() {
-                                emit_term_chunk(&app, channel, &addr_clone, &mut buf);
+                                let _ = send_binary_chunk(&on_data, &mut buf);
                             }
                             let _ = app.emit_to("main", TERM_CLOSED_EVENT, TermClosedEvent { channel, address: addr_clone.clone() });
                             break;
                         }
+                    }
+                }
+                // True end-to-end backpressure: only return Frame::credit to herdr-core once xterm.js finishes parsing bytes
+                maybe_acked = credit_rx.recv() => {
+                    match maybe_acked {
+                        Some(acked) => {
+                            in_flight_bytes = in_flight_bytes.saturating_sub(acked);
+                            pending_credit = pending_credit.saturating_add(acked);
+                            if pending_credit >= 8192 || in_flight_bytes == 0 {
+                                let _ = client.send_frame(Frame::credit(channel, pending_credit)).await;
+                                pending_credit = 0;
+                                credit_deadline = None;
+                            } else if credit_deadline.is_none() {
+                                credit_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(32));
+                            }
+                        }
+                        None => break,
                     }
                 }
                 _ = async {
@@ -244,43 +316,54 @@ pub async fn attach_terminal(
                     if !buf.is_empty() {
                         // Allow up to 32ms for initial screen burst to coalesce into a single paint
                         if first_paint_done || started_at.elapsed() >= Duration::from_millis(32) {
-                            emit_term_chunk(&app, channel, &addr_clone, &mut buf);
+                            if !send_binary_chunk(&on_data, &mut buf) {
+                                break;
+                            }
                             first_paint_done = true;
                         } else {
                             flush_deadline = Some(started_at + Duration::from_millis(32));
                         }
                     }
-                    if uncredited > 0 {
-                        let _ = client.send_frame(Frame::credit(channel, uncredited)).await;
-                        uncredited = 0;
+                }
+                _ = async {
+                    match credit_deadline {
+                        Some(dl) => tokio::time::sleep_until(dl).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {
+                    credit_deadline = None;
+                    if pending_credit > 0 {
+                        let _ = client.send_frame(Frame::credit(channel, pending_credit)).await;
+                        pending_credit = 0;
                     }
                 }
             }
         }
+        attach_mgr.credit_txs.lock().await.remove(&channel);
         client.unregister_channel(channel).await;
     });
 
     Ok(attach_res)
 }
 
-fn emit_term_chunk(app: &AppHandle, channel: u32, address: &str, buf: &mut Vec<u8>) {
-    let encoded = BASE64.encode(&buf);
-    buf.clear();
-    // Target main window only so secondary webviews never receive terminal stream payloads
-    let _ = app.emit_to(
-        "main",
-        TERM_DATA_EVENT,
-        TermDataEvent {
-            channel,
-            address: address.to_string(),
-            data_b64: encoded,
-        },
-    );
+fn send_binary_chunk(on_data: &Channel<InvokeResponseBody>, buf: &mut Vec<u8>) -> bool {
+    let payload = std::mem::take(buf);
+    on_data.send(InvokeResponseBody::Raw(payload)).is_ok()
+}
+
+#[tauri::command]
+pub async fn ack_terminal_bytes(
+    state: State<'_, AppState>,
+    channel: u32,
+    bytes: u32,
+) -> Result<(), String> {
+    state.attach.acknowledge_bytes(channel, bytes).await;
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn detach_terminal(state: State<'_, AppState>, channel: u32) -> Result<(), String> {
-    state.attach.detach(&state.herdr, channel).await;
+    state.attach.detach(&state.stream_herdr, channel).await;
     Ok(())
 }
 
@@ -295,7 +378,7 @@ pub async fn write_terminal_input(
     // Standalone Esc only (ignore ANSI escape sequences like arrow keys `\x1b[A`)
     let is_standalone_esc = data == "\x1b";
     state
-        .herdr
+        .stream_herdr
         .send_frame(Frame::data(channel, data.into_bytes()))
         .await
         .map_err(|e| e.to_string())?;
@@ -329,7 +412,7 @@ pub async fn resize_terminal(
         guard.insert(channel, norm);
     }
     state
-        .herdr
+        .stream_herdr
         .send_frame(Frame::resize(channel, norm.0, norm.1))
         .await
         .map_err(|e| e.to_string())
@@ -349,7 +432,7 @@ pub async fn focus_terminal(
         guard.insert(channel, focused);
     }
     state
-        .herdr
+        .stream_herdr
         .send_frame(Frame::focus(channel, focused))
         .await
         .map_err(|e| e.to_string())

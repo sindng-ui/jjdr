@@ -13,6 +13,7 @@ use super::protocol::{Frame, FrameKind};
 use super::types::{StateBatchPayload, Status, SubscribeResult, Terminal, TerminalPreview};
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
 use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
+use crate::store::projects::PersistenceStore;
 
 pub const STATE_BATCH_EVENT: &str = "jjdr:state-batch";
 pub const DOC_CHANGED_EVENT: &str = "jjdr:doc-changed";
@@ -26,8 +27,14 @@ pub struct TerminalStateHub {
     removed_terminals: RwLock<HashSet<String>>,
     dirty_previews: RwLock<HashSet<String>>,
     full_sync_pending: RwLock<bool>,
-    preview_tx: mpsc::UnboundedSender<String>,
-    preview_rx: tokio::sync::Mutex<Option<mpsc::UnboundedReceiver<String>>>,
+    urgent_preview_tx: mpsc::UnboundedSender<String>,
+    normal_preview_tx: mpsc::UnboundedSender<String>,
+    preview_rxs: tokio::sync::Mutex<
+        Option<(
+            mpsc::UnboundedReceiver<String>,
+            mpsc::UnboundedReceiver<String>,
+        )>,
+    >,
     dirty_notify: Notify,
     reconnect_notify: Notify,
     reconnect_seq_tx: watch::Sender<u64>,
@@ -35,7 +42,8 @@ pub struct TerminalStateHub {
 
 impl TerminalStateHub {
     pub fn new() -> Arc<Self> {
-        let (preview_tx, preview_rx) = mpsc::unbounded_channel::<String>();
+        let (urgent_preview_tx, urgent_preview_rx) = mpsc::unbounded_channel::<String>();
+        let (normal_preview_tx, normal_preview_rx) = mpsc::unbounded_channel::<String>();
         let (reconnect_seq_tx, _rx) = watch::channel(0u64);
         Arc::new(Self {
             terminals: RwLock::new(HashMap::new()),
@@ -46,8 +54,9 @@ impl TerminalStateHub {
             removed_terminals: RwLock::new(HashSet::new()),
             dirty_previews: RwLock::new(HashSet::new()),
             full_sync_pending: RwLock::new(true),
-            preview_tx,
-            preview_rx: tokio::sync::Mutex::new(Some(preview_rx)),
+            urgent_preview_tx,
+            normal_preview_tx,
+            preview_rxs: tokio::sync::Mutex::new(Some((urgent_preview_rx, normal_preview_rx))),
             dirty_notify: Notify::new(),
             reconnect_notify: Notify::new(),
             reconnect_seq_tx,
@@ -112,7 +121,7 @@ impl TerminalStateHub {
         self.dirty_terminals.write().await.insert(addr.clone());
         self.notify_dirty();
         if should_preview {
-            self.request_preview(addr.clone());
+            self.request_preview_urgent(addr.clone());
         }
         Some(addr)
     }
@@ -186,13 +195,18 @@ impl TerminalStateHub {
                 .insert(matched_addr.clone());
             self.notify_dirty();
             if should_preview {
-                self.request_preview(matched_addr);
+                self.request_preview_urgent(matched_addr);
             }
         }
     }
 
-    pub async fn take_preview_rx(&self) -> Option<mpsc::UnboundedReceiver<String>> {
-        self.preview_rx.lock().await.take()
+    pub async fn take_preview_rxs(
+        &self,
+    ) -> Option<(
+        mpsc::UnboundedReceiver<String>,
+        mpsc::UnboundedReceiver<String>,
+    )> {
+        self.preview_rxs.lock().await.take()
     }
 
     pub async fn update_preview_if_changed(&self, addr: String, lines: Vec<String>) {
@@ -230,8 +244,14 @@ impl TerminalStateHub {
         }
     }
 
+    /// Background/polling preview request (lower priority than real-time status transitions).
     pub fn request_preview(&self, address: String) {
-        let _ = self.preview_tx.send(address);
+        let _ = self.normal_preview_tx.send(address);
+    }
+
+    /// High-priority preview request for live status/turn/blocked/done transitions.
+    pub fn request_preview_urgent(&self, address: String) {
+        let _ = self.urgent_preview_tx.send(address);
     }
 
     /// Force an immediate `terminal.list` sync (used right after launching or periodically for turn/status freshness).
@@ -320,7 +340,7 @@ impl TerminalStateHub {
         self.notify_dirty();
     }
 
-    pub async fn apply_event(&self, raw: &Value, app: &AppHandle) {
+    pub async fn apply_event(&self, raw: &Value, app: &AppHandle, store: &PersistenceStore) {
         let seq = raw.get("seq").and_then(|v| v.as_u64());
         if let Some(s) = seq {
             let mut cur = self.seq.write().await;
@@ -349,6 +369,11 @@ impl TerminalStateHub {
                 return;
             }
             "doc" => {
+                if let Some(doc_name) = raw.get("name").and_then(|v| v.as_str()) {
+                    store.invalidate_doc_version(doc_name).await;
+                } else {
+                    store.clear_doc_versions().await;
+                }
                 let _ = app.emit_to("main", DOC_CHANGED_EVENT, raw.clone());
                 return;
             }
@@ -379,7 +404,7 @@ impl TerminalStateHub {
                 self.dirty_terminals.write().await.insert(addr.clone());
                 self.notify_dirty();
                 if trigger_preview {
-                    self.request_preview(addr);
+                    self.request_preview_urgent(addr);
                 }
                 return;
             }
@@ -444,7 +469,7 @@ impl TerminalStateHub {
                 self.dirty_terminals.write().await.insert(addr.clone());
                 self.notify_dirty();
                 if trigger_preview {
-                    self.request_preview(addr);
+                    self.request_preview_urgent(addr);
                 }
             }
         }
@@ -528,6 +553,7 @@ pub fn spawn_herdr_supervisor(
     app: AppHandle,
     client: Arc<HerdrClient>,
     hub: Arc<TerminalStateHub>,
+    store: Arc<PersistenceStore>,
 ) {
     hub.start_preview_worker(client.clone());
 
@@ -570,8 +596,9 @@ pub fn spawn_herdr_supervisor(
             match client.connect().await {
                 Ok(_hello) => {
                     backoff_ms = 500;
+                    store.clear_doc_versions().await;
                     hub_sup.mark_reconnect_attempt();
-                    if let Err(err) = run_subscribe_session(&app, &client, &hub_sup).await {
+                    if let Err(err) = run_subscribe_session(&app, &client, &hub_sup, &store).await {
                         warn!("herdr subscribe session ended: {}", err);
                     }
                     client
@@ -580,6 +607,7 @@ pub fn spawn_herdr_supervisor(
                             None,
                         )
                         .await;
+                    store.clear_doc_versions().await;
                     *hub_sup.full_sync_pending.write().await = true;
                 }
                 Err(err) => {
@@ -607,6 +635,7 @@ async fn run_subscribe_session(
     app: &AppHandle,
     client: &Arc<HerdrClient>,
     hub: &Arc<TerminalStateHub>,
+    store: &Arc<PersistenceStore>,
 ) -> Result<(), String> {
     let res = client
         .call("events.subscribe", json!({}))
@@ -644,7 +673,7 @@ async fn run_subscribe_session(
                     let trimmed = std::str::from_utf8(&line).unwrap_or("").trim();
                     if !trimmed.is_empty() {
                         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                            hub.apply_event(&val, app).await;
+                            hub.apply_event(&val, app, store).await;
                         }
                     }
                 }

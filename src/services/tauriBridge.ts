@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
@@ -31,7 +31,6 @@ import type {
   TeamStatusSnapshot,
   TemplateInfo,
   TermClosedEvent,
-  TermDataEvent,
   UpdateCheckResult,
   UpdateProgressEvent,
   WorkspaceTextSearchResult,
@@ -440,14 +439,34 @@ export async function attachTerminal(
   address: string,
   cols: number,
   rows: number,
-  keepExisting = false
+  keepExisting = false,
+  onBytes?: (bytes: Uint8Array) => void
 ): Promise<AttachResult> {
+  const onData = new Channel<ArrayBuffer>();
+  onData.onmessage = (buf) => {
+    if (!onBytes) return;
+    if (buf instanceof ArrayBuffer) {
+      onBytes(new Uint8Array(buf));
+    } else if (ArrayBuffer.isView(buf)) {
+      const view = buf as ArrayBufferView;
+      onBytes(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+    }
+  };
   return invoke<AttachResult>("attach_terminal", {
     address,
     cols,
     rows,
     keepExisting,
+    onData,
   });
+}
+
+export async function ackTerminalBytes(
+  channel: number,
+  bytes: number
+): Promise<void> {
+  if (bytes <= 0) return;
+  return invoke<void>("ack_terminal_bytes", { channel, bytes });
 }
 
 export async function detachTerminal(channel: number): Promise<void> {
@@ -484,12 +503,6 @@ export async function listenStateBatch(
   cb: (payload: StateBatchPayload) => void
 ): Promise<UnlistenFn> {
   return listen<StateBatchPayload>("jjdr:state-batch", (e) => cb(e.payload));
-}
-
-export async function listenTermData(
-  cb: (payload: TermDataEvent) => void
-): Promise<UnlistenFn> {
-  return listen<TermDataEvent>("jjdr:term-data", (e) => cb(e.payload));
 }
 
 export async function listenTermClosed(

@@ -128,10 +128,24 @@ impl HerdrClient {
     }
 
     pub async fn connect(&self) -> Result<HelloResult, HerdrError> {
+        self.connect_inner(true).await
+    }
+
+    /// Connect without spawning `hc server status` when another client already verified the daemon.
+    pub async fn connect_fast(&self) -> Result<HelloResult, HerdrError> {
+        match self.connect_inner(false).await {
+            Ok(hello) => Ok(hello),
+            Err(_) => self.connect_inner(true).await,
+        }
+    }
+
+    async fn connect_inner(&self, check_daemon: bool) -> Result<HelloResult, HerdrError> {
         let _guard = self.connect_lock.lock().await;
         self.disconnect_inner().await;
 
-        self.ensure_daemon().await?;
+        if check_daemon {
+            self.ensure_daemon().await?;
+        }
 
         let mut cmd = build_hc_command();
         cmd.args(["connect"])

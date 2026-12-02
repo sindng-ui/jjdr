@@ -9,7 +9,7 @@ use tracing::warn;
 
 use crate::git::bootstrap::BootstrapConfig;
 use crate::herdr::client::HerdrClient;
-use crate::herdr::types::DocGetResult;
+use crate::herdr::types::{DocGetResult, DocSetResult};
 use crate::store::team_settings::TeamOrchestrationSettings;
 
 const DOC_PROJECTS_KEY: &str = "jjdr.projects.v1";
@@ -190,6 +190,7 @@ pub struct PersistenceStore {
     projects: RwLock<Vec<ProjectConfig>>,
     ui_state: RwLock<PersistedUiState>,
     settings: RwLock<AppSettings>,
+    doc_versions: RwLock<HashMap<String, u64>>,
 }
 
 impl PersistenceStore {
@@ -208,26 +209,49 @@ impl PersistenceStore {
             projects: RwLock::new(projects),
             ui_state: RwLock::new(ui_state),
             settings: RwLock::new(settings),
+            doc_versions: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Invalidate a cached `herdr-core` document version when an external `doc` change event arrives.
+    pub async fn invalidate_doc_version(&self, name: &str) {
+        self.doc_versions.write().await.remove(name);
+    }
+
+    /// Clear all cached document versions (e.g. after reconnecting to `herdr-core`).
+    pub async fn clear_doc_versions(&self) {
+        self.doc_versions.write().await.clear();
     }
 
     /// Hydrate from herdr-core `doc.get` in parallel when available, falling back to local cache.
     pub async fn load_bundle(&self, client: &Arc<HerdrClient>) -> PersistedBundle {
         if client.is_connected().await {
-            let (p_opt, u_opt, s_opt) = tokio::join!(
-                doc_get_typed::<Vec<ProjectConfig>>(client, DOC_PROJECTS_KEY),
-                doc_get_typed::<PersistedUiState>(client, DOC_UI_STATE_KEY),
-                doc_get_typed::<AppSettings>(client, DOC_SETTINGS_KEY),
+            let (p_res, u_res, s_res) = tokio::join!(
+                doc_get_typed_with_version::<Vec<ProjectConfig>>(client, DOC_PROJECTS_KEY),
+                doc_get_typed_with_version::<PersistedUiState>(client, DOC_UI_STATE_KEY),
+                doc_get_typed_with_version::<AppSettings>(client, DOC_SETTINGS_KEY),
             );
-            if let Some(p) = p_opt {
+            {
+                let mut versions = self.doc_versions.write().await;
+                if let Some(v) = p_res.1 {
+                    versions.insert(DOC_PROJECTS_KEY.to_string(), v);
+                }
+                if let Some(v) = u_res.1 {
+                    versions.insert(DOC_UI_STATE_KEY.to_string(), v);
+                }
+                if let Some(v) = s_res.1 {
+                    versions.insert(DOC_SETTINGS_KEY.to_string(), v);
+                }
+            }
+            if let Some(p) = p_res.0 {
                 *self.projects.write().await = p.clone();
                 write_local_json_async(&self.local_dir.join("projects.json"), &p).await;
             }
-            if let Some(u) = u_opt {
+            if let Some(u) = u_res.0 {
                 *self.ui_state.write().await = u.clone();
                 write_local_json_async(&self.local_dir.join("ui_state.json"), &u).await;
             }
-            if let Some(s) = s_opt {
+            if let Some(s) = s_res.0 {
                 *self.settings.write().await = s.clone();
                 write_local_json_async(&self.local_dir.join("settings.json"), &s).await;
             }
@@ -267,7 +291,8 @@ impl PersistenceStore {
             guard.clone()
         };
         write_local_json_async(&self.local_dir.join("projects.json"), &list).await;
-        doc_set_best_effort(client, DOC_PROJECTS_KEY, json!(list)).await;
+        self.doc_set_cached(client, DOC_PROJECTS_KEY, json!(list))
+            .await;
         list
     }
 
@@ -282,7 +307,8 @@ impl PersistenceStore {
             guard.clone()
         };
         write_local_json_async(&self.local_dir.join("projects.json"), &list).await;
-        doc_set_best_effort(client, DOC_PROJECTS_KEY, json!(list)).await;
+        self.doc_set_cached(client, DOC_PROJECTS_KEY, json!(list))
+            .await;
         list
     }
 
@@ -297,14 +323,16 @@ impl PersistenceStore {
             guard.clone()
         };
         write_local_json_async(&self.local_dir.join("projects.json"), &list).await;
-        doc_set_best_effort(client, DOC_PROJECTS_KEY, json!(list)).await;
+        self.doc_set_cached(client, DOC_PROJECTS_KEY, json!(list))
+            .await;
         list
     }
 
     pub async fn save_ui_state(&self, client: &Arc<HerdrClient>, state: PersistedUiState) {
         *self.ui_state.write().await = state.clone();
         write_local_json_async(&self.local_dir.join("ui_state.json"), &state).await;
-        doc_set_best_effort(client, DOC_UI_STATE_KEY, json!(state)).await;
+        self.doc_set_cached(client, DOC_UI_STATE_KEY, json!(state))
+            .await;
     }
 
     pub async fn update_worktree_meta(
@@ -326,48 +354,93 @@ impl PersistenceStore {
             guard.clone()
         };
         write_local_json_async(&self.local_dir.join("ui_state.json"), &snapshot).await;
-        doc_set_best_effort(client, DOC_UI_STATE_KEY, json!(snapshot)).await;
+        self.doc_set_cached(client, DOC_UI_STATE_KEY, json!(snapshot))
+            .await;
     }
 
     pub async fn save_settings(&self, client: &Arc<HerdrClient>, settings: AppSettings) {
         *self.settings.write().await = settings.clone();
         write_local_json_async(&self.local_dir.join("settings.json"), &settings).await;
-        doc_set_best_effort(client, DOC_SETTINGS_KEY, json!(settings)).await;
+        self.doc_set_cached(client, DOC_SETTINGS_KEY, json!(settings))
+            .await;
+    }
+
+    /// Optimistic-concurrency `doc.set` using the cached version first (1 RPC round-trip),
+    /// falling back to a single `doc.get` + retry only on cache miss or version conflict.
+    async fn doc_set_cached(&self, client: &Arc<HerdrClient>, name: &str, value: Value) {
+        if !client.is_connected().await {
+            return;
+        }
+        let cached_version = self.doc_versions.read().await.get(name).copied();
+        if let Some(ver) = cached_version {
+            match client
+                .call(
+                    "doc.set",
+                    json!({ "name": name, "value": value, "version": ver }),
+                )
+                .await
+            {
+                Ok(resp) => {
+                    let next_ver = serde_json::from_value::<DocSetResult>(resp)
+                        .map(|r| r.version)
+                        .unwrap_or(ver.saturating_add(1));
+                    self.doc_versions
+                        .write()
+                        .await
+                        .insert(name.to_string(), next_ver);
+                    return;
+                }
+                Err(_) => {
+                    // Version conflict or stale cache: fall through to fresh doc.get + 1 retry.
+                }
+            }
+        }
+
+        let fresh_version = match client.call("doc.get", json!({ "name": name })).await {
+            Ok(v) => serde_json::from_value::<DocGetResult>(v)
+                .map(|r| r.version)
+                .unwrap_or(0),
+            Err(_) => 0,
+        };
+        match client
+            .call(
+                "doc.set",
+                json!({ "name": name, "value": value, "version": fresh_version }),
+            )
+            .await
+        {
+            Ok(resp) => {
+                let next_ver = serde_json::from_value::<DocSetResult>(resp)
+                    .map(|r| r.version)
+                    .unwrap_or(fresh_version.saturating_add(1));
+                self.doc_versions
+                    .write()
+                    .await
+                    .insert(name.to_string(), next_ver);
+            }
+            Err(err) => {
+                self.doc_versions.write().await.remove(name);
+                warn!("doc.set {} skipped: {}", name, err);
+            }
+        }
     }
 }
 
-async fn doc_get_typed<T: for<'de> Deserialize<'de>>(
+async fn doc_get_typed_with_version<T: for<'de> Deserialize<'de>>(
     client: &Arc<HerdrClient>,
     name: &str,
-) -> Option<T> {
-    let val = client.call("doc.get", json!({ "name": name })).await.ok()?;
-    let res: DocGetResult = serde_json::from_value(val).ok()?;
-    if res.version == 0 || res.value.is_null() {
-        return None;
-    }
-    serde_json::from_value::<T>(res.value).ok()
-}
-
-async fn doc_set_best_effort(client: &Arc<HerdrClient>, name: &str, value: Value) {
-    if !client.is_connected().await {
-        return;
-    }
-    // Optimistic concurrency: read current version then write
-    let version = match client.call("doc.get", json!({ "name": name })).await {
-        Ok(v) => serde_json::from_value::<DocGetResult>(v)
-            .map(|r| r.version)
-            .unwrap_or(0),
-        Err(_) => 0,
+) -> (Option<T>, Option<u64>) {
+    let Ok(val) = client.call("doc.get", json!({ "name": name })).await else {
+        return (None, None);
     };
-    if let Err(err) = client
-        .call(
-            "doc.set",
-            json!({ "name": name, "value": value, "version": version }),
-        )
-        .await
-    {
-        warn!("doc.set {} skipped: {}", name, err);
+    let Ok(res) = serde_json::from_value::<DocGetResult>(val) else {
+        return (None, None);
+    };
+    let version = Some(res.version);
+    if res.version == 0 || res.value.is_null() {
+        return (None, version);
     }
+    (serde_json::from_value::<T>(res.value).ok(), version)
 }
 
 fn read_local_json<T: for<'de> Deserialize<'de>>(path: &PathBuf) -> Option<T> {
@@ -425,5 +498,23 @@ mod tests {
         let out = apply_project_order(list, &["c".into(), "a".into()]);
         let ids: Vec<&str> = out.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["c", "a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn doc_version_cache_supports_targeted_invalidation_and_clear() {
+        let store = PersistenceStore::new();
+        {
+            let mut v = store.doc_versions.write().await;
+            v.insert(DOC_PROJECTS_KEY.to_string(), 3);
+            v.insert(DOC_UI_STATE_KEY.to_string(), 7);
+        }
+        store.invalidate_doc_version(DOC_PROJECTS_KEY).await;
+        {
+            let v = store.doc_versions.read().await;
+            assert!(!v.contains_key(DOC_PROJECTS_KEY));
+            assert_eq!(v.get(DOC_UI_STATE_KEY).copied(), Some(7));
+        }
+        store.clear_doc_versions().await;
+        assert!(store.doc_versions.read().await.is_empty());
     }
 }
