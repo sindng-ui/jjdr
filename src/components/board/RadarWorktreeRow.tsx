@@ -289,6 +289,14 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             {titleText}
           </span>
 
+          {isRunning && (
+            <span
+              className="jjdr-run-spinner shrink-0"
+              title="작업 실행 중"
+              aria-label="Running"
+            />
+          )}
+
           {worktree.is_merged && (
             <span
               className="w-2 h-2 rounded-full shrink-0"

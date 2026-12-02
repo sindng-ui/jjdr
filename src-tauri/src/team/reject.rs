@@ -309,6 +309,156 @@ pub fn build_review_agent_argv(
     argv
 }
 
+/// Split user-entered CLI option strings into argv tokens while preserving quoted segments.
+pub fn split_cli_option_tokens(options: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in options {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut current = String::new();
+        let mut quote: Option<char> = None;
+        for ch in trimmed.chars() {
+            match quote {
+                Some(q) if ch == q => {
+                    quote = None;
+                }
+                Some(_) => {
+                    current.push(ch);
+                }
+                None if ch == '"' || ch == '\'' => {
+                    quote = Some(ch);
+                }
+                None if ch.is_whitespace() => {
+                    if !current.is_empty() {
+                        out.push(std::mem::take(&mut current));
+                    }
+                }
+                None => {
+                    current.push(ch);
+                }
+            }
+        }
+        if !current.is_empty() {
+            out.push(current);
+        }
+    }
+    out
+}
+
+fn sanitize_review_argv_prompt(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(trimmed);
+    }
+    out
+}
+
+fn push_default_auto_review_flags(argv: &mut Vec<String>, base_bin: &str) {
+    if base_bin == "codex" && !argv.iter().any(|a| a == "--no-daemon") {
+        argv.push("--no-daemon".into());
+    }
+    match base_bin {
+        "agy" => {
+            if !argv.iter().any(|a| a == "--dangerously-skip-permissions") {
+                argv.push("--dangerously-skip-permissions".into());
+            }
+        }
+        "claude" => {
+            if !argv
+                .iter()
+                .any(|a| a == "--permission-mode" || a.starts_with("--permission-mode="))
+            {
+                argv.push("--permission-mode".into());
+                argv.push("auto".into());
+            }
+        }
+        "gemini" => {
+            if !argv.iter().any(|a| a == "-y" || a == "--yolo") {
+                argv.push("-y".into());
+            }
+        }
+        "codex" => {
+            if !argv
+                .iter()
+                .any(|a| a == "--dangerously-bypass-approvals-and-sandbox" || a == "--yolo")
+            {
+                argv.push("--dangerously-bypass-approvals-and-sandbox".into());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Assemble the final argv for an auto-review worker using optional user-configured CLI options.
+///
+/// - When `cli_options` is `None`, falls back to built-in default auto-approval flags.
+/// - When `cli_options` is `Some(opts)` and `inherit_project_agent` is `true`, keeps built-in
+///   auto-approval flags and appends `opts` as extra flags.
+/// - When `cli_options` is `Some(opts)` and `inherit_project_agent` is `false`, uses `opts`
+///   directly as the complete option list after the binary/`--continue`/`--model` args.
+pub fn assemble_auto_review_argv(
+    agent_id: &str,
+    model: &str,
+    continue_session: bool,
+    inherit_project_agent: bool,
+    cli_options: Option<&[String]>,
+    prompt: Option<String>,
+) -> Vec<String> {
+    let mut argv = build_review_agent_argv(agent_id, model, continue_session);
+    let base_bin = argv
+        .first()
+        .map(|a| normalize_agent_base_bin(a))
+        .unwrap_or_default();
+
+    let clean_prompt = prompt
+        .map(|v| sanitize_review_argv_prompt(&v))
+        .filter(|v| !v.is_empty());
+
+    match cli_options {
+        None => {
+            push_default_auto_review_flags(&mut argv, &base_bin);
+            if let Some(p) = clean_prompt {
+                if base_bin == "agy" && !argv.iter().any(|a| a == "-i" || a == "--prompt-interactive") {
+                    argv.push("-i".into());
+                }
+                argv.push(p);
+            }
+            argv
+        }
+        Some(opts) if inherit_project_agent => {
+            push_default_auto_review_flags(&mut argv, &base_bin);
+            if base_bin == "agy"
+                && clean_prompt.is_some()
+                && !argv.iter().any(|a| a == "-i" || a == "--prompt-interactive")
+                && !opts.iter().any(|o| o.split_whitespace().any(|t| t == "-i" || t == "--prompt-interactive"))
+            {
+                argv.push("-i".into());
+            }
+            argv.extend(split_cli_option_tokens(opts));
+            if let Some(p) = clean_prompt {
+                argv.push(p);
+            }
+            argv
+        }
+        Some(opts) => {
+            argv.extend(split_cli_option_tokens(opts));
+            if let Some(p) = clean_prompt {
+                argv.push(p);
+            }
+            argv
+        }
+    }
+}
+
 /// Returns true if an agent CLI supports `--continue` session resumption across reboots.
 pub fn agent_supports_continue(agent_id: &str) -> bool {
     let first = agent_id.trim().split_whitespace().next().unwrap_or("");
@@ -484,5 +634,78 @@ mod tests {
             None,
             &["+  // Do you trust this folder?".into()]
         ));
+    }
+
+    #[test]
+    fn assembles_auto_review_argv_with_custom_and_inherited_cli_options() {
+        // 1. Default (None) keeps built-in auto-approval flags
+        assert_eq!(
+            assemble_auto_review_argv(
+                "claude",
+                "claude-opus-4-5",
+                false,
+                false,
+                None,
+                Some("Read .jjdr-review/prompt-1.md".into()),
+            ),
+            vec![
+                "claude",
+                "--model",
+                "claude-opus-4-5",
+                "--permission-mode",
+                "auto",
+                "Read .jjdr-review/prompt-1.md",
+            ]
+        );
+
+        // 2. Explicit agent + custom cli_options uses user options verbatim (tokenized)
+        let custom = vec![
+            "--permission-mode acceptEdits".to_string(),
+            "--max-turns 12".to_string(),
+            "--system-prompt \"be strict\"".to_string(),
+        ];
+        assert_eq!(
+            assemble_auto_review_argv(
+                "claude",
+                "claude-opus-4-5",
+                false,
+                false,
+                Some(&custom),
+                Some("Read .jjdr-review/prompt-1.md".into()),
+            ),
+            vec![
+                "claude",
+                "--model",
+                "claude-opus-4-5",
+                "--permission-mode",
+                "acceptEdits",
+                "--max-turns",
+                "12",
+                "--system-prompt",
+                "be strict",
+                "Read .jjdr-review/prompt-1.md",
+            ]
+        );
+
+        // 3. Inherited project agent + extra cli_options preserves built-in flags + appends extras
+        let extra = vec!["--verbose".to_string()];
+        assert_eq!(
+            assemble_auto_review_argv(
+                "gemini",
+                "gemini-2.5-pro",
+                false,
+                true,
+                Some(&extra),
+                Some("Read .jjdr-review/prompt-1.md".into()),
+            ),
+            vec![
+                "gemini",
+                "--model",
+                "gemini-2.5-pro",
+                "-y",
+                "--verbose",
+                "Read .jjdr-review/prompt-1.md",
+            ]
+        );
     }
 }

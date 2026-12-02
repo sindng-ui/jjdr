@@ -428,6 +428,23 @@ body,
   animation: jjdr-soft-pulse 2.2s ease-in-out infinite;
 }
 
+@keyframes jjdr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.jjdr-run-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2px solid var(--run-soft);
+  border-top-color: var(--run-fg);
+  border-right-color: var(--run-fg);
+  animation: jjdr-spin 0.85s linear infinite;
+  will-change: transform;
+}
+
 html.jjdr-overlay-root,
 html.jjdr-overlay-root body,
 html.jjdr-overlay-root #root {
@@ -479,6 +496,7 @@ html.jjdr-overlay-root #root {
 
 @media (prefers-reduced-motion: reduce) {
   .jjdr-dot-pulse,
+  .jjdr-run-spinner,
   .jjdr-overlay-beacon {
     animation: none !important;
   }

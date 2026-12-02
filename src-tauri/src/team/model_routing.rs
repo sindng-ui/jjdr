@@ -83,14 +83,17 @@ mod tests {
             model_tier_high: ReviewModelTierConfig {
                 agent: "claude".into(),
                 model: "--model claude-opus-4-5".into(),
+                cli_options: None,
             },
             model_tier_medium: ReviewModelTierConfig {
                 agent: String::new(), // inherit project default
                 model: "gemini-3.1-pro-preview".into(),
+                cli_options: None,
             },
             model_tier_low: ReviewModelTierConfig {
                 agent: String::new(), // inherit project default
                 model: "gemini-2.5-flash".into(),
+                cli_options: None,
             },
             ..TeamOrchestrationSettings::default()
         }
@@ -153,10 +156,12 @@ mod tests {
         same.model_tier_high = ReviewModelTierConfig {
             agent: "gemini".into(),
             model: "gemini-2.5-flash".into(),
+            cli_options: None,
         };
         same.model_tier_low = ReviewModelTierConfig {
             agent: "gemini.cmd".into(),
             model: "GEMINI-2.5-FLASH".into(),
+            cli_options: None,
         };
         assert!(resolve_fallback_worker_spec(
             &same,

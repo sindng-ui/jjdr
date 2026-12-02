@@ -5,9 +5,11 @@ import {
   formatAutoReviewCommandPreview,
   formatCsvTokens,
   formatTierSummaryLabel,
+  getDefaultAutoReviewCliOptions,
   normalizeModelFlagValue,
   normalizeTeamSettings,
   parseCsvTokens,
+  splitCliOptionTokens,
   validateTeamSettings,
 } from "./teamSettings";
 
@@ -148,6 +150,36 @@ describe("teamSettings utilities", () => {
     expect(preview).toContain("claude --model claude-sonnet-4-5 --permission-mode auto");
     expect(preview).not.toContain("--dangerously-skip-permissions");
     expect(preview).not.toContain("bypassPermissions");
+  });
+
+  it("supports custom cli_options and default option lookup in command preview", () => {
+    expect(getDefaultAutoReviewCliOptions("claude")).toEqual([
+      "--permission-mode auto",
+    ]);
+    expect(getDefaultAutoReviewCliOptions("gemini")).toEqual(["-y"]);
+    expect(getDefaultAutoReviewCliOptions("")).toEqual([]);
+
+    expect(
+      splitCliOptionTokens(["--permission-mode acceptEdits", '--note "hello world"'])
+    ).toEqual(["--permission-mode", "acceptEdits", "--note", "hello world"]);
+
+    const customPreview = formatAutoReviewCommandPreview(
+      "claude",
+      "claude-opus-4-5",
+      ["--permission-mode acceptEdits", "--max-turns 8"]
+    );
+    expect(customPreview).toBe(
+      'claude --model claude-opus-4-5 --permission-mode acceptEdits --max-turns 8 "Read .jjdr-review/prompt-<PR>.md ..."'
+    );
+
+    const clearedPreview = formatAutoReviewCommandPreview(
+      "gemini",
+      "gemini-2.5-flash",
+      []
+    );
+    expect(clearedPreview).toBe(
+      'GEMINI_MODEL=gemini-2.5-flash gemini --model gemini-2.5-flash "Read .jjdr-review/prompt-<PR>.md ..."'
+    );
   });
 
   it("validates enabled settings poll interval without requiring any relay fields", () => {

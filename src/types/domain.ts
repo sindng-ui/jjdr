@@ -132,6 +132,11 @@ export interface ReviewModelTierConfig {
   agent: string;
   /** Optional model ID override (empty = CLI default model). */
   model: string;
+  /**
+   * Optional user-editable CLI option strings (e.g. `["--permission-mode auto"]`).
+   * `undefined`/`null` uses built-in default flags for the resolved AI CLI.
+   */
+  cli_options?: string[] | null;
 }
 
 export interface TeamOrchestrationSettings {

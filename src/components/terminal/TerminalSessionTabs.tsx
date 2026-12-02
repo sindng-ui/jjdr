@@ -186,7 +186,13 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
             }
           >
             <Rows2 className="w-3.5 h-3.5" />
-            <span>{activeSplitOpen ? "분할 ON" : "Shell 분할"}</span>
+            <span>
+              {activeSplitOpen
+                ? "Shell 접기"
+                : activeHasSplitShell
+                ? "Shell 펼치기"
+                : "Shell 분할"}
+            </span>
           </button>
 
           {onOpenFolder && (

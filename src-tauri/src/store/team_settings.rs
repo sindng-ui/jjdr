@@ -52,7 +52,7 @@ impl ReviewModelTier {
     }
 }
 
-/// Independent `(agent, model)` configuration for one auto-review model tier.
+/// Independent `(agent, model, cli_options)` configuration for one auto-review model tier.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReviewModelTierConfig {
     /// Optional AI CLI override (empty = inherit project `default_agent`).
@@ -61,6 +61,9 @@ pub struct ReviewModelTierConfig {
     /// Optional model ID override (empty = CLI default model).
     #[serde(default)]
     pub model: String,
+    /// Optional user-editable CLI flags/options (`None` = built-in default flags for the CLI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_options: Option<Vec<String>>,
 }
 
 impl ReviewModelTierConfig {
@@ -200,10 +203,12 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
         let legacy_primary = ReviewModelTierConfig {
             agent: raw.primary_agent,
             model: raw.primary_model,
+            cli_options: None,
         };
         let legacy_fallback = ReviewModelTierConfig {
             agent: raw.fallback_agent,
             model: raw.fallback_model,
+            cli_options: None,
         };
 
         let has_explicit_new = raw.model_tier_high.is_some()

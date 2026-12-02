@@ -14,6 +14,7 @@ import {
   formatAutoReviewCommandPreview,
 } from "../../../utils/teamSettings";
 import { REVIEW_MODEL_TIER_META } from "../../../utils/teamReviews";
+import { TierCliOptionsEditor } from "./TierCliOptionsEditor";
 import type {
   ReviewModelTier,
   ReviewModelTierConfig,
@@ -159,7 +160,8 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
           const meta = REVIEW_MODEL_TIER_META[tier];
           const cmdPreview = formatAutoReviewCommandPreview(
             cfg.agent,
-            cfg.model
+            cfg.model,
+            cfg.cli_options
           );
           const hasTierWarn = warnings.some(
             (w) => w.severity === "warn" && w.tier === tier
@@ -210,7 +212,10 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
                 <select
                   value={cfg.agent}
                   onChange={(e) =>
-                    updateTier(field, cfg, { agent: e.target.value })
+                    updateTier(field, cfg, {
+                      agent: e.target.value,
+                      cli_options: null,
+                    })
                   }
                   className="jjdr-input w-full px-3.5 py-2.5 rounded-xl text-sm font-medium"
                 >
@@ -241,6 +246,15 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
                   className="jjdr-input w-full px-3.5 py-2.5 rounded-xl font-mono-code text-sm"
                 />
               </label>
+
+              {/* Editable CLI Options List */}
+              <TierCliOptionsEditor
+                agent={cfg.agent}
+                cliOptions={cfg.cli_options}
+                onChange={(nextOptions) =>
+                  updateTier(field, cfg, { cli_options: nextOptions })
+                }
+              />
 
               {/* Live CLI Command Preview */}
               <div

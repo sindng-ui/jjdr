@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 #[cfg(not(test))]
-use crate::commands::terminals::{call_terminal_run_safe, normalize_auto_review_agent_argv};
+use crate::commands::terminals::call_terminal_run_safe;
 #[cfg(not(test))]
 use crate::git::worktree::{create_detached_pr_worktree, normalize_path};
 #[cfg(not(test))]
@@ -28,7 +28,7 @@ use crate::team::model_routing::resolve_worker_spec_for_tier;
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
 use crate::team::reject::{
-    agent_supports_continue, build_review_agent_argv, is_gemini_bin, normalize_model_flag_value,
+    agent_supports_continue, assemble_auto_review_argv, is_gemini_bin, normalize_model_flag_value,
 };
 #[cfg(not(test))]
 use crate::team::rereview::render_review_prompt_for_job;
@@ -175,8 +175,15 @@ impl AutoReviewOrchestrator {
 
         let clean_model = normalize_model_flag_value(&job.model);
         let use_continue = resume_existing_wt && agent_supports_continue(&job.agent_id);
-        let raw_argv = build_review_agent_argv(&job.agent_id, &clean_model, use_continue);
-        let argv = normalize_auto_review_agent_argv(raw_argv, Some(cli_prompt));
+        let tier_cfg = team.tier_config(job.actual_tier);
+        let argv = assemble_auto_review_argv(
+            &job.agent_id,
+            &clean_model,
+            use_continue,
+            tier_cfg.agent.trim().is_empty(),
+            tier_cfg.cli_options.as_deref(),
+            Some(cli_prompt),
+        );
 
         let mut labels = serde_json::Map::new();
         labels.insert("jjdr.project".into(), json!(job.project_id));

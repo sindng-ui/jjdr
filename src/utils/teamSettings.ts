@@ -52,10 +52,16 @@ export function createEmptyTierConfig(): ReviewModelTierConfig {
 export function normalizeTierConfig(
   raw?: Partial<ReviewModelTierConfig> | null
 ): ReviewModelTierConfig {
-  return {
+  const base: ReviewModelTierConfig = {
     agent: typeof raw?.agent === "string" ? raw.agent : "",
     model: typeof raw?.model === "string" ? raw.model : "",
   };
+  if (Array.isArray(raw?.cli_options)) {
+    base.cli_options = raw.cli_options.filter(
+      (item): item is string => typeof item === "string"
+    );
+  }
+  return base;
 }
 
 export function isTierConfigEmpty(cfg?: Partial<ReviewModelTierConfig> | null): boolean {
@@ -334,10 +340,40 @@ export function formatTierSummaryLabel(cfg?: Partial<ReviewModelTierConfig> | nu
   return model ? `${agent} · ${model}` : `${agent} (기본 모델)`;
 }
 
+/** Return the built-in default auto-review CLI flags for a given AI CLI. */
+export function getDefaultAutoReviewCliOptions(agentRaw: string): string[] {
+  const bin = normalizeAgentBinForCompare(agentRaw);
+  if (bin === "gemini") return ["-y"];
+  if (bin === "claude") return ["--permission-mode auto"];
+  if (bin === "codex")
+    return ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox"];
+  if (bin === "agy") return ["--dangerously-skip-permissions", "-i"];
+  return [];
+}
+
+/** Split user-entered CLI option strings into argv tokens while preserving quoted segments. */
+export function splitCliOptionTokens(options?: string[] | null): string[] {
+  if (!options || options.length === 0) return [];
+  const out: string[] = [];
+  const tokenRe = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  for (const entry of options) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    let match: RegExpExecArray | null;
+    tokenRe.lastIndex = 0;
+    while ((match = tokenRe.exec(trimmed)) !== null) {
+      const tok = match[1] ?? match[2] ?? match[3];
+      if (tok) out.push(tok);
+    }
+  }
+  return out;
+}
+
 /** Format a live preview of the exact CLI command & env override that will run for a tier. */
 export function formatAutoReviewCommandPreview(
   agentRaw: string,
-  modelRaw: string
+  modelRaw: string,
+  cliOptions?: string[] | null
 ): string {
   const agent = agentRaw.trim() || "<project-default>";
   const bin = normalizeAgentBinForCompare(agent);
@@ -346,15 +382,11 @@ export function formatAutoReviewCommandPreview(
   if (model) {
     parts.push("--model", model);
   }
-  if (bin === "gemini") {
-    parts.push("-y");
-  } else if (bin === "claude") {
-    parts.push("--permission-mode", "auto");
-  } else if (bin === "codex") {
-    parts.push("--no-daemon", "--dangerously-bypass-approvals-and-sandbox");
-  } else if (bin === "agy") {
-    parts.push("--dangerously-skip-permissions", "-i");
-  }
+  const effectiveOptions =
+    cliOptions === undefined || cliOptions === null
+      ? getDefaultAutoReviewCliOptions(agent)
+      : cliOptions;
+  parts.push(...splitCliOptionTokens(effectiveOptions));
   parts.push('"Read .jjdr-review/prompt-<PR>.md ..."');
 
   const envPrefix = bin === "gemini" && model ? `GEMINI_MODEL=${model} ` : "";
