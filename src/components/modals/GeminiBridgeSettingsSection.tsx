@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   Loader2,
   Radio,
   RefreshCw,
@@ -30,10 +33,18 @@ function formatLastEventAge(ts?: number | null): string {
   return `${hrs}h ago`;
 }
 
+function formatTransitionTime(ts?: number | null): string {
+  if (!ts) return "--:--:--";
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 export const GeminiBridgeSettingsSection = React.memo(
   function GeminiBridgeSettingsSection() {
     const showToast = useUiStore((s) => s.showToast);
     const [status, setStatus] = useState<GeminiBridgeStatus | null>(null);
+    const [expandedAddr, setExpandedAddr] = useState<string | null>(null);
     const [busy, setBusy] = useState<"load" | "install" | "uninstall" | "test" | null>(
       null
     );
@@ -100,8 +111,29 @@ export const GeminiBridgeSettingsSection = React.memo(
       }
     };
 
+    const handleCopyDiagnostics = useCallback(() => {
+      if (!status) return;
+      const snapshot = {
+        running: status.running,
+        port: status.port,
+        hooks_installed: status.hooks_installed,
+        events_received: status.events_received,
+        last_event_name: status.last_event_name,
+        last_matched_terminal: status.last_matched_terminal,
+        sessions: status.sessions ?? [],
+      };
+      void navigator.clipboard
+        ?.writeText(JSON.stringify(snapshot, null, 2))
+        .then(() => showToast("Gemini bridge diagnostics copied.", "success", 1800))
+        .catch(() => showToast("Failed to copy diagnostics.", "error"));
+    }, [status, showToast]);
+
     const hooksEnabled = status?.hooks_installed ?? false;
     const isRunning = status?.running ?? false;
+    const hooksSilent =
+      hooksEnabled &&
+      (status?.events_received ?? 0) === 0 &&
+      (status?.sessions?.some((s) => s.mode === "screen") ?? false);
 
     return (
       <div
@@ -223,73 +255,130 @@ export const GeminiBridgeSettingsSection = React.memo(
               border: "1px solid var(--divider)",
             }}
           >
-            <div
-              className="text-[10px] font-semibold uppercase tracking-wide"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Active Gemini Sessions
+            <div className="flex items-center justify-between gap-2">
+              <div
+                className="text-[10px] font-semibold uppercase tracking-wide"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Active Gemini Sessions
+              </div>
+              {hooksSilent && (
+                <span
+                  className="text-[9.5px] font-medium px-1.5 py-0.5 rounded-full"
+                  style={{
+                    background: "rgba(245, 158, 11, 0.14)",
+                    color: "var(--warn-fg)",
+                  }}
+                  title="Hooks are configured in ~/.gemini/settings.json, but 0 UDP packets arrived yet. Hardened Screen Fallback is active."
+                >
+                  0 Hook packets · Hardened Screen Fallback
+                </span>
+              )}
             </div>
-            <div className="space-y-1 max-h-28 overflow-y-auto">
+            <div className="space-y-1 max-h-40 overflow-y-auto">
               {status.sessions.map((sess) => {
                 const isHook = sess.mode === "hook";
                 const isScreen = sess.mode === "screen";
+                const transitions = sess.recent_transitions ?? [];
+                const isExpanded = expandedAddr === sess.address;
                 return (
-                  <div
-                    key={sess.address}
-                    className="flex items-center justify-between gap-2 text-[10.5px] font-mono-code"
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="font-bold truncate"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {sess.address}
-                      </span>
-                      <span
-                        className="px-1.5 py-0.2 rounded-full text-[9.5px] font-sans font-semibold shrink-0"
-                        style={{
-                          background: isHook
-                            ? "rgba(99, 102, 241, 0.14)"
-                            : isScreen
-                            ? "rgba(245, 158, 11, 0.14)"
-                            : "rgba(148, 163, 184, 0.14)",
-                          color: isHook
-                            ? "var(--accent)"
-                            : isScreen
-                            ? "var(--warn-fg)"
-                            : "var(--text-muted)",
-                        }}
-                      >
-                        {isHook ? "Hook" : isScreen ? "Screen" : "Untracked"}
-                      </span>
-                      <span
-                        className="px-1.5 py-0.2 rounded-full text-[9.5px] shrink-0"
-                        style={{
-                          background: "var(--input-bg)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {sess.state} · T{sess.turn}
-                      </span>
-                      {sess.acked_locked && (
-                        <span
-                          className="text-[9.5px] shrink-0"
-                          style={{ color: "var(--ready-fg)" }}
-                          title="Stamped CLEARED; screen fingerprint locked against re-open"
-                        >
-                          locked
-                        </span>
-                      )}
-                    </div>
-                    <span
-                      className="text-[10px] truncate shrink-0"
-                      style={{ color: "var(--text-faint)" }}
+                  <div key={sess.address} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedAddr((prev) =>
+                          prev === sess.address ? null : sess.address
+                        )
+                      }
+                      className="w-full flex items-center justify-between gap-2 text-[10.5px] font-mono-code text-left rounded-md px-1 py-0.5 hover:bg-black/5 cursor-pointer"
                     >
-                      {sess.last_event_name}
-                      {sess.last_event_ms
-                        ? ` · ${formatLastEventAge(sess.last_event_ms)}`
-                        : ""}
-                    </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {transitions.length > 0 ? (
+                          isExpanded ? (
+                            <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
+                          ) : (
+                            <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                          )
+                        ) : (
+                          <span className="w-3 shrink-0" />
+                        )}
+                        <span
+                          className="font-bold truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {sess.address}
+                        </span>
+                        <span
+                          className="px-1.5 py-0.2 rounded-full text-[9.5px] font-sans font-semibold shrink-0"
+                          style={{
+                            background: isHook
+                              ? "rgba(99, 102, 241, 0.14)"
+                              : isScreen
+                              ? "rgba(245, 158, 11, 0.14)"
+                              : "rgba(148, 163, 184, 0.14)",
+                            color: isHook
+                              ? "var(--accent)"
+                              : isScreen
+                              ? "var(--warn-fg)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          {isHook ? "Hook" : isScreen ? "Screen" : "Untracked"}
+                        </span>
+                        <span
+                          className="px-1.5 py-0.2 rounded-full text-[9.5px] shrink-0"
+                          style={{
+                            background: "var(--input-bg)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {sess.state} · T{sess.turn}
+                        </span>
+                        {sess.acked_locked && (
+                          <span
+                            className="text-[9.5px] shrink-0"
+                            style={{ color: "var(--ready-fg)" }}
+                            title="Stamped CLEARED; content fingerprint locked against re-open"
+                          >
+                            locked
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className="text-[10px] truncate shrink-0"
+                        style={{ color: "var(--text-faint)" }}
+                      >
+                        {sess.last_event_name}
+                        {sess.last_event_ms
+                          ? ` · ${formatLastEventAge(sess.last_event_ms)}`
+                          : ""}
+                      </span>
+                    </button>
+                    {isExpanded && transitions.length > 0 && (
+                      <div
+                        className="ml-4 pl-2 py-1 space-y-0.5 text-[9.5px] font-mono-code rounded-md"
+                        style={{
+                          borderLeft: "2px solid var(--divider)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        {transitions.map((tr, idx) => (
+                          <div
+                            key={`${tr.ts_ms}-${idx}`}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate">
+                              {formatTransitionTime(tr.ts_ms)} [{tr.source}]{" "}
+                              {tr.from_state}→{tr.to_state} (T{tr.turn})
+                            </span>
+                            <span className="shrink-0 opacity-75">
+                              {tr.event}
+                              {tr.note ? ` · ${tr.note}` : ""}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -347,6 +436,19 @@ export const GeminiBridgeSettingsSection = React.memo(
             )}
             <span>Test Bridge</span>
           </button>
+
+          {status && (
+            <button
+              type="button"
+              onClick={handleCopyDiagnostics}
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+              title="Copy JSON snapshot of bridge status and recent session transitions"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Copy Diagnostics</span>
+            </button>
+          )}
         </div>
       </div>
     );

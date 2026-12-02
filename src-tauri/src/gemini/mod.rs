@@ -1,5 +1,7 @@
 pub mod bridge;
+pub mod fingerprint;
 pub mod installer;
+pub mod resolver;
 pub mod screen;
 pub mod state;
 
@@ -48,6 +50,19 @@ pub struct GeminiStatusOverride {
     pub last_event_name: String,
 }
 
+/// Lightweight state transition log entry for per-session bridge diagnostics.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GeminiTransitionEntry {
+    pub ts_ms: u64,
+    pub source: String,
+    pub event: String,
+    pub from_state: String,
+    pub to_state: String,
+    pub turn: u64,
+    #[serde(default)]
+    pub note: String,
+}
+
 /// Per-terminal diagnostic summary for the Settings -> Gemini Bridge panel.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GeminiSessionDiagnostic {
@@ -58,6 +73,8 @@ pub struct GeminiSessionDiagnostic {
     pub last_event_name: String,
     pub last_event_ms: Option<u64>,
     pub acked_locked: bool,
+    #[serde(default)]
+    pub recent_transitions: Vec<GeminiTransitionEntry>,
 }
 
 /// Diagnostic snapshot exposed to the frontend Settings modal.

@@ -310,6 +310,7 @@ pub async fn send_terminal_text(
     text: String,
     force: Option<bool>,
 ) -> Result<(), String> {
+    let non_empty = !text.trim().is_empty();
     state
         .herdr
         .call(
@@ -322,6 +323,9 @@ pub async fn send_terminal_text(
         )
         .await
         .map_err(|e| e.to_string())?;
+    if non_empty {
+        state.hub.notify_gemini_user_prompt_submitted(&address).await;
+    }
     Ok(())
 }
 

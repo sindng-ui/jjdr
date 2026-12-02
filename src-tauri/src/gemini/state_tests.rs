@@ -1,6 +1,7 @@
 use super::*;
 use crate::gemini::bridge::map_hook_packet_to_status;
 use crate::gemini::GeminiHookPacket;
+use crate::git::worktree::normalize_path;
 
 fn make_terminal(addr: &str, agent: &str, cwd: &str, tag: Option<&str>) -> Terminal {
     let mut labels = HashMap::new();

@@ -171,6 +171,15 @@ impl TerminalStateHub {
         }
     }
 
+    /// Record that the user explicitly submitted a non-empty prompt inside jjdr,
+    /// lifting any post-ack re-anchor cooldown for genuine new work detection.
+    pub async fn notify_gemini_user_prompt_submitted(&self, addr: &str) {
+        let ts = now_ms();
+        let map = self.terminals.read().await;
+        let mut engine = self.gemini_state.write().await;
+        engine.apply_user_prompt_submitted(&map, addr, ts);
+    }
+
     /// Return diagnostic status entries for all live Gemini terminals.
     pub async fn gemini_session_diagnostics(&self) -> Vec<GeminiSessionDiagnostic> {
         let map = self.terminals.read().await;

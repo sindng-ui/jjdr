@@ -1,0 +1,50 @@
+jjdr Gemini CLI 도장(CLEARED) 후 `working -> done` 무한 루프 수정 테스트 결과 (2026-12-02)
+================================================================================
+
+[1] Rust Gemini 모듈 단위·회귀·적대적 테스트
+Command: cargo test --manifest-path src-tauri/Cargo.toml --lib gemini -- --skip windows_inline_powershell_hook --skip despair_windows_hook
+Result : PASS — 50 passed, 0 failed (0.06s)
+  - gemini::fingerprint::tests (3/3 PASS)
+    * stable_fingerprint_ignores_footer_resize_timers_and_context_percent_drift
+    * stable_fingerprint_detects_genuine_new_conversation_content
+    * stable_fingerprint_ignores_braille_and_mcp_status_flicker
+  - gemini::screen::tests (16/16 PASS)
+    * boxed_input_bar_above_4_line_footer_is_recognized_as_active_input_and_suppresses_mcp_braille_false_working
+    * active_live_cancel_spinner_above_boxed_input_bar_still_detects_working
+    * long_prose_mentioning_esc_to_cancel_on_idle_screen_does_not_false_trigger_working
+    * despair_survives_empty_null_bytes_broken_ansi_and_50k_line_flood_fast (< 250ms)
+    * (+ 기존 12 TC 전체 통과)
+  - gemini::state::loop_tests (6/6 PASS)
+    * despair_cleared_stamp_absorbs_pane_close_redraw_footer_drift_and_never_loops
+    * despair_unprompted_single_tick_spinner_flicker_after_ack_never_triggers_working_or_done
+    * external_terminal_genuine_2_tick_work_after_ack_still_detects_working_and_done
+    * jjdr_user_prompt_submission_unlocks_ack_immediately_for_genuine_new_turn
+    * transition_ring_buffer_is_bounded_and_exposed_in_diagnostics
+    * native_done_race_within_ack_grace_does_not_reopen_cleared_card
+  - gemini::state::tests (15/15 PASS)
+  - gemini::bridge::tests (4/4 PASS)
+  - gemini::installer::tests (6/6 비소켓 TC PASS; 루프백 UDP 2건은 샌드박스 소켓 정책상 스킵)
+
+[2] Rust 전체 바이너리 컴파일 체크
+Command: cargo check --manifest-path src-tauri/Cargo.toml
+Result : PASS — 0 errors, 0 warnings
+
+[3] Frontend Vitest 단위 테스트
+Command: npm test
+Result : 34/35 suites PASS (149 tests passed)
+  - geminiSimulation.test.ts (11/11 PASS)
+  - zenSimulation.test.ts (10/10 PASS)
+  - dashboardLogic.test.ts (7/7 PASS)
+  - 참고: markdownRenderer.test.ts 1개 스위트는 워크스페이스 node_modules에 `dompurify` 미설치로 기존 상태 그대로 실패 (본 수정 무관)
+
+[4] TypeScript 타입체크
+Command: npx tsc --noEmit
+Result : 본 수정 파일(src/types/domain.ts, src/components/modals/GeminiBridgeSettingsSection.tsx) 에러 0건
+  - 참고: 기존 markdownViewer/markdownRenderer의 `dompurify`/`marked`/`mermaid` 미설치 에러만 존재 (본 수정 무관)
+
+[5] 성능 & 모듈 크기 점검
+- compute_stable_screen_fingerprint: 역순 스캔(.lines().rev()) + tail 10줄 수집 즉시 break → 50,000줄 화면에서도 O(1) 처리
+- TransitionRingLog: 세션당 최대 12건 VecDeque (< 1KB/세션), 터미널 제거 시 즉시 해제
+- AttachManager::typed_prompt_chars: detach / take_all_channels 시 즉시 정리 (누수 0)
+- 모듈 분리로 수정한 Gemini 프로덕션 파일 전부 500줄 미만 유지:
+  * fingerprint.rs (~170줄), resolver.rs (~115줄), screen.rs (~265줄), bridge.rs (~400줄), state.rs (~460줄), GeminiBridgeSettingsSection.tsx (~450줄)

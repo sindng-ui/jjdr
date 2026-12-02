@@ -278,6 +278,16 @@ export interface DownloadOutcome {
   dry_run: boolean;
 }
 
+export interface GeminiTransitionEntry {
+  ts_ms: number;
+  source: string;
+  event: string;
+  from_state: string;
+  to_state: string;
+  turn: number;
+  note?: string;
+}
+
 export interface GeminiSessionDiagnostic {
   address: string;
   mode: "hook" | "screen" | "untracked" | string;
@@ -286,6 +296,7 @@ export interface GeminiSessionDiagnostic {
   last_event_name: string;
   last_event_ms?: number | null;
   acked_locked: boolean;
+  recent_transitions?: GeminiTransitionEntry[];
 }
 
 export interface GeminiBridgeStatus {

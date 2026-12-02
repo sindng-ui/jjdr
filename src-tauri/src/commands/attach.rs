@@ -33,6 +33,7 @@ pub struct AttachManager {
     credit_txs: Mutex<HashMap<u32, mpsc::UnboundedSender<u32>>>,
     last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
     last_focus: Mutex<HashMap<u32, bool>>,
+    typed_prompt_chars: Mutex<HashMap<u32, usize>>,
     generation: AtomicU64,
 }
 
@@ -43,6 +44,7 @@ impl AttachManager {
             credit_txs: Mutex::new(HashMap::new()),
             last_sizes: Mutex::new(HashMap::new()),
             last_focus: Mutex::new(HashMap::new()),
+            typed_prompt_chars: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
         }
     }
@@ -112,6 +114,7 @@ impl AttachManager {
         self.credit_txs.lock().await.clear();
         self.last_sizes.lock().await.clear();
         self.last_focus.lock().await.clear();
+        self.typed_prompt_chars.lock().await.clear();
         keys
     }
 
@@ -120,6 +123,7 @@ impl AttachManager {
         self.credit_txs.lock().await.remove(&channel);
         self.last_sizes.lock().await.remove(&channel);
         self.last_focus.lock().await.remove(&channel);
+        self.typed_prompt_chars.lock().await.remove(&channel);
         let client_bg = client.clone();
         tokio::spawn(async move {
             let _ = client_bg.send_frame(Frame::close(channel)).await;
@@ -385,8 +389,37 @@ pub async fn write_terminal_input(
 ) -> Result<(), String> {
     let has_enter = data.contains('\r') || data.contains('\n');
     let has_ctrl_c = data.contains('\x03');
+    let has_ctrl_u = data.contains('\x15');
     // Standalone Esc only (ignore ANSI escape sequences like arrow keys `\x1b[A`)
     let is_standalone_esc = data == "\x1b";
+
+    // Track whether printable characters were typed/pasted before Enter (ignores ANSI sequences)
+    let unwrapped = data
+        .strip_prefix("\x1b[200~")
+        .map(|s| s.strip_suffix("\x1b[201~").unwrap_or(s))
+        .unwrap_or_else(|| if data.starts_with('\x1b') { "" } else { data.as_str() });
+    let mut submitted_non_empty_prompt = false;
+    {
+        let mut typed = state.attach.typed_prompt_chars.lock().await;
+        let count = typed.entry(channel).or_insert(0);
+        if has_ctrl_c || has_ctrl_u {
+            *count = 0;
+        } else {
+            for ch in unwrapped.chars() {
+                if ch == '\r' || ch == '\n' {
+                    if *count > 0 {
+                        submitted_non_empty_prompt = true;
+                    }
+                    *count = 0;
+                } else if ch == '\x7f' || ch == '\x08' {
+                    *count = count.saturating_sub(1);
+                } else if !ch.is_control() && !ch.is_whitespace() {
+                    *count = (*count + 1).min(64);
+                }
+            }
+        }
+    }
+
     state
         .stream_herdr
         .send_frame(Frame::data(channel, data.into_bytes()))
@@ -400,6 +433,9 @@ pub async fn write_terminal_input(
                 state.hub.notify_gemini_user_interrupted(&addr, true).await;
             } else if has_enter {
                 state.hub.notify_gemini_user_approved(&addr).await;
+                if submitted_non_empty_prompt {
+                    state.hub.notify_gemini_user_prompt_submitted(&addr).await;
+                }
             }
         }
     }
