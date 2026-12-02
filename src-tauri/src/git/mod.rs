@@ -1,3 +1,4 @@
 pub mod bootstrap;
 pub mod inspect;
+pub mod pr_worktree;
 pub mod worktree;

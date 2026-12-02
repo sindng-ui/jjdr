@@ -10,6 +10,7 @@ use crate::git::worktree::{
     RepoInspectInfo,
 };
 use crate::store::projects::ProjectConfig;
+use crate::team::remotes::invalidate_project_remotes_cache;
 use crate::AppState;
 
 #[tauri::command]
@@ -59,6 +60,7 @@ pub async fn upsert_project(
     };
 
     let list = state.store.upsert_project(&state.herdr, project).await;
+    invalidate_project_remotes_cache(None);
     state.team_poller.notify_wakeup(false);
     Ok(list)
 }
@@ -74,6 +76,7 @@ pub async fn delete_project(
         .await;
     state.file_index.evict_project(&project_id).await;
     state.symbol_index.evict_project(&project_id).await;
+    invalidate_project_remotes_cache(None);
     state.team_poller.notify_wakeup(false);
     Ok(list)
 }

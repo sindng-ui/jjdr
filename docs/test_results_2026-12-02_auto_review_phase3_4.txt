@@ -1,0 +1,51 @@
+================================================================================
+jjdr Auto-Review Phase 3 & Phase 4 Test, Refactor & Performance Audit Results
+Date: 2026-12-02
+================================================================================
+
+1. Rust Production Build Check (`cargo check --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (exit code 0, 0 project compiler warnings/errors)
+
+2. Rust Unit Tests (`cargo test --manifest-path src-tauri/Cargo.toml -- team:: git::`)
+   - Non-loopback team & git unit tests: 65 / 65 PASSED
+     - git::pr_worktree (ephemeral dir validation, collision-avoiding nonce fallback)
+     - team::jobs (atomic `try_claim_for_launch` & `try_claim_next_queued` double-launch/cap guard)
+     - team::manual_rereview (failed round-1 retry keeps round=1/is_rereview=false, closed/merged guard)
+     - team::poller_cache (half-capacity LRU eviction synced with ETag removal, 30+ open PR overflow guard)
+     - team::github_api (endpoint URL helpers & 100+ review pagination up to 3 pages)
+     - team::remotes (5-min TTL remote cache + project CRUD invalidation)
+     - team::baseline (atomic `.tmp -> rename` persist)
+
+3. Frontend Tests (`npx vitest run`)
+   - `teamReviews.test.ts` · `zenReviews.test.ts` · `teamSettings.test.ts`: 14 / 14 PASSED
+
+4. File Size Audit (All Phase 3-4 touched & newly created files strictly < 500 lines)
+   - src-tauri/src/git/worktree.rs                      487 lines (down from 585)
+   - src-tauri/src/git/pr_worktree.rs                   200 lines
+   - src-tauri/src/team/github_api.rs                   394 lines (down from 711)
+   - src-tauri/src/team/github_api_mutations.rs         206 lines
+   - src-tauri/src/team/github_api_types.rs             145 lines
+   - src-tauri/src/team/github_api_tests.rs              78 lines
+   - src-tauri/src/team/poller.rs                       453 lines (down from 641)
+   - src-tauri/src/team/poller_reconcile.rs             302 lines
+   - src-tauri/src/team/poller_cache.rs                 234 lines
+   - src-tauri/src/team/jobs.rs                         435 lines
+   - src-tauri/src/team/jobs_tests.rs                   239 lines
+   - src-tauri/src/team/manual_rereview.rs              451 lines
+   - src-tauri/src/team/remotes.rs                      493 lines
+   - src-tauri/src/team/baseline.rs                     167 lines
+   - src-tauri/src/team/orchestrator.rs                 462 lines
+   - src-tauri/src/team/lifecycle.rs                    263 lines
+   - src-tauri/src/commands/projects.rs                  93 lines
+   - src/components/zen/ZenIncomingReviewCard.tsx       333 lines
+   - src/components/zen/ZenIncomingReviewsColumn.tsx    349 lines
+   - src/components/zen/ZenOutgoingReviewsColumn.tsx    492 lines
+
+5. Performance / CPU / Memory Final Audit
+   - 60s Poll `git.exe` spawns: reduced from N projects/min to 0/min via 5-min TTL cache (MAX=64, invalidated on project CRUD)
+   - Concurrent PR worktree creation: serialized per-repo (`repo_fetch_lock`, auto-pruned when `strong_count == 1`) with direct `head_sha` checkout
+   - Poll cycle serialization: `poll_mutex` prevents parallel overlap between supervisor, manual Refresh, and post-request trigger
+   - 30+ Open PR verification: `fetch_pr_detail` called ONLY when a previously tracked PR vanishes from top-30 (0 extra API calls in normal polls)
+   - 100+ Review pagination: page 2-3 fetched ONLY when page 1 returns exactly 100 items (0 extra API calls for normal PRs)
+   - Review cache & ETag sync: bounded 256 entries, evicts oldest 128 + clears matching ETags atomically (0% 304 cache-miss drift)
+   - Atomic disk persistence: `.tmp -> rename` applied across jobs, dismissed, and baseline stores

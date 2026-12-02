@@ -65,15 +65,14 @@ function findProjectForReview(
 ): ProjectConfig | null {
   const normRepo = normalizeRepoKey(item.request.repo_url);
   const repoLeaf = normRepo.split("/").pop() ?? "";
+  if (!repoLeaf) return null;
   return (
     projects.find(
       (p) =>
         p.name.toLowerCase() === repoLeaf ||
         p.repo_path.toLowerCase().endsWith(`/${repoLeaf}`) ||
         p.repo_path.toLowerCase().endsWith(`\\${repoLeaf}`)
-    ) ??
-    projects[0] ??
-    null
+    ) ?? null
   );
 }
 

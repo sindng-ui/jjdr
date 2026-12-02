@@ -112,7 +112,15 @@ impl AutoReviewBaselineStore {
             skipped_keys,
         };
         if let Ok(json) = serde_json::to_string_pretty(&payload) {
-            let _ = fs::write(&self.path, json);
+            let tmp_path = self.path.with_extension("json.tmp");
+            if fs::write(&tmp_path, &json).is_ok() {
+                if fs::rename(&tmp_path, &self.path).is_err() {
+                    let _ = fs::write(&self.path, &json);
+                    let _ = fs::remove_file(&tmp_path);
+                }
+            } else {
+                let _ = fs::write(&self.path, &json);
+            }
         }
     }
 }

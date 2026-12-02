@@ -93,6 +93,8 @@ export const ZenIncomingReviewCard = React.memo(
       job.phase === "ready_for_ack" ||
       job.phase === "acked" ||
       job.phase === "failed";
+    const isFirstRoundFailedRetry =
+      job.phase === "failed" && !job.is_rereview && (job.review_round ?? 1) <= 1;
     const evidenceBadge =
       job.phase === "ready_for_ack" || job.phase === "acked"
         ? formatCompletionEvidenceBadge(job.completion_evidence)
@@ -270,6 +272,8 @@ export const ZenIncomingReviewCard = React.memo(
               title={
                 hasInFlightForSamePr
                   ? "이 PR의 리뷰가 이미 진행 중입니다"
+                  : isFirstRoundFailedRetry
+                  ? "실패한 1회차 리뷰를 최신 커밋 기준으로 다시 실행합니다"
                   : "최신 커밋 기준으로 재-리뷰 프롬프트와 회차별 모델을 적용해 다시 리뷰합니다"
               }
               className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
@@ -278,7 +282,7 @@ export const ZenIncomingReviewCard = React.memo(
               <RefreshCw
                 className={`w-3 h-3 ${isRerunning ? "animate-spin" : ""}`}
               />
-              <span>Re-Review</span>
+              <span>{isFirstRoundFailedRetry ? "Retry" : "Re-Review"}</span>
             </button>
           )}
           {job.phase === "ready_for_ack" && (

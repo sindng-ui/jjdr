@@ -208,3 +208,32 @@ fn evicting_old_acked_history_removes_archived_report_file() {
     assert!(!Path::new(&oldest_archived).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn atomic_claim_prevents_double_launch_and_enforces_worker_caps() {
+    let dir = std::env::temp_dir().join(format!("jjdr_jobs_claim_{}", Uuid::new_v4()));
+    let mut store = AutoReviewJobStore::load(&dir);
+    store.upsert(mk_job("q1", "p1", 1, "sha1", AutoReviewJobPhase::Queued, 100));
+    store.upsert(mk_job("q2", "p1", 2, "sha2", AutoReviewJobPhase::Queued, 200));
+
+    // First caller claims q1 -> transitions to CreatingWt atomically
+    let claimed = store
+        .try_claim_for_launch("q1", 1, 1, 500)
+        .expect("q1 claimed");
+    assert_eq!(claimed.phase, AutoReviewJobPhase::CreatingWt);
+
+    // Second concurrent caller for q1 MUST fail (already CreatingWt)
+    assert!(store.try_claim_for_launch("q1", 3, 3, 501).is_none());
+
+    // Queue dispatcher under global_cap=1 MUST NOT exceed cap while q1 is CreatingWt
+    assert!(store.try_claim_next_queued(1, 1, 502).is_none());
+
+    // Under global_cap=2, per_project_cap=2, next FIFO job q2 is claimed atomically
+    let claimed2 = store
+        .try_claim_next_queued(2, 2, 503)
+        .expect("q2 claimed");
+    assert_eq!(claimed2.request_id, "q2");
+    assert_eq!(claimed2.phase, AutoReviewJobPhase::CreatingWt);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

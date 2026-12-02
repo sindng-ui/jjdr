@@ -1,0 +1,302 @@
+#[cfg(not(test))]
+use std::collections::HashMap;
+
+#[cfg(not(test))]
+use chrono::Utc;
+#[cfg(not(test))]
+use tauri::{AppHandle, Emitter};
+#[cfg(not(test))]
+use tracing::{info, warn};
+
+use crate::store::projects::PersistenceStore;
+use crate::store::team_settings::TeamOrchestrationSettings;
+#[cfg(not(test))]
+use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
+#[cfg(not(test))]
+use crate::team::github_api::GhRestPull;
+use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred_github_host};
+#[cfg(not(test))]
+use crate::team::marker::parse_jjdr_review_marker;
+use crate::team::poller::GithubReviewPoller;
+#[cfg(not(test))]
+use crate::team::poller::PollerOrchestratorEvent;
+#[cfg(not(test))]
+use crate::team::poller_cache::{
+    classify_dropped_pr_detail, fetch_pr_reviews_with_cache, DroppedPrVerifyOutcome,
+};
+#[cfg(not(test))]
+use crate::team::poller_classifier::should_cancel_dropped_incoming_review;
+use crate::team::remotes::{
+    scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
+};
+use crate::team::types::{normalize_github_id, GithubTestResult};
+
+fn effective_host_override<'a>(
+    host_override: Option<&'a str>,
+    team: &'a TeamOrchestrationSettings,
+) -> Option<&'a str> {
+    host_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let saved = team.github_host_override.trim();
+            (!saved.is_empty()).then_some(saved)
+        })
+}
+
+impl GithubReviewPoller {
+    pub async fn detect_github_id(&self, store: &PersistenceStore) -> Result<String, String> {
+        self.detect_github_id_with_host(store, None).await
+    }
+
+    pub async fn detect_github_id_with_host(
+        &self,
+        store: &PersistenceStore,
+        host_override: Option<&str>,
+    ) -> Result<String, String> {
+        let projects = store.list_projects().await;
+        let scanned = scan_project_remotes(&projects).await;
+        let local_repos = urls_from_scanned_remotes(&scanned);
+        let team = store.get_settings().await.team;
+        let effective_host = effective_host_override(host_override, &team);
+
+        let detected = detect_github_id_via_gh_with_host(&local_repos, effective_host).await?;
+        let repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&detected)).await;
+        *self.detected_github_id.write().await = Some(detected.clone());
+        {
+            let mut snap = self.snapshot.write().await;
+            snap.github_id = Some(detected.clone());
+            snap.watched_repos = repos;
+        }
+        Ok(detected)
+    }
+
+    pub async fn resolve_github_id(
+        &self,
+        team: &TeamOrchestrationSettings,
+        repos: &[String],
+    ) -> Result<String, String> {
+        if let Some(manual) = normalize_github_id(&team.github_id_override) {
+            return Ok(manual);
+        }
+        if let Some(cached) = self.detected_github_id.read().await.clone() {
+            return Ok(cached);
+        }
+        let host = (!team.github_host_override.trim().is_empty())
+            .then_some(team.github_host_override.as_str());
+        let detected = detect_github_id_via_gh_with_host(repos, host).await?;
+        *self.detected_github_id.write().await = Some(detected.clone());
+        Ok(detected)
+    }
+
+    pub async fn test_github_connection(&self, store: &PersistenceStore) -> GithubTestResult {
+        self.test_github_connection_with_host(store, None).await
+    }
+
+    pub async fn test_github_connection_with_host(
+        &self,
+        store: &PersistenceStore,
+        host_override: Option<&str>,
+    ) -> GithubTestResult {
+        let projects = store.list_projects().await;
+        let scanned = scan_project_remotes(&projects).await;
+        let local_repos = urls_from_scanned_remotes(&scanned);
+        let team = store.get_settings().await.team;
+        let effective_host = effective_host_override(host_override, &team);
+
+        let gh_id = if local_repos.is_empty() {
+            None
+        } else if let Some(manual) = normalize_github_id(&team.github_id_override) {
+            Some(manual)
+        } else if let Some(cached) = self.detected_github_id.read().await.clone() {
+            Some(cached)
+        } else {
+            detect_github_id_via_gh_with_host(&local_repos, effective_host)
+                .await
+                .ok()
+        };
+        let watched = urls_from_scanned_remotes_with_forks(&scanned, gh_id.as_deref()).await;
+        let preferred_host = resolve_preferred_github_host(effective_host, &watched).await;
+        let res = self.api.test_connection(&preferred_host, watched.len()).await;
+        if let Some(ref login) = res.github_id {
+            *self.detected_github_id.write().await = Some(login.clone());
+        }
+        res
+    }
+}
+
+#[cfg(not(test))]
+impl GithubReviewPoller {
+    pub(crate) fn seed_repo_baseline_if_needed(
+        &self,
+        repo_url: &str,
+        pulls: &[GhRestPull],
+        github_id: &str,
+        cutoff_ms: i64,
+    ) {
+        let mut bl = self.baseline.lock().unwrap_or_else(|e| e.into_inner());
+        if bl.is_repo_seeded(repo_url) {
+            return;
+        }
+        let mut seeded_count = 0usize;
+        for pr in pulls {
+            let requested_me = pr.requested_reviewers.iter().any(|u| {
+                normalize_github_id(&u.login).as_deref() == Some(github_id)
+            });
+            if !requested_me {
+                continue;
+            }
+            let is_clearly_post_enable = pr
+                .body
+                .as_deref()
+                .and_then(parse_jjdr_review_marker)
+                .map(|m| m.effective_ts_for(github_id) > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS)
+                .unwrap_or(false);
+            if !is_clearly_post_enable {
+                bl.record_skipped(repo_url, pr.number, &pr.head.sha);
+                seeded_count += 1;
+            }
+        }
+        bl.mark_repo_seeded(repo_url);
+        if seeded_count > 0 {
+            info!(
+                "Seeded Auto-Review enable baseline for {} ({} pre-existing PR(s) skipped)",
+                repo_url, seeded_count
+            );
+        }
+    }
+
+    /// Reconcile PRs that dropped from top-30 `requested_reviewers`.
+    /// When a PR is absent from top-30 (`open_pr == None`), runs a one-shot `fetch_pr_detail`
+    /// check so active PRs pushed to #31+ in busy repos are NEVER falsely cancelled.
+    pub(crate) async fn reconcile_dropped_requested_prs(
+        &self,
+        mut current_requested_prs: HashMap<(String, u64), String>,
+        github_id: &str,
+    ) {
+        let removed: Vec<((String, u64), String)> = {
+            let mut seen = self.seen_requested_prs.lock().unwrap_or_else(|e| e.into_inner());
+            let dropped: Vec<((String, u64), String)> = seen
+                .iter()
+                .filter(|(pair, _)| !current_requested_prs.contains_key(*pair))
+                .map(|(pair, sha)| (pair.clone(), sha.clone()))
+                .collect();
+            *seen = current_requested_prs.clone();
+            dropped
+        };
+
+        let mut keep_alive: Vec<((String, u64), String)> = Vec::new();
+        for ((repo_url, pr_number), tracked_sha) in removed {
+            let mut open_pr = self
+                .pulls_by_repo
+                .read()
+                .await
+                .get(&repo_url)
+                .and_then(|list| list.iter().find(|p| p.number == pr_number).cloned());
+
+            if open_pr.is_none() {
+                match self.api.fetch_pr_detail(&repo_url, pr_number).await {
+                    Ok(detail) => match classify_dropped_pr_detail(&detail, github_id) {
+                        DroppedPrVerifyOutcome::StillOpenAndRequested => {
+                            info!(
+                                "PR #{} ({}) is still open and requesting @{} (pushed past top-30); keeping alive",
+                                pr_number, repo_url, github_id
+                            );
+                            keep_alive.push(((repo_url, pr_number), detail.head.sha));
+                            continue;
+                        }
+                        DroppedPrVerifyOutcome::OpenButUnrequested => {
+                            open_pr = Some(detail);
+                        }
+                        DroppedPrVerifyOutcome::ClosedOrMerged => {}
+                    },
+                    Err(err) => {
+                        warn!(
+                            "Skipping cancel for PR #{} ({}) due to detail check error: {}",
+                            pr_number, repo_url, err
+                        );
+                        keep_alive.push(((repo_url, pr_number), tracked_sha));
+                        continue;
+                    }
+                }
+            }
+
+            if let Some(ref pr) = open_pr {
+                let Ok(reviews) = fetch_pr_reviews_with_cache(
+                    &self.api,
+                    &self.reviews_cache,
+                    &repo_url,
+                    pr_number,
+                )
+                .await
+                else {
+                    keep_alive.push(((repo_url, pr_number), tracked_sha));
+                    continue;
+                };
+                if !should_cancel_dropped_incoming_review(
+                    Some(pr),
+                    &reviews,
+                    github_id,
+                    Some(&tracked_sha),
+                ) {
+                    info!(
+                        "PR #{} ({}) removed @{} from requested_reviewers after review submission; keeping local review job intact",
+                        pr_number, repo_url, github_id
+                    );
+                    continue;
+                }
+            }
+
+            info!(
+                "PR #{} ({}) no longer requests @{}; cancelling local in-flight review",
+                pr_number, repo_url, github_id
+            );
+            if let Ok(guard) = self.orchestrator_tx.lock() {
+                if let Some(ref tx) = *guard {
+                    let _ = tx.send(PollerOrchestratorEvent::ReviewCancelled {
+                        repo_url,
+                        pr_number,
+                        reason: "PR closed or review request removed on GitHub".to_string(),
+                    });
+                }
+            }
+        }
+
+        if !keep_alive.is_empty() {
+            for (k, v) in keep_alive {
+                current_requested_prs.insert(k, v);
+            }
+            let mut seen = self.seen_requested_prs.lock().unwrap_or_else(|e| e.into_inner());
+            *seen = current_requested_prs;
+        }
+    }
+
+    pub(crate) async fn update_snapshot_state(
+        &self,
+        app: &AppHandle,
+        team: &TeamOrchestrationSettings,
+        state: &str,
+        github_id: Option<&str>,
+        watched_repos: Option<Vec<String>>,
+        last_error: Option<String>,
+    ) {
+        {
+            let mut snap = self.snapshot.write().await;
+            snap.enabled = state != "disabled" && team.enabled;
+            snap.state = state.to_string();
+            if let Some(id) = github_id {
+                snap.github_id = Some(id.to_string());
+            }
+            if let Some(repos) = watched_repos {
+                snap.watched_repos = repos;
+            }
+            snap.poll_interval_secs = team.effective_poll_interval_secs();
+            if state != "disabled" {
+                snap.last_poll_ms = Some(Utc::now().timestamp_millis());
+            }
+            snap.last_error = last_error;
+        }
+        let snap = self.snapshot().await;
+        let _ = app.emit_to("main", "jjdr:team-state-changed", snap);
+    }
+}

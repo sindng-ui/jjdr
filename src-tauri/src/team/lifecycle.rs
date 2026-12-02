@@ -12,7 +12,7 @@ use tracing::{info, warn};
 #[cfg(not(test))]
 use crate::git::worktree::{normalize_path, remove_worktree};
 #[cfg(not(test))]
-use crate::team::jobs::{pick_next_queued_job, AutoReviewJob, AutoReviewJobPhase};
+use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
@@ -245,15 +245,17 @@ impl AutoReviewOrchestrator {
             if !team.enabled || team.auto_review_paused {
                 return;
             }
-            let next_id = orch.jobs.lock().ok().and_then(|g| {
-                pick_next_queued_job(
-                    g.jobs(),
+            let now = Utc::now().timestamp_millis();
+            let claimed_id = orch.jobs.lock().ok().and_then(|mut g| {
+                g.try_claim_next_queued(
                     team.global_max_auto_review_workers,
                     team.per_project_max_workers,
+                    now,
                 )
-                .map(|j| j.request_id.clone())
+                .map(|j| j.request_id)
             });
-            if let Some(id) = next_id {
+            if let Some(id) = claimed_id {
+                orch.emit_jobs(&app_next);
                 orch.launch_job(&app_next, &id, false, None).await;
             }
         });

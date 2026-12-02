@@ -1,0 +1,234 @@
+use std::collections::HashMap;
+
+#[cfg(not(test))]
+use tokio::sync::RwLock;
+
+#[cfg(not(test))]
+use crate::team::github_api::EtagFetch;
+use crate::team::github_api::{pr_reviews_endpoint_url, GhRestReview, GithubApiClient};
+
+/// Bounded capacity for cached per-PR review lists (synchronized with ETag eviction).
+pub const MAX_CACHED_PR_REVIEWS: usize = 256;
+
+/// Bounded LRU-approximate cache for `(repo_url, pr_number) -> Vec<GhRestReview>`.
+///
+/// Unlike a naive `HashMap::clear()`, evicts only the oldest half when exceeding capacity AND
+/// returns the evicted `(repo_url, pr_number)` keys so the caller clears their matching ETags
+/// in `GithubApiClient`, preventing HTTP 304 cache-miss bugs.
+#[derive(Default)]
+pub struct PrReviewCache {
+    seq: u64,
+    entries: HashMap<(String, u64), (u64, Vec<GhRestReview>)>,
+}
+
+impl PrReviewCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&mut self, key: &(String, u64)) -> Option<Vec<GhRestReview>> {
+        self.seq = self.seq.wrapping_add(1);
+        let next_seq = self.seq;
+        let entry = self.entries.get_mut(key)?;
+        entry.0 = next_seq;
+        Some(entry.1.clone())
+    }
+
+    /// Insert or update reviews for `key`, returning any evicted `(repo_url, pr_number)` keys
+    /// whose ETags should also be cleared from `GithubApiClient`.
+    pub fn insert(
+        &mut self,
+        key: (String, u64),
+        reviews: Vec<GhRestReview>,
+    ) -> Vec<(String, u64)> {
+        let mut evicted = Vec::new();
+        if self.entries.len() >= MAX_CACHED_PR_REVIEWS && !self.entries.contains_key(&key) {
+            let mut order: Vec<(u64, (String, u64))> = self
+                .entries
+                .iter()
+                .map(|(k, (s, _))| (*s, k.clone()))
+                .collect();
+            order.sort_by_key(|(s, _)| *s);
+            let drop_count = MAX_CACHED_PR_REVIEWS / 2;
+            for (_, old_key) in order.into_iter().take(drop_count) {
+                if self.entries.remove(&old_key).is_some() {
+                    evicted.push(old_key);
+                }
+            }
+        }
+        self.seq = self.seq.wrapping_add(1);
+        self.entries.insert(key, (self.seq, reviews));
+        evicted
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Clear matching GitHub ETag entries for any evicted `(repo_url, pr_number)` cache entries.
+pub fn clear_etags_for_evicted_reviews(api: &GithubApiClient, evicted: &[(String, u64)]) {
+    for (repo_url, pr_number) in evicted {
+        if let Some(url) = pr_reviews_endpoint_url(repo_url, *pr_number) {
+            api.clear_etag_for_url(&url);
+        }
+    }
+}
+
+/// Fetch PR reviews with synchronized ETag + LRU cache.
+/// Returns `Err` on network/HTTP failures (when no cached entry exists) so callers never mistake
+/// a transient API failure for an empty review list.
+#[cfg(not(test))]
+pub async fn fetch_pr_reviews_with_cache(
+    api: &GithubApiClient,
+    cache: &RwLock<PrReviewCache>,
+    repo_url: &str,
+    pr_number: u64,
+) -> Result<Vec<GhRestReview>, String> {
+    let key = (repo_url.to_string(), pr_number);
+    match api.fetch_pr_reviews_with_etag(repo_url, pr_number, true).await {
+        Ok(EtagFetch::Modified(list)) => {
+            let evicted = {
+                let mut guard = cache.write().await;
+                guard.insert(key, list.clone())
+            };
+            if !evicted.is_empty() {
+                clear_etags_for_evicted_reviews(api, &evicted);
+            }
+            Ok(list)
+        }
+        Ok(EtagFetch::NotModified) => {
+            if let Some(cached) = cache.write().await.get(&key) {
+                return Ok(cached);
+            }
+            // Rare race: ETag survived while cache was cleared -> clear ETag and fetch fresh once
+            if let Some(url) = pr_reviews_endpoint_url(repo_url, pr_number) {
+                api.clear_etag_for_url(&url);
+            }
+            match api.fetch_pr_reviews_with_etag(repo_url, pr_number, false).await? {
+                EtagFetch::Modified(list) => {
+                    let evicted = {
+                        let mut guard = cache.write().await;
+                        guard.insert(key, list.clone())
+                    };
+                    if !evicted.is_empty() {
+                        clear_etags_for_evicted_reviews(api, &evicted);
+                    }
+                    Ok(list)
+                }
+                EtagFetch::NotModified => Ok(Vec::new()),
+            }
+        }
+        Err(err) => {
+            // Fall back to previously cached reviews if available, else propagate error safely
+            if let Some(cached) = cache.write().await.get(&key) {
+                Ok(cached)
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
+/// Pure decision helper for a previously tracked PR that disappeared from the top-30 open pulls
+/// list: inspects a one-shot `GET /pulls/{n}` detail response to distinguish genuine close/unrequest
+/// from simply being pushed past page 1 (>30 active open PRs in a busy repo).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DroppedPrVerifyOutcome {
+    /// Still open and still requesting `my_github_id` -> pushed off page 1 (>30 open PRs); DO NOT cancel!
+    StillOpenAndRequested,
+    /// Open, no longer requesting `my_github_id` -> check if I just submitted a review before cancelling.
+    OpenButUnrequested,
+    /// PR is closed or merged -> safe to cancel (subject to report safety net in lifecycle).
+    ClosedOrMerged,
+}
+
+pub fn classify_dropped_pr_detail(
+    pr: &crate::team::github_api::GhRestPull,
+    my_github_id: &str,
+) -> DroppedPrVerifyOutcome {
+    if !pr.state.eq_ignore_ascii_case("open") {
+        return DroppedPrVerifyOutcome::ClosedOrMerged;
+    }
+    let still_requested = pr.requested_reviewers.iter().any(|u| {
+        crate::team::types::normalize_github_id(&u.login).as_deref() == Some(my_github_id)
+    });
+    if still_requested {
+        DroppedPrVerifyOutcome::StillOpenAndRequested
+    } else {
+        DroppedPrVerifyOutcome::OpenButUnrequested
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::team::github_api::{GhRestBranchRef, GhRestPull, GhRestUser};
+
+    #[test]
+    fn evicts_oldest_half_and_returns_evicted_keys_for_etag_sync() {
+        let mut cache = PrReviewCache::new();
+        for i in 0..MAX_CACHED_PR_REVIEWS {
+            let evicted = cache.insert(("github.corp.com/org/app".into(), i as u64), vec![]);
+            assert!(evicted.is_empty());
+        }
+        assert_eq!(cache.len(), MAX_CACHED_PR_REVIEWS);
+
+        // Touch PR #0 so it becomes newest and survives eviction
+        assert!(cache.get(&("github.corp.com/org/app".into(), 0)).is_some());
+
+        // Inserting one more evicts half (128 oldest entries, excluding #0)
+        let evicted = cache.insert(
+            ("github.corp.com/org/app".into(), 999),
+            vec![],
+        );
+        assert_eq!(evicted.len(), MAX_CACHED_PR_REVIEWS / 2);
+        assert!(!evicted.iter().any(|(_, n)| *n == 0));
+        assert!(cache.get(&("github.corp.com/org/app".into(), 0)).is_some());
+        assert!(cache.get(&("github.corp.com/org/app".into(), 999)).is_some());
+        assert_eq!(cache.len(), (MAX_CACHED_PR_REVIEWS / 2) + 1);
+    }
+
+    #[test]
+    fn distinguishes_30_plus_overflow_open_pr_from_closed_or_unrequested() {
+        let mk_pr = |state: &str, reviewers: &[&str]| GhRestPull {
+            number: 31,
+            html_url: "https://github.corp.com/org/app/pull/31".into(),
+            title: "Busy repo PR".into(),
+            body: None,
+            state: state.into(),
+            draft: false,
+            created_at: String::new(),
+            updated_at: String::new(),
+            user: None,
+            base: GhRestBranchRef::default(),
+            head: GhRestBranchRef::default(),
+            labels: vec![],
+            requested_reviewers: reviewers
+                .iter()
+                .map(|r| GhRestUser {
+                    login: (*r).into(),
+                    name: None,
+                    avatar_url: None,
+                })
+                .collect(),
+        };
+
+        assert_eq!(
+            classify_dropped_pr_detail(&mk_pr("open", &["Bob"]), "bob"),
+            DroppedPrVerifyOutcome::StillOpenAndRequested
+        );
+        assert_eq!(
+            classify_dropped_pr_detail(&mk_pr("open", &["alice"]), "bob"),
+            DroppedPrVerifyOutcome::OpenButUnrequested
+        );
+        assert_eq!(
+            classify_dropped_pr_detail(&mk_pr("closed", &["bob"]), "bob"),
+            DroppedPrVerifyOutcome::ClosedOrMerged
+        );
+    }
+}

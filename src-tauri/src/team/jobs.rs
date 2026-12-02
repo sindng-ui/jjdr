@@ -245,6 +245,43 @@ impl AutoReviewJobStore {
         Some(removed)
     }
 
+    /// Atomically claim a specific `Queued` job by transitioning it to `CreatingWt` inside the
+    /// single journal lock only if both global and per-project caps have capacity.
+    /// Prevents TOCTOU double-launches across concurrent poller / manual rerun / queue dispatchers.
+    pub fn try_claim_for_launch(
+        &mut self,
+        request_id: &str,
+        global_cap: u32,
+        per_project_cap: u32,
+        now_ms: i64,
+    ) -> Option<AutoReviewJob> {
+        let idx = self
+            .jobs
+            .iter()
+            .position(|j| j.request_id == request_id && j.phase == AutoReviewJobPhase::Queued)?;
+        let project_id = self.jobs[idx].project_id.clone();
+        if !can_start_job(&self.jobs, &project_id, global_cap, per_project_cap) {
+            return None;
+        }
+        self.jobs[idx].phase = AutoReviewJobPhase::CreatingWt;
+        self.jobs[idx].updated_ms = now_ms;
+        let claimed = self.jobs[idx].clone();
+        self.persist();
+        Some(claimed)
+    }
+
+    /// Atomically pick and claim the earliest FIFO `Queued` job that fits under both caps.
+    pub fn try_claim_next_queued(
+        &mut self,
+        global_cap: u32,
+        per_project_cap: u32,
+        now_ms: i64,
+    ) -> Option<AutoReviewJob> {
+        let next_id = pick_next_queued_job(&self.jobs, global_cap, per_project_cap)
+            .map(|j| j.request_id.clone())?;
+        self.try_claim_for_launch(&next_id, global_cap, per_project_cap, now_ms)
+    }
+
     pub fn persist(&self) {
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);

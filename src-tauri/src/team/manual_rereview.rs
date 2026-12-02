@@ -11,8 +11,6 @@ use tracing::info;
 #[cfg(not(test))]
 use crate::team::github_api::GithubApiClient;
 use crate::team::github_api::GhRestReview;
-#[cfg(not(test))]
-use crate::team::jobs::can_start_job;
 use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::model_routing::resolve_worker_spec_for_round;
@@ -23,14 +21,15 @@ use crate::team::rereview::{
 };
 use crate::team::types::make_github_request_id;
 
-/// Deterministic plan for a manually triggered re-review job.
+/// Deterministic plan for a manually triggered retry or follow-up re-review job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManualRereviewPlan {
+    pub is_rereview: bool,
     pub review_round: u32,
     pub previous_reviewed_sha: Option<String>,
 }
 
-/// Generate a collision-free request ID for a manually re-triggered re-review so existing
+/// Generate a collision-free request ID for a manually re-triggered review/re-review so existing
 /// `Acked` history entries and archived Markdown reports for the same SHA are never overwritten.
 pub fn make_manual_rereview_request_id(
     repo_url: &str,
@@ -41,13 +40,11 @@ pub fn make_manual_rereview_request_id(
 ) -> String {
     let base = make_github_request_id(repo_url, pr_number, head_sha);
     let ts_suffix = now_ms.unsigned_abs() % 1_000_000_000;
-    format!("{}:r{}-{}", base, review_round.max(2), ts_suffix)
+    format!("{}:r{}-{}", base, review_round.max(1), ts_suffix)
 }
 
-/// Compute the next re-review round (>= 2) and previous reviewed SHA by combining:
-/// 1. GitHub PR reviews by `my_github_id` (if fetched),
-/// 2. Local completed (`ReadyForAck`/`Acked`) auto-review jobs for the same PR,
-/// 3. The source `base_job.review_round` (guaranteeing monotonic round progression).
+/// Compute the next review round and whether to use the first-review prompt (retrying a failed
+/// round-1 job with zero prior completed reviews) or the re-review prompt (`round >= 2`).
 pub fn compute_manual_rereview_plan(
     base_job: &AutoReviewJob,
     all_jobs: &[AutoReviewJob],
@@ -72,6 +69,7 @@ pub fn compute_manual_rereview_plan(
         .filter(|j| {
             j.repo_url.eq_ignore_ascii_case(&base_job.repo_url)
                 && j.pr_number == base_job.pr_number
+                && j.review_verified != Some(false)
                 && matches!(
                     j.phase,
                     AutoReviewJobPhase::ReadyForAck | AutoReviewJobPhase::Acked
@@ -84,7 +82,8 @@ pub fn compute_manual_rereview_plan(
     let base_completed_round = if matches!(
         base_job.phase,
         AutoReviewJobPhase::ReadyForAck | AutoReviewJobPhase::Acked
-    ) {
+    ) && base_job.review_verified != Some(false)
+    {
         base_job.review_round.max(1)
     } else {
         base_job.review_round.saturating_sub(1)
@@ -94,6 +93,16 @@ pub fn compute_manual_rereview_plan(
         .previous_review_count
         .max(max_local_round)
         .max(base_completed_round);
+
+    // Failed round-1 job with no prior completed/submitted reviews retries as a fresh round-1 review!
+    if base_job.phase == AutoReviewJobPhase::Failed && prior_rounds == 0 {
+        return ManualRereviewPlan {
+            is_rereview: false,
+            review_round: 1,
+            previous_reviewed_sha: None,
+        };
+    }
+
     let review_round = prior_rounds.saturating_add(1).max(2);
 
     let previous_reviewed_sha = merged.previous_reviewed_sha.or_else(|| {
@@ -102,6 +111,7 @@ pub fn compute_manual_rereview_plan(
     });
 
     ManualRereviewPlan {
+        is_rereview: true,
         review_round,
         previous_reviewed_sha,
     }
@@ -148,6 +158,15 @@ impl AutoReviewOrchestrator {
 
         // Refresh latest PR head SHA & title from GitHub (non-fatal fallback to existing job metadata)
         let fresh_pr = api.fetch_pr_detail(&base_job.repo_url, base_job.pr_number).await.ok();
+        if let Some(ref pr) = fresh_pr {
+            let state = pr.state.trim();
+            if !state.is_empty() && !state.eq_ignore_ascii_case("open") {
+                return Err(format!(
+                    "PR #{}은 이미 {} 상태여서 재-리뷰를 실행할 수 없습니다.",
+                    base_job.pr_number, state
+                ));
+            }
+        }
         let target_head_sha = fresh_pr
             .as_ref()
             .map(|p| p.head.sha.trim())
@@ -252,7 +271,7 @@ impl AutoReviewOrchestrator {
             last_error: None,
             created_ms: now,
             updated_ms: now,
-            is_rereview: true,
+            is_rereview: plan.is_rereview,
             review_round: plan.review_round,
             previous_reviewed_sha: plan.previous_reviewed_sha,
             requested_at_ms: now,
@@ -260,27 +279,30 @@ impl AutoReviewOrchestrator {
             completion_evidence: None,
         };
 
-        let should_launch_now = {
+        let claimed_job = {
             let mut guard = self
                 .jobs
                 .lock()
                 .map_err(|_| "Auto-review job lock poisoned".to_string())?;
             guard.upsert(new_job.clone());
-            can_start_job(
-                guard.jobs(),
-                &new_job.project_id,
+            guard.try_claim_for_launch(
+                &new_request_id,
                 team.global_max_auto_review_workers,
                 team.per_project_max_workers,
+                now,
             )
         };
+        let should_launch_now = claimed_job.is_some();
+        let returned_job = claimed_job.unwrap_or(new_job);
         self.emit_jobs(app);
 
         info!(
-            "Manual re-review triggered for PR #{} -> round #{} (agent={}, model={}, launch_now={})",
-            new_job.pr_number,
-            new_job.review_round,
-            new_job.agent_id,
-            if new_job.model.is_empty() { "default" } else { &new_job.model },
+            "Manual {} triggered for PR #{} -> round #{} (agent={}, model={}, launch_now={})",
+            if returned_job.is_rereview { "re-review" } else { "retry" },
+            returned_job.pr_number,
+            returned_job.review_round,
+            returned_job.agent_id,
+            if returned_job.model.is_empty() { "default" } else { &returned_job.model },
             should_launch_now
         );
 
@@ -294,7 +316,7 @@ impl AutoReviewOrchestrator {
             });
         }
 
-        Ok(new_job)
+        Ok(returned_job)
     }
 }
 
@@ -398,7 +420,21 @@ mod tests {
             "sha_v4",
         );
         assert_eq!(plan4.review_round, 4);
+        assert!(plan4.is_rereview);
         assert_eq!(plan4.previous_reviewed_sha.as_deref(), Some("sha_v3"));
+
+        // Retrying a failed round-1 job with zero prior reviews stays round-1 (`is_rereview = false`)
+        let failed_r1 = mk_job("f1", "sha_v1", AutoReviewJobPhase::Failed, 1, 100);
+        let retry_plan = compute_manual_rereview_plan(
+            &failed_r1,
+            &[failed_r1.clone()],
+            &[],
+            Some("bob"),
+            "sha_v1",
+        );
+        assert!(!retry_plan.is_rereview);
+        assert_eq!(retry_plan.review_round, 1);
+        assert_eq!(retry_plan.previous_reviewed_sha, None);
     }
 
     #[test]

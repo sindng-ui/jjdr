@@ -106,7 +106,9 @@ export const ZenIncomingReviewsColumn = React.memo(
             ? `${started.agent_id} · ${started.model}`
             : started.agent_id;
           showToast(
-            `PR #${started.pr_number} 재-리뷰 #${round} 시작 (${spec})`,
+            started.is_rereview
+              ? `PR #${started.pr_number} 재-리뷰 #${round} 시작 (${spec})`
+              : `PR #${started.pr_number} 1회차 리뷰 재시도 시작 (${spec})`,
             "success",
             2600
           );

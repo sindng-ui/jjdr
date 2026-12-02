@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use crate::team::types::{normalize_github_id, normalize_repo_list, normalize_repo_url};
 use serde::Deserialize;
@@ -8,11 +9,13 @@ use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-use crate::git::inspect::build_git_command;
+use crate::git::inspect::{build_git_command, normalize_path};
 use crate::store::projects::ProjectConfig;
 use crate::team::identity::extract_host_from_normalized_repo;
 
 const MAX_FORK_CACHE_ENTRIES: usize = 256;
+const MAX_REMOTE_CACHE_ENTRIES: usize = 64;
+const REMOTE_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const REMOTE_SCAN_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +56,25 @@ struct GhParentOwnerObj {
 fn fork_parent_cache() -> &'static RwLock<HashMap<String, Option<String>>> {
     static CACHE: OnceLock<RwLock<HashMap<String, Option<String>>>> = OnceLock::new();
     CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn project_remotes_cache() -> &'static RwLock<HashMap<String, (Instant, Vec<GitRemoteEntry>)>> {
+    static CACHE: OnceLock<RwLock<HashMap<String, (Instant, Vec<GitRemoteEntry>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Invalidate cached `git remote -v` entries for a single repo (or all repos when `None`).
+pub fn invalidate_project_remotes_cache(repo_path: Option<&str>) {
+    let Ok(mut guard) = project_remotes_cache().write() else {
+        return;
+    };
+    if let Some(path) = repo_path {
+        let key = normalize_path(path);
+        guard.remove(&key);
+    } else {
+        guard.clear();
+    }
 }
 
 /// Parse `git remote -v` output into deduplicated remotes (preferring `(fetch)` URLs),
@@ -228,11 +250,21 @@ pub fn parse_gh_parent_repo(stdout: &[u8], fallback_host: &str) -> Option<String
     }
 }
 
-/// Single `git remote -v` call per repo (same 1-process cost as `git remote get-url origin`).
+/// Single `git remote -v` call per repo with 5-minute TTL cache (0 `git.exe` spawns on
+/// steady-state 60s poll ticks, avoiding Windows Defender CPU spikes across multi-project setups).
 pub async fn list_project_remotes(repo_path: &Path) -> Vec<GitRemoteEntry> {
     if !repo_path.exists() {
         return Vec::new();
     }
+    let cache_key = normalize_path(&repo_path.to_string_lossy());
+    if let Ok(guard) = project_remotes_cache().read() {
+        if let Some((cached_at, entries)) = guard.get(&cache_key) {
+            if cached_at.elapsed() < REMOTE_CACHE_TTL {
+                return entries.clone();
+            }
+        }
+    }
+
     let mut cmd = build_git_command(repo_path);
     cmd.args(["remote", "-v"]);
     let Ok(output) = cmd.output().await else {
@@ -242,7 +274,18 @@ pub async fn list_project_remotes(repo_path: &Path) -> Vec<GitRemoteEntry> {
         return Vec::new();
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_git_remote_v(&stdout)
+    let parsed = parse_git_remote_v(&stdout);
+
+    if let Ok(mut guard) = project_remotes_cache().write() {
+        if guard.len() >= MAX_REMOTE_CACHE_ENTRIES && !guard.contains_key(&cache_key) {
+            guard.retain(|_, (ts, _)| ts.elapsed() < REMOTE_CACHE_TTL);
+            if guard.len() >= MAX_REMOTE_CACHE_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(cache_key, (Instant::now(), parsed.clone()));
+    }
+    parsed
 }
 
 /// Cached one-shot fork parent lookup via `gh repo view <origin> --json parent`.

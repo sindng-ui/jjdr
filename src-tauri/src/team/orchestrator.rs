@@ -32,7 +32,7 @@ use crate::team::dismissed::DismissedReviewStore;
 use crate::team::github_api::GithubApiClient;
 #[cfg(not(test))]
 use crate::team::jobs::{
-    can_start_job, count_queued_jobs, decide_incoming_job_action, find_superseded_request_ids,
+    count_queued_jobs, decide_incoming_job_action, find_superseded_request_ids,
     make_rerequest_job_id, AutoReviewJob, AutoReviewJobPhase, AutoReviewJobStore,
     IncomingJobDecision,
 };
@@ -414,22 +414,27 @@ impl AutoReviewOrchestrator {
             completion_evidence: None,
         };
 
-        let should_launch_now = {
+        let claimed_for_launch = {
             let Ok(mut guard) = self.jobs.lock() else {
                 return;
             };
             guard.upsert(job);
-            !team.auto_review_paused
-                && can_start_job(
-                    guard.jobs(),
-                    &project.id,
-                    team.global_max_auto_review_workers,
-                    team.per_project_max_workers,
-                )
+            if !team.auto_review_paused {
+                guard
+                    .try_claim_for_launch(
+                        &effective_request_id,
+                        team.global_max_auto_review_workers,
+                        team.per_project_max_workers,
+                        now,
+                    )
+                    .is_some()
+            } else {
+                false
+            }
         };
         self.emit_jobs(app);
 
-        if should_launch_now {
+        if claimed_for_launch {
             self.launch_job(app, &effective_request_id, false, None)
                 .await;
         }
