@@ -101,12 +101,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   show_merge_overlap: true,
   bg_overlay_enabled: false,
   bg_overlay_position: "top_center",
-  prompt_presets: [
-    { id: "test", label: "Run Tests", prompt: "Run the test suite and fix any failures." },
-    { id: "review", label: "Self Review", prompt: "Review your diff carefully for edge cases and performance issues." },
-    { id: "lint", label: "Fix Lint", prompt: "Run lint and typecheck, and fix all errors." },
-    { id: "commit", label: "Commit Msg", prompt: "Summarize all changes concisely and propose a clean commit message." },
-  ],
   skipped_update_version: null,
   team: createDefaultTeamSettings(),
 };

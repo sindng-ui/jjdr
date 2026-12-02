@@ -120,12 +120,6 @@ export interface RepoInspectInfo {
   suggested_setup_commands: string[];
 }
 
-export interface PromptPreset {
-  id: string;
-  label: string;
-  prompt: string;
-}
-
 export type ThemeId = "aurora" | "lounge" | "nordic" | "botanical";
 export type RadarDensity = "comfortable" | "balanced" | "compact";
 export type RootCardMode = "header_chip" | "card" | "hidden";
@@ -271,7 +265,6 @@ export interface AppSettings {
   show_merge_overlap: boolean;
   bg_overlay_enabled?: boolean;
   bg_overlay_position?: BgOverlayPosition;
-  prompt_presets: PromptPreset[];
   skipped_update_version?: string | null;
   symbol_index_enabled?: boolean;
   team?: TeamOrchestrationSettings;

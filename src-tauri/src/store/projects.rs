@@ -79,13 +79,6 @@ pub struct PersistedUiState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PromptPreset {
-    pub id: String,
-    pub label: String,
-    pub prompt: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_theme")]
     pub theme: String,
@@ -105,8 +98,6 @@ pub struct AppSettings {
     pub bg_overlay_enabled: bool,
     #[serde(default = "default_bg_overlay_position")]
     pub bg_overlay_position: String,
-    #[serde(default = "default_presets")]
-    pub prompt_presets: Vec<PromptPreset>,
     #[serde(default)]
     pub skipped_update_version: Option<String>,
     #[serde(default)]
@@ -133,30 +124,6 @@ fn default_stuck_minutes() -> u64 {
 fn default_true() -> bool {
     true
 }
-fn default_presets() -> Vec<PromptPreset> {
-    vec![
-        PromptPreset {
-            id: "test".into(),
-            label: "Run Tests".into(),
-            prompt: "Run the test suite and fix any failures.".into(),
-        },
-        PromptPreset {
-            id: "review".into(),
-            label: "Self Review".into(),
-            prompt: "Review your diff carefully for edge cases, bugs, and performance regressions.".into(),
-        },
-        PromptPreset {
-            id: "lint".into(),
-            label: "Fix Lint".into(),
-            prompt: "Run lint and typecheck, and fix all warnings or errors.".into(),
-        },
-        PromptPreset {
-            id: "commit".into(),
-            label: "Prepare Commit".into(),
-            prompt: "Summarize all changes concisely and propose a clean commit message.".into(),
-        },
-    ]
-}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -170,7 +137,6 @@ impl Default for AppSettings {
             show_merge_overlap: true,
             bg_overlay_enabled: false,
             bg_overlay_position: default_bg_overlay_position(),
-            prompt_presets: default_presets(),
             skipped_update_version: None,
             symbol_index_enabled: false,
             team: TeamOrchestrationSettings::default(),

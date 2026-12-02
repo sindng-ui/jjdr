@@ -78,6 +78,16 @@ describe("zenChillAudio real-audio & winter celesta motion-sync", () => {
         photoAmbient: "ocean",
       })
     ).not.toThrow();
+    expect(() =>
+      engine.syncFrame(10.3, {
+        scene: "glacier_express",
+        mood: "sunset",
+        motion: true,
+        snow: false,
+        volume: 60,
+        photoAmbient: "ocean",
+      })
+    ).not.toThrow();
     expect(() => engine.stop()).not.toThrow();
     expect(() => engine.dispose()).not.toThrow();
   });

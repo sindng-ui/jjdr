@@ -1,5 +1,5 @@
 import React from "react";
-import { Bot, Plus, Terminal, X } from "lucide-react";
+import { Bot, FolderOpen, Plus, Terminal, X } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import { StatusBadge } from "../shared/StatusBadge";
 import {
@@ -15,6 +15,7 @@ interface TerminalSessionTabsProps {
   shellCount: number;
   onSelectTab: (address: string) => void;
   onCloseTab: (address: string) => void;
+  onOpenFolder?: () => void;
   onAddShell: () => void;
   onAddAi: () => void;
 }
@@ -27,6 +28,7 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
   shellCount,
   onSelectTab,
   onCloseTab,
+  onOpenFolder,
   onAddShell,
   onAddAi,
 }: TerminalSessionTabsProps) {
@@ -115,9 +117,20 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
         )}
       </div>
 
-      {/* Right: Instant + Shell / + AI Controls in Current Worktree */}
+      {/* Right: Folder Open / + Shell / + AI Controls in Current Worktree */}
       {canSpawnInWorktree && (
         <div className="flex items-center gap-1 shrink-0">
+          {onOpenFolder && (
+            <button
+              type="button"
+              onClick={onOpenFolder}
+              title="이 Worktree 폴더를 파일 탐색기에서 열기"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/7 hover:bg-white/15 text-slate-200 hover:text-white transition-colors cursor-pointer"
+            >
+              <FolderOpen className="w-3 h-3" />
+              <span>Folder</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={spawningShell || shellLimitReached}

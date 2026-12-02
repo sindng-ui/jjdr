@@ -1,15 +1,11 @@
 import React from "react";
-import { BellRing, Check, Play, Plus, Trash2 } from "lucide-react";
+import { BellRing, Check, Play } from "lucide-react";
 import {
   BG_OVERLAY_POSITION_PRESETS,
   normalizeBgOverlayPosition,
 } from "../../../utils/bgOverlay";
 import { SymbolIndexSettingsSection } from "./SymbolIndexSettingsSection";
-import type {
-  AppSettings,
-  BgOverlayPosition,
-  PromptPreset,
-} from "../../../types/domain";
+import type { AppSettings, BgOverlayPosition } from "../../../types/domain";
 
 interface GeneralSettingsTabProps {
   draft: AppSettings;
@@ -30,32 +26,6 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
   onToggleSymbolIndex,
   onSymbolCacheCleared,
 }: GeneralSettingsTabProps) {
-  const updatePreset = (idx: number, patch: Partial<PromptPreset>) => {
-    onChangeDraft((prev) => ({
-      ...prev,
-      prompt_presets: prev.prompt_presets.map((p, i) =>
-        i === idx ? { ...p, ...patch } : p
-      ),
-    }));
-  };
-
-  const addPreset = () => {
-    onChangeDraft((prev) => ({
-      ...prev,
-      prompt_presets: [
-        ...prev.prompt_presets,
-        { id: `p-${Date.now()}`, label: "New Preset", prompt: "" },
-      ],
-    }));
-  };
-
-  const removePreset = (idx: number) => {
-    onChangeDraft((prev) => ({
-      ...prev,
-      prompt_presets: prev.prompt_presets.filter((_, i) => i !== idx),
-    }));
-  };
-
   return (
     <div className="space-y-5">
       {/* Background Top-Priority Card Overlay HUD */}
@@ -235,67 +205,6 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
         onToggle={onToggleSymbolIndex}
         onCleared={onSymbolCacheCleared}
       />
-
-      {/* Prompt Presets */}
-      <div
-        className="pt-4 space-y-2.5"
-        style={{ borderTop: "1px solid var(--divider)" }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span
-              className="font-bold"
-              style={{ color: "var(--text-primary)" }}
-            >
-              터미널 상단 원클릭 프롬프트 프리셋
-            </span>
-            <p
-              className="text-[11px] mt-0.5"
-              style={{ color: "var(--text-muted)" }}
-            >
-              버튼 이름과 보낼 프롬프트를 자유롭게 추가·수정·삭제할 수 있습니다.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={addPreset}
-            className="jjdr-pill inline-flex items-center gap-1 px-3 py-1 rounded-full font-semibold shrink-0 cursor-pointer"
-            style={{ color: "var(--accent)" }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            추가
-          </button>
-        </div>
-        <div className="space-y-2">
-          {draft.prompt_presets.map((p, i) => (
-            <div key={p.id} className="flex items-center gap-2">
-              <input
-                type="text"
-                value={p.label}
-                placeholder="버튼 이름"
-                onChange={(e) => updatePreset(i, { label: e.target.value })}
-                className="jjdr-input w-36 px-3 py-1.5 rounded-full"
-              />
-              <input
-                type="text"
-                value={p.prompt}
-                placeholder="AI에게 보낼 프롬프트 내용..."
-                onChange={(e) => updatePreset(i, { prompt: e.target.value })}
-                className="jjdr-input flex-1 px-3 py-1.5 rounded-full"
-              />
-              <button
-                type="button"
-                onClick={() => removePreset(i)}
-                title="삭제"
-                className="p-1.5 rounded-full hover:bg-black/10 cursor-pointer"
-                style={{ color: "var(--action-fg)" }}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
     </div>
   );
 });

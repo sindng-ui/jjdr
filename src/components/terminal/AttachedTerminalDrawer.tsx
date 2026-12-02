@@ -6,8 +6,8 @@ import {
   interruptTerminal,
   killTerminal,
   launchSession,
+  openInExplorer,
   popoutExternalTerminal,
-  sendTerminalText,
 } from "../../services/tauriBridge";
 import { TerminalSessionTabs } from "./TerminalSessionTabs";
 import { TerminalDrawerHeader } from "./TerminalDrawerHeader";
@@ -40,13 +40,11 @@ export const AttachedTerminalDrawer = React.memo(
     const rememberCardSession = useUiStore((s) => s.rememberCardSession);
     const setDiffTarget = useUiStore((s) => s.setDiffTarget);
     const setLaunchTarget = useUiStore((s) => s.setLaunchTarget);
-    const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
     const showToast = useUiStore((s) => s.showToast);
 
     const allSessions = useAppStore((s) => s.computed.allSessions);
     const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
     const projects = useAppStore((s) => s.projects);
-    const presets = useAppStore((s) => s.settings.prompt_presets);
 
     const session = useMemo(
       () =>
@@ -324,23 +322,15 @@ export const AttachedTerminalDrawer = React.memo(
       }
     }, [session, selectedWorktreeInfo, projects, setLaunchTarget]);
 
-    const handleSendPreset = useCallback(
-      async (prompt: string) => {
-        if (!prompt.trim() || !attachedAddress) return;
-        try {
-          await sendTerminalText(attachedAddress, prompt, false);
-          useUiStore.getState().recordTerminalSubmit(attachedAddress);
-          if (session) {
-            useAppStore
-              .getState()
-              .acknowledgeTurn(attachedAddress, session.terminal.turn);
-          }
-        } catch (err) {
-          showToast(`프리셋 전송 실패: ${String(err)}`, "error");
-        }
-      },
-      [attachedAddress, session, showToast]
-    );
+    const handleOpenFolder = useCallback(async () => {
+      const targetPath = session?.worktree?.path || session?.worktreePath;
+      if (!targetPath) return;
+      try {
+        await openInExplorer(targetPath);
+      } catch (err) {
+        showToast(`폴더 열기 실패: ${String(err)}`, "error");
+      }
+    }, [session, showToast]);
 
     if (!terminalDrawerOpen && !attachedAddress) return null;
 
@@ -392,7 +382,6 @@ export const AttachedTerminalDrawer = React.memo(
             fallbackTitle={selectedWorktreeInfo?.project.name}
             fallbackBranch={selectedWorktreeInfo?.worktree.branch}
             statusText={statusText}
-            presets={presets}
             onOpenDiff={
               session?.projectId && session.worktree
                 ? () =>
@@ -421,8 +410,6 @@ export const AttachedTerminalDrawer = React.memo(
                 : undefined
             }
             onClose={closeTerminalDrawer}
-            onSendPreset={(p) => void handleSendPreset(p)}
-            onOpenSettings={() => setSettingsOpen(true)}
           />
 
           {attachedAddress && (
@@ -434,6 +421,7 @@ export const AttachedTerminalDrawer = React.memo(
               shellCount={worktreeShellCount}
               onSelectTab={handleSelectTab}
               onCloseTab={(addr) => void handleCloseTab(addr)}
+              onOpenFolder={() => void handleOpenFolder()}
               onAddShell={() => void handleAddShell()}
               onAddAi={handleAddAi}
             />

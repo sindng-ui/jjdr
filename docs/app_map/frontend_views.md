@@ -31,7 +31,7 @@ Radar 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브리
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/terminal/TerminalSessionTabs.tsx` | 현재 Worktree 다중 세션(AI + Shell) 탭 바 + 원클릭 `+ Shell` / `+ AI` / 개별 종료(`×`) UI | `TerminalSessionTabs` |
-| `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(상태·프로젝트/브랜치·Diff·Stop·Popout·Close) + 프롬프트 프리셋 바 | `TerminalDrawerHeader` |
+| `src/components/terminal/TerminalSessionTabs.tsx` | 현재 Worktree 다중 세션(AI + Shell) 탭 바 + 탐색기 폴더 열기 / 원클릭 `+ Shell` / `+ AI` / 개별 종료(`×`) UI | `TerminalSessionTabs` |
+| `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(상태·프로젝트/브랜치·Diff·Stop·Popout·Close) | `TerminalDrawerHeader` |
 | `src/components/terminal/TerminalEmptyState.tsx` | 빈 Worktree 카드 포커스 시 0ms로 표시되는 경량 대기 화면 (원클릭 기본 AI / PowerShell / 세션 선택) | `TerminalEmptyState` |
 | `src/components/terminal/AttachedTerminalDrawer.tsx` | `React.lazy` 우측 터미널 드로어: 좌측 드래그 리사이즈 핸들(더블클릭 기본 폭 복원), Radar Columns Focus Mode 자동 `flex-1` 확장 및 트랜지션 후 `fitNow()` 보정, 단일 XTerm/WebGL 인스턴스 재사용(`useXtermSession`), 빈 상태 패널 통합 | `AttachedTerminalDrawer` |

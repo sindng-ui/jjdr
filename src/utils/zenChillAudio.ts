@@ -244,7 +244,7 @@ export class ChillSoundscapeEngine {
 
   private setTrackVolume(track: ManagedTrack | null, target: number): void {
     if (!track) return;
-    const clamped = clamp01(this.paused ? 0 : target);
+    const clamped = this.paused ? 0 : Math.max(0, Math.min(1.5, target));
     track.targetVol = clamped;
     // Smooth slew so volume never steps abruptly
     track.currentVol += (clamped - track.currentVol) * 0.35;
@@ -405,7 +405,7 @@ export class ChillSoundscapeEngine {
       if (this.paused || this.activeProfile !== "alpine_chalet") return;
       const [hi, bass] =
         WINTER_CELESTA_MELODY[this.melodyStep % WINTER_CELESTA_MELODY.length];
-      const pan = ((this.melodyStep % 4) - 1.5) * 0.22;
+      const pan = ((this.melodyStep % 4) - 1.5) * 0.44;
       this.playCelestaVoice(hi, {
         dur: 3.2,
         gain: 0.16,
@@ -460,8 +460,11 @@ export class ChillSoundscapeEngine {
       return true;
     }
 
-    this.destroyImmediate();
-    if (typeof window === "undefined") return false;
+    this.destroyImmediate(true);
+    if (typeof window === "undefined") {
+      this.releaseAudioHold();
+      return false;
+    }
 
     this.activeProfile = profile;
     this.lastVolume = volume;
@@ -579,11 +582,11 @@ export class ChillSoundscapeEngine {
       }
 
       case "glacier_express": {
-        // Real Mountain Stream / Lake (Blanket B) + louder stereo-panned real Train A on viaduct
-        this.setTrackVolume(this.primaryTrack, 0.56 * scale);
+        // Real Mountain Stream / Lake (subtle bed so viaduct train cuts through clearly like Coastal Train)
+        this.setTrackVolume(this.primaryTrack, 0.22 * scale);
         if (params.motion) {
           const ex = computeGlacierExpressMotion(elapsedSec);
-          this.setTrackVolume(this.secondaryTrack, 1.0 * scale * ex.proximity);
+          this.setTrackVolume(this.secondaryTrack, 1.35 * scale * ex.proximity);
           this.setTrackPan(this.secondaryTrack, ex.pan);
         } else {
           this.setTrackVolume(this.secondaryTrack, 0);
@@ -672,7 +675,7 @@ export class ChillSoundscapeEngine {
     }
   }
 
-  private destroyImmediate(): void {
+  private destroyImmediate(keepAudioContextAlive = false): void {
     if (this.melodyTimer !== null) {
       clearInterval(this.melodyTimer);
       this.melodyTimer = null;
@@ -697,7 +700,9 @@ export class ChillSoundscapeEngine {
     this.echoWet = null;
     this.musicMaster = null;
     this.activeProfile = null;
-    this.releaseAudioHold();
-    suspendSharedZenAudioContext();
+    if (!keepAudioContextAlive) {
+      this.releaseAudioHold();
+      suspendSharedZenAudioContext();
+    }
   }
 }
