@@ -23,9 +23,11 @@ import {
   isRealPromptSubmission,
   isReservedGlobalShortcut,
   isSameWorktreeSwitch,
-  SYNC_END,
-  SYNC_START,
 } from "../utils/xtermHelpers";
+import {
+  createXtermRevealGate,
+  type XtermRevealGate,
+} from "../utils/xtermRevealGate";
 
 export interface UseXtermSessionOptions {
   /** Keep other active terminal channels open when attaching (required for split top/bottom terminals). */
@@ -84,8 +86,9 @@ export function useXtermSession(
   const lastSentSizeRef = useRef<{ ch: number; cols: number; rows: number } | null>(null);
   const lastSentFocusRef = useRef<{ ch: number; focused: boolean } | null>(null);
   const hasEverAttachedRef = useRef(false);
-  const needsAtomicResetRef = useRef(false);
   const justAttachedUntilRef = useRef(0);
+  const revealGateRef = useRef<XtermRevealGate | null>(null);
+  const inFlightWritesRef = useRef(0);
   const writeQueueRef = useRef<Uint8Array[]>([]);
   const rafIdRef = useRef<number | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -144,31 +147,24 @@ export function useXtermSession(
     const merged = concatBytes(batch);
     const consumedLen = merged.byteLength;
     const writeGen = attachGenRef.current;
-    const forceBottom =
-      needsAtomicResetRef.current || Date.now() < justAttachedUntilRef.current;
+    const forceBottom = Date.now() < justAttachedUntilRef.current;
 
-    if (needsAtomicResetRef.current) {
-      needsAtomicResetRef.current = false;
-      // Atomic screen swap: reset + initial paint inside a single DEC 2026 sync frame (zero flash!)
-      term.reset();
-      term.write(concatBytes([SYNC_START, merged, SYNC_END]), () => {
+    inFlightWritesRef.current += 1;
+    term.write(merged, () => {
+      inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      if (forceBottom && writeGen === attachGenRef.current) {
         term.scrollToBottom();
-        reportConsumedBytes(writeGen, consumedLen);
-      });
-    } else if (forceBottom) {
-      term.write(merged, () => {
-        term.scrollToBottom();
-        reportConsumedBytes(writeGen, consumedLen);
-      });
-    } else {
-      term.write(merged, () => {
-        reportConsumedBytes(writeGen, consumedLen);
-      });
-    }
+      }
+      reportConsumedBytes(writeGen, consumedLen);
+      const hasPending =
+        writeQueueRef.current.length > 0 || inFlightWritesRef.current > 0;
+      revealGateRef.current?.onWriteParsed(writeGen, hasPending);
+    });
   }, [reportConsumedBytes]);
 
   const enqueueBytes = useCallback(
     (bytes: Uint8Array) => {
+      revealGateRef.current?.onBytesQueued(attachGenRef.current);
       writeQueueRef.current.push(bytes);
       if (rafIdRef.current === null && flushTimerRef.current === null) {
         // When hidden, rAF is paused by the browser; use a 16ms timer so xterm parsing & credit flow never stall.
@@ -582,8 +578,30 @@ export function useXtermSession(
     fitAddonRef.current = fitAddon;
     fitAddon.fit();
 
+    const revealGate = createXtermRevealGate({
+      onHide: () => {
+        if (containerRef.current) {
+          containerRef.current.style.opacity = "0";
+        }
+      },
+      onBeforeReveal: () => {
+        fitNow();
+        term.scrollToBottom();
+      },
+      onShow: () => {
+        if (containerRef.current) {
+          containerRef.current.style.opacity = "1";
+        }
+      },
+    });
+    revealGateRef.current = revealGate;
+
     return () => {
       disposed = true;
+      revealGate.dispose();
+      revealGateRef.current = null;
+      inFlightWritesRef.current = 0;
+      hostEl.style.opacity = "1";
       if (unlistenClosed) unlistenClosed();
       attachGenRef.current += 1;
       if (rafIdRef.current !== null) {
@@ -666,6 +684,7 @@ export function useXtermSession(
     activeAddressRef.current = attachedAddress;
 
     writeQueueRef.current = [];
+    inFlightWritesRef.current = 0;
     pendingAckRef.current = { gen, bytes: 0 };
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
@@ -693,14 +712,16 @@ export function useXtermSession(
     }
 
     if (!attachedAddress) {
-      needsAtomicResetRef.current = false;
       termRef.current?.reset();
+      revealGateRef.current?.showImmediately();
       setStatusText("Standby");
       return;
     }
 
-    // Defer reset until the first frame of the new terminal arrives (eliminates blank-screen flash!)
-    needsAtomicResetRef.current = true;
+    // Immediately hide surface and wipe previous buffer so stale Zen/card lines
+    // never linger or visually animate out while the next stream attaches.
+    revealGateRef.current?.beginSwitch(gen);
+    termRef.current?.reset();
     justAttachedUntilRef.current = Date.now() + 700;
 
     let cancelled = false;
@@ -795,23 +816,10 @@ export function useXtermSession(
             }, 320)
           );
 
-          if (!receivedAnyBytes) {
-            // Fallback: if an empty terminal emits no initial frame within 500ms, clear stale screen
-            timers.push(
-              setTimeout(() => {
-                if (
-                  !cancelled &&
-                  gen === attachGenRef.current &&
-                  needsAtomicResetRef.current
-                ) {
-                  needsAtomicResetRef.current = false;
-                  termRef.current?.reset();
-                }
-              }, 500)
-            );
-          }
+          revealGateRef.current?.onAttachResolved(gen, receivedAnyBytes);
         } catch (err) {
           if (!cancelled && gen === attachGenRef.current) {
+            revealGateRef.current?.showImmediately();
             const msg = String(err);
             if (msg.includes("has finished") || msg.includes("not_found")) {
               if (onUnavailableRef.current) {

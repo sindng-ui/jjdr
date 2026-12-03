@@ -109,4 +109,54 @@ describe("useUiStore Zen view transitions", () => {
     expect(useUiStore.getState().zenModeTab).toBe("inbox");
     expect(useUiStore.getState().zenReviewSettingsOpen).toBe(false);
   });
+
+  it("preserves focused worktree and open terminal drawer across Zen round-trips from radar/queue", () => {
+    const store = useUiStore.getState();
+    store.setViewMode("radar");
+    store.setSelectedCardKey("card-alpha");
+    store.setSelectedAddress("addr-alpha");
+    store.setAttachedAddress("addr-alpha");
+    store.setTerminalDrawerOpen(true);
+
+    // Entering Zen (and even overwriting or closing drawer inside Zen) keeps snapshot intact
+    store.setViewMode("zen");
+    store.setSelectedCardKey("zen-card");
+    store.setSelectedAddress("zen-addr");
+    store.closeTerminalDrawer();
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+
+    // Switching tabs inside Zen must not overwrite the saved radar/queue snapshot
+    store.openZenReviews();
+    store.openZenDispatch("proj-1");
+
+    // Returning to radar restores the exact focus and drawer state
+    store.setViewMode("radar");
+    const backInRadar = useUiStore.getState();
+    expect(backInRadar.selectedCardKey).toBe("card-alpha");
+    expect(backInRadar.selectedAddress).toBe("addr-alpha");
+    expect(backInRadar.attachedAddress).toBe("addr-alpha");
+    expect(backInRadar.terminalDrawerOpen).toBe(true);
+    expect(backInRadar.savedBoardFocus).toBeNull();
+
+    // Switching radar <-> queue keeps focus untouched
+    store.setViewMode("queue");
+    expect(useUiStore.getState().selectedCardKey).toBe("card-alpha");
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+
+    // Also works for focused card with closed drawer via toggleViewMode (queue -> zen -> radar)
+    store.closeTerminalDrawer();
+    store.setSelectedCardKey("card-beta");
+    store.setSelectedAddress("addr-beta");
+    store.toggleViewMode(); // queue -> zen
+    expect(useUiStore.getState().viewMode).toBe("zen");
+    store.setAttachedAddress("zen-approval");
+    store.setTerminalDrawerOpen(true);
+    store.toggleViewMode(); // zen -> radar
+    const backFromToggle = useUiStore.getState();
+    expect(backFromToggle.viewMode).toBe("radar");
+    expect(backFromToggle.selectedCardKey).toBe("card-beta");
+    expect(backFromToggle.selectedAddress).toBe("addr-beta");
+    expect(backFromToggle.attachedAddress).toBeNull();
+    expect(backFromToggle.terminalDrawerOpen).toBe(false);
+  });
 });

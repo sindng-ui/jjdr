@@ -19,9 +19,10 @@ import {
   readStoredUiZoom,
   writeStoredUiZoom,
 } from "../utils/uiZoom";
-import type { UiStoreState, ViewMode } from "./uiStoreTypes";
+import type { BoardFocusSnapshot, UiStoreState, ViewMode } from "./uiStoreTypes";
 
 export type {
+  BoardFocusSnapshot,
   CardGrabState,
   CodeViewerTarget,
   DiffModalTarget,
@@ -70,6 +71,32 @@ function writeDismissedAuthoredIds(map: Record<string, true>): void {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
+function pickBoardFocus(s: UiStoreState): BoardFocusSnapshot {
+  return {
+    selectedCardKey: s.selectedCardKey,
+    selectedAddress: s.selectedAddress,
+    attachedAddress: s.attachedAddress,
+    terminalDrawerOpen: s.terminalDrawerOpen,
+  };
+}
+
+/** Snapshot radar/queue focus & drawer state when entering Zen, and restore it when leaving Zen. */
+function transitionBoardFocus(
+  s: UiStoreState,
+  nextViewMode: ViewMode
+): Partial<UiStoreState> {
+  if (nextViewMode === "zen" && s.viewMode !== "zen") {
+    return { savedBoardFocus: pickBoardFocus(s) };
+  }
+  if (nextViewMode !== "zen" && s.viewMode === "zen" && s.savedBoardFocus) {
+    return {
+      ...s.savedBoardFocus,
+      savedBoardFocus: null,
+    };
+  }
+  return {};
+}
+
 export const useUiStore = create<UiStoreState>((set) => ({
   startupReady: false,
   uiZoomFactor: readStoredUiZoom(),
@@ -84,6 +111,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   hoveredAddress: null,
   attachedAddress: null,
   terminalDrawerOpen: false,
+  savedBoardFocus: null,
   terminalWidthPx: null,
   terminalFocusNonce: 0,
   splitFocusNonce: 0,
@@ -134,8 +162,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
 
   setViewMode: (viewMode) =>
     set((s) => {
+      const focusPatch = transitionBoardFocus(s, viewMode);
       if (viewMode === "zen" && s.viewMode !== "zen") {
         return {
+          ...focusPatch,
           viewMode,
           startupReady: true,
           zenModeTab: "inbox",
@@ -147,6 +177,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
         };
       }
       return {
+        ...focusPatch,
         viewMode,
         startupReady: true,
         zenReviewSettingsOpen: viewMode === "zen" ? s.zenReviewSettingsOpen : false,
@@ -208,8 +239,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
           : s.viewMode === "queue"
           ? "zen"
           : "radar";
+      const focusPatch = transitionBoardFocus(s, next);
       if (next === "zen") {
         return {
+          ...focusPatch,
           viewMode: next,
           zenModeTab: "inbox",
           zenReviewSettingsOpen: false,
@@ -219,7 +252,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
           zenHiringState: null,
         };
       }
-      return { viewMode: next, zenReviewSettingsOpen: false };
+      return { ...focusPatch, viewMode: next, zenReviewSettingsOpen: false };
     }),
   setActiveGroup: (activeGroup) => set({ activeGroup }),
   setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
@@ -306,7 +339,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setZenReviewSettingsOpen: (zenReviewSettingsOpen) =>
     set({ zenReviewSettingsOpen }),
   openZenDispatch: (projectId = null) =>
-    set({
+    set((s) => ({
+      ...transitionBoardFocus(s, "zen"),
       viewMode: "zen",
       zenModeTab: "dispatch",
       zenReviewSettingsOpen: false,
@@ -315,24 +349,26 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenHiredSolo: null,
       attachedAddress: null,
       terminalDrawerOpen: false,
-    }),
+    })),
   openZenReviews: () =>
-    set({
+    set((s) => ({
+      ...transitionBoardFocus(s, "zen"),
       viewMode: "zen",
       zenModeTab: "reviews",
       zenReviewSettingsOpen: false,
       zenHiredSolo: null,
       zenHiringState: null,
-    }),
+    })),
   openZenReviewSettings: () =>
-    set({
+    set((s) => ({
+      ...transitionBoardFocus(s, "zen"),
       viewMode: "zen",
       zenModeTab: "reviews",
       zenReviewSettingsOpen: true,
       settingsOpen: false,
       zenHiredSolo: null,
       zenHiringState: null,
-    }),
+    })),
   setZenDispatchStep: (zenDispatchStep) =>
     set((s) => ({
       zenDispatchStep,
@@ -354,7 +390,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenRecentAckedAt: { ...s.zenRecentAckedAt, [cardKey]: nowMs },
     })),
   landZenHiredWorker: (target) =>
-    set({
+    set((s) => ({
+      ...transitionBoardFocus(s, "zen"),
       viewMode: "zen",
       zenModeTab: "dispatch",
       zenReviewSettingsOpen: false,
@@ -364,7 +401,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenHiredSolo: { ...target, confirmed: false },
       attachedAddress: null,
       terminalDrawerOpen: false,
-    }),
+    })),
   confirmZenHiredSolo: () =>
     set((s) => ({
       zenHiredSolo: s.zenHiredSolo

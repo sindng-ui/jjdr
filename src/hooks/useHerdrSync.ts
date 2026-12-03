@@ -534,7 +534,6 @@ export function useHerdrSync() {
       }
       if (!inBg) {
         isMainInBackgroundRef.current = false;
-        dismissedOverlayStampRef.current = null;
         lastOverlaySignatureRef.current = null;
         setIsMainInBackground(false);
         return;
@@ -675,6 +674,7 @@ export function useHerdrSync() {
     if (!isTauriRuntime()) return;
 
     if (!bgOverlayEnabled) {
+      dismissedOverlayStampRef.current = null;
       lastOverlaySignatureRef.current = null;
       // Destroy overlay webview when disabled so it consumes 0 MB RAM / 0 GPU
       void hideBgOverlay(true).catch(() => {});
@@ -717,9 +717,13 @@ export function useHerdrSync() {
 
     void showBgOverlay(payload, false)
       .then((shown) => {
-        // If suppressed because main window is visible on screen (e.g. dual monitor / split-screen),
-        // clear signature so hiding/minimizing main later can still display this alert cleanly.
-        if (!shown && lastOverlaySignatureRef.current === sig) {
+        if (shown) {
+          // Remember the shown stamp across fg/bg transitions so clicking HUD -> minimizing
+          // does not re-trigger the exact same HUD until a new turn/card stamp arrives.
+          dismissedOverlayStampRef.current = payload.stamp;
+        } else if (lastOverlaySignatureRef.current === sig) {
+          // If suppressed because main window is visible on screen (e.g. dual monitor / split-screen),
+          // clear signature so hiding/minimizing main later can still display this alert cleanly.
           lastOverlaySignatureRef.current = null;
         }
       })

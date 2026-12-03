@@ -114,6 +114,13 @@ export interface ReviewCommentAlert {
 
 export type SettingsTabId = "appearance" | "general" | "team" | "integrations";
 
+export interface BoardFocusSnapshot {
+  selectedCardKey: string | null;
+  selectedAddress: string | null;
+  attachedAddress: string | null;
+  terminalDrawerOpen: boolean;
+}
+
 export interface UiStoreState {
   startupReady: boolean;
   uiZoomFactor: number;
@@ -128,6 +135,7 @@ export interface UiStoreState {
   hoveredAddress: string | null;
   attachedAddress: string | null;
   terminalDrawerOpen: boolean;
+  savedBoardFocus: BoardFocusSnapshot | null;
   terminalWidthPx: number | null;
   terminalFocusNonce: number;
   splitFocusNonce: number;
