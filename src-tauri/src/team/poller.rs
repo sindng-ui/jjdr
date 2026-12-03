@@ -1,6 +1,4 @@
-use std::collections::HashMap;
-#[cfg(not(test))]
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
@@ -19,16 +17,16 @@ use crate::team::baseline::AutoReviewBaselineStore;
 use crate::team::diagnostics::TeamDiagnosticLog;
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
-use crate::team::github_api::{GhRestPull, GithubApiClient};
+use crate::team::github_api::{GhRestIssueComment, GhRestPull, GithubApiClient};
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
 #[cfg(not(test))]
 use crate::team::poller_cache::fetch_pr_reviews_with_cache;
 use crate::team::poller_cache::PrReviewCache;
 pub use crate::team::poller_classifier::{
-    build_authored_review_entry, extract_incoming_request_for_me, has_already_reviewed_sha,
-    has_already_reviewed_sha_since, has_jjdr_requested_reviewers,
-    should_cancel_dropped_incoming_review,
+    build_authored_review_entry, build_authored_review_entry_with_comments,
+    extract_incoming_request_for_me, has_already_reviewed_sha, has_already_reviewed_sha_since,
+    has_jjdr_requested_reviewers, should_cancel_dropped_incoming_review,
 };
 #[cfg(not(test))]
 use crate::team::remotes::{
@@ -71,6 +69,12 @@ pub struct GithubReviewPoller {
     /// Bounded LRU cache of per-PR GitHub reviews synchronized with `GithubApiClient` ETags.
     #[allow(dead_code)]
     pub(crate) reviews_cache: RwLock<PrReviewCache>,
+    /// Bounded cache of per-PR issue comments (`gh pr comment` path) synchronized with ETags.
+    #[allow(dead_code)]
+    pub(crate) issue_comments_cache: RwLock<HashMap<(String, u64), Vec<GhRestIssueComment>>>,
+    /// Additional normalized repos explicitly targeted by author review requests so fork/remote
+    /// mismatches never cause requested PRs to drop out of `My Open PRs`.
+    extra_watched_repos: RwLock<HashSet<String>>,
     /// Latest authored PRs with reviewer statuses exposed to frontend.
     authored_reviews: RwLock<Vec<ReviewRequestWithAssignments>>,
     /// Serializes concurrent `run_poll_cycle` calls (supervisor + manual Refresh + post-request).
@@ -113,6 +117,8 @@ impl GithubReviewPoller {
             detected_github_id: Arc::new(RwLock::new(None)),
             pulls_by_repo: RwLock::new(HashMap::new()),
             reviews_cache: RwLock::new(PrReviewCache::new()),
+            issue_comments_cache: RwLock::new(HashMap::new()),
+            extra_watched_repos: RwLock::new(HashSet::new()),
             authored_reviews: RwLock::new(Vec::new()),
             #[cfg(not(test))]
             poll_mutex: tokio::sync::Mutex::new(()),
@@ -160,6 +166,34 @@ impl GithubReviewPoller {
 
     pub async fn list_authored_reviews(&self) -> Vec<ReviewRequestWithAssignments> {
         self.authored_reviews.read().await.clone()
+    }
+
+    pub async fn add_extra_watched_repo(&self, norm_repo: &str) {
+        let trimmed = norm_repo.trim().to_ascii_lowercase();
+        if !trimmed.is_empty() {
+            self.extra_watched_repos.write().await.insert(trimmed);
+        }
+    }
+
+    /// Optimistically upsert an authored PR entry immediately after Request Review / Re-request
+    /// so `My Open PRs` reflects it at 0ms even before GitHub's list endpoint finishes propagating.
+    #[cfg(not(test))]
+    pub async fn upsert_authored_review_optimistic(
+        &self,
+        app: &AppHandle,
+        entry: ReviewRequestWithAssignments,
+    ) {
+        let next_list = {
+            let mut guard = self.authored_reviews.write().await;
+            guard.retain(|existing| {
+                !(existing.request.repo_url.eq_ignore_ascii_case(&entry.request.repo_url)
+                    && existing.request.pr_number == entry.request.pr_number)
+            });
+            guard.push(entry);
+            guard.sort_by(|a, b| b.request.updated_ms.cmp(&a.request.updated_ms));
+            guard.clone()
+        };
+        let _ = app.emit_to("main", "jjdr:team-authored-changed", &next_list);
     }
 
     #[cfg(not(test))]
@@ -229,7 +263,19 @@ impl GithubReviewPoller {
             }
         };
 
-        let watched_repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&github_id)).await;
+        let mut watched_repos =
+            urls_from_scanned_remotes_with_forks(&scanned, Some(&github_id)).await;
+        {
+            let extras = self.extra_watched_repos.read().await;
+            for extra in extras.iter() {
+                if !watched_repos
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(extra))
+                {
+                    watched_repos.push(extra.clone());
+                }
+            }
+        }
         if watched_repos.is_empty() {
             let state_str = if team.auto_review_paused { "paused" } else { "active" };
             self.update_snapshot_state(app, team, state_str, Some(&github_id), Some(watched_repos), None)
@@ -241,6 +287,7 @@ impl GithubReviewPoller {
         let mut any_repo_changed = false;
         let mut current_requested_prs: HashMap<(String, u64), String> = HashMap::new();
         let mut next_authored: Vec<ReviewRequestWithAssignments> = Vec::new();
+        let mut seen_authored_prs: HashSet<(String, u64)> = HashSet::new();
         let now_ms = Utc::now().timestamp_millis();
         let cutoff_ms = {
             let mut bl = self.baseline.lock().unwrap_or_else(|e| e.into_inner());
@@ -249,10 +296,16 @@ impl GithubReviewPoller {
 
         {
             let watched_set: HashSet<&str> = watched_repos.iter().map(|s| s.as_str()).collect();
-            self.pulls_by_repo
-                .write()
-                .await
-                .retain(|k, _| watched_set.contains(k.as_str()));
+            let mut pulls_guard = self.pulls_by_repo.write().await;
+            let evicted: Vec<String> = pulls_guard
+                .keys()
+                .filter(|k| !watched_set.contains(k.as_str()))
+                .cloned()
+                .collect();
+            for repo in &evicted {
+                pulls_guard.remove(repo);
+                self.api.clear_etags_for_repo(repo);
+            }
         }
 
         for repo_url in &watched_repos {
@@ -305,8 +358,18 @@ impl GithubReviewPoller {
                     )
                     .await
                     .unwrap_or_default();
-                    let entry = build_authored_review_entry(repo_url, pr, &reviews);
+                    let issue_comments = self
+                        .fetch_pr_issue_comments_cached(repo_url, pr.number)
+                        .await;
+                    let entry = build_authored_review_entry_with_comments(
+                        repo_url,
+                        pr,
+                        &reviews,
+                        &issue_comments,
+                    );
                     if !entry.assignments.is_empty() {
+                        seen_authored_prs
+                            .insert((repo_url.to_ascii_lowercase(), pr.number));
                         next_authored.push(entry);
                     }
                     continue;
@@ -403,6 +466,52 @@ impl GithubReviewPoller {
             }
         }
 
+        // Fallback for authored PRs pushed beyond page 1 (top 30 open PRs) or briefly lagging
+        // on GitHub's read replica right after Request Review: re-verify up to 5 missing PRs directly.
+        let prev_authored_snapshot = self.authored_reviews.read().await.clone();
+        let mut fallback_checked = 0usize;
+        for prev in &prev_authored_snapshot {
+            let key = (prev.request.repo_url.to_ascii_lowercase(), prev.request.pr_number);
+            if seen_authored_prs.contains(&key) {
+                continue;
+            }
+            if fallback_checked >= 5 {
+                break;
+            }
+            fallback_checked += 1;
+            if let Ok(pr_detail) = self
+                .api
+                .fetch_pr_detail(&prev.request.repo_url, prev.request.pr_number)
+                .await
+            {
+                let is_open = pr_detail.state.trim().is_empty()
+                    || pr_detail.state.eq_ignore_ascii_case("open");
+                if is_open && has_jjdr_requested_reviewers(&pr_detail) {
+                    let reviews = fetch_pr_reviews_with_cache(
+                        &self.api,
+                        &self.reviews_cache,
+                        &prev.request.repo_url,
+                        pr_detail.number,
+                    )
+                    .await
+                    .unwrap_or_default();
+                    let issue_comments = self
+                        .fetch_pr_issue_comments_cached(&prev.request.repo_url, pr_detail.number)
+                        .await;
+                    let entry = build_authored_review_entry_with_comments(
+                        &prev.request.repo_url,
+                        &pr_detail,
+                        &reviews,
+                        &issue_comments,
+                    );
+                    if !entry.assignments.is_empty() {
+                        seen_authored_prs.insert(key);
+                        next_authored.push(entry);
+                    }
+                }
+            }
+        }
+
         if last_error.is_none() {
             self.reconcile_dropped_requested_prs(current_requested_prs, &github_id)
                 .await;
@@ -449,5 +558,42 @@ impl GithubReviewPoller {
             }
         }
         base_interval
+    }
+
+    #[cfg(not(test))]
+    async fn fetch_pr_issue_comments_cached(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+    ) -> Vec<GhRestIssueComment> {
+        let key = (repo_url.to_ascii_lowercase(), pr_number);
+        match self
+            .api
+            .fetch_pr_issue_comments_with_etag(repo_url, pr_number, true)
+            .await
+        {
+            Ok(EtagFetch::Modified(list)) => {
+                let mut cache = self.issue_comments_cache.write().await;
+                if cache.len() >= 128 && !cache.contains_key(&key) {
+                    cache.clear();
+                }
+                cache.insert(key, list.clone());
+                list
+            }
+            Ok(EtagFetch::NotModified) => self
+                .issue_comments_cache
+                .read()
+                .await
+                .get(&key)
+                .cloned()
+                .unwrap_or_default(),
+            Err(_) => self
+                .issue_comments_cache
+                .read()
+                .await
+                .get(&key)
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
 }

@@ -10,6 +10,7 @@ import {
 } from "../../services/tauriBridge";
 import { TerminalSessionTabs } from "./TerminalSessionTabs";
 import { TerminalDrawerHeader } from "./TerminalDrawerHeader";
+import { TerminalPresetBar } from "./TerminalPresetBar";
 import { TerminalEmptyState } from "./TerminalEmptyState";
 import { SplitShellPane } from "./SplitShellPane";
 import { useXtermSession } from "../../hooks/useXtermSession";
@@ -22,8 +23,10 @@ import {
 import {
   buildWorkspaceTabSlots,
   DEFAULT_RADAR_NAV_WIDTH_PX,
+  DEFAULT_SPLIT_HORIZONTAL_RATIO,
   DEFAULT_SPLIT_PANE_RATIO,
   resolvePrimaryAddressForTab,
+  type SplitDirection,
 } from "../../utils/terminalSplit";
 import { normalizePath } from "../../workers/dashboardLogic";
 
@@ -45,6 +48,8 @@ export const AttachedTerminalDrawer = React.memo(
     const clearTabSplit = useUiStore((s) => s.clearTabSplit);
     const splitPaneRatio = useUiStore((s) => s.splitPaneRatio);
     const setSplitPaneRatio = useUiStore((s) => s.setSplitPaneRatio);
+    const splitHorizontalRatio = useUiStore((s) => s.splitHorizontalRatio);
+    const setSplitHorizontalRatio = useUiStore((s) => s.setSplitHorizontalRatio);
     const focusedTerminalSlot = useUiStore((s) => s.focusedTerminalSlot);
     const setFocusedTerminalSlot = useUiStore((s) => s.setFocusedTerminalSlot);
     const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
@@ -56,12 +61,14 @@ export const AttachedTerminalDrawer = React.memo(
     const rememberCardSession = useUiStore((s) => s.rememberCardSession);
     const setDiffTarget = useUiStore((s) => s.setDiffTarget);
     const setLaunchTarget = useUiStore((s) => s.setLaunchTarget);
+    const openSettingsAt = useUiStore((s) => s.openSettingsAt);
     const showToast = useUiStore((s) => s.showToast);
 
     const allSessions = useAppStore((s) => s.computed.allSessions);
     const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
     const projects = useAppStore((s) => s.projects);
     const worktreeMeta = useAppStore((s) => s.worktreeMeta);
+    const promptPresets = useAppStore((s) => s.settings.prompt_presets ?? []);
 
     const rawSession = useMemo(
       () =>
@@ -105,6 +112,12 @@ export const AttachedTerminalDrawer = React.memo(
     const primaryStreamAddr = activeSlot?.primary.address ?? attachedAddress;
     const activeSplitShell = activeSlot?.splitShell ?? null;
     const activeSplitOpen = Boolean(activeSlot?.splitOpen && activeSplitShell);
+    const activeSplitDirection: SplitDirection =
+      activeSlot?.splitDirection ?? "vertical";
+    const isHorizontalSplit = activeSplitDirection === "horizontal";
+    const activeSplitRatio = isHorizontalSplit
+      ? splitHorizontalRatio
+      : splitPaneRatio;
 
     // Resolve the currently selected empty worktree card when attachedAddress is null
     const selectedWorktreeInfo = useMemo(() => {
@@ -150,16 +163,13 @@ export const AttachedTerminalDrawer = React.memo(
       setFocusedTerminalSlot("split");
     }, [setFocusedTerminalSlot]);
 
-    const { statusText, fitNow } = useXtermSession(
-      primaryContainerRef,
-      primaryStreamAddr,
-      {
+    const { statusText, fitNow, focusNow, forceRefresh, getActiveChannel } =
+      useXtermSession(primaryContainerRef, primaryStreamAddr, {
         keepExisting: true,
         slot: "primary",
         autoFocusOnAttach: focusedTerminalSlot !== "split",
         onFocused: handleFocusPrimary,
-      }
-    );
+      });
 
     const isRadarMode = viewMode === "radar";
 
@@ -173,7 +183,9 @@ export const AttachedTerminalDrawer = React.memo(
       radarNavWidthPx,
       terminalWidthPx,
       activeSplitOpen,
+      activeSplitDirection,
       splitPaneRatio,
+      splitHorizontalRatio,
       terminalDrawerOpen,
       attachedAddress,
       fitNow,
@@ -283,7 +295,7 @@ export const AttachedTerminalDrawer = React.memo(
       requestAnimationFrame(() => fitNow());
     }, [isRadarMode, setRadarNavWidthPx, setTerminalWidthPx, fitNow]);
 
-    // Drag-to-resize horizontal divider between top AI and bottom companion Shell
+    // Drag-to-resize divider between Primary AI and companion Shell (vertical or horizontal)
     const handleStartResizeSplit = useCallback(
       (e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
@@ -291,21 +303,27 @@ export const AttachedTerminalDrawer = React.memo(
         if (!bodyEl) return;
 
         const rect = bodyEl.getBoundingClientRect();
-        if (rect.height < 120) return;
+        const horiz = isHorizontalSplit;
+        const axisSpan = horiz ? rect.width : rect.height;
+        if (axisSpan < 160) return;
+
+        const applyRatio = horiz ? setSplitHorizontalRatio : setSplitPaneRatio;
+        let latestRatio = horiz ? splitHorizontalRatio : splitPaneRatio;
 
         setResizingSplit(true);
-        document.body.style.cursor = "row-resize";
+        document.body.style.cursor = horiz ? "col-resize" : "row-resize";
         document.body.style.userSelect = "none";
 
         let rafId: number | null = null;
-        let latestRatio = splitPaneRatio;
 
         const onPointerMove = (moveEv: PointerEvent) => {
-          latestRatio = (moveEv.clientY - rect.top) / rect.height;
+          latestRatio = horiz
+            ? (moveEv.clientX - rect.left) / rect.width
+            : (moveEv.clientY - rect.top) / rect.height;
           if (rafId === null) {
             rafId = requestAnimationFrame(() => {
               rafId = null;
-              setSplitPaneRatio(latestRatio);
+              applyRatio(latestRatio);
             });
           }
         };
@@ -315,7 +333,7 @@ export const AttachedTerminalDrawer = React.memo(
             cancelAnimationFrame(rafId);
             rafId = null;
           }
-          setSplitPaneRatio(latestRatio);
+          applyRatio(latestRatio);
           setResizingSplit(false);
           document.body.style.cursor = "";
           document.body.style.userSelect = "";
@@ -331,13 +349,24 @@ export const AttachedTerminalDrawer = React.memo(
         window.addEventListener("pointercancel", onPointerUp);
         window.addEventListener("blur", onPointerUp);
       },
-      [splitPaneRatio, setSplitPaneRatio, fitNow]
+      [
+        isHorizontalSplit,
+        splitPaneRatio,
+        splitHorizontalRatio,
+        setSplitPaneRatio,
+        setSplitHorizontalRatio,
+        fitNow,
+      ]
     );
 
     const handleResetSplitRatio = useCallback(() => {
-      setSplitPaneRatio(DEFAULT_SPLIT_PANE_RATIO);
+      if (isHorizontalSplit) {
+        setSplitHorizontalRatio(DEFAULT_SPLIT_HORIZONTAL_RATIO);
+      } else {
+        setSplitPaneRatio(DEFAULT_SPLIT_PANE_RATIO);
+      }
       requestAnimationFrame(() => fitNow());
-    }, [setSplitPaneRatio, fitNow]);
+    }, [isHorizontalSplit, setSplitHorizontalRatio, setSplitPaneRatio, fitNow]);
 
     const handleSelectTab = useCallback(
       (primaryAddr: string) => {
@@ -404,79 +433,94 @@ export const AttachedTerminalDrawer = React.memo(
       ]
     );
 
-    const handleToggleSplit = useCallback(async () => {
-      if (!session || !primaryStreamAddr) return;
-      if (activeSplitShell) {
-        const nextOpen = !activeSplitOpen;
-        setTabSplit(primaryStreamAddr, {
-          shellAddress: activeSplitShell.address,
-          open: nextOpen,
-        });
-        if (nextOpen) {
-          requestSplitFocus();
-        } else {
-          requestTerminalFocus();
-        }
-        return;
-      }
-
-      if (!session.worktreePath || spawningShell) return;
-      const curShells = countWorktreeLiveShells(
-        useAppStore.getState().computed.allSessions,
-        session.worktreePath,
-        session.projectId
-      );
-      if (curShells >= MAX_SHELLS_PER_WORKTREE) {
-        showToast(
-          `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
-          "info"
-        );
-        return;
-      }
-
-      setSpawningShell(true);
-      try {
-        const newShellAddr = await launchSession({
-          project_id: session.projectId ?? undefined,
-          cwd: session.worktreePath,
-          branch: session.branch || undefined,
-          argv: [],
-          name: session.projectName
-            ? `${session.projectName}-${session.branch || "main"}-sh`
-            : undefined,
-        });
-        if (newShellAddr) {
+    const handleToggleSplit = useCallback(
+      async (direction: SplitDirection = "vertical") => {
+        if (!session || !primaryStreamAddr) return;
+        if (activeSplitShell) {
+          // Mutually exclusive: clicking the active direction folds; clicking the other direction switches layout keeping the same PTY
+          const nextOpen =
+            activeSplitOpen && activeSplitDirection === direction ? false : true;
           setTabSplit(primaryStreamAddr, {
-            shellAddress: newShellAddr,
-            open: true,
+            shellAddress: activeSplitShell.address,
+            open: nextOpen,
+            direction,
           });
-          requestSplitFocus();
+          if (nextOpen) {
+            requestSplitFocus();
+          } else {
+            requestTerminalFocus();
+          }
+          return;
         }
-      } catch (err) {
-        showToast(`하단 Shell 분할 생성 실패: ${String(err)}`, "error");
-      } finally {
-        setSpawningShell(false);
-      }
-    }, [
-      session,
-      primaryStreamAddr,
-      activeSplitShell,
-      activeSplitOpen,
-      spawningShell,
-      setTabSplit,
-      requestSplitFocus,
-      requestTerminalFocus,
-      showToast,
-    ]);
+
+        if (!session.worktreePath || spawningShell) return;
+        const curShells = countWorktreeLiveShells(
+          useAppStore.getState().computed.allSessions,
+          session.worktreePath,
+          session.projectId
+        );
+        if (curShells >= MAX_SHELLS_PER_WORKTREE) {
+          showToast(
+            `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
+            "info"
+          );
+          return;
+        }
+
+        setSpawningShell(true);
+        try {
+          const newShellAddr = await launchSession({
+            project_id: session.projectId ?? undefined,
+            cwd: session.worktreePath,
+            branch: session.branch || undefined,
+            argv: [],
+            name: session.projectName
+              ? `${session.projectName}-${session.branch || "main"}-sh`
+              : undefined,
+          });
+          if (newShellAddr) {
+            setTabSplit(primaryStreamAddr, {
+              shellAddress: newShellAddr,
+              open: true,
+              direction,
+            });
+            requestSplitFocus();
+          }
+        } catch (err) {
+          showToast(`Shell 분할 생성 실패: ${String(err)}`, "error");
+        } finally {
+          setSpawningShell(false);
+        }
+      },
+      [
+        session,
+        primaryStreamAddr,
+        activeSplitShell,
+        activeSplitOpen,
+        activeSplitDirection,
+        spawningShell,
+        setTabSplit,
+        requestSplitFocus,
+        requestTerminalFocus,
+        showToast,
+      ]
+    );
 
     const handleHideSplit = useCallback(() => {
       if (!primaryStreamAddr || !activeSplitShell) return;
       setTabSplit(primaryStreamAddr, {
         shellAddress: activeSplitShell.address,
         open: false,
+        direction: activeSplitDirection,
       });
       requestTerminalFocus();
-    }, [primaryStreamAddr, activeSplitShell, setTabSplit, requestTerminalFocus]);
+    }, [
+      primaryStreamAddr,
+      activeSplitShell,
+      activeSplitDirection,
+      setTabSplit,
+      requestTerminalFocus,
+    ]);
 
     const handleCloseSplitShell = useCallback(async () => {
       if (!primaryStreamAddr || !activeSplitShell) return;
@@ -668,6 +712,7 @@ export const AttachedTerminalDrawer = React.memo(
             fallbackBranch={selectedWorktreeInfo?.worktree.branch}
             statusText={statusText}
             isRadarMode={isRadarMode}
+            onForceRefresh={primaryStreamAddr ? forceRefresh : undefined}
             onOpenDiff={
               session?.projectId && session.worktree
                 ? () =>
@@ -693,48 +738,69 @@ export const AttachedTerminalDrawer = React.memo(
             onClose={closeTerminalDrawer}
           />
 
+          {primaryStreamAddr && promptPresets.length > 0 && (
+            <TerminalPresetBar
+              presets={promptPresets}
+              targetAddress={primaryStreamAddr}
+              getActiveChannel={getActiveChannel}
+              onFocusTerminal={focusNow}
+              onOpenSettings={() =>
+                openSettingsAt("general", "settings-prompt-presets")
+              }
+            />
+          )}
+
           {primaryStreamAddr && (
             <TerminalSessionTabs
               slots={workspaceSlots}
               activePrimaryAddress={primaryStreamAddr}
               activeSplitOpen={activeSplitOpen}
+              activeSplitDirection={activeSplitDirection}
               activeHasSplitShell={Boolean(activeSplitShell)}
               canSpawnInWorktree={canSpawnInWorktree}
               spawningShell={spawningShell}
               shellCount={worktreeShellCount}
               onSelectTab={handleSelectTab}
               onCloseTab={(addr) => void handleCloseTab(addr)}
-              onToggleSplit={() => void handleToggleSplit()}
+              onToggleSplit={(dir) => void handleToggleSplit(dir)}
               onOpenFolder={() => void handleOpenFolder()}
               onAddAi={handleAddAi}
             />
           )}
 
-          {/* Terminal Body: Single Primary or Vertical Split (Top AI + Bottom Companion Shell) */}
+          {/* Terminal Body: Single Primary or Vertical/Horizontal Split */}
           <div
             ref={bodyRef}
-            className="relative flex-1 min-h-0 w-full overflow-hidden flex flex-col"
+            className={`relative flex-1 min-h-0 w-full overflow-hidden flex ${
+              activeSplitOpen && isHorizontalSplit ? "flex-row" : "flex-col"
+            }`}
           >
             {/* Primary XTerm slot stays mounted while drawer stays open for 0ms WebGL reuse */}
             <div
               onMouseDown={handleFocusPrimary}
               style={
                 primaryStreamAddr && activeSplitOpen
-                  ? {
-                      height: `${Math.round(splitPaneRatio * 1000) / 10}%`,
-                      borderBottom:
-                        focusedTerminalSlot === "primary"
-                          ? "2px solid var(--accent)"
-                          : "1px solid transparent",
-                    }
+                  ? isHorizontalSplit
+                    ? {
+                        width: `${Math.round(splitHorizontalRatio * 1000) / 10}%`,
+                        borderRight:
+                          focusedTerminalSlot === "primary"
+                            ? "2px solid var(--accent)"
+                            : "1px solid transparent",
+                      }
+                    : {
+                        height: `${Math.round(splitPaneRatio * 1000) / 10}%`,
+                        borderBottom:
+                          focusedTerminalSlot === "primary"
+                            ? "2px solid var(--accent)"
+                            : "1px solid transparent",
+                      }
                   : undefined
               }
-              className={`relative w-full min-h-0 overflow-hidden ${
-                primaryStreamAddr
-                  ? activeSplitOpen
-                    ? "shrink-0"
-                    : "flex-1"
-                  : "flex-1"
+              className={`relative min-h-0 min-w-0 overflow-hidden ${
+                activeSplitOpen && isHorizontalSplit ? "h-full" : "w-full"
+              } ${
+                primaryStreamAddr && activeSplitOpen ? "shrink-0" : "flex-1"
               }`}
             >
               <div
@@ -766,18 +832,30 @@ export const AttachedTerminalDrawer = React.memo(
               )}
             </div>
 
-            {/* Horizontal Drag Divider + Companion Bottom Shell */}
+            {/* Drag Divider + Companion Split Shell */}
             {primaryStreamAddr && activeSplitOpen && activeSplitShell && (
               <>
                 <div
                   onPointerDown={handleStartResizeSplit}
                   onDoubleClick={handleResetSplitRatio}
-                  title="드래그하여 상하 비율 조절 · 더블클릭 기본 비율(62:38) 복원"
-                  className="group h-2 shrink-0 flex items-center justify-center cursor-row-resize select-none"
+                  title={
+                    isHorizontalSplit
+                      ? "드래그하여 좌우 비율 조절 · 더블클릭 기본 비율(55:45) 복원"
+                      : "드래그하여 상하 비율 조절 · 더블클릭 기본 비율(62:38) 복원"
+                  }
+                  className={`group shrink-0 flex items-center justify-center select-none ${
+                    isHorizontalSplit
+                      ? "w-2 h-full cursor-col-resize"
+                      : "h-2 w-full cursor-row-resize"
+                  }`}
                   style={{ background: "rgba(255,255,255,0.03)" }}
                 >
                   <div
-                    className="h-1 w-16 rounded-full transition-transform group-hover:scale-x-125"
+                    className={`rounded-full transition-transform ${
+                      isHorizontalSplit
+                        ? "w-1 h-16 group-hover:scale-y-125"
+                        : "h-1 w-16 group-hover:scale-x-125"
+                    }`}
                     style={{
                       background: resizingSplit
                         ? "var(--accent)"
@@ -789,9 +867,10 @@ export const AttachedTerminalDrawer = React.memo(
 
                 <SplitShellPane
                   shellAddress={activeSplitShell.address}
+                  direction={activeSplitDirection}
                   isFocused={focusedTerminalSlot === "split"}
                   label={activeSplitShell.agentLabel || "PowerShell"}
-                  ratioKey={splitPaneRatio}
+                  ratioKey={activeSplitRatio}
                   onFocusSlot={handleFocusSplit}
                   onHideSplit={handleHideSplit}
                   onCloseShell={() => void handleCloseSplitShell()}

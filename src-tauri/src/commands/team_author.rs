@@ -240,16 +240,17 @@ pub async fn submit_team_review_request(
     // `head.sha` (preventing stale cached modal SHAs from corrupting the hidden marker).
     let now_ms = Utc::now().timestamp_millis();
     let mut effective_sha = input.head_sha.clone();
+    let mut updated_pr_for_cache = None;
     let body_res = match state
         .team_poller
         .api()
         .fetch_pr_detail(&norm_repo, input.pr_number)
         .await
     {
-        Ok(pr_detail) => {
-            let current_body = pr_detail.body.unwrap_or_default();
+        Ok(mut pr_detail) => {
+            let current_body = pr_detail.body.clone().unwrap_or_default();
             if !pr_detail.head.sha.trim().is_empty() {
-                effective_sha = pr_detail.head.sha;
+                effective_sha = pr_detail.head.sha.clone();
             }
             let next_body = upsert_jjdr_review_marker_with_tiers(
                 &current_body,
@@ -258,11 +259,32 @@ pub async fn submit_team_review_request(
                 &effective_sha,
                 now_ms,
             );
-            state
+            let res = state
                 .team_poller
                 .api()
                 .update_pr_body(&norm_repo, input.pr_number, &next_body)
-                .await
+                .await;
+            if res.is_ok() {
+                pr_detail.body = Some(next_body);
+                pr_detail.updated_at = Utc::now().to_rfc3339();
+                for r in &reviewers {
+                    if !pr_detail
+                        .requested_reviewers
+                        .iter()
+                        .any(|u| normalize_github_id(&u.login).as_deref() == Some(r.as_str()))
+                    {
+                        pr_detail
+                            .requested_reviewers
+                            .push(crate::team::github_api::GhRestUser {
+                                login: r.clone(),
+                                name: None,
+                                avatar_url: None,
+                            });
+                    }
+                }
+                updated_pr_for_cache = Some(pr_detail);
+            }
+            res
         }
         Err(err) => Err(err),
     };
@@ -271,6 +293,23 @@ pub async fn submit_team_review_request(
             "Reviewers were assigned on GitHub, but failed to tag PR for jjdr auto-review: {}",
             err
         ));
+    }
+
+    // Guarantee this repo is watched & clear stale ETag before optimistic upsert + delayed re-poll
+    state.team_poller.add_extra_watched_repo(&norm_repo).await;
+    state.team_poller.api().clear_etags_for_repo(&norm_repo);
+    if let Some(ref pr_for_cache) = updated_pr_for_cache {
+        let optimistic = crate::team::poller::build_authored_review_entry(
+            &norm_repo,
+            pr_for_cache,
+            &[],
+        );
+        if !optimistic.assignments.is_empty() {
+            state
+                .team_poller
+                .upsert_authored_review_optimistic(&app, optimistic)
+                .await;
+        }
     }
 
     let key = make_prompted_pr_key(&norm_repo, input.pr_number, &effective_sha);
@@ -300,13 +339,20 @@ pub async fn submit_team_review_request(
         )),
     );
 
-    // Trigger immediate background poll so Outgoing view reflects the newly requested reviewers
+    // Trigger immediate + 2.5s delayed verification poll to guard against GitHub read-replica lag
     let poller = Arc::clone(&state.team_poller);
     let store = Arc::clone(&state.store);
+    let repo_for_poll = norm_repo.clone();
     tauri::async_runtime::spawn(async move {
         let team = store.get_settings().await.team;
         if team.enabled {
             let _ = poller.run_poll_cycle(&app, &store, &team).await;
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+            poller.api().clear_etags_for_repo(&repo_for_poll);
+            let latest_team = store.get_settings().await.team;
+            if latest_team.enabled {
+                let _ = poller.run_poll_cycle(&app, &store, &latest_team).await;
+            }
         }
     });
 
@@ -342,14 +388,14 @@ pub async fn rerequest_authored_team_review(
         .await
         .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
 
-    let pr_detail = state
+    let mut pr_detail = state
         .team_poller
         .api()
         .fetch_pr_detail(&norm_repo, pr_number)
         .await
         .map_err(|e| format!("PR 상세 조회 실패: {}", e))?;
 
-    let current_body = pr_detail.body.unwrap_or_default();
+    let current_body = pr_detail.body.clone().unwrap_or_default();
     let now_ms = Utc::now().timestamp_millis();
     let next_body = if let Some(tier) = model_tier {
         let mut tier_map = BTreeMap::new();
@@ -371,6 +417,31 @@ pub async fn rerequest_authored_team_review(
         .await
         .map_err(|e| format!("PR 마커 갱신 실패: {}", e))?;
 
+    state.team_poller.add_extra_watched_repo(&norm_repo).await;
+    state.team_poller.api().clear_etags_for_repo(&norm_repo);
+    pr_detail.body = Some(next_body);
+    pr_detail.updated_at = Utc::now().to_rfc3339();
+    if !pr_detail
+        .requested_reviewers
+        .iter()
+        .any(|u| normalize_github_id(&u.login).as_deref() == Some(reviewer.as_str()))
+    {
+        pr_detail
+            .requested_reviewers
+            .push(crate::team::github_api::GhRestUser {
+                login: reviewer.clone(),
+                name: None,
+                avatar_url: None,
+            });
+    }
+    let optimistic = crate::team::poller::build_authored_review_entry(&norm_repo, &pr_detail, &[]);
+    if !optimistic.assignments.is_empty() {
+        state
+            .team_poller
+            .upsert_authored_review_optimistic(&app, optimistic)
+            .await;
+    }
+
     let tier_note = model_tier
         .map(|t| format!(" ({})", t.label_ko()))
         .unwrap_or_default();
@@ -385,10 +456,17 @@ pub async fn rerequest_authored_team_review(
 
     let poller = Arc::clone(&state.team_poller);
     let store = Arc::clone(&state.store);
+    let repo_for_poll = norm_repo.clone();
     tauri::async_runtime::spawn(async move {
         let team = store.get_settings().await.team;
         if team.enabled {
             let _ = poller.run_poll_cycle(&app, &store, &team).await;
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+            poller.api().clear_etags_for_repo(&repo_for_poll);
+            let latest_team = store.get_settings().await.team;
+            if latest_team.enabled {
+                let _ = poller.run_poll_cycle(&app, &store, &latest_team).await;
+            }
         }
     });
 

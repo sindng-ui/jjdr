@@ -593,7 +593,10 @@ export function computeDashboard(
               )
             : "idle";
         return { worktree: wt, sessions: wtSessions, topBucket };
-      });
+      })
+      // Enforce status priority (needs_you > ready > running > idle) while preserving
+      // custom / newly-created-at-top ordering within each priority bucket (stable sort).
+      .sort((a, b) => BUCKET_RANK[a.topBucket] - BUCKET_RANK[b.topBucket]);
     if (cells.length > 0 || !searchQuery.trim()) {
       matrixLanes.push({ project: proj, cells });
     }

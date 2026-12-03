@@ -1,16 +1,24 @@
 import { create } from "zustand";
 import {
   clampRadarNavWidthPx,
+  clampSplitHorizontalRatio,
   clampSplitPaneRatio,
   readStoredRadarNavWidth,
   readStoredRadarQuietStandby,
+  readStoredSplitHorizontalRatio,
   readStoredSplitRatio,
   readStoredTabSplits,
   writeStoredRadarNavWidthDebounced,
   writeStoredRadarQuietStandby,
+  writeStoredSplitHorizontalRatioDebounced,
   writeStoredSplitRatioDebounced,
   writeStoredTabSplits,
 } from "../utils/terminalSplit";
+import {
+  clampUiZoom,
+  readStoredUiZoom,
+  writeStoredUiZoom,
+} from "../utils/uiZoom";
 import type { UiStoreState, ViewMode } from "./uiStoreTypes";
 
 export type {
@@ -20,7 +28,9 @@ export type {
   EditWorktreeTarget,
   LaunchModalTarget,
   MarkdownViewerTarget,
+  ReviewCommentAlert,
   ReviewPickerTarget,
+  SettingsTabId,
   TeardownModalTarget,
   UiStoreState,
   ViewMode,
@@ -62,6 +72,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useUiStore = create<UiStoreState>((set) => ({
   startupReady: false,
+  uiZoomFactor: readStoredUiZoom(),
   viewMode: "zen",
   radarNavWidthPx: readStoredRadarNavWidth(),
   radarQuietStandby: readStoredRadarQuietStandby(),
@@ -78,6 +89,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   splitFocusNonce: 0,
   focusedTerminalSlot: "primary",
   splitPaneRatio: readStoredSplitRatio(),
+  splitHorizontalRatio: readStoredSplitHorizontalRatio(),
   tabSplitsByPrimary: readStoredTabSplits(),
   lastTerminalSubmit: null,
   zenSkipNonce: 0,
@@ -108,10 +120,13 @@ export const useUiStore = create<UiStoreState>((set) => ({
   teardownTarget: null,
   launchTarget: null,
   settingsOpen: false,
+  settingsTab: "appearance",
+  settingsScrollTarget: null,
   pendingPrReviewPrompt: null,
   reviewPickerTarget: null,
   manualReviewModalOpen: false,
   dismissedAuthoredReviewIds: readDismissedAuthoredIds(),
+  reviewCommentAlerts: [],
   updateInfo: null,
   updateModalOpen: false,
   updateModalBusy: false,
@@ -141,6 +156,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
     const clamped = clampRadarNavWidthPx(radarNavWidthPx);
     writeStoredRadarNavWidthDebounced(clamped);
     set({ radarNavWidthPx: clamped });
+  },
+  setUiZoomFactor: (factor) => {
+    const clamped = clampUiZoom(factor);
+    writeStoredUiZoom(clamped);
+    set({ uiZoomFactor: clamped });
   },
   setRadarQuietStandby: (radarQuietStandby) => {
     writeStoredRadarQuietStandby(radarQuietStandby);
@@ -247,6 +267,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
     const clamped = clampSplitPaneRatio(ratio);
     writeStoredSplitRatioDebounced(clamped);
     set({ splitPaneRatio: clamped });
+  },
+  setSplitHorizontalRatio: (ratio) => {
+    const clamped = clampSplitHorizontalRatio(ratio);
+    writeStoredSplitHorizontalRatioDebounced(clamped);
+    set({ splitHorizontalRatio: clamped });
   },
   setTabSplit: (primaryAddress, entry) =>
     set((s) => {
@@ -387,7 +412,18 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setDiffTarget: (diffTarget) => set({ diffTarget }),
   setTeardownTarget: (teardownTarget) => set({ teardownTarget }),
   setLaunchTarget: (launchTarget) => set({ launchTarget }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen) =>
+    set((s) => ({
+      settingsOpen,
+      settingsScrollTarget: settingsOpen ? s.settingsScrollTarget : null,
+    })),
+  openSettingsAt: (settingsTab, scrollTarget = null) =>
+    set({
+      settingsOpen: true,
+      settingsTab,
+      settingsScrollTarget: scrollTarget,
+    }),
+  clearSettingsScrollTarget: () => set({ settingsScrollTarget: null }),
   setPendingPrReviewPrompt: (pendingPrReviewPrompt) =>
     set({ pendingPrReviewPrompt }),
   setReviewPickerTarget: (reviewPickerTarget) => set({ reviewPickerTarget }),
@@ -407,6 +443,37 @@ export const useUiStore = create<UiStoreState>((set) => ({
       writeDismissedAuthoredIds(next);
       return { dismissedAuthoredReviewIds: next };
     }),
+  undismissAuthoredReviewByPr: (repoUrl, prNumber) =>
+    set((s) => {
+      const norm = repoUrl.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\.git$/, "");
+      const prefix = `gh:${norm}#${prNumber}@`;
+      const keys = Object.keys(s.dismissedAuthoredReviewIds);
+      const remaining = keys.filter((k) => !k.toLowerCase().startsWith(prefix));
+      if (remaining.length === keys.length) return s;
+      const next: Record<string, true> = {};
+      for (const k of remaining) next[k] = true;
+      writeDismissedAuthoredIds(next);
+      return { dismissedAuthoredReviewIds: next };
+    }),
+  enqueueReviewCommentAlerts: (alerts) =>
+    set((s) => {
+      if (alerts.length === 0) return s;
+      const existingIds = new Set(s.reviewCommentAlerts.map((a) => a.id));
+      const fresh = alerts.filter((a) => !existingIds.has(a.id));
+      if (fresh.length === 0) return s;
+      return {
+        reviewCommentAlerts: [...s.reviewCommentAlerts, ...fresh].slice(-20),
+      };
+    }),
+  dismissReviewCommentAlert: (id) =>
+    set((s) => {
+      if (s.reviewCommentAlerts.length === 0) return s;
+      const next = id
+        ? s.reviewCommentAlerts.filter((a) => a.id !== id)
+        : s.reviewCommentAlerts.slice(1);
+      return { reviewCommentAlerts: next };
+    }),
+  clearReviewCommentAlerts: () => set({ reviewCommentAlerts: [] }),
   setUpdateInfo: (updateInfo) => set({ updateInfo }),
   setUpdateModalOpen: (updateModalOpen) =>
     set((s) => {

@@ -4,6 +4,7 @@ import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useFileIndexWarmup } from "./hooks/useFileIndexWarmup";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useTrackBPrDetector } from "./hooks/useTrackBPrDetector";
+import { useReviewCommentNotifier } from "./hooks/useReviewCommentNotifier";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
 import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
@@ -24,6 +25,7 @@ import { TeardownModal } from "./components/modals/TeardownModal";
 import { SettingsModal } from "./components/modals/SettingsModal";
 import { PrReviewPromptBar } from "./components/team/PrReviewPromptBar";
 import { ReviewerPickerModal } from "./components/team/ReviewerPickerModal";
+import { ReviewCommentAlertModal } from "./components/team/ReviewCommentAlertModal";
 
 const DiffPreviewModal = lazy(() =>
   import("./components/modals/DiffPreviewModal").then((m) => ({
@@ -62,6 +64,7 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useFileIndexWarmup();
   useUpdateChecker();
   useTrackBPrDetector();
+  useReviewCommentNotifier();
   return null;
 });
 
@@ -217,6 +220,9 @@ export function App() {
 
       {/* Organic Pill Toast (Zero-Blur) */}
       <AppToast />
+
+      {/* Always-on-top Review Comment Alert Popup (z-[100]) */}
+      <ReviewCommentAlertModal />
     </div>
   );
 }

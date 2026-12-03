@@ -31,7 +31,7 @@ export const ReviewerCandidateList = React.memo(function ReviewerCandidateList({
   onToggleFavorite,
 }: ReviewerCandidateListProps) {
   return (
-    <div className="px-5 py-2 overflow-y-auto flex-1 space-y-1.5 min-h-[160px]">
+    <div className="px-5 py-2 overflow-y-auto space-y-1.5 min-h-[140px] max-h-[250px]">
       {loadingList && repoCandidatesCount === 0 ? (
         <div
           className="rounded-xl p-6 text-center text-xs flex flex-col items-center gap-2"

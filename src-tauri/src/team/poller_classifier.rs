@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::Utc;
 
 use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
-use crate::team::github_api::{parse_rfc3339_ms, GhRestPull, GhRestReview};
+use crate::team::github_api::{parse_rfc3339_ms, GhRestIssueComment, GhRestPull, GhRestReview};
 use crate::team::marker::parse_jjdr_review_marker;
 use crate::team::types::{
     make_github_request_id, normalize_github_id, ReviewAssignmentStatus, ReviewAssignmentView,
@@ -26,14 +26,21 @@ pub fn has_jjdr_requested_reviewers(pr: &GhRestPull) -> bool {
 
 /// Pure classifier: convert a GitHub REST Pull + its reviews into a `ReviewRequestWithAssignments`
 /// for the author's Outgoing Reviews dashboard & card status bar.
-///
-/// Only reviewers explicitly requested through `jjdr` (recorded in the hidden
-/// `<!-- jjdr:auto-review {...} -->` PR body marker) are included in `assignments`,
-/// filtering out CODEOWNERS / regular GitHub PR reviewers.
 pub fn build_authored_review_entry(
     repo_url: &str,
     pr: &GhRestPull,
     reviews: &[GhRestReview],
+) -> ReviewRequestWithAssignments {
+    build_authored_review_entry_with_comments(repo_url, pr, reviews, &[])
+}
+
+/// Extended classifier that also incorporates PR issue comments (`gh pr comment` path) and
+/// guarantees every reviewer in the `jjdr` marker stays tracked even during GitHub API lag.
+pub fn build_authored_review_entry_with_comments(
+    repo_url: &str,
+    pr: &GhRestPull,
+    reviews: &[GhRestReview],
+    issue_comments: &[GhRestIssueComment],
 ) -> ReviewRequestWithAssignments {
     let created_ms = parse_rfc3339_ms(&pr.created_at).unwrap_or_else(|| Utc::now().timestamp_millis());
     let updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(created_ms);
@@ -56,7 +63,7 @@ pub fn build_authored_review_entry(
         let mut latest_by_reviewer: HashMap<String, (ReviewAssignmentStatus, i64, Option<String>)> =
             HashMap::new();
 
-        // 1. Apply submitted GitHub reviews in chronological order (latest verdict wins per reviewer),
+        // 1. Apply submitted GitHub PR reviews in chronological order (latest verdict wins per reviewer),
         //    restricted strictly to reviewers requested through `jjdr`.
         for rev in reviews {
             let Some(login) = rev.user.as_ref().and_then(|u| normalize_github_id(&u.login)) else {
@@ -95,6 +102,36 @@ pub fn build_authored_review_entry(
             }
         }
 
+        // 1b. Also incorporate PR issue comments (`gh pr comment` path) from `jjdr` reviewers
+        //     so comments posted via issue-comments API are never missed by the author.
+        for cmt in issue_comments {
+            let Some(login) = cmt.user.as_ref().and_then(|u| normalize_github_id(&u.login)) else {
+                continue;
+            };
+            if login == author_id || !marker.includes_reviewer(&login) {
+                continue;
+            }
+            let raw_ts = if !cmt.updated_at.trim().is_empty() {
+                cmt.updated_at.as_str()
+            } else {
+                cmt.created_at.as_str()
+            };
+            let ts = parse_rfc3339_ms(raw_ts).unwrap_or(updated_ms);
+            match latest_by_reviewer.get(&login) {
+                Some((_, prev_ts, _)) if *prev_ts >= ts => {}
+                _ => {
+                    latest_by_reviewer.insert(
+                        login,
+                        (
+                            ReviewAssignmentStatus::Commented,
+                            ts,
+                            Some("PR comment posted".to_string()),
+                        ),
+                    );
+                }
+            }
+        }
+
         // 2. Any currently pending `requested_reviewers` that were requested via `jjdr`
         //    override older verdicts back to `Requested` (e.g. re-requested after pushing fixes).
         for req_user in &pr.requested_reviewers {
@@ -104,7 +141,30 @@ pub fn build_authored_review_entry(
             if login == author_id || !marker.includes_reviewer(&login) {
                 continue;
             }
-            latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, updated_ms, None));
+            let marker_ts = marker.effective_ts_for(&login);
+            let req_ts = if marker_ts > 0 {
+                marker_ts.max(updated_ms)
+            } else {
+                updated_ms
+            };
+            latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, req_ts, None));
+        }
+
+        // 3. Fallback: keep recently-requested reviewers (within 90s of marker timestamp) even if
+        //    GitHub's `requested_reviewers` or `/reviews` briefly lagged behind `PATCH /pulls/{n}`,
+        //    while still omitting older reviewers who were manually unrequested on GitHub.
+        let now_ms = Utc::now().timestamp_millis();
+        for raw_rev in &marker.reviewers {
+            let Some(login) = normalize_github_id(raw_rev) else {
+                continue;
+            };
+            if login == author_id || latest_by_reviewer.contains_key(&login) {
+                continue;
+            }
+            let marker_ts = marker.effective_ts_for(&login);
+            if marker_ts > 0 && now_ms.saturating_sub(marker_ts) <= 90_000 {
+                latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, marker_ts, None));
+            }
         }
 
         assignments = latest_by_reviewer

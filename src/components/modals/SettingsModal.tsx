@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Palette,
   Plug,
@@ -17,6 +17,7 @@ import {
 } from "../../services/tauriBridge";
 import {
   buildPreviewBgOverlayPayload,
+  normalizeBgOverlayDurationSecs,
   normalizeBgOverlayPosition,
 } from "../../utils/bgOverlay";
 import {
@@ -33,8 +34,7 @@ import type {
   RootCardMode,
   ThemeId,
 } from "../../types/domain";
-
-type SettingsTabId = "appearance" | "general" | "team" | "integrations";
+import type { SettingsTabId } from "../../store/uiStoreTypes";
 
 const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -71,6 +71,9 @@ const SETTINGS_TABS: Array<{
 export const SettingsModal = React.memo(function SettingsModal() {
   const open = useUiStore((s) => s.settingsOpen);
   const setOpen = useUiStore((s) => s.setSettingsOpen);
+  const requestedTab = useUiStore((s) => s.settingsTab);
+  const scrollTarget = useUiStore((s) => s.settingsScrollTarget);
+  const clearScrollTarget = useUiStore((s) => s.clearSettingsScrollTarget);
   const radarNavWidthPx = useUiStore((s) => s.radarNavWidthPx);
   const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
   const showToast = useUiStore((s) => s.showToast);
@@ -79,15 +82,31 @@ export const SettingsModal = React.memo(function SettingsModal() {
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("appearance");
   const [draft, setDraft] = useState<AppSettings>(current);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
+      setActiveTab(requestedTab);
       setDraft({
         ...current,
         team: normalizeTeamSettings(current.team),
       });
     }
-  }, [open, current]);
+  }, [open, requestedTab, current]);
+
+  useEffect(() => {
+    if (!open || !scrollTarget) return;
+    if (activeTab !== requestedTab) return;
+    const timer = setTimeout(() => {
+      const container = bodyScrollRef.current;
+      const el = container?.querySelector<HTMLElement>(`#${scrollTarget}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      clearScrollTarget();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [open, activeTab, requestedTab, scrollTarget, clearScrollTarget]);
 
   if (!open) return null;
 
@@ -132,14 +151,21 @@ export const SettingsModal = React.memo(function SettingsModal() {
     persistImmediate({ ...draft, bg_overlay_position: position });
   };
 
+  const handleChangeBgOverlayDuration = (secs: number) => {
+    const clamped = normalizeBgOverlayDurationSecs(secs);
+    persistImmediate({ ...draft, bg_overlay_duration_secs: clamped });
+  };
+
   const handlePreviewBgOverlay = () => {
     const pos = normalizeBgOverlayPosition(draft.bg_overlay_position);
+    const dur = normalizeBgOverlayDurationSecs(draft.bg_overlay_duration_secs);
     const { computed, worktreeMeta } = useAppStore.getState();
     const payload = buildPreviewBgOverlayPayload(
       computed.allSessions,
       pos,
       draft.theme,
-      worktreeMeta
+      worktreeMeta,
+      dur
     );
     void showBgOverlay(payload, true).catch(() => {});
   };
@@ -165,8 +191,19 @@ export const SettingsModal = React.memo(function SettingsModal() {
     }
 
     const latestSkipped = latestState.skipped_update_version ?? null;
+    const cleanedPresets = (draft.prompt_presets ?? [])
+      .map((p) => ({
+        id: p.id || `preset-${Date.now().toString(36)}`,
+        label: p.label.trim(),
+        prompt: p.prompt.trim(),
+      }))
+      .filter((p) => p.label.length > 0 && p.prompt.length > 0);
     const toSave: AppSettings = {
       ...draft,
+      bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
+        draft.bg_overlay_duration_secs
+      ),
+      prompt_presets: cleanedPresets,
       team: mergedTeam,
       skipped_update_version: latestSkipped,
     };
@@ -287,7 +324,10 @@ export const SettingsModal = React.memo(function SettingsModal() {
             })}
           </nav>
 
-          <div className="flex-1 min-w-0 p-5 text-xs overflow-y-auto">
+          <div
+            ref={bodyScrollRef}
+            className="flex-1 min-w-0 p-5 text-xs overflow-y-auto"
+          >
             {activeTab === "appearance" && (
               <AppearanceSettingsTab
                 draft={draft}
@@ -303,6 +343,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
                 onChangeDraft={setDraft}
                 onToggleBgOverlay={handleToggleBgOverlay}
                 onSelectBgOverlayPosition={handleSelectBgOverlayPosition}
+                onChangeBgOverlayDuration={handleChangeBgOverlayDuration}
                 onPreviewBgOverlay={handlePreviewBgOverlay}
                 onToggleSymbolIndex={handleToggleSymbolIndex}
                 onSymbolCacheCleared={() =>

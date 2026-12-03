@@ -190,6 +190,7 @@ pub fn run() {
             commands::system::window_toggle_maximize,
             commands::system::window_close,
             commands::system::window_start_dragging,
+            commands::system::set_ui_zoom,
             commands::system::open_in_explorer,
             commands::files::warm_project_file_index,
             commands::files::search_project_files,

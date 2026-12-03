@@ -144,9 +144,23 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
         const updatedWts = await listProjectWorktrees(snapProjectId).catch(
           () => null
         );
+        const latestStore = useAppStore.getState();
         if (updatedWts) {
-          useAppStore.getState().setProjectWorktrees(snapProjectId, updatedWts);
+          latestStore.setProjectWorktrees(snapProjectId, updatedWts);
         }
+        // Pin newly created worktree to the top of its status priority bucket
+        const prevOrder = latestStore.worktreeOrderByProject[snapProjectId] ?? [];
+        const allNormPaths = (
+          updatedWts ?? latestStore.worktreesByProject[snapProjectId] ?? []
+        ).map((w) => normalizePath(w.path));
+        const nextOrder: string[] = [normWt];
+        for (const p of prevOrder) {
+          if (p !== normWt && !nextOrder.includes(p)) nextOrder.push(p);
+        }
+        for (const p of allNormPaths) {
+          if (p !== normWt && !nextOrder.includes(p)) nextOrder.push(p);
+        }
+        latestStore.setProjectWorktreeOrder(snapProjectId, nextOrder);
 
         const ui = useUiStore.getState();
         ui.showToast(

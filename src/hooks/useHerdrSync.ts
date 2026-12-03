@@ -35,6 +35,7 @@ import { normalizePath, type DashboardComputeInput } from "../workers/dashboardL
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
 import {
   buildBgOverlayPayload,
+  normalizeBgOverlayDurationSecs,
   normalizeBgOverlayPosition,
   selectTopBgOverlayCandidate,
 } from "../utils/bgOverlay";
@@ -603,6 +604,12 @@ export function useHerdrSync() {
       }),
       listenOverlayOpenCard(({ card_key, address }) => {
         const ui = useUiStore.getState();
+        if (card_key?.startsWith("__review_comment__:")) {
+          if (ui.reviewCommentAlerts.length === 0) {
+            ui.openZenReviews();
+          }
+          return;
+        }
         if (card_key && card_key !== "__preview__") {
           ui.setSelectedCardKey(card_key);
         }
@@ -659,6 +666,9 @@ export function useHerdrSync() {
   const bgOverlayPosition = useAppStore((s) =>
     normalizeBgOverlayPosition(s.settings.bg_overlay_position)
   );
+  const bgOverlayDurationSecs = useAppStore((s) =>
+    normalizeBgOverlayDurationSecs(s.settings.bg_overlay_duration_secs)
+  );
   const theme = useAppStore((s) => s.settings.theme);
 
   useEffect(() => {
@@ -691,14 +701,15 @@ export function useHerdrSync() {
       bgOverlayPosition,
       theme,
       false,
-      worktreeMeta
+      worktreeMeta,
+      bgOverlayDurationSecs
     );
 
     if (dismissedOverlayStampRef.current === payload.stamp) {
       return;
     }
 
-    const sig = `${payload.stamp}|${payload.position}|${payload.theme}|${payload.pending_count}`;
+    const sig = `${payload.stamp}|${payload.position}|${payload.theme}|${payload.pending_count}|${payload.duration_secs}`;
     if (lastOverlaySignatureRef.current === sig) {
       return;
     }
@@ -722,6 +733,7 @@ export function useHerdrSync() {
     worktreeMeta,
     bgOverlayEnabled,
     bgOverlayPosition,
+    bgOverlayDurationSecs,
     theme,
     isMainInBackground,
   ]);

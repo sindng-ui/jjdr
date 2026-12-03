@@ -1,10 +1,12 @@
 import React, { useEffect, useRef } from "react";
-import { ChevronDown, OctagonX, Terminal, X } from "lucide-react";
+import { ChevronDown, ChevronRight, OctagonX, Terminal, X } from "lucide-react";
 import { useXtermSession } from "../../hooks/useXtermSession";
 import { interruptTerminal } from "../../services/tauriBridge";
+import type { SplitDirection } from "../../utils/terminalSplit";
 
 interface SplitShellPaneProps {
   shellAddress: string;
+  direction: SplitDirection;
   isFocused: boolean;
   label?: string;
   ratioKey: number;
@@ -15,11 +17,12 @@ interface SplitShellPaneProps {
 }
 
 /**
- * Companion bottom PowerShell terminal mounted only while the active tab's
- * vertical split is open so idle tabs keep GPU/WebGL overhead at zero.
+ * Companion PowerShell terminal mounted only while the active tab's
+ * vertical (bottom) or horizontal (right) split is open so idle tabs keep GPU/WebGL overhead at zero.
  */
 export const SplitShellPane = React.memo(function SplitShellPane({
   shellAddress,
+  direction,
   isFocused,
   label = "Shell",
   ratioKey,
@@ -29,6 +32,7 @@ export const SplitShellPane = React.memo(function SplitShellPane({
   onUnavailable,
 }: SplitShellPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const isHorizontal = direction === "horizontal";
 
   const { statusText, fitNow } = useXtermSession(containerRef, shellAddress, {
     keepExisting: true,
@@ -41,17 +45,25 @@ export const SplitShellPane = React.memo(function SplitShellPane({
   useEffect(() => {
     const timer = setTimeout(() => fitNow(), 60);
     return () => clearTimeout(timer);
-  }, [ratioKey, shellAddress, fitNow]);
+  }, [ratioKey, direction, shellAddress, fitNow]);
 
   return (
     <div
       onMouseDown={onFocusSlot}
-      className="flex-1 min-h-0 flex flex-col overflow-hidden"
+      className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden"
       style={{
         background: "var(--term-bg)",
-        borderTop: isFocused
-          ? "2px solid var(--accent)"
-          : "1px solid rgba(255,255,255,0.08)",
+        ...(isHorizontal
+          ? {
+              borderLeft: isFocused
+                ? "2px solid var(--accent)"
+                : "1px solid rgba(255,255,255,0.08)",
+            }
+          : {
+              borderTop: isFocused
+                ? "2px solid var(--accent)"
+                : "1px solid rgba(255,255,255,0.08)",
+            }),
       }}
     >
       {/* Slim Companion Shell Bar */}
@@ -77,7 +89,7 @@ export const SplitShellPane = React.memo(function SplitShellPane({
             {label}
           </span>
           <span className="hidden sm:inline text-[10px] font-mono-code text-slate-500">
-            Alt+↑/↓
+            {isHorizontal ? "Alt+←/→" : "Alt+↑/↓"}
           </span>
         </div>
 
@@ -88,7 +100,7 @@ export const SplitShellPane = React.memo(function SplitShellPane({
               e.stopPropagation();
               void interruptTerminal(shellAddress);
             }}
-            title="하단 Shell 중단 (Ctrl+C)"
+            title="분할 Shell 중단 (Ctrl+C)"
             className="p-1 rounded-full hover:bg-amber-500/20 text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
           >
             <OctagonX className="w-3 h-3" />
@@ -99,10 +111,18 @@ export const SplitShellPane = React.memo(function SplitShellPane({
               e.stopPropagation();
               onHideSplit();
             }}
-            title="하단 Shell 접기 (세션은 유지 · Ctrl+Shift+S)"
+            title={
+              isHorizontal
+                ? "우측 Shell 접기 (세션은 유지 · Ctrl+Shift+H)"
+                : "하단 Shell 접기 (세션은 유지 · Ctrl+Shift+S)"
+            }
             className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
-            <ChevronDown className="w-3 h-3" />
+            {isHorizontal ? (
+              <ChevronRight className="w-3 h-3" />
+            ) : (
+              <ChevronDown className="w-3 h-3" />
+            )}
             <span>접기</span>
           </button>
           <button
@@ -111,7 +131,7 @@ export const SplitShellPane = React.memo(function SplitShellPane({
               e.stopPropagation();
               onCloseShell();
             }}
-            title="하단 Shell 종료"
+            title="분할 Shell 종료"
             className="p-1 rounded-full hover:bg-rose-500/25 text-slate-400 hover:text-rose-200 transition-colors cursor-pointer"
           >
             <X className="w-3 h-3" />

@@ -409,7 +409,11 @@ impl AutoReviewOrchestrator {
             is_rereview: final_rereview.is_rereview,
             review_round: final_rereview.review_round,
             previous_reviewed_sha: final_rereview.previous_reviewed_sha,
-            requested_at_ms: request.requested_at_ms.max(now),
+            requested_at_ms: if request.requested_at_ms > 0 {
+                request.requested_at_ms
+            } else {
+                now
+            },
             review_verified: None,
             completion_evidence: None,
             requested_tier: request.requested_tier,

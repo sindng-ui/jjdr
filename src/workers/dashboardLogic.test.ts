@@ -140,7 +140,9 @@ describe("dashboardLogic", () => {
     expect(res.counts.ready).toBe(1);
     expect(res.sessions[0].projectId).toBe("p1");
     expect(res.sessions[0].branch).toBe("feat/login");
-    expect(res.matrixLanes[0].cells[1].sessions).toHaveLength(1);
+    // Ready worktree sorts ahead of idle main worktree by status priority
+    expect(res.matrixLanes[0].cells[0].worktree.branch).toBe("feat/login");
+    expect(res.matrixLanes[0].cells[0].sessions).toHaveLength(1);
   });
 
   it("applies custom worktree ordering and matches custom display name/note in search", () => {

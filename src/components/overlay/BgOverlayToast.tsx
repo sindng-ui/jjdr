@@ -14,6 +14,7 @@ import {
   getThemePreset,
   normalizeThemeId,
 } from "../../utils/themes";
+import { normalizeBgOverlayDurationSecs } from "../../utils/bgOverlay";
 
 export const BgOverlayToast: React.FC = () => {
   const [payload, setPayload] = useState<BgOverlayPayload | null>(null);
@@ -52,7 +53,9 @@ export const BgOverlayToast: React.FC = () => {
     };
   }, []);
 
-  // Auto-hide every notification (both real background alerts and settings preview) after 7s
+  const durationSecs = normalizeBgOverlayDurationSecs(payload?.duration_secs);
+
+  // Auto-hide every notification (both real background alerts and settings preview) after configured duration
   useEffect(() => {
     if (!payload) return;
     const isPreview = Boolean(payload.is_preview);
@@ -63,9 +66,9 @@ export const BgOverlayToast: React.FC = () => {
       } else {
         void dismissBgOverlay(stamp).catch(() => {});
       }
-    }, 7000);
+    }, durationSecs * 1000);
     return () => clearTimeout(timer);
-  }, [payload, pulseKey]);
+  }, [payload, pulseKey, durationSecs]);
 
   if (!payload) {
     return null;
@@ -243,10 +246,14 @@ export const BgOverlayToast: React.FC = () => {
           </div>
         </div>
 
-        {/* 7s Auto-Dismiss Progress Bar (GPU transform only, Zero-Blur) */}
+        {/* Auto-Dismiss Progress Bar synced to durationSecs (GPU transform only, Zero-Blur) */}
         <div
           className="jjdr-overlay-countdown pointer-events-none absolute bottom-0 left-2 right-0 h-[3px]"
-          style={{ background: accentColor, opacity: 0.7 }}
+          style={{
+            background: accentColor,
+            opacity: 0.7,
+            animationDuration: `${durationSecs}s`,
+          }}
         />
       </div>
     </div>

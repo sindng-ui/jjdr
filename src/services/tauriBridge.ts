@@ -269,6 +269,11 @@ export async function resolveIncludePath(
   });
 }
 
+export async function setUiZoom(factor: number): Promise<number> {
+  if (!isTauriRuntime()) return factor;
+  return invoke<number>("set_ui_zoom", { factor });
+}
+
 export async function clearSymbolIndexCache(
   clearDisk = false
 ): Promise<SymbolCacheStats | null> {

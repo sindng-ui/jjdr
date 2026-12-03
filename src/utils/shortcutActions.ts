@@ -18,6 +18,7 @@ import {
   buildWorkspaceTabSlots,
   getCycledWorkspaceTab,
   resolvePrimaryAddressForTab,
+  type SplitDirection,
 } from "./terminalSplit";
 
 export interface DomBoardCard extends CardRect {
@@ -431,10 +432,13 @@ export function cycleCurrentWorktreeTab(delta: 1 | -1) {
 let togglingSplitShell = false;
 
 /**
- * Toggles vertical AI + Shell split for the currently active terminal tab (Ctrl+Shift+S).
- * Spawns a companion PowerShell session on demand if the tab doesn't have one yet.
+ * Toggles vertical (Ctrl+Shift+S) or horizontal (Ctrl+Shift+H) AI + Shell split
+ * for the currently active terminal tab. Clicking/pressing the opposite direction
+ * while open switches direction in place keeping the same companion Shell PTY.
  */
-export async function toggleActiveTabSplit(): Promise<void> {
+export async function toggleActiveTabSplit(
+  direction: SplitDirection = "vertical"
+): Promise<void> {
   if (togglingSplitShell) return;
   const ui = useUiStore.getState();
   if (!ui.attachedAddress) return;
@@ -451,10 +455,14 @@ export async function toggleActiveTabSplit(): Promise<void> {
   const activeSlot = slots.find((s) => s.primary.address === primaryAddr);
 
   if (activeSlot?.splitShell) {
-    const nextOpen = !activeSlot.splitOpen;
+    const nextOpen =
+      activeSlot.splitOpen && activeSlot.splitDirection === direction
+        ? false
+        : true;
     ui.setTabSplit(primaryAddr, {
       shellAddress: activeSlot.splitShell.address,
       open: nextOpen,
+      direction,
     });
     if (nextOpen) {
       ui.requestSplitFocus();
@@ -492,20 +500,24 @@ export async function toggleActiveTabSplit(): Promise<void> {
       ui.setTabSplit(primaryAddr, {
         shellAddress: newShellAddr,
         open: true,
+        direction,
       });
       ui.requestSplitFocus();
     }
   } catch (err) {
-    ui.showToast(`하단 Shell 분할 생성 실패: ${String(err)}`, "error");
+    ui.showToast(`Shell 분할 생성 실패: ${String(err)}`, "error");
   } finally {
     togglingSplitShell = false;
   }
 }
 
 /**
- * Switches keyboard focus between top Primary terminal and bottom Split Shell (Alt+Up / Alt+Down).
+ * Switches keyboard focus between Primary terminal and companion Split Shell
+ * (Alt+Up/Down for vertical split, Alt+Left/Right for horizontal split).
  */
-export function switchSplitTerminalFocus(dir: "up" | "down"): boolean {
+export function switchSplitTerminalFocus(
+  dir: "up" | "down" | "left" | "right"
+): boolean {
   const ui = useUiStore.getState();
   if (!ui.attachedAddress) return false;
   const allSessions = useAppStore.getState().computed.allSessions;
@@ -520,12 +532,27 @@ export function switchSplitTerminalFocus(dir: "up" | "down"): boolean {
   const activeSlot = slots.find((s) => s.primary.address === primaryAddr);
   if (!activeSlot?.splitOpen || !activeSlot.splitShell) return false;
 
+  if (activeSlot.splitDirection === "horizontal") {
+    if (dir === "left") {
+      ui.requestTerminalFocus();
+      return true;
+    }
+    if (dir === "right") {
+      ui.requestSplitFocus();
+      return true;
+    }
+    return false;
+  }
+
   if (dir === "up") {
     ui.requestTerminalFocus();
-  } else {
-    ui.requestSplitFocus();
+    return true;
   }
-  return true;
+  if (dir === "down") {
+    ui.requestSplitFocus();
+    return true;
+  }
+  return false;
 }
 
 let spawningShortcutShell = false;

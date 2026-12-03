@@ -7,7 +7,6 @@ import {
   Loader2,
   Palette,
   Snowflake,
-  Sparkles,
   Trash2,
   Upload,
   Volume2,
@@ -113,10 +112,6 @@ export const ZenChillBackdropPicker = React.memo(function ZenChillBackdropPicker
   const isPhotoScene = config.scene === "custom_photo";
   const isPixelScene = isScenic && !isPhotoScene;
   const isSnow = isSnowBackdropScene(config.scene);
-  const hasMonsters =
-    config.scene === "coastal_train" ||
-    config.scene === "alpine_chalet" ||
-    config.scene === "glacier_express";
   const activePreset =
     CHILL_BACKDROP_PRESETS.find((p) => p.id === config.scene) ??
     CHILL_BACKDROP_PRESETS[0];
@@ -588,30 +583,6 @@ export const ZenChillBackdropPicker = React.memo(function ZenChillBackdropPicker
 
               {/* Feature Toggles */}
               <div className="flex items-center gap-1.5 flex-wrap">
-                {hasMonsters && (
-                  <button
-                    type="button"
-                    onClick={() => patch({ monsters: !config.monsters })}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
-                    style={{
-                      background: config.monsters
-                        ? "var(--accent-soft)"
-                        : "var(--input-bg)",
-                      border: `1px solid ${
-                        config.monsters
-                          ? "var(--accent-border)"
-                          : "var(--divider)"
-                      }`,
-                      color: config.monsters
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Monsters {config.monsters ? "ON" : "OFF"}</span>
-                  </button>
-                )}
-
                 {isSnow && (
                   <button
                     type="button"

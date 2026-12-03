@@ -260,6 +260,12 @@ export interface AutoReviewJob {
   actual_tier?: ReviewModelTier;
 }
 
+export interface PromptPreset {
+  id: string;
+  label: string;
+  prompt: string;
+}
+
 export interface AppSettings {
   theme: ThemeId;
   radar_density: RadarDensity;
@@ -270,6 +276,8 @@ export interface AppSettings {
   show_merge_overlap: boolean;
   bg_overlay_enabled?: boolean;
   bg_overlay_position?: BgOverlayPosition;
+  bg_overlay_duration_secs?: number;
+  prompt_presets?: PromptPreset[];
   skipped_update_version?: string | null;
   symbol_index_enabled?: boolean;
   team?: TeamOrchestrationSettings;
@@ -353,6 +361,7 @@ export interface BgOverlayPayload {
   theme: ThemeId;
   stamp: string;
   is_preview?: boolean;
+  duration_secs?: number;
 }
 
 export interface OverlayOpenCardEvent {

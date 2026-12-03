@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -7,6 +7,8 @@ import { ExternalShellTray } from "./ExternalShellTray";
 import { RadarGlanceStage } from "./RadarGlanceStage";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { DEFAULT_RADAR_NAV_WIDTH_PX } from "../../utils/terminalSplit";
+import { usePointerReorder } from "../../hooks/usePointerReorder";
+import { reorderProjects } from "../../services/tauriBridge";
 
 /**
  * Radar v2 ("Calm Command Nest") 2-Pane Body:
@@ -35,8 +37,53 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
   const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
+  const showToast = useUiStore((s) => s.showToast);
 
   const [resizingNav, setResizingNav] = useState(false);
+  const lanesListRef = useRef<HTMLDivElement>(null);
+
+  const visibleProjectIds = useMemo(
+    () => matrixLanes.map((l) => l.project.id),
+    [matrixLanes]
+  );
+
+  const handleReorderProjects = useCallback(
+    async (nextVisibleIds: string[]) => {
+      const prev = useAppStore.getState().projects;
+      const visibleSet = new Set(nextVisibleIds);
+      let cursor = 0;
+      const fullNextIds = prev.map((p) =>
+        visibleSet.has(p.id) ? nextVisibleIds[cursor++] : p.id
+      );
+      const byId = new Map(prev.map((p) => [p.id, p]));
+      const optimistic = fullNextIds
+        .map((id) => byId.get(id))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p));
+      useAppStore.getState().setProjects(optimistic);
+      try {
+        const persisted = await reorderProjects(fullNextIds);
+        useAppStore.getState().setProjects(persisted);
+      } catch (e) {
+        useAppStore.getState().setProjects(prev);
+        showToast(`프로젝트 순서 저장 실패: ${String(e)}`, "error");
+      }
+    },
+    [showToast]
+  );
+
+  const {
+    draggingId: draggingProjectId,
+    overId: overProjectId,
+    startDrag: startProjectDrag,
+    shouldSuppressClick: shouldSuppressProjectClick,
+  } = usePointerReorder({
+    ids: visibleProjectIds,
+    containerRef: lanesListRef,
+    onReorder: (nextIds) => void handleReorderProjects(nextIds),
+    disabled: visibleProjectIds.length <= 1,
+    itemAttribute: "data-project-reorder-id",
+    allowSelfButton: true,
+  });
 
   const isDrawerOpen = terminalDrawerOpen || Boolean(attachedAddress);
 
@@ -227,12 +274,23 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3">
+        <div
+          ref={lanesListRef}
+          className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3"
+        >
           {matrixLanes.map((lane) => (
             <RadarProjectNest
               key={lane.project.id}
               lane={lane}
               onSoloToggle={handleSoloToggle}
+              isProjectDragging={draggingProjectId === lane.project.id}
+              isProjectDropTarget={
+                overProjectId === lane.project.id &&
+                draggingProjectId !== null &&
+                draggingProjectId !== lane.project.id
+              }
+              onStartProjectDrag={startProjectDrag}
+              shouldSuppressProjectClick={shouldSuppressProjectClick}
             />
           ))}
 

@@ -152,17 +152,20 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     let border = isSelected
       ? "1.5px solid var(--accent-border)"
       : "1px solid var(--card-border)";
+    let borderLeft: string | undefined;
 
     if (isNeedsYou) {
       background = "var(--action-bg)";
       border = isSelected
         ? "1.5px solid var(--action-fg)"
-        : "1px solid var(--action-border)";
+        : "1.5px solid var(--action-border)";
+      borderLeft = "3px solid var(--action-fg)";
     } else if (isReady) {
       background = "var(--ready-bg)";
       border = isSelected
         ? "1.5px solid var(--ready-fg)"
-        : "1px solid var(--ready-border)";
+        : "1.5px solid var(--ready-border)";
+      borderLeft = "3px solid var(--ready-fg)";
     } else if (isRunning) {
       background = isSelected ? "var(--run-bg)" : "var(--card-bg)";
       border = isSelected
@@ -177,13 +180,16 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
 
     if (isGrabSource) {
       border = "1.5px dashed var(--accent)";
+      borderLeft = undefined;
     } else if (showSwapTargetHighlight) {
       border = "1.5px solid var(--accent)";
+      borderLeft = undefined;
     }
 
     return {
       background,
       border,
+      ...(borderLeft ? { borderLeft } : {}),
       opacity: isDragging ? 0.45 : isGrabSource ? 0.72 : 1,
       boxShadow: showSwapTargetHighlight
         ? "0 0 0 2px var(--accent)"
@@ -251,7 +257,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-              isNeedsYou || isRunning ? "jjdr-dot-pulse" : ""
+              isNeedsYou || isReady || isRunning ? "jjdr-dot-pulse" : ""
             }`}
             style={{
               backgroundColor: dotColor,
@@ -329,6 +335,45 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             >
               <Check className="w-3.5 h-3.5" />
               <span>승인</span>
+            </button>
+          ) : isNeedsYou && session ? (
+            <button
+              type="button"
+              onClick={() => void openOrLaunch()}
+              title={
+                session.terminal.status?.msg
+                  ? `Ctrl+N 점프 대상 · ${session.terminal.status.msg}`
+                  : "확인이 필요한 작업 (Ctrl+N 점프 대상)"
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer transition-opacity hover:opacity-90"
+              style={{
+                background: "var(--action-fg)",
+                color: "#ffffff",
+              }}
+            >
+              <span>
+                {session.terminal.status?.state === "error"
+                  ? "오류"
+                  : session.terminal.status?.kind === "question"
+                  ? "질문"
+                  : "확인"}
+              </span>
+            </button>
+          ) : isReady && session ? (
+            <button
+              type="button"
+              onClick={() => void openOrLaunch()}
+              title={`작업 완료 · 클릭 또는 Ctrl+N으로 바로 확인 (${session.agentLabel} · ${formatElapsed(
+                session.elapsedMs
+              )})`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer transition-opacity hover:opacity-90"
+              style={{
+                background: "var(--ready-fg)",
+                color: "#091712",
+              }}
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>완료</span>
             </button>
           ) : session ? (
             <span

@@ -110,6 +110,12 @@ export const ZenOutgoingReviewsColumn = React.memo(
             reviewerId,
             modelTier ?? null
           );
+          useUiStore
+            .getState()
+            .undismissAuthoredReviewByPr(
+              item.request.repo_url,
+              item.request.pr_number
+            );
           const refreshed = await listAuthoredTeamReviews();
           setAuthoredReviews(refreshed);
           const tierLabel = modelTier

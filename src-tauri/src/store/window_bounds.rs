@@ -20,6 +20,12 @@ pub struct MaxBounds {
 
 /// Computes `MINMAXINFO.ptMaxPosition` (relative to `rcMonitor`) and `ptMaxSize`
 /// strictly bounded to `rcWork` (the monitor work area excluding the OS taskbar).
+///
+/// When `rcWork == rcMonitor` (e.g. a secondary monitor with no taskbar, or an auto-hide taskbar),
+/// Windows DWM promotes a frameless (`decorations: false`) window covering 100% of `rcMonitor`
+/// into Exclusive/Borderless Fullscreen (DirectFlip), which can swallow pointer clicks on other
+/// monitors until the window is minimized. Trimming 1px from `max_height` prevents DWM fullscreen
+/// promotion cleanly while staying visually indistinguishable.
 pub fn clamp_max_rect_to_work_area(
     monitor_rect: (i32, i32, i32, i32),
     work_rect: (i32, i32, i32, i32),
@@ -32,11 +38,23 @@ pub fn clamp_max_rect_to_work_area(
     let work_right = raw_w_right.clamp(work_left, mon_right);
     let work_bottom = raw_w_bottom.clamp(work_top, mon_bottom);
 
+    let covers_entire_monitor = work_left == mon_left
+        && work_top == mon_top
+        && work_right == mon_right
+        && work_bottom == mon_bottom;
+
+    let raw_height = (work_bottom - work_top).max(1);
+    let max_height = if covers_entire_monitor && raw_height > 1 {
+        raw_height - 1
+    } else {
+        raw_height
+    };
+
     MaxBounds {
         max_pos_x: work_left - mon_left,
         max_pos_y: work_top - mon_top,
         max_width: (work_right - work_left).max(1),
-        max_height: (work_bottom - work_top).max(1),
+        max_height,
         work_left,
         work_top,
     }
@@ -51,6 +69,21 @@ pub fn rect_overflows_work_area(
     let (wl, wt, wr, wb) = window_rect;
     let (rl, rt, rr, rb) = work_rect;
     wl < rl || wt < rt || wr > rr || wb > rb
+}
+
+/// Returns `true` if `window_rect` either overflows the monitor work area or
+/// covers 100% of `monitor_rect` (triggering Windows DWM frameless fullscreen promotion).
+pub fn rect_needs_maximized_clamp(
+    window_rect: (i32, i32, i32, i32),
+    monitor_rect: (i32, i32, i32, i32),
+    work_rect: (i32, i32, i32, i32),
+) -> bool {
+    if rect_overflows_work_area(window_rect, work_rect) {
+        return true;
+    }
+    let (wl, wt, wr, wb) = window_rect;
+    let (ml, mt, mr, mb) = monitor_rect;
+    wl <= ml && wt <= mt && wr >= mr && wb >= mb
 }
 
 #[cfg(test)]
@@ -95,5 +128,19 @@ mod tests {
         assert_eq!(b.max_pos_y, 0);
         assert_eq!(b.max_width, 1860);
         assert_eq!(b.max_height, 1080);
+    }
+
+    #[test]
+    fn trims_1px_when_work_area_equals_full_monitor_to_avoid_dwm_fullscreen_trap() {
+        // Secondary monitor without taskbar (or auto-hide taskbar): rcWork == rcMonitor
+        let mon = (1920, 0, 3840, 1080);
+        let work = (1920, 0, 3840, 1080);
+        let b = clamp_max_rect_to_work_area(mon, work);
+        assert_eq!(b.max_pos_x, 0);
+        assert_eq!(b.max_pos_y, 0);
+        assert_eq!(b.max_width, 1920);
+        assert_eq!(b.max_height, 1079);
+        assert!(rect_needs_maximized_clamp((1920, 0, 3840, 1080), mon, work));
+        assert!(!rect_needs_maximized_clamp((1920, 0, 3840, 1079), mon, work));
     }
 }

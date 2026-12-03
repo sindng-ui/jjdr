@@ -1,3 +1,5 @@
+import type { Terminal as XTerm } from "@xterm/xterm";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { cardKeyForSession } from "./worktreeSessions";
@@ -104,13 +106,15 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
   if (ev.altKey && !hasCtrl && !ev.shiftKey && ev.key === "Enter") {
     return true;
   }
-  // Block Alt+ArrowUp/ArrowDown (split terminal focus switch) and Alt+0..9 (Radar project jump)
+  // Block Alt+Arrow (split terminal focus switch) and Alt+0..9 (Radar project jump)
   if (
     ev.altKey &&
     !hasCtrl &&
     !ev.shiftKey &&
     (ev.key === "ArrowUp" ||
       ev.key === "ArrowDown" ||
+      ev.key === "ArrowLeft" ||
+      ev.key === "ArrowRight" ||
       /^Digit[0-9]$/.test(ev.code))
   ) {
     return true;
@@ -128,12 +132,26 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
         ev.code === "KeyA" ||
         k === "s" ||
         ev.code === "KeyS" ||
+        k === "h" ||
+        ev.code === "KeyH" ||
         k === "r" ||
         ev.code === "KeyR" ||
         k === "f" ||
         ev.code === "KeyF" ||
         k === "d" ||
         ev.code === "KeyD")) ||
+    (hasCtrl &&
+      !ev.altKey &&
+      (ev.key === "+" ||
+        ev.key === "=" ||
+        ev.key === "-" ||
+        ev.key === "_" ||
+        ev.code === "Equal" ||
+        ev.code === "Minus" ||
+        ev.code === "NumpadAdd" ||
+        ev.code === "NumpadSubtract" ||
+        (!ev.shiftKey &&
+          (ev.key === "0" || ev.code === "Digit0" || ev.code === "Numpad0")))) ||
     (isPlainCtrl &&
       (ev.code === "Backquote" ||
         ev.key === "`" ||
@@ -176,4 +194,50 @@ export function isSameWorktreeSwitch(
   const next = all.find((s) => s.address === nextAddr);
   if (!prev || !next) return false;
   return cardKeyForSession(prev) === cardKeyForSession(next);
+}
+
+/**
+ * Safely disposes any existing WebGL addon, mounts a fresh one, and wires
+ * automatic DOM-renderer fallback + full repaint on GPU context loss.
+ */
+export function attachWebglWithRecovery(
+  term: XTerm,
+  webglRef: { current: WebglAddon | null },
+  isCurrentTerm: () => boolean,
+  onRecovered: () => void
+): void {
+  if (webglRef.current) {
+    try {
+      webglRef.current.dispose();
+    } catch {
+      // ignore already-disposed addon
+    }
+    webglRef.current = null;
+  }
+  try {
+    const webgl = new WebglAddon();
+    webgl.onContextLoss(() => {
+      try {
+        webgl.dispose();
+      } catch {
+        // ignore dispose failure
+      }
+      if (webglRef.current === webgl) {
+        webglRef.current = null;
+      }
+      requestAnimationFrame(() => {
+        if (!isCurrentTerm()) return;
+        try {
+          term.refresh(0, Math.max(0, term.rows - 1));
+        } catch {
+          // ignore
+        }
+        onRecovered();
+      });
+    });
+    term.loadAddon(webgl);
+    webglRef.current = webgl;
+  } catch {
+    webglRef.current = null;
+  }
 }

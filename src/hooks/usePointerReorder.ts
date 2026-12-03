@@ -40,6 +40,10 @@ interface UsePointerReorderOptions {
   onReorder: (nextIds: string[]) => void;
   disabled?: boolean;
   mode?: "insert" | "swap";
+  /** Custom data attribute name (default `"data-reorder-id"`) so nested reorder lists never collide. */
+  itemAttribute?: string;
+  /** Allow starting a drag when the drag handler itself is mounted on a `<button>` element. */
+  allowSelfButton?: boolean;
 }
 
 const DRAG_THRESHOLD_PX = 6;
@@ -54,6 +58,8 @@ export function usePointerReorder({
   onReorder,
   disabled = false,
   mode = "insert",
+  itemAttribute = "data-reorder-id",
+  allowSelfButton = false,
 }: UsePointerReorderOptions) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -83,8 +89,17 @@ export function usePointerReorder({
     (id: string, e: React.PointerEvent<HTMLElement>) => {
       if (disabled || e.button !== 0 || idsRef.current.length <= 1) return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest("button, input, textarea, select, a, [data-no-drag]")) {
-        return;
+      const interactive = target?.closest(
+        "button, input, textarea, select, a, [data-no-drag]"
+      );
+      if (interactive) {
+        const isAllowedSelf =
+          allowSelfButton &&
+          interactive === e.currentTarget &&
+          !target?.closest("[data-no-drag]");
+        if (!isAllowedSelf) {
+          return;
+        }
       }
 
       const startX = e.clientX;
@@ -113,12 +128,13 @@ export function usePointerReorder({
         if (cachedRects) return cachedRects;
         const container = containerRef.current;
         if (!container) return [];
-        const nodes = container.querySelectorAll<HTMLElement>("[data-reorder-id]");
+        const allowed = new Set(idsRef.current);
+        const nodes = container.querySelectorAll<HTMLElement>(`[${itemAttribute}]`);
         const out: CachedReorderRect[] = [];
         for (let i = 0; i < nodes.length; i++) {
           const node = nodes[i];
-          const nid = node.dataset.reorderId;
-          if (!nid) continue;
+          const nid = node.getAttribute(itemAttribute);
+          if (!nid || !allowed.has(nid)) continue;
           const r = node.getBoundingClientRect();
           out.push({
             id: nid,
@@ -244,7 +260,7 @@ export function usePointerReorder({
       window.addEventListener("resize", invalidateRects);
       containerEl?.addEventListener("scroll", invalidateRects, { passive: true });
     },
-    [containerRef, disabled]
+    [containerRef, disabled, itemAttribute, allowSelfButton]
   );
 
   return {

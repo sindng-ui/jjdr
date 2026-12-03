@@ -34,6 +34,8 @@ import {
 } from "../../utils/zenSound";
 import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
+import { getWorkerPersona } from "../../utils/workerPersona";
+import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
 import {
   shouldAutoReturnFromReviews,
   summarizeTeamReviews,
@@ -719,6 +721,22 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const isAllClearStage = !isNonInboxTab && !displayCard;
   const showChillBackdrop = isAllClearStage && chillConfig.scene !== "none";
 
+  const workingBackdropMonsters = useMemo<WorkingBackdropMonster[]>(() => {
+    if (!showChillBackdrop || byBucket.running.length === 0) return [];
+    const seen = new Set<string>();
+    const list: WorkingBackdropMonster[] = [];
+    for (const s of byBucket.running) {
+      const norm = normalizePath(s.worktreePath) || s.address;
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      list.push({
+        key: norm,
+        persona: getWorkerPersona(norm),
+      });
+    }
+    return list;
+  }, [showChillBackdrop, byBucket.running]);
+
   const enterAnimClass = exitingCard
     ? ""
     : enterKind === "drop"
@@ -734,6 +752,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
             config={chillConfig}
             photoVersion={photoVersion}
             soundMuted={!sfxEnabled}
+            workingMonsters={workingBackdropMonsters}
           />
         </Suspense>
       )}

@@ -4,6 +4,17 @@ pub const OVERLAY_WINDOW_LABEL: &str = "bg-overlay";
 pub const OVERLAY_WIDTH_LOGICAL: f64 = 488.0;
 pub const OVERLAY_HEIGHT_LOGICAL: f64 = 138.0;
 pub const OVERLAY_MARGIN_LOGICAL: f64 = 20.0;
+pub const DEFAULT_OVERLAY_DURATION_SECS: u64 = 10;
+pub const MIN_OVERLAY_DURATION_SECS: u64 = 5;
+pub const MAX_OVERLAY_DURATION_SECS: u64 = 3600;
+
+pub fn clamp_overlay_duration_secs(secs: u64) -> u64 {
+    secs.clamp(MIN_OVERLAY_DURATION_SECS, MAX_OVERLAY_DURATION_SECS)
+}
+
+fn default_overlay_duration_secs() -> u64 {
+    DEFAULT_OVERLAY_DURATION_SECS
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BgOverlayPayload {
@@ -23,6 +34,8 @@ pub struct BgOverlayPayload {
     pub stamp: String,
     #[serde(default)]
     pub is_preview: bool,
+    #[serde(default = "default_overlay_duration_secs")]
+    pub duration_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

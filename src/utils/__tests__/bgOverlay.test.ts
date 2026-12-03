@@ -3,6 +3,10 @@ import type { EnrichedSession } from "../../types/domain";
 import {
   buildBgOverlayPayload,
   buildPreviewBgOverlayPayload,
+  DEFAULT_BG_OVERLAY_DURATION_SECS,
+  MAX_BG_OVERLAY_DURATION_SECS,
+  MIN_BG_OVERLAY_DURATION_SECS,
+  normalizeBgOverlayDurationSecs,
   normalizeBgOverlayPosition,
   selectTopBgOverlayCandidate,
 } from "../bgOverlay";
@@ -117,9 +121,17 @@ describe("bgOverlay helpers", () => {
     expect(payload.pending_count).toBe(3);
     expect(payload.message).toBe("Allow tool run?");
 
-    const preview = buildPreviewBgOverlayPayload([], "bottom_right", "nordic");
+    const preview = buildPreviewBgOverlayPayload([], "bottom_right", "nordic", undefined, 45);
     expect(preview.is_preview).toBe(true);
     expect(preview.position).toBe("bottom_right");
     expect(preview.theme).toBe("nordic");
+    expect(preview.duration_secs).toBe(45);
+  });
+
+  it("clamps overlay duration secs strictly within 5..3600s with default 10s", () => {
+    expect(normalizeBgOverlayDurationSecs(undefined)).toBe(DEFAULT_BG_OVERLAY_DURATION_SECS);
+    expect(normalizeBgOverlayDurationSecs(1)).toBe(MIN_BG_OVERLAY_DURATION_SECS);
+    expect(normalizeBgOverlayDurationSecs(9999)).toBe(MAX_BG_OVERLAY_DURATION_SECS);
+    expect(normalizeBgOverlayDurationSecs(120)).toBe(120);
   });
 });

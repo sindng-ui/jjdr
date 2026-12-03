@@ -1,6 +1,7 @@
 import React from "react";
 import {
   Bot,
+  Columns2,
   FolderOpen,
   Plus,
   Rows2,
@@ -12,19 +13,20 @@ import {
   isPlainShellSession,
   MAX_SHELLS_PER_WORKTREE,
 } from "../../utils/worktreeSessions";
-import type { WorkspaceTabSlot } from "../../utils/terminalSplit";
+import type { SplitDirection, WorkspaceTabSlot } from "../../utils/terminalSplit";
 
 interface TerminalSessionTabsProps {
   slots: WorkspaceTabSlot[];
   activePrimaryAddress: string;
   activeSplitOpen: boolean;
+  activeSplitDirection: SplitDirection;
   activeHasSplitShell: boolean;
   canSpawnInWorktree: boolean;
   spawningShell: boolean;
   shellCount: number;
   onSelectTab: (primaryAddress: string) => void;
   onCloseTab: (primaryAddress: string) => void;
-  onToggleSplit: () => void;
+  onToggleSplit: (direction: SplitDirection) => void;
   onOpenFolder?: () => void;
   onAddAi: () => void;
 }
@@ -33,6 +35,7 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
   slots,
   activePrimaryAddress,
   activeSplitOpen,
+  activeSplitDirection,
   activeHasSplitShell,
   canSpawnInWorktree,
   spawningShell,
@@ -118,11 +121,17 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
                   }}
                   title={
                     slot.splitOpen
-                      ? "하단 Shell 분할 열림"
-                      : "하단 Shell 접힘 (백그라운드 유지)"
+                      ? slot.splitDirection === "horizontal"
+                        ? "우측 가로 Shell 분할 열림"
+                        : "하단 세로 Shell 분할 열림"
+                      : "분할 Shell 접힘 (백그라운드 유지)"
                   }
                 >
-                  <Rows2 className="w-2.5 h-2.5" />
+                  {slot.splitDirection === "horizontal" ? (
+                    <Columns2 className="w-2.5 h-2.5" />
+                  ) : (
+                    <Rows2 className="w-2.5 h-2.5" />
+                  )}
                   <span>sh</span>
                 </span>
               )}
@@ -156,44 +165,59 @@ export const TerminalSessionTabs = React.memo(function TerminalSessionTabs({
         )}
       </div>
 
-      {/* Right: Per-Tab Vertical Split Toggle + Folder + Add AI Tab */}
+      {/* Right: Per-Tab Vertical / Horizontal Split Toggles + Folder + Add AI Tab */}
       {canSpawnInWorktree && (
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            disabled={spawningShell || (!activeHasSplitShell && shellLimitReached)}
-            onClick={onToggleSplit}
-            title={
-              activeSplitOpen
-                ? "하단 Shell 접기 (세션은 유지 · Ctrl+Shift+S)"
-                : activeHasSplitShell
-                ? "접혀있는 하단 Shell 다시 펼치기 (Ctrl+Shift+S)"
-                : "현재 탭 아래에 Shell 상하 분할 추가 (Ctrl+Shift+S)"
-            }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            style={
-              activeSplitOpen
-                ? {
-                    background: "var(--accent-soft)",
-                    border: "1px solid var(--accent-border)",
-                    color: "#ffffff",
-                  }
-                : {
-                    background: "rgba(255,255,255,0.08)",
-                    border: "1px solid rgba(255,255,255,0.10)",
-                    color: "#e2e8f0",
-                  }
-            }
-          >
-            <Rows2 className="w-3.5 h-3.5" />
-            <span>
-              {activeSplitOpen
-                ? "Shell 접기"
-                : activeHasSplitShell
-                ? "Shell 펼치기"
-                : "Shell 분할"}
-            </span>
-          </button>
+          <div className="inline-flex items-center rounded-full p-0.5 bg-white/5 border border-white/10">
+            <button
+              type="button"
+              disabled={spawningShell || (!activeHasSplitShell && shellLimitReached)}
+              onClick={() => onToggleSplit("vertical")}
+              title={
+                activeSplitOpen && activeSplitDirection === "vertical"
+                  ? "세로(하단) Shell 접기 (세션은 유지 · Ctrl+Shift+S)"
+                  : activeSplitOpen
+                  ? "가로 → 세로(하단) Shell로 전환 (세션 유지 · Ctrl+Shift+S)"
+                  : "현재 탭 아래에 세로 Shell 펼치기 (Ctrl+Shift+S)"
+              }
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              style={
+                activeSplitOpen && activeSplitDirection === "vertical"
+                  ? {
+                      background: "var(--accent-soft)",
+                      color: "#ffffff",
+                    }
+                  : { color: "#cbd5e1" }
+              }
+            >
+              <Rows2 className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">세로</span>
+            </button>
+            <button
+              type="button"
+              disabled={spawningShell || (!activeHasSplitShell && shellLimitReached)}
+              onClick={() => onToggleSplit("horizontal")}
+              title={
+                activeSplitOpen && activeSplitDirection === "horizontal"
+                  ? "가로(우측) Shell 접기 (세션은 유지 · Ctrl+Shift+H)"
+                  : activeSplitOpen
+                  ? "세로 → 가로(우측) Shell로 전환 (세션 유지 · Ctrl+Shift+H)"
+                  : "현재 탭 오른쪽에 가로 Shell 펼치기 (Ctrl+Shift+H)"
+              }
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              style={
+                activeSplitOpen && activeSplitDirection === "horizontal"
+                  ? {
+                      background: "var(--accent-soft)",
+                      color: "#ffffff",
+                    }
+                  : { color: "#cbd5e1" }
+              }
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">가로</span>
+            </button>
+          </div>
 
           {onOpenFolder && (
             <button

@@ -1,7 +1,15 @@
 import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
-import { windowToggleMaximize } from "../services/tauriBridge";
+import {
+  setUiZoom,
+  windowToggleMaximize,
+} from "../services/tauriBridge";
+import {
+  DEFAULT_UI_ZOOM,
+  formatUiZoomPercent,
+  stepUiZoom,
+} from "../utils/uiZoom";
 import type { NavDirection } from "../utils/spatialNav";
 import {
   cancelKeyboardCardGrab,
@@ -26,7 +34,62 @@ export { jumpToNextActionable };
 
 export function useGlobalShortcuts() {
   useEffect(() => {
+    const initialZoom = useUiStore.getState().uiZoomFactor;
+    if (initialZoom !== DEFAULT_UI_ZOOM) {
+      void setUiZoom(initialZoom).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const applyZoom = (nextFactor: number, resetLabel?: boolean) => {
+      const ui = useUiStore.getState();
+      if (nextFactor === ui.uiZoomFactor && !resetLabel) return;
+      ui.setUiZoomFactor(nextFactor);
+      void setUiZoom(nextFactor).catch(() => {});
+      ui.showToast(
+        resetLabel
+          ? "UI 배율 100% 초기화"
+          : `UI 배율 ${formatUiZoomPercent(nextFactor)}`,
+        "info",
+        1100
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      // 0a. Global UI zoom shortcuts: Ctrl+= / Ctrl++ (zoom in), Ctrl+- (zoom out), Ctrl+0 (reset 100%)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (
+          e.key === "+" ||
+          e.key === "=" ||
+          e.code === "Equal" ||
+          e.code === "NumpadAdd"
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          applyZoom(stepUiZoom(useUiStore.getState().uiZoomFactor, 1));
+          return;
+        }
+        if (
+          e.key === "-" ||
+          e.key === "_" ||
+          e.code === "Minus" ||
+          e.code === "NumpadSubtract"
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          applyZoom(stepUiZoom(useUiStore.getState().uiZoomFactor, -1));
+          return;
+        }
+        if (
+          !e.shiftKey &&
+          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0")
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          applyZoom(DEFAULT_UI_ZOOM, true);
+          return;
+        }
+      }
       const target = e.target as HTMLElement | null;
       const inInput =
         target &&
@@ -185,15 +248,26 @@ export function useGlobalShortcuts() {
         }
       }
 
-      // 3a-2. Alt+ArrowUp / Alt+ArrowDown: switch focus between top AI and bottom split Shell
+      // 3a-2. Alt+Arrow: switch focus between Primary AI and companion split Shell
       if (
         e.altKey &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.shiftKey &&
-        (e.key === "ArrowUp" || e.key === "ArrowDown")
+        (e.key === "ArrowUp" ||
+          e.key === "ArrowDown" ||
+          e.key === "ArrowLeft" ||
+          e.key === "ArrowRight")
       ) {
-        if (switchSplitTerminalFocus(e.key === "ArrowUp" ? "up" : "down")) {
+        const dir =
+          e.key === "ArrowUp"
+            ? "up"
+            : e.key === "ArrowDown"
+            ? "down"
+            : e.key === "ArrowLeft"
+            ? "left"
+            : "right";
+        if (switchSplitTerminalFocus(dir)) {
           e.preventDefault();
           e.stopPropagation();
           return;
@@ -242,7 +316,13 @@ export function useGlobalShortcuts() {
         if (k === "s" || e.code === "KeyS") {
           e.preventDefault();
           e.stopPropagation();
-          void toggleActiveTabSplit();
+          void toggleActiveTabSplit("vertical");
+          return;
+        }
+        if (k === "h" || e.code === "KeyH") {
+          e.preventDefault();
+          e.stopPropagation();
+          void toggleActiveTabSplit("horizontal");
           return;
         }
         if (k === "t" || e.code === "KeyT") {

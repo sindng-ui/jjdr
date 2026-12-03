@@ -1,5 +1,9 @@
 import type { ChillBackdropScene, ResolvedChillMood } from "./zenChillBackdrop";
 import {
+  drawSceneWorkingMonsters,
+  type WorkingBackdropMonster,
+} from "./zenPixelWorkers";
+import {
   drawAuroraCurtains,
   drawFluffyCloud,
   drawNaturalMassif,
@@ -27,8 +31,11 @@ export type PixelBackdropScene = Exclude<
 >;
 
 export interface PixelSceneRenderOptions {
-  monsters: boolean;
+  /** Legacy compatibility flag (ambient monsters are always shown). */
+  monsters?: boolean;
   snow: boolean;
+  /** Currently working tasks' assigned monsters drawn in addition to ambient monsters. */
+  workingMonsters?: WorkingBackdropMonster[];
 }
 
 /**
@@ -398,6 +405,8 @@ function drawResortBeachScene(
   ctx.fillRect(gx, gy, 2, 1);
   ctx.fillRect(gx - 2, wingUp ? gy - 1 : gy + 1, 2, 1);
   ctx.fillRect(gx + 2, wingUp ? gy - 1 : gy + 1, 2, 1);
+
+  drawSceneWorkingMonsters(ctx, "resort_beach", _opts.workingMonsters, t);
 }
 
 /** A-5: Ghibli-inspired Summer Sea & Retro Coastal Train */
@@ -502,10 +511,9 @@ function drawCoastalTrainScene(
     px(ctx, fx + sw, fy, 2, 2, flowerCols[i % flowerCols.length]);
   }
 
-  if (opts.monsters) {
-    drawSummerMonster(ctx, 76, 150, "#38bdf8", "#e0f2fe", false, t, true);
-    drawSummerMonster(ctx, 94, 152, "#fb923c", "#ffedd5", true, t + 1, false);
-  }
+  drawSummerMonster(ctx, 76, 150, "#38bdf8", "#e0f2fe", false, t, true);
+  drawSummerMonster(ctx, 94, 152, "#fb923c", "#ffedd5", true, t + 1, false);
+  drawSceneWorkingMonsters(ctx, "coastal_train", opts.workingMonsters, t);
   drawSeagull(ctx, ((t * 13 + 30) % (PIXEL_W + 40)) - 20, 40, t, 0, isNight);
   drawSeagull(ctx, ((t * 11 + 190) % (PIXEL_W + 40)) - 20, 54, t, 2.4, isNight);
 }
@@ -652,10 +660,9 @@ function drawAlpineChaletScene(
   }
   drawStringLights(ctx, cx - 5, cy + 10, cx + 61, cy + 10, 3, 9, t, true);
 
-  if (opts.monsters) {
-    drawWinterMonster(ctx, 112, 148, "#38bdf8", "#e0f2fe", "#f43f5e", t);
-    drawWinterMonster(ctx, 164, 149, "#34d399", "#d1fae5", "#f59e0b", t + 1.2);
-  }
+  drawWinterMonster(ctx, 112, 148, "#38bdf8", "#e0f2fe", "#f43f5e", t);
+  drawWinterMonster(ctx, 164, 149, "#34d399", "#d1fae5", "#f59e0b", t + 1.2);
+  drawSceneWorkingMonsters(ctx, "alpine_chalet", opts.workingMonsters, t);
   if (opts.snow) drawSnowfall(ctx, t);
 }
 
@@ -802,10 +809,9 @@ function drawGlacierExpressScene(
   drawSnowPine(ctx, 44, 156, 15, m);
   drawSnowPine(ctx, 300, 166, 22, m);
 
-  if (opts.monsters) {
-    drawWinterMonster(ctx, 74, 149, "#a78bfa", "#ede9fe", "#ef4444", t);
-    drawWinterMonster(ctx, 244, 134, "#34d399", "#d1fae5", "#fbbf24", t + 1);
-  }
+  drawWinterMonster(ctx, 74, 149, "#a78bfa", "#ede9fe", "#ef4444", t);
+  drawWinterMonster(ctx, 244, 134, "#34d399", "#d1fae5", "#fbbf24", t + 1);
+  drawSceneWorkingMonsters(ctx, "glacier_express", opts.workingMonsters, t);
   if (opts.snow) drawSnowfall(ctx, t);
 }
 

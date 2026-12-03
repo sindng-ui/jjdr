@@ -15,6 +15,12 @@ import {
 } from "../../utils/missionDetector";
 import { MissionTagPicker } from "../shared/MissionBadges";
 
+function worktreeBasename(path: string): string {
+  const cleaned = path.replace(/[\\/]+$/, "");
+  const idx = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+}
+
 export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
   const target = useUiStore((s) => s.editWorktreeTarget);
   const setTarget = useUiStore((s) => s.setEditWorktreeTarget);
@@ -38,7 +44,8 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
 
   useEffect(() => {
     if (!target) return;
-    setDisplayName(existingMeta?.display_name ?? "");
+    const fallbackName = target.branch || worktreeBasename(target.worktreePath);
+    setDisplayName(existingMeta?.display_name?.trim() || fallbackName);
     setNote(existingMeta?.note ?? "");
     setMissionKind(normalizeMissionKind(existingMeta?.mission_kind));
     setPrNumberText(
@@ -85,8 +92,22 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
           ? existingMeta.pr_url ?? null
           : null;
 
+      const trimmedName = displayName.trim();
+      const effectiveBranch = nextBranch || target.branch || "";
+      const hadCustomAlias = Boolean(existingMeta?.display_name?.trim());
+      const defaultShownName =
+        target.branch || worktreeBasename(target.worktreePath);
+      // Avoid freezing a stale branch name as a custom alias when the user didn't customize
+      // the display name or when it matches the resulting Git branch name.
+      const resolvedDisplayName =
+        !trimmedName ||
+        trimmedName === effectiveBranch ||
+        (!hadCustomAlias && trimmedName === defaultShownName)
+          ? null
+          : trimmedName;
+
       useAppStore.getState().setWorktreeMeta(normPath, {
-        display_name: displayName.trim() || null,
+        display_name: resolvedDisplayName,
         note: note.trim() || null,
         mission_kind: missionKind,
         pr_number: nextPr,

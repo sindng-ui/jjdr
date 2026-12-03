@@ -23,14 +23,15 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
   const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
   const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
 
-  const dotColor =
-    session.bucket === "needs_you"
-      ? "var(--action-fg)"
-      : session.bucket === "ready"
-      ? "var(--ready-fg)"
-      : session.bucket === "running"
-      ? "var(--run-fg)"
-      : "var(--text-faint)";
+  const isNeedsYou = session.bucket === "needs_you";
+  const isReady = session.bucket === "ready";
+  const dotColor = isNeedsYou
+    ? "var(--action-fg)"
+    : isReady
+    ? "var(--ready-fg)"
+    : session.bucket === "running"
+    ? "var(--run-fg)"
+    : "var(--text-faint)";
 
   return (
     <div
@@ -57,15 +58,34 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
       }}
       className="group rounded-[14px] px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none min-w-0 transition-colors"
       style={{
-        background: isSelected ? "var(--card-hover-bg)" : "var(--card-idle-bg)",
-        border: isSelected
+        background: isNeedsYou
+          ? "var(--action-bg)"
+          : isReady
+          ? "var(--ready-bg)"
+          : isSelected
+          ? "var(--card-hover-bg)"
+          : "var(--card-idle-bg)",
+        border: isNeedsYou
+          ? "1.5px solid var(--action-border)"
+          : isReady
+          ? "1.5px solid var(--ready-border)"
+          : isSelected
           ? "1.5px solid var(--accent-border)"
           : "1px solid transparent",
+        ...(isNeedsYou
+          ? { borderLeft: "3px solid var(--action-fg)" }
+          : isReady
+          ? { borderLeft: "3px solid var(--ready-fg)" }
+          : {}),
       }}
     >
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <span
-          className="w-2.5 h-2.5 rounded-full shrink-0"
+          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+            isNeedsYou || isReady || session.bucket === "running"
+              ? "jjdr-dot-pulse"
+              : ""
+          }`}
           style={{ backgroundColor: dotColor }}
         />
         <div className="min-w-0">
@@ -86,8 +106,20 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
 
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex items-center gap-1 shrink-0"
+        className="flex items-center gap-1.5 shrink-0"
       >
+        {(isNeedsYou || isReady) && (
+          <span
+            className="px-2 py-0.5 rounded-full text-[11px] font-extrabold"
+            style={
+              isNeedsYou
+                ? { background: "var(--action-fg)", color: "#ffffff" }
+                : { background: "var(--ready-fg)", color: "#091712" }
+            }
+          >
+            {isNeedsYou ? "확인" : "완료"}
+          </span>
+        )}
         {isAttached && (
           <Terminal
             className="w-3.5 h-3.5 shrink-0"

@@ -1,0 +1,55 @@
+jjdr Integrated Improvement Roadmap (Phases 1~5) — Verification Results
+Date: 2026-12-04 (Plan Date: 2026-12-03)
+
+============================================================
+1. Rust Backend Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+============================================================
+Result: PASS
+- Unit tests (jjdr_lib): 172 passed, 0 failed, 0 ignored (9.75s)
+  - store::window_bounds: 4/4 passed (including 1px DWM fullscreen trap guard)
+  - store::overlay: 7/7 passed
+  - team::*: 64/64 passed (including ReadyForAck immediate re-review & 90s marker fallback)
+  - gemini::*, symbols::*, update::*: all passed
+
+============================================================
+2. Frontend Vitest Suite (`npm run test`)
+============================================================
+Result: PASS
+- Test Files: 36 passed (36)
+- Tests: 163 passed (163) (3.29s)
+  - Added: src/utils/uiZoom.test.ts (2 tests)
+  - Extended: src/utils/terminalSplit.test.ts (horizontal split ratio & direction)
+  - Extended: src/utils/__tests__/bgOverlay.test.ts (duration_secs 5..3600s clamp)
+  - Updated: src/workers/dashboardLogic.test.ts (status-priority cell ordering)
+
+============================================================
+3. Production Build (`npm run build` -> `tsc && vite build`)
+============================================================
+Result: PASS (exit code 0, built in 38.77s, 3331 modules transformed)
+
+============================================================
+4. Architecture Map Integrity (`npm run check:map`)
+============================================================
+Result: PASS
+- Mapped entries: 241 | 0 missing files | 0 ghost links | all within line/size budgets
+- Updated maps:
+  - docs/app_map/backend_core.md
+  - docs/app_map/backend_team.md
+  - docs/app_map/frontend_core.md
+  - docs/app_map/frontend_views.md
+  - docs/app_map/frontend_team.md
+  - docs/app_map/frontend_zen.md
+
+============================================================
+5. Performance, Zero-Blur & 900-Line File Audit
+============================================================
+- Files >= 900 lines: 0
+  Top files:
+  - 828 lines: src-tauri/src/symbols/parser.rs
+  - 827 lines: src/components/zen/ZenModeView.tsx
+  - 822 lines: src/components/terminal/AttachedTerminalDrawer.tsx
+  - 808 lines: src/hooks/useXtermSession.ts
+- Zero-Blur violations in diff: 0
+- Archived >7-day plan docs to docs/history/:
+  - docs/radar_columns_layout_plan_2026-11-26.md
+  - docs/radar_focus_mode_and_root_nav_plan_2026-11-26.md

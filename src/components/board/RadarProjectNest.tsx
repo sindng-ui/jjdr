@@ -19,6 +19,10 @@ import { deleteProject, launchSession } from "../../services/tauriBridge";
 interface RadarProjectNestProps {
   lane: MatrixProjectLane;
   onSoloToggle: (projectId: string) => void;
+  isProjectDragging?: boolean;
+  isProjectDropTarget?: boolean;
+  onStartProjectDrag?: (id: string, e: React.PointerEvent<HTMLElement>) => void;
+  shouldSuppressProjectClick?: () => boolean;
 }
 
 /**
@@ -30,6 +34,10 @@ interface RadarProjectNestProps {
 export const RadarProjectNest = React.memo(function RadarProjectNest({
   lane,
   onSoloToggle,
+  isProjectDragging = false,
+  isProjectDropTarget = false,
+  onStartProjectDrag,
+  shouldSuppressProjectClick,
 }: RadarProjectNestProps) {
   const { project, cells } = lane;
 
@@ -264,26 +272,42 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
 
   return (
     <section
-      className="jjdr-tray rounded-[20px] p-3 transition-colors select-none min-w-0"
+      data-project-reorder-id={project.id}
+      className="jjdr-tray rounded-[20px] p-3 transition-all select-none min-w-0"
       style={{
-        border:
-          needsCount > 0
-            ? "1px solid var(--action-border)"
-            : "1px solid var(--tray-border)",
-        boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.03)",
+        opacity: isProjectDragging ? 0.5 : 1,
+        border: isProjectDropTarget
+          ? "1.5px solid var(--accent)"
+          : needsCount > 0
+          ? "1px solid var(--action-border)"
+          : readyCount > 0
+          ? "1px solid var(--ready-border)"
+          : "1px solid var(--tray-border)",
+        boxShadow: isProjectDropTarget
+          ? "0 0 0 2px var(--accent-soft)"
+          : "inset 0 1px 0 rgba(255, 255, 255, 0.03)",
       }}
     >
       {/* Project Nest Header */}
       <div className="group/hdr flex items-center justify-between gap-2 px-1">
         <button
           type="button"
-          onClick={() => toggleProjectCollapsed(project.id)}
+          onPointerDown={
+            onStartProjectDrag
+              ? (e) => onStartProjectDrag(project.id, e)
+              : undefined
+          }
+          onClick={() => {
+            if (shouldSuppressProjectClick?.()) return;
+            toggleProjectCollapsed(project.id);
+          }}
           onDoubleClick={(e) => {
+            if (shouldSuppressProjectClick?.()) return;
             e.stopPropagation();
             onSoloToggle(project.id);
           }}
-          title="클릭: 접기/펼치기 · 더블클릭: 이 프로젝트만 집중(Solo)"
-          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer py-0.5"
+          title="클릭: 접기/펼치기 · 더블클릭: Solo 집중 · 드래그: 프로젝트 순서 변경"
+          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-grab active:cursor-grabbing py-0.5"
         >
           {collapsed ? (
             <ChevronRight
@@ -339,7 +363,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
                   }}
                 >
                   <span
-                    className="w-1.5 h-1.5 rounded-full"
+                    className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse"
                     style={{ background: "var(--ready-fg)" }}
                   />
                   {readyCount}
@@ -419,11 +443,44 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
               title={`Project ROOT (${rootCell.worktree.branch || "main"})`}
               className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-mono-code font-semibold transition-colors cursor-pointer"
               style={{
-                color: isRootSelected ? "var(--accent)" : "var(--text-muted)",
-                borderColor: isRootSelected ? "var(--accent-border)" : undefined,
-                background: isRootSelected ? "var(--accent-soft)" : undefined,
+                color:
+                  rootCell.topBucket === "needs_you"
+                    ? "var(--action-fg)"
+                    : rootCell.topBucket === "ready"
+                    ? "var(--ready-fg)"
+                    : isRootSelected
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+                borderColor:
+                  rootCell.topBucket === "needs_you"
+                    ? "var(--action-border)"
+                    : rootCell.topBucket === "ready"
+                    ? "var(--ready-border)"
+                    : isRootSelected
+                    ? "var(--accent-border)"
+                    : undefined,
+                background:
+                  rootCell.topBucket === "needs_you"
+                    ? "var(--action-soft)"
+                    : rootCell.topBucket === "ready"
+                    ? "var(--ready-soft)"
+                    : isRootSelected
+                    ? "var(--accent-soft)"
+                    : undefined,
               }}
             >
+              {(rootCell.topBucket === "needs_you" ||
+                rootCell.topBucket === "ready") && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse shrink-0"
+                  style={{
+                    background:
+                      rootCell.topBucket === "needs_you"
+                        ? "var(--action-fg)"
+                        : "var(--ready-fg)",
+                  }}
+                />
+              )}
               <Home className="w-3 h-3" />
               <span>ROOT</span>
             </button>

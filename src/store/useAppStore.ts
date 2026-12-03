@@ -1,4 +1,8 @@
 import { create } from "zustand";
+import {
+  DEFAULT_BG_OVERLAY_DURATION_SECS,
+  normalizeBgOverlayDurationSecs,
+} from "../utils/bgOverlay";
 import type {
   AckedSessionSnapshot,
   AppSettings,
@@ -7,6 +11,7 @@ import type {
   DashboardWorkerResult,
   HerdrHealth,
   ProjectConfig,
+  PromptPreset,
   ReviewRequestWithAssignments,
   StateBatchPayload,
   TeamStatusSnapshot,
@@ -91,6 +96,40 @@ function indexAuthoredReviews(list: ReviewRequestWithAssignments[]): {
 const INITIAL_THEME = readStoredTheme();
 applyThemeToDom(INITIAL_THEME);
 
+export const DEFAULT_PROMPT_PRESETS: PromptPreset[] = [
+  {
+    id: "test",
+    label: "Run Tests",
+    prompt: "Run the test suite and fix any failures.",
+  },
+  {
+    id: "review",
+    label: "Self Review",
+    prompt: "Review your diff carefully for edge cases, bugs, and performance regressions.",
+  },
+  {
+    id: "lint",
+    label: "Fix Lint",
+    prompt: "Run lint and typecheck, and fix all warnings or errors.",
+  },
+  {
+    id: "commit",
+    label: "Prepare Commit",
+    prompt: "Summarize all changes concisely and propose a clean commit message.",
+  },
+];
+
+function normalizePromptPresets(presets?: PromptPreset[] | null): PromptPreset[] {
+  if (!Array.isArray(presets)) return DEFAULT_PROMPT_PRESETS;
+  return presets
+    .filter((p): p is PromptPreset => Boolean(p && typeof p.id === "string"))
+    .map((p) => ({
+      id: p.id,
+      label: typeof p.label === "string" ? p.label : "",
+      prompt: typeof p.prompt === "string" ? p.prompt : "",
+    }));
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
   theme: INITIAL_THEME,
   radar_density: DEFAULT_RADAR_DENSITY,
@@ -101,6 +140,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   show_merge_overlap: true,
   bg_overlay_enabled: false,
   bg_overlay_position: "top_center",
+  bg_overlay_duration_secs: DEFAULT_BG_OVERLAY_DURATION_SECS,
+  prompt_presets: DEFAULT_PROMPT_PRESETS,
   skipped_update_version: null,
   team: createDefaultTeamSettings(),
 };
@@ -484,6 +525,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings.bg_overlay_position === "top_center"
           ? settings.bg_overlay_position
           : "top_center",
+      bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
+        settings.bg_overlay_duration_secs
+      ),
+      prompt_presets: normalizePromptPresets(settings.prompt_presets),
       team: normalizeTeamSettings(settings.team),
     };
     applyThemeToDom(normalized.theme);
@@ -516,6 +561,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings?.bg_overlay_position === "top_center"
           ? settings.bg_overlay_position
           : "top_center",
+      bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
+        settings?.bg_overlay_duration_secs
+      ),
+      prompt_presets: normalizePromptPresets(settings?.prompt_presets),
       team: normalizeTeamSettings(settings?.team),
     };
     applyThemeToDom(normalizedSettings.theme);

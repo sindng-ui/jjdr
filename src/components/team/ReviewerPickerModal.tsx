@@ -282,6 +282,9 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       });
 
       recordRecentReviewers(candidate.repo_url, res.reviewers_sent);
+      useUiStore
+        .getState()
+        .undismissAuthoredReviewByPr(candidate.repo_url, candidate.pr_number);
 
       void listAuthoredTeamReviews()
         .then(setAuthoredReviews)
@@ -311,7 +314,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       style={{ background: "rgba(0, 0, 0, 0.56)" }}
     >
       <div
-        className="w-full max-w-[600px] rounded-[22px] shadow-2xl overflow-hidden flex flex-col max-h-[86vh]"
+        className="w-full max-w-[600px] rounded-[22px] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
         style={{
           background: "var(--modal-bg)",
           border: "1px solid var(--modal-border)",

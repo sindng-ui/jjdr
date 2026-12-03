@@ -11,6 +11,8 @@ import {
   type ChillStaticLayerCache,
   type PixelBackdropScene,
 } from "../../utils/zenPixelScenes";
+import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
+import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { loadChillPhoto } from "../../utils/zenPhotoStore";
 import {
   ChillSoundscapeEngine,
@@ -21,6 +23,7 @@ interface ZenChillBackdropCanvasProps {
   config: ChillBackdropConfig;
   photoVersion?: number;
   soundMuted?: boolean;
+  workingMonsters?: WorkingBackdropMonster[];
 }
 
 const FRAME_INTERVAL_MS = 85; // ~12fps crisp pixel motion -> near-0% CPU/GPU
@@ -34,11 +37,14 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
   config,
   photoVersion = 0,
   soundMuted = false,
+  workingMonsters = [],
 }: ZenChillBackdropCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elapsedRef = useRef(0);
   const staticCacheRef = useRef<ChillStaticLayerCache | null>(null);
   const audioEngineRef = useRef<ChillSoundscapeEngine | null>(null);
+  const workingMonstersRef = useRef<WorkingBackdropMonster[]>(workingMonsters);
+  workingMonstersRef.current = workingMonsters;
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   const [resolvedMood, setResolvedMood] = useState<ResolvedChillMood>(() =>
@@ -210,15 +216,20 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       canvas.height = dims.height;
     }
 
-    const opts = { monsters: config.monsters, snow: config.snow };
-    drawChillPixelScene(
-      ctx,
-      pixelScene,
-      resolvedMood,
-      elapsedRef.current,
-      opts,
-      staticCacheRef
-    );
+    const drawCurrent = () => {
+      drawChillPixelScene(
+        ctx,
+        pixelScene,
+        resolvedMood,
+        elapsedRef.current,
+        {
+          snow: config.snow,
+          workingMonsters: workingMonstersRef.current,
+        },
+        staticCacheRef
+      );
+    };
+    drawCurrent();
     if (!config.motion) return;
 
     let rafId = 0;
@@ -252,14 +263,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       const dt = Math.min(0.15, Math.max(0, (now - lastDraw) / 1000));
       elapsedRef.current += dt;
       lastDraw = now;
-      drawChillPixelScene(
-        ctx,
-        pixelScene,
-        resolvedMood,
-        elapsedRef.current,
-        opts,
-        staticCacheRef
-      );
+      drawCurrent();
       if (soundActiveRef.current) {
         audioEngineRef.current?.syncFrame(
           elapsedRef.current,
@@ -289,7 +293,26 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       cancelPending();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [pixelScene, resolvedMood, config.monsters, config.snow, config.motion]);
+  }, [pixelScene, resolvedMood, config.snow, config.motion]);
+
+  // Immediate single-frame repaint in static (motion=false) mode when working monsters change
+  useEffect(() => {
+    if (!pixelScene || config.motion) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    drawChillPixelScene(
+      ctx,
+      pixelScene,
+      resolvedMood,
+      elapsedRef.current,
+      {
+        snow: config.snow,
+        workingMonsters,
+      },
+      staticCacheRef
+    );
+  }, [pixelScene, resolvedMood, config.snow, config.motion, workingMonsters]);
 
   if (config.scene === "none") return null;
 
@@ -347,6 +370,40 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
               : "radial-gradient(115% 95% at 50% 48%, rgba(8, 12, 24, 0) 58%, rgba(8, 12, 24, 0.42) 100%)",
           }}
         />
+      )}
+
+      {/* Custom Photo Mode: place assigned working monsters along unobstructed left/right flanks */}
+      {isPhotoScene && workingMonsters.length > 0 && (
+        <>
+          <div className="absolute left-6 bottom-28 flex items-end gap-3">
+            {workingMonsters
+              .filter((_, idx) => idx % 2 === 0)
+              .slice(0, 3)
+              .map((w) => (
+                <div key={w.key} className="opacity-95 drop-shadow">
+                  <WorkerMonsterAvatar
+                    persona={w.persona}
+                    mood="working"
+                    size={46}
+                  />
+                </div>
+              ))}
+          </div>
+          <div className="absolute right-6 bottom-28 flex items-end gap-3">
+            {workingMonsters
+              .filter((_, idx) => idx % 2 === 1)
+              .slice(0, 3)
+              .map((w) => (
+                <div key={w.key} className="opacity-95 drop-shadow">
+                  <WorkerMonsterAvatar
+                    persona={w.persona}
+                    mood="working"
+                    size={46}
+                  />
+                </div>
+              ))}
+          </div>
+        </>
       )}
     </div>
   );

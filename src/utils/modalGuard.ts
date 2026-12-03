@@ -18,7 +18,9 @@ export type BlockingModalState = Pick<
   | "manualReviewModalOpen"
   | "updateModalOpen"
   | "contextMenu"
->;
+> & {
+  reviewCommentAlerts?: UiStoreState["reviewCommentAlerts"];
+};
 
 /**
  * Pure predicate returning true whenever any blocking modal or context menu is open,
@@ -26,7 +28,8 @@ export type BlockingModalState = Pick<
  */
 export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
   return Boolean(
-    ui.updateModalOpen ||
+    (ui.reviewCommentAlerts && ui.reviewCommentAlerts.length > 0) ||
+      ui.updateModalOpen ||
       ui.settingsOpen ||
       ui.commandPaletteOpen ||
       ui.quickFileOpen ||

@@ -1,0 +1,126 @@
+import React, { useCallback, useState } from "react";
+import { Settings2, Sparkles } from "lucide-react";
+import type { PromptPreset } from "../../types/domain";
+import {
+  sendTerminalKeys,
+  sendTerminalText,
+  writeTerminalInput,
+} from "../../services/tauriBridge";
+import { useAppStore } from "../../store/useAppStore";
+import { useUiStore } from "../../store/useUiStore";
+
+interface TerminalPresetBarProps {
+  presets: PromptPreset[];
+  targetAddress: string;
+  getActiveChannel: () => number | null;
+  onFocusTerminal: () => void;
+  onOpenSettings: () => void;
+}
+
+/**
+ * Reliable prompt dispatch for interactive AI CLIs (Claude Code, Gemini CLI, Codex) and shells.
+ * Writes text first, then sends `\r` after a brief tick so TUI input buffers never swallow the submit key.
+ */
+async function dispatchPresetToTerminal(
+  address: string,
+  channel: number | null,
+  prompt: string
+): Promise<void> {
+  const clean = prompt.replace(/\r\n/g, "\n").trim();
+  if (!clean) return;
+
+  if (channel !== null) {
+    // Use bracketed paste for multiline prompts so TUI apps don't prematurely submit mid-text
+    const payload = clean.includes("\n")
+      ? `\x1b[200~${clean}\x1b[201~`
+      : clean;
+    await writeTerminalInput(channel, payload);
+    await new Promise<void>((resolve) => setTimeout(resolve, 90));
+    await writeTerminalInput(channel, "\r");
+    return;
+  }
+
+  // Fallback when stream channel is still attaching: force=true so herdr-core never silently rejects
+  await sendTerminalText(address, clean, true);
+  await new Promise<void>((resolve) => setTimeout(resolve, 90));
+  await sendTerminalKeys(address, ["enter"]);
+}
+
+export const TerminalPresetBar = React.memo(function TerminalPresetBar({
+  presets,
+  targetAddress,
+  getActiveChannel,
+  onFocusTerminal,
+  onOpenSettings,
+}: TerminalPresetBarProps) {
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const validPresets = presets.filter((p) => p.label.trim() && p.prompt.trim());
+
+  const handleSend = useCallback(
+    async (preset: PromptPreset) => {
+      if (sendingId) return;
+      const text = preset.prompt.trim();
+      if (!text) return;
+      setSendingId(preset.id);
+      try {
+        const ch = getActiveChannel();
+        await dispatchPresetToTerminal(targetAddress, ch, text);
+        useUiStore.getState().recordTerminalSubmit(targetAddress);
+        useAppStore.getState().recordTerminalPromptMission(targetAddress, text);
+        const term = useAppStore.getState().terminals[targetAddress];
+        if (term) {
+          useAppStore.getState().acknowledgeTurn(targetAddress, term.turn);
+        }
+        onFocusTerminal();
+        showToast(`프리셋 전송: ${preset.label}`, "success", 1200);
+      } catch (err) {
+        showToast(`프리셋 전송 실패: ${String(err)}`, "error");
+      } finally {
+        setSendingId(null);
+      }
+    },
+    [sendingId, getActiveChannel, targetAddress, onFocusTerminal, showToast]
+  );
+
+  if (validPresets.length === 0) return null;
+
+  return (
+    <div
+      className="px-3 py-1 flex items-center gap-1.5 overflow-x-auto shrink-0 select-none"
+      style={{
+        background: "rgba(255, 255, 255, 0.018)",
+        borderBottom: "1px solid rgba(255, 255, 255, 0.05)",
+      }}
+    >
+      <Sparkles className="w-3 h-3 text-slate-500 shrink-0" />
+      <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto">
+        {validPresets.slice(0, 10).map((preset) => {
+          const busy = sendingId === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              disabled={sendingId !== null}
+              onClick={() => void handleSend(preset)}
+              title={`${preset.label}: ${preset.prompt}`}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/6 hover:bg-white/15 text-slate-200 hover:text-white border border-white/8 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <span>{busy ? "전송 중..." : preset.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        title="프롬프트 프리셋 편집 (Settings > General & HUD)"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+      >
+        <Settings2 className="w-3 h-3" />
+        <span className="hidden lg:inline">Edit</span>
+      </button>
+    </div>
+  );
+});

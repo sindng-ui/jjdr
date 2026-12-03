@@ -188,20 +188,48 @@ impl AutoReviewOrchestrator {
                 continue;
             }
 
-            // 3. Only verify completion when terminal actually exited, errored, or settled into `done`
+            // 3. Verify completion when terminal exited, errored, settled into `done`, OR
+            //    returned to `idle` with a substantive report already written (so once the PR
+            //    comment is posted, the job transitions to `ReadyForAck` immediately and can
+            //    accept re-review requests without waiting for manual exit).
             let elapsed_ms = Utc::now()
                 .timestamp_millis()
                 .saturating_sub(job.updated_ms.max(job.created_ms));
+            let report_ok = report_file_is_substantive(job.report_path.as_deref());
+            let idle_with_report =
+                status_state == "idle" && report_ok && elapsed_ms >= 20_000;
             let candidate_terminal = is_finished
                 || status_state.eq_ignore_ascii_case("error")
-                || (status_state == "done" && elapsed_ms >= MIN_LIVE_DONE_AGE_MS);
+                || (status_state == "done" && elapsed_ms >= MIN_LIVE_DONE_AGE_MS)
+                || idle_with_report;
             if !candidate_terminal {
                 continue;
             }
 
-            let report_ok = report_file_is_substantive(job.report_path.as_deref());
             // One-shot GitHub verification ONLY at completion transition (zero cost while running)
             let gh_ok = self.check_github_review_evidence(&job, &team).await;
+            if idle_with_report && !is_finished && status_state == "idle" {
+                if gh_ok {
+                    self.diagnostics.record(
+                        "monitor",
+                        "completed",
+                        &job.repo_url,
+                        job.pr_number,
+                        "gh_and_md",
+                        Some("PR 코멘트 등록 확인 — 즉시 재-리뷰 수신 가능 상태 전환".to_string()),
+                    );
+                    self.mark_job_verified_complete(
+                        app,
+                        &job,
+                        "gh_and_md",
+                        true,
+                        None,
+                        &team,
+                    )
+                    .await;
+                }
+                continue;
+            }
 
             match classify_terminal_outcome(
                 is_finished,

@@ -75,10 +75,25 @@ fn decides_same_sha_rerequest_vs_duplicate_cleanly() {
         }
     );
 
-    // Active / ReadyForAck job for same SHA -> always skipped to prevent duplicate concurrent work
+    // ReadyForAck (comment posted, not yet stamped):
+    // - Same or older timestamp -> skipped (already reviewed this request)
+    // - Strictly newer explicit re-request -> accepted immediately without requiring stamp first!
     let ready = mk_job("r3", "p1", 42, "sha_v1", AutoReviewJobPhase::ReadyForAck, 10_000);
     assert_eq!(
+        decide_incoming_job_action(&[ready.clone()], "github.corp.com/team/jjdr", 42, "sha_v1", 10_000),
+        IncomingJobDecision::SkipAlreadyHandled
+    );
+    assert_eq!(
         decide_incoming_job_action(&[ready], "github.corp.com/team/jjdr", 42, "sha_v1", 99_000),
+        IncomingJobDecision::AcceptSameShaRerequest {
+            prior_phase: AutoReviewJobPhase::ReadyForAck
+        }
+    );
+
+    // In-flight Reviewing job for same SHA -> always skipped to prevent duplicate concurrent work
+    let running = mk_job("r4", "p1", 42, "sha_v1", AutoReviewJobPhase::Reviewing, 10_000);
+    assert_eq!(
+        decide_incoming_job_action(&[running], "github.corp.com/team/jjdr", 42, "sha_v1", 99_000),
         IncomingJobDecision::SkipActiveOrReady
     );
 

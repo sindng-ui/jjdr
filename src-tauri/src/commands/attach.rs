@@ -16,10 +16,10 @@ use crate::AppState;
 
 pub const TERM_CLOSED_EVENT: &str = "jjdr:term-closed";
 /// Number of scrollback history lines requested from `herdr-core` on `terminal.attach`.
-/// With binary Channels, DEC-2026 atomic swaps, 100ms switch debounce, and generation cancellation,
-/// 1000 lines restores long AI CLI conversations cleanly without switching lag.
-pub const ATTACH_HISTORY_LINES: u32 = 1000;
-const INITIAL_BURST_CHUNK_LIMIT: usize = 131_072;
+/// With binary Channels, 16MB early-frame buffering, 100ms switch debounce, and generation cancellation,
+/// 20,000 lines restores long AI CLI sessions up to the daemon's buffer limit while keeping tab switches snappy.
+pub const ATTACH_HISTORY_LINES: u32 = 20_000;
+const INITIAL_BURST_CHUNK_LIMIT: usize = 262_144;
 const STEADY_STREAM_CHUNK_LIMIT: usize = 16_384;
 
 #[derive(Debug, Clone, Serialize)]
@@ -181,17 +181,21 @@ pub async fn attach_terminal(
         }
     });
 
-    // Retry once if the dedicated stream pipe had dropped silently before attach.
+    stream_client.prepare_for_attach().await;
+
+    // Retry once with a fresh stream pipe if the dedicated pipe dropped, stalled, or timed out.
     let val = match stream_client
         .call("terminal.attach", attach_params.clone())
         .await
     {
         Ok(v) => v,
-        Err(HerdrError::NotConnected) => {
+        Err(HerdrError::NotConnected | HerdrError::Timeout | HerdrError::Io(_)) => {
+            stream_client.disconnect().await;
             stream_client
                 .connect_fast()
                 .await
                 .map_err(|e| e.to_string())?;
+            stream_client.prepare_for_attach().await;
             stream_client
                 .call("terminal.attach", attach_params)
                 .await

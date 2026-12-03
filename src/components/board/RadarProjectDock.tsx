@@ -93,6 +93,8 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
       containerRef: dockListRef,
       onReorder: (nextIds) => void handleReorderProjects(nextIds),
       disabled: projects.length <= 1,
+      itemAttribute: "data-dock-project-id",
+      allowSelfButton: true,
     });
 
   return (
@@ -141,7 +143,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
               dots.push({ color: "var(--action-fg)", pulse: true });
             }
             for (let i = 0; i < Math.min(st.ready, 3); i++) {
-              dots.push({ color: "var(--ready-fg)" });
+              dots.push({ color: "var(--ready-fg)", pulse: true });
             }
             for (let i = 0; i < Math.min(st.running, 3); i++) {
               dots.push({ color: "var(--run-fg)", pulse: true });
@@ -153,7 +155,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
               <button
                 key={proj.id}
                 type="button"
-                data-reorder-id={proj.id}
+                data-dock-project-id={proj.id}
                 onPointerDown={(e) => startDrag(proj.id, e)}
                 onClick={() => {
                   if (shouldSuppressClick()) return;

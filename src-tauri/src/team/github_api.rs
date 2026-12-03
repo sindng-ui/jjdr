@@ -76,6 +76,17 @@ impl GithubApiClient {
         }
     }
 
+    /// Clear all cached ETags whose URL targets the given normalized `host/owner/repo`.
+    pub fn clear_etags_for_repo(&self, norm_repo: &str) {
+        let Some((_, owner, repo)) = split_normalized_repo(norm_repo) else {
+            return;
+        };
+        let needle = format!("/repos/{}/{}/", owner.to_ascii_lowercase(), repo.to_ascii_lowercase());
+        if let Ok(mut g) = self.etags.write() {
+            g.retain(|url, _| !url.to_ascii_lowercase().contains(&needle));
+        }
+    }
+
     #[cfg(test)]
     pub fn seed_test_token(&self, host: &str, token: &str) {
         if let Ok(mut g) = self.tokens.write() {
@@ -272,13 +283,13 @@ impl GithubApiClient {
         Ok(EtagFetch::Modified(all))
     }
 
-    /// One-shot fetch of recent PR issue comments (`gh pr comment` path) used ONLY at job
-    /// completion verification time (never inside periodic polling loops).
-    pub async fn fetch_pr_issue_comments(
+    /// Fetch recent PR issue comments (`gh pr comment` path) with optional ETag caching.
+    pub async fn fetch_pr_issue_comments_with_etag(
         &self,
         norm_repo: &str,
         pr_number: u64,
-    ) -> Result<Vec<GhRestIssueComment>, String> {
+        use_etag: bool,
+    ) -> Result<EtagFetch<Vec<GhRestIssueComment>>, String> {
         let (host, owner, repo) = split_normalized_repo(norm_repo)
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         let base = api_base_url_for_host(&host);
@@ -286,8 +297,19 @@ impl GithubApiClient {
             "{}/repos/{}/{}/issues/{}/comments?per_page=30&sort=updated&direction=desc",
             base, owner, repo, pr_number
         );
+        self.get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &url, use_etag)
+            .await
+    }
+
+    /// One-shot fetch of recent PR issue comments (`gh pr comment` path) used at job
+    /// completion verification time.
+    pub async fn fetch_pr_issue_comments(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+    ) -> Result<Vec<GhRestIssueComment>, String> {
         match self
-            .get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &url, false)
+            .fetch_pr_issue_comments_with_etag(norm_repo, pr_number, false)
             .await?
         {
             EtagFetch::Modified(list) => Ok(list),

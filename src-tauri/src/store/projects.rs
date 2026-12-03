@@ -78,6 +78,13 @@ pub struct PersistedUiState {
     pub worktree_order_by_project: HashMap<String, Vec<String>>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptPreset {
+    pub id: String,
+    pub label: String,
+    pub prompt: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_theme")]
@@ -98,6 +105,10 @@ pub struct AppSettings {
     pub bg_overlay_enabled: bool,
     #[serde(default = "default_bg_overlay_position")]
     pub bg_overlay_position: String,
+    #[serde(default = "default_bg_overlay_duration_secs")]
+    pub bg_overlay_duration_secs: u64,
+    #[serde(default = "default_prompt_presets")]
+    pub prompt_presets: Vec<PromptPreset>,
     #[serde(default)]
     pub skipped_update_version: Option<String>,
     #[serde(default)]
@@ -118,6 +129,33 @@ fn default_root_card_mode() -> String {
 fn default_bg_overlay_position() -> String {
     "top_center".to_string()
 }
+fn default_bg_overlay_duration_secs() -> u64 {
+    crate::store::overlay::DEFAULT_OVERLAY_DURATION_SECS
+}
+fn default_prompt_presets() -> Vec<PromptPreset> {
+    vec![
+        PromptPreset {
+            id: "test".to_string(),
+            label: "Run Tests".to_string(),
+            prompt: "Run the test suite and fix any failures.".to_string(),
+        },
+        PromptPreset {
+            id: "review".to_string(),
+            label: "Self Review".to_string(),
+            prompt: "Review your diff carefully for edge cases, bugs, and performance regressions.".to_string(),
+        },
+        PromptPreset {
+            id: "lint".to_string(),
+            label: "Fix Lint".to_string(),
+            prompt: "Run lint and typecheck, and fix all warnings or errors.".to_string(),
+        },
+        PromptPreset {
+            id: "commit".to_string(),
+            label: "Prepare Commit".to_string(),
+            prompt: "Summarize all changes concisely and propose a clean commit message.".to_string(),
+        },
+    ]
+}
 fn default_stuck_minutes() -> u64 {
     5
 }
@@ -137,6 +175,8 @@ impl Default for AppSettings {
             show_merge_overlap: true,
             bg_overlay_enabled: false,
             bg_overlay_position: default_bg_overlay_position(),
+            bg_overlay_duration_secs: default_bg_overlay_duration_secs(),
+            prompt_presets: default_prompt_presets(),
             skipped_update_version: None,
             symbol_index_enabled: false,
             team: TeamOrchestrationSettings::default(),

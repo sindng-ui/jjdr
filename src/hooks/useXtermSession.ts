@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { WebglAddon } from "@xterm/addon-webgl";
+import type { WebglAddon } from "@xterm/addon-webgl";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import {
@@ -16,6 +16,7 @@ import {
 import { getThemePreset } from "../utils/themes";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import {
+  attachWebglWithRecovery,
   concatBytes,
   copyTextToClipboard,
   decodeOsc52Payload,
@@ -31,6 +32,8 @@ export interface UseXtermSessionOptions {
   keepExisting?: boolean;
   /** Focus nonce to observe; defaults to primary `terminalFocusNonce`. */
   slot?: "primary" | "split";
+  /** Scrollback line budget; defaults to 100,000 for primary AI CLI and 15,000 for split shell. */
+  scrollback?: number;
   /** Auto-focus xterm right after attaching a new stream (default true). */
   autoFocusOnAttach?: boolean;
   /** Invoked when the attached terminal is already finished or not found on attach. */
@@ -50,6 +53,7 @@ export function useXtermSession(
   options?: UseXtermSessionOptions
 ) {
   const slot = options?.slot ?? "primary";
+  const scrollbackLines = options?.scrollback ?? (slot === "split" ? 15_000 : 100_000);
   const keepExisting = options?.keepExisting ?? true;
   const autoFocusOnAttach = options?.autoFocusOnAttach ?? true;
 
@@ -71,6 +75,7 @@ export function useXtermSession(
 
   const termRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const webglAddonRef = useRef<WebglAddon | null>(null);
   const activeChannelRef = useRef<number | null>(null);
   const activeAddressRef = useRef<string | null>(null);
   const prevAddressRef = useRef<string | null>(null);
@@ -86,8 +91,11 @@ export function useXtermSession(
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAckRef = useRef<{ gen: number; bytes: number }>({ gen: 0, bytes: 0 });
   const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRetryCountRef = useRef(0);
+  const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [statusText, setStatusText] = useState<string>("Ready");
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const flushPendingAck = useCallback(() => {
     if (ackTimerRef.current !== null) {
@@ -250,7 +258,7 @@ export function useXtermSession(
       fontSize: 13,
       lineHeight: 1.25,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
-      scrollback: 5000,
+      scrollback: scrollbackLines,
       rightClickSelectsWord: false,
       theme: initialXtermTheme,
     });
@@ -258,13 +266,12 @@ export function useXtermSession(
     term.loadAddon(fitAddon);
     term.open(hostEl);
 
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose());
-      term.loadAddon(webgl);
-    } catch {
-      // Graceful fallback to canvas/DOM renderer
-    }
+    attachWebglWithRecovery(
+      term,
+      webglAddonRef,
+      () => termRef.current === term,
+      fitNow
+    );
 
     // Track latest non-empty selection so Claude CLI redraws or right-click mouse tracking
     // never wipe the dragged text before `contextmenu` fires.
@@ -501,6 +508,34 @@ export function useXtermSession(
     let disposed = false;
     let unlistenClosed: (() => void) | null = null;
 
+    // Prevent rAF pause deadlock when minimizing/hiding, and force a clean repaint on resume
+    const onVisibilityChange = () => {
+      if (disposed) return;
+      if (document.hidden) {
+        if (rafIdRef.current !== null) {
+          cancelAnimationFrame(rafIdRef.current);
+          rafIdRef.current = null;
+          if (flushTimerRef.current === null && writeQueueRef.current.length > 0) {
+            flushTimerRef.current = setTimeout(flushWriteQueue, 16);
+          }
+        }
+      } else {
+        if (writeQueueRef.current.length > 0) {
+          flushWriteQueue();
+        }
+        requestAnimationFrame(() => {
+          if (disposed || termRef.current !== term) return;
+          try {
+            term.refresh(0, Math.max(0, term.rows - 1));
+          } catch {
+            // ignore
+          }
+          fitNow();
+        });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     void listenTermClosed((ev) => {
       if (disposed) return;
       const targetAddr = activeAddressRef.current;
@@ -510,7 +545,23 @@ export function useXtermSession(
         activeChannelRef.current === null ||
         ev.channel === activeChannelRef.current
       ) {
-        setStatusText("Closed");
+        const liveTerm = useAppStore.getState().terminals[targetAddr];
+        if (liveTerm && liveTerm.state === "live" && autoRetryCountRef.current < 2) {
+          const attempt = ++autoRetryCountRef.current;
+          const backoffMs = attempt === 1 ? 350 : 900;
+          setStatusText("Reconnecting...");
+          if (autoRetryTimerRef.current !== null) {
+            clearTimeout(autoRetryTimerRef.current);
+          }
+          autoRetryTimerRef.current = setTimeout(() => {
+            autoRetryTimerRef.current = null;
+            if (!disposed && activeAddressRef.current === targetAddr) {
+              setReconnectNonce((n) => n + 1);
+            }
+          }, backoffMs);
+        } else {
+          setStatusText("Closed");
+        }
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -547,6 +598,10 @@ export function useXtermSession(
         clearTimeout(ackTimerRef.current);
         ackTimerRef.current = null;
       }
+      if (autoRetryTimerRef.current !== null) {
+        clearTimeout(autoRetryTimerRef.current);
+        autoRetryTimerRef.current = null;
+      }
       pendingAckRef.current = { gen: 0, bytes: 0 };
       writeQueueRef.current = [];
       detachedChannelsRef.current.clear();
@@ -554,6 +609,7 @@ export function useXtermSession(
       lastSentFocusRef.current = null;
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       hostEl.removeEventListener("paste", onPasteCapture, true);
       hostEl.removeEventListener("mousedown", onMouseDownCapture, true);
       hostEl.removeEventListener("mouseup", onMouseUpCapture, true);
@@ -568,11 +624,19 @@ export function useXtermSession(
         activeChannelRef.current = null;
         void detachTerminal(ch);
       }
+      if (webglAddonRef.current) {
+        try {
+          webglAddonRef.current.dispose();
+        } catch {
+          // ignore
+        }
+        webglAddonRef.current = null;
+      }
       termRef.current = null;
       fitAddonRef.current = null;
       term.dispose();
     };
-  }, [containerRef, fitNow, sendFocusIfChanged, showToast]);
+  }, [containerRef, fitNow, flushWriteQueue, scrollbackLines, sendFocusIfChanged, showToast]);
 
   // 2. Live theme sync without recreating XTerm
   useEffect(() => {
@@ -663,7 +727,10 @@ export function useXtermSession(
 
           // Ensure exact viewport cols/rows right before attaching so PTY never overflows bottom lines
           try {
-            fitAddonRef.current?.fit();
+            const host = containerRef.current;
+            if (host && host.clientWidth >= 40 && host.clientHeight >= 40) {
+              fitAddonRef.current?.fit();
+            }
           } catch {
             // ignore transient layout
           }
@@ -679,6 +746,7 @@ export function useXtermSession(
               if (cancelled || gen !== attachGenRef.current) return;
               if (bytes.byteLength === 0) return;
               receivedAnyBytes = true;
+              autoRetryCountRef.current = 0;
               enqueueBytes(bytes);
             }
           );
@@ -728,7 +796,7 @@ export function useXtermSession(
           );
 
           if (!receivedAnyBytes) {
-            // Fallback: if an empty terminal emits no initial frame within 150ms, clear stale screen
+            // Fallback: if an empty terminal emits no initial frame within 500ms, clear stale screen
             timers.push(
               setTimeout(() => {
                 if (
@@ -739,7 +807,7 @@ export function useXtermSession(
                   needsAtomicResetRef.current = false;
                   termRef.current?.reset();
                 }
-              }, 150)
+              }, 500)
             );
           }
         } catch (err) {
@@ -771,13 +839,33 @@ export function useXtermSession(
     };
   }, [
     attachedAddress,
+    containerRef,
     detachToEmptyDrawer,
     enqueueBytes,
     fitNow,
     flushPendingAck,
     focusNow,
+    reconnectNonce,
     showToast,
   ]);
 
-  return { statusText, fitNow, focusNow };
+  const forceRefresh = useCallback(() => {
+    const term = termRef.current;
+    const addr = activeAddressRef.current;
+    if (!term || !addr) return;
+    attachWebglWithRecovery(
+      term,
+      webglAddonRef,
+      () => termRef.current === term,
+      fitNow
+    );
+    term.reset();
+    autoRetryCountRef.current = 0;
+    setReconnectNonce((n) => n + 1);
+    showToast("터미널 화면을 복구하는 중...", "info", 1500);
+  }, [fitNow, showToast]);
+
+  const getActiveChannel = useCallback(() => activeChannelRef.current, []);
+
+  return { statusText, fitNow, focusNow, forceRefresh, getActiveChannel };
 }

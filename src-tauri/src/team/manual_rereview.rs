@@ -206,12 +206,8 @@ impl AutoReviewOrchestrator {
             _ => Vec::new(),
         };
 
-        // If the source job is still holding an ephemeral worktree (`ReadyForAck`), archive its
-        // report and clean up the worktree cleanly before launching the next round.
-        if base_job.phase == AutoReviewJobPhase::ReadyForAck {
-            self.cleanup_job_with_mode(app, &base_job.request_id, false, true)
-                .await;
-        }
+        // Preserve any existing `ReadyForAck` worktree until the reviewer explicitly stamps it.
+        // Round 2 launches into its own non-colliding detached worktree directory.
 
         let all_jobs = self.list_jobs();
         let plan = compute_manual_rereview_plan(

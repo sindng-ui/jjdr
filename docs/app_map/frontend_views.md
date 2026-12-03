@@ -34,8 +34,9 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/terminal/TerminalSessionTabs.tsx` | 워크스페이스 탭 바(`WorkspaceTabSlot`: 페어 탭 `AI ⬒ sh` 통합 칩) + `Shell 분할` 토글(`Ctrl+Shift+S`) + 탐색기 폴더 열기 / 원클릭 `+ AI 탭` / 개별 종료(`×`) UI | `TerminalSessionTabs` |
-| `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(14px 굵은 프로젝트/작업명, 기술 주소 툴팁 이동, Diff, Popout, Radar `← Glance` 복귀) | `TerminalDrawerHeader` |
+| `src/components/terminal/TerminalSessionTabs.tsx` | 워크스페이스 탭 바(`WorkspaceTabSlot`: 페어 탭 `AI sh` 통합 칩) + 세로(`Ctrl+Shift+S`)·가로(`Ctrl+Shift+H`) 배타적 Shell 분할 세그먼트 토글 + 탐색기 폴더 열기 / `+ AI 탭` / 개별 종료(`×`) UI | `TerminalSessionTabs` |
+| `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(14px 굵은 프로젝트/작업명, 비상 `화면 복구(Force Refresh)` 버튼, Diff, Popout, Radar `← Glance` 복귀) | `TerminalDrawerHeader` |
+| `src/components/terminal/TerminalPresetBar.tsx` | 터미널 드로어 상단 사용자 정의 프롬프트 원클릭 프리셋 바(활성 PTY 채널 직접 전송 + 90ms 지연 `\r` 제출 & `force: true` 폴백, 설정 바로가기 `Edit`) | `TerminalPresetBar` |
 | `src/components/terminal/TerminalEmptyState.tsx` | 빈 Worktree 카드 포커스 시 0ms로 표시되는 경량 대기 화면 (원클릭 기본 AI / PowerShell / 세션 선택) | `TerminalEmptyState` |
-| `src/components/terminal/SplitShellPane.tsx` | 활성 탭의 상하 분할이 열렸을 때만 마운트되는 하단 짝궁 PowerShell XTerm 호스트 (`keepExisting: true`, `Alt+↑/↓` 포커스 인디케이터, 중단/접기/종료 미니 헤더) | `SplitShellPane` |
-| `src/components/terminal/AttachedTerminalDrawer.tsx` | `React.lazy` 우측 터미널 드로어: Radar 좌측 통합 트리 공유 리사이즈(`radarNavWidthPx`) 및 Queue/Zen 드로어 폭 리사이즈, 탭별 상하 분할(상단 Primary XTerm + 수평 드래그 리사이즈 바 + `<SplitShellPane />`), 단일 Primary WebGL 재사용(`useXtermSession`), 빈 상태 패널 통합 | `AttachedTerminalDrawer` |
+| `src/components/terminal/SplitShellPane.tsx` | 활성 탭의 세로(하단) 또는 가로(우측) 분할이 열렸을 때만 마운트되는 짝궁 PowerShell XTerm 호스트 (`keepExisting: true`, `direction`별 포커스선/`Alt+↑↓`·`Alt+←→` 힌트/접기 아이콘) | `SplitShellPane` |
+| `src/components/terminal/AttachedTerminalDrawer.tsx` | `React.lazy` 우측 터미널 드로어: Radar 좌측 트리 공유 리사이즈 및 Queue/Zen 폭 리사이즈, 탭별 세로·가로 배타적 분할(기존 Shell PTY 유지한 채 방향 전환 + 양방향 드래그 리사이즈 바 + `<SplitShellPane />`), 원클릭 프리셋 바(`<TerminalPresetBar />`), 단일 Primary WebGL 재사용(`useXtermSession`) | `AttachedTerminalDrawer` |

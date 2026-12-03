@@ -7,14 +7,21 @@ mod win_bounds {
 
     use tauri::WebviewWindow;
 
-    use crate::store::window_bounds::{clamp_max_rect_to_work_area, rect_overflows_work_area};
+    use crate::store::window_bounds::{clamp_max_rect_to_work_area, rect_needs_maximized_clamp};
 
     type Hwnd = *mut c_void;
     type Hmonitor = *mut c_void;
     type Bool = i32;
 
     const GWLP_WNDPROC: i32 = -4;
+    const WM_ACTIVATE: u32 = 0x0006;
+    const WM_CANCELMODE: u32 = 0x001F;
     const WM_GETMINMAXINFO: u32 = 0x0024;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const WA_INACTIVE: usize = 0;
+    const SC_MINIMIZE: usize = 0xF020;
+    const SC_MAXIMIZE: usize = 0xF030;
+    const SC_RESTORE: usize = 0xF120;
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const VK_LBUTTON: i32 = 0x01;
     const SWP_NOZORDER: u32 = 0x0004;
@@ -114,6 +121,14 @@ mod win_bounds {
         wparam: usize,
         lparam: isize,
     ) -> isize {
+        if msg == WM_CANCELMODE
+            || (msg == WM_ACTIVATE && (wparam & 0xFFFF) == WA_INACTIVE)
+            || (msg == WM_SYSCOMMAND
+                && matches!(wparam & 0xFFF0, SC_MAXIMIZE | SC_RESTORE | SC_MINIMIZE))
+        {
+            let _ = ReleaseCapture();
+        }
+
         let orig = ORIG_MAIN_WNDPROC.load(Ordering::Acquire);
         let res = if orig != 0 {
             CallWindowProcW(orig, hwnd, msg, wparam, lparam)
@@ -129,6 +144,9 @@ mod win_bounds {
                 mmi.pt_max_position.y = bounds.max_pos_y;
                 mmi.pt_max_size.x = bounds.max_width;
                 mmi.pt_max_size.y = bounds.max_height;
+                mmi.pt_max_track_size.x = mmi.pt_max_track_size.x.max(bounds.max_width);
+                mmi.pt_max_track_size.y = mmi.pt_max_track_size.y.max(bounds.max_height);
+                return 0;
             }
         }
 
@@ -179,7 +197,7 @@ mod win_bounds {
             let Some((mon, work)) = get_monitor_rects(hwnd_ptr) else {
                 return;
             };
-            if rect_overflows_work_area((wr.left, wr.top, wr.right, wr.bottom), work) {
+            if rect_needs_maximized_clamp((wr.left, wr.top, wr.right, wr.bottom), mon, work) {
                 let bounds = clamp_max_rect_to_work_area(mon, work);
                 let _ = SetWindowPos(
                     hwnd_ptr,

@@ -132,12 +132,20 @@ pub fn decide_incoming_job_action(
             AutoReviewJobPhase::Queued
             | AutoReviewJobPhase::CreatingWt
             | AutoReviewJobPhase::Reviewing
-            | AutoReviewJobPhase::ReadyForAck
             | AutoReviewJobPhase::CleaningUp => {
                 return IncomingJobDecision::SkipActiveOrReady;
             }
-            AutoReviewJobPhase::Acked | AutoReviewJobPhase::Failed => {
-                let job_req_ts = job.requested_at_ms.max(job.created_ms);
+            // Allow immediate re-review once a comment is posted (`ReadyForAck`) without
+            // requiring the reviewer to stamp/cleanup Round 1 first. Round 1's worktree stays
+            // untouched until the reviewer explicitly stamps it (`Acked`).
+            AutoReviewJobPhase::ReadyForAck
+            | AutoReviewJobPhase::Acked
+            | AutoReviewJobPhase::Failed => {
+                let job_req_ts = if job.requested_at_ms > 0 {
+                    job.requested_at_ms
+                } else {
+                    job.created_ms
+                };
                 match latest_terminal {
                     Some((prev_ts, _)) if prev_ts >= job_req_ts => {}
                     _ => latest_terminal = Some((job_req_ts, job.phase)),

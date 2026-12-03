@@ -32,6 +32,28 @@ export const BG_OVERLAY_POSITION_PRESETS: BgOverlayPositionPreset[] = [
   },
 ];
 
+export const DEFAULT_BG_OVERLAY_DURATION_SECS = 10;
+export const MIN_BG_OVERLAY_DURATION_SECS = 5;
+export const MAX_BG_OVERLAY_DURATION_SECS = 3600;
+
+export const BG_OVERLAY_DURATION_QUICK_PRESETS: Array<{ secs: number; label: string }> = [
+  { secs: 5, label: "5초" },
+  { secs: 10, label: "10초" },
+  { secs: 30, label: "30초" },
+  { secs: 60, label: "1분" },
+  { secs: 300, label: "5분" },
+  { secs: 3600, label: "1시간" },
+];
+
+export function normalizeBgOverlayDurationSecs(raw?: number | null): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_BG_OVERLAY_DURATION_SECS;
+  }
+  return Math.round(
+    Math.min(MAX_BG_OVERLAY_DURATION_SECS, Math.max(MIN_BG_OVERLAY_DURATION_SECS, raw))
+  );
+}
+
 export function normalizeBgOverlayPosition(pos?: string | null): BgOverlayPosition {
   if (pos === "bottom_center" || pos === "bottom_right") return pos;
   return "top_center";
@@ -141,7 +163,8 @@ export function buildBgOverlayPayload(
   position: BgOverlayPosition,
   theme: ThemeId,
   isPreview = false,
-  worktreeMeta?: Record<string, WorktreeCardMeta>
+  worktreeMeta?: Record<string, WorktreeCardMeta>,
+  durationSecs?: number
 ): BgOverlayPayload {
   const cardKey = cardKeyForSession(session);
   const message = summarizeSessionMessage(session).slice(0, 180);
@@ -152,6 +175,7 @@ export function buildBgOverlayPayload(
   const branchText = session.branch || session.terminal.name || session.address;
   const titleLabel = displayName ? `${displayName} (${branchText})` : branchText;
   const stamp = `${cardKey}|${session.address}|${session.bucket}|${badge}|${session.terminal.turn}|${titleLabel}|${message.slice(0, 64)}`;
+  const clampedDuration = normalizeBgOverlayDurationSecs(durationSecs);
 
   return {
     card_key: cardKey,
@@ -169,6 +193,7 @@ export function buildBgOverlayPayload(
     theme,
     stamp,
     is_preview: isPreview,
+    duration_secs: clampedDuration,
   };
 }
 
@@ -176,8 +201,10 @@ export function buildPreviewBgOverlayPayload(
   allSessions: EnrichedSession[],
   position: BgOverlayPosition,
   theme: ThemeId,
-  worktreeMeta?: Record<string, WorktreeCardMeta>
+  worktreeMeta?: Record<string, WorktreeCardMeta>,
+  durationSecs?: number
 ): BgOverlayPayload {
+  const clampedDuration = normalizeBgOverlayDurationSecs(durationSecs);
   const { top, pendingCount } = selectTopBgOverlayCandidate(allSessions);
   if (top) {
     return buildBgOverlayPayload(
@@ -186,7 +213,8 @@ export function buildPreviewBgOverlayPayload(
       position,
       theme,
       true,
-      worktreeMeta
+      worktreeMeta,
+      clampedDuration
     );
   }
 
@@ -206,5 +234,6 @@ export function buildPreviewBgOverlayPayload(
     theme,
     stamp: `preview|${position}|${Date.now()}`,
     is_preview: true,
+    duration_secs: clampedDuration,
   };
 }

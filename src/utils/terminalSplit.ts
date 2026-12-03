@@ -1,16 +1,19 @@
 import type { EnrichedSession } from "../types/domain";
 
 export type TerminalSlot = "primary" | "split";
+export type SplitDirection = "vertical" | "horizontal";
 
 export interface TabSplitEntry {
   shellAddress: string | null;
   open: boolean;
+  direction?: SplitDirection;
 }
 
 export interface WorkspaceTabSlot {
   primary: EnrichedSession;
   splitShell: EnrichedSession | null;
   splitOpen: boolean;
+  splitDirection: SplitDirection;
 }
 
 export const DEFAULT_RADAR_NAV_WIDTH_PX = 390;
@@ -21,13 +24,23 @@ export const DEFAULT_SPLIT_PANE_RATIO = 0.62;
 export const MIN_SPLIT_PANE_RATIO = 0.25;
 export const MAX_SPLIT_PANE_RATIO = 0.8;
 
+export const DEFAULT_SPLIT_HORIZONTAL_RATIO = 0.55;
+export const MIN_SPLIT_HORIZONTAL_RATIO = 0.25;
+export const MAX_SPLIT_HORIZONTAL_RATIO = 0.75;
+
 const RADAR_NAV_WIDTH_KEY = "jjdr.radar_nav_width_px.v2";
 const RADAR_QUIET_STANDBY_KEY = "jjdr.radar_quiet_standby.v2";
 const SPLIT_RATIO_KEY = "jjdr.terminal_split_ratio.v1";
+const SPLIT_HORIZONTAL_RATIO_KEY = "jjdr.terminal_split_h_ratio.v1";
 const TAB_SPLITS_KEY = "jjdr.terminal_tab_splits.v1";
 
 let navWidthTimer: ReturnType<typeof setTimeout> | null = null;
 let splitRatioTimer: ReturnType<typeof setTimeout> | null = null;
+let splitHRatioTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function normalizeSplitDirection(dir?: string | null): SplitDirection {
+  return dir === "horizontal" ? "horizontal" : "vertical";
+}
 
 export function clampRadarNavWidthPx(widthPx: number): number {
   if (!Number.isFinite(widthPx)) return DEFAULT_RADAR_NAV_WIDTH_PX;
@@ -40,6 +53,16 @@ export function clampSplitPaneRatio(ratio: number): number {
   if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_PANE_RATIO;
   return Math.round(
     Math.min(MAX_SPLIT_PANE_RATIO, Math.max(MIN_SPLIT_PANE_RATIO, ratio)) * 1000
+  ) / 1000;
+}
+
+export function clampSplitHorizontalRatio(ratio: number): number {
+  if (!Number.isFinite(ratio)) return DEFAULT_SPLIT_HORIZONTAL_RATIO;
+  return Math.round(
+    Math.min(
+      MAX_SPLIT_HORIZONTAL_RATIO,
+      Math.max(MIN_SPLIT_HORIZONTAL_RATIO, ratio)
+    ) * 1000
   ) / 1000;
 }
 
@@ -126,6 +149,36 @@ export function writeStoredSplitRatioDebounced(ratio: number): void {
   }, 180);
 }
 
+export function readStoredSplitHorizontalRatio(): number {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = window.localStorage.getItem(SPLIT_HORIZONTAL_RATIO_KEY);
+      if (raw) {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) return clampSplitHorizontalRatio(parsed);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_SPLIT_HORIZONTAL_RATIO;
+}
+
+export function writeStoredSplitHorizontalRatioDebounced(ratio: number): void {
+  const clamped = clampSplitHorizontalRatio(ratio);
+  if (splitHRatioTimer !== null) clearTimeout(splitHRatioTimer);
+  splitHRatioTimer = setTimeout(() => {
+    splitHRatioTimer = null;
+    try {
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem(SPLIT_HORIZONTAL_RATIO_KEY, String(clamped));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, 180);
+}
+
 export function readStoredTabSplits(): Record<string, TabSplitEntry> {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
@@ -146,6 +199,7 @@ export function readStoredTabSplits(): Record<string, TabSplitEntry> {
         out[key] = {
           shellAddress: shellAddr,
           open: Boolean(entry.open),
+          direction: normalizeSplitDirection(entry.direction),
         };
       }
       return out;
@@ -215,6 +269,7 @@ export function buildWorkspaceTabSlots(
       primary: s,
       splitShell,
       splitOpen: Boolean(splitShell && entry?.open),
+      splitDirection: normalizeSplitDirection(entry?.direction),
     });
   }
 

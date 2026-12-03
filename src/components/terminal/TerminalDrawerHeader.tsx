@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ExternalLink,
   FileDiff,
+  RefreshCw,
   X,
 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
@@ -16,6 +17,7 @@ interface TerminalDrawerHeaderProps {
   fallbackBranch?: string;
   statusText: string;
   isRadarMode?: boolean;
+  onForceRefresh?: () => void;
   onOpenDiff?: () => void;
   onPopout?: () => void;
   onClose: () => void;
@@ -29,6 +31,7 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   fallbackBranch,
   statusText,
   isRadarMode = false,
+  onForceRefresh,
   onOpenDiff,
   onPopout,
   onClose,
@@ -80,6 +83,17 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {attachedAddress && onForceRefresh && (
+          <button
+            type="button"
+            onClick={onForceRefresh}
+            title="터미널 화면 강제 복구 (WebGL 재초기화 + 재연결)"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium hover:bg-white/10 text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">복구</span>
+          </button>
+        )}
         {onOpenDiff && (
           <button
             type="button"

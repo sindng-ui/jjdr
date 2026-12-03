@@ -3,13 +3,17 @@ import type { EnrichedSession } from "../types/domain";
 import {
   buildWorkspaceTabSlots,
   clampRadarNavWidthPx,
+  clampSplitHorizontalRatio,
   clampSplitPaneRatio,
   DEFAULT_RADAR_NAV_WIDTH_PX,
+  DEFAULT_SPLIT_HORIZONTAL_RATIO,
   DEFAULT_SPLIT_PANE_RATIO,
   getCycledWorkspaceTab,
   MAX_RADAR_NAV_WIDTH_PX,
+  MAX_SPLIT_HORIZONTAL_RATIO,
   MAX_SPLIT_PANE_RATIO,
   MIN_RADAR_NAV_WIDTH_PX,
+  MIN_SPLIT_HORIZONTAL_RATIO,
   MIN_SPLIT_PANE_RATIO,
   resolvePrimaryAddressForTab,
   type TabSplitEntry,
@@ -57,6 +61,10 @@ describe("terminalSplit", () => {
     expect(clampSplitPaneRatio(0.05)).toBe(MIN_SPLIT_PANE_RATIO);
     expect(clampSplitPaneRatio(0.95)).toBe(MAX_SPLIT_PANE_RATIO);
     expect(clampSplitPaneRatio(Number.NaN)).toBe(DEFAULT_SPLIT_PANE_RATIO);
+
+    expect(clampSplitHorizontalRatio(0.05)).toBe(MIN_SPLIT_HORIZONTAL_RATIO);
+    expect(clampSplitHorizontalRatio(0.95)).toBe(MAX_SPLIT_HORIZONTAL_RATIO);
+    expect(clampSplitHorizontalRatio(Number.NaN)).toBe(DEFAULT_SPLIT_HORIZONTAL_RATIO);
   });
 
   it("folds paired companion shells into their parent AI tabs without duplicating tab chips", () => {
@@ -115,5 +123,16 @@ describe("terminalSplit", () => {
     expect(getCycledWorkspaceTab(slots, "local:1", 1)?.primary.address).toBe("local:3");
     expect(getCycledWorkspaceTab(slots, "local:3", 1)?.primary.address).toBe("local:1");
     expect(getCycledWorkspaceTab(slots, "local:2", 1)?.primary.address).toBe("local:3");
+  });
+
+  it("preserves horizontal vs vertical split direction per tab slot", () => {
+    const ai1 = makeSession("local:1", "claude", 100);
+    const sh1 = makeSession("local:2", "shell", 200);
+    const slots = buildWorkspaceTabSlots([ai1, sh1], {
+      "local:1": { shellAddress: "local:2", open: true, direction: "horizontal" },
+    });
+    expect(slots).toHaveLength(1);
+    expect(slots[0].splitOpen).toBe(true);
+    expect(slots[0].splitDirection).toBe("horizontal");
   });
 });

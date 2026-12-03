@@ -99,8 +99,24 @@ export interface ReviewPickerTarget {
   maxReviewers?: number;
 }
 
+export interface ReviewCommentAlert {
+  id: string;
+  repoUrl: string;
+  prNumber: number;
+  prUrl: string;
+  prTitle: string;
+  headBranch: string;
+  reviewerId: string;
+  status: "commented" | "approved" | "changes_requested";
+  detail?: string | null;
+  updatedMs: number;
+}
+
+export type SettingsTabId = "appearance" | "general" | "team" | "integrations";
+
 export interface UiStoreState {
   startupReady: boolean;
+  uiZoomFactor: number;
   viewMode: ViewMode;
   radarNavWidthPx: number;
   radarQuietStandby: boolean;
@@ -117,6 +133,7 @@ export interface UiStoreState {
   splitFocusNonce: number;
   focusedTerminalSlot: TerminalSlot;
   splitPaneRatio: number;
+  splitHorizontalRatio: number;
   tabSplitsByPrimary: Record<string, TabSplitEntry>;
   lastTerminalSubmit: { address: string; atMs: number } | null;
   zenSkipNonce: number;
@@ -147,15 +164,19 @@ export interface UiStoreState {
   teardownTarget: TeardownModalTarget | null;
   launchTarget: LaunchModalTarget | null;
   settingsOpen: boolean;
+  settingsTab: SettingsTabId;
+  settingsScrollTarget: string | null;
   pendingPrReviewPrompt: PrReviewCandidate | null;
   reviewPickerTarget: ReviewPickerTarget | null;
   manualReviewModalOpen: boolean;
   dismissedAuthoredReviewIds: Record<string, true>;
+  reviewCommentAlerts: ReviewCommentAlert[];
   updateInfo: UpdateCheckResult | null;
   updateModalOpen: boolean;
   updateModalBusy: boolean;
   toast: { message: string; kind: "info" | "error" | "success" } | null;
 
+  setUiZoomFactor: (factor: number) => void;
   setViewMode: (mode: ViewMode) => void;
   setRadarNavWidthPx: (widthPx: number) => void;
   setRadarQuietStandby: (enabled: boolean) => void;
@@ -179,6 +200,7 @@ export interface UiStoreState {
   requestSplitFocus: () => void;
   setFocusedTerminalSlot: (slot: TerminalSlot) => void;
   setSplitPaneRatio: (ratio: number) => void;
+  setSplitHorizontalRatio: (ratio: number) => void;
   setTabSplit: (primaryAddress: string, entry: TabSplitEntry) => void;
   clearTabSplit: (primaryAddress: string) => void;
   recordTerminalSubmit: (address: string) => void;
@@ -216,10 +238,16 @@ export interface UiStoreState {
   setTeardownTarget: (t: TeardownModalTarget | null) => void;
   setLaunchTarget: (t: LaunchModalTarget | null) => void;
   setSettingsOpen: (open: boolean) => void;
+  openSettingsAt: (tab: SettingsTabId, scrollTarget?: string | null) => void;
+  clearSettingsScrollTarget: () => void;
   setPendingPrReviewPrompt: (candidate: PrReviewCandidate | null) => void;
   setReviewPickerTarget: (target: ReviewPickerTarget | null) => void;
   setManualReviewModalOpen: (open: boolean) => void;
   dismissAuthoredReview: (requestIds: string | string[]) => void;
+  undismissAuthoredReviewByPr: (repoUrl: string, prNumber: number) => void;
+  enqueueReviewCommentAlerts: (alerts: ReviewCommentAlert[]) => void;
+  dismissReviewCommentAlert: (id?: string) => void;
+  clearReviewCommentAlerts: () => void;
   setUpdateInfo: (info: UpdateCheckResult | null) => void;
   setUpdateModalOpen: (open: boolean) => void;
   setUpdateModalBusy: (busy: boolean) => void;

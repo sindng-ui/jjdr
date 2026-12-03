@@ -21,11 +21,16 @@ import { BrandMascotIcon } from "../shared/StartupSplash";
 import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import {
   listAllWorktrees,
+  setUiZoom,
   windowClose,
   windowMinimize,
   windowStartDragging,
   windowToggleMaximize,
 } from "../../services/tauriBridge";
+import {
+  DEFAULT_UI_ZOOM,
+  formatUiZoomPercent,
+} from "../../utils/uiZoom";
 
 export const TopStatusBar = React.memo(function TopStatusBar() {
   const counts = useAppStore((s) => s.computed.globalCounts);
@@ -46,6 +51,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const updateInfo = useUiStore((s) => s.updateInfo);
   const openUpdateModal = useUiStore((s) => s.openUpdateModal);
+  const uiZoomFactor = useUiStore((s) => s.uiZoomFactor);
+  const setUiZoomFactor = useUiStore((s) => s.setUiZoomFactor);
   const showToast = useUiStore((s) => s.showToast);
 
   const handleRefreshGit = async () => {
@@ -433,6 +440,22 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           >
             <DownloadCloud className="w-3.5 h-3.5" />
             <span>v{updateInfo.latest_version}</span>
+          </button>
+        )}
+
+        {uiZoomFactor !== DEFAULT_UI_ZOOM && (
+          <button
+            type="button"
+            onClick={() => {
+              setUiZoomFactor(DEFAULT_UI_ZOOM);
+              void setUiZoom(DEFAULT_UI_ZOOM).catch(() => {});
+              showToast("UI 배율 100% 초기화", "info", 1100);
+            }}
+            title="클릭하여 UI 배율 100% 초기화 (Ctrl+0 · 확대 Ctrl++ · 축소 Ctrl+-)"
+            className="jjdr-pill inline-flex items-center h-8 px-2.5 rounded-full text-[11px] font-mono-code font-semibold tabular-nums transition-colors cursor-pointer shrink-0"
+            style={{ color: "var(--accent)" }}
+          >
+            {formatUiZoomPercent(uiZoomFactor)}
           </button>
         )}
 

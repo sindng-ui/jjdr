@@ -40,9 +40,13 @@ pub enum HerdrError {
     Serde(#[from] serde_json::Error),
 }
 
+const MAX_EARLY_FRAMES_PER_CHANNEL: usize = 16_384;
+const MAX_EARLY_BYTES_PER_CHANNEL: usize = 16 * 1024 * 1024;
+
 #[derive(Default)]
 struct EarlyFrameBuffer {
     pending: HashMap<u32, Vec<Frame>>,
+    pending_bytes: HashMap<u32, usize>,
     closed: VecDeque<u32>,
 }
 
@@ -55,7 +59,7 @@ struct ActiveConnection {
 }
 
 pub struct HerdrClient {
-    conn: RwLock<Option<Arc<ActiveConnection>>>,
+    conn: Arc<RwLock<Option<Arc<ActiveConnection>>>>,
     next_id: AtomicU64,
     health: RwLock<HerdrHealth>,
     connect_lock: Mutex<()>,
@@ -64,7 +68,7 @@ pub struct HerdrClient {
 impl HerdrClient {
     pub fn new() -> Self {
         Self {
-            conn: RwLock::new(None),
+            conn: Arc::new(RwLock::new(None)),
             next_id: AtomicU64::new(1),
             health: RwLock::new(HerdrHealth::default()),
             connect_lock: Mutex::new(()),
@@ -282,6 +286,8 @@ impl HerdrClient {
         let pending_r = pending.clone();
         let channels_r = channels.clone();
         let early_r = early_frames.clone();
+        let conn_r = self.conn.clone();
+        let active_r = active.clone();
         tokio::spawn(async move {
             loop {
                 match read_frame(&mut buf_stdout).await {
@@ -299,9 +305,18 @@ impl HerdrClient {
                                     && (early.pending.contains_key(&frame.channel)
                                         || early.pending.len() < 32)
                                 {
-                                    let entry = early.pending.entry(frame.channel).or_default();
-                                    if entry.len() < 1024 {
+                                    let ch = frame.channel;
+                                    let frame_len = frame.payload.len();
+                                    let used_bytes = early.pending_bytes.get(&ch).copied().unwrap_or(0);
+                                    let entry = early.pending.entry(ch).or_default();
+                                    if entry.len() < MAX_EARLY_FRAMES_PER_CHANNEL
+                                        && used_bytes.saturating_add(frame_len)
+                                            <= MAX_EARLY_BYTES_PER_CHANNEL
+                                    {
                                         entry.push(frame);
+                                        early
+                                            .pending_bytes
+                                            .insert(ch, used_bytes.saturating_add(frame_len));
                                     }
                                 }
                             }
@@ -313,6 +328,16 @@ impl HerdrClient {
                     }
                 }
             }
+            // Clear the active connection slot if this reader still owns it so subsequent
+            // attach/RPC calls immediately detect disconnect and reconnect cleanly.
+            {
+                let mut conn_guard = conn_r.write().await;
+                if let Some(current) = conn_guard.as_ref() {
+                    if Arc::ptr_eq(current, &active_r) {
+                        *conn_guard = None;
+                    }
+                }
+            }
             // Wake up any awaiting RPC calls with disconnect error
             let mut map = pending_r.lock().await;
             for (_, waiter) in map.drain() {
@@ -321,6 +346,7 @@ impl HerdrClient {
             channels_r.write().await.clear();
             let mut early = early_r.lock().await;
             early.pending.clear();
+            early.pending_bytes.clear();
             early.closed.clear();
         });
 
@@ -390,6 +416,16 @@ impl HerdrClient {
             .map_err(|_| HerdrError::NotConnected)
     }
 
+    /// Clear stale closed-channel hints before invoking `terminal.attach` so if `herdr-core`
+    /// reuses a recently detached channel ID, early initial-screen frames arriving before
+    /// `register_channel` are buffered instead of silently dropped.
+    pub async fn prepare_for_attach(&self) {
+        if let Some(active) = self.conn.read().await.clone() {
+            let mut early = active.early_frames.lock().await;
+            early.closed.clear();
+        }
+    }
+
     pub async fn register_channel(
         &self,
         channel: u32,
@@ -406,6 +442,7 @@ impl HerdrClient {
         let buffered = {
             let mut early = active.early_frames.lock().await;
             early.closed.retain(|&c| c != channel);
+            early.pending_bytes.remove(&channel);
             early.pending.remove(&channel)
         };
         if let Some(frames) = buffered {
@@ -422,6 +459,7 @@ impl HerdrClient {
             active.channels.write().await.remove(&channel);
             let mut early = active.early_frames.lock().await;
             early.pending.remove(&channel);
+            early.pending_bytes.remove(&channel);
             if !early.closed.contains(&channel) {
                 if early.closed.len() >= 64 {
                     early.closed.pop_front();

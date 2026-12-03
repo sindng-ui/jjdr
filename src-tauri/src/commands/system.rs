@@ -152,6 +152,19 @@ pub async fn window_start_dragging(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn set_ui_zoom(app: AppHandle, factor: f64) -> Result<f64, String> {
+    let clamped = if factor.is_finite() {
+        (factor.clamp(0.70, 1.50) * 100.0).round() / 100.0
+    } else {
+        1.0
+    };
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_zoom(clamped).map_err(|e| e.to_string())?;
+    }
+    Ok(clamped)
+}
+
+#[tauri::command]
 pub async fn open_in_explorer(path: String) -> Result<(), String> {
     let trimmed = path.trim().to_string();
     if trimmed.is_empty() {

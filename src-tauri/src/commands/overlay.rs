@@ -7,13 +7,11 @@ use tauri::{
 };
 
 use crate::store::overlay::{
-    compute_overlay_position, is_window_obscured_by_occluders, BgOverlayPayload,
-    OverlayOpenCardEvent, ScreenRect, OVERLAY_HEIGHT_LOGICAL, OVERLAY_MARGIN_LOGICAL,
-    OVERLAY_WIDTH_LOGICAL, OVERLAY_WINDOW_LABEL,
+    clamp_overlay_duration_secs, compute_overlay_position, is_window_obscured_by_occluders,
+    BgOverlayPayload, OverlayOpenCardEvent, ScreenRect, OVERLAY_HEIGHT_LOGICAL,
+    OVERLAY_MARGIN_LOGICAL, OVERLAY_WIDTH_LOGICAL, OVERLAY_WINDOW_LABEL,
 };
 use crate::AppState;
-
-const OVERLAY_AUTO_HIDE_MS: u64 = 7_000;
 
 #[cfg(windows)]
 mod win_vis {
@@ -38,6 +36,11 @@ mod win_vis {
     const WS_EX_TRANSPARENT: i32 = 0x0000_0020;
     const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
     const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
     const DWMWA_CLOAKED: u32 = 14;
 
     #[link(name = "user32")]
@@ -49,6 +52,15 @@ mod win_vis {
         fn GetWindow(hwnd: Hwnd, cmd: u32) -> Hwnd;
         fn GetWindowLongW(hwnd: Hwnd, index: i32) -> i32;
         fn SetWindowLongW(hwnd: Hwnd, index: i32, new_long: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: Hwnd,
+            hwnd_insert_after: Hwnd,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> Bool;
     }
 
     pub fn apply_overlay_non_activating_style(hwnd: Hwnd) {
@@ -60,6 +72,15 @@ mod win_vis {
             let next = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             if next != ex {
                 let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+                let _ = SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
             }
         }
     }
@@ -260,6 +281,10 @@ pub async fn show_bg_overlay(
         return Ok(false);
     }
 
+    let mut payload = payload;
+    let duration_secs = clamp_overlay_duration_secs(payload.duration_secs);
+    payload.duration_secs = duration_secs;
+
     if let Ok(mut guard) = state.bg_overlay_payload.lock() {
         *guard = Some(payload.clone());
     }
@@ -304,15 +329,14 @@ pub async fn show_bg_overlay(
     // Show without focusing so user typing in another app is NEVER interrupted
     let _ = overlay.show();
 
-    // Guaranteed 7s Rust-side auto-hide timer (immune to background WebView JS timer throttling)
+    // Guaranteed Rust-side auto-hide timer (immune to background WebView JS timer throttling)
     let my_gen = state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let gen_ref = state.bg_overlay_gen.clone();
     let app_clone = app.clone();
     let stamp = payload.stamp.clone();
-    // Ensure preview flag is cleared once the 7s timer expires so future focus events hide normally
     let payload_ref = app.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(OVERLAY_AUTO_HIDE_MS)).await;
+        tokio::time::sleep(Duration::from_secs(duration_secs)).await;
         if gen_ref.load(Ordering::SeqCst) == my_gen {
             hide_overlay_window(&app_clone);
             if preview {
