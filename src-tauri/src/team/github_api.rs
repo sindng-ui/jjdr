@@ -7,9 +7,10 @@ use serde::de::DeserializeOwned;
 use tokio::process::Command;
 
 pub use crate::team::github_api_types::{
-    api_base_url_for_host, parse_rfc3339_ms, percent_encode_query_value, pr_reviews_endpoint_url,
-    EtagFetch, GhRestBranchRef, GhRestIssueComment, GhRestLabel, GhRestPull, GhRestReview,
-    GhRestUser, GhUserSearchResponse, RateLimitInfo,
+    api_base_url_for_host, parse_rfc3339_ms, percent_encode_query_value,
+    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch, GhRestBranchRef,
+    GhRestIssueComment, GhRestLabel, GhRestPull, GhRestReview, GhRestUser, GhUserSearchResponse,
+    RateLimitInfo,
 };
 use crate::team::github_api_types::canonical_host_key;
 use crate::team::types::split_normalized_repo;

@@ -1,0 +1,61 @@
+======================================================================
+JJDR Performance Guidelines & Contract Guardrails Verification Report
+Date: 2026-12-04
+======================================================================
+
+1. Performance Contract Guardrails (`npm run check:perf`)
+----------------------------------------------------------------------
+- Result: PASS
+- Test Files: 6 passed (6)
+- Tests: 29 passed (29)
+- Duration: 1.44s
+- Suites Verified:
+  * src/utils/performanceContracts.test.ts (7 tests) - passed
+    - Zero-Blur enforcement (0 matches across src/)
+    - Strict <= 900 line cap across all src/ & src-tauri/src/ files
+    - Zero whole-map non-atomic store subscriptions in UI views/cards/drawers
+    - Modal/team subscription allowlist ratchet
+    - FE performanceSettings.ts <-> Rust projects.rs constant parity + no 100k hardcodes
+    - Rust preview line cap (<= 150), finished-terminal GC, BG backoff (>= 3x FG), saveUiState debounce (>= 1500ms), worktree cooldown (>= 10s)
+    - Main-window infinite CSS animations covered by [data-jjdr-idle="true"]
+  * src/workers/dashboardIncremental.test.ts (4 tests) - passed
+    - Includes 50 multi-AI session scale test (49 untouched sessions/lanes/cells preserve reference identity; patch_previews < 100ms)
+  * src/store/useAppStore.test.ts (4 tests) - passed
+    - Includes no-op applyBatch/mergeWorktreeMeta reference stability & 500-cycle churn cap verification
+  * src/store/useUiStore.test.ts (7 tests) - passed
+  * src/utils/performanceSettings.test.ts (5 tests) - passed
+  * src/utils/reconcileDashboard.test.ts (2 tests) - passed
+
+2. Full Frontend Unit Tests (`npm run test` / `vitest run`)
+----------------------------------------------------------------------
+- Result: PASS
+- Test Files: 41 passed (41)
+- Tests: 188 passed (188)
+- Duration: 3.13s
+
+3. Frontend Typecheck & Production Build (`npm run build` / `tsc && vite build`)
+----------------------------------------------------------------------
+- Result: PASS (Exit code 0, 3340 modules transformed, built in 21.49s)
+
+4. Backend Rust Unit & Contract Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+----------------------------------------------------------------------
+- Result: PASS
+- Unittests (src\lib.rs): 179 passed; 0 failed; 0 ignored
+- Unittests (src\main.rs): 0 passed
+- Doc-tests (jjdr_lib): 0 passed
+- Duration: 7.23s
+- New Contract Modules & Tests Verified:
+  * herdr::attach_mgr::tests::cleanup_channel_maps_evicts_all_five_maps_for_target_channel_only - ok
+  * herdr::state_gc::tests::fnv1a_hash_is_deterministic_and_sensitive_to_edits - ok
+  * herdr::state_gc::tests::skips_unchanged_screen_signatures - ok
+  * herdr::state_gc::tests::evicts_finished_terminals_only_after_retention_window - ok
+  * herdr::state_gc::tests::background_controller_scales_intervals_and_wakes_immediately_on_focus - ok
+
+5. Backend Full Binary Static Check (`cargo check --manifest-path src-tauri/Cargo.toml`)
+----------------------------------------------------------------------
+- Result: PASS (Exit code 0, dev profile finished in 18.69s)
+
+6. APP_MAP Integrity Check (`npm run check:map`)
+----------------------------------------------------------------------
+- Result: PASS (Mapped entries: 251, all links/paths/coverage/size limits met)
+======================================================================

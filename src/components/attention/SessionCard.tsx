@@ -49,10 +49,15 @@ export const SessionCard = React.memo(function SessionCard({
   const attached = useUiStore((s) => {
     if (!s.attachedAddress) return false;
     if (s.attachedAddress === session.address) return true;
-    const matched = useAppStore
-      .getState()
-      .computed.allSessions.find((item) => item.address === s.attachedAddress);
-    return matched ? cardKeyForSession(matched) === cardKey : false;
+    const term = useAppStore.getState().terminals[s.attachedAddress];
+    if (!term) return false;
+    const attachedWt = normalizePath(
+      term.labels["jjdr.worktree"] || term.cwd || ""
+    );
+    return (
+      Boolean(attachedWt) &&
+      attachedWt === normalizePath(session.worktreePath)
+    );
   });
 
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);

@@ -1,4 +1,5 @@
-import React, { Suspense, lazy } from "react";
+import React, { Suspense, lazy, useEffect } from "react";
+import { useAppStore } from "./store/useAppStore";
 import { useHerdrSync } from "./hooks/useHerdrSync";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
 import { useFileIndexWarmup } from "./hooks/useFileIndexWarmup";
@@ -65,6 +66,20 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useUpdateChecker();
   useTrackBPrDetector();
   useReviewCommentNotifier();
+
+  const mainInBackground = useUiStore((s) => s.mainInBackground);
+  const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
+  const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
+
+  useEffect(() => {
+    const shouldPauseIdleAnims = lowPowerAnims || (bgPowerSave && mainInBackground);
+    if (shouldPauseIdleAnims) {
+      document.documentElement.dataset.jjdrIdle = "true";
+    } else {
+      delete document.documentElement.dataset.jjdrIdle;
+    }
+  }, [bgPowerSave, lowPowerAnims, mainInBackground]);
+
   return null;
 });
 

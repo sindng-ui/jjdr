@@ -1,0 +1,166 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { useAppStore } from "./useAppStore";
+import type { AutoMissionInfo, TerminalInfo } from "../types/domain";
+
+function makeTerminal(address: string, state: "live" | "finished" = "live"): TerminalInfo {
+  return {
+    address,
+    name: null,
+    labels: {},
+    argv: ["claude"],
+    cwd: "K:/repo/app",
+    state,
+    created_ms: 1_000,
+    screen: "exact",
+    cols: 120,
+    rows: 30,
+    turn: 2,
+    title: "",
+    keep: true,
+  };
+}
+
+describe("useAppStore pruning and bounded maps", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      terminals: {},
+      previews: {},
+      ackTurns: {},
+      ackedSnapshots: {},
+      queuedPrompts: {},
+      autoMissionByWorktree: {},
+    });
+  });
+
+  it("removes ackTurns on removed_addresses and caps long-running maps", () => {
+    const seededAckTurns: Record<string, number> = {};
+    for (let i = 0; i < 310; i++) {
+      seededAckTurns[`term-${i}`] = i;
+    }
+    seededAckTurns["stale-term"] = 5;
+
+    useAppStore.setState({
+      terminals: {
+        "stale-term": makeTerminal("stale-term", "live"),
+      },
+      ackTurns: seededAckTurns,
+      ackedSnapshots: {
+        "stale-term": {
+          turn: 5,
+          digest: "d",
+        },
+      },
+    });
+
+    useAppStore.getState().applyBatch({
+      full_sync: false,
+      terminals: [],
+      removed_addresses: ["stale-term"],
+      previews: [],
+      health: useAppStore.getState().health,
+      seq: 1,
+    });
+
+    const state = useAppStore.getState();
+    expect(state.ackTurns["stale-term"]).toBeUndefined();
+    expect(state.ackedSnapshots["stale-term"]).toBeUndefined();
+    expect(Object.keys(state.ackTurns).length).toBeLessThanOrEqual(300);
+    expect(state.ackTurns["term-309"]).toBe(309);
+  });
+
+  it("caps autoMissionByWorktree at 150 entries during prompt recording", () => {
+    const seeded: Record<string, AutoMissionInfo> = {};
+    for (let i = 0; i < 155; i++) {
+      seeded[`k:/repo/wt-${i}`] = {
+        kind: "dev",
+        prNumber: null,
+        prUrl: null,
+        updatedAt: 1000 + i,
+        source: "prompt",
+      };
+    }
+    useAppStore.setState({ autoMissionByWorktree: seeded });
+
+    useAppStore
+      .getState()
+      .recordWorktreePromptMission("k:/repo/wt-new", "Fix PR #12 auth bug");
+
+    const map = useAppStore.getState().autoMissionByWorktree;
+    expect(Object.keys(map).length).toBeLessThanOrEqual(150);
+    expect(map["k:/repo/wt-new"]).toBeDefined();
+    expect(map["k:/repo/wt-0"]).toBeUndefined();
+  });
+
+  it("preserves exact object references on no-op applyBatch and no-op mergeWorktreeMeta", () => {
+    const t = makeTerminal("term-stable", "live");
+    useAppStore.setState({
+      terminals: { "term-stable": t },
+      previews: {
+        "term-stable": {
+          address: "term-stable",
+          lines: ["ok"],
+          updated_ms: 100,
+        },
+      },
+      worktreeMeta: {
+        "k:/repo/wt-1": { display_name: "Alpha" },
+      },
+    });
+
+    const before = useAppStore.getState();
+    before.applyBatch({
+      full_sync: false,
+      terminals: [],
+      removed_addresses: [],
+      previews: [],
+      health: { ...before.health },
+      seq: 2,
+    });
+    const afterBatch = useAppStore.getState();
+    expect(afterBatch.terminals).toBe(before.terminals);
+    expect(afterBatch.previews).toBe(before.previews);
+    expect(afterBatch.health).toBe(before.health);
+
+    afterBatch.mergeWorktreeMeta({});
+    expect(useAppStore.getState().worktreeMeta).toBe(afterBatch.worktreeMeta);
+  });
+
+  it("survives 500 churn cycles with bounded ackTurns, ackedSnapshots, and autoMissionByWorktree", () => {
+    for (let i = 0; i < 500; i++) {
+      const addr = `churn-${i}`;
+      const wt = `k:/repo/wt-churn-${i % 180}`;
+      useAppStore.getState().applyBatch({
+        full_sync: false,
+        terminals: [
+          makeTerminal(addr, "live"),
+        ],
+        removed_addresses: [],
+        previews: [
+          { address: addr, lines: [`Working on PR #${i + 1}`], updated_ms: 1_000 + i },
+        ],
+        health: useAppStore.getState().health,
+        seq: i + 1,
+      });
+      useAppStore.getState().acknowledgeSession(addr, 1, `digest-${i}`);
+      useAppStore.getState().recordWorktreePromptMission(wt, `Fix PR #${i + 1}`);
+      if (i >= 5) {
+        const gone = `churn-${i - 5}`;
+        useAppStore.getState().applyBatch({
+          full_sync: false,
+          terminals: [],
+          removed_addresses: [gone],
+          previews: [],
+          health: useAppStore.getState().health,
+          seq: i + 1000,
+        });
+      }
+    }
+
+    const finalState = useAppStore.getState();
+    expect(Object.keys(finalState.ackTurns).length).toBeLessThanOrEqual(300);
+    expect(Object.keys(finalState.ackedSnapshots).length).toBeLessThanOrEqual(5);
+    expect(Object.keys(finalState.autoMissionByWorktree).length).toBeLessThanOrEqual(
+      150
+    );
+  });
+});

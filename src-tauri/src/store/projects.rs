@@ -113,8 +113,48 @@ pub struct AppSettings {
     pub skipped_update_version: Option<String>,
     #[serde(default)]
     pub symbol_index_enabled: bool,
+    #[serde(default = "default_terminal_scrollback_lines")]
+    pub terminal_scrollback_lines: u32,
+    #[serde(default = "default_terminal_attach_history_lines")]
+    pub terminal_attach_history_lines: u32,
+    #[serde(default = "default_true")]
+    pub bg_power_save_enabled: bool,
+    #[serde(default)]
+    pub low_power_animations: bool,
     #[serde(default)]
     pub team: TeamOrchestrationSettings,
+}
+
+pub const DEFAULT_TERMINAL_SCROLLBACK_LINES: u32 = 20_000;
+pub const MIN_TERMINAL_SCROLLBACK_LINES: u32 = 5_000;
+pub const MAX_TERMINAL_SCROLLBACK_LINES: u32 = 50_000;
+
+pub const DEFAULT_TERMINAL_ATTACH_HISTORY_LINES: u32 = 10_000;
+pub const MIN_TERMINAL_ATTACH_HISTORY_LINES: u32 = 2_000;
+pub const MAX_TERMINAL_ATTACH_HISTORY_LINES: u32 = 20_000;
+
+fn default_terminal_scrollback_lines() -> u32 {
+    DEFAULT_TERMINAL_SCROLLBACK_LINES
+}
+fn default_terminal_attach_history_lines() -> u32 {
+    DEFAULT_TERMINAL_ATTACH_HISTORY_LINES
+}
+
+pub fn normalize_settings_performance(settings: &mut AppSettings) {
+    if settings.terminal_scrollback_lines == 0 {
+        settings.terminal_scrollback_lines = DEFAULT_TERMINAL_SCROLLBACK_LINES;
+    } else {
+        settings.terminal_scrollback_lines = settings
+            .terminal_scrollback_lines
+            .clamp(MIN_TERMINAL_SCROLLBACK_LINES, MAX_TERMINAL_SCROLLBACK_LINES);
+    }
+    if settings.terminal_attach_history_lines == 0 {
+        settings.terminal_attach_history_lines = DEFAULT_TERMINAL_ATTACH_HISTORY_LINES;
+    } else {
+        settings.terminal_attach_history_lines = settings
+            .terminal_attach_history_lines
+            .clamp(MIN_TERMINAL_ATTACH_HISTORY_LINES, MAX_TERMINAL_ATTACH_HISTORY_LINES);
+    }
 }
 
 fn default_theme() -> String {
@@ -179,6 +219,10 @@ impl Default for AppSettings {
             prompt_presets: default_prompt_presets(),
             skipped_update_version: None,
             symbol_index_enabled: false,
+            terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
+            terminal_attach_history_lines: DEFAULT_TERMINAL_ATTACH_HISTORY_LINES,
+            bg_power_save_enabled: true,
+            low_power_animations: false,
             team: TeamOrchestrationSettings::default(),
         }
     }
@@ -208,7 +252,9 @@ impl PersistenceStore {
 
         let projects = read_local_json(&local_dir.join("projects.json")).unwrap_or_default();
         let ui_state = read_local_json(&local_dir.join("ui_state.json")).unwrap_or_default();
-        let settings = read_local_json(&local_dir.join("settings.json")).unwrap_or_default();
+        let mut settings: AppSettings =
+            read_local_json(&local_dir.join("settings.json")).unwrap_or_default();
+        normalize_settings_performance(&mut settings);
 
         Self {
             local_dir,
@@ -257,7 +303,8 @@ impl PersistenceStore {
                 *self.ui_state.write().await = u.clone();
                 write_local_json_async(&self.local_dir.join("ui_state.json"), &u).await;
             }
-            if let Some(s) = s_res.0 {
+            if let Some(mut s) = s_res.0 {
+                normalize_settings_performance(&mut s);
                 *self.settings.write().await = s.clone();
                 write_local_json_async(&self.local_dir.join("settings.json"), &s).await;
             }
@@ -364,7 +411,8 @@ impl PersistenceStore {
             .await;
     }
 
-    pub async fn save_settings(&self, client: &Arc<HerdrClient>, settings: AppSettings) {
+    pub async fn save_settings(&self, client: &Arc<HerdrClient>, mut settings: AppSettings) {
+        normalize_settings_performance(&mut settings);
         *self.settings.write().await = settings.clone();
         write_local_json_async(&self.local_dir.join("settings.json"), &settings).await;
         self.doc_set_cached(client, DOC_SETTINGS_KEY, json!(settings))
@@ -522,5 +570,26 @@ mod tests {
         }
         store.clear_doc_versions().await;
         assert!(store.doc_versions.read().await.is_empty());
+    }
+
+    #[test]
+    fn normalizes_and_clamps_performance_settings() {
+        let mut s = AppSettings::default();
+        assert_eq!(s.terminal_scrollback_lines, 20_000);
+        assert_eq!(s.terminal_attach_history_lines, 10_000);
+        assert!(s.bg_power_save_enabled);
+        assert!(!s.low_power_animations);
+
+        s.terminal_scrollback_lines = 0;
+        s.terminal_attach_history_lines = 0;
+        normalize_settings_performance(&mut s);
+        assert_eq!(s.terminal_scrollback_lines, DEFAULT_TERMINAL_SCROLLBACK_LINES);
+        assert_eq!(s.terminal_attach_history_lines, DEFAULT_TERMINAL_ATTACH_HISTORY_LINES);
+
+        s.terminal_scrollback_lines = 999_999;
+        s.terminal_attach_history_lines = 50;
+        normalize_settings_performance(&mut s);
+        assert_eq!(s.terminal_scrollback_lines, MAX_TERMINAL_SCROLLBACK_LINES);
+        assert_eq!(s.terminal_attach_history_lines, MIN_TERMINAL_ATTACH_HISTORY_LINES);
     }
 }

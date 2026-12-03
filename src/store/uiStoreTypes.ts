@@ -123,6 +123,7 @@ export interface BoardFocusSnapshot {
 
 export interface UiStoreState {
   startupReady: boolean;
+  mainInBackground: boolean;
   uiZoomFactor: number;
   viewMode: ViewMode;
   radarNavWidthPx: number;
@@ -266,4 +267,5 @@ export interface UiStoreState {
     durationMs?: number
   ) => void;
   clearToast: () => void;
+  setMainInBackground: (inBackground: boolean) => void;
 }

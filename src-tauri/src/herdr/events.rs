@@ -10,6 +10,10 @@ use tracing::{info, warn};
 use super::client::{HerdrClient, HerdrError};
 use super::preview::spawn_preview_worker;
 use super::protocol::{Frame, FrameKind};
+pub use super::state_gc::{
+    evict_expired_finished_in_maps, BgWakeController, BG_SYNC_INTERVAL_SECS,
+    FINISHED_TERMINAL_RETENTION_MS, FG_SYNC_INTERVAL_SECS,
+};
 use super::types::{StateBatchPayload, Status, SubscribeResult, Terminal, TerminalPreview};
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
 use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
@@ -38,6 +42,7 @@ pub struct TerminalStateHub {
     dirty_notify: Notify,
     reconnect_notify: Notify,
     reconnect_seq_tx: watch::Sender<u64>,
+    bg_wake: BgWakeController,
 }
 
 impl TerminalStateHub {
@@ -60,7 +65,16 @@ impl TerminalStateHub {
             dirty_notify: Notify::new(),
             reconnect_notify: Notify::new(),
             reconnect_seq_tx,
+            bg_wake: BgWakeController::new(),
         })
+    }
+
+    pub fn set_main_in_background(&self, in_bg: bool) {
+        self.bg_wake.set_in_background(in_bg);
+    }
+
+    pub fn is_main_in_background(&self) -> bool {
+        self.bg_wake.is_in_background()
     }
 
     pub fn notify_dirty(&self) {
@@ -84,6 +98,7 @@ impl TerminalStateHub {
         self.reconnect_seq_tx.subscribe()
     }
 
+    #[cfg_attr(test, allow(dead_code))]
     fn mark_reconnect_attempt(&self) {
         self.reconnect_seq_tx.send_modify(|v| *v = v.wrapping_add(1));
     }
@@ -315,10 +330,26 @@ impl TerminalStateHub {
                     for (addr, prev) in map.iter_mut() {
                         if prev.state == "live" && !live_set.contains(addr) {
                             prev.state = "finished".to_string();
+                            if prev.finished_ms.is_none() {
+                                prev.finished_ms = Some(now);
+                            }
                             dirty.insert(addr.clone());
                         }
                     }
-                    if !dirty.is_empty() {
+                    // Evict terminals that have been `finished` longer than retention window
+                    let evicted = {
+                        let mut prev_map = self.previews.write().await;
+                        let mut removed = self.removed_terminals.write().await;
+                        evict_expired_finished_in_maps(
+                            &mut map,
+                            &mut prev_map,
+                            &mut engine,
+                            &mut dirty,
+                            &mut removed,
+                            now,
+                        )
+                    };
+                    if evicted > 0 || !dirty.is_empty() {
                         self.notify_dirty();
                     }
                 }
@@ -350,6 +381,7 @@ impl TerminalStateHub {
         self.notify_dirty();
     }
 
+    #[cfg(not(test))]
     pub async fn apply_event(&self, raw: &Value, app: &AppHandle, store: &PersistenceStore) {
         let seq = raw.get("seq").and_then(|v| v.as_u64());
         if let Some(s) = seq {
@@ -530,6 +562,7 @@ impl TerminalStateHub {
         }
     }
 
+    #[cfg(not(test))]
     async fn flush_batch(
         &self,
         app: &AppHandle,
@@ -604,6 +637,7 @@ impl TerminalStateHub {
 }
 
 /// Spawn the background connection + `events.subscribe` + 30ms coalescing emitter loop.
+#[cfg(not(test))]
 pub fn spawn_herdr_supervisor(
     app: AppHandle,
     client: Arc<HerdrClient>,
@@ -628,14 +662,22 @@ pub fn spawn_herdr_supervisor(
         }
     });
 
-    // Periodic lightweight sync (8s fallback; real-time changes already arrive via events.subscribe)
+    // Periodic lightweight sync (8s foreground, 30s background power-save; instant sync on focus restore)
     let hub_prev = hub.clone();
     let client_prev = client.clone();
+    let store_prev = store.clone();
     tauri::async_runtime::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_millis(8000));
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            ticker.tick().await;
+            let bg_power_save = store_prev.get_settings().await.bg_power_save_enabled;
+            let interval_secs = if bg_power_save && hub_prev.is_main_in_background() {
+                BG_SYNC_INTERVAL_SECS
+            } else {
+                FG_SYNC_INTERVAL_SECS
+            };
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(interval_secs)) => {},
+                _ = hub_prev.bg_wake.wake_notifier().notified() => {},
+            }
             if !client_prev.is_connected().await {
                 continue;
             }
@@ -686,6 +728,7 @@ pub fn spawn_herdr_supervisor(
     });
 }
 
+#[cfg(not(test))]
 async fn run_subscribe_session(
     app: &AppHandle,
     client: &Arc<HerdrClient>,
@@ -752,6 +795,7 @@ async fn run_subscribe_session(
     Ok(())
 }
 
+#[cfg(not(test))]
 fn extract_address(val: &Value) -> Option<String> {
     val.get("address")
         .or_else(|| val.get("terminal"))

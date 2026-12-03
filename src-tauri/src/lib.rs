@@ -133,6 +133,7 @@ pub fn run() {
                 let main_for_events = main_win.clone();
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Focused(focused) => {
+                        handle.state::<AppState>().hub.set_main_in_background(!*focused);
                         if !*focused {
                             commands::window_bounds::release_stuck_mouse_capture();
                         }

@@ -10,11 +10,11 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/board/RadarProjectDock.tsx` | Radar v2 상단 1줄 프로젝트 펄스 독: `전체`/`Alt+0..9` 필터, 프로젝트별 미니 상태 펄스 점, 드래그 프로젝트 순서 변경(`reorderProjects`), 프로젝트 칩 목록 우측 원형 `+` 등록 버튼, `Active 집중`(Quiet Standby) 토글 | `RadarProjectDock` |
+| `src/components/board/RadarProjectDock.tsx` | Radar v2 상단 1줄 프로젝트 펄스 독(`useShallow` `pulseSignatures` 문자열 구독으로 타 프로젝트 프리뷰 변화 시 무-리렌더 격리): `전체`/`Alt+0..9` 필터, 프로젝트별 미니 상태 펄스 점, 드래그 프로젝트 순서 변경(`reorderProjects`), `+` 버튼, `Active 집중` 토글 | `RadarProjectDock` |
 | `src/components/board/RadarBoardView.tsx` | Radar v2 2-Pane 오케스트레이터(`Ctrl+1`): 고정·드래그 리사이즈 가능한 좌측 통합 네비게이터(`radarNavWidthPx`, 단일 세로 스크롤, 프로젝트 헤더 더블클릭 Solo 포커스) + 터미널 닫힘 시 우측 0ms `<RadarGlanceStage />` 호스팅(터미널 오픈 시 동일 경계선으로 무-덜컹거림 전환) | `RadarBoardView` |
 | `src/components/board/RadarProjectNest.tsx` | 프로젝트-Worktree 통합 둥지 컨테이너: 프로젝트 컬러 링 도트 + 15px 굵은 프로젝트 헤더·상태 펄스 요약·호버 수정/삭제·`ROOT` 칩·`+ Worktree`, 마지막 행에서 `└─`로 끝나는 아웃라이너 인덴트 커넥터, Quiet Standby 자동 접힘, 마우스 1:1 자리 교환(`usePointerReorder` swap) | `RadarProjectNest` |
 | `src/components/board/RadarWorktreeRow.tsx` | 고시인성 컴팩트 1줄 Worktree 행: Atomic Boolean Selector 단일 포커스/그랩 링, 14px 굵은 작업명 + 상태 링 도트 + Running 상태 회전 스피너(`jjdr-run-spinner`, 모든 상태 1줄 높이 통일), `permission` 전용 원클릭 `승인` 버튼, 미니멀 `⋯` 메뉴/우클릭 컨텍스트 메뉴 | `RadarWorktreeRow` |
-| `src/components/board/RadarGlanceStage.tsx` | 우측 0ms 경량 글랜스 브리핑 스테이지(`xterm.js` 0개): 큰 작업명·상태 배지, 원클릭 `터미널 열기` / `AI + Shell 분할 열기` / `AI + Shell 함께 시작` / `승인` / `Diff` / `폴더`, 최근 출력 8줄 프리뷰, 머지 완료 Worktree 정리 배너, 조건부 메모/Overlap/PR 리뷰/열린 세션 표시 | `RadarGlanceStage` |
+| `src/components/board/RadarGlanceStage.tsx` | 우측 0ms 경량 글랜스 브리핑 스테이지(`xterm.js` 0개, 선택된 Worktree/외부 세션/전체 요약만 `useShallow` 원자 구독): 큰 작업명·상태 배지, 원클릭 CTA, 최근 출력 8줄 프리뷰, 머지 완료 Worktree 정리 배너, 조건부 메모/Overlap/PR 리뷰/열린 세션 표시 | `RadarGlanceStage` |
 | `src/components/board/RadarFleetGlance.tsx` | `RadarGlanceStage` 분리 보조 뷰: 독립 Shell 글랜스(`RadarExternalGlance`) 및 미선택 시 전체 함대 상태·머지 완료 정리 브리핑(`RadarFleetOverview`) | `RadarExternalGlance`, `RadarFleetOverview`, `MergedWorktreeCandidate` |
 | `src/components/board/ExternalShellTray.tsx` | 외부 `hc` / 독립 PowerShell 세션 통합 둥지 (`ExternalShellRow` Atomic Boolean Selector 분리) | `ExternalShellTray` |
 | `src/components/board/WorktreeContextMenu.tsx` | Worktree 카드 우클릭 및 `Alt+Enter` 키보드 풀 제어 컨텍스트 메뉴 (`↑↓/j/k/Home/End/Enter/Esc` 지원, 터미널/AI 시작, 새 세션 추가, PowerShell 열기, 카드 편집, Diff, 탐색기 폴더 열기, 경로 복사, 삭제/세션 종료) | `WorktreeContextMenu` |
@@ -25,18 +25,19 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/attention/SessionCard.tsx` | Queue 뷰 전용 Worktree 단위 상태 카드 (내부 Atomic Boolean Selector로 선택/Attach 변경 시 영향받는 2장만 리렌더, `ROOT` 배지, 커스텀 이름, 다중 탭 `+N` 배지, `permission` 전용 '승인' 버튼, 다중 세션 안전 Teardown) | `SessionCard` |
+| `src/components/attention/SessionCard.tsx` | Queue 뷰 전용 Worktree 단위 상태 카드 (내부 Atomic Boolean Selector 및 `terminals[addr]` O(1) 매칭으로 선택/Attach 변경 시 영향받는 2장만 리렌더, `ROOT` 배지, 커스텀 이름, 다중 탭 `+N` 배지, `permission` 전용 '승인' 버튼, 다중 세션 안전 Teardown) | `SessionCard` |
 | `src/components/attention/AttentionBoard.tsx` | 4-Tier 우선순위 할 일 인박스 (`Ctrl+2`, Worktree 카드 단위 중복 제거, 선택/Attach 구독 분리) | `AttentionBoard` |
 
 ---
 
-## 3. Hybrid & Split Terminal Drawer (`src/components/terminal/`)
+## 3. Hybrid & Split Terminal Drawer (`src/hooks/useDrawerWorkspaceSlots.ts` & `src/components/terminal/`)
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
+| `src/hooks/useDrawerWorkspaceSlots.ts` | 현재 활성 Worktree의 탭/분할 슬롯·쉘 개수·표시 이름만 `useShallow`로 좁혀 구독하는 드로어 전용 훅 (타 AI 세션 프리뷰 갱신 시 드로어 리렌더 차단) | `useDrawerWorkspaceSlots` |
 | `src/components/terminal/TerminalSessionTabs.tsx` | 워크스페이스 탭 바(`WorkspaceTabSlot`: 페어 탭 `AI sh` 통합 칩) + 세로(`Ctrl+Shift+S`)·가로(`Ctrl+Shift+H`) 배타적 Shell 분할 세그먼트 토글 + 탐색기 폴더 열기 / `+ AI 탭` / 개별 종료(`×`) UI | `TerminalSessionTabs` |
 | `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(14px 굵은 프로젝트/작업명, 비상 `화면 복구(Force Refresh)` 버튼, Diff, Popout, Radar `← Glance` 복귀) | `TerminalDrawerHeader` |
 | `src/components/terminal/TerminalPresetBar.tsx` | 터미널 드로어 상단 사용자 정의 프롬프트 원클릭 프리셋 바(활성 PTY 채널 직접 전송 + 90ms 지연 `\r` 제출 & `force: true` 폴백, 설정 바로가기 `Edit`) | `TerminalPresetBar` |
 | `src/components/terminal/TerminalEmptyState.tsx` | 빈 Worktree 카드 포커스 시 0ms로 표시되는 경량 대기 화면 (원클릭 기본 AI / PowerShell / 세션 선택) | `TerminalEmptyState` |
 | `src/components/terminal/SplitShellPane.tsx` | 활성 탭의 세로(하단) 또는 가로(우측) 분할이 열렸을 때만 마운트되는 짝궁 PowerShell XTerm 호스트 (`keepExisting: true`, `direction`별 포커스선/`Alt+↑↓`·`Alt+←→` 힌트/접기 아이콘) | `SplitShellPane` |
-| `src/components/terminal/AttachedTerminalDrawer.tsx` | `React.lazy` 우측 터미널 드로어: Radar 좌측 트리 공유 리사이즈 및 Queue/Zen 폭 리사이즈, 탭별 세로·가로 배타적 분할(기존 Shell PTY 유지한 채 방향 전환 + 양방향 드래그 리사이즈 바 + `<SplitShellPane />`), 원클릭 프리셋 바(`<TerminalPresetBar />`), 단일 Primary WebGL 재사용(`useXtermSession`) | `AttachedTerminalDrawer` |
+| `src/components/terminal/AttachedTerminalDrawer.tsx` | `React.lazy` 우측 터미널 드로어(`useDrawerWorkspaceSlots` 구독 격리 + `useCallback` 핸들러 안정화): Radar 좌측 트리 공유 리사이즈 및 Queue/Zen 폭 리사이즈, 탭별 세로·가로 배타적 분할, 원클릭 프리셋 바, 단일 Primary WebGL 재사용(`useXtermSession`) | `AttachedTerminalDrawer` |

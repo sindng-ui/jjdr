@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 import {
   Bot,
   ChevronLeft,
@@ -31,7 +31,6 @@ interface ZenWorkerCardProps {
   exitAnimClass: string;
   stampLabel: string | null;
   thumpActive: boolean;
-  pullRatio: number;
   launchingAi: boolean;
   /** Solo mode for a newly hired worker (hides Prev/Next & deck dots) */
   soloMode?: boolean;
@@ -64,7 +63,6 @@ export const ZenWorkerCard = React.memo(function ZenWorkerCard({
   exitAnimClass,
   stampLabel,
   thumpActive,
-  pullRatio,
   launchingAi,
   soloMode = false,
   awaitingHireConfirm = false,
@@ -120,24 +118,10 @@ export const ZenWorkerCard = React.memo(function ZenWorkerCard({
   const remainingCount = soloMode ? 0 : Math.max(0, total - 1);
   const showDeckNav = !soloMode && total > 1;
 
-  // Subtle vertical lift while dragging the right-side arcade lever
-  useEffect(() => {
-    const el = cardRef.current;
-    if (!el || exitAnimClass) return;
-    if (pullRatio > 0) {
-      el.style.transform = `translateY(${-(pullRatio * 22).toFixed(1)}px) scale(${(
-        1 -
-        pullRatio * 0.03
-      ).toFixed(3)})`;
-    } else {
-      el.style.transform = "";
-    }
-  }, [pullRatio, exitAnimClass]);
-
   // 60fps 3D Hologram tilt + sheen (direct DOM style via rAF -> 0 React re-renders)
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (exitAnimClass || stampLabel || pullRatio > 0) return;
+      if (exitAnimClass || stampLabel) return;
       const el = cardRef.current;
       const sheen = sheenRef.current;
       if (!el || !sheen) return;
@@ -159,7 +143,7 @@ export const ZenWorkerCard = React.memo(function ZenWorkerCard({
         sheen.style.background = `linear-gradient(${angle}deg, transparent 22%, rgba(255,255,255,0.12) 47%, rgba(129,140,248,0.16) 53%, transparent 74%)`;
       });
     },
-    [exitAnimClass, stampLabel, pullRatio]
+    [exitAnimClass, stampLabel]
   );
 
   const handlePointerLeave = useCallback(() => {

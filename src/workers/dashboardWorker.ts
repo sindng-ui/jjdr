@@ -1,7 +1,14 @@
-import { computeDashboard, type DashboardComputeInput } from "./dashboardLogic";
+import {
+  createDashboardWorkerSession,
+  type DashboardWorkerMessage,
+} from "./dashboardIncremental";
 
-self.onmessage = (event: MessageEvent<{ id: number; payload: DashboardComputeInput }>) => {
-  const { id, payload } = event.data;
-  const result = computeDashboard(payload);
-  self.postMessage({ id, result });
+const processMessage = createDashboardWorkerSession();
+
+self.onmessage = (event: MessageEvent<DashboardWorkerMessage>) => {
+  const msg = event.data;
+  const result = processMessage(msg);
+  if (result) {
+    self.postMessage({ id: msg.id, result });
+  }
 };

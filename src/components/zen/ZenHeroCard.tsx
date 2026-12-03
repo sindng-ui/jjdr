@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useMemo, useRef } from "react";
 import { Check, FileDiff, FileText, GitMerge, Home, Trash2, Users } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import type { ZenCardStyle } from "../../utils/zenQueue";
@@ -26,7 +26,6 @@ interface ZenHeroCardProps {
   exitAnimClass: string;
   stampLabel: string | null;
   thumpActive: boolean;
-  pullRatio: number;
   onPrimaryAction: () => void;
   onOpenDiff?: () => void;
   onDismissMerged?: () => void;
@@ -40,7 +39,6 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
   exitAnimClass,
   stampLabel,
   thumpActive,
-  pullRatio,
   onPrimaryAction,
   onOpenDiff,
   onDismissMerged,
@@ -147,24 +145,10 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
   const branchText = session.branch || "(detached)";
   const tabCount = session.worktreeSessionCount ?? 1;
 
-  // Apply subtle lift when dragging the right-side Arcade Ball Lever
-  useEffect(() => {
-    const el = cardRef.current;
-    if (!el || exitAnimClass) return;
-    if (pullRatio > 0) {
-      el.style.transform = `translateY(${-(pullRatio * 22).toFixed(1)}px) scale(${(
-        1 -
-        pullRatio * 0.03
-      ).toFixed(3)})`;
-    } else {
-      el.style.transform = "";
-    }
-  }, [pullRatio, exitAnimClass]);
-
   // 60fps 3D Hologram tilt + sheen (direct DOM style update via rAF -> 0 React re-renders)
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (exitAnimClass || stampLabel || pullRatio > 0) return;
+      if (exitAnimClass || stampLabel) return;
       const el = cardRef.current;
       const sheen = sheenRef.current;
       if (!el || !sheen) return;
@@ -186,7 +170,7 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
         sheen.style.background = `linear-gradient(${angle}deg, transparent 22%, rgba(255,255,255,0.13) 47%, rgba(129,140,248,0.18) 53%, transparent 74%)`;
       });
     },
-    [exitAnimClass, stampLabel, pullRatio]
+    [exitAnimClass, stampLabel]
   );
 
   const handlePointerLeave = useCallback(() => {

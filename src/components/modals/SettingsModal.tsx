@@ -24,6 +24,7 @@ import {
   normalizeTeamSettings,
   validateTeamSettings,
 } from "../../utils/teamSettings";
+import { normalizePerformanceSettings } from "../../utils/performanceSettings";
 import { AppearanceSettingsTab } from "./settings/AppearanceSettingsTab";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
 import { TeamOrchestrationSettingsTab } from "./settings/TeamOrchestrationSettingsTab";
@@ -147,6 +148,15 @@ export const SettingsModal = React.memo(function SettingsModal() {
     }
   };
 
+  const handleUpdatePerformance = (patch: Partial<AppSettings>) => {
+    const merged: AppSettings = {
+      ...draft,
+      ...patch,
+    };
+    const norm = normalizePerformanceSettings(merged);
+    persistImmediate({ ...merged, ...norm });
+  };
+
   const handleSelectBgOverlayPosition = (position: BgOverlayPosition) => {
     persistImmediate({ ...draft, bg_overlay_position: position });
   };
@@ -203,6 +213,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
       bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
         draft.bg_overlay_duration_secs
       ),
+      ...normalizePerformanceSettings(draft),
       prompt_presets: cleanedPresets,
       team: mergedTeam,
       skipped_update_version: latestSkipped,
@@ -346,6 +357,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
                 onChangeBgOverlayDuration={handleChangeBgOverlayDuration}
                 onPreviewBgOverlay={handlePreviewBgOverlay}
                 onToggleSymbolIndex={handleToggleSymbolIndex}
+                onUpdatePerformance={handleUpdatePerformance}
                 onSymbolCacheCleared={() =>
                   showToast("심볼 RAM 및 디스크 캐시를 비웠습니다", "success", 1800)
                 }

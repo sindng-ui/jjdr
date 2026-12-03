@@ -280,6 +280,10 @@ export interface AppSettings {
   prompt_presets?: PromptPreset[];
   skipped_update_version?: string | null;
   symbol_index_enabled?: boolean;
+  terminal_scrollback_lines?: number;
+  terminal_attach_history_lines?: number;
+  bg_power_save_enabled?: boolean;
+  low_power_animations?: boolean;
   team?: TeamOrchestrationSettings;
 }
 

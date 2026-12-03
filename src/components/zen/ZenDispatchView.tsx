@@ -43,8 +43,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   styleMode,
   sfxEnabled,
 }: ZenDispatchViewProps) {
-  const terminals = useAppStore((s) => s.terminals);
-  const previews = useAppStore((s) => s.previews);
   const projects = useAppStore((s) => s.projects);
   const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
   const worktreeMeta = useAppStore((s) => s.worktreeMeta);
@@ -62,6 +60,9 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const zenRecentAckedAt = useUiStore((s) => s.zenRecentAckedAt);
   const hiredSolo = useUiStore((s) => s.zenHiredSolo);
   const zenHiringState = useUiStore((s) => s.zenHiringState);
+  const soloTerminal = useAppStore((s) =>
+    hiredSolo?.address ? s.terminals[hiredSolo.address] ?? null : null
+  );
 
   const setZenDispatchStep = useUiStore((s) => s.setZenDispatchStep);
   const setZenDispatchProjectId = useUiStore((s) => s.setZenDispatchProjectId);
@@ -86,7 +87,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
 
   const [activeCardKey, setActiveCardKey] = useState<string | null>(null);
   const [dialAngle, setDialAngle] = useState(0);
-  const [pullRatio, setPullRatio] = useState(0);
   const [enterNonce, setEnterNonce] = useState(0);
   const [enterKind, setEnterKind] = useState<"rise" | "drop">("rise");
   const [exitAnimClass, setExitAnimClass] = useState("");
@@ -103,6 +103,18 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   } | null>(null);
 
   const animatingRef = useRef(false);
+  const pullLiftRef = useRef<HTMLDivElement>(null);
+  const handlePullProgress = useCallback((ratio: number) => {
+    const el = pullLiftRef.current;
+    if (!el) return;
+    el.style.transform =
+      ratio > 0
+        ? `translateY(${-(ratio * 22).toFixed(1)}px) scale(${(
+            1 -
+            ratio * 0.03
+          ).toFixed(3)})`
+        : "";
+  }, []);
   const wakingCardKeyRef = useRef<string | null>(null);
   const lastSyncRef = useRef<string | null>(null);
 
@@ -194,9 +206,9 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       worktreePath: hiredSolo.worktreePath,
       branchName: hiredSolo.branchName,
       address: hiredSolo.address,
-      terminal: hiredSolo.address ? terminals[hiredSolo.address] ?? null : null,
+      terminal: soloTerminal,
     });
-  }, [hiredSolo, deck, selectedLane, projects, terminals]);
+  }, [hiredSolo, deck, selectedLane, projects, soloTerminal]);
 
   const effectiveWorker = hiredSolo ? soloWorker : activeWorker;
   const isAwaitingHireConfirm = Boolean(hiredSolo && !hiredSolo.confirmed);
@@ -217,8 +229,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       hiredSolo,
       attachedAddress,
       lastTerminalSubmit,
-      terminals,
-      previews,
     });
 
   /** Stamps HIRED! on the newly recruited card, then reveals & focuses the right terminal pane. */
@@ -715,42 +725,43 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         )}
 
         <div className="w-full max-w-xl flex items-center justify-center gap-5">
-          <ZenWorkerCard
-            key={`${displayWorker.cardKey}-${enterNonce}`}
-            worker={displayWorker}
-            styleMode={styleMode}
-            index={Math.max(0, activeIndex)}
-            total={isSolo ? 1 : deck.length}
-            deckWorkers={isSolo ? soloDeck : deck}
-            enterAnimClass={enterAnimClass}
-            exitAnimClass={exitAnimClass}
-            stampLabel={stampLabel}
-            thumpActive={thumpActive}
-            pullRatio={pullRatio}
-            launchingAi={wakingAi}
-            soloMode={isSolo}
-            awaitingHireConfirm={isAwaitingHireConfirm}
-            awaitingTrustSetup={isAwaitingTrustSetup}
-            onConfirmHire={handleConfirmHire}
-            onWakeAi={handleWakeAiClick}
-            onPrevWorker={handlePrevWorker}
-            onNextWorker={handleNextWorker}
-            onJumpToIndex={handleJumpToIndex}
-            onEditCard={handleEditDisplayWorker}
-            onOpenDiff={handleOpenDisplayDiff}
-            onTeardown={
-              !displayWorker.worktree.is_main
-                ? handleTeardownDisplayWorker
-                : undefined
-            }
-          />
+          <div ref={pullLiftRef} className="w-full max-w-lg flex justify-center">
+            <ZenWorkerCard
+              key={`${displayWorker.cardKey}-${enterNonce}`}
+              worker={displayWorker}
+              styleMode={styleMode}
+              index={Math.max(0, activeIndex)}
+              total={isSolo ? 1 : deck.length}
+              deckWorkers={isSolo ? soloDeck : deck}
+              enterAnimClass={enterAnimClass}
+              exitAnimClass={exitAnimClass}
+              stampLabel={stampLabel}
+              thumpActive={thumpActive}
+              launchingAi={wakingAi}
+              soloMode={isSolo}
+              awaitingHireConfirm={isAwaitingHireConfirm}
+              awaitingTrustSetup={isAwaitingTrustSetup}
+              onConfirmHire={handleConfirmHire}
+              onWakeAi={handleWakeAiClick}
+              onPrevWorker={handlePrevWorker}
+              onNextWorker={handleNextWorker}
+              onJumpToIndex={handleJumpToIndex}
+              onEditCard={handleEditDisplayWorker}
+              onOpenDiff={handleOpenDisplayDiff}
+              onTeardown={
+                !displayWorker.worktree.is_main
+                  ? handleTeardownDisplayWorker
+                  : undefined
+              }
+            />
+          </div>
 
           {!isSolo && (
             <ZenTactileControl
               styleMode={styleMode}
               remainingCount={Math.max(0, deck.length - 1)}
               dialAngle={dialAngle}
-              onPullProgress={setPullRatio}
+              onPullProgress={handlePullProgress}
               onTriggerNext={handleNextWorker}
               label={styleMode === "gacha_dial" ? "NEXT ↻" : "NEXT!"}
               titleOverride={

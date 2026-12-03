@@ -36,10 +36,8 @@ import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
-import {
-  shouldAutoReturnFromReviews,
-  summarizeTeamReviews,
-} from "../../utils/zenReviews";
+import { summarizeTeamReviews } from "../../utils/zenReviews";
+import { useZenInboxShortcuts } from "../../hooks/useZenInboxShortcuts";
 import { ZenHeroCard } from "./ZenHeroCard";
 import { ZenTactileControl } from "./ZenTactileControl";
 import { ZenEmptyBriefing } from "./ZenEmptyBriefing";
@@ -84,9 +82,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
     (s) => s.dismissedAuthoredReviewIds
   );
   const recordZenAcked = useUiStore((s) => s.recordZenAcked);
-  const zenSkipNonce = useUiStore((s) => s.zenSkipNonce);
-  const zenPrevNonce = useUiStore((s) => s.zenPrevNonce);
-  const zenApproveNonce = useUiStore((s) => s.zenApproveNonce);
   const dismissedStamps = useUiStore((s) => s.zenDismissedStamps);
   const dismissZenCardStamp = useUiStore((s) => s.dismissZenCardStamp);
   const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
@@ -125,7 +120,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const [skippedKeys, setSkippedKeys] = useState<string[]>([]);
 
   const [dialAngle, setDialAngle] = useState(0);
-  const [pullRatio, setPullRatio] = useState(0);
   const [enterNonce, setEnterNonce] = useState(0);
   const [enterKind, setEnterKind] = useState<"rise" | "drop">("rise");
   const [exitAnimClass, setExitAnimClass] = useState("");
@@ -138,13 +132,20 @@ export const ZenModeView = React.memo(function ZenModeView() {
     color: string;
   } | null>(null);
 
-  // Track if user explicitly clicked a Running card in All Clear briefing to peek its terminal
-  const [peekingAddr, setPeekingAddr] = useState<string | null>(null);
-
+  // Store action callbacks for child panels & Zen shortcuts hook
   const animatingRef = useRef(false);
-  const prevSkipNonceRef = useRef(zenSkipNonce);
-  const prevPrevNonceRef = useRef(zenPrevNonce);
-  const prevApproveNonceRef = useRef(zenApproveNonce);
+  const pullLiftRef = useRef<HTMLDivElement>(null);
+  const handlePullProgress = useCallback((ratio: number) => {
+    const el = pullLiftRef.current;
+    if (!el) return;
+    el.style.transform =
+      ratio > 0
+        ? `translateY(${-(ratio * 22).toFixed(1)}px) scale(${(
+            1 -
+            ratio * 0.03
+          ).toFixed(3)})`
+        : "";
+  }, []);
   const lastAttachedKeyRef = useRef<string | null>(null);
   const lastLockedSessionRef = useRef<EnrichedSession | null>(null);
   const comboRef = useRef<{ count: number; lastMs: number }>({
@@ -283,54 +284,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
     [teamEnabled, visibleAuthoredReviews, autoReviewJobs]
   );
 
-  // Edge-triggered auto-return to Zen Inbox whenever a NEW approval or completed task arrives while viewing Reviews
-  const reviewsBaselineKeysRef = useRef<Set<string> | null>(null);
-  const lastActionableSigRef = useRef<string | null>(null);
-  const actionableKeysSig = useMemo(
-    () => actionablePool.map((s) => cardKeyForSession(s)).join("\0"),
-    [actionablePool]
-  );
-
-  useEffect(() => {
-    if (!isReviewsTab) {
-      reviewsBaselineKeysRef.current = null;
-      lastActionableSigRef.current = null;
-      return;
-    }
-    if (
-      reviewsBaselineKeysRef.current !== null &&
-      lastActionableSigRef.current === actionableKeysSig
-    ) {
-      return;
-    }
-    lastActionableSigRef.current = actionableKeysSig;
-    const keys = actionableKeysSig ? actionableKeysSig.split("\0") : [];
-    if (reviewsBaselineKeysRef.current === null) {
-      reviewsBaselineKeysRef.current = new Set(keys);
-      return;
-    }
-    const decision = shouldAutoReturnFromReviews(
-      reviewsBaselineKeysRef.current,
-      keys
-    );
-    reviewsBaselineKeysRef.current = decision.nextBaselineKeys;
-    // Do NOT interrupt the user while editing Review Settings inside Zen Reviews
-    if (decision.shouldReturn && !zenReviewSettingsOpen) {
-      returnToZenInbox();
-      showToast(
-        "새 승인/완료 태스크가 도착해 Inbox로 자동 전환했습니다",
-        "info",
-        2200
-      );
-    }
-  }, [
-    isReviewsTab,
-    zenReviewSettingsOpen,
-    actionableKeysSig,
-    returnToZenInbox,
-    showToast,
-  ]);
-
   const handleSelectDispatchTab = useCallback(() => {
     openZenDispatch(null);
   }, [openZenDispatch]);
@@ -392,6 +345,27 @@ export const ZenModeView = React.memo(function ZenModeView() {
     recordZenAcked,
     triggerFloat,
   ]);
+
+  const manualNextRef = useRef<() => void>(() => {});
+  const primaryActionRef = useRef<() => void>(() => {});
+  const invokeManualNext = useCallback(() => manualNextRef.current(), []);
+  const invokePrimaryAction = useCallback(() => primaryActionRef.current(), []);
+
+  const { peekingAddr, setPeekingAddr, handlePeekRunning } =
+    useZenInboxShortcuts({
+      isReviewsTab,
+      isNonInboxTab,
+      zenReviewSettingsOpen,
+      actionablePool,
+      activeCard,
+      hasExitingCard: Boolean(exitingCard),
+      runningSessions: byBucket.running,
+      sfxEnabled,
+      terminalDrawerOpen,
+      attachedAddress,
+      onManualNext: invokeManualNext,
+      onPrimaryAction: invokePrimaryAction,
+    });
 
   // Auto-attach right terminal pane to the active Zen Hero Card;
   // automatically close right pane whenever All Clear briefing is shown (unless user explicitly clicked to peek a running card).
@@ -620,101 +594,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
     triggerFloat,
   ]);
 
-  const handlePeekRunning = useCallback(
-    (session: EnrichedSession) => {
-      setPeekingAddr(session.address);
-      setSelectedCardKey(cardKeyForSession(session));
-      setSelectedAddress(session.address);
-      if (session.terminal.state === "live") {
-        setAttachedAddress(session.address);
-        requestTerminalFocus();
-      }
-    },
-    [setSelectedCardKey, setSelectedAddress, setAttachedAddress, requestTerminalFocus]
-  );
-
-  // Clear peek highlight when user closes the right terminal drawer
-  useEffect(() => {
-    if (!terminalDrawerOpen && !attachedAddress && peekingAddr !== null) {
-      setPeekingAddr(null);
-    }
-  }, [terminalDrawerOpen, attachedAddress, peekingAddr]);
-
-  // Cycle through Running sessions in "Time to chill" state via Ctrl+N / Ctrl+Arrow
-  const handleCycleRunningPeek = useCallback(
-    (delta: 1 | -1) => {
-      const running = byBucket.running;
-      if (running.length === 0) return;
-      const drawerOpen = terminalDrawerOpen || Boolean(attachedAddress);
-      const curIdx =
-        drawerOpen && peekingAddr
-          ? running.findIndex((s) => s.address === peekingAddr)
-          : -1;
-      const nextIdx =
-        curIdx === -1
-          ? delta > 0
-            ? 0
-            : running.length - 1
-          : (curIdx + delta + running.length) % running.length;
-      playZenLeverSfx(sfxEnabled);
-      handlePeekRunning(running[nextIdx]);
-    },
-    [
-      byBucket.running,
-      terminalDrawerOpen,
-      attachedAddress,
-      peekingAddr,
-      sfxEnabled,
-      handlePeekRunning,
-    ]
-  );
-
-  // React to global Ctrl+N (skip / chill running cycle), Ctrl+Arrow prev, & Ctrl+Enter triggers in Inbox tab
-  useEffect(() => {
-    if (zenSkipNonce !== prevSkipNonceRef.current) {
-      prevSkipNonceRef.current = zenSkipNonce;
-      if (!isNonInboxTab) {
-        if (!activeCard && !exitingCard && byBucket.running.length > 0) {
-          handleCycleRunningPeek(1);
-        } else {
-          handleManualNext();
-        }
-      }
-    }
-  }, [
-    zenSkipNonce,
-    isNonInboxTab,
-    activeCard,
-    exitingCard,
-    byBucket.running.length,
-    handleCycleRunningPeek,
-    handleManualNext,
-  ]);
-
-  useEffect(() => {
-    if (zenPrevNonce !== prevPrevNonceRef.current) {
-      prevPrevNonceRef.current = zenPrevNonce;
-      if (!isNonInboxTab && !activeCard && !exitingCard && byBucket.running.length > 0) {
-        handleCycleRunningPeek(-1);
-      }
-    }
-  }, [
-    zenPrevNonce,
-    isNonInboxTab,
-    activeCard,
-    exitingCard,
-    byBucket.running.length,
-    handleCycleRunningPeek,
-  ]);
-
-  useEffect(() => {
-    if (zenApproveNonce !== prevApproveNonceRef.current) {
-      prevApproveNonceRef.current = zenApproveNonce;
-      if (!isNonInboxTab) {
-        handlePrimaryAction();
-      }
-    }
-  }, [zenApproveNonce, isNonInboxTab, handlePrimaryAction]);
+  manualNextRef.current = handleManualNext;
+  primaryActionRef.current = handlePrimaryAction;
 
   const displayCard = exitingCard ?? activeCard;
   const displayKey = displayCard ? cardKeyForSession(displayCard) : null;
@@ -820,55 +701,56 @@ export const ZenModeView = React.memo(function ZenModeView() {
           )}
 
           <div className="w-full max-w-xl flex items-center justify-center gap-5">
-            <ZenHeroCard
-              key={`${displayKey}-${enterNonce}`}
-              session={displayCard}
-              styleMode={styleMode}
-              remainingCount={selection.remainingCount}
-              enterAnimClass={enterAnimClass}
-              exitAnimClass={exitAnimClass}
-              stampLabel={stampLabel}
-              thumpActive={thumpActive}
-              pullRatio={pullRatio}
-              onPrimaryAction={handlePrimaryAction}
-              onOpenDiff={
-                displayCard.projectId && displayCard.worktree
-                  ? () =>
-                      setDiffTarget({
-                        projectId: displayCard.projectId!,
-                        worktreePath: displayCard.worktree!.path,
-                        branch: displayCard.worktree!.branch,
-                      })
-                  : undefined
-              }
-              onDismissMerged={
-                displayCard.projectId &&
-                displayCard.worktree &&
-                !displayCard.worktree.is_main &&
-                displayCard.worktree.is_merged
-                  ? () => {
-                      const liveTabs = getWorktreeLiveSessions(
-                        useAppStore.getState().computed.allSessions,
-                        displayCard
-                      );
-                      setTeardownTarget({
-                        projectId: displayCard.projectId!,
-                        worktreePath: displayCard.worktree!.path,
-                        branch: displayCard.worktree!.branch,
-                        isMerged: true,
-                        dirtyCount: displayCard.worktree!.dirty_count,
-                        terminalAddresses: liveTabs.map((s) => s.address),
-                      });
-                    }
-                  : undefined
-              }
-            />
+            <div ref={pullLiftRef} className="w-full max-w-lg flex justify-center">
+              <ZenHeroCard
+                key={`${displayKey}-${enterNonce}`}
+                session={displayCard}
+                styleMode={styleMode}
+                remainingCount={selection.remainingCount}
+                enterAnimClass={enterAnimClass}
+                exitAnimClass={exitAnimClass}
+                stampLabel={stampLabel}
+                thumpActive={thumpActive}
+                onPrimaryAction={handlePrimaryAction}
+                onOpenDiff={
+                  displayCard.projectId && displayCard.worktree
+                    ? () =>
+                        setDiffTarget({
+                          projectId: displayCard.projectId!,
+                          worktreePath: displayCard.worktree!.path,
+                          branch: displayCard.worktree!.branch,
+                        })
+                    : undefined
+                }
+                onDismissMerged={
+                  displayCard.projectId &&
+                  displayCard.worktree &&
+                  !displayCard.worktree.is_main &&
+                  displayCard.worktree.is_merged
+                    ? () => {
+                        const liveTabs = getWorktreeLiveSessions(
+                          useAppStore.getState().computed.allSessions,
+                          displayCard
+                        );
+                        setTeardownTarget({
+                          projectId: displayCard.projectId!,
+                          worktreePath: displayCard.worktree!.path,
+                          branch: displayCard.worktree!.branch,
+                          isMerged: true,
+                          dirtyCount: displayCard.worktree!.dirty_count,
+                          terminalAddresses: liveTabs.map((s) => s.address),
+                        });
+                      }
+                    : undefined
+                }
+              />
+            </div>
 
             <ZenTactileControl
               styleMode={styleMode}
               remainingCount={selection.remainingCount}
               dialAngle={dialAngle}
-              onPullProgress={setPullRatio}
+              onPullProgress={handlePullProgress}
               onTriggerNext={handlePrimaryAction}
             />
           </div>

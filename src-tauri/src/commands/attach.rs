@@ -1,24 +1,25 @@
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::json;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 
-use crate::herdr::client::{HerdrClient, HerdrError};
+pub use crate::herdr::attach_mgr::AttachManager;
+use crate::herdr::client::HerdrError;
 use crate::herdr::protocol::{Frame, FrameKind};
 use crate::herdr::types::AttachResult;
+use crate::store::projects::{
+    DEFAULT_TERMINAL_ATTACH_HISTORY_LINES, MAX_TERMINAL_ATTACH_HISTORY_LINES,
+    MIN_TERMINAL_ATTACH_HISTORY_LINES,
+};
 use crate::AppState;
 
 pub const TERM_CLOSED_EVENT: &str = "jjdr:term-closed";
-/// Number of scrollback history lines requested from `herdr-core` on `terminal.attach`.
-/// With binary Channels, 16MB early-frame buffering, 100ms switch debounce, and generation cancellation,
-/// 20,000 lines restores long AI CLI sessions up to the daemon's buffer limit while keeping tab switches snappy.
-pub const ATTACH_HISTORY_LINES: u32 = 20_000;
+/// Default number of scrollback history lines requested from `herdr-core` on `terminal.attach`.
+/// Configurable via Settings (`terminal_attach_history_lines`, 2,000..=20,000, default 10,000).
+pub const ATTACH_HISTORY_LINES: u32 = DEFAULT_TERMINAL_ATTACH_HISTORY_LINES;
 const INITIAL_BURST_CHUNK_LIMIT: usize = 262_144;
 const STEADY_STREAM_CHUNK_LIMIT: usize = 16_384;
 
@@ -26,123 +27,6 @@ const STEADY_STREAM_CHUNK_LIMIT: usize = 16_384;
 pub struct TermClosedEvent {
     pub channel: u32,
     pub address: String,
-}
-
-pub struct AttachManager {
-    active_channels: Mutex<HashMap<u32, String>>,
-    credit_txs: Mutex<HashMap<u32, mpsc::UnboundedSender<u32>>>,
-    last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
-    last_focus: Mutex<HashMap<u32, bool>>,
-    typed_prompt_chars: Mutex<HashMap<u32, usize>>,
-    generation: AtomicU64,
-}
-
-impl AttachManager {
-    pub fn new() -> Self {
-        Self {
-            active_channels: Mutex::new(HashMap::new()),
-            credit_txs: Mutex::new(HashMap::new()),
-            last_sizes: Mutex::new(HashMap::new()),
-            last_focus: Mutex::new(HashMap::new()),
-            typed_prompt_chars: Mutex::new(HashMap::new()),
-            generation: AtomicU64::new(0),
-        }
-    }
-
-    pub fn next_generation(&self) -> u64 {
-        self.generation.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    pub fn current_generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
-    }
-
-    /// Lazily connect the dedicated stream pipe (`hc connect`) so heavy terminal output
-    /// never head-of-line blocks control RPCs (`events.subscribe`, `terminal.list`, `doc.set`).
-    pub async fn ensure_stream_connected(
-        &self,
-        stream_client: &Arc<HerdrClient>,
-        control_client: &Arc<HerdrClient>,
-    ) -> Result<(), String> {
-        if stream_client.is_connected().await {
-            return Ok(());
-        }
-        if control_client.is_connected().await {
-            stream_client
-                .connect_fast()
-                .await
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        } else {
-            stream_client
-                .connect()
-                .await
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        }
-    }
-
-    /// Synchronously detach all channels (used on app exit / reconnect).
-    pub async fn detach_all(&self, client: &Arc<HerdrClient>) {
-        let channels = self.take_all_channels().await;
-        for ch in channels {
-            let _ = client.send_frame(Frame::close(ch)).await;
-            client.unregister_channel(ch).await;
-        }
-    }
-
-    /// Non-blocking detach so switching cards rapidly never stalls on closing old channels.
-    pub async fn detach_all_background(&self, client: &Arc<HerdrClient>) {
-        let channels = self.take_all_channels().await;
-        if channels.is_empty() {
-            return;
-        }
-        let client_bg = client.clone();
-        tokio::spawn(async move {
-            for ch in channels {
-                let _ = client_bg.send_frame(Frame::close(ch)).await;
-                client_bg.unregister_channel(ch).await;
-            }
-        });
-    }
-
-    async fn take_all_channels(&self) -> Vec<u32> {
-        let mut guard = self.active_channels.lock().await;
-        let keys: Vec<u32> = guard.keys().copied().collect();
-        guard.clear();
-        drop(guard);
-        self.credit_txs.lock().await.clear();
-        self.last_sizes.lock().await.clear();
-        self.last_focus.lock().await.clear();
-        self.typed_prompt_chars.lock().await.clear();
-        keys
-    }
-
-    pub async fn detach(&self, client: &Arc<HerdrClient>, channel: u32) {
-        self.active_channels.lock().await.remove(&channel);
-        self.credit_txs.lock().await.remove(&channel);
-        self.last_sizes.lock().await.remove(&channel);
-        self.last_focus.lock().await.remove(&channel);
-        self.typed_prompt_chars.lock().await.remove(&channel);
-        let client_bg = client.clone();
-        tokio::spawn(async move {
-            let _ = client_bg.send_frame(Frame::close(channel)).await;
-            client_bg.unregister_channel(channel).await;
-        });
-    }
-
-    pub async fn acknowledge_bytes(&self, channel: u32, bytes: u32) {
-        if bytes == 0 {
-            return;
-        }
-        if let Some(tx) = self.credit_txs.lock().await.get(&channel).cloned() {
-            let _ = tx.send(bytes);
-        }
-    }
-
-    pub async fn address_for_channel(&self, channel: u32) -> Option<String> {
-        self.active_channels.lock().await.get(&channel).cloned()
-    }
 }
 
 #[tauri::command]
@@ -169,11 +53,24 @@ pub async fn attach_terminal(
 
     let norm_cols = cols.max(20);
     let norm_rows = rows.max(5);
+    let configured_history = state
+        .store
+        .get_settings()
+        .await
+        .terminal_attach_history_lines;
+    let history_lines = if configured_history == 0 {
+        ATTACH_HISTORY_LINES
+    } else {
+        configured_history.clamp(
+            MIN_TERMINAL_ATTACH_HISTORY_LINES,
+            MAX_TERMINAL_ATTACH_HISTORY_LINES,
+        )
+    };
     let attach_params = json!({
         "terminal": address,
         "cols": norm_cols,
         "rows": norm_rows,
-        "history": ATTACH_HISTORY_LINES,
+        "history": history_lines,
         "display": {
             "bg": "#0e1322",
             "fg": "#eef2ff",
@@ -357,7 +254,7 @@ pub async fn attach_terminal(
                 }
             }
         }
-        attach_mgr.credit_txs.lock().await.remove(&channel);
+        attach_mgr.cleanup_channel_maps(channel).await;
         client.unregister_channel(channel).await;
     });
 

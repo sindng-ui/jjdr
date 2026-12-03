@@ -14,6 +14,8 @@ import {
 import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { loadChillPhoto } from "../../utils/zenPhotoStore";
+import { useAppStore } from "../../store/useAppStore";
+import { useUiStore } from "../../store/useUiStore";
 import {
   ChillSoundscapeEngine,
   type ChillAudioFrameParams,
@@ -50,6 +52,11 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
   const [resolvedMood, setResolvedMood] = useState<ResolvedChillMood>(() =>
     resolveEffectiveChillMood(config.mood)
   );
+  const mainInBackground = useUiStore((s) => s.mainInBackground);
+  const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
+  const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
+  const motionPausedByPowerSave =
+    lowPowerAnims || (bgPowerSave && mainInBackground);
 
   const isPhotoScene = config.scene === "custom_photo";
   const pixelScene: PixelBackdropScene | null =
@@ -178,9 +185,9 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     if (!engine) return;
     engine.syncFrame(elapsedRef.current, audioParamsRef.current);
 
-    // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active (Custom Photo or Motion OFF)
+    // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active (Custom Photo or Motion OFF / paused)
     let slowTimer: ReturnType<typeof setInterval> | null = null;
-    if (!pixelScene || !config.motion) {
+    if (!pixelScene || !config.motion || motionPausedByPowerSave) {
       slowTimer = setInterval(() => {
         if (document.hidden || !soundActiveRef.current) return;
         elapsedRef.current += 0.8;
@@ -196,6 +203,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     pixelScene,
     config.scene,
     config.motion,
+    motionPausedByPowerSave,
     config.snow,
     config.soundVolume,
     config.photoAmbient,
@@ -230,7 +238,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       );
     };
     drawCurrent();
-    if (!config.motion) return;
+    if (!config.motion || motionPausedByPowerSave) return;
 
     let rafId = 0;
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -293,11 +301,11 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       cancelPending();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [pixelScene, resolvedMood, config.snow, config.motion]);
+  }, [pixelScene, resolvedMood, config.snow, config.motion, motionPausedByPowerSave]);
 
   // Immediate single-frame repaint in static (motion=false) mode when working monsters change
   useEffect(() => {
-    if (!pixelScene || config.motion) return;
+    if (!pixelScene || (config.motion && !motionPausedByPowerSave)) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;

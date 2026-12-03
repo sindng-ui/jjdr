@@ -16,101 +16,118 @@ import { normalizePath } from "../workers/dashboardLogic";
  * Zero work when Team Orchestration is disabled.
  */
 export function useTrackBPrDetector() {
-  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const hydrated = useAppStore((s) => s.hydrated);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
-  const autoReviewJobsByWorktree = useAppStore(
-    (s) => s.autoReviewJobsByWorktree
-  );
-
   // Deduplicate inspections within the current app session per (projectId, prNumber)
   const inspectedRef = useRef<Set<string>>(new Set());
   const inFlightRef = useRef<Set<string>>(new Set());
   // Skip redundant regex scans when a session's preview/status hasn't changed
   const lastCheckedSigRef = useRef<Map<string, string>>(new Map());
-  const mountedRef = useRef(true);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+    if (!isTauriRuntime()) return;
+    let mounted = true;
+    let prevAllSessions = useAppStore.getState().computed.allSessions;
+    let prevHydrated = useAppStore.getState().hydrated;
+    let prevTeamEnabled = useAppStore.getState().settings.team?.enabled ?? false;
 
-  useEffect(() => {
-    if (!isTauriRuntime() || !hydrated || !teamEnabled) return;
-    if (allSessions.length === 0) {
-      lastCheckedSigRef.current.clear();
-      return;
-    }
+    const scanSessions = () => {
+      const app = useAppStore.getState();
+      if (!app.hydrated || !(app.settings.team?.enabled ?? false)) return;
+      const allSessions = app.computed.allSessions;
+      const autoReviewJobsByWorktree = app.autoReviewJobsByWorktree;
 
-    const activeAddrs = new Set<string>();
-
-    for (const session of allSessions) {
-      if (!session.projectId || !session.worktreePath) continue;
-      if (session.terminal.state !== "live") continue;
-      activeAddrs.add(session.address);
-
-      const tail = session.previewLines[session.previewLines.length - 1] ?? "";
-      const sig = `${session.terminal.turn}|${session.terminal.status?.msg ?? ""}|${session.previewLines.length}|${tail}`;
-      if (lastCheckedSigRef.current.get(session.address) === sig) {
-        continue;
-      }
-      lastCheckedSigRef.current.set(session.address, sig);
-
-      const normWt = normalizePath(session.worktreePath);
-      // Never treat ephemeral reviewer worktrees as authored PR creation
-      if (autoReviewJobsByWorktree[normWt]) continue;
-      if (normWt.includes("/jjdr-rev-pr")) continue;
-
-      const signal = detectPrCreatedSignal(
-        session.previewLines,
-        session.terminal.status?.msg
-      );
-      if (!signal) continue;
-
-      const dedupKey = `${session.projectId}#${signal.prNumber}`;
-      if (
-        inspectedRef.current.has(dedupKey) ||
-        inFlightRef.current.has(dedupKey)
-      ) {
-        continue;
+      if (allSessions.length === 0) {
+        lastCheckedSigRef.current.clear();
+        return;
       }
 
-      inFlightRef.current.add(dedupKey);
-      const projectId = session.projectId;
-      const worktreePath = session.worktreePath;
+      const activeAddrs = new Set<string>();
 
-      void inspectPrForReviewRequest({
-        projectId,
-        worktreePath,
-        prNumber: signal.prNumber,
-        prUrlHint: signal.prUrl,
-        manual: false,
-      })
-        .then((candidate) => {
-          inFlightRef.current.delete(dedupKey);
-          inspectedRef.current.add(dedupKey);
-          if (!mountedRef.current || !candidate.eligible_for_auto_prompt) return;
+      for (const session of allSessions) {
+        if (!session.projectId || !session.worktreePath) continue;
+        if (session.terminal.state !== "live") continue;
+        activeAddrs.add(session.address);
 
-          const ui = useUiStore.getState();
-          // Avoid clobbering an already-open picker modal
-          if (ui.reviewPickerTarget) return;
-          ui.setPendingPrReviewPrompt(candidate);
+        const tail = session.previewLines[session.previewLines.length - 1] ?? "";
+        const sig = `${session.terminal.turn}|${session.terminal.status?.msg ?? ""}|${session.previewLines.length}|${tail}`;
+        if (lastCheckedSigRef.current.get(session.address) === sig) {
+          continue;
+        }
+        lastCheckedSigRef.current.set(session.address, sig);
+
+        const normWt = normalizePath(session.worktreePath);
+        // Never treat ephemeral reviewer worktrees as authored PR creation
+        if (autoReviewJobsByWorktree[normWt]) continue;
+        if (normWt.includes("/jjdr-rev-pr")) continue;
+
+        const signal = detectPrCreatedSignal(
+          session.previewLines,
+          session.terminal.status?.msg
+        );
+        if (!signal) continue;
+
+        const dedupKey = `${session.projectId}#${signal.prNumber}`;
+        if (
+          inspectedRef.current.has(dedupKey) ||
+          inFlightRef.current.has(dedupKey)
+        ) {
+          continue;
+        }
+
+        inFlightRef.current.add(dedupKey);
+        const projectId = session.projectId;
+        const worktreePath = session.worktreePath;
+
+        void inspectPrForReviewRequest({
+          projectId,
+          worktreePath,
+          prNumber: signal.prNumber,
+          prUrlHint: signal.prUrl,
+          manual: false,
         })
-        .catch(() => {
-          inFlightRef.current.delete(dedupKey);
-          // Mark inspected to avoid hammering `gh` on non-repo or transient invalid PR numbers
-          inspectedRef.current.add(dedupKey);
-        });
-    }
+          .then((candidate) => {
+            inFlightRef.current.delete(dedupKey);
+            inspectedRef.current.add(dedupKey);
+            if (!mounted || !candidate.eligible_for_auto_prompt) return;
 
-    if (lastCheckedSigRef.current.size > activeAddrs.size) {
-      for (const addr of lastCheckedSigRef.current.keys()) {
-        if (!activeAddrs.has(addr)) {
-          lastCheckedSigRef.current.delete(addr);
+            const ui = useUiStore.getState();
+            // Avoid clobbering an already-open picker modal
+            if (ui.reviewPickerTarget) return;
+            ui.setPendingPrReviewPrompt(candidate);
+          })
+          .catch(() => {
+            inFlightRef.current.delete(dedupKey);
+            // Mark inspected to avoid hammering `gh` on non-repo or transient invalid PR numbers
+            inspectedRef.current.add(dedupKey);
+          });
+      }
+
+      if (lastCheckedSigRef.current.size > activeAddrs.size) {
+        for (const addr of lastCheckedSigRef.current.keys()) {
+          if (!activeAddrs.has(addr)) {
+            lastCheckedSigRef.current.delete(addr);
+          }
         }
       }
-    }
-  }, [teamEnabled, hydrated, allSessions, autoReviewJobsByWorktree]);
+    };
+
+    scanSessions();
+    const unsub = useAppStore.subscribe((state) => {
+      const teamEnabled = state.settings.team?.enabled ?? false;
+      if (
+        state.computed.allSessions !== prevAllSessions ||
+        state.hydrated !== prevHydrated ||
+        teamEnabled !== prevTeamEnabled
+      ) {
+        prevAllSessions = state.computed.allSessions;
+        prevHydrated = state.hydrated;
+        prevTeamEnabled = teamEnabled;
+        scanSessions();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
 }

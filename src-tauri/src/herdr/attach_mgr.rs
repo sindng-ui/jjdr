@@ -1,0 +1,191 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, Mutex};
+
+use super::client::HerdrClient;
+use super::protocol::Frame;
+
+/// Manages per-channel stream state and Flow-Control credit pipes for attached PTYs.
+pub struct AttachManager {
+    pub active_channels: Mutex<HashMap<u32, String>>,
+    pub credit_txs: Mutex<HashMap<u32, mpsc::UnboundedSender<u32>>>,
+    pub last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
+    pub last_focus: Mutex<HashMap<u32, bool>>,
+    pub typed_prompt_chars: Mutex<HashMap<u32, usize>>,
+    generation: AtomicU64,
+}
+
+impl Default for AttachManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AttachManager {
+    pub fn new() -> Self {
+        Self {
+            active_channels: Mutex::new(HashMap::new()),
+            credit_txs: Mutex::new(HashMap::new()),
+            last_sizes: Mutex::new(HashMap::new()),
+            last_focus: Mutex::new(HashMap::new()),
+            typed_prompt_chars: Mutex::new(HashMap::new()),
+            generation: AtomicU64::new(0),
+        }
+    }
+
+    pub fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// Lazily connect the dedicated stream pipe (`hc connect`) so heavy terminal output
+    /// never head-of-line blocks control RPCs (`events.subscribe`, `terminal.list`, `doc.set`).
+    pub async fn ensure_stream_connected(
+        &self,
+        stream_client: &Arc<HerdrClient>,
+        control_client: &Arc<HerdrClient>,
+    ) -> Result<(), String> {
+        if stream_client.is_connected().await {
+            return Ok(());
+        }
+        if control_client.is_connected().await {
+            stream_client
+                .connect_fast()
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else {
+            stream_client
+                .connect()
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    /// Synchronously detach all channels (used on app exit / reconnect).
+    pub async fn detach_all(&self, client: &Arc<HerdrClient>) {
+        let channels = self.take_all_channels().await;
+        for ch in channels {
+            let _ = client.send_frame(Frame::close(ch)).await;
+            client.unregister_channel(ch).await;
+        }
+    }
+
+    /// Non-blocking detach so switching cards rapidly never stalls on closing old channels.
+    pub async fn detach_all_background(&self, client: &Arc<HerdrClient>) {
+        let channels = self.take_all_channels().await;
+        if channels.is_empty() {
+            return;
+        }
+        let client_bg = client.clone();
+        tokio::spawn(async move {
+            for ch in channels {
+                let _ = client_bg.send_frame(Frame::close(ch)).await;
+                client_bg.unregister_channel(ch).await;
+            }
+        });
+    }
+
+    async fn take_all_channels(&self) -> Vec<u32> {
+        let mut guard = self.active_channels.lock().await;
+        let keys: Vec<u32> = guard.keys().copied().collect();
+        guard.clear();
+        drop(guard);
+        self.credit_txs.lock().await.clear();
+        self.last_sizes.lock().await.clear();
+        self.last_focus.lock().await.clear();
+        self.typed_prompt_chars.lock().await.clear();
+        keys
+    }
+
+    pub async fn detach(&self, client: &Arc<HerdrClient>, channel: u32) {
+        self.cleanup_channel_maps(channel).await;
+        let client_bg = client.clone();
+        tokio::spawn(async move {
+            let _ = client_bg.send_frame(Frame::close(channel)).await;
+            client_bg.unregister_channel(channel).await;
+        });
+    }
+
+    pub async fn cleanup_channel_maps(&self, channel: u32) {
+        self.active_channels.lock().await.remove(&channel);
+        self.credit_txs.lock().await.remove(&channel);
+        self.last_sizes.lock().await.remove(&channel);
+        self.last_focus.lock().await.remove(&channel);
+        self.typed_prompt_chars.lock().await.remove(&channel);
+    }
+
+    pub async fn acknowledge_bytes(&self, channel: u32, bytes: u32) {
+        if bytes == 0 {
+            return;
+        }
+        if let Some(tx) = self.credit_txs.lock().await.get(&channel).cloned() {
+            let _ = tx.send(bytes);
+        }
+    }
+
+    pub async fn address_for_channel(&self, channel: u32) -> Option<String> {
+        self.active_channels.lock().await.get(&channel).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cleanup_channel_maps_evicts_all_five_maps_for_target_channel_only() {
+        let mgr = AttachManager::new();
+        let (tx1, _rx1) = mpsc::unbounded_channel::<u32>();
+        let (tx2, _rx2) = mpsc::unbounded_channel::<u32>();
+
+        {
+            let mut active = mgr.active_channels.lock().await;
+            active.insert(1, "addr-1".into());
+            active.insert(2, "addr-2".into());
+        }
+        {
+            let mut credits = mgr.credit_txs.lock().await;
+            credits.insert(1, tx1);
+            credits.insert(2, tx2);
+        }
+        {
+            let mut sizes = mgr.last_sizes.lock().await;
+            sizes.insert(1, (120, 30));
+            sizes.insert(2, (80, 24));
+        }
+        {
+            let mut focus = mgr.last_focus.lock().await;
+            focus.insert(1, true);
+            focus.insert(2, false);
+        }
+        {
+            let mut typed = mgr.typed_prompt_chars.lock().await;
+            typed.insert(1, 12);
+            typed.insert(2, 3);
+        }
+
+        mgr.cleanup_channel_maps(1).await;
+
+        assert!(!mgr.active_channels.lock().await.contains_key(&1));
+        assert!(!mgr.credit_txs.lock().await.contains_key(&1));
+        assert!(!mgr.last_sizes.lock().await.contains_key(&1));
+        assert!(!mgr.last_focus.lock().await.contains_key(&1));
+        assert!(!mgr.typed_prompt_chars.lock().await.contains_key(&1));
+
+        assert_eq!(
+            mgr.active_channels.lock().await.get(&2).map(String::as_str),
+            Some("addr-2")
+        );
+        assert!(mgr.credit_txs.lock().await.contains_key(&2));
+        assert_eq!(mgr.last_sizes.lock().await.get(&2).copied(), Some((80, 24)));
+        assert_eq!(mgr.last_focus.lock().await.get(&2).copied(), Some(false));
+        assert_eq!(mgr.typed_prompt_chars.lock().await.get(&2).copied(), Some(3));
+    }
+}

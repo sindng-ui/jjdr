@@ -502,6 +502,11 @@ html.jjdr-overlay-root #root {
   }
 }
 
+:root[data-jjdr-idle="true"] .jjdr-dot-pulse,
+:root[data-jjdr-idle="true"] .jjdr-run-spinner {
+  animation-play-state: paused !important;
+}
+
 /* Slim organic scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

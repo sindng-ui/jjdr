@@ -3,6 +3,11 @@ import {
   DEFAULT_BG_OVERLAY_DURATION_SECS,
   normalizeBgOverlayDurationSecs,
 } from "../utils/bgOverlay";
+import {
+  DEFAULT_ATTACH_HISTORY_LINES,
+  DEFAULT_TERMINAL_SCROLLBACK_LINES,
+  normalizePerformanceSettings,
+} from "../utils/performanceSettings";
 import type {
   AckedSessionSnapshot,
   AppSettings,
@@ -41,6 +46,20 @@ import {
 } from "../utils/themes";
 import { normalizePath } from "../workers/dashboardLogic";
 import { reconcileDashboardResult } from "../utils/reconcileDashboard";
+
+function capRecordEntries<T>(
+  map: Record<string, T>,
+  maxEntries: number
+): Record<string, T> {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return map;
+  const keepKeys = keys.slice(-maxEntries);
+  const out: Record<string, T> = {};
+  for (const k of keepKeys) {
+    out[k] = map[k];
+  }
+  return out;
+}
 
 function isSameHealth(a: HerdrHealth, b: HerdrHealth): boolean {
   return (
@@ -143,6 +162,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   bg_overlay_duration_secs: DEFAULT_BG_OVERLAY_DURATION_SECS,
   prompt_presets: DEFAULT_PROMPT_PRESETS,
   skipped_update_version: null,
+  terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
+  terminal_attach_history_lines: DEFAULT_ATTACH_HISTORY_LINES,
+  bg_power_save_enabled: true,
+  low_power_animations: false,
   team: createDefaultTeamSettings(),
 };
 
@@ -304,6 +327,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
       let nextQueuedPrompts = state.queuedPrompts;
       let queuedChanged = false;
+      let nextAckTurns = state.ackTurns;
+      let ackTurnsChanged = false;
       if (batch.removed_addresses.length > 0) {
         for (const addr of batch.removed_addresses) {
           if (addr in nextAckedSnapshots) {
@@ -320,7 +345,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
             delete nextQueuedPrompts[addr];
           }
+          if (addr in nextAckTurns) {
+            if (!ackTurnsChanged) {
+              nextAckTurns = { ...nextAckTurns };
+              ackTurnsChanged = true;
+            }
+            delete nextAckTurns[addr];
+          }
         }
+      }
+      if (Object.keys(nextAckTurns).length > 300) {
+        nextAckTurns = capRecordEntries(nextAckTurns, 300);
       }
 
       // Opportunistically detect PR# / URL / mission kind from only the delta terminals & previews
@@ -376,6 +411,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           }
         }
       }
+      if (autoChanged && Object.keys(nextAutoMission).length > 150) {
+        nextAutoMission = capRecordEntries(nextAutoMission, 150);
+      }
 
       const nextHealth = isSameHealth(state.health, batch.health)
         ? state.health
@@ -384,6 +422,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return {
         terminals: nextTerminals,
         previews: nextPreviews,
+        ackTurns: nextAckTurns,
         ackedSnapshots: nextAckedSnapshots,
         queuedPrompts: nextQueuedPrompts,
         autoMissionByWorktree: nextAutoMission,
@@ -529,6 +568,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings.bg_overlay_duration_secs
       ),
       prompt_presets: normalizePromptPresets(settings.prompt_presets),
+      ...normalizePerformanceSettings(settings),
       team: normalizeTeamSettings(settings.team),
     };
     applyThemeToDom(normalized.theme);
@@ -565,6 +605,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings?.bg_overlay_duration_secs
       ),
       prompt_presets: normalizePromptPresets(settings?.prompt_presets),
+      ...normalizePerformanceSettings(settings),
       team: normalizeTeamSettings(settings?.team),
     };
     applyThemeToDom(normalizedSettings.theme);
@@ -655,10 +696,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       );
       if (!merged) return state;
       return {
-        autoMissionByWorktree: {
-          ...state.autoMissionByWorktree,
-          [normWorktreePath]: merged,
-        },
+        autoMissionByWorktree: capRecordEntries(
+          {
+            ...state.autoMissionByWorktree,
+            [normWorktreePath]: merged,
+          },
+          150
+        ),
       };
     }),
 

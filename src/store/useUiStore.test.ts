@@ -159,4 +159,33 @@ describe("useUiStore Zen view transitions", () => {
     expect(backFromToggle.attachedAddress).toBeNull();
     expect(backFromToggle.terminalDrawerOpen).toBe(false);
   });
+
+  it("caps zenRecentAckedAt, zenDismissedStamps, and lastSessionByCardKey to prevent unbounded RAM growth", () => {
+    const acked: Record<string, number> = {};
+    const dismissed: Record<string, string> = {};
+    const lastByCard: Record<string, string> = {};
+    for (let i = 0; i < 205; i++) {
+      acked[`addr-${i}`] = 1000 + i;
+      dismissed[`addr-${i}`] = `stamp-${i}`;
+      lastByCard[`card-${i}`] = `sess-${i}`;
+    }
+    useUiStore.setState({
+      zenRecentAckedAt: acked,
+      zenDismissedStamps: dismissed,
+      lastSessionByCardKey: lastByCard,
+    });
+
+    const store = useUiStore.getState();
+    store.recordZenAcked("addr-new");
+    store.dismissZenCardStamp("addr-new", "stamp-new");
+    store.rememberCardSession("card-new", "sess-new");
+
+    const after = useUiStore.getState();
+    expect(Object.keys(after.zenRecentAckedAt).length).toBeLessThanOrEqual(200);
+    expect(Object.keys(after.zenDismissedStamps).length).toBeLessThanOrEqual(200);
+    expect(Object.keys(after.lastSessionByCardKey).length).toBeLessThanOrEqual(200);
+    expect(after.zenRecentAckedAt["addr-new"]).toBeTypeOf("number");
+    expect(after.zenDismissedStamps["addr-new"]).toBe("stamp-new");
+    expect(after.lastSessionByCardKey["card-new"]).toBe("sess-new");
+  });
 });

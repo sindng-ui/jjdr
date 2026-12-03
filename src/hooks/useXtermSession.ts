@@ -11,19 +11,19 @@ import {
   focusTerminal,
   listenTermClosed,
   resizeTerminal,
-  writeTerminalInput,
 } from "../services/tauriBridge";
 import { getThemePreset } from "../utils/themes";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import {
   attachWebglWithRecovery,
   concatBytes,
-  copyTextToClipboard,
-  decodeOsc52Payload,
-  isRealPromptSubmission,
-  isReservedGlobalShortcut,
   isSameWorktreeSwitch,
 } from "../utils/xtermHelpers";
+import { attachXtermInteractionHandlers } from "../utils/xtermInteraction";
+import {
+  computeSplitScrollbackLines,
+  normalizeScrollbackLines,
+} from "../utils/performanceSettings";
 import {
   createXtermRevealGate,
   type XtermRevealGate,
@@ -34,7 +34,7 @@ export interface UseXtermSessionOptions {
   keepExisting?: boolean;
   /** Focus nonce to observe; defaults to primary `terminalFocusNonce`. */
   slot?: "primary" | "split";
-  /** Scrollback line budget; defaults to 100,000 for primary AI CLI and 15,000 for split shell. */
+  /** Scrollback line budget; defaults to configured `terminal_scrollback_lines` (20,000 primary / <=10,000 split). */
   scrollback?: number;
   /** Auto-focus xterm right after attaching a new stream (default true). */
   autoFocusOnAttach?: boolean;
@@ -55,7 +55,16 @@ export function useXtermSession(
   options?: UseXtermSessionOptions
 ) {
   const slot = options?.slot ?? "primary";
-  const scrollbackLines = options?.scrollback ?? (slot === "split" ? 15_000 : 100_000);
+  const configuredScrollback = useAppStore((s) =>
+    normalizeScrollbackLines(s.settings.terminal_scrollback_lines)
+  );
+  const scrollbackLines =
+    options?.scrollback ??
+    (slot === "split"
+      ? computeSplitScrollbackLines(configuredScrollback)
+      : configuredScrollback);
+  const scrollbackRef = useRef(scrollbackLines);
+  scrollbackRef.current = scrollbackLines;
   const keepExisting = options?.keepExisting ?? true;
   const autoFocusOnAttach = options?.autoFocusOnAttach ?? true;
 
@@ -254,7 +263,7 @@ export function useXtermSession(
       fontSize: 13,
       lineHeight: 1.25,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
-      scrollback: scrollbackLines,
+      scrollback: scrollbackRef.current,
       rightClickSelectsWord: false,
       theme: initialXtermTheme,
     });
@@ -269,220 +278,12 @@ export function useXtermSession(
       fitNow
     );
 
-    // Track latest non-empty selection so Claude CLI redraws or right-click mouse tracking
-    // never wipe the dragged text before `contextmenu` fires.
-    let cachedSelection = "";
-    let cachedSelectionAt = 0;
-    let pendingRightClickCopy = "";
-    let lastOsc52Text = "";
-    let lastOsc52At = 0;
-    let typedLineBuf = "";
-    let typedLineAddr: string | null = null;
-
-    const rememberSelection = (raw: string) => {
-      if (raw && raw.length > 0) {
-        cachedSelection = raw;
-        cachedSelectionAt = Date.now();
-      }
-    };
-
-    const copyTextWithFeedback = (text: string) => {
-      if (!text) return false;
-      void copyTextToClipboard(text).then((ok) => {
-        if (ok) {
-          cachedSelection = "";
-          term.clearSelection();
-          showToast(`Copied to clipboard (${text.length} chars)`, "success", 1400);
-        } else {
-          showToast("Failed to copy to clipboard.", "error", 2000);
-        }
-        term.focus();
-      });
-      return true;
-    };
-
-    const copyCurrentSelection = (fallbackText = "") => {
-      const liveText = term.hasSelection() ? term.getSelection() : "";
-      const domText = window.getSelection()?.toString() ?? "";
-      const recentCached =
-        cachedSelection && Date.now() - cachedSelectionAt <= 10_000
-          ? cachedSelection
-          : "";
-      const recentOsc52 =
-        lastOsc52Text && Date.now() - lastOsc52At <= 10_000 ? lastOsc52Text : "";
-      const text =
-        liveText || fallbackText || recentCached || domText || recentOsc52;
-      if (!text) return false;
-      return copyTextWithFeedback(text);
-    };
-
-    const selSub = term.onSelectionChange(() => {
-      if (term.hasSelection()) {
-        rememberSelection(term.getSelection());
-      }
-    });
-
-    // Support OSC 52 clipboard writes emitted by Claude CLI / TUI apps in mouse-tracking mode
-    const osc52Sub = term.parser.registerOscHandler(52, (data) => {
-      const decoded = decodeOsc52Payload(data);
-      if (decoded) {
-        lastOsc52Text = decoded;
-        lastOsc52At = Date.now();
-        void copyTextToClipboard(decoded);
-      }
-      return true;
-    });
-
-    term.attachCustomKeyEventHandler((ev) => {
-      if (isReservedGlobalShortcut(ev)) return false;
-
-      const hasCtrl = ev.ctrlKey || ev.metaKey;
-      const k = ev.key.toLowerCase();
-
-      // Let native browser/WebView2 `paste` event handle Ctrl+V instead of xterm sending raw 0x16 (^V),
-      // so Claude CLI (which binds ^V to image-only paste) receives text via xterm's paste handler.
-      if (hasCtrl && !ev.altKey && !ev.shiftKey && (k === "v" || ev.code === "KeyV")) {
-        return false;
-      }
-
-      if (ev.type === "keydown") {
-        // Smart Ctrl+C: copy when text is selected; otherwise forward SIGINT (^C) to PTY
-        if (hasCtrl && !ev.altKey && !ev.shiftKey && (k === "c" || ev.code === "KeyC")) {
-          if (term.hasSelection()) {
-            ev.preventDefault();
-            copyCurrentSelection();
-            return false;
-          }
-        }
-        // Ctrl+Shift+C: explicit copy
-        if (hasCtrl && ev.shiftKey && !ev.altKey && (k === "c" || ev.code === "KeyC")) {
-          if (term.hasSelection()) {
-            ev.preventDefault();
-            copyCurrentSelection();
-            return false;
-          }
-        }
-        // Ctrl+Shift+V: explicit text paste via term.paste() (preserves CRLF normalization & bracketed paste)
-        if (hasCtrl && ev.shiftKey && !ev.altKey && (k === "v" || ev.code === "KeyV")) {
-          ev.preventDefault();
-          void navigator.clipboard
-            ?.readText()
-            .then((clip) => {
-              if (clip && activeChannelRef.current !== null) {
-                term.paste(clip);
-              }
-            })
-            .catch(() => {});
-          return false;
-        }
-      }
-      return true;
-    });
-
-    // Preserve Claude CLI's image-paste shortcut (^V / 0x16) when clipboard holds an image and no plain text
-    const onPasteCapture = (ev: ClipboardEvent) => {
-      if (activeChannelRef.current === null) return;
-      const plainText = ev.clipboardData?.getData("text/plain") ?? "";
-      if (plainText.length > 0) {
-        // Allow xterm's native textarea paste handler to process text cleanly
-        return;
-      }
-      const items = ev.clipboardData?.items;
-      const hasImage =
-        items !== undefined &&
-        Array.from(items).some((item) => item.type.startsWith("image/"));
-      if (hasImage) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        void writeTerminalInput(activeChannelRef.current, "\x16");
-      }
-    };
-    hostEl.addEventListener("paste", onPasteCapture, true);
-
-    // Protect dragged selection on right-click before xterm's mouse tracking / focus handlers run
-    const onMouseDownCapture = (ev: MouseEvent) => {
-      if (ev.button === 0) {
-        // Fresh left-click starts a new gesture: clear stale cached selection
-        cachedSelection = "";
-        cachedSelectionAt = 0;
-        pendingRightClickCopy = "";
-        return;
-      }
-      if (ev.button === 2) {
-        const live = term.hasSelection() ? term.getSelection() : "";
-        const dom = window.getSelection()?.toString() ?? "";
-        const recent =
-          cachedSelection && Date.now() - cachedSelectionAt <= 10_000
-            ? cachedSelection
-            : "";
-        const osc =
-          lastOsc52Text && Date.now() - lastOsc52At <= 10_000
-            ? lastOsc52Text
-            : "";
-        const candidate = live || recent || dom || osc;
-        if (candidate) {
-          pendingRightClickCopy = candidate;
-          ev.preventDefault();
-          ev.stopPropagation();
-        }
-      }
-    };
-    const onMouseUpCapture = (ev: MouseEvent) => {
-      if (ev.button === 0 && term.hasSelection()) {
-        rememberSelection(term.getSelection());
-      }
-    };
-    hostEl.addEventListener("mousedown", onMouseDownCapture, true);
-    hostEl.addEventListener("mouseup", onMouseUpCapture, true);
-
-    const onContextMenu = (ev: MouseEvent) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const pending = pendingRightClickCopy;
-      pendingRightClickCopy = "";
-      copyCurrentSelection(pending);
-    };
-    hostEl.addEventListener("contextmenu", onContextMenu, true);
-
-    const dataSub = term.onData((data) => {
-      if (activeChannelRef.current !== null) {
-        void writeTerminalInput(activeChannelRef.current, data);
-      }
-      // Track genuine prompt submission (printable text + Enter) for Zen Dispatch guard & Auto Mission detection
-      const addr = activeAddressRef.current;
-      if (!addr || !data) return;
-      if (typedLineAddr !== addr) {
-        typedLineAddr = addr;
-        typedLineBuf = "";
-      }
-      // Unwrap bracketed paste payloads (\x1b[200~...\x1b[201~) so pasted PR URLs/prompts are captured,
-      // while ignoring other ANSI escape sequences (arrows, mouse tracking reports, focus in/out).
-      let payload = data;
-      if (payload.startsWith("\x1b[200~")) {
-        payload = payload.replace(/^\x1b\[200~/, "").replace(/\x1b\[201~$/, "");
-      } else if (payload.startsWith("\x1b")) {
-        return;
-      }
-
-      for (let i = 0; i < payload.length; i++) {
-        const ch = payload[i];
-        const code = payload.charCodeAt(i);
-        if (ch === "\r" || ch === "\n") {
-          if (isRealPromptSubmission(typedLineBuf)) {
-            useUiStore.getState().recordTerminalSubmit(addr);
-            useAppStore.getState().recordTerminalPromptMission(addr, typedLineBuf);
-          }
-          typedLineBuf = "";
-        } else if (code === 0x7f || code === 0x08) {
-          typedLineBuf = typedLineBuf.slice(0, -1);
-        } else if (code === 0x03 || code === 0x15) {
-          typedLineBuf = "";
-        } else if (code >= 0x20) {
-          if (typedLineBuf.length < 512) {
-            typedLineBuf += ch;
-          }
-        }
-      }
+    const disposeInteraction = attachXtermInteractionHandlers({
+      term,
+      hostEl,
+      getActiveChannel: () => activeChannelRef.current,
+      getActiveAddress: () => activeAddressRef.current,
+      showToast,
     });
 
     const onFocusIn = () => {
@@ -628,15 +429,9 @@ export function useXtermSession(
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      hostEl.removeEventListener("paste", onPasteCapture, true);
-      hostEl.removeEventListener("mousedown", onMouseDownCapture, true);
-      hostEl.removeEventListener("mouseup", onMouseUpCapture, true);
-      hostEl.removeEventListener("contextmenu", onContextMenu, true);
       hostEl.removeEventListener("focusin", onFocusIn);
       hostEl.removeEventListener("focusout", onFocusOut);
-      selSub.dispose();
-      osc52Sub.dispose();
-      dataSub.dispose();
+      disposeInteraction();
       if (activeChannelRef.current !== null) {
         const ch = activeChannelRef.current;
         activeChannelRef.current = null;
@@ -654,14 +449,20 @@ export function useXtermSession(
       fitAddonRef.current = null;
       term.dispose();
     };
-  }, [containerRef, fitNow, flushWriteQueue, scrollbackLines, sendFocusIfChanged, showToast]);
+  }, [containerRef, fitNow, flushWriteQueue, sendFocusIfChanged, showToast]);
 
-  // 2. Live theme sync without recreating XTerm
+  // 2. Live theme & scrollback sync without recreating XTerm
   useEffect(() => {
     if (termRef.current) {
       termRef.current.options.theme = getThemePreset(themeId).xterm;
     }
   }, [themeId]);
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.scrollback = scrollbackLines;
+    }
+  }, [scrollbackLines]);
 
   // 2b. Explicit focus requests (e.g. Ctrl+Arrow card switch, Ctrl+N jump, Alt+Up/Down split jump, or Zen card rise)
   useEffect(() => {

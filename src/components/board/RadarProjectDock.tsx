@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Eye, EyeOff, Layers, Plus } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -19,8 +20,6 @@ interface ProjectPulseStats {
  */
 export const RadarProjectDock = React.memo(function RadarProjectDock() {
   const projects = useAppStore((s) => s.projects);
-  const worktreesByProject = useAppStore((s) => s.worktreesByProject);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
 
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
   const setSelectedProjectId = useUiStore((s) => s.setSelectedProjectId);
@@ -33,40 +32,62 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
   const dockListRef = useRef<HTMLDivElement>(null);
   const projectIds = useMemo(() => projects.map((p) => p.id), [projects]);
 
+  // Subscribe only to compact per-project pulse counts so preview streaming never re-renders the dock
+  const pulseSignatures = useAppStore(
+    useShallow((s) => {
+      const wtBucket = new Map<string, "needs_you" | "ready" | "running">();
+      const rank = { needs_you: 3, ready: 2, running: 1 } as const;
+      for (const sess of s.computed.allSessions) {
+        if (!sess.projectId) continue;
+        if (
+          sess.bucket !== "needs_you" &&
+          sess.bucket !== "ready" &&
+          sess.bucket !== "running"
+        ) {
+          continue;
+        }
+        const key = `${sess.projectId}::${sess.worktreePath.toLowerCase()}`;
+        const prev = wtBucket.get(key);
+        if (!prev || rank[sess.bucket] > rank[prev]) {
+          wtBucket.set(key, sess.bucket);
+        }
+      }
+      const countsByProj = new Map<
+        string,
+        { needs: number; ready: number; running: number }
+      >();
+      for (const [key, bucket] of wtBucket.entries()) {
+        const projId = key.slice(0, key.indexOf("::"));
+        let entry = countsByProj.get(projId);
+        if (!entry) {
+          entry = { needs: 0, ready: 0, running: 0 };
+          countsByProj.set(projId, entry);
+        }
+        if (bucket === "needs_you") entry.needs += 1;
+        else if (bucket === "ready") entry.ready += 1;
+        else entry.running += 1;
+      }
+      return s.projects.map((p) => {
+        const c = countsByProj.get(p.id);
+        const totalWt = Math.max(1, (s.worktreesByProject[p.id] ?? []).length);
+        return `${p.id}|${c?.needs ?? 0}|${c?.ready ?? 0}|${c?.running ?? 0}|${totalWt}`;
+      });
+    })
+  );
+
   const statsByProject = useMemo(() => {
     const map = new Map<string, ProjectPulseStats>();
-    for (const p of projects) {
-      map.set(p.id, {
-        needs: 0,
-        ready: 0,
-        running: 0,
-        totalWorktrees: Math.max(1, (worktreesByProject[p.id] ?? []).length),
+    for (const sig of pulseSignatures) {
+      const [id, needsStr, readyStr, runningStr, totalStr] = sig.split("|");
+      map.set(id, {
+        needs: Number(needsStr),
+        ready: Number(readyStr),
+        running: Number(runningStr),
+        totalWorktrees: Number(totalStr),
       });
     }
-    // Count by distinct worktree top bucket per project
-    const wtBucket = new Map<string, "needs_you" | "ready" | "running">();
-    const rank = { needs_you: 3, ready: 2, running: 1 } as const;
-    for (const s of allSessions) {
-      if (!s.projectId) continue;
-      if (s.bucket !== "needs_you" && s.bucket !== "ready" && s.bucket !== "running") {
-        continue;
-      }
-      const key = `${s.projectId}::${s.worktreePath.toLowerCase()}`;
-      const prev = wtBucket.get(key);
-      if (!prev || rank[s.bucket] > rank[prev]) {
-        wtBucket.set(key, s.bucket);
-      }
-    }
-    for (const [key, bucket] of wtBucket.entries()) {
-      const projId = key.slice(0, key.indexOf("::"));
-      const st = map.get(projId);
-      if (!st) continue;
-      if (bucket === "needs_you") st.needs += 1;
-      else if (bucket === "ready") st.ready += 1;
-      else st.running += 1;
-    }
     return map;
-  }, [projects, worktreesByProject, allSessions]);
+  }, [pulseSignatures]);
 
   const handleReorderProjects = useCallback(
     async (nextIds: string[]) => {

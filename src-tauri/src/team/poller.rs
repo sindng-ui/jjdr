@@ -17,12 +17,16 @@ use crate::team::baseline::AutoReviewBaselineStore;
 use crate::team::diagnostics::TeamDiagnosticLog;
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
-use crate::team::github_api::{GhRestIssueComment, GhRestPull, GithubApiClient};
+#[cfg(not(test))]
+use crate::team::github_api::GhRestIssueComment;
+use crate::team::github_api::{GhRestPull, GithubApiClient};
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
 #[cfg(not(test))]
-use crate::team::poller_cache::fetch_pr_reviews_with_cache;
-use crate::team::poller_cache::PrReviewCache;
+use crate::team::poller_cache::{
+    clear_etags_for_evicted_issue_comments, fetch_pr_reviews_with_cache,
+};
+use crate::team::poller_cache::{PrIssueCommentCache, PrReviewCache};
 pub use crate::team::poller_classifier::{
     build_authored_review_entry, build_authored_review_entry_with_comments,
     extract_incoming_request_for_me, has_already_reviewed_sha, has_already_reviewed_sha_since,
@@ -71,7 +75,7 @@ pub struct GithubReviewPoller {
     pub(crate) reviews_cache: RwLock<PrReviewCache>,
     /// Bounded cache of per-PR issue comments (`gh pr comment` path) synchronized with ETags.
     #[allow(dead_code)]
-    pub(crate) issue_comments_cache: RwLock<HashMap<(String, u64), Vec<GhRestIssueComment>>>,
+    pub(crate) issue_comments_cache: RwLock<PrIssueCommentCache>,
     /// Additional normalized repos explicitly targeted by author review requests so fork/remote
     /// mismatches never cause requested PRs to drop out of `My Open PRs`.
     extra_watched_repos: RwLock<HashSet<String>>,
@@ -117,7 +121,7 @@ impl GithubReviewPoller {
             detected_github_id: Arc::new(RwLock::new(None)),
             pulls_by_repo: RwLock::new(HashMap::new()),
             reviews_cache: RwLock::new(PrReviewCache::new()),
-            issue_comments_cache: RwLock::new(HashMap::new()),
+            issue_comments_cache: RwLock::new(PrIssueCommentCache::with_capacity(128)),
             extra_watched_repos: RwLock::new(HashSet::new()),
             authored_reviews: RwLock::new(Vec::new()),
             #[cfg(not(test))]
@@ -284,7 +288,6 @@ impl GithubReviewPoller {
         }
 
         let mut last_error: Option<String> = None;
-        let mut any_repo_changed = false;
         let mut current_requested_prs: HashMap<(String, u64), String> = HashMap::new();
         let mut next_authored: Vec<ReviewRequestWithAssignments> = Vec::new();
         let mut seen_authored_prs: HashSet<(String, u64)> = HashSet::new();
@@ -315,7 +318,6 @@ impl GithubReviewPoller {
                     true
                 }
                 Ok(EtagFetch::Modified(pulls)) => {
-                    any_repo_changed = true;
                     self.pulls_by_repo.write().await.insert(repo_url.clone(), pulls);
                     true
                 }
@@ -527,7 +529,7 @@ impl GithubReviewPoller {
                 false
             }
         };
-        if authored_changed || any_repo_changed {
+        if authored_changed {
             let _ = app.emit_to("main", "jjdr:team-authored-changed", &next_authored);
         }
 
@@ -573,26 +575,26 @@ impl GithubReviewPoller {
             .await
         {
             Ok(EtagFetch::Modified(list)) => {
-                let mut cache = self.issue_comments_cache.write().await;
-                if cache.len() >= 128 && !cache.contains_key(&key) {
-                    cache.clear();
+                let evicted = {
+                    let mut cache = self.issue_comments_cache.write().await;
+                    cache.insert(key, list.clone())
+                };
+                if !evicted.is_empty() {
+                    clear_etags_for_evicted_issue_comments(&self.api, &evicted);
                 }
-                cache.insert(key, list.clone());
                 list
             }
             Ok(EtagFetch::NotModified) => self
                 .issue_comments_cache
-                .read()
+                .write()
                 .await
                 .get(&key)
-                .cloned()
                 .unwrap_or_default(),
             Err(_) => self
                 .issue_comments_cache
-                .read()
+                .write()
                 .await
                 .get(&key)
-                .cloned()
                 .unwrap_or_default(),
         }
     }

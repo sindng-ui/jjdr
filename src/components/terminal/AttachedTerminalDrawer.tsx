@@ -14,18 +14,16 @@ import { TerminalPresetBar } from "./TerminalPresetBar";
 import { TerminalEmptyState } from "./TerminalEmptyState";
 import { SplitShellPane } from "./SplitShellPane";
 import { useXtermSession } from "../../hooks/useXtermSession";
+import { useDrawerWorkspaceSlots } from "../../hooks/useDrawerWorkspaceSlots";
 import {
   cardKeyForSession,
   countWorktreeLiveShells,
-  getWorktreeLiveSessions,
   MAX_SHELLS_PER_WORKTREE,
 } from "../../utils/worktreeSessions";
 import {
-  buildWorkspaceTabSlots,
   DEFAULT_RADAR_NAV_WIDTH_PX,
   DEFAULT_SPLIT_HORIZONTAL_RATIO,
   DEFAULT_SPLIT_PANE_RATIO,
-  resolvePrimaryAddressForTab,
   type SplitDirection,
 } from "../../utils/terminalSplit";
 import { normalizePath } from "../../workers/dashboardLogic";
@@ -37,13 +35,10 @@ export const AttachedTerminalDrawer = React.memo(
   function AttachedTerminalDrawer() {
     const viewMode = useUiStore((s) => s.viewMode);
     const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
-    const attachedAddress = useUiStore((s) => s.attachedAddress);
-    const selectedCardKey = useUiStore((s) => s.selectedCardKey);
     const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
     const setTerminalWidthPx = useUiStore((s) => s.setTerminalWidthPx);
     const radarNavWidthPx = useUiStore((s) => s.radarNavWidthPx);
     const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
-    const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
     const setTabSplit = useUiStore((s) => s.setTabSplit);
     const clearTabSplit = useUiStore((s) => s.clearTabSplit);
     const splitPaneRatio = useUiStore((s) => s.splitPaneRatio);
@@ -64,89 +59,24 @@ export const AttachedTerminalDrawer = React.memo(
     const openSettingsAt = useUiStore((s) => s.openSettingsAt);
     const showToast = useUiStore((s) => s.showToast);
 
-    const allSessions = useAppStore((s) => s.computed.allSessions);
-    const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
-    const projects = useAppStore((s) => s.projects);
-    const worktreeMeta = useAppStore((s) => s.worktreeMeta);
     const promptPresets = useAppStore((s) => s.settings.prompt_presets ?? []);
+    const {
+      attachedAddress,
+      workspaceSlots,
+      session,
+      primaryStreamAddr,
+      activeSplitShell,
+      activeSplitOpen,
+      activeSplitDirection,
+      selectedWorktreeInfo,
+      activeDisplayName,
+      worktreeShellCount,
+    } = useDrawerWorkspaceSlots();
 
-    const rawSession = useMemo(
-      () =>
-        attachedAddress
-          ? allSessions.find((item) => item.address === attachedAddress) ?? null
-          : null,
-      [allSessions, attachedAddress]
-    );
-
-    const worktreeTabs = useMemo(
-      () => getWorktreeLiveSessions(allSessions, rawSession),
-      [allSessions, rawSession]
-    );
-
-    const workspaceSlots = useMemo(
-      () => buildWorkspaceTabSlots(worktreeTabs, tabSplitsByPrimary),
-      [worktreeTabs, tabSplitsByPrimary]
-    );
-
-    const activePrimaryAddress = useMemo(
-      () =>
-        resolvePrimaryAddressForTab(
-          worktreeTabs,
-          tabSplitsByPrimary,
-          attachedAddress
-        ),
-      [worktreeTabs, tabSplitsByPrimary, attachedAddress]
-    );
-
-    const activeSlot = useMemo(
-      () =>
-        activePrimaryAddress
-          ? workspaceSlots.find(
-              (slot) => slot.primary.address === activePrimaryAddress
-            ) ?? null
-          : null,
-      [workspaceSlots, activePrimaryAddress]
-    );
-
-    const session = activeSlot?.primary ?? rawSession;
-    const primaryStreamAddr = activeSlot?.primary.address ?? attachedAddress;
-    const activeSplitShell = activeSlot?.splitShell ?? null;
-    const activeSplitOpen = Boolean(activeSlot?.splitOpen && activeSplitShell);
-    const activeSplitDirection: SplitDirection =
-      activeSlot?.splitDirection ?? "vertical";
     const isHorizontalSplit = activeSplitDirection === "horizontal";
     const activeSplitRatio = isHorizontalSplit
       ? splitHorizontalRatio
       : splitPaneRatio;
-
-    // Resolve the currently selected empty worktree card when attachedAddress is null
-    const selectedWorktreeInfo = useMemo(() => {
-      if (session || !selectedCardKey || !selectedCardKey.startsWith("wt::")) {
-        return null;
-      }
-      for (const lane of matrixLanes) {
-        for (const cell of lane.cells) {
-          const key = `wt::${lane.project.id}::${normalizePath(cell.worktree.path)}`;
-          if (key === selectedCardKey) {
-            return { project: lane.project, worktree: cell.worktree, key };
-          }
-        }
-      }
-      return null;
-    }, [session, selectedCardKey, matrixLanes]);
-
-    const activeDisplayName = useMemo(() => {
-      const wtPath = session?.worktreePath ?? selectedWorktreeInfo?.worktree.path;
-      if (!wtPath) return undefined;
-      return worktreeMeta[normalizePath(wtPath)]?.display_name?.trim() || undefined;
-    }, [session, selectedWorktreeInfo, worktreeMeta]);
-
-    const worktreeShellCount = useMemo(() => {
-      const targetCwd = session?.worktreePath ?? selectedWorktreeInfo?.worktree.path;
-      const targetProjId = session?.projectId ?? selectedWorktreeInfo?.project.id;
-      if (!targetCwd) return 0;
-      return countWorktreeLiveShells(allSessions, targetCwd, targetProjId);
-    }, [allSessions, session, selectedWorktreeInfo]);
 
     const drawerRef = useRef<HTMLElement>(null);
     const bodyRef = useRef<HTMLDivElement>(null);
@@ -628,9 +558,10 @@ export const AttachedTerminalDrawer = React.memo(
     ]);
 
     const handleAddAi = useCallback(() => {
+      const projectsList = useAppStore.getState().projects;
       if (session) {
         const proj = session.projectId
-          ? projects.find((p) => p.id === session.projectId)
+          ? projectsList.find((p) => p.id === session.projectId)
           : undefined;
         setLaunchTarget({
           projectId: session.projectId ?? undefined,
@@ -646,7 +577,7 @@ export const AttachedTerminalDrawer = React.memo(
           defaultAgent: selectedWorktreeInfo.project.default_agent,
         });
       }
-    }, [session, selectedWorktreeInfo, projects, setLaunchTarget]);
+    }, [session, selectedWorktreeInfo, setLaunchTarget]);
 
     const handleOpenFolder = useCallback(async () => {
       const targetPath = session?.worktree?.path || session?.worktreePath;
@@ -657,6 +588,69 @@ export const AttachedTerminalDrawer = React.memo(
         showToast(`폴더 열기 실패: ${String(err)}`, "error");
       }
     }, [session, showToast]);
+
+    const handleOpenDiff = useMemo(() => {
+      if (session?.projectId && session.worktree) {
+        const pid = session.projectId;
+        const wtPath = session.worktree.path;
+        const br = session.worktree.branch;
+        return () => setDiffTarget({ projectId: pid, worktreePath: wtPath, branch: br });
+      }
+      if (selectedWorktreeInfo) {
+        const pid = selectedWorktreeInfo.project.id;
+        const wtPath = selectedWorktreeInfo.worktree.path;
+        const br = selectedWorktreeInfo.worktree.branch;
+        return () => setDiffTarget({ projectId: pid, worktreePath: wtPath, branch: br });
+      }
+      return undefined;
+    }, [session, selectedWorktreeInfo, setDiffTarget]);
+
+    const handlePopout = useMemo(
+      () =>
+        primaryStreamAddr
+          ? () => void popoutExternalTerminal(primaryStreamAddr)
+          : undefined,
+      [primaryStreamAddr]
+    );
+
+    const handleOpenPresetSettings = useCallback(
+      () => openSettingsAt("general", "settings-prompt-presets"),
+      [openSettingsAt]
+    );
+
+    const handleCloseTabVoid = useCallback(
+      (addr: string) => void handleCloseTab(addr),
+      [handleCloseTab]
+    );
+
+    const handleToggleSplitVoid = useCallback(
+      (dir: SplitDirection) => void handleToggleSplit(dir),
+      [handleToggleSplit]
+    );
+
+    const handleOpenFolderVoid = useCallback(
+      () => void handleOpenFolder(),
+      [handleOpenFolder]
+    );
+
+    const handleLaunchDefaultAiVoid = useCallback(
+      () => void handleLaunchDefaultAi(),
+      [handleLaunchDefaultAi]
+    );
+
+    const handleAddShellVoid = useCallback(
+      () => void handleAddShell(),
+      [handleAddShell]
+    );
+
+    const handleCloseSplitShellVoid = useCallback(
+      () => void handleCloseSplitShell(),
+      [handleCloseSplitShell]
+    );
+
+    const handleUnavailableSplit = useCallback(() => {
+      if (primaryStreamAddr) clearTabSplit(primaryStreamAddr);
+    }, [clearTabSplit, primaryStreamAddr]);
 
     if (!terminalDrawerOpen && !attachedAddress) return null;
 
@@ -713,28 +707,8 @@ export const AttachedTerminalDrawer = React.memo(
             statusText={statusText}
             isRadarMode={isRadarMode}
             onForceRefresh={primaryStreamAddr ? forceRefresh : undefined}
-            onOpenDiff={
-              session?.projectId && session.worktree
-                ? () =>
-                    setDiffTarget({
-                      projectId: session.projectId!,
-                      worktreePath: session.worktree!.path,
-                      branch: session.worktree!.branch,
-                    })
-                : selectedWorktreeInfo
-                ? () =>
-                    setDiffTarget({
-                      projectId: selectedWorktreeInfo.project.id,
-                      worktreePath: selectedWorktreeInfo.worktree.path,
-                      branch: selectedWorktreeInfo.worktree.branch,
-                    })
-                : undefined
-            }
-            onPopout={
-              primaryStreamAddr
-                ? () => void popoutExternalTerminal(primaryStreamAddr)
-                : undefined
-            }
+            onOpenDiff={handleOpenDiff}
+            onPopout={handlePopout}
             onClose={closeTerminalDrawer}
           />
 
@@ -744,9 +718,7 @@ export const AttachedTerminalDrawer = React.memo(
               targetAddress={primaryStreamAddr}
               getActiveChannel={getActiveChannel}
               onFocusTerminal={focusNow}
-              onOpenSettings={() =>
-                openSettingsAt("general", "settings-prompt-presets")
-              }
+              onOpenSettings={handleOpenPresetSettings}
             />
           )}
 
@@ -761,9 +733,9 @@ export const AttachedTerminalDrawer = React.memo(
               spawningShell={spawningShell}
               shellCount={worktreeShellCount}
               onSelectTab={handleSelectTab}
-              onCloseTab={(addr) => void handleCloseTab(addr)}
-              onToggleSplit={(dir) => void handleToggleSplit(dir)}
-              onOpenFolder={() => void handleOpenFolder()}
+              onCloseTab={handleCloseTabVoid}
+              onToggleSplit={handleToggleSplitVoid}
+              onOpenFolder={handleOpenFolderVoid}
               onAddAi={handleAddAi}
             />
           )}
@@ -824,8 +796,8 @@ export const AttachedTerminalDrawer = React.memo(
                     cwd={selectedWorktreeInfo?.worktree.path}
                     defaultAgent={selectedWorktreeInfo?.project.default_agent}
                     launching={spawningShell}
-                    onLaunchDefaultAi={() => void handleLaunchDefaultAi()}
-                    onLaunchShell={() => void handleAddShell()}
+                    onLaunchDefaultAi={handleLaunchDefaultAiVoid}
+                    onLaunchShell={handleAddShellVoid}
                     onOpenSessionPicker={handleAddAi}
                   />
                 </div>
@@ -873,8 +845,8 @@ export const AttachedTerminalDrawer = React.memo(
                   ratioKey={activeSplitRatio}
                   onFocusSlot={handleFocusSplit}
                   onHideSplit={handleHideSplit}
-                  onCloseShell={() => void handleCloseSplitShell()}
-                  onUnavailable={() => clearTabSplit(primaryStreamAddr)}
+                  onCloseShell={handleCloseSplitShellVoid}
+                  onUnavailable={handleUnavailableSplit}
                 />
               </>
             )}

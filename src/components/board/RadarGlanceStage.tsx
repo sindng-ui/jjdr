@@ -1,4 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
   Bot,
@@ -45,20 +46,6 @@ import {
  * (including 1-click AI + Shell vertical split launch) as the user moves across worktrees.
  */
 export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
-  const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
-  const unassigned = useAppStore((s) => s.computed.unassignedSessions);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
-  const globalCounts = useAppStore((s) => s.computed.globalCounts);
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
-  const autoMissionByWorktree = useAppStore((s) => s.autoMissionByWorktree);
-  const autoReviewJobsByWorktree = useAppStore(
-    (s) => s.autoReviewJobsByWorktree
-  );
-  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
-  const authoredReviewsByPr = useAppStore((s) => s.authoredReviewsByPr);
-  const authoredReviewsByBranch = useAppStore((s) => s.authoredReviewsByBranch);
-
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const lastSessionByCardKey = useUiStore((s) => s.lastSessionByCardKey);
   const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
@@ -74,53 +61,71 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
   const setTeardownTarget = useUiStore((s) => s.setTeardownTarget);
   const showToast = useUiStore((s) => s.showToast);
 
-  const [busyAction, setBusyAction] = useState(false);
+  const globalCounts = useAppStore((s) => s.computed.globalCounts);
+  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
+  const autoMissionByWorktree = useAppStore((s) => s.autoMissionByWorktree);
+  const autoReviewJobsByWorktree = useAppStore(
+    (s) => s.autoReviewJobsByWorktree
+  );
+  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
+  const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
+  const authoredReviewsByPr = useAppStore((s) => s.authoredReviewsByPr);
+  const authoredReviewsByBranch = useAppStore((s) => s.authoredReviewsByBranch);
 
-  const resolvedWorktree = useMemo(() => {
-    if (!selectedCardKey || !selectedCardKey.startsWith("wt::")) return null;
-    for (const lane of matrixLanes) {
-      for (const cell of lane.cells) {
-        const normPath = normalizePath(cell.worktree.path);
-        const key = `wt::${lane.project.id}::${normPath}`;
-        if (key === selectedCardKey) {
-          return {
-            key,
-            normPath,
-            project: lane.project,
-            worktree: cell.worktree,
-            sessions: cell.sessions,
-          };
+  // Subscribe ONLY to the currently selected worktree cell or external session
+  const resolvedWorktree = useAppStore(
+    useShallow((s) => {
+      if (!selectedCardKey || !selectedCardKey.startsWith("wt::")) return null;
+      for (const lane of s.computed.matrixLanes) {
+        for (const cell of lane.cells) {
+          const normPath = normalizePath(cell.worktree.path);
+          const key = `wt::${lane.project.id}::${normPath}`;
+          if (key === selectedCardKey) {
+            return {
+              key,
+              normPath,
+              project: lane.project,
+              worktree: cell.worktree,
+              sessions: cell.sessions,
+            };
+          }
         }
       }
-    }
-    return null;
-  }, [selectedCardKey, matrixLanes]);
+      return null;
+    })
+  );
 
-  const resolvedExternal = useMemo(() => {
+  const resolvedExternal = useAppStore((s) => {
     if (!selectedCardKey || !selectedCardKey.startsWith("ext::")) return null;
     const addr = selectedCardKey.slice(5);
-    return unassigned.find((s) => s.address === addr) ?? null;
-  }, [selectedCardKey, unassigned]);
+    return s.computed.unassignedSessions.find((item) => item.address === addr) ?? null;
+  });
 
-  const mergedWorktrees = useMemo(() => {
-    const list: MergedWorktreeCandidate[] = [];
-    for (const lane of matrixLanes) {
-      for (const cell of lane.cells) {
-        if (cell.worktree.is_merged && !cell.worktree.is_main) {
-          list.push({
-            projectId: lane.project.id,
-            projectName: lane.project.name,
-            projectColor: lane.project.color,
-            worktreePath: cell.worktree.path,
-            branch: cell.worktree.branch || "(detached)",
-            dirtyCount: cell.worktree.dirty_count,
-            terminalAddresses: cell.sessions.map((s) => s.address),
-          });
+  // Only needed for Fleet Overview when no specific card is selected
+  const mergedWorktrees = useAppStore(
+    useShallow((s) => {
+      if (resolvedWorktree || resolvedExternal) return [];
+      const list: MergedWorktreeCandidate[] = [];
+      for (const lane of s.computed.matrixLanes) {
+        for (const cell of lane.cells) {
+          if (cell.worktree.is_merged && !cell.worktree.is_main) {
+            list.push({
+              projectId: lane.project.id,
+              projectName: lane.project.name,
+              projectColor: lane.project.color,
+              worktreePath: cell.worktree.path,
+              branch: cell.worktree.branch || "(detached)",
+              dirtyCount: cell.worktree.dirty_count,
+              terminalAddresses: cell.sessions.map((item) => item.address),
+            });
+          }
         }
       }
-    }
-    return list;
-  }, [matrixLanes]);
+      return list;
+    })
+  );
+
+  const [busyAction, setBusyAction] = useState(false);
 
   const openSessionInTerminal = useCallback(
     (cardKey: string, addr: string) => {
@@ -273,7 +278,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
           });
         } else {
           const curShells = countWorktreeLiveShells(
-            allSessions,
+            useAppStore.getState().computed.allSessions,
             worktree.path,
             project.id
           );
@@ -315,7 +320,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
   const handleLaunchShellOnly = async () => {
     if (busyAction) return;
     const curShells = countWorktreeLiveShells(
-      allSessions,
+      useAppStore.getState().computed.allSessions,
       worktree.path,
       project.id
     );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   isPermissionGranted,
   requestPermission,
@@ -24,14 +24,13 @@ import {
   listenTeamWorktreesDirty,
   listenWorktreeTeardownResult,
   loadPersistedBundle,
-  saveUiState,
   showBgOverlay,
   updateTraySummary,
 } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
-import type { DashboardWorkerResult, StateBatchPayload } from "../types/domain";
-import { normalizePath, type DashboardComputeInput } from "../workers/dashboardLogic";
+import type { StateBatchPayload } from "../types/domain";
+import { normalizePath } from "../workers/dashboardLogic";
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
 import {
   buildBgOverlayPayload,
@@ -40,10 +39,11 @@ import {
   selectTopBgOverlayCandidate,
 } from "../utils/bgOverlay";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
+import { useDashboardWorkerSync } from "./useDashboardWorkerSync";
+
+const WORKTREE_REFRESH_COOLDOWN_MS = 12_000;
 
 export function useHerdrSync() {
-  const workerRef = useRef<Worker | null>(null);
-  const reqIdRef = useRef(0);
   const notifiedBlockedRef = useRef<Set<string>>(new Set());
   const rehydratedAttachRef = useRef(false);
   const worktreesLoadedRef = useRef(false);
@@ -52,41 +52,28 @@ export function useHerdrSync() {
   const lastOverlaySignatureRef = useRef<string | null>(null);
   const isMainInBackgroundRef = useRef<boolean>(false);
   const lastWorktreesJsonRef = useRef<string>("");
+  const lastWorktreesRefreshAtRef = useRef<number>(0);
   const worktreeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const worktreeRefreshInFlightRef = useRef<boolean>(false);
-  const lastWorkerDispatchMsRef = useRef<number>(0);
-  const workerThrottleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isMainInBackground, setIsMainInBackground] = useState<boolean>(false);
 
-  // 1. Initialize Web Worker once
-  useEffect(() => {
-    const worker = new Worker(
-      new URL("../workers/dashboardWorker.ts", import.meta.url),
-      { type: "module" }
-    );
-    worker.onmessage = (e: MessageEvent<{ id: number; result: DashboardWorkerResult }>) => {
-      if (e.data.id !== reqIdRef.current) return;
-      const app = useAppStore.getState();
-      app.setComputed(e.data.result);
-
-      // One-time startup Zen routing after initial hydration + worktrees + herdr-core snapshot:
-      // Always land on Zen Inbox on startup (Dispatch is opened explicitly by the user).
-      if (
-        !startupZenRoutedRef.current &&
-        app.hydrated &&
-        app.health.connected &&
-        worktreesLoadedRef.current
-      ) {
-        startupZenRoutedRef.current = true;
-        useUiStore.getState().completeStartupRouting("inbox");
-      }
-    };
-    workerRef.current = worker;
-    return () => {
-      worker.terminate();
-      workerRef.current = null;
-    };
+  const handleWorkerComputed = useCallback(() => {
+    const app = useAppStore.getState();
+    // One-time startup Zen routing after initial hydration + worktrees + herdr-core snapshot:
+    // Always land on Zen Inbox on startup (Dispatch is opened explicitly by the user).
+    if (
+      !startupZenRoutedRef.current &&
+      app.hydrated &&
+      app.health.connected &&
+      worktreesLoadedRef.current
+    ) {
+      startupZenRoutedRef.current = true;
+      useUiStore.getState().completeStartupRouting("inbox");
+    }
   }, []);
+
+  // 1. Web Worker incremental sync + deduplicated UI state persistence
+  useDashboardWorkerSync(handleWorkerComputed);
 
   // 2. Initial hydration & live Tauri event subscription
   useEffect(() => {
@@ -204,12 +191,15 @@ export function useHerdrSync() {
 
     const scheduleWorktreesRefresh = () => {
       if (worktreeRefreshTimerRef.current) {
-        clearTimeout(worktreeRefreshTimerRef.current);
+        return;
       }
+      const sinceLast = Date.now() - lastWorktreesRefreshAtRef.current;
+      const delay = Math.max(1500, WORKTREE_REFRESH_COOLDOWN_MS - sinceLast);
       worktreeRefreshTimerRef.current = setTimeout(() => {
         worktreeRefreshTimerRef.current = null;
         if (!active || worktreeRefreshInFlightRef.current) return;
         worktreeRefreshInFlightRef.current = true;
+        lastWorktreesRefreshAtRef.current = Date.now();
         void listAllWorktrees()
           .then((map) => {
             if (!active) return;
@@ -222,7 +212,7 @@ export function useHerdrSync() {
           .finally(() => {
             worktreeRefreshInFlightRef.current = false;
           });
-      }, 1500);
+      }, delay);
     };
 
     const bootstrap = async () => {
@@ -292,6 +282,7 @@ export function useHerdrSync() {
         ]);
         if (!active) return;
         worktreesLoadedRef.current = true;
+        lastWorktreesRefreshAtRef.current = Date.now();
         lastWorktreesJsonRef.current = JSON.stringify(wts);
         useAppStore.getState().setWorktreesByProject(wts);
         useAppStore.getState().setTemplates(templates);
@@ -319,6 +310,7 @@ export function useHerdrSync() {
         return;
       }
       worktreeRefreshInFlightRef.current = true;
+      lastWorktreesRefreshAtRef.current = Date.now();
       void listAllWorktrees()
         .then((map) => {
           if (!active) return;
@@ -408,106 +400,6 @@ export function useHerdrSync() {
     };
   }, []);
 
-  // 3. Dispatch recomputation to Web Worker whenever inputs change
-  const terminals = useAppStore((s) => s.terminals);
-  const previews = useAppStore((s) => s.previews);
-  const projects = useAppStore((s) => s.projects);
-  const worktreesByProject = useAppStore((s) => s.worktreesByProject);
-  const ackTurns = useAppStore((s) => s.ackTurns);
-  const ackedSnapshots = useAppStore((s) => s.ackedSnapshots);
-  const queuedPrompts = useAppStore((s) => s.queuedPrompts);
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
-  const worktreeOrderByProject = useAppStore((s) => s.worktreeOrderByProject);
-  const stuckMinutes = useAppStore((s) => s.settings.stuck_minutes);
-  const searchQuery = useUiStore((s) => s.searchQuery);
-  const activeGroup = useUiStore((s) => s.activeGroup);
-  const selectedProjectId = useUiStore((s) => s.selectedProjectId);
-
-  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
-  useEffect(() => {
-    if (searchQuery === "") {
-      setDebouncedSearchQuery("");
-      return;
-    }
-    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 120);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-
-  const postDashboardCompute = (overrideSearchQuery?: string) => {
-    if (!workerRef.current) return;
-    const app = useAppStore.getState();
-    const ui = useUiStore.getState();
-    lastWorkerDispatchMsRef.current = Date.now();
-    const id = ++reqIdRef.current;
-    const payload: DashboardComputeInput = {
-      terminals: Object.values(app.terminals),
-      previews: app.previews,
-      projects: app.projects,
-      worktreesByProject: app.worktreesByProject,
-      ackTurns: app.ackTurns,
-      ackedSnapshots: app.ackedSnapshots,
-      queuedPrompts: app.queuedPrompts,
-      worktreeMeta: app.worktreeMeta,
-      worktreeOrderByProject: app.worktreeOrderByProject,
-      stuckMinutesThreshold: app.settings.stuck_minutes,
-      searchQuery: overrideSearchQuery ?? ui.searchQuery,
-      activeGroup: ui.activeGroup,
-      selectedProjectId: ui.selectedProjectId,
-      nowMs: Date.now(),
-    };
-    workerRef.current.postMessage({ id, payload });
-  };
-
-  useEffect(() => {
-    const dispatch = () => postDashboardCompute(debouncedSearchQuery);
-
-    // Leading + trailing 80ms throttle prevents postMessage / full-board re-render storms during bursts
-    const elapsed = Date.now() - lastWorkerDispatchMsRef.current;
-    if (workerThrottleTimerRef.current) {
-      clearTimeout(workerThrottleTimerRef.current);
-      workerThrottleTimerRef.current = null;
-    }
-    if (elapsed >= 80) {
-      dispatch();
-    } else {
-      workerThrottleTimerRef.current = setTimeout(() => {
-        workerThrottleTimerRef.current = null;
-        dispatch();
-      }, 80 - elapsed);
-    }
-
-    return () => {
-      if (workerThrottleTimerRef.current) {
-        clearTimeout(workerThrottleTimerRef.current);
-        workerThrottleTimerRef.current = null;
-      }
-    };
-  }, [
-    terminals,
-    previews,
-    projects,
-    worktreesByProject,
-    ackTurns,
-    ackedSnapshots,
-    queuedPrompts,
-    worktreeMeta,
-    worktreeOrderByProject,
-    stuckMinutes,
-    debouncedSearchQuery,
-    activeGroup,
-    selectedProjectId,
-  ]);
-
-  // 3b. Dedicated 30s elapsed / stuck refresh timer (never recreated on state batches; skips when hidden or empty)
-  useEffect(() => {
-    const tick = setInterval(() => {
-      if (document.hidden || isMainInBackgroundRef.current) return;
-      if (Object.keys(useAppStore.getState().terminals).length === 0) return;
-      postDashboardCompute();
-    }, 30_000);
-    return () => clearInterval(tick);
-  }, []);
-
   // 4. Keep system tray summary in sync with global (unfiltered) counts
   const globalCounts = useAppStore((s) => s.computed.globalCounts);
   useEffect(() => {
@@ -536,6 +428,7 @@ export function useHerdrSync() {
         isMainInBackgroundRef.current = false;
         lastOverlaySignatureRef.current = null;
         setIsMainInBackground(false);
+        useUiStore.getState().setMainInBackground(false);
         return;
       }
       // Small debounce prevents false notifications during brief internal focus flickers
@@ -548,6 +441,7 @@ export function useHerdrSync() {
         }
         isMainInBackgroundRef.current = true;
         setIsMainInBackground(true);
+        useUiStore.getState().setMainInBackground(true);
       }, 300);
     };
 
@@ -661,6 +555,7 @@ export function useHerdrSync() {
 
   // 4c. Background Top-Priority Card HUD Notification sync
   const allSessions = useAppStore((s) => s.computed.allSessions);
+  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
   const bgOverlayEnabled = useAppStore((s) => s.settings.bg_overlay_enabled ?? false);
   const bgOverlayPosition = useAppStore((s) =>
     normalizeBgOverlayPosition(s.settings.bg_overlay_position)
@@ -740,45 +635,6 @@ export function useHerdrSync() {
     bgOverlayDurationSecs,
     theme,
     isMainInBackground,
-  ]);
-
-  // 5. Persist UI state (debounced 800ms) for zero-loss session restoration across restarts
-  const hydrated = useAppStore((s) => s.hydrated);
-  const lastAgentByWorktree = useAppStore((s) => s.lastAgentByWorktree);
-  const viewMode = useUiStore((s) => s.viewMode);
-  const selectedAddress = useUiStore((s) => s.selectedAddress);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
-
-  useEffect(() => {
-    if (!hydrated || !isTauriRuntime()) return;
-    const timer = setTimeout(() => {
-      void saveUiState({
-        view_mode: viewMode,
-        selected_terminal: selectedAddress,
-        attached_terminal: attachedAddress,
-        active_group: activeGroup,
-        ack_turns: ackTurns,
-        queued_prompts: queuedPrompts,
-        last_agent_by_worktree: lastAgentByWorktree,
-        terminal_width_px: terminalWidthPx,
-        worktree_meta: worktreeMeta,
-        worktree_order_by_project: worktreeOrderByProject,
-      }).catch(() => {});
-    }, 800);
-    return () => clearTimeout(timer);
-  }, [
-    hydrated,
-    viewMode,
-    selectedAddress,
-    attachedAddress,
-    terminalWidthPx,
-    activeGroup,
-    ackTurns,
-    queuedPrompts,
-    lastAgentByWorktree,
-    worktreeMeta,
-    worktreeOrderByProject,
   ]);
 }
 

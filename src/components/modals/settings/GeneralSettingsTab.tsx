@@ -9,6 +9,7 @@ import {
   normalizeBgOverlayPosition,
 } from "../../../utils/bgOverlay";
 import { SymbolIndexSettingsSection } from "./SymbolIndexSettingsSection";
+import { PerformanceSettingsSection } from "./PerformanceSettingsSection";
 import type {
   AppSettings,
   BgOverlayPosition,
@@ -23,6 +24,7 @@ interface GeneralSettingsTabProps {
   onChangeBgOverlayDuration: (secs: number) => void;
   onPreviewBgOverlay: () => void;
   onToggleSymbolIndex: () => void;
+  onUpdatePerformance: (patch: Partial<AppSettings>) => void;
   onSymbolCacheCleared?: () => void;
 }
 
@@ -34,6 +36,7 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
   onChangeBgOverlayDuration,
   onPreviewBgOverlay,
   onToggleSymbolIndex,
+  onUpdatePerformance,
   onSymbolCacheCleared,
 }: GeneralSettingsTabProps) {
   const durationSecs = normalizeBgOverlayDurationSecs(
@@ -321,6 +324,12 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
           worktrees)
         </label>
       </div>
+
+      {/* Performance, Scrollback & Background Power-Save */}
+      <PerformanceSettingsSection
+        draft={draft}
+        onUpdatePerformance={onUpdatePerformance}
+      />
 
       {/* Symbol Jump Indexing (Opt-in, Default OFF) */}
       <SymbolIndexSettingsSection

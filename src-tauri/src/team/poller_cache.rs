@@ -5,28 +5,45 @@ use tokio::sync::RwLock;
 
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
-use crate::team::github_api::{pr_reviews_endpoint_url, GhRestReview, GithubApiClient};
+use crate::team::github_api::{
+    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, GhRestIssueComment, GhRestReview,
+    GithubApiClient,
+};
 
-/// Bounded capacity for cached per-PR review lists (synchronized with ETag eviction).
+/// Bounded capacity for cached per-PR review/comment lists (synchronized with ETag eviction).
 pub const MAX_CACHED_PR_REVIEWS: usize = 256;
 
-/// Bounded LRU-approximate cache for `(repo_url, pr_number) -> Vec<GhRestReview>`.
+/// Bounded LRU-approximate cache for `(repo_url, pr_number) -> Vec<T>`.
 ///
 /// Unlike a naive `HashMap::clear()`, evicts only the oldest half when exceeding capacity AND
 /// returns the evicted `(repo_url, pr_number)` keys so the caller clears their matching ETags
 /// in `GithubApiClient`, preventing HTTP 304 cache-miss bugs.
-#[derive(Default)]
-pub struct PrReviewCache {
+pub struct LruPrListCache<T> {
     seq: u64,
-    entries: HashMap<(String, u64), (u64, Vec<GhRestReview>)>,
+    cap: usize,
+    entries: HashMap<(String, u64), (u64, Vec<T>)>,
 }
 
-impl PrReviewCache {
+impl<T: Clone> Default for LruPrListCache<T> {
+    fn default() -> Self {
+        Self::with_capacity(MAX_CACHED_PR_REVIEWS)
+    }
+}
+
+impl<T: Clone> LruPrListCache<T> {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn get(&mut self, key: &(String, u64)) -> Option<Vec<GhRestReview>> {
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            seq: 0,
+            cap: cap.max(2),
+            entries: HashMap::new(),
+        }
+    }
+
+    pub fn get(&mut self, key: &(String, u64)) -> Option<Vec<T>> {
         self.seq = self.seq.wrapping_add(1);
         let next_seq = self.seq;
         let entry = self.entries.get_mut(key)?;
@@ -34,22 +51,18 @@ impl PrReviewCache {
         Some(entry.1.clone())
     }
 
-    /// Insert or update reviews for `key`, returning any evicted `(repo_url, pr_number)` keys
+    /// Insert or update items for `key`, returning any evicted `(repo_url, pr_number)` keys
     /// whose ETags should also be cleared from `GithubApiClient`.
-    pub fn insert(
-        &mut self,
-        key: (String, u64),
-        reviews: Vec<GhRestReview>,
-    ) -> Vec<(String, u64)> {
+    pub fn insert(&mut self, key: (String, u64), items: Vec<T>) -> Vec<(String, u64)> {
         let mut evicted = Vec::new();
-        if self.entries.len() >= MAX_CACHED_PR_REVIEWS && !self.entries.contains_key(&key) {
+        if self.entries.len() >= self.cap && !self.entries.contains_key(&key) {
             let mut order: Vec<(u64, (String, u64))> = self
                 .entries
                 .iter()
                 .map(|(k, (s, _))| (*s, k.clone()))
                 .collect();
             order.sort_by_key(|(s, _)| *s);
-            let drop_count = MAX_CACHED_PR_REVIEWS / 2;
+            let drop_count = (self.cap / 2).max(1);
             for (_, old_key) in order.into_iter().take(drop_count) {
                 if self.entries.remove(&old_key).is_some() {
                     evicted.push(old_key);
@@ -57,7 +70,7 @@ impl PrReviewCache {
             }
         }
         self.seq = self.seq.wrapping_add(1);
-        self.entries.insert(key, (self.seq, reviews));
+        self.entries.insert(key, (self.seq, items));
         evicted
     }
 
@@ -70,10 +83,22 @@ impl PrReviewCache {
     }
 }
 
+pub type PrReviewCache = LruPrListCache<GhRestReview>;
+pub type PrIssueCommentCache = LruPrListCache<GhRestIssueComment>;
+
 /// Clear matching GitHub ETag entries for any evicted `(repo_url, pr_number)` cache entries.
 pub fn clear_etags_for_evicted_reviews(api: &GithubApiClient, evicted: &[(String, u64)]) {
     for (repo_url, pr_number) in evicted {
         if let Some(url) = pr_reviews_endpoint_url(repo_url, *pr_number) {
+            api.clear_etag_for_url(&url);
+        }
+    }
+}
+
+/// Clear matching GitHub ETag entries for evicted PR issue-comment cache entries.
+pub fn clear_etags_for_evicted_issue_comments(api: &GithubApiClient, evicted: &[(String, u64)]) {
+    for (repo_url, pr_number) in evicted {
+        if let Some(url) = pr_issue_comments_endpoint_url(repo_url, *pr_number) {
             api.clear_etag_for_url(&url);
         }
     }
@@ -230,5 +255,19 @@ mod tests {
             classify_dropped_pr_detail(&mk_pr("closed", &["bob"]), "bob"),
             DroppedPrVerifyOutcome::ClosedOrMerged
         );
+    }
+
+    #[test]
+    fn issue_comment_cache_respects_custom_capacity_and_evicts_oldest_half() {
+        let mut cache = PrIssueCommentCache::with_capacity(4);
+        for pr in 1..=4 {
+            assert!(cache.insert(("github.com/org/repo".into(), pr), vec![]).is_empty());
+        }
+        assert!(cache.get(&("github.com/org/repo".into(), 1)).is_some());
+        let evicted = cache.insert(("github.com/org/repo".into(), 5), vec![]);
+        assert_eq!(evicted.len(), 2);
+        assert!(!evicted.iter().any(|(_, n)| *n == 1));
+        assert!(cache.get(&("github.com/org/repo".into(), 1)).is_some());
+        assert!(cache.get(&("github.com/org/repo".into(), 5)).is_some());
     }
 }

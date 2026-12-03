@@ -44,6 +44,20 @@ export type {
 
 const DISMISSED_AUTHORED_KEY = "jjdr.dismissed_authored_reviews.v1";
 
+function capRecordEntries<T>(
+  map: Record<string, T>,
+  maxEntries: number
+): Record<string, T> {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return map;
+  const keepKeys = keys.slice(-maxEntries);
+  const out: Record<string, T> = {};
+  for (const k of keepKeys) {
+    out[k] = map[k];
+  }
+  return out;
+}
+
 function readDismissedAuthoredIds(): Record<string, true> {
   try {
     const raw = window.localStorage.getItem(DISMISSED_AUTHORED_KEY);
@@ -99,6 +113,7 @@ function transitionBoardFocus(
 
 export const useUiStore = create<UiStoreState>((set) => ({
   startupReady: false,
+  mainInBackground: false,
   uiZoomFactor: readStoredUiZoom(),
   viewMode: "zen",
   radarNavWidthPx: readStoredRadarNavWidth(),
@@ -387,7 +402,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   recordZenAcked: (cardKey, nowMs = Date.now()) =>
     set((s) => ({
-      zenRecentAckedAt: { ...s.zenRecentAckedAt, [cardKey]: nowMs },
+      zenRecentAckedAt: capRecordEntries(
+        { ...s.zenRecentAckedAt, [cardKey]: nowMs },
+        200
+      ),
     })),
   landZenHiredWorker: (target) =>
     set((s) => ({
@@ -412,11 +430,17 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setZenHiringState: (zenHiringState) => set({ zenHiringState }),
   dismissZenCardStamp: (cardKey, stamp) =>
     set((s) => ({
-      zenDismissedStamps: { ...s.zenDismissedStamps, [cardKey]: stamp },
+      zenDismissedStamps: capRecordEntries(
+        { ...s.zenDismissedStamps, [cardKey]: stamp },
+        200
+      ),
     })),
   rememberCardSession: (cardKey, addr) =>
     set((s) => ({
-      lastSessionByCardKey: { ...s.lastSessionByCardKey, [cardKey]: addr },
+      lastSessionByCardKey: capRecordEntries(
+        { ...s.lastSessionByCardKey, [cardKey]: addr },
+        200
+      ),
     })),
   toggleProjectCollapsed: (projectId) =>
     set((s) => ({
@@ -530,4 +554,5 @@ export const useUiStore = create<UiStoreState>((set) => ({
     toastTimer = setTimeout(() => set({ toast: null }), durationMs);
   },
   clearToast: () => set({ toast: null }),
+  setMainInBackground: (mainInBackground) => set({ mainInBackground }),
 }));

@@ -1,0 +1,57 @@
+======================================================================
+JJDR Performance Optimization & Architecture Refactoring Test Report
+Date: 2026-12-04
+======================================================================
+
+1. Frontend Unit Tests (`npm run test` / `vitest run`)
+----------------------------------------------------------------------
+- Result: PASS
+- Test Files: 40 passed (40)
+- Tests: 178 passed (178)
+- Duration: 3.15s
+- New / Extended Test Suites:
+  * src/utils/performanceSettings.test.ts (5 tests) - passed
+    - Scrollback default 20,000 lines, bounds [5,000..50,000], step 5,000
+    - Attach history default 10,000 lines, bounds [2,000..20,000], step 2,000
+    - Split scrollback scaling within [5,000..10,000]
+    - Partial AppSettings normalization & default fill
+  * src/workers/dashboardIncremental.test.ts (3 tests) - passed
+    - `patch_previews` patches `previewLines` preserving unaffected references
+    - `compute_delta` merges partial inputs against cached worker state
+    - Automatic full recompute fallback when preview text alters bucket
+  * src/store/useAppStore.test.ts (2 tests) - passed
+    - `ackTurns` & `ackedSnapshots` cleanup on `removed_addresses` + 300 cap
+    - `autoMissionByWorktree` 150-entry cap on prompt recording
+  * src/store/useUiStore.test.ts (7 tests) - passed
+    - `zenRecentAckedAt`, `zenDismissedStamps`, `lastSessionByCardKey` 200-entry caps
+
+2. Frontend Typecheck & Production Build (`npm run build` / `tsc && vite build`)
+----------------------------------------------------------------------
+- Result: PASS (Exit code 0, 3339 modules transformed, built in 26.40s)
+
+3. Backend Unit Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+----------------------------------------------------------------------
+- Result: PASS
+- Unittests (src\lib.rs): 174 passed; 0 failed; 0 ignored
+- Unittests (src\main.rs): 0 passed
+- Doc-tests (jjdr_lib): 0 passed
+- Duration: 8.07s
+- New Backend Unit Tests Verified:
+  * herdr::preview::tests::skips_unchanged_screen_signatures - ok
+  * store::projects::tests::normalizes_and_clamps_performance_settings - ok
+  * team::poller_cache::tests::issue_comment_cache_respects_custom_capacity_and_evicts_oldest_half - ok
+
+4. Backend Static Check (`cargo check --manifest-path src-tauri/Cargo.toml`)
+----------------------------------------------------------------------
+- Result: PASS (Exit code 0, dev profile finished in 33.35s)
+
+5. APP_MAP Integrity Check (`npm run check:map`)
+----------------------------------------------------------------------
+- Result: PASS (Mapped entries: 248, all links/paths/coverage/size limits met)
+
+6. Structural Guardrails Verified
+----------------------------------------------------------------------
+- Zero-Blur Check (`Select-String` for `backdrop-blur|filter:\s*blur` across `src\**\*.css,src\**\*.tsx`): 0 matches
+- 900-Line Limit Check across `src\` and `src-tauri\src\`: Max line count is 898 (`src\components\zen\ZenModeView.tsx`); 0 files >= 900 lines.
+- Docs History Archival: Moved >7-day plan `docs/update_feature_plan.md` to `docs/history/update_feature_plan.md`.
+======================================================================

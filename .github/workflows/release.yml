@@ -109,6 +109,15 @@ jobs:
       - name: Run Frontend Unit Tests
         run: npm run test
 
+      - name: Run Performance Contracts
+        run: npm run check:perf
+
+      - name: Check APP_MAP Integrity
+        run: npm run check:map
+
+      - name: Run Backend Rust Tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
       - name: Build Frontend
         run: npm run build
 

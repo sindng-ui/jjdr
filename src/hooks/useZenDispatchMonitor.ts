@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useAppStore } from "../store/useAppStore";
 import type {
   MatrixProjectLane,
   TerminalInfo,
@@ -22,8 +24,6 @@ interface UseZenDispatchMonitorParams {
   hiredSolo: ZenHiredSoloState | null;
   attachedAddress: string | null;
   lastTerminalSubmit: { address: string; atMs: number } | null;
-  terminals: Record<string, TerminalInfo>;
-  previews: Record<string, TerminalPreview>;
 }
 
 export interface ZenDispatchMonitorResult {
@@ -48,9 +48,39 @@ export function useZenDispatchMonitor({
   hiredSolo,
   attachedAddress,
   lastTerminalSubmit,
-  terminals,
-  previews,
 }: UseZenDispatchMonitorParams): ZenDispatchMonitorResult {
+  const watchedAddrs = useMemo(() => {
+    if (step !== "browse_worker") return [];
+    const set = new Set<string>();
+    if (effectiveWorker) {
+      for (const s of effectiveWorker.sessions) set.add(s.address);
+    }
+    if (hiredSolo?.address) set.add(hiredSolo.address);
+    if (attachedAddress) set.add(attachedAddress);
+    return Array.from(set).sort();
+  }, [step, effectiveWorker, hiredSolo?.address, attachedAddress]);
+
+  const terminals = useAppStore(
+    useShallow((s) => {
+      const picked: Record<string, TerminalInfo> = {};
+      for (const addr of watchedAddrs) {
+        const term = s.terminals[addr];
+        if (term) picked[addr] = term;
+      }
+      return picked;
+    })
+  );
+
+  const previews = useAppStore(
+    useShallow((s) => {
+      const picked: Record<string, TerminalPreview> = {};
+      for (const addr of watchedAddrs) {
+        const prev = s.previews[addr];
+        if (prev) picked[addr] = prev;
+      }
+      return picked;
+    })
+  );
   const lastViewedWorkerRef = useRef<ZenDispatchWorker | null>(null);
   const workerReadyAtRef = useRef<number>(Date.now());
   const trackedCardKeyRef = useRef<string | null>(null);

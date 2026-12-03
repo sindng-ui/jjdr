@@ -188,3 +188,7 @@
     animation: none !important;
   }
 }
+
+:root[data-jjdr-idle="true"] .zen-orbit-spin {
+  animation-play-state: paused !important;
+}
