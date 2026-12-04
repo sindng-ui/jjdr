@@ -1,0 +1,457 @@
+import type {
+  AutoMissionInfo,
+  AutoReviewJob,
+  EnrichedSession,
+  ReviewAssignmentStatus,
+  ReviewModelTier,
+  ReviewRequestWithAssignments,
+  WorktreeCardMeta,
+} from "../types/domain";
+import { normalizePath } from "../workers/dashboardLogic";
+import {
+  resolveEffectiveMission,
+  type EffectiveMission,
+} from "./missionDetector";
+import {
+  findAuthoredReviewForCard,
+  formatAssignmentChip,
+  type AssignmentChipInfo,
+} from "./teamReviews";
+import { partitionOutgoingReviews } from "./zenReviews";
+
+export type ChillWorkingCategory = "my_pr" | "auto_review" | "other";
+export type ChillHudDensity = "compact" | "ambient";
+
+export const CHILL_HUD_DENSITY_KEY = "jjdr.zen_chill_hud_density.v1";
+
+export const CHILL_CATEGORY_ORDER: readonly ChillWorkingCategory[] = [
+  "my_pr",
+  "auto_review",
+  "other",
+] as const;
+
+export function readStoredChillHudDensity(): ChillHudDensity {
+  try {
+    const raw = window.localStorage.getItem(CHILL_HUD_DENSITY_KEY);
+    return raw === "ambient" ? "ambient" : "compact";
+  } catch {
+    return "compact";
+  }
+}
+
+export function writeStoredChillHudDensity(density: ChillHudDensity): void {
+  try {
+    window.localStorage.setItem(CHILL_HUD_DENSITY_KEY, density);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export interface ClassifiedWorkingItem {
+  session: EnrichedSession;
+  category: ChillWorkingCategory;
+  normWorktreePath: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  autoReviewJob: AutoReviewJob | null;
+  authoredReview: ReviewRequestWithAssignments | null;
+  mission: EffectiveMission;
+}
+
+export interface ChillWorkingBuckets {
+  myPr: ClassifiedWorkingItem[];
+  autoReview: ClassifiedWorkingItem[];
+  pendingAutoReviewJobs: AutoReviewJob[];
+  other: ClassifiedWorkingItem[];
+  totalRunningCount: number;
+  nonEmptyCategories: ChillWorkingCategory[];
+}
+
+export interface ChillColumnAllocation {
+  category: ChillWorkingCategory;
+  count: number;
+  spanCols: 3 | 4 | 6 | 8 | 12;
+  innerGridCols: 1 | 2 | 3;
+  maxVisibleCompact: number;
+}
+
+export interface ChillOutgoingReviewerChip {
+  reviewerId: string;
+  status: ReviewAssignmentStatus;
+  shortLabel: string;
+  koLabel: string;
+  tone: AssignmentChipInfo["tone"];
+  requestedTier: ReviewModelTier | null;
+  canRerequest: boolean;
+  tooltip: string;
+}
+
+export interface ChillOutgoingSummaryItem {
+  review: ReviewRequestWithAssignments;
+  prNumber: number;
+  prTitle: string;
+  prUrl: string;
+  repoShort: string;
+  hasAttention: boolean;
+  isCompleted: boolean;
+  pendingCount: number;
+  reviewers: ChillOutgoingReviewerChip[];
+  linkedWorkingSession: EnrichedSession | null;
+}
+
+export interface ChillOutgoingSummary {
+  active: ChillOutgoingSummaryItem[];
+  completed: ChillOutgoingSummaryItem[];
+  completedTodayCount: number;
+  attentionCount: number;
+  totalCount: number;
+}
+
+export interface ClassifyChillWorkingInput {
+  runningCards: readonly EnrichedSession[];
+  worktreeMeta: Record<string, WorktreeCardMeta>;
+  autoMissionByWorktree: Record<string, AutoMissionInfo>;
+  autoReviewJobs: readonly AutoReviewJob[];
+  autoReviewJobsByWorktree: Record<string, AutoReviewJob>;
+  authoredReviewsByPr: Record<number, ReviewRequestWithAssignments[]>;
+  authoredReviewsByBranch: Record<string, ReviewRequestWithAssignments[]>;
+}
+
+const ACTIVE_AUTO_JOB_PHASES = new Set<string>([
+  "reviewing",
+  "creating_wt",
+  "queued",
+  "ready_for_ack",
+]);
+
+/**
+ * Classifies live running sessions into 3 mutually exclusive buckets:
+ * 1) auto_review: incoming automated PR review workers
+ * 2) my_pr: user's authored PR working sessions
+ * 3) other: all other running sessions
+ * Also extracts queued / creating_wt auto-review jobs that do not yet have a running session.
+ */
+export function classifyChillWorkingSessions(
+  input: ClassifyChillWorkingInput
+): ChillWorkingBuckets {
+  const {
+    runningCards,
+    worktreeMeta,
+    autoMissionByWorktree,
+    autoReviewJobs,
+    autoReviewJobsByWorktree,
+    authoredReviewsByPr,
+    authoredReviewsByBranch,
+  } = input;
+
+  const jobByAddr = new Map<string, AutoReviewJob>();
+  for (const job of autoReviewJobs) {
+    if (!job.terminal_address) continue;
+    const prev = jobByAddr.get(job.terminal_address);
+    if (
+      !prev ||
+      (ACTIVE_AUTO_JOB_PHASES.has(job.phase) &&
+        !ACTIVE_AUTO_JOB_PHASES.has(prev.phase))
+    ) {
+      jobByAddr.set(job.terminal_address, job);
+    }
+  }
+
+  const matchedAutoJobIds = new Set<string>();
+  const myPr: ClassifiedWorkingItem[] = [];
+  const autoReview: ClassifiedWorkingItem[] = [];
+  const other: ClassifiedWorkingItem[] = [];
+
+  for (const session of runningCards) {
+    const normWt = normalizePath(session.worktreePath);
+    const cardMeta = worktreeMeta[normWt];
+    const autoMission = autoMissionByWorktree[normWt];
+    const mission = resolveEffectiveMission(cardMeta, autoMission, {
+      branch: session.branch,
+      statusMsg: session.terminal.status?.msg,
+      previewLines: session.previewLines,
+    });
+
+    const autoJob =
+      autoReviewJobsByWorktree[normWt] ?? jobByAddr.get(session.address) ?? null;
+    if (autoJob) {
+      matchedAutoJobIds.add(autoJob.request_id);
+      autoReview.push({
+        session,
+        category: "auto_review",
+        normWorktreePath: normWt,
+        prNumber: autoJob.pr_number,
+        prUrl: autoJob.pr_url || null,
+        autoReviewJob: autoJob,
+        authoredReview: null,
+        mission,
+      });
+      continue;
+    }
+
+    const candidates =
+      (mission.prNumber !== null
+        ? authoredReviewsByPr[mission.prNumber]
+        : undefined) ??
+      (session.branch ? authoredReviewsByBranch[session.branch] : undefined);
+
+    const authoredReview =
+      candidates && candidates.length > 0
+        ? findAuthoredReviewForCard(candidates, {
+            prNumber: mission.prNumber,
+            prUrl: mission.prUrl,
+            branch: session.branch,
+          })
+        : null;
+
+    if (authoredReview !== null) {
+      myPr.push({
+        session,
+        category: "my_pr",
+        normWorktreePath: normWt,
+        prNumber: authoredReview.request.pr_number,
+        prUrl: authoredReview.request.pr_url || mission.prUrl,
+        autoReviewJob: null,
+        authoredReview,
+        mission,
+      });
+      continue;
+    }
+
+    if (mission.prNumber !== null && mission.kind !== "review") {
+      myPr.push({
+        session,
+        category: "my_pr",
+        normWorktreePath: normWt,
+        prNumber: mission.prNumber,
+        prUrl: mission.prUrl,
+        autoReviewJob: null,
+        authoredReview: null,
+        mission,
+      });
+      continue;
+    }
+
+    other.push({
+      session,
+      category: "other",
+      normWorktreePath: normWt,
+      prNumber: mission.prNumber,
+      prUrl: mission.prUrl,
+      autoReviewJob: null,
+      authoredReview: null,
+      mission,
+    });
+  }
+
+  const pendingAutoReviewJobs = autoReviewJobs
+    .filter(
+      (j) =>
+        (j.phase === "queued" || j.phase === "creating_wt") &&
+        !matchedAutoJobIds.has(j.request_id)
+    )
+    .sort((a, b) => {
+      const pa = a.phase === "creating_wt" ? 0 : 1;
+      const pb = b.phase === "creating_wt" ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return a.created_ms - b.created_ms;
+    });
+
+  const nonEmptyCategories: ChillWorkingCategory[] = [];
+  if (myPr.length > 0) nonEmptyCategories.push("my_pr");
+  if (autoReview.length > 0 || pendingAutoReviewJobs.length > 0) {
+    nonEmptyCategories.push("auto_review");
+  }
+  if (other.length > 0) nonEmptyCategories.push("other");
+
+  return {
+    myPr,
+    autoReview,
+    pendingAutoReviewJobs,
+    other,
+    totalRunningCount: runningCards.length,
+    nonEmptyCategories,
+  };
+}
+
+/**
+ * Computes proportional 12-column allocations for non-empty working categories
+ * so skewed counts automatically expand into 2-column sub-grids to keep heights balanced.
+ */
+export function computeChillColumnLayout(
+  countsByCategory: Record<ChillWorkingCategory, number>,
+  mode: "scenic" | "classic"
+): ChillColumnAllocation[] {
+  const active = CHILL_CATEGORY_ORDER.map((category) => ({
+    category,
+    count: countsByCategory[category] ?? 0,
+  })).filter((entry) => entry.count > 0);
+
+  if (active.length === 0) return [];
+
+  if (active.length === 1) {
+    const only = active[0];
+    const innerGridCols: 1 | 2 | 3 =
+      only.count === 1 ? 1 : only.count === 2 ? 2 : 3;
+    return [
+      {
+        category: only.category,
+        count: only.count,
+        spanCols: 12,
+        innerGridCols,
+        maxVisibleCompact: mode === "scenic" ? innerGridCols * 2 : only.count,
+      },
+    ];
+  }
+
+  if (active.length === 2) {
+    const [a, b] = active;
+    let spanA: 4 | 6 | 8 = 6;
+    let spanB: 4 | 6 | 8 = 6;
+    let gridA: 1 | 2 = 1;
+    let gridB: 1 | 2 = 1;
+
+    if (a.count >= 3 && a.count >= b.count * 2) {
+      spanA = 8;
+      gridA = 2;
+      spanB = 4;
+      gridB = 1;
+    } else if (b.count >= 3 && b.count >= a.count * 2) {
+      spanA = 4;
+      gridA = 1;
+      spanB = 8;
+      gridB = 2;
+    } else if (mode === "classic") {
+      gridA = a.count >= 4 ? 2 : 1;
+      gridB = b.count >= 4 ? 2 : 1;
+    }
+
+    return [
+      {
+        category: a.category,
+        count: a.count,
+        spanCols: spanA,
+        innerGridCols: gridA,
+        maxVisibleCompact: mode === "scenic" ? gridA * 2 : a.count,
+      },
+      {
+        category: b.category,
+        count: b.count,
+        spanCols: spanB,
+        innerGridCols: gridB,
+        maxVisibleCompact: mode === "scenic" ? gridB * 2 : b.count,
+      },
+    ];
+  }
+
+  const sorted = [...active].sort((x, y) => y.count - x.count);
+  const dominant =
+    sorted[0].count >= 3 && sorted[0].count >= sorted[1].count * 2
+      ? sorted[0].category
+      : null;
+
+  return active.map((entry) => {
+    const isDom = dominant === entry.category;
+    const spanCols: 3 | 4 | 6 = dominant ? (isDom ? 6 : 3) : 4;
+    const innerGridCols: 1 | 2 = isDom ? 2 : 1;
+    return {
+      category: entry.category,
+      count: entry.count,
+      spanCols,
+      innerGridCols,
+      maxVisibleCompact: mode === "scenic" ? innerGridCols * 2 : entry.count,
+    };
+  });
+}
+
+function statusToKoLabel(status: ReviewAssignmentStatus): string {
+  switch (status) {
+    case "requested":
+      return "대기";
+    case "approved":
+      return "승인";
+    case "changes_requested":
+      return "수정요청";
+    case "commented":
+      return "코멘트";
+    case "dismissed":
+    default:
+      return "해제";
+  }
+}
+
+function toOutgoingItem(
+  review: ReviewRequestWithAssignments,
+  isCompleted: boolean,
+  myPrWorkingItems: readonly ClassifiedWorkingItem[]
+): ChillOutgoingSummaryItem {
+  const { request, assignments } = review;
+  const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
+  const reviewers: ChillOutgoingReviewerChip[] = assignments.map((a) => {
+    const chip = formatAssignmentChip(a);
+    return {
+      reviewerId: a.reviewer_id,
+      status: a.status,
+      shortLabel: chip.shortLabel,
+      koLabel: statusToKoLabel(a.status),
+      tone: chip.tone,
+      requestedTier: chip.requestedTier,
+      canRerequest: chip.canRerequest,
+      tooltip: chip.tooltip,
+    };
+  });
+
+  const hasAttention = assignments.some(
+    (a) => a.status === "changes_requested" || a.status === "dismissed"
+  );
+  const pendingCount = assignments.filter((a) => a.status === "requested").length;
+
+  const linked =
+    myPrWorkingItems.find(
+      (item) =>
+        item.authoredReview?.request.request_id === request.request_id ||
+        item.prNumber === request.pr_number ||
+        (Boolean(request.head_branch) &&
+          item.session.branch === request.head_branch)
+    )?.session ?? null;
+
+  return {
+    review,
+    prNumber: request.pr_number,
+    prTitle: request.pr_title || `PR #${request.pr_number}`,
+    prUrl: request.pr_url,
+    repoShort,
+    hasAttention,
+    isCompleted,
+    pendingCount,
+    reviewers,
+    linkedWorkingSession: linked,
+  };
+}
+
+/**
+ * Builds concise outgoing review summary items partitioned into active vs completed,
+ * cross-linked to any matching local My PR working session.
+ */
+export function buildChillOutgoingSummary(
+  visibleAuthoredReviews: readonly ReviewRequestWithAssignments[],
+  myPrWorkingItems: readonly ClassifiedWorkingItem[],
+  nowMs = Date.now()
+): ChillOutgoingSummary {
+  const partitioned = partitionOutgoingReviews(visibleAuthoredReviews, nowMs);
+  const active = partitioned.active.map((r) =>
+    toOutgoingItem(r, false, myPrWorkingItems)
+  );
+  const completed = partitioned.completed.map((r) =>
+    toOutgoingItem(r, true, myPrWorkingItems)
+  );
+  const attentionCount = active.filter((item) => item.hasAttention).length;
+
+  return {
+    active,
+    completed,
+    completedTodayCount: partitioned.completedTodayCount,
+    attentionCount,
+    totalCount: active.length + completed.length,
+  };
+}

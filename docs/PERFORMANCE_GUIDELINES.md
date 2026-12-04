@@ -75,6 +75,11 @@
 7. **소스 파일 크기 상한 (`<= 900`줄)**
    - 단일 파일(`*.ts`, `*.tsx`, `*.css`, `*.rs`)이 `900`줄을 넘기 전에 훅·유틸·서브 컴포넌트로 분리한다.
 
+8. **파생 상태·틱 타이머·정규식 중복 차단 (Zen / Time to Chill 교훈)**
+   - **원시 시그니처 1차 메모이제이션**: `byBucket.running`처럼 프리뷰 스트리밍(`280ms`)마다 배열 참조가 새로 만들어지는 컬렉션에서 경로/ID 집합만 필요할 때(`workingBackdropMonsters` 등)는 원시 문자열 시그니처(`runningWorktreeSig`)로 1차 `useMemo`를 걸어 하위 Canvas/컴포넌트 리렌더를 `0`회로 차단한다.
+   - **틱 타이머와 저빈도 계산 분리**: 오늘 완료 건수 등 날짜 단위 계산(`outgoingSummary`)은 15초 프로그레스 틱(`nowMs`)에 직접 의존하지 않고 로컬 자정 타임스탬프(`localDayAnchorMs`)로 분리하며, 카드가 화면에 보이지 않는 모드(Scenic `ambient` 트레이 닫힘)에서는 틱 `setInterval` 자체를 중단한다.
+   - **비활성 기능 조건부 구독 & 정규식 결과 재사용**: 기능 플래그 OFF(`!teamEnabled`) 시 고정 모듈 상수(`EMPTY_*`)를 반환해 구독을 격리하고, 상위 분류 엔진에서 이미 계산한 정규식 파싱 결과(`resolveEffectiveMission` → `missionOverride`)는 하위 카드에 그대로 전달해 2중 연산을 막는다.
+
 ---
 
 ## 3. 기능 수정 전·후 셀프 체크리스트
@@ -83,6 +88,7 @@
 - [ ] 비-UI 백그라운드 훅(`src/hooks/`)은 React 구독 대신 `useAppStore.subscribe`를 사용하는가?
 - [ ] 장기 실행 중 계속 추가되는 `Record`/`Map`/`HashMap`/이벤트 리스너에 상한(Cap)과 삭제 경로가 있는가?
 - [ ] `setInterval` / `rAF` / 폴링 루프가 백그라운드(`mainInBackground`) 및 언마운트 시 멈추고 정리되는가?
+- [ ] 틱 타이머(`nowMs`)나 스트리밍 배열(`byBucket.running`)이 무관한 `useMemo`/Canvas/하위 `React.memo`를 주기적으로 깨우지 않으며, 상위 파싱 결과를 하위 카드에서 중복 계산하지 않는가?
 - [ ] `backdrop-blur` / `backdrop-filter` / `filter: blur()` / Tailwind `blur-*`가 없는가?
 - [ ] 무한 CSS/Tailwind 애니메이션이 `data-jjdr-idle="true"` 일시정지 규칙에 포함되었는가?
 - [ ] 무거운 뷰어는 `React.lazy`로 분리됐고 Rust 블로킹 I/O는 `spawn_blocking`으로 격리됐는가?

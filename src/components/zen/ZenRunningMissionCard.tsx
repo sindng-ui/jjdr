@@ -1,16 +1,28 @@
 import React, { useMemo } from "react";
-import { Pencil, Terminal } from "lucide-react";
+import { ExternalLink, Pencil, Terminal } from "lucide-react";
 import type {
   AutoMissionInfo,
+  AutoReviewJob,
   EnrichedSession,
+  ReviewRequestWithAssignments,
   WorktreeCardMeta,
 } from "../../types/domain";
+import type { ChillWorkingCategory } from "../../utils/zenChillOverview";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { formatElapsed } from "../../utils/format";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
 import { normalizePath } from "../../workers/dashboardLogic";
-import { resolveEffectiveMission } from "../../utils/missionDetector";
+import {
+  resolveEffectiveMission,
+  type EffectiveMission,
+} from "../../utils/missionDetector";
+import {
+  formatAssignmentChip,
+  normalizeReviewModelTier,
+  REVIEW_MODEL_TIER_META,
+} from "../../utils/teamReviews";
+import { openExternalUrl } from "../../services/tauriBridge";
 import { MissionBadges } from "../shared/MissionBadges";
 import { useAppStore } from "../../store/useAppStore";
 
@@ -21,13 +33,36 @@ interface ZenRunningMissionCardProps {
   nowMs: number;
   isPeeking: boolean;
   compact?: boolean;
+  scenicTranslucent?: boolean;
+  category?: ChillWorkingCategory;
+  autoReviewJob?: AutoReviewJob | null;
+  authoredReview?: ReviewRequestWithAssignments | null;
+  missionOverride?: EffectiveMission | null;
+  prNumberOverride?: number | null;
+  prUrlOverride?: string | null;
   onPeek: (session: EnrichedSession) => void;
   onEdit?: (session: EnrichedSession) => void;
 }
 
+function getInlineReviewerKo(status: string): string {
+  switch (status) {
+    case "changes_requested":
+      return "수정!";
+    case "approved":
+      return "승인";
+    case "commented":
+      return "코멘트";
+    case "dismissed":
+      return "해제";
+    default:
+      return "대기";
+  }
+}
+
 /**
  * Compact active-mission card displayed inside Zen Inbox's "Time to chill" briefing.
- * Supports clicking to peek the live terminal and one-click Edit for display name / PR# note / branch rename.
+ * Supports clicking to peek the live terminal, one-click Edit, Auto-Review PR# + requester display,
+ * and My PR inline review status badges.
  */
 export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
   session: s,
@@ -36,6 +71,12 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
   nowMs,
   isPeeking,
   compact = false,
+  scenicTranslucent = false,
+  autoReviewJob: autoReviewJobProp,
+  authoredReview = null,
+  missionOverride = null,
+  prNumberOverride = null,
+  prUrlOverride = null,
   onPeek,
   onEdit,
 }: ZenRunningMissionCardProps) {
@@ -52,23 +93,75 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
     explicitProgress
   );
   const normPath = normalizePath(s.worktreePath);
-  const autoReviewJob = useAppStore((st) => st.autoReviewJobsByWorktree[normPath]);
-  const persona = getWorkerPersona(normPath);
+  const storeAutoReviewJob = useAppStore((st) =>
+    autoReviewJobProp === undefined
+      ? st.autoReviewJobsByWorktree[normPath]
+      : undefined
+  );
+  const autoReviewJob =
+    autoReviewJobProp !== undefined ? autoReviewJobProp : storeAutoReviewJob ?? null;
+
+  const persona = useMemo(() => getWorkerPersona(normPath), [normPath]);
   const cardDisplayName = cardMeta?.display_name?.trim() || "";
   const cardNote = cardMeta?.note?.trim() || "";
   const branchText = s.branch || "(detached)";
   const canEdit = Boolean(s.projectId && onEdit);
   const mission = useMemo(
     () =>
+      missionOverride ??
       resolveEffectiveMission(cardMeta, autoMission, {
         branch: s.branch,
         statusMsg: s.terminal.status?.msg,
         previewLines: s.previewLines,
       }),
-    [cardMeta, autoMission, s.branch, s.terminal.status?.msg, s.previewLines]
+    [
+      missionOverride,
+      cardMeta,
+      autoMission,
+      s.branch,
+      s.terminal.status?.msg,
+      s.previewLines,
+    ]
   );
 
-  const tooltipTitle = cardDisplayName
+  const effectivePrNumber =
+    autoReviewJob?.pr_number ??
+    prNumberOverride ??
+    authoredReview?.request.pr_number ??
+    mission.prNumber;
+  const effectivePrUrl =
+    autoReviewJob?.pr_url ||
+    prUrlOverride ||
+    authoredReview?.request.pr_url ||
+    mission.prUrl ||
+    null;
+
+  const inlineReviewers = useMemo(() => {
+    if (!authoredReview || authoredReview.assignments.length === 0) return [];
+    const sorted = [...authoredReview.assignments].sort((a, b) => {
+      const pa = a.status === "changes_requested" || a.status === "dismissed" ? 0 : a.status === "requested" ? 1 : 2;
+      const pb = b.status === "changes_requested" || b.status === "dismissed" ? 0 : b.status === "requested" ? 1 : 2;
+      return pa - pb;
+    });
+    return sorted.slice(0, 2).map((a) => ({
+      id: a.reviewer_id,
+      ko: getInlineReviewerKo(a.status),
+      chip: formatAssignmentChip(a),
+    }));
+  }, [authoredReview]);
+
+  const autoTierMeta = autoReviewJob
+    ? REVIEW_MODEL_TIER_META[
+        normalizeReviewModelTier(
+          autoReviewJob.actual_tier ??
+            (autoReviewJob.fallback_used ? "low" : autoReviewJob.requested_tier)
+        )
+      ]
+    : null;
+
+  const tooltipTitle = autoReviewJob
+    ? `Auto-Review PR #${autoReviewJob.pr_number} by @${autoReviewJob.author_id} — ${autoReviewJob.pr_title || branchText}`
+    : cardDisplayName
     ? `${persona.name} · ${cardDisplayName} — ${s.projectName} / ${branchText}`
     : `${persona.name} · ${s.projectName} / ${branchText}`;
 
@@ -85,42 +178,57 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
           }
         }}
         title={`${tooltipTitle}${s.terminal.status?.msg ? ` — ${s.terminal.status.msg}` : ""}`}
-        className="group jjdr-card-lift text-left rounded-xl px-2.5 py-2 space-y-1.5 cursor-pointer outline-none"
-        style={{
-          background: "rgba(13, 20, 38, 0.85)",
-          border: `1px solid ${
-            isPeeking ? "var(--accent-border)" : "rgba(255, 255, 255, 0.16)"
-          }`,
-          boxShadow: isPeeking ? "var(--card-selected-shadow)" : undefined,
-        }}
+        className={`group jjdr-card-lift text-left rounded-xl px-2.5 py-1.5 space-y-1 cursor-pointer outline-none ${
+          scenicTranslucent ? "zen-chill-glass-card" : ""
+        }`}
+        style={
+          scenicTranslucent
+            ? {
+                borderColor: isPeeking ? "var(--accent-border)" : undefined,
+                boxShadow: isPeeking ? "var(--card-selected-shadow)" : undefined,
+              }
+            : {
+                background: "rgba(13, 20, 38, 0.85)",
+                border: `1px solid ${
+                  isPeeking ? "var(--accent-border)" : "rgba(255, 255, 255, 0.16)"
+                }`,
+                boxShadow: isPeeking ? "var(--card-selected-shadow)" : undefined,
+              }
+        }
       >
         <div className="flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <WorkerMonsterAvatar
               persona={persona}
               mood="working"
-              size={22}
+              size={20}
               className="shrink-0"
             />
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ backgroundColor: s.projectColor }}
             />
-            <span className="text-[11px] font-mono-code font-bold text-slate-100 truncate">
-              {cardDisplayName || branchText}
-            </span>
-            {mission.prNumber !== null && (
+            {effectivePrNumber !== null && (
               <span
-                className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-mono-code font-bold"
+                className="shrink-0 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-bold"
                 style={{
                   background: "var(--accent-soft)",
                   color: "var(--accent)",
                 }}
               >
-                #{mission.prNumber}
+                #{effectivePrNumber}
               </span>
             )}
-            {autoReviewJob && (
+            {autoReviewJob ? (
+              <span className="text-[11px] font-mono-code font-bold text-sky-200 truncate">
+                @{autoReviewJob.author_id}
+              </span>
+            ) : (
+              <span className="text-[11px] font-mono-code font-bold text-slate-100 truncate">
+                {cardDisplayName || branchText}
+              </span>
+            )}
+            {autoReviewJob?.is_rereview && (
               <span
                 className="shrink-0 px-1 py-0.2 rounded-full text-[8.5px] font-extrabold uppercase"
                 style={{
@@ -128,9 +236,44 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                   color: "var(--accent)",
                 }}
               >
-                {autoReviewJob.is_rereview
-                  ? `RE-REV #${autoReviewJob.review_round ?? 2}`
-                  : "REV"}
+                R{autoReviewJob.review_round ?? 2}
+              </span>
+            )}
+            {autoTierMeta && (
+              <span
+                className="shrink-0 px-1 py-0.2 rounded-full text-[8.5px] font-bold"
+                style={{
+                  background: autoReviewJob?.fallback_used
+                    ? "var(--warn-soft)"
+                    : autoTierMeta.bg,
+                  color: autoReviewJob?.fallback_used
+                    ? "var(--warn-fg)"
+                    : autoTierMeta.fg,
+                }}
+              >
+                {autoTierMeta.shortLabel}
+              </span>
+            )}
+            {!autoReviewJob && inlineReviewers.length > 0 && (
+              <span
+                className="shrink-0 px-1.5 py-0.2 rounded-full text-[8.5px] font-mono-code font-semibold truncate max-w-[92px]"
+                style={{
+                  background:
+                    inlineReviewers[0].chip.tone === "action"
+                      ? "var(--action-soft)"
+                      : inlineReviewers[0].chip.tone === "ready"
+                      ? "var(--ready-soft)"
+                      : "var(--run-soft)",
+                  color:
+                    inlineReviewers[0].chip.tone === "action"
+                      ? "var(--action-fg)"
+                      : inlineReviewers[0].chip.tone === "ready"
+                      ? "var(--ready-fg)"
+                      : "var(--run-fg)",
+                }}
+                title={inlineReviewers.map((r) => r.chip.tooltip).join("\n")}
+              >
+                @{inlineReviewers[0].id} {inlineReviewers[0].ko}
               </span>
             )}
           </div>
@@ -148,14 +291,29 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
               </span>
             )}
             <span
-              className="font-mono-code text-[10.5px] font-semibold tabular-nums"
+              className="font-mono-code text-[10px] font-semibold tabular-nums"
               style={{ color: progressVis.color }}
             >
               {explicitProgress !== null
                 ? `${progressVis.percent}%`
                 : formatElapsed(liveElapsedMs)}
             </span>
-            {canEdit && (
+            {effectivePrUrl && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void openExternalUrl(effectivePrUrl);
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+                title={`GitHub에서 PR #${effectivePrNumber ?? ""} 열기`}
+                aria-label="Open PR on GitHub"
+                className="p-0.5 rounded-full cursor-pointer transition-opacity opacity-0 group-hover:opacity-90 hover:bg-white/10 text-slate-300"
+              >
+                <ExternalLink className="w-2.5 h-2.5" />
+              </button>
+            )}
+            {canEdit && !autoReviewJob && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -176,7 +334,7 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
         <div className="flex items-center gap-2">
           <div
             className="h-1 flex-1 rounded-full overflow-hidden"
-            style={{ background: "rgba(255, 255, 255, 0.12)" }}
+            style={{ background: "rgba(255, 255, 255, 0.14)" }}
           >
             <div
               className="h-full rounded-full"
@@ -187,8 +345,10 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
               }}
             />
           </div>
-          <span className="text-[10px] text-slate-300/80 truncate max-w-[46%]">
-            {s.terminal.status?.msg || s.agentLabel}
+          <span className="text-[9.5px] text-slate-200/85 truncate max-w-[52%]">
+            {autoReviewJob
+              ? autoReviewJob.pr_title || s.terminal.status?.msg || s.agentLabel
+              : s.terminal.status?.msg || s.agentLabel}
           </span>
         </div>
       </div>
@@ -226,28 +386,58 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
           />
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                className="font-extrabold truncate"
-                style={{ color: persona.palette.body }}
-              >
-                {persona.name}
-              </span>
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: s.projectColor }}
-              />
-              <span
-                className="font-mono-code font-semibold truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {cardDisplayName || branchText}
-              </span>
+              {effectivePrNumber !== null && (
+                <span
+                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-mono-code font-bold"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  #{effectivePrNumber}
+                </span>
+              )}
+              {autoReviewJob ? (
+                <>
+                  <span
+                    className="font-mono-code font-extrabold shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    by @{autoReviewJob.author_id}
+                  </span>
+                  <span
+                    className="font-semibold truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {autoReviewJob.pr_title || branchText}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className="font-extrabold truncate"
+                    style={{ color: persona.palette.body }}
+                  >
+                    {persona.name}
+                  </span>
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: s.projectColor }}
+                  />
+                  <span
+                    className="font-mono-code font-semibold truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {cardDisplayName || branchText}
+                  </span>
+                </>
+              )}
             </div>
             <div
               className="flex items-center gap-1.5 font-mono-code text-[10px] min-w-0 flex-wrap"
               style={{ color: "var(--text-secondary)" }}
             >
-              <MissionBadges mission={mission} size="xs" />
+              {!autoReviewJob && <MissionBadges mission={mission} size="xs" />}
               {autoReviewJob && (
                 <span
                   className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase tracking-wide"
@@ -256,13 +446,50 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                     color: "var(--accent)",
                     border: "1px solid var(--accent-border)",
                   }}
-                  title={`${autoReviewJob.is_rereview ? `Re-Review #${autoReviewJob.review_round ?? 2}` : "Auto-Review"} · PR #${autoReviewJob.pr_number} by @${autoReviewJob.author_id}`}
                 >
                   {autoReviewJob.is_rereview
                     ? `RE-REVIEW #${autoReviewJob.review_round ?? 2}`
                     : "AUTO-REVIEW"}
                 </span>
               )}
+              {autoTierMeta && (
+                <span
+                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-sans font-bold"
+                  style={{
+                    background: autoReviewJob?.fallback_used
+                      ? "var(--warn-soft)"
+                      : autoTierMeta.bg,
+                    color: autoReviewJob?.fallback_used
+                      ? "var(--warn-fg)"
+                      : autoTierMeta.fg,
+                  }}
+                >
+                  {autoTierMeta.label}
+                </span>
+              )}
+              {inlineReviewers.map((r) => (
+                <span
+                  key={r.id}
+                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-mono-code font-semibold"
+                  style={{
+                    background:
+                      r.chip.tone === "action"
+                        ? "var(--action-soft)"
+                        : r.chip.tone === "ready"
+                        ? "var(--ready-soft)"
+                        : "var(--run-soft)",
+                    color:
+                      r.chip.tone === "action"
+                        ? "var(--action-fg)"
+                        : r.chip.tone === "ready"
+                        ? "var(--ready-fg)"
+                        : "var(--run-fg)",
+                  }}
+                  title={r.chip.tooltip}
+                >
+                  @{r.id} {r.ko}
+                </span>
+              ))}
               <span className="truncate">
                 {s.projectName} / {branchText}
               </span>
@@ -302,7 +529,23 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
               ? `${progressVis.percent}%`
               : formatElapsed(liveElapsedMs)}
           </span>
-          {canEdit && (
+          {effectivePrUrl && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void openExternalUrl(effectivePrUrl);
+              }}
+              onKeyDown={(e) => e.stopPropagation()}
+              title={`GitHub에서 PR #${effectivePrNumber ?? ""} 열기`}
+              aria-label="Open PR on GitHub"
+              className="p-1 rounded-full cursor-pointer transition-opacity opacity-60 group-hover:opacity-100 hover:bg-black/10"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ExternalLink className="w-3 h-3" />
+            </button>
+          )}
+          {canEdit && !autoReviewJob && (
             <button
               type="button"
               onClick={(e) => {

@@ -5,7 +5,7 @@
 1. **구독 격리·`useShallow`·Lazy Loading (Zero Re-Render)**
    - `src/components/{board,attention,terminal,layout,shared,zen}/**/*.tsx`, `src/hooks/**/*.ts`, `src/App.tsx`에서 `useAppStore`로 `computed.allSessions`, `terminals`, `previews` 전체 맵을 직접 구독하지 마세요 (`useShallow` 원자 셀렉터 / `terminals[addr]` O(1) 조회 / 원시 시그니처 문자열 사용).
    - `useShallow` 콜백 내부에서 매번 새 `{}` 객체를 할당하지 마세요(원시 문자열 배열이나 기존 참조 반환). 비-UI 백그라운드 훅(`useDashboardWorkerSync`, `useHerdrSync`, `useTrackBPrDetector`)은 `useAppStore.subscribe`를 사용하세요.
-   - `React.memo` 자식에게 인라인 화살표 함수·객체 props를 넘기지 말고 `useCallback`/`useMemo`로 안정화하세요. 60fps 드래그·레버·틸트는 `ref` + 직접 DOM `style.transform`을 사용하세요.
+   - `React.memo` 자식에게 인라인 화살표 함수·객체 props를 넘기지 말고 `useCallback`/`useMemo`로 안정화하세요. 스트리밍 배열(`byBucket.running`) 파생값은 원시 시그니처로 1차 고정하고, 저빈도 계산(자정 경계 등)은 틱 타이머(`nowMs`)와 분리하며, 60fps 드래그·레버·틸트는 `ref` + 직접 DOM `style.transform`을 사용하세요.
    - 무거운 뷰어/모달(`xterm`, `CodeViewer`, `MarkdownViewer`, `DiffPreview`, `ZenChillBackdropCanvas`)은 `React.lazy` + 닫힘 시 언마운트(구독/DOM 0개)를 유지하고 대용량 리스트·Diff에는 상한을 두세요.
 
 2. **메모리·버퍼 상한 & Rust 비동기 I/O 격리 (Bounded Memory & IPC)**

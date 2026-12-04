@@ -47,8 +47,16 @@ import { ZenModeTopBar } from "./ZenModeTopBar";
 import { ZenRecapModal } from "./ZenRecapModal";
 import { ManualPrReviewModal } from "../team/ManualPrReviewModal";
 import { useZenChillBackdrop } from "../../hooks/useZenChillBackdrop";
-import type { EnrichedSession } from "../../types/domain";
+import type {
+  AutoReviewJob,
+  EnrichedSession,
+  ReviewRequestWithAssignments,
+} from "../../types/domain";
 import "../../styles/zenMode.css";
+
+const EMPTY_AUTHORED_REVIEWS: ReviewRequestWithAssignments[] = [];
+const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
+const EMPTY_BACKDROP_MONSTERS: WorkingBackdropMonster[] = [];
 
 const ZenChillBackdropCanvas = lazy(() =>
   import("./ZenChillBackdropCanvas").then((m) => ({
@@ -70,8 +78,12 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const removingWorktreePaths = useAppStore((s) => s.removingWorktreePaths);
   const rootCardMode = useAppStore((s) => s.settings.root_card_mode);
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const authoredReviews = useAppStore((s) => s.authoredReviews);
-  const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
+  const authoredReviews = useAppStore((s) =>
+    teamEnabled ? s.authoredReviews : EMPTY_AUTHORED_REVIEWS
+  );
+  const autoReviewJobs = useAppStore((s) =>
+    teamEnabled ? s.autoReviewJobs : EMPTY_AUTO_REVIEW_JOBS
+  );
 
   const zenModeTab = useUiStore((s) => s.zenModeTab);
   const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
@@ -289,8 +301,17 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const handleSelectDispatchTab = useCallback(() => {
     openZenDispatch(null);
   }, [openZenDispatch]);
+  const handleStartDispatchFromBriefing = useCallback(
+    (pid?: string | null) => openZenDispatch(pid ?? null),
+    [openZenDispatch]
+  );
+  const handleOpenRadar = useCallback(() => setViewMode("radar"), [setViewMode]);
   const handleOpenRecapModal = useCallback(() => setRecapOpen(true), []);
   const handleCloseRecapModal = useCallback(() => setRecapOpen(false), []);
+  const handleOpenManualModal = useCallback(
+    () => setManualReviewModalOpen(true),
+    [setManualReviewModalOpen]
+  );
   const handleCloseManualModal = useCallback(
     () => setManualReviewModalOpen(false),
     [setManualReviewModalOpen]
@@ -604,21 +625,26 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const isAllClearStage = !isNonInboxTab && !displayCard;
   const showChillBackdrop = isAllClearStage && chillConfig.scene !== "none";
 
-  const workingBackdropMonsters = useMemo<WorkingBackdropMonster[]>(() => {
-    if (!showChillBackdrop || byBucket.running.length === 0) return [];
+  const runningWorktreeSig = useMemo(() => {
+    if (!showChillBackdrop || byBucket.running.length === 0) return "";
     const seen = new Set<string>();
-    const list: WorkingBackdropMonster[] = [];
+    const keys: string[] = [];
     for (const s of byBucket.running) {
       const norm = normalizePath(s.worktreePath) || s.address;
       if (seen.has(norm)) continue;
       seen.add(norm);
-      list.push({
-        key: norm,
-        persona: getWorkerPersona(norm),
-      });
+      keys.push(norm);
     }
-    return list;
+    return keys.join("\0");
   }, [showChillBackdrop, byBucket.running]);
+
+  const workingBackdropMonsters = useMemo<WorkingBackdropMonster[]>(() => {
+    if (!runningWorktreeSig) return EMPTY_BACKDROP_MONSTERS;
+    return runningWorktreeSig.split("\0").map((norm) => ({
+      key: norm,
+      persona: getWorkerPersona(norm),
+    }));
+  }, [runningWorktreeSig]);
 
   const enterAnimClass = exitingCard
     ? ""
@@ -683,12 +709,15 @@ export const ZenModeView = React.memo(function ZenModeView() {
           peekSceneryOnly={peekSceneryOnly}
           teamEnabled={teamEnabled}
           reviewSummary={reviewSummary}
+          visibleAuthoredReviews={visibleAuthoredReviews}
+          autoReviewJobs={autoReviewJobs}
           onPeekSession={handlePeekRunning}
           onEditSession={handleEditRunning}
-          onStartDispatch={(pid) => openZenDispatch(pid ?? null)}
+          onStartDispatch={handleStartDispatchFromBriefing}
           onOpenReviews={openZenReviews}
-          onOpenRecap={() => setRecapOpen(true)}
-          onOpenRadar={() => setViewMode("radar")}
+          onOpenManualReview={handleOpenManualModal}
+          onOpenRecap={handleOpenRecapModal}
+          onOpenRadar={handleOpenRadar}
         />
       ) : (
         <div className="flex-1 min-h-0 flex items-center justify-center relative">

@@ -192,3 +192,28 @@
 :root[data-jjdr-idle="true"] .zen-orbit-spin {
   animation-play-state: paused !important;
 }
+
+/* Zero-Blur breathing translucent surfaces for Scenic Time to Chill HUD */
+.zen-chill-glass-card {
+  background-color: rgba(10, 16, 30, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.zen-chill-glass-card:hover,
+.zen-chill-glass-card:focus-visible {
+  background-color: rgba(12, 20, 38, 0.88);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.zen-chill-glass-dock {
+  background-color: rgba(10, 16, 30, 0.64);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 32px -12px rgba(4, 8, 22, 0.65);
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.zen-chill-glass-dock:hover {
+  background-color: rgba(12, 20, 38, 0.86);
+  border-color: rgba(255, 255, 255, 0.24);
+}

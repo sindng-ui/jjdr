@@ -1,13 +1,42 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GitPullRequest, Radar, Send } from "lucide-react";
-import type { EnrichedSession } from "../../types/domain";
+import type {
+  AutoMissionInfo,
+  AutoReviewJob,
+  EnrichedSession,
+  ReviewRequestWithAssignments,
+  WorktreeCardMeta,
+} from "../../types/domain";
 import type { ZenDispatchProjectSummary } from "../../utils/zenDispatch";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
+import {
+  buildChillOutgoingSummary,
+  classifyChillWorkingSessions,
+  readStoredChillHudDensity,
+  writeStoredChillHudDensity,
+  type ChillHudDensity,
+  type ChillOutgoingSummary,
+  type ChillWorkingCategory,
+  type ClassifiedWorkingItem,
+} from "../../utils/zenChillOverview";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { normalizePath } from "../../workers/dashboardLogic";
-import { ZenRunningMissionCard } from "./ZenRunningMissionCard";
+import { ZenChillOutgoingStrip } from "./ZenChillOutgoingStrip";
+import { ZenChillWorkingBoard } from "./ZenChillWorkingBoard";
 import { ZenScenicEmptyHud } from "./ZenScenicEmptyHud";
+
+const EMPTY_AUTO_BY_WORKTREE: Record<string, AutoReviewJob> = {};
+const EMPTY_AUTHORED_BY_PR: Record<number, ReviewRequestWithAssignments[]> = {};
+const EMPTY_AUTHORED_BY_BRANCH: Record<string, ReviewRequestWithAssignments[]> = {};
+const EMPTY_WORKTREE_META: Record<string, WorktreeCardMeta> = {};
+const EMPTY_AUTO_MISSION: Record<string, AutoMissionInfo> = {};
+const EMPTY_OUTGOING_SUMMARY: ChillOutgoingSummary = {
+  active: [],
+  completed: [],
+  completedTodayCount: 0,
+  attentionCount: 0,
+  totalCount: 0,
+};
 
 const BURST_PARTICLES: ReadonlyArray<{
   bx: string;
@@ -36,10 +65,13 @@ interface ZenEmptyBriefingProps {
   peekSceneryOnly?: boolean;
   teamEnabled?: boolean;
   reviewSummary?: TeamReviewsSummary | null;
+  visibleAuthoredReviews?: ReviewRequestWithAssignments[];
+  autoReviewJobs?: AutoReviewJob[];
   onPeekSession: (session: EnrichedSession) => void;
   onEditSession?: (session: EnrichedSession) => void;
   onStartDispatch: (projectId?: string | null) => void;
   onOpenReviews?: () => void;
+  onOpenManualReview?: () => void;
   onOpenRecap: () => void;
   onOpenRadar: () => void;
 }
@@ -59,30 +91,123 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   peekSceneryOnly = false,
   teamEnabled = false,
   reviewSummary = null,
+  visibleAuthoredReviews = [],
+  autoReviewJobs = [],
   onPeekSession,
   onEditSession,
   onStartDispatch,
   onOpenReviews,
+  onOpenManualReview,
   onOpenRecap,
   onOpenRadar,
 }: ZenEmptyBriefingProps) {
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
-  const autoMissionByWorktree = useAppStore((s) => s.autoMissionByWorktree);
+  const worktreeMeta = useAppStore((s) => s.worktreeMeta) ?? EMPTY_WORKTREE_META;
+  const autoMissionByWorktree =
+    useAppStore((s) => s.autoMissionByWorktree) ?? EMPTY_AUTO_MISSION;
+  const autoReviewJobsByWorktree = useAppStore((s) =>
+    teamEnabled ? s.autoReviewJobsByWorktree : EMPTY_AUTO_BY_WORKTREE
+  );
+  const authoredReviewsByPr = useAppStore((s) =>
+    teamEnabled ? s.authoredReviewsByPr : EMPTY_AUTHORED_BY_PR
+  );
+  const authoredReviewsByBranch = useAppStore((s) =>
+    teamEnabled ? s.authoredReviewsByBranch : EMPTY_AUTHORED_BY_BRANCH
+  );
+
   const runningCount = runningCards.length;
   const hasRunning = runningCount > 0;
   const [celebrating, setCelebrating] = useState(false);
-  // Lightweight 15s tick only while workers are actively running so progress bars & color stages advance cleanly
+  const [hudDensity, setHudDensity] = useState<ChillHudDensity>(() =>
+    readStoredChillHudDensity()
+  );
+  const [classicFilter, setClassicFilter] = useState<
+    "all" | ChillWorkingCategory
+  >("all");
+  const [scenicTrayOpen, setScenicTrayOpen] = useState(false);
+  // Lightweight 15s tick only while worker cards are visibly mounted so progress bars & color stages advance cleanly
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const prevMyPrRef = useRef<ClassifiedWorkingItem[]>([]);
+
+  const handleToggleHudDensity = useCallback(() => {
+    setHudDensity((prev) => {
+      const next: ChillHudDensity = prev === "compact" ? "ambient" : "compact";
+      writeStoredChillHudDensity(next);
+      return next;
+    });
+  }, []);
+
+  const workingBuckets = useMemo(
+    () =>
+      classifyChillWorkingSessions({
+        runningCards,
+        worktreeMeta,
+        autoMissionByWorktree,
+        autoReviewJobs,
+        autoReviewJobsByWorktree,
+        authoredReviewsByPr,
+        authoredReviewsByBranch,
+      }),
+    [
+      runningCards,
+      worktreeMeta,
+      autoMissionByWorktree,
+      autoReviewJobs,
+      autoReviewJobsByWorktree,
+      authoredReviewsByPr,
+      authoredReviewsByBranch,
+    ]
+  );
+
+  // Preserve previous `myPr` reference when unrelated (`Other` / `Auto-Review`) sessions stream output
+  const stableMyPr = useMemo(() => {
+    const prev = prevMyPrRef.current;
+    const next = workingBuckets.myPr;
+    if (
+      prev.length === next.length &&
+      prev.every(
+        (item, i) =>
+          item.session === next[i].session &&
+          item.authoredReview === next[i].authoredReview &&
+          item.prNumber === next[i].prNumber &&
+          item.prUrl === next[i].prUrl
+      )
+    ) {
+      return prev;
+    }
+    prevMyPrRef.current = next;
+    return next;
+  }, [workingBuckets.myPr]);
+
+  // Anchor outgoing completion count to local midnight so 15s progress ticks never recompute outgoingSummary
+  const localDayAnchorMs = useMemo(() => {
+    const d = new Date(nowMs);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  }, [nowMs]);
+
+  const outgoingSummary = useMemo(
+    () =>
+      teamEnabled
+        ? buildChillOutgoingSummary(
+            visibleAuthoredReviews,
+            stableMyPr,
+            localDayAnchorMs
+          )
+        : EMPTY_OUTGOING_SUMMARY,
+    [teamEnabled, visibleAuthoredReviews, stableMyPr, localDayAnchorMs]
+  );
+
+  const needsLiveClock =
+    hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen);
 
   useEffect(() => {
-    if (!hasRunning) return;
+    if (!needsLiveClock) return;
     setNowMs(Date.now());
     const id = setInterval(() => {
       if (document.hidden || useUiStore.getState().mainInBackground) return;
       setNowMs(Date.now());
     }, 15_000);
     return () => clearInterval(id);
-  }, [hasRunning]);
+  }, [needsLiveClock]);
 
   useEffect(() => {
     if (celebrateNonce <= 0) return;
@@ -95,6 +220,11 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     return (
       <ZenScenicEmptyHud
         runningCards={runningCards}
+        workingBuckets={workingBuckets}
+        outgoingSummary={outgoingSummary}
+        worktreeMeta={worktreeMeta}
+        autoMissionByWorktree={autoMissionByWorktree}
+        hudDensity={hudDensity}
         idleCount={idleCount}
         clearedToday={clearedToday}
         nowMs={nowMs}
@@ -103,20 +233,30 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         peekSceneryOnly={peekSceneryOnly}
         teamEnabled={teamEnabled}
         reviewSummary={reviewSummary}
+        onToggleHudDensity={handleToggleHudDensity}
+        onAmbientWorkingTrayChange={setScenicTrayOpen}
         onPeekSession={onPeekSession}
         onEditSession={onEditSession}
         onStartDispatch={onStartDispatch}
         onOpenReviews={onOpenReviews}
+        onOpenManualReview={onOpenManualReview}
         onOpenRecap={onOpenRecap}
         onOpenRadar={onOpenRadar}
       />
     );
   }
 
+  const hasWideContent =
+    hasRunning ||
+    workingBuckets.pendingAutoReviewJobs.length > 0 ||
+    (teamEnabled && outgoingSummary.totalCount > 0);
+
   return (
     <div className="flex-1 h-full min-h-0 overflow-y-auto flex items-center justify-center p-8">
       <div
-        className="zen-anim-rise w-full max-w-2xl rounded-[26px] p-8 text-center space-y-6"
+        className={`zen-anim-rise w-full ${
+          hasWideContent ? "max-w-4xl" : "max-w-2xl"
+        } rounded-[26px] p-8 text-center space-y-6`}
         style={{
           background: "var(--card-bg)",
           border: "1px solid var(--card-border)",
@@ -314,41 +454,32 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
           </button>
         </div>
 
-        {/* Live Running Mini Briefing Cards (click or Ctrl+N to peek right terminal) */}
-        {hasRunning && (
-          <div className="space-y-2 text-left">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <span
-                className="text-[11px] font-semibold"
-                style={{ color: "var(--text-faint)" }}
-              >
-                Active Missions (Click or Ctrl+N to peek terminal)
-              </span>
-              <span
-                className="text-[10px] font-mono-code"
-                style={{ color: "var(--text-faint)" }}
-              >
-                Ctrl+N · Cycle
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {runningCards.slice(0, 6).map((s) => {
-                const normWt = normalizePath(s.worktreePath);
-                return (
-                  <ZenRunningMissionCard
-                    key={`${s.projectId ?? "ext"}::${s.worktreePath}::${s.address}`}
-                    session={s}
-                    cardMeta={worktreeMeta[normWt]}
-                    autoMission={autoMissionByWorktree[normWt]}
-                    nowMs={nowMs}
-                    isPeeking={peekingAddress === s.address}
-                    onPeek={onPeekSession}
-                    onEdit={onEditSession}
-                  />
-                );
-              })}
-            </div>
-          </div>
+        {/* Outgoing Auto-Review Core Status Strip */}
+        {teamEnabled && outgoingSummary.totalCount > 0 && (
+          <ZenChillOutgoingStrip
+            summary={outgoingSummary}
+            variant="classic"
+            popoverDirection="down"
+            onPeekSession={onPeekSession}
+            onOpenReviews={onOpenReviews}
+            onOpenManualReview={onOpenManualReview}
+          />
+        )}
+
+        {/* Categorized Working Cards Board (My PR / Auto-Review / Other) */}
+        {(hasRunning || workingBuckets.pendingAutoReviewJobs.length > 0) && (
+          <ZenChillWorkingBoard
+            buckets={workingBuckets}
+            worktreeMeta={worktreeMeta}
+            autoMissionByWorktree={autoMissionByWorktree}
+            nowMs={nowMs}
+            peekingAddress={peekingAddress}
+            variant="classic"
+            activeFilter={classicFilter}
+            onChangeFilter={setClassicFilter}
+            onPeekSession={onPeekSession}
+            onEditSession={onEditSession}
+          />
         )}
 
         {/* Quick Project Dispatch Strip (Zero Radar switching!) */}

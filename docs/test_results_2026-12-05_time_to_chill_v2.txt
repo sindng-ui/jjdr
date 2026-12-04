@@ -1,0 +1,27 @@
+Time to Chill v2 Verification Results (2026-12-05)
+===================================================
+
+1. npm run test (Vitest)
+   - Result: PASS (45 test files passed, 201 tests passed, 0 failed)
+   - New tests: src/utils/zenChillOverview.test.ts (3 tests passed)
+
+2. npm run check:perf (Performance Contracts & Guardrails)
+   - Result: PASS (6 test files passed, 31 tests passed)
+   - Verified: Zero-Blur across all src/, <= 900-line ceiling on all FE/Rust files,
+     subscription isolation (no whole-map subscriptions), BG idle animation pause.
+
+3. npm run check:map (APP_MAP.md Integrity)
+   - Result: PASS (267 mapped entries, docs/app_map/frontend_zen.md: 67 lines / 15.4 KB)
+
+4. npm run build (tsc && vite build)
+   - Result: PASS (0 TypeScript errors, 3355 modules transformed, built in 28.20s)
+
+5. File Line Counts (Ceiling: 900 lines)
+   - src/utils/zenChillOverview.ts: 457 lines
+   - src/utils/zenChillOverview.test.ts: 364 lines
+   - src/components/zen/ZenChillOutgoingStrip.tsx: 531 lines
+   - src/components/zen/ZenChillWorkingBoard.tsx: 476 lines
+   - src/components/zen/ZenRunningMissionCard.tsx: 583 lines
+   - src/components/zen/ZenScenicEmptyHud.tsx: 496 lines
+   - src/components/zen/ZenEmptyBriefing.tsx: 541 lines
+   - src/components/zen/ZenModeView.tsx: 777 lines
