@@ -1,0 +1,31 @@
+JJDR Bugfix (5) & Improvements (9) Verification Results (2026-12-04)
+====================================================================
+
+1. Frontend Unit Tests (`npm run test`)
+   - Result: PASS
+   - Test Files: 44 passed (44)
+   - Tests: 197 passed (197)
+   - New tests included:
+     * src/utils/xtermPaste.test.ts (3 tests)
+     * src/utils/radarAutoReview.test.ts (2 tests)
+     * src/utils/autoReviewTimeout.test.ts (2 tests)
+     * src/store/useUiStore.test.ts (Zen Reviews right-pane close & block guard)
+
+2. Performance Contract Guardrails (`npm run check:perf`)
+   - Result: PASS
+   - Test Files: 6 passed (6)
+   - Tests: 31 passed (31)
+   - Verified: Subscription isolation, bounded maps, Zero-Blur, <= 900 lines per file
+
+3. Architecture Map Integrity (`npm run check:map`)
+   - Result: PASS
+   - Mapped entries: 264 (all links, paths, coverage, and size limits valid)
+
+4. Production Build (`npm run build`: `tsc && vite build`)
+   - Result: PASS (0 TypeScript errors, built in 20.66s)
+
+5. Rust Backend Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS
+   - Tests: 183 passed, 0 failed
+   - New tests included:
+     * herdr::codex_screen::tests (3 tests: approval, question, idle scrollback guard)

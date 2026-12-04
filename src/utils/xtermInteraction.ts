@@ -8,6 +8,7 @@ import {
   isRealPromptSubmission,
   isReservedGlobalShortcut,
 } from "./xtermHelpers";
+import { buildTerminalPastePayload, isAiCliTerminal } from "./xtermPaste";
 
 export interface AttachXtermInteractionDeps {
   term: XTerm;
@@ -119,8 +120,8 @@ export function attachXtermInteractionHandlers({
         void navigator.clipboard
           ?.readText()
           .then((clip) => {
-            if (clip && getActiveChannel() !== null) {
-              term.paste(clip);
+            if (clip) {
+              pasteTextToTerminal(clip);
             }
           })
           .catch(() => {});
@@ -130,11 +131,46 @@ export function attachXtermInteractionHandlers({
     return true;
   });
 
+  const pasteTextToTerminal = (rawText: string) => {
+    const ch = getActiveChannel();
+    if (ch === null || !rawText) return;
+    const addr = getActiveAddress();
+    const termInfo = addr ? useAppStore.getState().terminals[addr] : undefined;
+    const built = buildTerminalPastePayload(rawText, {
+      bracketedPasteMode: Boolean(term.modes?.bracketedPasteMode),
+      isAiCli: isAiCliTerminal(termInfo),
+    });
+    if (!built.payload) return;
+
+    term.scrollToBottom();
+    void writeTerminalInput(ch, built.payload);
+
+    if (addr) {
+      if (typedLineAddr !== addr) {
+        typedLineAddr = addr;
+        typedLineBuf = "";
+      }
+      if (typedLineBuf.length < 512) {
+        const summary = built.sanitizedText.replace(/[\r\n]+/g, " ");
+        typedLineBuf = (typedLineBuf + summary).slice(0, 512);
+      }
+    }
+
+    if (built.lineCount >= 20 || rawText.length >= 500) {
+      showToast(`Pasted ${built.lineCount} lines`, "info", 1200);
+    }
+  };
+
   const onPasteCapture = (ev: ClipboardEvent) => {
     const ch = getActiveChannel();
     if (ch === null) return;
     const plainText = ev.clipboardData?.getData("text/plain") ?? "";
-    if (plainText.length > 0) return;
+    if (plainText.length > 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      pasteTextToTerminal(plainText);
+      return;
+    }
 
     const items = ev.clipboardData?.items;
     const hasImage =
@@ -201,20 +237,28 @@ export function attachXtermInteractionHandlers({
       typedLineBuf = "";
     }
 
-    let payload = data;
-    if (payload.startsWith("\x1b[200~")) {
-      payload = payload.replace(/^\x1b\[200~/, "").replace(/\x1b\[201~$/, "");
-    } else if (payload.startsWith("\x1b")) {
+    if (data.startsWith("\x1b[200~")) {
+      // Bracketed paste: never treat embedded newlines as prompt submissions.
+      const stripped = data
+        .replace(/^\x1b\[200~/, "")
+        .replace(/\x1b\[201~$/, "")
+        .replace(/[\r\n]+/g, " ");
+      if (typedLineBuf.length < 512) {
+        typedLineBuf = (typedLineBuf + stripped).slice(0, 512);
+      }
+      return;
+    }
+    if (data.startsWith("\x1b")) {
       return;
     }
 
-    for (let i = 0; i < payload.length; i++) {
-      const ch = payload[i];
-      const code = payload.charCodeAt(i);
+    let submittedPrompt: string | null = null;
+    for (let i = 0; i < data.length; i++) {
+      const ch = data[i];
+      const code = data.charCodeAt(i);
       if (ch === "\r" || ch === "\n") {
         if (isRealPromptSubmission(typedLineBuf)) {
-          useUiStore.getState().recordTerminalSubmit(addr);
-          useAppStore.getState().recordTerminalPromptMission(addr, typedLineBuf);
+          submittedPrompt = typedLineBuf;
         }
         typedLineBuf = "";
       } else if (code === 0x7f || code === 0x08) {
@@ -225,6 +269,15 @@ export function attachXtermInteractionHandlers({
         if (typedLineBuf.length < 512) {
           typedLineBuf += ch;
         }
+      }
+    }
+    if (submittedPrompt !== null) {
+      useUiStore.getState().recordTerminalSubmit(addr);
+      const app = useAppStore.getState();
+      app.recordTerminalPromptMission(addr, submittedPrompt);
+      const liveTerm = app.terminals[addr];
+      if (liveTerm && liveTerm.turn > 0) {
+        app.acknowledgeTurn(addr, liveTerm.turn);
       }
     }
   });

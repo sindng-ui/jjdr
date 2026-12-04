@@ -16,7 +16,7 @@ use crate::team::github_api_types::canonical_host_key;
 use crate::team::types::split_normalized_repo;
 
 const MAX_ETAG_CACHE_ENTRIES: usize = 512;
-const MAX_REVIEW_PAGES: u8 = 3;
+const MAX_REVIEW_PAGES: u8 = 10;
 
 /// In-process HTTP client for GitHub / GHE REST APIs with ETag (`If-None-Match` -> `304`) caching
 /// and zero subprocess overhead per poll tick.

@@ -390,6 +390,7 @@ pub async fn interrupt_terminal(
         .await
         .map_err(|e| e.to_string())?;
     state.hub.notify_gemini_user_interrupted(&address, false).await;
+    state.hub.notify_codex_user_input(&address).await;
     Ok(())
 }
 
@@ -410,6 +411,35 @@ pub async fn kill_terminal(
             .await;
     }
     Ok(())
+}
+
+/// Terminates and removes all AI & shell terminals across all worktrees
+/// without deleting any git worktrees, branches, or files on disk.
+#[tauri::command]
+pub async fn kill_all_terminals(state: State<'_, AppState>) -> Result<usize, String> {
+    let (all_addrs, live_count) = {
+        let map = state.hub.terminals.read().await;
+        let live = map.values().filter(|t| t.state == "live").count();
+        let addrs: Vec<String> = map.keys().cloned().collect();
+        (addrs, live)
+    };
+
+    state.attach.detach_all(&state.stream_herdr).await;
+
+    if !all_addrs.is_empty() {
+        let mut set = tokio::task::JoinSet::new();
+        for addr in all_addrs {
+            let h = state.herdr.clone();
+            set.spawn(async move {
+                let _ = h.call("terminal.kill", json!({ "terminal": addr })).await;
+                let _ = h.call("terminal.rm", json!({ "terminal": addr })).await;
+            });
+        }
+        while set.join_next().await.is_some() {}
+    }
+
+    state.hub.sync_terminals_now(&state.herdr).await;
+    Ok(live_count)
 }
 
 #[tauri::command]

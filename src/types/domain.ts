@@ -402,6 +402,7 @@ export interface PersistedUiState {
   attached_terminal?: string | null;
   active_group: string;
   ack_turns: Record<string, number>;
+  acked_snapshots?: Record<string, AckedSessionSnapshot>;
   queued_prompts: Record<string, string[]>;
   last_agent_by_worktree: Record<string, string[]>;
   terminal_width_px?: number | null;

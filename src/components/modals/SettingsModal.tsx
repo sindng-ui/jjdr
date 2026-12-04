@@ -84,16 +84,24 @@ export const SettingsModal = React.memo(function SettingsModal() {
   const [activeTab, setActiveTab] = useState<SettingsTabId>("appearance");
   const [draft, setDraft] = useState<AppSettings>(current);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (open) {
       setActiveTab(requestedTab);
+    }
+  }, [open, requestedTab]);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      const latest = useAppStore.getState().settings;
       setDraft({
-        ...current,
-        team: normalizeTeamSettings(current.team),
+        ...latest,
+        team: normalizeTeamSettings(latest.team),
       });
     }
-  }, [open, requestedTab, current]);
+    wasOpenRef.current = open;
+  }, [open]);
 
   useEffect(() => {
     if (!open || !scrollTarget) return;

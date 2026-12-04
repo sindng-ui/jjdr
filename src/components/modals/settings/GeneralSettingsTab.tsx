@@ -10,6 +10,7 @@ import {
 } from "../../../utils/bgOverlay";
 import { SymbolIndexSettingsSection } from "./SymbolIndexSettingsSection";
 import { PerformanceSettingsSection } from "./PerformanceSettingsSection";
+import { SessionMaintenanceSection } from "./SessionMaintenanceSection";
 import type {
   AppSettings,
   BgOverlayPosition,
@@ -419,6 +420,8 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
           </div>
         )}
       </div>
+
+      <SessionMaintenanceSection />
     </div>
   );
 });

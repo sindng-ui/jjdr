@@ -58,7 +58,9 @@ const ZenChillBackdropCanvas = lazy(() =>
 
 function sessionReadyStamp(s: EnrichedSession): string {
   const digest = computeSessionDigest(s.terminal, s.previewLines);
-  return `${s.address}:${s.terminal.turn}:${s.terminal.status?.state ?? ""}:${digest}`;
+  const st = s.terminal.status?.state ?? "";
+  const statusMs = st === "blocked" ? `:${s.terminal.status_ms ?? 0}` : "";
+  return `${s.address}:${s.terminal.turn}:${st}${statusMs}:${digest}`;
 }
 
 export const ZenModeView = React.memo(function ZenModeView() {

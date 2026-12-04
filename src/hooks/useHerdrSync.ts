@@ -27,6 +27,7 @@ import {
   showBgOverlay,
   updateTraySummary,
 } from "../services/tauriBridge";
+import { listenWorktreeBatchTeardownResult } from "../services/tauriMaintenanceBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import type { StateBatchPayload } from "../types/domain";
@@ -128,23 +129,33 @@ export function useHerdrSync() {
         }
       }
 
-      // If currently attached terminal just finished (e.g. user ran `exit` in PowerShell tab),
-      // switch gracefully to another live tab in the same worktree before closing the drawer.
+      // If currently attached terminal just finished or was removed (e.g. `exit` or worktree teardown),
+      // switch gracefully to another live tab in the same worktree unless that worktree is being removed.
       const curAttached = useUiStore.getState().attachedAddress;
       if (curAttached) {
         const updated = batch.terminals.find((t) => t.address === curAttached);
-        if (updated && updated.state !== "live") {
-          const allSessions = useAppStore.getState().computed.allSessions;
+        const wasRemoved = batch.removed_addresses.includes(curAttached);
+        if (wasRemoved || (updated && updated.state !== "live")) {
+          const appState = useAppStore.getState();
+          const allSessions = appState.computed.allSessions;
           const current =
             allSessions.find((s) => s.address === curAttached) ?? null;
-          const siblings = getWorktreeLiveSessions(allSessions, current).filter(
-            (s) => s.address !== curAttached
+          const normWt = current ? normalizePath(current.worktreePath) : "";
+          const isRemovingWorktree = Boolean(
+            normWt && appState.removingWorktreePaths[normWt]
           );
-          if (siblings.length > 0) {
-            useUiStore.getState().setSelectedAddress(siblings[0].address);
-            useUiStore.getState().setAttachedAddress(siblings[0].address);
+          if (isRemovingWorktree) {
+            useUiStore.getState().closeTerminalDrawer();
           } else {
-            useUiStore.getState().setAttachedAddress(null);
+            const siblings = getWorktreeLiveSessions(allSessions, current).filter(
+              (s) => s.address !== curAttached
+            );
+            if (siblings.length > 0) {
+              useUiStore.getState().setSelectedAddress(siblings[0].address);
+              useUiStore.getState().setAttachedAddress(siblings[0].address);
+            } else {
+              useUiStore.getState().setAttachedAddress(null);
+            }
           }
         }
       }
@@ -216,8 +227,19 @@ export function useHerdrSync() {
 
     const bootstrap = async () => {
       try {
-        // Subscribe to state batches FIRST so we never miss the supervisor's initial connect event!
-        unlisten = await listenStateBatch(handleBatch);
+        let hydrated = false;
+        const bufferedBatches: StateBatchPayload[] = [];
+        const onIncomingBatch = (batch: StateBatchPayload) => {
+          if (!hydrated) {
+            bufferedBatches.push(batch);
+            return;
+          }
+          handleBatch(batch);
+        };
+
+        // Subscribe to state batches FIRST so we never miss the supervisor's initial connect event,
+        // but buffer until persisted ackTurns/ackedSnapshots are hydrated to avoid false startup stamps.
+        unlisten = await listenStateBatch(onIncomingBatch);
         if (!active) {
           unlisten();
           return;
@@ -233,11 +255,13 @@ export function useHerdrSync() {
           projects: bundle.projects,
           settings: bundle.settings,
           ackTurns: bundle.ui_state.ack_turns ?? {},
+          ackedSnapshots: bundle.ui_state.acked_snapshots ?? {},
           queuedPrompts: bundle.ui_state.queued_prompts ?? {},
           lastAgentByWorktree: bundle.ui_state.last_agent_by_worktree ?? {},
           worktreeMeta: bundle.ui_state.worktree_meta ?? {},
           worktreeOrderByProject: bundle.ui_state.worktree_order_by_project ?? {},
         });
+        hydrated = true;
 
         const ui = useUiStore.getState();
         // Keep Splash visible until the first connected snapshot computes and routes to Dispatch or Inbox.
@@ -258,7 +282,13 @@ export function useHerdrSync() {
           pendingAttachedRef.current = bundle.ui_state.attached_terminal;
         }
 
+        useAppStore.getState().syncIdleBaselineAckTurns(initialBatch.terminals);
         handleBatch(initialBatch);
+        for (const buffered of bufferedBatches) {
+          useAppStore.getState().syncIdleBaselineAckTurns(buffered.terminals);
+          handleBatch(buffered);
+        }
+        bufferedBatches.length = 0;
 
         // If supervisor was still handshaking during initial call, re-pull snapshot once after 800ms
         if (!initialBatch.health.connected) {
@@ -533,6 +563,27 @@ export function useHerdrSync() {
             .getState()
             .showToast(
               `Worktree '${ev.branch_name}' 삭제 실패: ${ev.error ?? "알 수 없는 오류"}`,
+              "error",
+              6000
+            );
+        }
+      }),
+      listenWorktreeBatchTeardownResult((ev) => {
+        const normPaths = ev.items.map((it) => normalizePath(it.worktree_path));
+        useAppStore
+          .getState()
+          .finishWorktreesRemovingBatch(normPaths, ev.worktrees_by_project ?? {});
+        const okCount = ev.items.filter((it) => it.ok).length;
+        const failItems = ev.items.filter((it) => !it.ok);
+        if (failItems.length === 0) {
+          useUiStore
+            .getState()
+            .showToast(`${okCount}개 Worktree 일괄 삭제 완료`, "success", 3200);
+        } else {
+          useUiStore
+            .getState()
+            .showToast(
+              `일괄 삭제 완료: 성공 ${okCount}개 · 실패 ${failItems.length}개 (${failItems[0]?.error ?? "오류"})`,
               "error",
               6000
             );

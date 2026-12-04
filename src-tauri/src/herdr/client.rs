@@ -52,6 +52,7 @@ struct EarlyFrameBuffer {
 
 struct ActiveConnection {
     tx: mpsc::UnboundedSender<Frame>,
+    data_tx: mpsc::UnboundedSender<Frame>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>>,
     channels: Arc<RwLock<HashMap<u32, mpsc::UnboundedSender<Frame>>>>,
     early_frames: Arc<Mutex<EarlyFrameBuffer>>,
@@ -255,7 +256,8 @@ impl HerdrClient {
             return Err(HerdrError::Protocol(msg));
         }
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<Frame>();
+        let (tx, mut ctrl_rx) = mpsc::unbounded_channel::<Frame>();
+        let (data_tx, mut data_rx) = mpsc::unbounded_channel::<Frame>();
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let channels: Arc<RwLock<HashMap<u32, mpsc::UnboundedSender<Frame>>>> =
@@ -266,15 +268,31 @@ impl HerdrClient {
 
         let active = Arc::new(ActiveConnection {
             tx,
+            data_tx,
             pending: pending.clone(),
             channels: channels.clone(),
             early_frames: early_frames.clone(),
             child: child_arc.clone(),
         });
 
-        // Writer loop
+        // Writer loop: prioritize control frames (Credit/Resize/Focus/Close/RPC) over bulk PTY Data
+        // so large clipboard pastes never head-of-line block output backpressure credits.
         tokio::spawn(async move {
-            while let Some(frame) = rx.recv().await {
+            loop {
+                let next_frame = tokio::select! {
+                    biased;
+                    ctrl = ctrl_rx.recv() => match ctrl {
+                        Some(f) => Some(f),
+                        None => data_rx.recv().await,
+                    },
+                    data = data_rx.recv() => match data {
+                        Some(f) => Some(f),
+                        None => ctrl_rx.recv().await,
+                    },
+                };
+                let Some(frame) = next_frame else {
+                    break;
+                };
                 if let Err(err) = write_frame(&mut stdin, &frame).await {
                     warn!("herdr framed writer ended: {}", err);
                     break;
@@ -410,8 +428,13 @@ impl HerdrClient {
             .await
             .clone()
             .ok_or(HerdrError::NotConnected)?;
-        active
-            .tx
+        let is_bulk_data = frame.kind == FrameKind::Data && frame.channel != RPC_CHANNEL;
+        let target_tx = if is_bulk_data {
+            &active.data_tx
+        } else {
+            &active.tx
+        };
+        target_tx
             .send(frame)
             .map_err(|_| HerdrError::NotConnected)
     }

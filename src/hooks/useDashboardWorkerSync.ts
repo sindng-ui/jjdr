@@ -36,6 +36,7 @@ function buildUiPersistPayload(
     attached_terminal: ui.attachedAddress,
     active_group: ui.activeGroup,
     ack_turns: app.ackTurns,
+    acked_snapshots: app.ackedSnapshots,
     queued_prompts: app.queuedPrompts,
     last_agent_by_worktree: app.lastAgentByWorktree,
     terminal_width_px: ui.terminalWidthPx,
@@ -291,6 +292,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       activeGroup: initUi.activeGroup,
       terminalWidthPx: initUi.terminalWidthPx,
       ackTurns: initApp.ackTurns,
+      ackedSnapshots: initApp.ackedSnapshots,
       queuedPrompts: initApp.queuedPrompts,
       lastAgentByWorktree: initApp.lastAgentByWorktree,
       worktreeMeta: initApp.worktreeMeta,
@@ -313,6 +315,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           activeGroup: ui.activeGroup,
           terminalWidthPx: ui.terminalWidthPx,
           ackTurns: app.ackTurns,
+          ackedSnapshots: app.ackedSnapshots,
           queuedPrompts: app.queuedPrompts,
           lastAgentByWorktree: app.lastAgentByWorktree,
           worktreeMeta: app.worktreeMeta,
@@ -321,13 +324,16 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         return;
       }
 
+      const ackChanged =
+        prevUiPersistRefs.ackTurns !== app.ackTurns ||
+        prevUiPersistRefs.ackedSnapshots !== app.ackedSnapshots;
       const changed =
         prevUiPersistRefs.viewMode !== ui.viewMode ||
         prevUiPersistRefs.selectedAddress !== ui.selectedAddress ||
         prevUiPersistRefs.attachedAddress !== ui.attachedAddress ||
         prevUiPersistRefs.activeGroup !== ui.activeGroup ||
         prevUiPersistRefs.terminalWidthPx !== ui.terminalWidthPx ||
-        prevUiPersistRefs.ackTurns !== app.ackTurns ||
+        ackChanged ||
         prevUiPersistRefs.queuedPrompts !== app.queuedPrompts ||
         prevUiPersistRefs.lastAgentByWorktree !== app.lastAgentByWorktree ||
         prevUiPersistRefs.worktreeMeta !== app.worktreeMeta ||
@@ -342,17 +348,18 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         activeGroup: ui.activeGroup,
         terminalWidthPx: ui.terminalWidthPx,
         ackTurns: app.ackTurns,
+        ackedSnapshots: app.ackedSnapshots,
         queuedPrompts: app.queuedPrompts,
         lastAgentByWorktree: app.lastAgentByWorktree,
         worktreeMeta: app.worktreeMeta,
         worktreeOrderByProject: app.worktreeOrderByProject,
       };
 
-      if (uiSaveTimer) {
-        clearTimeout(uiSaveTimer);
-      }
-      uiSaveTimer = setTimeout(() => {
-        uiSaveTimer = null;
+      const flushNow = () => {
+        if (uiSaveTimer) {
+          clearTimeout(uiSaveTimer);
+          uiSaveTimer = null;
+        }
         const curApp = useAppStore.getState();
         const curUi = useUiStore.getState();
         if (!curApp.hydrated) return;
@@ -361,7 +368,17 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         if (sig === lastSavedUiJson) return;
         lastSavedUiJson = sig;
         void saveUiState(payload).catch(() => {});
-      }, UI_STATE_SAVE_DEBOUNCE_MS);
+      };
+
+      if (ackChanged) {
+        flushNow();
+        return;
+      }
+
+      if (uiSaveTimer) {
+        clearTimeout(uiSaveTimer);
+      }
+      uiSaveTimer = setTimeout(flushNow, UI_STATE_SAVE_DEBOUNCE_MS);
     };
 
     // Initial computation on mount
@@ -402,7 +419,23 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       dispatchFullOrDelta(debouncedSearch);
     }, 30_000);
 
+    const onBeforeUnload = () => {
+      if (!uiSaveTimer) return;
+      clearTimeout(uiSaveTimer);
+      uiSaveTimer = null;
+      const curApp = useAppStore.getState();
+      const curUi = useUiStore.getState();
+      if (!curApp.hydrated) return;
+      const payload = buildUiPersistPayload(curApp, curUi);
+      const sig = JSON.stringify(payload);
+      if (sig === lastSavedUiJson) return;
+      lastSavedUiJson = sig;
+      void saveUiState(payload).catch(() => {});
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+
     return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
       unsubApp();
       unsubUi();
       clearInterval(tick);

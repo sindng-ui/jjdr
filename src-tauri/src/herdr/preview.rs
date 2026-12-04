@@ -73,6 +73,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                         last_raw_sig.insert(addr.clone(), sig);
 
                         hub.apply_gemini_screen_fallback(&addr, &read_res.text).await;
+                        hub.apply_codex_screen_fallback(&addr, &read_res.text).await;
                         let lines = extract_preview_lines(&read_res.text, 16);
                         hub.update_preview_if_changed(addr, lines).await;
                     }

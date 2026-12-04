@@ -148,6 +148,34 @@ pub fn detect_folder_trust_prompt(
     status_msg: Option<&str>,
     preview_lines: &[String],
 ) -> bool {
+    let has_security_warning = |raw: &str| -> bool {
+        let lower = raw.to_ascii_lowercase();
+        lower.contains("critical security warning")
+            || lower.contains("security warning")
+            || lower.contains("untrusted command flags")
+            || lower.contains("build file modification")
+            || lower.contains("caution: build configuration")
+            || lower.contains("deceptive url")
+            || lower.contains("prompt injection")
+            || lower.contains("policies detected")
+    };
+
+    if let Some(msg) = status_msg {
+        if has_security_warning(msg) {
+            return false;
+        }
+    }
+    let warn_start = preview_lines.len().saturating_sub(20);
+    for line in &preview_lines[warn_start..] {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('+') || trimmed.starts_with('-') {
+            continue;
+        }
+        if has_security_warning(trimmed) {
+            return false;
+        }
+    }
+
     let matches_trust = |raw: &str| -> bool {
         let lower = raw.to_ascii_lowercase();
         lower.contains("do you trust")

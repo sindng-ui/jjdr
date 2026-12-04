@@ -367,7 +367,10 @@ export function useGlobalShortcuts() {
           if (ui.viewMode !== "zen") {
             ui.setViewMode("zen");
             ui.returnToZenInbox();
-          } else if (ui.zenModeTab === "dispatch") {
+          } else if (
+            ui.zenModeTab === "dispatch" ||
+            ui.zenModeTab === "reviews"
+          ) {
             ui.returnToZenInbox();
           } else {
             ui.openZenDispatch();

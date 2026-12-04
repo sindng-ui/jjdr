@@ -61,6 +61,9 @@ pub struct PersistedUiState {
     /// Map of terminal address -> last acknowledged turn number
     #[serde(default)]
     pub ack_turns: HashMap<String, u64>,
+    /// Map of terminal address -> last acknowledged snapshot (persists ack for turn==0 / Gemini)
+    #[serde(default)]
+    pub acked_snapshots: HashMap<String, serde_json::Value>,
     /// Map of terminal address -> queued follow-up prompts waiting for `done`
     #[serde(default)]
     pub queued_prompts: HashMap<String, Vec<String>>,

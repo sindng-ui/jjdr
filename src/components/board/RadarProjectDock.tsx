@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Eye, EyeOff, Layers, Plus } from "lucide-react";
+import { CheckSquare, Eye, EyeOff, Layers, Plus } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 import { reorderProjects } from "../../services/tauriBridge";
 import { usePointerReorder } from "../../hooks/usePointerReorder";
 
@@ -26,6 +27,8 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
   const toggleSelectedProjectId = useUiStore((s) => s.toggleSelectedProjectId);
   const radarQuietStandby = useUiStore((s) => s.radarQuietStandby);
   const toggleRadarQuietStandby = useUiStore((s) => s.toggleRadarQuietStandby);
+  const radarBulkSelectMode = useUiStore((s) => s.radarBulkSelectMode);
+  const toggleRadarBulkSelectMode = useUiStore((s) => s.toggleRadarBulkSelectMode);
   const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -40,13 +43,19 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
       for (const sess of s.computed.allSessions) {
         if (!sess.projectId) continue;
         if (
+          sess.terminal.labels["jjdr.role"] === "auto_review" ||
+          isAutoReviewWorktreePath(sess.worktreePath)
+        ) {
+          continue;
+        }
+        if (
           sess.bucket !== "needs_you" &&
           sess.bucket !== "ready" &&
           sess.bucket !== "running"
         ) {
           continue;
         }
-        const key = `${sess.projectId}::${sess.worktreePath.toLowerCase()}`;
+        const key = `${sess.projectId}::${(sess.worktreePath ?? "").toLowerCase()}`;
         const prev = wtBucket.get(key);
         if (!prev || rank[sess.bucket] > rank[prev]) {
           wtBucket.set(key, sess.bucket);
@@ -69,7 +78,10 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
       }
       return s.projects.map((p) => {
         const c = countsByProj.get(p.id);
-        const totalWt = Math.max(1, (s.worktreesByProject[p.id] ?? []).length);
+        const nonAutoWt = (s.worktreesByProject[p.id] ?? []).filter(
+          (w) => !isAutoReviewWorktreePath(w.path)
+        ).length;
+        const totalWt = Math.max(1, nonAutoWt);
         return `${p.id}|${c?.needs ?? 0}|${c?.ready ?? 0}|${c?.running ?? 0}|${totalWt}`;
       });
     })
@@ -251,8 +263,29 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
         </button>
       </div>
 
-      {/* Right: Quiet Standby Toggle */}
+      {/* Right: Bulk Cleanup + Quiet Standby Toggle */}
       <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={toggleRadarBulkSelectMode}
+          title="여러 Worktree를 체크박스로 한 번에 선택해 일괄 삭제"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+            radarBulkSelectMode ? "jjdr-pill-active" : "jjdr-pill"
+          }`}
+          style={
+            radarBulkSelectMode
+              ? {
+                  background: "var(--action-soft)",
+                  border: "1px solid var(--action-border)",
+                  color: "var(--action-fg)",
+                }
+              : { color: "var(--text-secondary)" }
+          }
+        >
+          <CheckSquare className="w-3.5 h-3.5" />
+          <span>다중 정리</span>
+        </button>
+
         <button
           type="button"
           onClick={toggleRadarQuietStandby}

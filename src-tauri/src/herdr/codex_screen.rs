@@ -1,0 +1,260 @@
+use std::collections::HashMap;
+
+use crate::herdr::protocol::strip_ansi;
+use crate::herdr::types::{Status, Terminal};
+
+/// Minimum cooldown (ms) after a user sends Enter/input to a Codex terminal before
+/// screen-scraping can re-assert a `blocked` overlay (prevents bouncing on stale frames).
+const CODEX_USER_INPUT_SUPPRESS_MS: u64 = 3_000;
+
+#[derive(Debug, Clone)]
+pub struct CodexScreenAnalysis {
+    pub status: Status,
+    pub summary: String,
+}
+
+/// True when the terminal is running OpenAI Codex CLI.
+pub fn is_codex_terminal(t: &Terminal) -> bool {
+    if let Some(agent) = t.labels.get("jjdr.agent") {
+        if agent.to_ascii_lowercase().contains("codex") {
+            return true;
+        }
+    }
+    if let Some(app) = t.status.as_ref().and_then(|s| s.app.as_deref()) {
+        if app.to_ascii_lowercase().contains("codex") {
+            return true;
+        }
+    }
+    if let Some(fg) = t.foreground.as_ref() {
+        if fg.name.to_ascii_lowercase().contains("codex") {
+            return true;
+        }
+    }
+    if let Some(first) = t.argv.first() {
+        if first.to_ascii_lowercase().contains("codex") {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_codex_idle_composer_line(orig: &str) -> bool {
+    let trimmed = orig.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let low = trimmed.to_ascii_lowercase();
+    low.starts_with("› ") && (low.contains("ask codex") || low.contains("write tests") || low.contains("explain this"))
+        || low.contains("? for shortcuts")
+        || low.contains("context left")
+}
+
+/// Layer-2 screen parser for OpenAI Codex CLI interactive approval & `request_user_input` prompts.
+/// Returns `Some(CodexScreenAnalysis)` only when an active interactive prompt is visible near the
+/// bottom of the screen and not superseded by an idle composer below it.
+pub fn analyze_codex_screen(raw_text: &str) -> Option<CodexScreenAnalysis> {
+    let clean = strip_ansi(raw_text);
+    let non_empty: Vec<&str> = clean
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return None;
+    }
+
+    let tail_start = non_empty.len().saturating_sub(24);
+    let tail = &non_empty[tail_start..];
+    let tail_lower: Vec<String> = tail.iter().map(|l| l.to_ascii_lowercase()).collect();
+
+    let last_idle_idx = tail
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, l)| is_codex_idle_composer_line(l))
+        .map(|(i, _)| i);
+
+    let is_approval_line = |l: &str| -> bool {
+        l.contains("would you like to run")
+            || l.contains("would you like to make the following edits")
+            || l.contains("allow command")
+            || l.contains("yes, proceed")
+            || l.contains("approve once")
+            || l.contains("approve and don't ask again")
+            || l.contains("do you trust the contents of this directory")
+            || l.contains("apply patch?")
+            || l.contains("press enter to confirm")
+    };
+
+    let is_question_line = |l: &str| -> bool {
+        l.contains("question 1/")
+            || l.contains("question 2/")
+            || l.contains("question 3/")
+            || l.contains("question 4/")
+            || l.contains("enter to submit")
+            || l.contains("type your answer")
+            || l.contains("select an option")
+            || l.contains("implement this plan?")
+            || l.contains("resume paused goal?")
+    };
+
+    let last_approval_idx = tail_lower
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, l)| is_approval_line(l))
+        .map(|(i, _)| i);
+
+    if let Some(idx) = last_approval_idx {
+        if last_idle_idx.map(|idle| idle > idx).unwrap_or(false) {
+            return None;
+        }
+        let msg: String = tail[idx].chars().take(120).collect();
+        return Some(CodexScreenAnalysis {
+            status: Status {
+                state: "blocked".to_string(),
+                app: Some("codex".to_string()),
+                kind: Some("permission".to_string()),
+                msg: Some(msg.clone()),
+                progress: None,
+                title: None,
+            },
+            summary: msg,
+        });
+    }
+
+    let last_question_idx = tail_lower
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, l)| is_question_line(l))
+        .map(|(i, _)| i);
+
+    if let Some(idx) = last_question_idx {
+        if last_idle_idx.map(|idle| idle > idx).unwrap_or(false) {
+            return None;
+        }
+        let has_interactive_cue = tail_lower.iter().any(|l| {
+            l.contains("enter to submit")
+                || l.contains("esc to cancel")
+                || l.contains("› 1.")
+                || l.contains("> 1.")
+                || l.contains("type your answer")
+        });
+        if !has_interactive_cue {
+            return None;
+        }
+        let msg: String = tail
+            .iter()
+            .find(|l| {
+                let low = l.to_ascii_lowercase();
+                low.contains("question ")
+                    || low.contains("implement this plan?")
+                    || low.contains("resume paused goal?")
+                    || low.contains("select an option")
+                    || low.contains("type your answer")
+            })
+            .copied()
+            .unwrap_or("Codex is waiting for your input")
+            .chars()
+            .take(120)
+            .collect();
+        return Some(CodexScreenAnalysis {
+            status: Status {
+                state: "blocked".to_string(),
+                app: Some("codex".to_string()),
+                kind: Some("question".to_string()),
+                msg: Some(msg.clone()),
+                progress: None,
+                title: None,
+            },
+            summary: msg,
+        });
+    }
+
+    None
+}
+
+/// Lightweight in-memory overlay map for Codex Layer-2 screen-detected `blocked` prompts.
+#[derive(Debug, Default)]
+pub struct CodexScreenState {
+    overrides: HashMap<String, (Status, u64)>,
+    suppress_until_ms: HashMap<String, u64>,
+}
+
+impl CodexScreenState {
+    pub fn apply_screen(&mut self, addr: &str, raw_text: &str, now_ms: u64) -> bool {
+        if let Some(&until) = self.suppress_until_ms.get(addr) {
+            if now_ms < until {
+                return false;
+            }
+        }
+        match analyze_codex_screen(raw_text) {
+            Some(analysis) => {
+                let changed = self
+                    .overrides
+                    .get(addr)
+                    .map(|(prev, _)| prev.state != analysis.status.state || prev.kind != analysis.status.kind || prev.msg != analysis.status.msg)
+                    .unwrap_or(true);
+                if changed {
+                    self.overrides
+                        .insert(addr.to_string(), (analysis.status, now_ms));
+                }
+                changed
+            }
+            None => self.overrides.remove(addr).is_some(),
+        }
+    }
+
+    pub fn clear_on_user_input(&mut self, addr: &str, now_ms: u64) -> bool {
+        self.suppress_until_ms
+            .insert(addr.to_string(), now_ms + CODEX_USER_INPUT_SUPPRESS_MS);
+        self.overrides.remove(addr).is_some()
+    }
+
+    pub fn remove_terminal(&mut self, addr: &str) {
+        self.overrides.remove(addr);
+        self.suppress_until_ms.remove(addr);
+    }
+
+    pub fn overlay_terminal(&self, term: &mut Terminal) {
+        let Some((ov_status, ov_ms)) = self.overrides.get(&term.address) else {
+            return;
+        };
+        // Never clobber an explicit native `blocked` or `error` status from OSC 7501
+        if let Some(st) = term.status.as_ref() {
+            if matches!(st.state.as_str(), "blocked" | "error") {
+                return;
+            }
+        }
+        term.status = Some(ov_status.clone());
+        term.status_ms = Some(*ov_ms);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_codex_approval_prompt() {
+        let screen = "Working on task...\nWould you like to run the following command?\n  git push origin main\n› 1. Yes, proceed (y)\n  2. No, cancel (esc)";
+        let res = analyze_codex_screen(screen).expect("should detect approval");
+        assert_eq!(res.status.state, "blocked");
+        assert_eq!(res.status.kind.as_deref(), Some("permission"));
+    }
+
+    #[test]
+    fn detects_codex_question_prompt() {
+        let screen = "Question 1/2: Which database driver should we use?\n› 1. SQLite\n  2. PostgreSQL\nEnter to submit · Esc to cancel";
+        let res = analyze_codex_screen(screen).expect("should detect question");
+        assert_eq!(res.status.state, "blocked");
+        assert_eq!(res.status.kind.as_deref(), Some("question"));
+    }
+
+    #[test]
+    fn ignores_stale_scrollback_above_idle_composer() {
+        let screen = "Would you like to run the following command?\nYes, proceed (y)\nDone!\n› Ask Codex anything\n? for shortcuts · 92% context left";
+        assert!(analyze_codex_screen(screen).is_none());
+    }
+}

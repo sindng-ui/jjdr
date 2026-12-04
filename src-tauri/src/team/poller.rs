@@ -18,6 +18,8 @@ use crate::team::diagnostics::TeamDiagnosticLog;
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
 #[cfg(not(test))]
+use crate::team::github_api_types::parse_rfc3339_ms;
+#[cfg(not(test))]
 use crate::team::github_api::GhRestIssueComment;
 use crate::team::github_api::{GhRestPull, GithubApiClient};
 #[cfg(not(test))]
@@ -312,21 +314,22 @@ impl GithubReviewPoller {
         }
 
         for repo_url in &watched_repos {
-            let repo_fetch_ok = match self.api.fetch_open_pulls_with_etag(repo_url, true).await {
-                Ok(EtagFetch::NotModified) => {
-                    debug!("GitHub ETag 304 Not Modified for {}", repo_url);
-                    true
-                }
-                Ok(EtagFetch::Modified(pulls)) => {
-                    self.pulls_by_repo.write().await.insert(repo_url.clone(), pulls);
-                    true
-                }
-                Err(err) => {
-                    warn!("GitHub poll error for {}: {}", repo_url, err);
-                    last_error = Some(err);
-                    false
-                }
-            };
+            let (repo_fetch_ok, pulls_fresh) =
+                match self.api.fetch_open_pulls_with_etag(repo_url, true).await {
+                    Ok(EtagFetch::NotModified) => {
+                        debug!("GitHub ETag 304 Not Modified for {}", repo_url);
+                        (true, false)
+                    }
+                    Ok(EtagFetch::Modified(pulls)) => {
+                        self.pulls_by_repo.write().await.insert(repo_url.clone(), pulls);
+                        (true, true)
+                    }
+                    Err(err) => {
+                        warn!("GitHub poll error for {}: {}", repo_url, err);
+                        last_error = Some(err);
+                        (false, false)
+                    }
+                };
 
             let cached_pulls = self
                 .pulls_by_repo
@@ -360,12 +363,41 @@ impl GithubReviewPoller {
                     )
                     .await
                     .unwrap_or_default();
+                    let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+                    let has_newer_review = !pulls_fresh
+                        && reviews.iter().any(|rev| {
+                            rev.submitted_at
+                                .as_deref()
+                                .and_then(parse_rfc3339_ms)
+                                .map(|ts| ts > pr_updated_ms)
+                                .unwrap_or(false)
+                        });
+                    let refreshed_pr = if has_newer_review {
+                        match self.api.fetch_pr_detail(repo_url, pr.number).await {
+                            Ok(fresh_pr) => {
+                                if let Some(list) =
+                                    self.pulls_by_repo.write().await.get_mut(repo_url)
+                                {
+                                    if let Some(slot) =
+                                        list.iter_mut().find(|p| p.number == fresh_pr.number)
+                                    {
+                                        *slot = fresh_pr.clone();
+                                    }
+                                }
+                                Some(fresh_pr)
+                            }
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let effective_pr = refreshed_pr.as_ref().unwrap_or(pr);
                     let issue_comments = self
                         .fetch_pr_issue_comments_cached(repo_url, pr.number)
                         .await;
                     let entry = build_authored_review_entry_with_comments(
                         repo_url,
-                        pr,
+                        effective_pr,
                         &reviews,
                         &issue_comments,
                     );

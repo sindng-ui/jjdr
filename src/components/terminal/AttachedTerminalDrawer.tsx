@@ -28,8 +28,11 @@ import {
 } from "../../utils/terminalSplit";
 import { normalizePath } from "../../workers/dashboardLogic";
 
+import type { PromptPreset } from "../../types/domain";
+
 const MIN_DRAWER_WIDTH_PX = 360;
 const MAX_DRAWER_RATIO = 0.78;
+const EMPTY_PRESETS: PromptPreset[] = [];
 
 export const AttachedTerminalDrawer = React.memo(
   function AttachedTerminalDrawer() {
@@ -59,7 +62,7 @@ export const AttachedTerminalDrawer = React.memo(
     const openSettingsAt = useUiStore((s) => s.openSettingsAt);
     const showToast = useUiStore((s) => s.showToast);
 
-    const promptPresets = useAppStore((s) => s.settings.prompt_presets ?? []);
+    const promptPresets = useAppStore((s) => s.settings.prompt_presets) ?? EMPTY_PRESETS;
     const {
       attachedAddress,
       workspaceSlots,

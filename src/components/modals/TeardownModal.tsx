@@ -7,12 +7,11 @@ import {
   teardownWorktree,
 } from "../../services/tauriBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
+import { cleanupUiForRemovedWorktrees } from "../../utils/teardownUiCleanup";
 
 export const TeardownModal = React.memo(function TeardownModal() {
   const target = useUiStore((s) => s.teardownTarget);
   const setTarget = useUiStore((s) => s.setTeardownTarget);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
   const showToast = useUiStore((s) => s.showToast);
 
   const [deleteBranch, setDeleteBranch] = useState(true);
@@ -31,17 +30,14 @@ export const TeardownModal = React.memo(function TeardownModal() {
     const snap = target;
     const normWt = normalizePath(snap.worktreePath);
 
-    // 1. Detach right terminal drawer & clear selection if it belonged to the deleted worktree
-    if (
-      attachedAddress &&
-      snap.terminalAddresses.includes(attachedAddress)
-    ) {
-      setAttachedAddress(null);
-    }
-    const curSelected = useUiStore.getState().selectedAddress;
-    if (curSelected && snap.terminalAddresses.includes(curSelected)) {
-      useUiStore.getState().setSelectedAddress(null);
-    }
+    // 1. Atomically detach right terminal drawer & clear selection/splits for the deleted worktree
+    const allTerminals = cleanupUiForRemovedWorktrees([
+      {
+        projectId: snap.projectId,
+        worktreePath: snap.worktreePath,
+        terminalAddresses: snap.terminalAddresses,
+      },
+    ]);
 
     // 2. Optimistically hide the worktree card & close modal IMMEDIATELY (0ms UI block)
     useAppStore.getState().markWorktreeRemoving(snap.projectId, normWt);
@@ -55,7 +51,7 @@ export const TeardownModal = React.memo(function TeardownModal() {
       branch_name: snap.branch,
       force,
       delete_branch: deleteBranch,
-      terminal_addresses: snap.terminalAddresses,
+      terminal_addresses: allTerminals,
     }).catch(async (err) => {
       const latest = await listProjectWorktrees(snap.projectId).catch(() => null);
       useAppStore

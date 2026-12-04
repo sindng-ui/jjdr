@@ -280,19 +280,51 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setSelectedAddress: (selectedAddress) => set({ selectedAddress }),
   setHoveredAddress: (hoveredAddress) => set({ hoveredAddress }),
   setAttachedAddress: (attachedAddress) =>
-    set({
-      attachedAddress,
-      terminalDrawerOpen: attachedAddress !== null,
+    set((s) => {
+      if (
+        attachedAddress !== null &&
+        s.viewMode === "zen" &&
+        s.zenModeTab === "reviews"
+      ) {
+        return {
+          attachedAddress: null,
+          terminalDrawerOpen: false,
+        };
+      }
+      return {
+        attachedAddress,
+        terminalDrawerOpen: attachedAddress !== null,
+      };
     }),
   setTerminalDrawerOpen: (terminalDrawerOpen) =>
-    set((s) => ({
-      terminalDrawerOpen,
-      attachedAddress: terminalDrawerOpen ? s.attachedAddress : null,
-    })),
+    set((s) => {
+      if (
+        terminalDrawerOpen &&
+        s.viewMode === "zen" &&
+        s.zenModeTab === "reviews"
+      ) {
+        return {
+          terminalDrawerOpen: false,
+          attachedAddress: null,
+        };
+      }
+      return {
+        terminalDrawerOpen,
+        attachedAddress: terminalDrawerOpen ? s.attachedAddress : null,
+      };
+    }),
   detachToEmptyDrawer: () =>
-    set({
-      attachedAddress: null,
-      terminalDrawerOpen: true,
+    set((s) => {
+      if (s.viewMode === "zen" && s.zenModeTab === "reviews") {
+        return {
+          attachedAddress: null,
+          terminalDrawerOpen: false,
+        };
+      }
+      return {
+        attachedAddress: null,
+        terminalDrawerOpen: true,
+      };
     }),
   closeTerminalDrawer: () =>
     set({
@@ -350,6 +382,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
         zenModeTab === "reviews" ? s.zenReviewSettingsOpen : false,
       zenDispatchStep:
         zenModeTab === "dispatch" ? s.zenDispatchStep : "pick_project",
+      ...(zenModeTab === "reviews"
+        ? { attachedAddress: null, terminalDrawerOpen: false }
+        : {}),
     })),
   setZenReviewSettingsOpen: (zenReviewSettingsOpen) =>
     set({ zenReviewSettingsOpen }),
@@ -373,6 +408,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenReviewSettingsOpen: false,
       zenHiredSolo: null,
       zenHiringState: null,
+      attachedAddress: null,
+      terminalDrawerOpen: false,
     })),
   openZenReviewSettings: () =>
     set((s) => ({
@@ -383,6 +420,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
       settingsOpen: false,
       zenHiredSolo: null,
       zenHiringState: null,
+      attachedAddress: null,
+      terminalDrawerOpen: false,
     })),
   setZenDispatchStep: (zenDispatchStep) =>
     set((s) => ({
@@ -476,6 +515,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setSettingsOpen: (settingsOpen) =>
     set((s) => ({
       settingsOpen,
+      settingsTab: settingsOpen ? s.settingsTab : "appearance",
       settingsScrollTarget: settingsOpen ? s.settingsScrollTarget : null,
     })),
   openSettingsAt: (settingsTab, scrollTarget = null) =>
@@ -555,4 +595,56 @@ export const useUiStore = create<UiStoreState>((set) => ({
   },
   clearToast: () => set({ toast: null }),
   setMainInBackground: (mainInBackground) => set({ mainInBackground }),
+  clearAllTabSplits: () => {
+    writeStoredTabSplits({});
+    set({ tabSplitsByPrimary: {} });
+  },
+  radarBulkSelectMode: false,
+  radarSelectedWorktreeKeys: {},
+  batchTeardownTargets: null,
+  toggleRadarBulkSelectMode: () =>
+    set((s) => ({
+      radarBulkSelectMode: !s.radarBulkSelectMode,
+      radarSelectedWorktreeKeys: s.radarBulkSelectMode ? {} : s.radarSelectedWorktreeKeys,
+    })),
+  toggleRadarBulkWorktree: (cardKey) =>
+    set((s) => {
+      const next = { ...s.radarSelectedWorktreeKeys };
+      if (next[cardKey]) {
+        delete next[cardKey];
+      } else {
+        next[cardKey] = true;
+      }
+      return { radarSelectedWorktreeKeys: next };
+    }),
+  setRadarBulkWorktrees: (cardKeys) =>
+    set(() => {
+      const next: Record<string, true> = {};
+      for (const k of cardKeys) {
+        if (k) next[k] = true;
+      }
+      return { radarSelectedWorktreeKeys: next };
+    }),
+  clearRadarBulkSelection: () =>
+    set({ radarBulkSelectMode: false, radarSelectedWorktreeKeys: {} }),
+  openBatchTeardownModal: (targets) =>
+    set({ batchTeardownTargets: targets.length > 0 ? targets : null }),
+  closeBatchTeardownModal: () => set({ batchTeardownTargets: null }),
+  autoReviewTimeoutAlerts: [],
+  pushAutoReviewTimeoutAlert: (alert) =>
+    set((s) => {
+      if (s.autoReviewTimeoutAlerts.some((a) => a.id === alert.id)) return s;
+      return {
+        autoReviewTimeoutAlerts: [...s.autoReviewTimeoutAlerts, alert].slice(-20),
+      };
+    }),
+  dismissAutoReviewTimeoutAlert: (id) =>
+    set((s) => {
+      if (s.autoReviewTimeoutAlerts.length === 0) return s;
+      const next = id
+        ? s.autoReviewTimeoutAlerts.filter((a) => a.id !== id)
+        : s.autoReviewTimeoutAlerts.slice(1);
+      return { autoReviewTimeoutAlerts: next };
+    }),
+  clearAutoReviewTimeoutAlerts: () => set({ autoReviewTimeoutAlerts: [] }),
 }));

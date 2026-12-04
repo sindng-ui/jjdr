@@ -304,7 +304,16 @@ pub fn map_hook_packet_to_status(packet: &GeminiHookPacket) -> Option<(Status, b
                 || msg_low.contains("permission")
                 || msg_low.contains("allow")
                 || msg_low.contains("approve")
-                || msg_low.contains("confirm");
+                || msg_low.contains("confirm")
+                || msg_low.contains("security")
+                || msg_low.contains("warning")
+                || msg_low.contains("untrusted")
+                || msg_low.contains("trust")
+                || msg_low.contains("caution")
+                || msg_low.contains("deceptive")
+                || msg_low.contains("injection")
+                || msg_low.contains("safety")
+                || msg_low.contains("policy");
             let is_question = ntype.contains("question")
                 || ntype.contains("prompt")
                 || ntype.contains("input")

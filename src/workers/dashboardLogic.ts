@@ -70,7 +70,10 @@ export function isSystemPath(path: string): boolean {
  */
 export function isPermissionApprovalPending(t: TerminalInfo | null | undefined): boolean {
   if (!t || t.state !== "live") return false;
-  return t.status?.state === "blocked" && t.status?.kind === "permission";
+  const st = (t.status?.state ?? "").trim().toLowerCase();
+  if (st !== "blocked") return false;
+  const kind = (t.status?.kind ?? "").trim().toLowerCase();
+  return kind === "permission" || kind === "approval" || kind === "confirm";
 }
 
 const PLAIN_SHELL_NAMES = new Set([
@@ -129,12 +132,27 @@ export function computeSessionDigest(
 
 const AUTO_REVIEW_TRUST_GRACE_MS = 15_000;
 const AUTO_REVIEW_TRUST_PATTERN =
-  /do you trust|trust\s+(this\s+)?(folder|directory|workspace|files)|yes,\s*i\s*trust|trust\s+folder|safety\s+check/i;
+  /do you trust|trust\s+(this\s+)?(folder|directory|workspace|files)|yes,\s*i\s*trust|trust\s+folder/i;
+const EXPLICIT_SECURITY_WARNING_PATTERN =
+  /critical\s+security\s+warning|security\s+warnings?|untrusted\s+command\s+flags|build\s+file\s+modification|caution:\s*build\s+configuration|deceptive\s+url|prompt\s+injection|policies\s+detected/i;
+
+export function isExplicitSecurityWarning(
+  msg: string,
+  previewLines: readonly string[] = []
+): boolean {
+  if (msg && EXPLICIT_SECURITY_WARNING_PATTERN.test(msg)) return true;
+  if (previewLines.length > 0) {
+    const tail = previewLines.slice(-20).join("\n");
+    if (EXPLICIT_SECURITY_WARNING_PATTERN.test(tail)) return true;
+  }
+  return false;
+}
 
 /**
  * True while a newly spawned unattended `auto_review` session is transiently in `blocked`
  * waiting for Folder Trust auto-confirmation in the backend, so it stays in `running`
  * instead of popping open the foreground terminal drawer or stealing focus.
+ * Explicit security warnings are NEVER suppressed so human reviewers see them immediately.
  */
 export function isAutoReviewFolderTrustPending(
   t: TerminalInfo,
@@ -144,6 +162,7 @@ export function isAutoReviewFolderTrustPending(
   if (t.labels["jjdr.role"] !== "auto_review") return false;
   if (t.state !== "live" || t.status?.state !== "blocked") return false;
   const msg = t.status?.msg ?? "";
+  if (isExplicitSecurityWarning(msg, previewLines)) return false;
   if (msg && AUTO_REVIEW_TRUST_PATTERN.test(msg)) return true;
   if (previewLines.length > 0) {
     const tail = previewLines.slice(-12).join("\n");
@@ -162,7 +181,7 @@ export function classifyBucket(
   currentDigest = "",
   previewLines: readonly string[] = []
 ): { bucket: AttentionBucket; isStuck: boolean; stuckMinutes: number; unackedDone: boolean; elapsedMs: number } {
-  const st = t.status?.state ?? "";
+  const st = (t.status?.state ?? "").trim().toLowerCase();
   const sinceMs = t.status_ms ?? t.created_ms ?? nowMs;
   const elapsedMs = Math.max(0, nowMs - sinceMs);
 
@@ -177,7 +196,13 @@ export function classifyBucket(
     };
   }
 
-  if (st === "blocked" || st === "error") {
+  if (
+    st === "blocked" ||
+    st === "waiting" ||
+    st === "input" ||
+    st === "needs_input" ||
+    st === "error"
+  ) {
     if (st === "blocked" && isAutoReviewFolderTrustPending(t, previewLines, nowMs)) {
       return {
         bucket: "running",

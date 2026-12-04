@@ -160,6 +160,36 @@ describe("useUiStore Zen view transitions", () => {
     expect(backFromToggle.terminalDrawerOpen).toBe(false);
   });
 
+  it("closes right terminal drawer when entering Zen Reviews and blocks opening it while in Reviews", () => {
+    const store = useUiStore.getState();
+    store.setViewMode("zen");
+    store.setAttachedAddress("zen-addr-1");
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+
+    // Entering Zen Reviews closes the right pane immediately
+    store.openZenReviews();
+    expect(useUiStore.getState().zenModeTab).toBe("reviews");
+    expect(useUiStore.getState().attachedAddress).toBeNull();
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+
+    // Attempts to open right pane while in Reviews are blocked
+    store.setAttachedAddress("zen-addr-2");
+    expect(useUiStore.getState().attachedAddress).toBeNull();
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+
+    store.setTerminalDrawerOpen(true);
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+
+    store.detachToEmptyDrawer();
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+
+    // Leaving Reviews allows opening drawer again
+    store.returnToZenInbox();
+    store.setAttachedAddress("zen-addr-3");
+    expect(useUiStore.getState().attachedAddress).toBe("zen-addr-3");
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+  });
+
   it("caps zenRecentAckedAt, zenDismissedStamps, and lastSessionByCardKey to prevent unbounded RAM growth", () => {
     const acked: Record<string, number> = {};
     const dismissed: Record<string, string> = {};

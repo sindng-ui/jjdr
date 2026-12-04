@@ -6,6 +6,7 @@ import type {
   WorktreeInfo,
 } from "../types/domain";
 import type { TabSplitEntry, TerminalSlot } from "../utils/terminalSplit";
+import type { AutoReviewTimeoutAlert } from "../utils/autoReviewTimeout";
 
 export type ViewMode = "radar" | "queue" | "zen";
 export type ZenModeTab = "inbox" | "dispatch" | "reviews";
@@ -268,4 +269,18 @@ export interface UiStoreState {
   ) => void;
   clearToast: () => void;
   setMainInBackground: (inBackground: boolean) => void;
+  clearAllTabSplits: () => void;
+  radarBulkSelectMode: boolean;
+  radarSelectedWorktreeKeys: Record<string, true>;
+  batchTeardownTargets: TeardownModalTarget[] | null;
+  toggleRadarBulkSelectMode: () => void;
+  toggleRadarBulkWorktree: (cardKey: string) => void;
+  setRadarBulkWorktrees: (cardKeys: string[]) => void;
+  clearRadarBulkSelection: () => void;
+  openBatchTeardownModal: (targets: TeardownModalTarget[]) => void;
+  closeBatchTeardownModal: () => void;
+  autoReviewTimeoutAlerts: AutoReviewTimeoutAlert[];
+  pushAutoReviewTimeoutAlert: (alert: AutoReviewTimeoutAlert) => void;
+  dismissAutoReviewTimeoutAlert: (id?: string) => void;
+  clearAutoReviewTimeoutAlerts: () => void;
 }

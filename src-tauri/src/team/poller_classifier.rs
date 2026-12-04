@@ -95,8 +95,22 @@ pub fn build_authored_review_entry_with_comments(
                 Some("Reviewed older commit".to_string())
             };
             match latest_by_reviewer.get(&login) {
-                Some((_, prev_ts, _)) if *prev_ts > ts => {}
-                _ => {
+                Some((prev_status, prev_ts, _)) => {
+                    if *prev_ts > ts {
+                        // Older review never overrides a newer verdict
+                    } else if status == ReviewAssignmentStatus::Commented
+                        && matches!(
+                            prev_status,
+                            ReviewAssignmentStatus::Approved
+                                | ReviewAssignmentStatus::ChangesRequested
+                        )
+                    {
+                        // Plain COMMENTED review does not downgrade a formal APPROVED / CHANGES_REQUESTED verdict
+                    } else {
+                        latest_by_reviewer.insert(login, (status, ts, detail));
+                    }
+                }
+                None => {
                     latest_by_reviewer.insert(login, (status, ts, detail));
                 }
             }
@@ -118,8 +132,27 @@ pub fn build_authored_review_entry_with_comments(
             };
             let ts = parse_rfc3339_ms(raw_ts).unwrap_or(updated_ms);
             match latest_by_reviewer.get(&login) {
-                Some((_, prev_ts, _)) if *prev_ts >= ts => {}
-                _ => {
+                Some((prev_status, prev_ts, _)) => {
+                    if *prev_ts >= ts
+                        || matches!(
+                            prev_status,
+                            ReviewAssignmentStatus::Approved
+                                | ReviewAssignmentStatus::ChangesRequested
+                        )
+                    {
+                        // Do not downgrade formal APPROVED / CHANGES_REQUESTED verdicts with plain issue comments
+                    } else {
+                        latest_by_reviewer.insert(
+                            login,
+                            (
+                                ReviewAssignmentStatus::Commented,
+                                ts,
+                                Some("PR comment posted".to_string()),
+                            ),
+                        );
+                    }
+                }
+                None => {
                     latest_by_reviewer.insert(
                         login,
                         (
@@ -133,7 +166,8 @@ pub fn build_authored_review_entry_with_comments(
         }
 
         // 2. Any currently pending `requested_reviewers` that were requested via `jjdr`
-        //    override older verdicts back to `Requested` (e.g. re-requested after pushing fixes).
+        //    override older verdicts back to `Requested` (e.g. re-requested after pushing fixes),
+        //    EXCEPT when the PR snapshot is stale relative to a newer submitted review (`prev_ts > updated_ms`).
         for req_user in &pr.requested_reviewers {
             let Some(login) = normalize_github_id(&req_user.login) else {
                 continue;
@@ -142,6 +176,18 @@ pub fn build_authored_review_entry_with_comments(
                 continue;
             }
             let marker_ts = marker.effective_ts_for(&login);
+            if let Some((prev_status, prev_ts, _)) = latest_by_reviewer.get(&login) {
+                if matches!(
+                    prev_status,
+                    ReviewAssignmentStatus::Approved
+                        | ReviewAssignmentStatus::ChangesRequested
+                        | ReviewAssignmentStatus::Commented
+                ) && *prev_ts > updated_ms
+                    && (marker_ts == 0 || *prev_ts >= marker_ts)
+                {
+                    continue;
+                }
+            }
             let req_ts = if marker_ts > 0 {
                 marker_ts.max(updated_ms)
             } else {

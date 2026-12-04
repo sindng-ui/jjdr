@@ -324,6 +324,163 @@ pub async fn teardown_worktree(
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeBatchTeardownItemResult {
+    pub project_id: String,
+    pub worktree_path: String,
+    pub branch_name: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeBatchTeardownResultEvent {
+    pub items: Vec<WorktreeBatchTeardownItemResult>,
+    pub worktrees_by_project: HashMap<String, Vec<WorktreeInfo>>,
+}
+
+/// Tears down multiple worktrees safely in the background:
+/// - Refuses any ROOT repository path
+/// - Kills all matching terminals up-front in parallel with a single 250ms handle-release pause
+/// - Executes removals sequentially per Git repository (zero `.git/index.lock` contention)
+///   and in parallel across distinct repositories.
+#[tauri::command]
+pub async fn teardown_worktrees_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<RemoveWorktreeInput>,
+) -> Result<(), String> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let projects = state.store.list_projects().await;
+    let proj_by_id: HashMap<String, (String, String)> = projects
+        .into_iter()
+        .map(|p| (p.id, (p.repo_path, p.default_branch)))
+        .collect();
+
+    let herdr = state.herdr.clone();
+    let hub = state.hub.clone();
+    let file_index = state.file_index.clone();
+    let symbol_index = state.symbol_index.clone();
+
+    tokio::spawn(async move {
+        // 1. Kill all terminals across all selected worktrees in parallel once
+        let mut all_addrs: Vec<String> = Vec::new();
+        for item in &items {
+            all_addrs.extend(item.terminal_addresses.iter().cloned());
+        }
+        if !all_addrs.is_empty() {
+            let mut set = tokio::task::JoinSet::new();
+            for addr in all_addrs {
+                let h = herdr.clone();
+                set.spawn(async move {
+                    let _ = h.call("terminal.kill", json!({ "terminal": addr })).await;
+                    let _ = h.call("terminal.rm", json!({ "terminal": addr })).await;
+                });
+            }
+            while set.join_next().await.is_some() {}
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+
+        // 2. Group items by project_id so same-repo worktrees run sequentially (no .git lock race)
+        let mut grouped: HashMap<String, Vec<RemoveWorktreeInput>> = HashMap::new();
+        for item in items {
+            grouped.entry(item.project_id.clone()).or_default().push(item);
+        }
+
+        let mut join_set = tokio::task::JoinSet::new();
+        for (project_id, proj_items) in grouped {
+            let proj_meta = proj_by_id.get(&project_id).cloned();
+            let file_index_c = file_index.clone();
+            let symbol_index_c = symbol_index.clone();
+            join_set.spawn(async move {
+                let mut results: Vec<WorktreeBatchTeardownItemResult> = Vec::new();
+                let Some((repo_path, default_branch)) = proj_meta else {
+                    for it in proj_items {
+                        results.push(WorktreeBatchTeardownItemResult {
+                            project_id: project_id.clone(),
+                            worktree_path: it.worktree_path,
+                            branch_name: it.branch_name.unwrap_or_default(),
+                            ok: false,
+                            error: Some("Project not found".to_string()),
+                        });
+                    }
+                    return (project_id, results, None);
+                };
+
+                let norm_repo = normalize_path(&repo_path);
+                for it in proj_items {
+                    let norm_wt = normalize_path(&it.worktree_path);
+                    let branch_label = it.branch_name.clone().unwrap_or_default();
+                    if norm_wt == norm_repo {
+                        results.push(WorktreeBatchTeardownItemResult {
+                            project_id: project_id.clone(),
+                            worktree_path: it.worktree_path,
+                            branch_name: branch_label,
+                            ok: false,
+                            error: Some("Cannot delete ROOT repository worktree".to_string()),
+                        });
+                        continue;
+                    }
+                    let res = remove_worktree(
+                        &repo_path,
+                        &it.worktree_path,
+                        it.branch_name.as_deref(),
+                        it.delete_branch,
+                        it.force,
+                    )
+                    .await;
+                    file_index_c.evict_worktree(&project_id, &it.worktree_path).await;
+                    symbol_index_c
+                        .evict_worktree(&project_id, &it.worktree_path)
+                        .await;
+                    let (ok, error) = match res {
+                        Ok(()) => (true, None),
+                        Err(e) => (false, Some(e)),
+                    };
+                    results.push(WorktreeBatchTeardownItemResult {
+                        project_id: project_id.clone(),
+                        worktree_path: it.worktree_path,
+                        branch_name: branch_label,
+                        ok,
+                        error,
+                    });
+                }
+
+                let latest = list_worktrees_with_status(&repo_path, Some(&default_branch))
+                    .await
+                    .ok();
+                (project_id, results, latest)
+            });
+        }
+
+        let mut all_results: Vec<WorktreeBatchTeardownItemResult> = Vec::new();
+        let mut worktrees_by_project: HashMap<String, Vec<WorktreeInfo>> = HashMap::new();
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok((proj_id, mut res_list, latest)) = joined {
+                all_results.append(&mut res_list);
+                if let Some(list) = latest {
+                    worktrees_by_project.insert(proj_id, list);
+                }
+            }
+        }
+
+        hub.sync_terminals_now(&herdr).await;
+
+        let _ = app.emit_to(
+            "main",
+            "jjdr:worktree-batch-teardown-result",
+            WorktreeBatchTeardownResultEvent {
+                items: all_results,
+                worktrees_by_project,
+            },
+        );
+    });
+
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn rename_worktree_branch(
     state: State<'_, AppState>,

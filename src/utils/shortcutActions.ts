@@ -104,6 +104,10 @@ export async function openOrLaunchCard(
 export async function toggleSelectedTerminal(fromXterm: boolean) {
   const ui = useUiStore.getState();
 
+  if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
+    return;
+  }
+
   if (fromXterm && (ui.terminalDrawerOpen || ui.attachedAddress)) {
     ui.closeTerminalDrawer();
     (document.activeElement as HTMLElement | null)?.blur();

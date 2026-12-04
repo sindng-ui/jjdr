@@ -404,8 +404,14 @@ impl GeminiStateEngine {
 
         let recovering_from_blocked =
             prev_state.as_deref() == Some("blocked") && status.state == "working";
+        // Security Warning / Folder Trust / Policy Update / Loop Detection dialogs often do NOT emit
+        // a Gemini `Notification` hook even in hook-authorized sessions. Allow screen-detected `blocked`
+        // entry to bypass hook authority so reviews/tasks never silently hang.
+        let entering_blocked =
+            status.state == "blocked" && prev_state.as_deref() != Some("blocked");
 
         if !recovering_from_blocked
+            && !entering_blocked
             && (self.has_hook_authority(addr)
                 || self.has_recent_hook(addr, ts, HOOK_AUTHORITY_WINDOW_MS))
         {

@@ -216,10 +216,17 @@ interface AppStoreState {
   setWorktreesByProject: (map: Record<string, WorktreeInfo[]>) => void;
   setProjectWorktrees: (projectId: string, list: WorktreeInfo[]) => void;
   markWorktreeRemoving: (projectId: string, normWorktreePath: string) => void;
+  markWorktreesRemovingBatch: (
+    items: Array<{ projectId: string; normWorktreePath: string }>
+  ) => void;
   finishWorktreeRemoving: (
     projectId: string,
     normWorktreePath: string,
     latestWorktrees?: WorktreeInfo[] | null
+  ) => void;
+  finishWorktreesRemovingBatch: (
+    normPaths: string[],
+    worktreesByProject: Record<string, WorktreeInfo[]>
   ) => void;
   setTemplates: (templates: TemplateInfo[]) => void;
   setSettings: (settings: AppSettings) => void;
@@ -227,11 +234,13 @@ interface AppStoreState {
     projects: ProjectConfig[];
     settings: AppSettings;
     ackTurns: Record<string, number>;
+    ackedSnapshots?: Record<string, AckedSessionSnapshot>;
     queuedPrompts: Record<string, string[]>;
     lastAgentByWorktree: Record<string, string[]>;
     worktreeMeta: Record<string, WorktreeCardMeta>;
     worktreeOrderByProject: Record<string, string[]>;
   }) => void;
+  syncIdleBaselineAckTurns: (terminals: TerminalInfo[]) => void;
   acknowledgeTurn: (address: string, turn: number) => void;
   acknowledgeSession: (address: string, turn: number, digest: string) => void;
   clearAckedSnapshot: (address: string) => void;
@@ -474,6 +483,49 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         },
       };
     }),
+  markWorktreesRemovingBatch: (items) =>
+    set((state) => {
+      if (items.length === 0) return state;
+      const nextRemoving = { ...state.removingWorktreePaths };
+      const byProj = new Map<string, Set<string>>();
+      for (const it of items) {
+        nextRemoving[it.normWorktreePath] = true;
+        let s = byProj.get(it.projectId);
+        if (!s) {
+          s = new Set();
+          byProj.set(it.projectId, s);
+        }
+        s.add(it.normWorktreePath);
+      }
+      const nextWtByProj = { ...state.worktreesByProject };
+      for (const [projId, paths] of byProj.entries()) {
+        const curList = nextWtByProj[projId] ?? [];
+        nextWtByProj[projId] = curList.filter(
+          (w) => !paths.has(normalizePath(w.path))
+        );
+      }
+      return {
+        removingWorktreePaths: nextRemoving,
+        worktreesByProject: nextWtByProj,
+      };
+    }),
+  finishWorktreesRemovingBatch: (normPaths, updatedByProj) =>
+    set((state) => {
+      const nextRemoving = { ...state.removingWorktreePaths };
+      for (const p of normPaths) {
+        delete nextRemoving[p];
+      }
+      const nextWtByProj = { ...state.worktreesByProject };
+      for (const [projId, list] of Object.entries(updatedByProj)) {
+        nextWtByProj[projId] = list.filter(
+          (w) => !nextRemoving[normalizePath(w.path)]
+        );
+      }
+      return {
+        removingWorktreePaths: nextRemoving,
+        worktreesByProject: nextWtByProj,
+      };
+    }),
   finishWorktreeRemoving: (projectId, normWorktreePath, latestWorktrees) =>
     set((state) => {
       const nextRemoving = { ...state.removingWorktreePaths };
@@ -578,6 +630,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     projects,
     settings,
     ackTurns,
+    ackedSnapshots,
     queuedPrompts,
     lastAgentByWorktree,
     worktreeMeta,
@@ -612,7 +665,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({
       projects,
       settings: normalizedSettings,
-      ackTurns,
+      ackTurns: capRecordEntries(ackTurns, 300),
+      ackedSnapshots: capRecordEntries(ackedSnapshots ?? {}, 300),
       queuedPrompts,
       lastAgentByWorktree,
       worktreeMeta,
@@ -620,6 +674,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       hydrated: true,
     });
   },
+
+  syncIdleBaselineAckTurns: (terminals) =>
+    set((state) => {
+      let nextAckTurns: Record<string, number> | null = null;
+      for (const t of terminals) {
+        if (t.state !== "live" || t.turn <= 0) continue;
+        const st = (t.status?.state ?? "").trim().toLowerCase();
+        // Only baseline sessions that are already calmly `idle` (or null status) at startup;
+        // genuine `done` / `blocked` / `error` sessions must still surface for user stamping.
+        if (st !== "" && st !== "idle") continue;
+        const existing = (nextAckTurns ?? state.ackTurns)[t.address] ?? 0;
+        if (t.turn > existing) {
+          if (!nextAckTurns) nextAckTurns = { ...state.ackTurns };
+          nextAckTurns[t.address] = t.turn;
+        }
+      }
+      if (!nextAckTurns) return state;
+      return { ackTurns: capRecordEntries(nextAckTurns, 300) };
+    }),
 
   acknowledgeTurn: (address, turn) =>
     set((state) => ({

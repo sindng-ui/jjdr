@@ -91,8 +91,8 @@ pub fn analyze_gemini_screen_detailed(
         };
     }
 
-    // Inspect the bottom ~18 visible lines where Gemini CLI renders prompts, spinners, and confirmations
-    let tail_start = non_empty.len().saturating_sub(18);
+    // Inspect the bottom ~28 visible lines where Gemini CLI renders prompts, spinners, security warnings, and confirmations
+    let tail_start = non_empty.len().saturating_sub(28);
     let tail = &non_empty[tail_start..];
     let tail_lower: Vec<String> = tail.iter().map(|l| l.to_lowercase()).collect();
 
@@ -106,15 +106,18 @@ pub fn analyze_gemini_screen_detailed(
         .map(|(offset, _)| bottom_input_start + offset);
     let bottom_has_active_input = last_input_idx.is_some();
 
-    // 1. Permission / Approval confirmation prompt (bottom 12 lines, ONLY if not superseded by an input bar below it)
-    let perm_start = tail_lower.len().saturating_sub(12);
+    // 1. Permission / Approval / Security Warning confirmation prompt (bottom 22 lines, ONLY if not superseded by an input bar below it)
+    let perm_start = tail_lower.len().saturating_sub(22);
     let perm_window = &tail_lower[perm_start..];
     let has_allow_once = perm_window.iter().any(|l| l.contains("allow once"));
     let has_confirm_companion = perm_window.iter().any(|l| {
         l.contains("allow for this session")
             || l.contains("allow for all future")
             || l.contains("suggest changes")
+            || l.contains("no, suggest changes")
             || l.contains("modify with external editor")
+            || l.contains("don't trust")
+            || l.contains("ignore (use default policies)")
             || l.contains("(esc)")
             || l.contains("cancel")
     });
@@ -126,6 +129,23 @@ pub fn analyze_gemini_screen_detailed(
             || l.contains("apply this change?")
             || l.contains("waiting for user confirmation")
             || l.contains("waiting for your confirmation")
+            || l.contains("critical security warning")
+            || l.contains("security warning")
+            || l.contains("untrusted command flags")
+            || l.contains("build file modification")
+            || l.contains("caution: build configuration")
+            || l.contains("deceptive url")
+            || l.contains("prompt injection")
+            || l.contains("allow access to the following")
+            || l.contains("do you trust the files in this folder")
+            || l.contains("do you trust this folder")
+            || l.contains("trust folder (")
+            || l.contains("trust parent folder")
+            || l.contains("policies detected")
+            || l.contains("do you want to accept and load")
+            || l.contains("accept and load")
+            || l.contains("a potential loop was detected")
+            || l.contains("keep loop detection enabled")
     });
     let last_perm_idx = perm_window
         .iter()
@@ -138,6 +158,20 @@ pub fn analyze_gemini_screen_detailed(
                 || l.contains("apply this change?")
                 || l.contains("waiting for user confirmation")
                 || l.contains("waiting for your confirmation")
+                || l.contains("critical security warning")
+                || l.contains("security warning")
+                || l.contains("untrusted command flags")
+                || l.contains("build file modification")
+                || l.contains("caution: build configuration")
+                || l.contains("deceptive url")
+                || l.contains("allow access to the following")
+                || l.contains("do you trust the files in this folder")
+                || l.contains("trust folder (")
+                || l.contains("don't trust")
+                || l.contains("policies detected")
+                || l.contains("accept and load")
+                || l.contains("a potential loop was detected")
+                || l.contains("keep loop detection enabled")
         })
         .map(|(offset, _)| perm_start + offset);
 
@@ -176,9 +210,17 @@ pub fn analyze_gemini_screen_detailed(
             .iter()
             .find(|l| {
                 let low = l.to_lowercase();
-                low.contains("allow execution")
+                low.contains("critical security warning")
+                    || low.contains("security warning")
+                    || low.contains("caution: build configuration")
+                    || low.contains("deceptive url")
+                    || low.contains("policies detected")
+                    || low.contains("potential loop was detected")
+                    || low.contains("do you trust")
+                    || low.contains("allow execution")
                     || low.contains("do you want to proceed")
                     || low.contains("apply this change")
+                    || low.contains("allow access to the following")
                     || low.contains("waiting for user confirmation")
                     || low.contains("waiting for your confirmation")
             })

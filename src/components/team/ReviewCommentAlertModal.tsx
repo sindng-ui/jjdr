@@ -118,6 +118,9 @@ export const ReviewCommentAlertModal = React.memo(
           await new Promise<void>((resolve) => setTimeout(resolve, 90));
           await sendTerminalKeys(target.session.address, ["enter"]);
           ui.recordTerminalSubmit(target.session.address);
+          if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
+            ui.setViewMode("radar");
+          }
           ui.setSelectedCardKey(target.cardKey);
           ui.setSelectedAddress(target.session.address);
           ui.setAttachedAddress(target.session.address);

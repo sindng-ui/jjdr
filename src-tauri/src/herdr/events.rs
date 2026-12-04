@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, watch, Notify, RwLock};
 use tracing::{info, warn};
 
 use super::client::{HerdrClient, HerdrError};
+use super::codex_screen::{is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
 use super::protocol::{Frame, FrameKind};
 pub use super::state_gc::{
@@ -27,6 +28,7 @@ pub struct TerminalStateHub {
     pub terminals: RwLock<HashMap<String, Terminal>>,
     pub previews: RwLock<HashMap<String, TerminalPreview>>,
     gemini_state: RwLock<GeminiStateEngine>,
+    codex_state: RwLock<CodexScreenState>,
     pub seq: RwLock<u64>,
     dirty_terminals: RwLock<HashSet<String>>,
     removed_terminals: RwLock<HashSet<String>>,
@@ -55,6 +57,7 @@ impl TerminalStateHub {
             terminals: RwLock::new(HashMap::new()),
             previews: RwLock::new(HashMap::new()),
             gemini_state: RwLock::new(GeminiStateEngine::new()),
+            codex_state: RwLock::new(CodexScreenState::default()),
             seq: RwLock::new(0),
             dirty_terminals: RwLock::new(HashSet::new()),
             removed_terminals: RwLock::new(HashSet::new()),
@@ -76,6 +79,39 @@ impl TerminalStateHub {
 
     pub fn is_main_in_background(&self) -> bool {
         self.bg_wake.is_in_background()
+    }
+
+    pub async fn apply_codex_screen_fallback(&self, addr: &str, raw_text: &str) {
+        let mut map = self.terminals.write().await;
+        let Some(term) = map.get_mut(addr) else {
+            return;
+        };
+        if term.state != "live" || !is_codex_terminal(term) {
+            return;
+        }
+        let now = now_ms();
+        let changed = {
+            let mut codex = self.codex_state.write().await;
+            let did_change = codex.apply_screen(addr, raw_text, now);
+            if did_change {
+                codex.overlay_terminal(term);
+            }
+            did_change
+        };
+        drop(map);
+        if changed {
+            self.dirty_terminals.write().await.insert(addr.to_string());
+            self.notify_dirty();
+        }
+    }
+
+    pub async fn notify_codex_user_input(&self, addr: &str) {
+        let now = now_ms();
+        let cleared = self.codex_state.write().await.clear_on_user_input(addr, now);
+        if cleared {
+            self.dirty_terminals.write().await.insert(addr.to_string());
+            self.notify_dirty();
+        }
     }
 
     pub fn notify_dirty(&self) {
@@ -294,14 +330,15 @@ impl TerminalStateHub {
                         let is_live = t.state == "live";
                         live_set.insert(addr.clone());
                         engine.observe_native_terminal(&mut t, now);
+                        self.codex_state.read().await.overlay_terminal(&mut t);
                         let changed = match map.get(&addr) {
                             Some(prev) => {
                                 prev.state != t.state
                                     || prev.turn != t.turn
                                     || prev.status_ms != t.status_ms
                                     || prev.title != t.title
-                                    || prev.status.as_ref().map(|s| &s.state)
-                                        != t.status.as_ref().map(|s| &s.state)
+                                    || prev.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                                        != t.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
                             }
                             None => true,
                         };
@@ -310,19 +347,32 @@ impl TerminalStateHub {
                             t.status.as_ref().map(|s| s.state.as_str()) == Some("working");
                         let is_blocked =
                             t.status.as_ref().map(|s| s.state.as_str()) == Some("blocked");
+                        let is_idle_or_none = t
+                            .status
+                            .as_ref()
+                            .map(|s| s.state.is_empty() || s.state == "idle")
+                            .unwrap_or(true);
                         let needs_gemini_screen_check = is_live
                             && is_gemini_terminal(&t)
                             && (is_blocked
+                                || is_idle_or_none
                                 || (!engine.has_hook_authority(&addr)
                                     && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
+                        let needs_codex_screen_check = is_live
+                            && is_codex_terminal(&t)
+                            && (is_working || is_blocked || is_idle_or_none);
                         map.insert(addr.clone(), t);
                         if changed {
                             dirty.insert(addr.clone());
                         }
                         // Only request preview when terminal changed, is actively working, lacks a preview,
-                        // or is a live Gemini session without a recent hook event (Layer-2 fallback)
+                        // or is a live Gemini/Codex session needing Layer-2 screen fallback
                         if is_live
-                            && (changed || is_working || !has_preview || needs_gemini_screen_check)
+                            && (changed
+                                || is_working
+                                || !has_preview
+                                || needs_gemini_screen_check
+                                || needs_codex_screen_check)
                         {
                             self.request_preview(addr);
                         }

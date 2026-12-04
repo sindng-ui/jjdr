@@ -114,8 +114,17 @@ pub async fn fetch_pr_reviews_with_cache(
     repo_url: &str,
     pr_number: u64,
 ) -> Result<Vec<GhRestReview>, String> {
-    let key = (repo_url.to_string(), pr_number);
-    match api.fetch_pr_reviews_with_etag(repo_url, pr_number, true).await {
+    let key = (repo_url.to_ascii_lowercase(), pr_number);
+    // Bypass page-1 ETag for large PRs (>= 100 cached reviews) so newly appended page 2+
+    // reviews are never hidden behind a permanent page-1 `304 Not Modified`.
+    let bypass_etag = {
+        let mut guard = cache.write().await;
+        guard.get(&key).map(|v| v.len() >= 100).unwrap_or(false)
+    };
+    match api
+        .fetch_pr_reviews_with_etag(repo_url, pr_number, !bypass_etag)
+        .await
+    {
         Ok(EtagFetch::Modified(list)) => {
             let evicted = {
                 let mut guard = cache.write().await;

@@ -109,7 +109,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       lastAutoRefreshMs = now;
       setRefreshing(true);
       try {
-        const snap = await pollGithubReviewsNow(false).catch(() => null);
+        const snap = await pollGithubReviewsNow(force).catch(() => null);
         if (snap) setTeamSnapshot(snap);
         const [authored, jobs] = await Promise.all([
           listAuthoredTeamReviews().catch(() => null),
@@ -162,6 +162,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
 
   const handlePeekTerminal = useCallback(
     (address: string) => {
+      const ui = useUiStore.getState();
+      if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
+        ui.setViewMode("radar");
+      }
       setSelectedAddress(address);
       setAttachedAddress(address);
       requestTerminalFocus();
@@ -209,7 +213,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             className="text-[11px] font-mono-code hidden md:inline"
             style={{ color: "var(--text-faint)" }}
           >
-            Ctrl+Shift+R / Esc · Inbox 복귀 · 새 승인/완료 도착 시 자동 전환
+            Ctrl+Shift+R / Ctrl+Shift+D / Esc · Inbox 복귀 · 새 승인/완료 도착 시 자동 전환
           </span>
         </div>
 

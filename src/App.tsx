@@ -6,9 +6,11 @@ import { useFileIndexWarmup } from "./hooks/useFileIndexWarmup";
 import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useTrackBPrDetector } from "./hooks/useTrackBPrDetector";
 import { useReviewCommentNotifier } from "./hooks/useReviewCommentNotifier";
+import { useAutoReviewTimeoutNotifier } from "./hooks/useAutoReviewTimeoutNotifier";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
 import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
+import { AppErrorBoundary } from "./components/shared/AppErrorBoundary";
 import { StartupSplash } from "./components/shared/StartupSplash";
 import { AttentionBoard } from "./components/attention/AttentionBoard";
 import { RadarBoardView } from "./components/board/RadarBoardView";
@@ -23,10 +25,12 @@ import { CreateWorktreeModal } from "./components/modals/CreateWorktreeModal";
 import { EditWorktreeModal } from "./components/modals/EditWorktreeModal";
 import { LaunchSessionModal } from "./components/modals/LaunchSessionModal";
 import { TeardownModal } from "./components/modals/TeardownModal";
+import { BatchTeardownModal } from "./components/modals/BatchTeardownModal";
 import { SettingsModal } from "./components/modals/SettingsModal";
 import { PrReviewPromptBar } from "./components/team/PrReviewPromptBar";
 import { ReviewerPickerModal } from "./components/team/ReviewerPickerModal";
 import { ReviewCommentAlertModal } from "./components/team/ReviewCommentAlertModal";
+import { AutoReviewTimeoutAlertModal } from "./components/team/AutoReviewTimeoutAlertModal";
 
 const DiffPreviewModal = lazy(() =>
   import("./components/modals/DiffPreviewModal").then((m) => ({
@@ -66,6 +70,7 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useUpdateChecker();
   useTrackBPrDetector();
   useReviewCommentNotifier();
+  useAutoReviewTimeoutNotifier();
 
   const mainInBackground = useUiStore((s) => s.mainInBackground);
   const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
@@ -96,6 +101,7 @@ const AppModals = React.memo(function AppModals() {
   const editWorktreeTarget = useUiStore((s) => s.editWorktreeTarget);
   const launchTarget = useUiStore((s) => s.launchTarget);
   const teardownTarget = useUiStore((s) => s.teardownTarget);
+  const batchTeardownTargets = useUiStore((s) => s.batchTeardownTargets);
   const diffTarget = useUiStore((s) => s.diffTarget);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const pendingPrReviewPrompt = useUiStore((s) => s.pendingPrReviewPrompt);
@@ -123,6 +129,7 @@ const AppModals = React.memo(function AppModals() {
       {editWorktreeTarget && <EditWorktreeModal />}
       {launchTarget && <LaunchSessionModal />}
       {teardownTarget && <TeardownModal />}
+      {batchTeardownTargets && <BatchTeardownModal />}
       {diffTarget && (
         <Suspense fallback={null}>
           <DiffPreviewModal />
@@ -178,7 +185,9 @@ export function App() {
   const startupReady = useUiStore((s) => s.startupReady);
   const viewMode = useUiStore((s) => s.viewMode);
   const showDrawer = useUiStore(
-    (s) => s.terminalDrawerOpen || Boolean(s.attachedAddress)
+    (s) =>
+      !(s.viewMode === "zen" && s.zenModeTab === "reviews") &&
+      (s.terminalDrawerOpen || Boolean(s.attachedAddress))
   );
 
   return (
@@ -223,7 +232,12 @@ export function App() {
                   </div>
                 }
               >
-                <AttachedTerminalDrawer />
+                <AppErrorBoundary
+                  scope="drawer"
+                  onReset={() => useUiStore.getState().closeTerminalDrawer()}
+                >
+                  <AttachedTerminalDrawer />
+                </AppErrorBoundary>
               </Suspense>
             )}
           </div>
@@ -236,8 +250,9 @@ export function App() {
       {/* Organic Pill Toast (Zero-Blur) */}
       <AppToast />
 
-      {/* Always-on-top Review Comment Alert Popup (z-[100]) */}
+      {/* Always-on-top Review Comment Alert Popup (z-[100]) & 1-Hour Timeout Alert (z-[105]) */}
       <ReviewCommentAlertModal />
+      <AutoReviewTimeoutAlertModal />
     </div>
   );
 }

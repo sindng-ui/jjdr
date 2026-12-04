@@ -288,9 +288,13 @@ pub async fn write_terminal_input(
     channel: u32,
     data: String,
 ) -> Result<(), String> {
-    let has_enter = data.contains('\r') || data.contains('\n');
-    let has_ctrl_c = data.contains('\x03');
-    let has_ctrl_u = data.contains('\x15');
+    const INPUT_FRAME_CHUNK_BYTES: usize = 2048;
+
+    let is_bracketed_paste = data.starts_with("\x1b[200~");
+    // Embedded newlines inside a bracketed paste are NOT Enter submissions!
+    let has_enter = !is_bracketed_paste && (data.contains('\r') || data.contains('\n'));
+    let has_ctrl_c = !is_bracketed_paste && data.contains('\x03');
+    let has_ctrl_u = !is_bracketed_paste && data.contains('\x15');
     // Standalone Esc only (ignore ANSI escape sequences like arrow keys `\x1b[A`)
     let is_standalone_esc = data == "\x1b";
 
@@ -305,6 +309,16 @@ pub async fn write_terminal_input(
         let count = typed.entry(channel).or_insert(0);
         if has_ctrl_c || has_ctrl_u {
             *count = 0;
+        } else if is_bracketed_paste {
+            // O(1) bounded scan for bracketed pastes (avoid iterating 20KB+ under mutex)
+            for ch in unwrapped.chars().take(128) {
+                if !ch.is_control() && !ch.is_whitespace() {
+                    *count = (*count + 1).min(64);
+                    if *count >= 64 {
+                        break;
+                    }
+                }
+            }
         } else {
             for ch in unwrapped.chars() {
                 if ch == '\r' || ch == '\n' {
@@ -321,13 +335,27 @@ pub async fn write_terminal_input(
         }
     }
 
-    state
-        .stream_herdr
-        .send_frame(Frame::data(channel, data.into_bytes()))
-        .await
-        .map_err(|e| e.to_string())?;
+    let bytes = data.into_bytes();
+    if bytes.len() <= INPUT_FRAME_CHUNK_BYTES {
+        state
+            .stream_herdr
+            .send_frame(Frame::data(channel, bytes))
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        for chunk in bytes.chunks(INPUT_FRAME_CHUNK_BYTES) {
+            state
+                .stream_herdr
+                .send_frame(Frame::data(channel, chunk.to_vec()))
+                .await
+                .map_err(|e| e.to_string())?;
+            tokio::task::yield_now().await;
+        }
+    }
+
     if has_enter || has_ctrl_c || is_standalone_esc {
         if let Some(addr) = state.attach.address_for_channel(channel).await {
+            state.hub.notify_codex_user_input(&addr).await;
             if has_ctrl_c {
                 state.hub.notify_gemini_user_interrupted(&addr, false).await;
             } else if is_standalone_esc {

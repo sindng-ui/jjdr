@@ -1,5 +1,6 @@
 pub mod attach_mgr;
 pub mod client;
+pub mod codex_screen;
 #[cfg(not(test))]
 pub mod events;
 pub mod naming;

@@ -1,0 +1,84 @@
+import { useAppStore } from "../store/useAppStore";
+import { useUiStore } from "../store/useUiStore";
+import { normalizePath } from "../workers/dashboardLogic";
+
+export interface RemovedWorktreeTarget {
+  projectId: string;
+  worktreePath: string;
+  terminalAddresses?: string[];
+}
+
+/**
+ * Atomically cleans up all UI references (drawer, selected card/address, split shells,
+ * keyboard grab state) belonging to one or more worktrees being torn down.
+ * Returns the deduplicated list of all terminal addresses belonging to those worktrees.
+ */
+export function cleanupUiForRemovedWorktrees(
+  targets: RemovedWorktreeTarget[]
+): string[] {
+  if (targets.length === 0) return [];
+
+  const app = useAppStore.getState();
+  const ui = useUiStore.getState();
+
+  const normPaths = new Set<string>();
+  const cardKeys = new Set<string>();
+  const addrSet = new Set<string>();
+
+  for (const t of targets) {
+    const normWt = normalizePath(t.worktreePath);
+    if (normWt) {
+      normPaths.add(normWt);
+      cardKeys.add(`wt::${t.projectId}::${normWt}`);
+    }
+    if (t.terminalAddresses) {
+      for (const a of t.terminalAddresses) {
+        if (a) addrSet.add(a);
+      }
+    }
+  }
+
+  // Also include any live/known terminals matching the worktree path (e.g. newly spawned or split shells)
+  for (const term of Object.values(app.terminals)) {
+    const labelWt = normalizePath(term.labels?.["jjdr.worktree"] ?? "");
+    const cwdWt = normalizePath(term.cwd ?? "");
+    if ((labelWt && normPaths.has(labelWt)) || (cwdWt && normPaths.has(cwdWt))) {
+      addrSet.add(term.address);
+    }
+  }
+
+  // Include paired split shells mapped to any of those primary addresses
+  for (const [primaryAddr, entry] of Object.entries(ui.tabSplitsByPrimary)) {
+    if (addrSet.has(primaryAddr) && entry?.shellAddress) {
+      addrSet.add(entry.shellAddress);
+    }
+  }
+
+  const selectedCardMatches =
+    Boolean(ui.selectedCardKey) && cardKeys.has(ui.selectedCardKey!);
+  const attachedMatches =
+    Boolean(ui.attachedAddress) && addrSet.has(ui.attachedAddress!);
+
+  if (attachedMatches || (selectedCardMatches && ui.terminalDrawerOpen)) {
+    ui.closeTerminalDrawer();
+  }
+  if (ui.selectedAddress && addrSet.has(ui.selectedAddress)) {
+    ui.setSelectedAddress(null);
+  }
+  if (selectedCardMatches) {
+    ui.setSelectedCardKey(null);
+  }
+
+  // Clear any split shell mappings tied to removed terminals
+  for (const [primaryAddr, entry] of Object.entries(ui.tabSplitsByPrimary)) {
+    if (addrSet.has(primaryAddr) || (entry?.shellAddress && addrSet.has(entry.shellAddress))) {
+      ui.clearTabSplit(primaryAddr);
+    }
+  }
+
+  if (ui.cardGrabState && cardKeys.has(ui.cardGrabState.sourceKey)) {
+    ui.setCardGrabState(null);
+  }
+
+  return Array.from(addrSet);
+}

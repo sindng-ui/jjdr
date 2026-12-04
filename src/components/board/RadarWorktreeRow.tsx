@@ -23,6 +23,8 @@ interface RadarWorktreeRowProps {
   isDropTarget?: boolean;
   onStartDrag?: (id: string, e: React.PointerEvent<HTMLElement>) => void;
   shouldSuppressClick?: () => boolean;
+  showProjectBadge?: boolean;
+  unreorderable?: boolean;
 }
 
 /**
@@ -39,12 +41,19 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   isDropTarget = false,
   onStartDrag,
   shouldSuppressClick,
+  showProjectBadge = false,
+  unreorderable = false,
 }: RadarWorktreeRowProps) {
   const normWtPath = normalizePath(worktree.path);
   const cardKey = `wt::${project.id}::${normWtPath}`;
   const session = sessions[0] ?? null;
 
   const isSelected = useUiStore((s) => s.selectedCardKey === cardKey);
+  const bulkSelectMode = useUiStore((s) => s.radarBulkSelectMode);
+  const isBulkChecked = useUiStore((s) =>
+    Boolean(s.radarSelectedWorktreeKeys[cardKey])
+  );
+  const toggleRadarBulkWorktree = useUiStore((s) => s.toggleRadarBulkWorktree);
   const isGrabSource = useUiStore(
     (s) => s.cardGrabState?.sourceKey === cardKey
   );
@@ -203,6 +212,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     <div
       data-jjdr-card={cardKey}
       data-reorder-id={normWtPath}
+      data-jjdr-unreorderable={worktree.is_main || unreorderable ? "true" : undefined}
       data-jjdr-session-addr={attachTarget?.address ?? session?.address ?? ""}
       data-jjdr-project-id={project.id}
       data-jjdr-worktree-path={worktree.path}
@@ -217,6 +227,12 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       }}
       onClick={(e) => {
         if (shouldSuppressClick?.()) return;
+        if (bulkSelectMode) {
+          if (!worktree.is_main) {
+            toggleRadarBulkWorktree(cardKey);
+          }
+          return;
+        }
         setSelectedCardKey(cardKey);
         setSelectedAddress(attachTarget?.address ?? session?.address ?? null);
         e.currentTarget.scrollIntoView({
@@ -255,6 +271,19 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       {/* Single-line Row: Status Ring Dot + Name + Clean Right Status/Metric */}
       <div className="flex items-center justify-between gap-2.5 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {bulkSelectMode && (
+            <input
+              type="checkbox"
+              checked={isBulkChecked}
+              disabled={worktree.is_main}
+              onChange={() => {
+                if (!worktree.is_main) toggleRadarBulkWorktree(cardKey);
+              }}
+              onClick={(e) => e.stopPropagation()}
+              title={worktree.is_main ? "ROOT 저장소는 삭제할 수 없습니다" : "삭제 대상 선택"}
+              className="w-3.5 h-3.5 shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+            />
+          )}
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
               isNeedsYou || isReady || isRunning ? "jjdr-dot-pulse" : ""
@@ -278,6 +307,24 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               style={{ color: "var(--accent)" }}
               aria-label="Project Root"
             />
+          )}
+
+          {showProjectBadge && (
+            <span
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0 max-w-[96px] truncate"
+              style={{
+                background: "var(--pill-bg)",
+                border: "1px solid var(--pill-border)",
+                color: "var(--text-secondary)",
+              }}
+              title={project.name}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: project.color }}
+              />
+              <span className="truncate">{project.name}</span>
+            </span>
           )}
 
           <span

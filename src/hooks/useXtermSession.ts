@@ -269,7 +269,11 @@ export function useXtermSession(
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.open(hostEl);
+    try {
+      term.open(hostEl);
+    } catch {
+      // ignore mount race if container detached
+    }
 
     attachWebglWithRecovery(
       term,
@@ -377,7 +381,11 @@ export function useXtermSession(
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
-    fitAddon.fit();
+    try {
+      fitAddon.fit();
+    } catch {
+      // ignore fit race on hidden/unmounted container
+    }
 
     const revealGate = createXtermRevealGate({
       onHide: () => {
@@ -447,7 +455,11 @@ export function useXtermSession(
       }
       termRef.current = null;
       fitAddonRef.current = null;
-      term.dispose();
+      try {
+        term.dispose();
+      } catch {
+        // ignore WebGL/XTerm unmount disposal race on WebView2
+      }
     };
   }, [containerRef, fitNow, flushWriteQueue, sendFocusIfChanged, showToast]);
 
@@ -513,7 +525,11 @@ export function useXtermSession(
     }
 
     if (!attachedAddress) {
-      termRef.current?.reset();
+      try {
+        termRef.current?.reset();
+      } catch {
+        // ignore
+      }
       revealGateRef.current?.showImmediately();
       setStatusText("Standby");
       return;
@@ -522,7 +538,11 @@ export function useXtermSession(
     // Immediately hide surface and wipe previous buffer so stale Zen/card lines
     // never linger or visually animate out while the next stream attaches.
     revealGateRef.current?.beginSwitch(gen);
-    termRef.current?.reset();
+    try {
+      termRef.current?.reset();
+    } catch {
+      // ignore
+    }
     justAttachedUntilRef.current = Date.now() + 700;
 
     let cancelled = false;

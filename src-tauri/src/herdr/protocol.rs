@@ -104,8 +104,13 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     header[0..4].copy_from_slice(&frame.channel.to_le_bytes());
     header[4] = frame.kind as u8;
     header[5..9].copy_from_slice(&(frame.payload.len() as u32).to_le_bytes());
-    writer.write_all(&header).await?;
-    if !frame.payload.is_empty() {
+    if frame.payload.len() <= 4096 {
+        let mut combined = Vec::with_capacity(9 + frame.payload.len());
+        combined.extend_from_slice(&header);
+        combined.extend_from_slice(&frame.payload);
+        writer.write_all(&combined).await?;
+    } else {
+        writer.write_all(&header).await?;
         writer.write_all(&frame.payload).await?;
     }
     writer.flush().await?;
