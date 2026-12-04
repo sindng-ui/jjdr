@@ -5,6 +5,7 @@ import type {
   ThemeId,
   WorktreeCardMeta,
 } from "../types/domain";
+import type { AutoReviewTimeoutAlert } from "./autoReviewTimeout";
 import { normalizePath } from "../workers/dashboardLogic";
 import { cardKeyForSession } from "./worktreeSessions";
 
@@ -193,6 +194,39 @@ export function buildBgOverlayPayload(
     theme,
     stamp,
     is_preview: isPreview,
+    duration_secs: clampedDuration,
+  };
+}
+
+export function buildAutoReviewTimeoutBgOverlayPayload(
+  alert: AutoReviewTimeoutAlert,
+  pendingCount: number,
+  position: BgOverlayPosition,
+  theme: ThemeId,
+  durationSecs?: number,
+  nowMs = Date.now()
+): BgOverlayPayload {
+  const liveElapsedMs =
+    alert.startedMs > 0 ? Math.max(alert.elapsedMs, nowMs - alert.startedMs) : alert.elapsedMs;
+  const mins = Math.max(60, Math.floor(liveElapsedMs / 60_000));
+  const clampedDuration = normalizeBgOverlayDurationSecs(durationSecs);
+
+  return {
+    card_key: `__auto_review_timeout__:${alert.prNumber}`,
+    address: alert.terminalAddress ?? "",
+    bucket: "needs_you",
+    badge: "REVIEW 1H+",
+    project_name: `PR #${alert.prNumber}`,
+    project_color: "#f59e0b",
+    branch: alert.prTitle || `PR #${alert.prNumber}`,
+    agent_label: `@${alert.authorId}`,
+    message: `자동 리뷰가 ${mins}분째 코멘트 등록을 완료하지 못했습니다. 터미널을 확인해 주세요.`,
+    pending_count: Math.max(1, pendingCount),
+    is_approval: true,
+    position,
+    theme,
+    stamp: `auto-review-timeout|${alert.id}`,
+    is_preview: false,
     duration_secs: clampedDuration,
   };
 }

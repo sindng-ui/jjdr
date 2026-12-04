@@ -34,6 +34,7 @@ import type { StateBatchPayload } from "../types/domain";
 import { normalizePath } from "../workers/dashboardLogic";
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
 import {
+  buildAutoReviewTimeoutBgOverlayPayload,
   buildBgOverlayPayload,
   normalizeBgOverlayDurationSecs,
   normalizeBgOverlayPosition,
@@ -534,6 +535,19 @@ export function useHerdrSync() {
       }),
       listenOverlayOpenCard(({ card_key, address }) => {
         const ui = useUiStore.getState();
+        if (card_key?.startsWith("__auto_review_timeout__:")) {
+          if (ui.autoReviewTimeoutAlerts.length === 0) {
+            if (address) {
+              ui.setViewMode("radar");
+              ui.setSelectedAddress(address);
+              ui.setAttachedAddress(address);
+              ui.requestTerminalFocus();
+            } else {
+              ui.openZenReviews();
+            }
+          }
+          return;
+        }
         if (card_key?.startsWith("__review_comment__:")) {
           if (ui.reviewCommentAlerts.length === 0) {
             ui.openZenReviews();
@@ -635,10 +649,11 @@ export function useHerdrSync() {
         return;
       }
 
-      const { top, pendingCount } = selectTopBgOverlayCandidate(
-        app.computed.allSessions
-      );
-      if (!top) {
+      const timeoutAlerts = ui.autoReviewTimeoutAlerts;
+      const topTimeoutAlert = timeoutAlerts[0] ?? null;
+      const { top, pendingCount: sessionPendingCount } =
+        selectTopBgOverlayCandidate(app.computed.allSessions);
+      if (!topTimeoutAlert && !top) {
         lastOverlaySignatureRef.current = null;
         void hideBgOverlay().catch(() => {});
         return;
@@ -650,15 +665,23 @@ export function useHerdrSync() {
       const bgOverlayDurationSecs = normalizeBgOverlayDurationSecs(
         app.settings.bg_overlay_duration_secs
       );
-      const payload = buildBgOverlayPayload(
-        top,
-        pendingCount,
-        bgOverlayPosition,
-        app.settings.theme,
-        false,
-        app.worktreeMeta,
-        bgOverlayDurationSecs
-      );
+      const payload = topTimeoutAlert
+        ? buildAutoReviewTimeoutBgOverlayPayload(
+            topTimeoutAlert,
+            timeoutAlerts.length + sessionPendingCount,
+            bgOverlayPosition,
+            app.settings.theme,
+            bgOverlayDurationSecs
+          )
+        : buildBgOverlayPayload(
+            top!,
+            sessionPendingCount,
+            bgOverlayPosition,
+            app.settings.theme,
+            false,
+            app.worktreeMeta,
+            bgOverlayDurationSecs
+          );
 
       if (dismissedOverlayStampRef.current === payload.stamp) {
         return;
@@ -698,6 +721,7 @@ export function useHerdrSync() {
       theme: useAppStore.getState().settings.theme,
     };
     let prevMainBg = useUiStore.getState().mainInBackground;
+    let prevTimeoutAlerts = useUiStore.getState().autoReviewTimeoutAlerts;
 
     syncBgOverlay();
 
@@ -723,8 +747,14 @@ export function useHerdrSync() {
     });
 
     const unsubUi = useUiStore.subscribe((ui) => {
-      if (ui.mainInBackground === prevMainBg) return;
+      if (
+        ui.mainInBackground === prevMainBg &&
+        ui.autoReviewTimeoutAlerts === prevTimeoutAlerts
+      ) {
+        return;
+      }
       prevMainBg = ui.mainInBackground;
+      prevTimeoutAlerts = ui.autoReviewTimeoutAlerts;
       syncBgOverlay();
     });
 

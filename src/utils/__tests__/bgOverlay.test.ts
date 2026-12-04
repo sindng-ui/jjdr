@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EnrichedSession } from "../../types/domain";
 import {
+  buildAutoReviewTimeoutBgOverlayPayload,
   buildBgOverlayPayload,
   buildPreviewBgOverlayPayload,
   DEFAULT_BG_OVERLAY_DURATION_SECS,
@@ -133,5 +134,46 @@ describe("bgOverlay helpers", () => {
     expect(normalizeBgOverlayDurationSecs(1)).toBe(MIN_BG_OVERLAY_DURATION_SECS);
     expect(normalizeBgOverlayDurationSecs(9999)).toBe(MAX_BG_OVERLAY_DURATION_SECS);
     expect(normalizeBgOverlayDurationSecs(120)).toBe(120);
+  });
+
+  it("builds auto-review 1h+ timeout HUD payload with live elapsed minutes and stable stamp", () => {
+    const startedMs = 1_000_000;
+    const nowMs = startedMs + 75 * 60_000;
+    const payload = buildAutoReviewTimeoutBgOverlayPayload(
+      {
+        id: "timeout:req-1:1000000",
+        requestId: "req-1",
+        projectId: "proj-1",
+        repoUrl: "https://github.com/org/repo",
+        prNumber: 42,
+        prTitle: "Fix BG HUD timeout",
+        prUrl: "https://github.com/org/repo/pull/42",
+        authorId: "alice",
+        phase: "reviewing",
+        startedMs,
+        elapsedMs: 60 * 60_000,
+        terminalAddress: "term-42",
+        worktreePath: "K:/repo/wt-42",
+      },
+      2,
+      "top_center",
+      "aurora",
+      30,
+      nowMs
+    );
+
+    expect(payload.card_key).toBe("__auto_review_timeout__:42");
+    expect(payload.address).toBe("term-42");
+    expect(payload.bucket).toBe("needs_you");
+    expect(payload.badge).toBe("REVIEW 1H+");
+    expect(payload.project_name).toBe("PR #42");
+    expect(payload.branch).toBe("Fix BG HUD timeout");
+    expect(payload.agent_label).toBe("@alice");
+    expect(payload.message).toContain("75분째");
+    expect(payload.pending_count).toBe(2);
+    expect(payload.is_approval).toBe(true);
+    expect(payload.is_preview).toBe(false);
+    expect(payload.stamp).toBe("auto-review-timeout|timeout:req-1:1000000");
+    expect(payload.duration_secs).toBe(30);
   });
 });
