@@ -503,7 +503,11 @@ html.jjdr-overlay-root #root {
 }
 
 :root[data-jjdr-idle="true"] .jjdr-dot-pulse,
-:root[data-jjdr-idle="true"] .jjdr-run-spinner {
+:root[data-jjdr-idle="true"] .jjdr-run-spinner,
+:root[data-jjdr-idle="true"] .animate-spin,
+:root[data-jjdr-idle="true"] .animate-pulse,
+:root[data-jjdr-idle="true"] .animate-bounce,
+:root[data-jjdr-idle="true"] .animate-ping {
   animation-play-state: paused !important;
 }
 

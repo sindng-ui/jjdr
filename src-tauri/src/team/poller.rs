@@ -584,12 +584,34 @@ impl GithubReviewPoller {
                 }
                 list
             }
-            Ok(EtagFetch::NotModified) => self
-                .issue_comments_cache
-                .write()
-                .await
-                .get(&key)
-                .unwrap_or_default(),
+            Ok(EtagFetch::NotModified) => {
+                if let Some(cached) = self.issue_comments_cache.write().await.get(&key) {
+                    return cached;
+                }
+                // Rare race: ETag survived while cache was evicted -> clear ETag and fetch fresh once
+                if let Some(url) =
+                    crate::team::github_api::pr_issue_comments_endpoint_url(repo_url, pr_number)
+                {
+                    self.api.clear_etag_for_url(&url);
+                }
+                match self
+                    .api
+                    .fetch_pr_issue_comments_with_etag(repo_url, pr_number, false)
+                    .await
+                {
+                    Ok(EtagFetch::Modified(list)) => {
+                        let evicted = {
+                            let mut cache = self.issue_comments_cache.write().await;
+                            cache.insert(key, list.clone())
+                        };
+                        if !evicted.is_empty() {
+                            clear_etags_for_evicted_issue_comments(&self.api, &evicted);
+                        }
+                        list
+                    }
+                    _ => Vec::new(),
+                }
+            }
             Err(_) => self
                 .issue_comments_cache
                 .write()

@@ -14,7 +14,7 @@ export const MIN_SPLIT_SCROLLBACK_LINES = 5_000;
 export const MAX_SPLIT_SCROLLBACK_LINES = 10_000;
 
 export function normalizeScrollbackLines(value?: number | null): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return DEFAULT_TERMINAL_SCROLLBACK_LINES;
   }
   const rounded = Math.round(value);
@@ -33,7 +33,7 @@ export function computeSplitScrollbackLines(primaryScrollback: number): number {
 }
 
 export function normalizeAttachHistoryLines(value?: number | null): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return DEFAULT_ATTACH_HISTORY_LINES;
   }
   const rounded = Math.round(value);
@@ -45,12 +45,20 @@ export function normalizeAttachHistoryLines(value?: number | null): number {
 
 export function stepScrollbackLines(current: number, delta: -1 | 1): number {
   const norm = normalizeScrollbackLines(current);
-  return normalizeScrollbackLines(norm + delta * TERMINAL_SCROLLBACK_STEP);
+  const next = norm + delta * TERMINAL_SCROLLBACK_STEP;
+  return Math.min(
+    MAX_TERMINAL_SCROLLBACK_LINES,
+    Math.max(MIN_TERMINAL_SCROLLBACK_LINES, next)
+  );
 }
 
 export function stepAttachHistoryLines(current: number, delta: -1 | 1): number {
   const norm = normalizeAttachHistoryLines(current);
-  return normalizeAttachHistoryLines(norm + delta * ATTACH_HISTORY_STEP);
+  const next = norm + delta * ATTACH_HISTORY_STEP;
+  return Math.min(
+    MAX_ATTACH_HISTORY_LINES,
+    Math.max(MIN_ATTACH_HISTORY_LINES, next)
+  );
 }
 
 export function normalizePerformanceSettings(

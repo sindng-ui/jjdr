@@ -4,6 +4,7 @@ import type { EnrichedSession } from "../../types/domain";
 import type { ZenDispatchProjectSummary } from "../../utils/zenDispatch";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
 import { useAppStore } from "../../store/useAppStore";
+import { useUiStore } from "../../store/useUiStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { ZenRunningMissionCard } from "./ZenRunningMissionCard";
 import { ZenScenicEmptyHud } from "./ZenScenicEmptyHud";
@@ -76,7 +77,10 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   useEffect(() => {
     if (!hasRunning) return;
     setNowMs(Date.now());
-    const id = setInterval(() => setNowMs(Date.now()), 15_000);
+    const id = setInterval(() => {
+      if (document.hidden || useUiStore.getState().mainInBackground) return;
+      setNowMs(Date.now());
+    }, 15_000);
     return () => clearInterval(id);
   }, [hasRunning]);
 

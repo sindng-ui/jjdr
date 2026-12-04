@@ -23,14 +23,28 @@ export function useDrawerWorkspaceSlots() {
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
 
-  const worktreeTabs = useAppStore(
-    useShallow((s) => {
-      if (!attachedAddress) return [];
-      const all = s.computed.allSessions;
-      const raw = all.find((item) => item.address === attachedAddress) ?? null;
-      return getWorktreeLiveSessions(all, raw);
-    })
-  );
+  // Subscribe via a compact primitive signature that intentionally excludes `previewLines`
+  // so high-frequency AI log streaming in the active XTerm never re-renders AttachedTerminalDrawer.
+  const worktreeTabsSig = useAppStore((s) => {
+    if (!attachedAddress) return "";
+    const all = s.computed.allSessions;
+    const raw = all.find((item) => item.address === attachedAddress) ?? null;
+    const tabs = getWorktreeLiveSessions(all, raw);
+    if (tabs.length === 0) return "";
+    return tabs
+      .map(
+        (t) =>
+          `${t.address}|${t.bucket}|${t.isStuck ? 1 : 0}|${t.terminal.state}|${t.terminal.status?.state ?? ""}|${t.terminal.status?.msg ?? ""}|${t.terminal.title}|${t.terminal.turn}|${t.agentLabel}|${t.queuedCount}|${t.branch}|${t.projectId ?? ""}|${t.worktreePath}|${t.worktree?.dirty_count ?? 0}|${t.worktree?.branch ?? ""}`
+      )
+      .join("\n");
+  });
+
+  const worktreeTabs = useMemo(() => {
+    if (!attachedAddress || !worktreeTabsSig) return [];
+    const all = useAppStore.getState().computed.allSessions;
+    const raw = all.find((item) => item.address === attachedAddress) ?? null;
+    return getWorktreeLiveSessions(all, raw);
+  }, [attachedAddress, worktreeTabsSig]);
 
   const rawSession = useMemo(
     () =>

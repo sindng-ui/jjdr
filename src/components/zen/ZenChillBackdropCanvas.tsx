@@ -320,7 +320,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       },
       staticCacheRef
     );
-  }, [pixelScene, resolvedMood, config.snow, config.motion, workingMonsters]);
+  }, [pixelScene, resolvedMood, config.snow, config.motion, motionPausedByPowerSave, workingMonsters]);
 
   if (config.scene === "none") return null;
 

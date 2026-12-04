@@ -11,8 +11,9 @@ use super::client::{HerdrClient, HerdrError};
 use super::preview::spawn_preview_worker;
 use super::protocol::{Frame, FrameKind};
 pub use super::state_gc::{
-    evict_expired_finished_in_maps, BgWakeController, BG_SYNC_INTERVAL_SECS,
-    FINISHED_TERMINAL_RETENTION_MS, FG_SYNC_INTERVAL_SECS,
+    evict_expired_finished_in_maps, should_sync_on_bg_wake, BgWakeController,
+    BG_SYNC_INTERVAL_SECS, BG_WAKE_MIN_COOLDOWN_MS, FINISHED_TERMINAL_RETENTION_MS,
+    FG_SYNC_INTERVAL_SECS,
 };
 use super::types::{StateBatchPayload, Status, SubscribeResult, Terminal, TerminalPreview};
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
@@ -662,11 +663,12 @@ pub fn spawn_herdr_supervisor(
         }
     });
 
-    // Periodic lightweight sync (8s foreground, 30s background power-save; instant sync on focus restore)
+    // Periodic lightweight sync (8s foreground, 30s background power-save; cooldown-guarded focus restore sync)
     let hub_prev = hub.clone();
     let client_prev = client.clone();
     let store_prev = store.clone();
     tauri::async_runtime::spawn(async move {
+        let mut last_sync_ms: u64 = 0;
         loop {
             let bg_power_save = store_prev.get_settings().await.bg_power_save_enabled;
             let interval_secs = if bg_power_save && hub_prev.is_main_in_background() {
@@ -674,13 +676,17 @@ pub fn spawn_herdr_supervisor(
             } else {
                 FG_SYNC_INTERVAL_SECS
             };
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(interval_secs)) => {},
-                _ = hub_prev.bg_wake.wake_notifier().notified() => {},
+            let woke_by_focus = tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(interval_secs)) => false,
+                _ = hub_prev.bg_wake.wake_notifier().notified() => true,
+            };
+            if woke_by_focus && !should_sync_on_bg_wake(bg_power_save, last_sync_ms, now_ms()) {
+                continue;
             }
             if !client_prev.is_connected().await {
                 continue;
             }
+            last_sync_ms = now_ms();
             hub_prev.sync_terminals_now(&client_prev).await;
         }
     });

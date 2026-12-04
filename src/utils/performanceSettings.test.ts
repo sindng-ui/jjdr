@@ -22,6 +22,8 @@ describe("performanceSettings", () => {
   it("normalizes scrollback lines with 20,000 default and [5,000..50,000] bounds", () => {
     expect(DEFAULT_TERMINAL_SCROLLBACK_LINES).toBe(20_000);
     expect(normalizeScrollbackLines()).toBe(20_000);
+    expect(normalizeScrollbackLines(0)).toBe(20_000);
+    expect(normalizeScrollbackLines(-10)).toBe(20_000);
     expect(normalizeScrollbackLines(Number.NaN)).toBe(20_000);
     expect(normalizeScrollbackLines(100)).toBe(MIN_TERMINAL_SCROLLBACK_LINES);
     expect(normalizeScrollbackLines(250_000)).toBe(MAX_TERMINAL_SCROLLBACK_LINES);
@@ -31,6 +33,8 @@ describe("performanceSettings", () => {
   it("normalizes attach history lines with 10,000 default and [2,000..20,000] bounds", () => {
     expect(DEFAULT_ATTACH_HISTORY_LINES).toBe(10_000);
     expect(normalizeAttachHistoryLines()).toBe(10_000);
+    expect(normalizeAttachHistoryLines(0)).toBe(10_000);
+    expect(normalizeAttachHistoryLines(-5)).toBe(10_000);
     expect(normalizeAttachHistoryLines(Number.POSITIVE_INFINITY)).toBe(10_000);
     expect(normalizeAttachHistoryLines(500)).toBe(MIN_ATTACH_HISTORY_LINES);
     expect(normalizeAttachHistoryLines(80_000)).toBe(MAX_ATTACH_HISTORY_LINES);

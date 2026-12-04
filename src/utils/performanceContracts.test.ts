@@ -44,13 +44,26 @@ function stripComments(source: string): string {
     .replace(/^\s*\/\/.*$/gm, "");
 }
 
+const WHOLE_COLLECTION_PATTERNS: RegExp[] = [
+  /useAppStore\s*\(\s*\(?\s*([a-zA-Z0-9_]+)\s*\)?\s*=>\s*\1\.(?:computed\.allSessions|terminals|previews)\b(?![.[])/,
+  /useAppStore\s*\(\s*\(?\s*([a-zA-Z0-9_]+)\s*\)?\s*=>\s*\{\s*return\s+\1\.(?:computed\.allSessions|terminals|previews)\b(?![.[])/,
+  /useAppStore\s*\(\s*\(\s*\{\s*(?:terminals|previews)\s*\}\s*\)\s*=>\s*(?:terminals|previews)\b/,
+];
+
+function hasWholeCollectionSubscription(source: string): boolean {
+  return WHOLE_COLLECTION_PATTERNS.some((re) => re.test(source));
+}
+
 describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
   it("enforces Zero-Blur across all frontend styles, components, hooks, and utils", () => {
     const files = walkFiles("src", new Set([".ts", ".tsx", ".css"])).filter(
       (f) => !relPath(f).endsWith("performanceContracts.test.ts")
     );
     const violations: string[] = [];
-    const blurPattern = /\bbackdrop-blur\b|filter\s*:\s*blur\s*\(/i;
+    // Catch CSS backdrop-filter/backdropFilter, filter: blur(...), and Tailwind backdrop-blur / blur-{size} utilities
+    // without flagging DOM element `.blur()` method calls.
+    const blurPattern =
+      /\bbackdrop-blur\b|backdrop-filter\s*:|backdropFilter\s*:|filter\s*:\s*blur\s*\(|(?<![.\w-])blur-(?:xs|sm|md|lg|xl|2xl|3xl|\[)/i;
 
     for (const file of files) {
       const code = stripComments(fs.readFileSync(file, "utf8"));
@@ -77,7 +90,7 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("forbids whole-map non-atomic store subscriptions in always-live UI views/cards/drawers", () => {
+  it("forbids whole-map non-atomic store subscriptions in always-live UI views, hooks, and App.tsx", () => {
     const strictDirs = [
       "src/components/board",
       "src/components/attention",
@@ -85,17 +98,18 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       "src/components/layout",
       "src/components/shared",
       "src/components/zen",
+      "src/hooks",
     ];
-    const nonAtomicPattern =
-      /useAppStore\s*\(\s*\(?\s*([a-zA-Z0-9_]+)\s*\)?\s*=>\s*\1\.(?:computed\.allSessions|terminals|previews)\b(?![.[])/;
+    const targetFiles = [
+      ...strictDirs.flatMap((dir) => walkFiles(dir, new Set([".ts", ".tsx"]))),
+      path.join(ROOT, "src/App.tsx"),
+    ];
     const violations: string[] = [];
 
-    for (const dir of strictDirs) {
-      for (const file of walkFiles(dir, new Set([".ts", ".tsx"]))) {
-        const text = stripComments(fs.readFileSync(file, "utf8"));
-        if (nonAtomicPattern.test(text)) {
-          violations.push(relPath(file));
-        }
+    for (const file of targetFiles) {
+      const text = stripComments(fs.readFileSync(file, "utf8"));
+      if (hasWholeCollectionSubscription(text)) {
+        violations.push(relPath(file));
       }
     }
 
@@ -109,15 +123,13 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       "src/components/modals/QuickFileModal.tsx",
       "src/components/modals/WorkspaceSearchModal.tsx",
     ]);
-    const wholeCollectionPattern =
-      /useAppStore\s*\(\s*\(?\s*([a-zA-Z0-9_]+)\s*\)?\s*=>\s*\1\.(?:computed\.allSessions|terminals|previews)\b(?![.[])/;
     const unexpected: string[] = [];
 
     for (const dir of ["src/components/modals", "src/components/team"]) {
       for (const file of walkFiles(dir, new Set([".ts", ".tsx"]))) {
         const rel = relPath(file);
         const text = stripComments(fs.readFileSync(file, "utf8"));
-        if (wholeCollectionPattern.test(text) && !allowedFiles.has(rel)) {
+        if (hasWholeCollectionSubscription(text) && !allowedFiles.has(rel)) {
           unexpected.push(rel);
         }
       }
@@ -161,7 +173,7 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     expect(attachRs).not.toMatch(/pub\s+const\s+ATTACH_HISTORY_LINES[^=]*=\s*20[_,]?000/);
   });
 
-  it("verifies backend preview line cap, finished-terminal GC, BG polling backoff, and sync debounces", () => {
+  it("verifies backend preview line cap, finished-terminal GC, BG polling backoff, wake cooldown, and sync debounces", () => {
     const stateGcRs = readUtf8("src-tauri/src/herdr/state_gc.rs");
     const workerSync = readUtf8("src/hooks/useDashboardWorkerSync.ts");
     const herdrSync = readUtf8("src/hooks/useHerdrSync.ts");
@@ -182,6 +194,15 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       stateGcRs.match(/BG_SYNC_INTERVAL_SECS\s*:\s*u64\s*=\s*([0-9_]+)/)![1]
     );
     expect(bgSecs).toBeGreaterThanOrEqual(fgSecs * 3);
+
+    const wakeCooldownMatch = stateGcRs.match(
+      /BG_WAKE_MIN_COOLDOWN_MS\s*:\s*u64\s*=\s*([0-9_]+)/
+    );
+    expect(wakeCooldownMatch).not.toBeNull();
+    expect(
+      Number(wakeCooldownMatch![1].replace(/_/g, ""))
+    ).toBeGreaterThanOrEqual(2_000);
+
     expect(stateGcRs).toMatch(/FINISHED_TERMINAL_RETENTION_MS/);
 
     const uiDebounce = Number(
@@ -195,8 +216,11 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     expect(wtCooldown).toBeGreaterThanOrEqual(10_000);
   });
 
-  it("ensures every infinite CSS animation in the main window is paused under [data-jjdr-idle='true']", () => {
+  it("ensures every infinite CSS and Tailwind animation in the main window is paused under [data-jjdr-idle='true']", () => {
     const cssFiles = walkFiles("src", new Set([".css"]));
+    const tsxFiles = walkFiles("src", new Set([".ts", ".tsx"])).filter(
+      (f) => !relPath(f).endsWith("performanceContracts.test.ts")
+    );
     const allowedOverlayOnly = new Set([".jjdr-overlay-beacon"]);
     const infiniteClasses = new Set<string>();
     const pausedClasses = new Set<string>();
@@ -204,13 +228,16 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     for (const file of cssFiles) {
       const css = stripComments(fs.readFileSync(file, "utf8"));
 
-      // Collect selectors declaring an infinite animation
+      // Collect selectors declaring an infinite animation (shorthand or longhand)
       const ruleRe = /([^{}]+)\{([^{}]+)\}/g;
       let match: RegExpExecArray | null;
       while ((match = ruleRe.exec(css)) !== null) {
         const selector = match[1].trim();
         const body = match[2];
-        if (/animation\s*:[^;]*\binfinite\b/i.test(body)) {
+        const isInfinite =
+          /animation\s*:[^;]*\binfinite\b/i.test(body) ||
+          /animation-iteration-count\s*:\s*infinite\b/i.test(body);
+        if (isInfinite) {
           for (const cls of selector.match(/\.[a-zA-Z0-9_-]+/g) ?? []) {
             infiniteClasses.add(cls);
           }
@@ -223,6 +250,16 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
             pausedClasses.add(cls);
           }
         }
+      }
+    }
+
+    // Also ensure any Tailwind built-in infinite animation utilities used in TS/TSX are paused
+    const tailwindInfiniteRe = /\b(animate-(?:spin|pulse|bounce|ping))\b/g;
+    for (const file of tsxFiles) {
+      const code = stripComments(fs.readFileSync(file, "utf8"));
+      let m: RegExpExecArray | null;
+      while ((m = tailwindInfiniteRe.exec(code)) !== null) {
+        infiniteClasses.add(`.${m[1]}`);
       }
     }
 

@@ -1,0 +1,27 @@
+[JJDR Performance Audit Fixes & Guidelines Hardening Test Results - 2026-12-04]
+
+1. npm run check:perf
+   - Test Files: 6 passed (6)
+   - Tests: 30 passed (30)
+     - src/utils/performanceSettings.test.ts (5 tests)
+     - src/workers/dashboardIncremental.test.ts (4 tests)
+     - src/utils/reconcileDashboard.test.ts (2 tests)
+     - src/store/useUiStore.test.ts (7 tests)
+     - src/utils/performanceContracts.test.ts (7 tests)
+     - src/store/useAppStore.test.ts (5 tests)
+
+2. npm run test (vitest run)
+   - Test Files: 41 passed (41)
+   - Tests: 189 passed (189)
+
+3. npm run build (tsc && vite build)
+   - TypeScript check & Vite production bundle: PASS (3340 modules transformed)
+
+4. cargo test --manifest-path src-tauri/Cargo.toml
+   - Unittests (src/lib.rs): 180 passed; 0 failed; 0 ignored
+   - Unittests (src/main.rs): 0 passed; 0 failed
+   - Doc-tests: 0 passed; 0 failed
+
+5. npm run check:map
+   - Mapped entries: 251 | Checked in 45ms
+   - PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.

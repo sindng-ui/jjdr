@@ -3,63 +3,74 @@
 > **목적**: 이 문서는 2026-12-04 대규모 UI/기능 확장 및 다중 AI 장기 실행 성능 최적화에서 얻은 실전 교훈을 바탕으로, 향후 기능 추가·버그 수정 시 **불필요한 리렌더링 · CPU 낭비 · 메모리(RAM) 누적 · I/O 블로킹**이 재발하지 않도록 정한 영구 설계 기준입니다.
 > 이 문서의 핵심 규칙은 [src/utils/performanceContracts.test.ts](../src/utils/performanceContracts.test.ts) 및 Rust 단위 테스트로 자동 강제됩니다 (`npm run check:perf`, `npm run test`, `cargo test`).
 
+### 🎯 정량 성능 목표 (Target SLO)
+- **유휴 포그라운드 CPU**: `< 1~2%` (메시지/프리뷰 변경 없을 시 리렌더·디스크 저장 0회)
+- **백그라운드(BG) 절전 CPU**: `~0%` (폴링 `30s` 완화, Canvas/타이머/CSS 무한 애니메이션 정지, 포커스 복귀 시 `3s` 쿨다운 내 중복 깨움 차단)
+- **터미널 탭 전환 지연**: `< 50ms` (XTerm/WebGL 인스턴스 1개 재사용 + DEC-2026 원자 전환)
+- **다중 AI 50세션 증분 갱신**: `patch_previews <= 25ms`, 미변경 카드/레인 객체 참조 `100%` 보존
+
 ---
 
-## 1. 일반 성능 5대 원칙 (General Performance Principles)
+## 1. 일반 성능 6대 원칙 (General Performance Principles)
 
-### 1.1 Zero-Re-Render 구독 격리 원칙
-- **전역 컬렉션 직접 구독 금지**: 뷰/카드/드로어 컴포넌트(`src/components/{board,attention,terminal,layout,shared,zen}/**/*.tsx`)에서 `useAppStore`로 `s.computed.allSessions`, `s.terminals`, `s.previews` 전체를 직접 구독하지 않는다.
+### 1.1 Zero-Re-Render 구독 격리 & `useShallow` 안전 원칙
+- **전역 컬렉션 직접 구독 금지**: 뷰/카드/드로어 컴포넌트(`src/components/{board,attention,terminal,layout,shared,zen}/**/*.tsx`), 훅(`src/hooks/**/*.ts`), `src/App.tsx`에서 `useAppStore`로 `s.computed.allSessions`, `s.terminals`, `s.previews` 전체를 직접 구독하지 않는다.
   - 한 AI가 매초 로그를 출력할 때마다 다른 모든 카드/뷰가 함께 리렌더되는 연쇄 폭주를 일으킨다.
   - 대신 `useShallow` 원자적 셀렉터, O(1) 단건 조회(`useAppStore((s) => s.terminals[addr])`), 또는 경량 시그니처 문자열(`id|counts`)만 구독한다.
-  - 이벤트 핸들러/단발성 액션 내부 조회는 `useAppStore.getState()`를 사용한다.
-- **고빈도 60fps 인터랙션 DOM 직접 제어**: 드래그/레버/틸트/리사이즈 중 프레임마다 React `setState`를 호출하지 않는다. `ref` + 직접 DOM `style.transform` / `rAF` 배치를 사용하고, 드래그 종료 시에만 스토어에 1회 반영한다.
+- **`useShallow` 새 객체 할당 금지**: `useShallow` 콜백 안에서 매번 새 `{ ... }` 객체 배열을 생성해 반환하면 얕은 비교(`Object.is`)가 항상 실패하여 매 배치마다 리렌더된다. 반드시 **원시 문자열 시그니처 배열(`string[]`) 또는 기존 store 객체 참조**를 반환한다 (`RadarGlanceStage.tsx`, `RadarProjectDock.tsx`).
+- **비-UI 백그라운드 훅 `subscribe` 사용**: UI를 직접 그리지 않는 동기화·감지 훅(`useDashboardWorkerSync.ts`, `useHerdrSync.ts`, `useTrackBPrDetector.ts`)은 React 훅 구독 대신 `useAppStore.subscribe` / `useUiStore.subscribe`를 사용해 `AppSyncControllers` 리렌더를 `0`회로 유지한다.
+- **`React.memo` 안정 Props & 60fps DOM 직접 제어**: `React.memo` 자식 컴포넌트에 인라인 화살표 함수나 매 렌더 새로 만드는 객체/배열 props를 넘기지 않는다(`useCallback`/`useMemo` 안정화). 드래그·레버·틸트·리사이즈 중 프레임마다 React `setState`를 호출하지 않고 `ref` + 직접 DOM `style.transform` / `rAF` 배치를 사용한다.
 
 ### 1.2 유계 메모리(Bounded Memory) & 명시적 수명주기 원칙
 - **생성 시점 상한(Cap) 필수**: 장기 실행 중 엔트리가 쌓이는 모든 맵/캐시(`Record`, `Map`, `HashMap`, 채널, ETag)는 처음부터 `MAX_*` 상한과 Eviction 정책을 둔다.
 - **연쇄 정리(Synchronized Cleanup)**: 원본 엔티티(터미널, Worktree, PR)가 종료·제거될 때 보조 맵(`ackTurns`, `ackedSnapshots`, `queuedPrompts`, `ETag`, `AttachManager` 채널 맵)을 같은 사이클에서 즉시 삭제한다.
 
 ### 1.3 핫 패스 조기 차단(Early-Exit / Hash Dedupe) 원칙
-- 고빈도 경로(`preview.rs`, `events.rs`, `applyBatch`, `saveUiState`, `poller.rs`)는 비용이 큰 파싱·클론·JSON 직렬화·IPC 발행 전에 **FNV-1a 해시 / 직렬화 시그니처 / 참조 비교**로 무변경 시 즉시 종료(0-cost skip)한다.
+- 고빈도 경로(`preview.rs`, `events.rs`, `applyBatch`, `saveUiState`, `poller.rs`)는 비용이 큰 파싱·클론·JSON 직렬화·IPC 발행 전에 **FNV-1a 해시 / 직렬화 시그니처 / 참조 비교**로 무변경 시 즉시 종료(0-cost skip)한다. `saveUiState`처럼 직렬화 비용이 있는 체크는 디바운스 타이머 콜백 내부에서 수행한다.
 
 ### 1.4 백그라운드(BG) 0-Waste & 유휴 절전 원칙
 - 메인 창이 백그라운드(`mainInBackground`)이거나 사용자가 `low_power_animations`를 켠 경우:
-  - 백엔드 폴링 간격을 완화하고(`FG 8s → BG 30s`), 포커스 복귀 시 `Notify`(`bg_wake_notify`)로 즉시 재개한다.
-  - Canvas/rAF 루프(`ZenChillBackdropCanvas`)와 무한 CSS 애니메이션(`:root[data-jjdr-idle="true"]`)을 완전히 일시정지해 유휴 GPU/CPU 점유율을 0%에 가깝게 유지한다.
+  - 백엔드 폴링 간격을 완화하고(`FG 8s → BG 30s`), 포커스 복귀 시 `Notify`(`bg_wake_notify`)로 즉시 재개하되 `BG_WAKE_MIN_COOLDOWN_MS` (`3s`) 내 반복 Alt-Tab 바운스는 억제한다.
+  - Canvas/rAF 루프(`ZenChillBackdropCanvas`)와 주기 타이머(`ZenEmptyBriefing` 15s 등), 무한 CSS/Tailwind 애니메이션(`:root[data-jjdr-idle="true"]`)을 완전히 일시정지해 유휴 GPU/CPU 점유율을 0%에 가깝게 유지한다.
 
 ### 1.5 워커 오프로드 & 증분 파이프라인(Incremental Pipeline) 원칙
-- 다중 세션 분류·정렬·매칭은 Web Worker(`dashboardWorker.ts`) 또는 Rust `spawn_blocking`으로 오프로드한다.
-- 빈번하게 변하는 텍스트 스트림(`previews`)과 저빈도 구조 변경(`terminals`/`projects`/`worktrees`)은 별도 채널(`patch_previews` vs `compute_delta`)로 분리하고, 리컨실러(`reconcileDashboardResult`)로 미변경 객체 참조를 100% 보존한다.
+- 다중 세션 분류·정렬·매칭은 Web Worker(`dashboardWorker.ts`)로 오프로드한다.
+- 빈번하게 변하는 텍스트 스트림(`previews`, `280ms` 스로틀)과 저빈도 구조 변경(`terminals`/`projects`/`worktrees`, `80ms` 스로틀)은 별도 채널(`patch_previews` vs `compute_delta`)로 분리하고, 리컨실러(`reconcileDashboardResult`)로 미변경 객체 참조를 100% 보존한다.
+
+### 1.6 Tauri IPC · Rust 비동기 격리 & Heavy Viewer Lazy Loading 원칙
+- **바이너리 스트림 & 블로킹 I/O 격리**: PTY 같은 고빈도·대용량 출력은 JSON/Base64 이벤트 대신 **바이너리 `tauri::ipc::Channel`** + 크레딧 백프레셔로 전송하고 상태 배치는 30ms 병합(coalescing)한다. `git` CLI 실행, 대용량 파일 읽기, 심볼 파싱 같은 블로킹 I/O는 반드시 `tokio::task::spawn_blocking` + 쿨다운/동시성 제한으로 메인 비동기 런타임을 보호한다.
+- **무거운 뷰어 Lazy Loading & 대용량 상한**: `xterm.js`, `CodeViewerModal`, `MarkdownViewerModal`, `DiffPreviewModal`, `ZenChillBackdropCanvas` 같은 무거운 모듈은 `React.lazy`로 지연 로드하고, 닫힐 때는 언마운트해 DOM·구독·WebGL 컨텍스트를 `0`으로 유지한다. 100개 이상 아이템이나 대용량 Diff/파일은 행 수·바이트 상한 컷오프 또는 가상화를 적용한다.
 
 ---
 
 ## 2. jjdr 실전 교훈 기반 세부 지침 (Hard Lessons & Rules)
 
 1. **터미널 버퍼 및 XTerm/WebGL 인스턴스 엄격 제한**
-   - XTerm Scrollback: 기본 `20,000`줄 (허용 범위 `5,000 ~ 50,000`), Split Shell은 Primary의 `50%` (`5,000 ~ 10,000` 캡).
-   - Rust Attach History: 기본 `10,000`줄 (허용 범위 `2,000 ~ 20,000`).
-   - 프론트([src/utils/performanceSettings.ts](../src/utils/performanceSettings.ts))와 백엔드([src-tauri/src/store/projects.rs](../src-tauri/src/store/projects.rs)) 상수는 반드시 **1:1 동일**해야 하며, `100,000` 등 과대 하드코딩을 금지한다.
-   - 관제 보드 DOM에는 `xterm.js`를 `0`개 유지하고, 드로어가 열릴 때만 `1 Primary + 조건부 1 Split`을 재사용한다. 설정 변경 시 XTerm을 재마운트하지 말고 `term.options.scrollback`만 라이브 갱신한다.
+   - XTerm Scrollback: 기본 `20,000`줄 (허용 범위 `5,000 ~ 50,000`, `<= 0`은 기본값 복원), Split Shell은 Primary의 `50%` (`5,000 ~ 10,000` 캡).
+   - Rust Attach History: 기본 `10,000`줄 (허용 범위 `2,000 ~ 20,000`, `<= 0`은 기본값 복원).
+   - 프론트([src/utils/performanceSettings.ts](../src/utils/performanceSettings.ts))와 백엔드([src-tauri/src/store/projects.rs](../src-tauri/src/store/projects.rs)) 상수 및 정규화 동작은 반드시 **1:1 동일**해야 하며, `100,000` 등 과대 하드코딩을 금지한다.
+   - 관제 보드 DOM에는 `xterm.js`를 `0`개 유지하고, 드로어가 열릴 때만 `1 Primary + 조건부 1 Split`을 재사용한다. `useDrawerWorkspaceSlots`는 `previewLines`를 제외한 시그니처로 구독해 활성 AI 출력 중에도 드로어 리렌더를 막고, 설정 변경 시 XTerm을 재마운트하지 말고 `term.options.scrollback`만 라이브 갱신한다.
 
 2. **백엔드 프리뷰 수집(`preview.rs`) 라인 캡 & 해시 스킵**
    - `terminal.read` 라인 수는 최근 화면/상태 판별용으로 `PREVIEW_READ_LINES <= 150` (현재 `120`)을 유지한다.
    - `fnv1a_64` 원시 화면 해시가 직전과 동일하면 `is_urgent` 요청이라도 프리뷰 파싱 및 Gemini 화면 상태 폴백을 무조건 스킵한다(`should_skip_unchanged_screen`).
 
-3. **종료 터미널 GC & `AttachManager` 채널 맵 누수 방지**
+3. **종료 세션 & 채널 리소스 GC**
    - `finished` 상태 터미널은 `FINISHED_TERMINAL_RETENTION_MS` (`5분`) 경과 시 `TerminalStateHub`의 `terminals`, `previews`, `gemini_state`에서 제거한다.
-   - `AttachManager`의 채널 맵 3종(`streams`, `resize_flags`, `last_enter_at`)은 `detach_terminal`뿐 아니라 스트림 태스크 종료·에러 탈출 경로에서도 `cleanup_channel_maps`로 반드시 일괄 제거한다.
+   - `AttachManager`의 채널 맵 **5종(`active_channels`, `credit_txs`, `last_sizes`, `last_focus`, `typed_prompt_chars`)**은 `detach`뿐 아니라 스트림 태스크 종료·에러 탈출 경로에서도 `cleanup_channel_maps`로 반드시 일괄 제거한다.
 
 4. **GitHub ETag Poller & Git 리프레시 절제**
-   - 리뷰·이슈 코멘트 캐시는 `LruPrListCache`로 상한(`PrReviewCache` 256, `PrIssueCommentCache` 128)을 두고, Eviction 시 매칭 ETag를 `GithubApiClient`에서 동기 제거해 HTTP 304 캐시 미스 루프를 차단한다.
+   - 리뷰·이슈 코멘트 캐시는 `LruPrListCache`로 상한(`PrReviewCache` 256, `PrIssueCommentCache` 128)을 두고, Eviction 시 매칭 ETag를 `GithubApiClient`에서 동기 제거해 HTTP 304 캐시 미스 루프를 차단한다. `NotModified` 시 캐시 미스가 발생하면 ETag를 지우고 1회 재요청해 복구한다.
    - `jjdr:team-authored-changed` 같은 도메인 이벤트는 실제 변경(`authored_changed`)이 발생했을 때만 발행한다 (`any_repo_changed`로 과잉 발행 금지).
-   - `scheduleWorktreesRefresh`는 쿨다운(`12s`)을, `saveUiState`는 디바운스(`2,000ms`) + 직전 JSON 문자열 중복 스킵을 준수한다.
+   - `scheduleWorktreesRefresh`는 쿨다운(`12s`)을, `saveUiState`는 디바운스(`2,000ms`) + 타이머 내부 직전 JSON 문자열 중복 스킵을 준수한다.
 
 5. **Zustand 스토어 무변경 스킵 & 장기 맵 상한**
    - `applyBatch`는 변경 없는 경우 `terminals`/`previews`/`health` 기존 참조를 그대로 반환해 불필요한 구독자 알림을 차단한다.
-   - 상한 규칙: `ackTurns <= 300`, `autoMissionByWorktree <= 150`, `zenRecentAckedAt <= 200`, `zenDismissedStamps <= 200`, `lastSessionByCardKey <= 200`.
+   - 상한 규칙: `ackTurns <= 300`, `ackedSnapshots <= 300`, `lastAgentByWorktree <= 200`, `autoMissionByWorktree <= 150`, `zenRecentAckedAt <= 200`, `zenDismissedStamps <= 200`, `lastSessionByCardKey <= 200` (직접 액션 경로에서도 상한 유지).
 
-6. **Zero-Blur & CSS 애니메이션 절전**
-   - `backdrop-blur`, `filter: blur()`는 WebView2 합성 성능 저하 방지를 위해 전면 금지한다.
-   - 모든 무한 반복(`infinite`) CSS 애니메이션 클래스는 `src/index.css` 또는 `src/styles/zenMode.css`의 `:root[data-jjdr-idle="true"]` 일시정지 셀렉터에 반드시 등록한다.
+6. **Zero-Blur & CSS/Tailwind 애니메이션 절전**
+   - `backdrop-blur`, `backdrop-filter`/`backdropFilter`, `filter: blur()`, Tailwind `blur-*` 유틸리티는 WebView2 합성 성능 저하 방지를 위해 전면 금지한다.
+   - 모든 무한 반복(`infinite`) CSS 애니메이션 클래스 및 사용 중인 Tailwind 유틸리티(`.animate-spin`, `.animate-pulse`, `.animate-bounce`, `.animate-ping`)는 `src/index.css` 또는 `src/styles/zenMode.css`의 `:root[data-jjdr-idle="true"]` 일시정지 셀렉터에 반드시 등록한다.
 
 7. **소스 파일 크기 상한 (`<= 900`줄)**
    - 단일 파일(`*.ts`, `*.tsx`, `*.css`, `*.rs`)이 `900`줄을 넘기 전에 훅·유틸·서브 컴포넌트로 분리한다.
@@ -68,9 +79,11 @@
 
 ## 3. 기능 수정 전·후 셀프 체크리스트
 
-- [ ] 새로 추가한 `useAppStore(...)` 셀렉터가 `allSessions`, `terminals`, `previews` 전체를 통째로 반환하지 않는가?
+- [ ] 새로 추가한 `useAppStore(...)` 셀렉터가 `allSessions`, `terminals`, `previews` 전체를 통째로 반환하지 않으며, `useShallow` 안에서 새 객체를 생성하지 않는가?
+- [ ] 비-UI 백그라운드 훅(`src/hooks/`)은 React 구독 대신 `useAppStore.subscribe`를 사용하는가?
 - [ ] 장기 실행 중 계속 추가되는 `Record`/`Map`/`HashMap`/이벤트 리스너에 상한(Cap)과 삭제 경로가 있는가?
 - [ ] `setInterval` / `rAF` / 폴링 루프가 백그라운드(`mainInBackground`) 및 언마운트 시 멈추고 정리되는가?
-- [ ] `backdrop-blur` / `filter: blur()`가 없는가?
-- [ ] 무한 CSS 애니메이션이 `data-jjdr-idle="true"` 일시정지 규칙에 포함되었는가?
+- [ ] `backdrop-blur` / `backdrop-filter` / `filter: blur()` / Tailwind `blur-*`가 없는가?
+- [ ] 무한 CSS/Tailwind 애니메이션이 `data-jjdr-idle="true"` 일시정지 규칙에 포함되었는가?
+- [ ] 무거운 뷰어는 `React.lazy`로 분리됐고 Rust 블로킹 I/O는 `spawn_blocking`으로 격리됐는가?
 - [ ] 수정 후 `npm run check:perf`, `npm run test`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `npm run check:map`이 모두 통과하는가?

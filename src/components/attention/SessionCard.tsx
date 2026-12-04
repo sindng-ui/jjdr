@@ -49,14 +49,20 @@ export const SessionCard = React.memo(function SessionCard({
   const attached = useUiStore((s) => {
     if (!s.attachedAddress) return false;
     if (s.attachedAddress === session.address) return true;
+    // External sessions without a registered project are keyed per-address (`ext::addr`)
+    if (!session.projectId) return false;
     const term = useAppStore.getState().terminals[s.attachedAddress];
     if (!term) return false;
+    const labeledProj = term.labels["jjdr.project"];
+    if (labeledProj && labeledProj !== session.projectId) return false;
     const attachedWt = normalizePath(
       term.labels["jjdr.worktree"] || term.cwd || ""
     );
+    const cardWt = normalizePath(session.worktreePath);
     return (
       Boolean(attachedWt) &&
-      attachedWt === normalizePath(session.worktreePath)
+      Boolean(cardWt) &&
+      (attachedWt === cardWt || attachedWt.startsWith(`${cardWt}/`))
     );
   });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   isPermissionGranted,
   requestPermission,
@@ -55,7 +55,6 @@ export function useHerdrSync() {
   const lastWorktreesRefreshAtRef = useRef<number>(0);
   const worktreeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const worktreeRefreshInFlightRef = useRef<boolean>(false);
-  const [isMainInBackground, setIsMainInBackground] = useState<boolean>(false);
 
   const handleWorkerComputed = useCallback(() => {
     const app = useAppStore.getState();
@@ -400,15 +399,25 @@ export function useHerdrSync() {
     };
   }, []);
 
-  // 4. Keep system tray summary in sync with global (unfiltered) counts
-  const globalCounts = useAppStore((s) => s.computed.globalCounts);
+  // 4. Keep system tray summary in sync with global (unfiltered) counts via imperative subscribe (0 re-renders)
   useEffect(() => {
-    void updateTraySummary(
-      globalCounts.needsYou,
-      globalCounts.ready,
-      globalCounts.running
-    ).catch(() => {});
-  }, [globalCounts.needsYou, globalCounts.ready, globalCounts.running]);
+    let prev = useAppStore.getState().computed.globalCounts;
+    const syncTray = (counts: typeof prev) => {
+      void updateTraySummary(counts.needsYou, counts.ready, counts.running).catch(() => {});
+    };
+    syncTray(prev);
+    return useAppStore.subscribe((state) => {
+      const next = state.computed.globalCounts;
+      if (
+        next.needsYou !== prev.needsYou ||
+        next.ready !== prev.ready ||
+        next.running !== prev.running
+      ) {
+        prev = next;
+        syncTray(next);
+      }
+    });
+  }, []);
 
   // 4b. Track foreground/background state & overlay interaction events
   useEffect(() => {
@@ -427,7 +436,6 @@ export function useHerdrSync() {
       if (!inBg) {
         isMainInBackgroundRef.current = false;
         lastOverlaySignatureRef.current = null;
-        setIsMainInBackground(false);
         useUiStore.getState().setMainInBackground(false);
         return;
       }
@@ -440,7 +448,6 @@ export function useHerdrSync() {
           return;
         }
         isMainInBackgroundRef.current = true;
-        setIsMainInBackground(true);
         useUiStore.getState().setMainInBackground(true);
       }, 300);
     };
@@ -553,89 +560,128 @@ export function useHerdrSync() {
     };
   }, []);
 
-  // 4c. Background Top-Priority Card HUD Notification sync
-  const allSessions = useAppStore((s) => s.computed.allSessions);
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
-  const bgOverlayEnabled = useAppStore((s) => s.settings.bg_overlay_enabled ?? false);
-  const bgOverlayPosition = useAppStore((s) =>
-    normalizeBgOverlayPosition(s.settings.bg_overlay_position)
-  );
-  const bgOverlayDurationSecs = useAppStore((s) =>
-    normalizeBgOverlayDurationSecs(s.settings.bg_overlay_duration_secs)
-  );
-  const theme = useAppStore((s) => s.settings.theme);
-
+  // 4c. Background Top-Priority Card HUD Notification sync via imperative subscribe (0 re-renders)
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
-    if (!bgOverlayEnabled) {
-      dismissedOverlayStampRef.current = null;
-      lastOverlaySignatureRef.current = null;
-      // Destroy overlay webview when disabled so it consumes 0 MB RAM / 0 GPU
-      void hideBgOverlay(true).catch(() => {});
-      return;
-    }
+    const syncBgOverlay = () => {
+      const app = useAppStore.getState();
+      const ui = useUiStore.getState();
+      const bgOverlayEnabled = app.settings.bg_overlay_enabled ?? false;
 
-    if (!isMainInBackground) {
-      // Foreground hides real alerts (Rust Focused(true) already hides immediately,
-      // and leaving settings preview untouched if SettingsModal triggered one)
-      lastOverlaySignatureRef.current = null;
-      return;
-    }
+      if (!bgOverlayEnabled) {
+        dismissedOverlayStampRef.current = null;
+        lastOverlaySignatureRef.current = null;
+        // Destroy overlay webview when disabled so it consumes 0 MB RAM / 0 GPU
+        void hideBgOverlay(true).catch(() => {});
+        return;
+      }
 
-    const { top, pendingCount } = selectTopBgOverlayCandidate(allSessions);
-    if (!top) {
-      lastOverlaySignatureRef.current = null;
-      void hideBgOverlay().catch(() => {});
-      return;
-    }
+      if (!ui.mainInBackground) {
+        // Foreground hides real alerts (Rust Focused(true) already hides immediately,
+        // and leaving settings preview untouched if SettingsModal triggered one)
+        lastOverlaySignatureRef.current = null;
+        return;
+      }
 
-    const payload = buildBgOverlayPayload(
-      top,
-      pendingCount,
-      bgOverlayPosition,
-      theme,
-      false,
-      worktreeMeta,
-      bgOverlayDurationSecs
-    );
+      const { top, pendingCount } = selectTopBgOverlayCandidate(
+        app.computed.allSessions
+      );
+      if (!top) {
+        lastOverlaySignatureRef.current = null;
+        void hideBgOverlay().catch(() => {});
+        return;
+      }
 
-    if (dismissedOverlayStampRef.current === payload.stamp) {
-      return;
-    }
+      const bgOverlayPosition = normalizeBgOverlayPosition(
+        app.settings.bg_overlay_position
+      );
+      const bgOverlayDurationSecs = normalizeBgOverlayDurationSecs(
+        app.settings.bg_overlay_duration_secs
+      );
+      const payload = buildBgOverlayPayload(
+        top,
+        pendingCount,
+        bgOverlayPosition,
+        app.settings.theme,
+        false,
+        app.worktreeMeta,
+        bgOverlayDurationSecs
+      );
 
-    const sig = `${payload.stamp}|${payload.position}|${payload.theme}|${payload.pending_count}|${payload.duration_secs}`;
-    if (lastOverlaySignatureRef.current === sig) {
-      return;
-    }
-    lastOverlaySignatureRef.current = sig;
+      if (dismissedOverlayStampRef.current === payload.stamp) {
+        return;
+      }
 
-    void showBgOverlay(payload, false)
-      .then((shown) => {
-        if (shown) {
-          // Remember the shown stamp across fg/bg transitions so clicking HUD -> minimizing
-          // does not re-trigger the exact same HUD until a new turn/card stamp arrives.
-          dismissedOverlayStampRef.current = payload.stamp;
-        } else if (lastOverlaySignatureRef.current === sig) {
-          // If suppressed because main window is visible on screen (e.g. dual monitor / split-screen),
-          // clear signature so hiding/minimizing main later can still display this alert cleanly.
-          lastOverlaySignatureRef.current = null;
-        }
-      })
-      .catch(() => {
-        if (lastOverlaySignatureRef.current === sig) {
-          lastOverlaySignatureRef.current = null;
-        }
-      });
-  }, [
-    allSessions,
-    worktreeMeta,
-    bgOverlayEnabled,
-    bgOverlayPosition,
-    bgOverlayDurationSecs,
-    theme,
-    isMainInBackground,
-  ]);
+      const sig = `${payload.stamp}|${payload.position}|${payload.theme}|${payload.pending_count}|${payload.duration_secs}`;
+      if (lastOverlaySignatureRef.current === sig) {
+        return;
+      }
+      lastOverlaySignatureRef.current = sig;
+
+      void showBgOverlay(payload, false)
+        .then((shown) => {
+          if (shown) {
+            // Remember the shown stamp across fg/bg transitions so clicking HUD -> minimizing
+            // does not re-trigger the exact same HUD until a new turn/card stamp arrives.
+            dismissedOverlayStampRef.current = payload.stamp;
+          } else if (lastOverlaySignatureRef.current === sig) {
+            // If suppressed because main window is visible on screen (e.g. dual monitor / split-screen),
+            // clear signature so hiding/minimizing main later can still display this alert cleanly.
+            lastOverlaySignatureRef.current = null;
+          }
+        })
+        .catch(() => {
+          if (lastOverlaySignatureRef.current === sig) {
+            lastOverlaySignatureRef.current = null;
+          }
+        });
+    };
+
+    let prevApp = {
+      allSessions: useAppStore.getState().computed.allSessions,
+      worktreeMeta: useAppStore.getState().worktreeMeta,
+      bgOverlayEnabled: useAppStore.getState().settings.bg_overlay_enabled ?? false,
+      bgOverlayPosition: useAppStore.getState().settings.bg_overlay_position,
+      bgOverlayDurationSecs: useAppStore.getState().settings.bg_overlay_duration_secs,
+      theme: useAppStore.getState().settings.theme,
+    };
+    let prevMainBg = useUiStore.getState().mainInBackground;
+
+    syncBgOverlay();
+
+    const unsubApp = useAppStore.subscribe((state) => {
+      const enabled = state.settings.bg_overlay_enabled ?? false;
+      const changed =
+        prevApp.allSessions !== state.computed.allSessions ||
+        prevApp.worktreeMeta !== state.worktreeMeta ||
+        prevApp.bgOverlayEnabled !== enabled ||
+        prevApp.bgOverlayPosition !== state.settings.bg_overlay_position ||
+        prevApp.bgOverlayDurationSecs !== state.settings.bg_overlay_duration_secs ||
+        prevApp.theme !== state.settings.theme;
+      if (!changed) return;
+      prevApp = {
+        allSessions: state.computed.allSessions,
+        worktreeMeta: state.worktreeMeta,
+        bgOverlayEnabled: enabled,
+        bgOverlayPosition: state.settings.bg_overlay_position,
+        bgOverlayDurationSecs: state.settings.bg_overlay_duration_secs,
+        theme: state.settings.theme,
+      };
+      syncBgOverlay();
+    });
+
+    const unsubUi = useUiStore.subscribe((ui) => {
+      if (ui.mainInBackground === prevMainBg) return;
+      prevMainBg = ui.mainInBackground;
+      syncBgOverlay();
+    });
+
+    return () => {
+      unsubApp();
+      unsubUi();
+    };
+  }, []);
 }
 
 async function triggerCalmNotification(title: string, body: string) {

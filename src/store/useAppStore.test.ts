@@ -28,6 +28,7 @@ describe("useAppStore pruning and bounded maps", () => {
       ackTurns: {},
       ackedSnapshots: {},
       queuedPrompts: {},
+      lastAgentByWorktree: {},
       autoMissionByWorktree: {},
     });
   });
@@ -162,5 +163,20 @@ describe("useAppStore pruning and bounded maps", () => {
     expect(Object.keys(finalState.autoMissionByWorktree).length).toBeLessThanOrEqual(
       150
     );
+  });
+
+  it("caps ackTurns/ackedSnapshots at 300 and lastAgentByWorktree at 200 on direct actions", () => {
+    for (let i = 0; i < 350; i++) {
+      useAppStore.getState().acknowledgeTurn(`direct-turn-${i}`, i + 1);
+      useAppStore.getState().acknowledgeSession(`direct-sess-${i}`, i + 1, `d-${i}`);
+    }
+    for (let i = 0; i < 250; i++) {
+      useAppStore.getState().recordLastAgent(`k:/repo/wt-agent-${i}`, ["claude"]);
+    }
+
+    const state = useAppStore.getState();
+    expect(Object.keys(state.ackTurns).length).toBeLessThanOrEqual(300);
+    expect(Object.keys(state.ackedSnapshots).length).toBeLessThanOrEqual(300);
+    expect(Object.keys(state.lastAgentByWorktree).length).toBeLessThanOrEqual(200);
   });
 });

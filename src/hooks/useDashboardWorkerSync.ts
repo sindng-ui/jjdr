@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { isTauriRuntime, saveUiState } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
@@ -26,103 +26,132 @@ interface SentWorkerSnapshot {
   selectedProjectId: string | null;
 }
 
+function buildUiPersistPayload(
+  app: ReturnType<typeof useAppStore.getState>,
+  ui: ReturnType<typeof useUiStore.getState>
+) {
+  return {
+    view_mode: ui.viewMode,
+    selected_terminal: ui.selectedAddress,
+    attached_terminal: ui.attachedAddress,
+    active_group: ui.activeGroup,
+    ack_turns: app.ackTurns,
+    queued_prompts: app.queuedPrompts,
+    last_agent_by_worktree: app.lastAgentByWorktree,
+    terminal_width_px: ui.terminalWidthPx,
+    worktree_meta: app.worktreeMeta,
+    worktree_order_by_project: app.worktreeOrderByProject,
+  };
+}
+
 /**
  * Owns the `dashboardWorker` lifecycle, 2-tier throttling (`80ms` structural delta
  * vs `280ms` preview-only incremental patch), and deduplicated UI state persistence.
+ * Uses imperative Zustand subscriptions (`subscribe`) so `AppSyncControllers` never re-renders.
  */
 export function useDashboardWorkerSync(onComputedResult?: () => void) {
-  const workerRef = useRef<Worker | null>(null);
-  const reqIdRef = useRef(0);
   const onComputedRef = useRef(onComputedResult);
   onComputedRef.current = onComputedResult;
 
-  const lastSentRef = useRef<SentWorkerSnapshot | null>(null);
-  const lastStructuralDispatchMsRef = useRef(0);
-  const lastPreviewDispatchMsRef = useRef(0);
-  const structuralTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavedUiJsonRef = useRef<string>("");
-
-  // 1. Initialize Web Worker once
   useEffect(() => {
     const worker = new Worker(
       new URL("../workers/dashboardWorker.ts", import.meta.url),
       { type: "module" }
     );
+
+    let reqId = 0;
+    let lastSent: SentWorkerSnapshot | null = null;
+    let lastStructuralDispatchMs = 0;
+    let lastPreviewDispatchMs = 0;
+    let structuralTimer: ReturnType<typeof setTimeout> | null = null;
+    let previewTimer: ReturnType<typeof setTimeout> | null = null;
+    let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    let lastSearchQuery = useUiStore.getState().searchQuery;
+    let debouncedSearch = lastSearchQuery;
+
     worker.onmessage = (
       e: MessageEvent<{ id: number; result: DashboardWorkerResult }>
     ) => {
-      if (e.data.id !== reqIdRef.current) return;
+      if (e.data.id !== reqId) return;
       useAppStore.getState().setComputed(e.data.result);
       onComputedRef.current?.();
     };
-    workerRef.current = worker;
-    return () => {
-      worker.terminate();
-      workerRef.current = null;
-      lastSentRef.current = null;
-    };
-  }, []);
 
-  const terminals = useAppStore((s) => s.terminals);
-  const previews = useAppStore((s) => s.previews);
-  const projects = useAppStore((s) => s.projects);
-  const worktreesByProject = useAppStore((s) => s.worktreesByProject);
-  const ackTurns = useAppStore((s) => s.ackTurns);
-  const ackedSnapshots = useAppStore((s) => s.ackedSnapshots);
-  const queuedPrompts = useAppStore((s) => s.queuedPrompts);
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
-  const worktreeOrderByProject = useAppStore((s) => s.worktreeOrderByProject);
-  const stuckMinutes = useAppStore((s) => s.settings.stuck_minutes);
-  const searchQuery = useUiStore((s) => s.searchQuery);
-  const activeGroup = useUiStore((s) => s.activeGroup);
-  const selectedProjectId = useUiStore((s) => s.selectedProjectId);
+    const dispatchFullOrDelta = (overrideSearchQuery?: string) => {
+      const app = useAppStore.getState();
+      const ui = useUiStore.getState();
+      const effectiveSearch = overrideSearchQuery ?? debouncedSearch;
+      const nowMs = Date.now();
+      lastStructuralDispatchMs = nowMs;
+      lastPreviewDispatchMs = nowMs;
 
-  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
-  useEffect(() => {
-    if (searchQuery === "") {
-      setDebouncedSearchQuery("");
-      return;
-    }
-    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 120);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
+      const id = ++reqId;
+      const prev = lastSent;
 
-  const debouncedSearchRef = useRef(debouncedSearchQuery);
-  debouncedSearchRef.current = debouncedSearchQuery;
+      if (!prev) {
+        const payload: DashboardComputeInput = {
+          terminals: Object.values(app.terminals),
+          previews: app.previews,
+          projects: app.projects,
+          worktreesByProject: app.worktreesByProject,
+          ackTurns: app.ackTurns,
+          ackedSnapshots: app.ackedSnapshots,
+          queuedPrompts: app.queuedPrompts,
+          worktreeMeta: app.worktreeMeta,
+          worktreeOrderByProject: app.worktreeOrderByProject,
+          stuckMinutesThreshold: app.settings.stuck_minutes,
+          searchQuery: effectiveSearch,
+          activeGroup: ui.activeGroup,
+          selectedProjectId: ui.selectedProjectId,
+          nowMs,
+        };
+        lastSent = {
+          terminals: app.terminals,
+          previews: app.previews,
+          projects: app.projects,
+          worktreesByProject: app.worktreesByProject,
+          ackTurns: app.ackTurns,
+          ackedSnapshots: app.ackedSnapshots,
+          queuedPrompts: app.queuedPrompts,
+          worktreeMeta: app.worktreeMeta,
+          worktreeOrderByProject: app.worktreeOrderByProject,
+          stuckMinutes: app.settings.stuck_minutes,
+          searchQuery: effectiveSearch,
+          activeGroup: ui.activeGroup,
+          selectedProjectId: ui.selectedProjectId,
+        };
+        const msg: DashboardWorkerMessage = { id, kind: "full", payload };
+        worker.postMessage(msg);
+        return;
+      }
 
-  const dispatchFullOrDelta = useCallback((overrideSearchQuery?: string) => {
-    const worker = workerRef.current;
-    if (!worker) return;
+      const patch: Partial<DashboardComputeInput> = {};
+      if (prev.terminals !== app.terminals) patch.terminals = Object.values(app.terminals);
+      if (prev.previews !== app.previews) patch.previews = app.previews;
+      if (prev.projects !== app.projects) patch.projects = app.projects;
+      if (prev.worktreesByProject !== app.worktreesByProject) {
+        patch.worktreesByProject = app.worktreesByProject;
+      }
+      if (prev.ackTurns !== app.ackTurns) patch.ackTurns = app.ackTurns;
+      if (prev.ackedSnapshots !== app.ackedSnapshots) {
+        patch.ackedSnapshots = app.ackedSnapshots;
+      }
+      if (prev.queuedPrompts !== app.queuedPrompts) patch.queuedPrompts = app.queuedPrompts;
+      if (prev.worktreeMeta !== app.worktreeMeta) patch.worktreeMeta = app.worktreeMeta;
+      if (prev.worktreeOrderByProject !== app.worktreeOrderByProject) {
+        patch.worktreeOrderByProject = app.worktreeOrderByProject;
+      }
+      if (prev.stuckMinutes !== app.settings.stuck_minutes) {
+        patch.stuckMinutesThreshold = app.settings.stuck_minutes;
+      }
+      if (prev.searchQuery !== effectiveSearch) patch.searchQuery = effectiveSearch;
+      if (prev.activeGroup !== ui.activeGroup) patch.activeGroup = ui.activeGroup;
+      if (prev.selectedProjectId !== ui.selectedProjectId) {
+        patch.selectedProjectId = ui.selectedProjectId;
+      }
 
-    const app = useAppStore.getState();
-    const ui = useUiStore.getState();
-    const effectiveSearch = overrideSearchQuery ?? ui.searchQuery;
-    const nowMs = Date.now();
-    lastStructuralDispatchMsRef.current = nowMs;
-    lastPreviewDispatchMsRef.current = nowMs;
-
-    const id = ++reqIdRef.current;
-    const prev = lastSentRef.current;
-
-    if (!prev) {
-      const payload: DashboardComputeInput = {
-        terminals: Object.values(app.terminals),
-        previews: app.previews,
-        projects: app.projects,
-        worktreesByProject: app.worktreesByProject,
-        ackTurns: app.ackTurns,
-        ackedSnapshots: app.ackedSnapshots,
-        queuedPrompts: app.queuedPrompts,
-        worktreeMeta: app.worktreeMeta,
-        worktreeOrderByProject: app.worktreeOrderByProject,
-        stuckMinutesThreshold: app.settings.stuck_minutes,
-        searchQuery: effectiveSearch,
-        activeGroup: ui.activeGroup,
-        selectedProjectId: ui.selectedProjectId,
-        nowMs,
-      };
-      lastSentRef.current = {
+      lastSent = {
         terminals: app.terminals,
         previews: app.previews,
         projects: app.projects,
@@ -137,235 +166,251 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         activeGroup: ui.activeGroup,
         selectedProjectId: ui.selectedProjectId,
       };
-      const msg: DashboardWorkerMessage = { id, kind: "full", payload };
+
+      const msg: DashboardWorkerMessage = { id, kind: "compute_delta", patch, nowMs };
       worker.postMessage(msg);
-      return;
-    }
-
-    const patch: Partial<DashboardComputeInput> = {};
-    if (prev.terminals !== app.terminals) patch.terminals = Object.values(app.terminals);
-    if (prev.previews !== app.previews) patch.previews = app.previews;
-    if (prev.projects !== app.projects) patch.projects = app.projects;
-    if (prev.worktreesByProject !== app.worktreesByProject) {
-      patch.worktreesByProject = app.worktreesByProject;
-    }
-    if (prev.ackTurns !== app.ackTurns) patch.ackTurns = app.ackTurns;
-    if (prev.ackedSnapshots !== app.ackedSnapshots) {
-      patch.ackedSnapshots = app.ackedSnapshots;
-    }
-    if (prev.queuedPrompts !== app.queuedPrompts) patch.queuedPrompts = app.queuedPrompts;
-    if (prev.worktreeMeta !== app.worktreeMeta) patch.worktreeMeta = app.worktreeMeta;
-    if (prev.worktreeOrderByProject !== app.worktreeOrderByProject) {
-      patch.worktreeOrderByProject = app.worktreeOrderByProject;
-    }
-    if (prev.stuckMinutes !== app.settings.stuck_minutes) {
-      patch.stuckMinutesThreshold = app.settings.stuck_minutes;
-    }
-    if (prev.searchQuery !== effectiveSearch) patch.searchQuery = effectiveSearch;
-    if (prev.activeGroup !== ui.activeGroup) patch.activeGroup = ui.activeGroup;
-    if (prev.selectedProjectId !== ui.selectedProjectId) {
-      patch.selectedProjectId = ui.selectedProjectId;
-    }
-
-    lastSentRef.current = {
-      terminals: app.terminals,
-      previews: app.previews,
-      projects: app.projects,
-      worktreesByProject: app.worktreesByProject,
-      ackTurns: app.ackTurns,
-      ackedSnapshots: app.ackedSnapshots,
-      queuedPrompts: app.queuedPrompts,
-      worktreeMeta: app.worktreeMeta,
-      worktreeOrderByProject: app.worktreeOrderByProject,
-      stuckMinutes: app.settings.stuck_minutes,
-      searchQuery: effectiveSearch,
-      activeGroup: ui.activeGroup,
-      selectedProjectId: ui.selectedProjectId,
     };
 
-    const msg: DashboardWorkerMessage = { id, kind: "compute_delta", patch, nowMs };
-    worker.postMessage(msg);
-  }, []);
-
-  const dispatchPreviewsPatch = useCallback(() => {
-    const worker = workerRef.current;
-    if (!worker) return;
-    const prev = lastSentRef.current;
-    if (!prev) {
-      dispatchFullOrDelta(debouncedSearchRef.current);
-      return;
-    }
-
-    const app = useAppStore.getState();
-    const curPreviews = app.previews;
-    const prevPreviews = prev.previews;
-    if (curPreviews === prevPreviews) return;
-
-    const changedPreviews: Record<string, TerminalPreview> = {};
-    for (const [addr, p] of Object.entries(curPreviews)) {
-      if (prevPreviews[addr] !== p) {
-        changedPreviews[addr] = p;
-      }
-    }
-    const removedAddresses: string[] = [];
-    for (const addr of Object.keys(prevPreviews)) {
-      if (!(addr in curPreviews)) {
-        removedAddresses.push(addr);
-      }
-    }
-
-    prev.previews = curPreviews;
-    if (Object.keys(changedPreviews).length === 0 && removedAddresses.length === 0) {
-      return;
-    }
-
-    const nowMs = Date.now();
-    lastPreviewDispatchMsRef.current = nowMs;
-    const id = ++reqIdRef.current;
-    const msg: DashboardWorkerMessage = {
-      id,
-      kind: "patch_previews",
-      changedPreviews,
-      removedAddresses,
-      nowMs,
-    };
-    worker.postMessage(msg);
-  }, [dispatchFullOrDelta]);
-
-  // 2. Dispatch to Worker: separate 280ms preview-only path from 80ms structural path
-  useEffect(() => {
-    const prev = lastSentRef.current;
-    const structuralChanged =
-      !prev ||
-      prev.terminals !== terminals ||
-      prev.projects !== projects ||
-      prev.worktreesByProject !== worktreesByProject ||
-      prev.ackTurns !== ackTurns ||
-      prev.ackedSnapshots !== ackedSnapshots ||
-      prev.queuedPrompts !== queuedPrompts ||
-      prev.worktreeMeta !== worktreeMeta ||
-      prev.worktreeOrderByProject !== worktreeOrderByProject ||
-      prev.stuckMinutes !== stuckMinutes ||
-      prev.searchQuery !== debouncedSearchQuery ||
-      prev.activeGroup !== activeGroup ||
-      prev.selectedProjectId !== selectedProjectId;
-
-    if (structuralChanged) {
-      if (previewTimerRef.current) {
-        clearTimeout(previewTimerRef.current);
-        previewTimerRef.current = null;
-      }
-      if (structuralTimerRef.current) {
-        clearTimeout(structuralTimerRef.current);
-        structuralTimerRef.current = null;
-      }
-      const elapsed = Date.now() - lastStructuralDispatchMsRef.current;
-      if (elapsed >= STRUCTURAL_THROTTLE_MS) {
-        dispatchFullOrDelta(debouncedSearchQuery);
-      } else {
-        structuralTimerRef.current = setTimeout(() => {
-          structuralTimerRef.current = null;
-          dispatchFullOrDelta(debouncedSearchRef.current);
-        }, STRUCTURAL_THROTTLE_MS - elapsed);
-      }
-      return;
-    }
-
-    if (prev && prev.previews !== previews) {
-      if (structuralTimerRef.current) {
-        // Structural compute is already pending and will pick up latest previews together
+    const dispatchPreviewsPatch = () => {
+      const prev = lastSent;
+      if (!prev) {
+        dispatchFullOrDelta(debouncedSearch);
         return;
       }
-      if (previewTimerRef.current) {
-        clearTimeout(previewTimerRef.current);
-        previewTimerRef.current = null;
-      }
-      const elapsed = Date.now() - lastPreviewDispatchMsRef.current;
-      if (elapsed >= PREVIEW_ONLY_THROTTLE_MS) {
-        dispatchPreviewsPatch();
-      } else {
-        previewTimerRef.current = setTimeout(() => {
-          previewTimerRef.current = null;
-          dispatchPreviewsPatch();
-        }, PREVIEW_ONLY_THROTTLE_MS - elapsed);
-      }
-    }
-  }, [
-    terminals,
-    previews,
-    projects,
-    worktreesByProject,
-    ackTurns,
-    ackedSnapshots,
-    queuedPrompts,
-    worktreeMeta,
-    worktreeOrderByProject,
-    stuckMinutes,
-    debouncedSearchQuery,
-    activeGroup,
-    selectedProjectId,
-    dispatchFullOrDelta,
-    dispatchPreviewsPatch,
-  ]);
 
-  useEffect(() => {
-    return () => {
-      if (structuralTimerRef.current) clearTimeout(structuralTimerRef.current);
-      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      const curPreviews = useAppStore.getState().previews;
+      const prevPreviews = prev.previews;
+      if (curPreviews === prevPreviews) return;
+
+      const changedPreviews: Record<string, TerminalPreview> = {};
+      for (const [addr, p] of Object.entries(curPreviews)) {
+        if (prevPreviews[addr] !== p) {
+          changedPreviews[addr] = p;
+        }
+      }
+      const removedAddresses: string[] = [];
+      for (const addr of Object.keys(prevPreviews)) {
+        if (!(addr in curPreviews)) {
+          removedAddresses.push(addr);
+        }
+      }
+
+      prev.previews = curPreviews;
+      if (Object.keys(changedPreviews).length === 0 && removedAddresses.length === 0) {
+        return;
+      }
+
+      const nowMs = Date.now();
+      lastPreviewDispatchMs = nowMs;
+      const id = ++reqId;
+      const msg: DashboardWorkerMessage = {
+        id,
+        kind: "patch_previews",
+        changedPreviews,
+        removedAddresses,
+        nowMs,
+      };
+      worker.postMessage(msg);
     };
-  }, []);
 
-  // 3. Dedicated 30s elapsed / stuck refresh timer (skips when hidden/background or empty)
-  useEffect(() => {
+    const evaluateDashboardSync = () => {
+      const app = useAppStore.getState();
+      const ui = useUiStore.getState();
+      const prev = lastSent;
+      const structuralChanged =
+        !prev ||
+        prev.terminals !== app.terminals ||
+        prev.projects !== app.projects ||
+        prev.worktreesByProject !== app.worktreesByProject ||
+        prev.ackTurns !== app.ackTurns ||
+        prev.ackedSnapshots !== app.ackedSnapshots ||
+        prev.queuedPrompts !== app.queuedPrompts ||
+        prev.worktreeMeta !== app.worktreeMeta ||
+        prev.worktreeOrderByProject !== app.worktreeOrderByProject ||
+        prev.stuckMinutes !== app.settings.stuck_minutes ||
+        prev.searchQuery !== debouncedSearch ||
+        prev.activeGroup !== ui.activeGroup ||
+        prev.selectedProjectId !== ui.selectedProjectId;
+
+      if (structuralChanged) {
+        if (previewTimer) {
+          clearTimeout(previewTimer);
+          previewTimer = null;
+        }
+        if (structuralTimer) {
+          clearTimeout(structuralTimer);
+          structuralTimer = null;
+        }
+        const elapsed = Date.now() - lastStructuralDispatchMs;
+        if (elapsed >= STRUCTURAL_THROTTLE_MS) {
+          dispatchFullOrDelta(debouncedSearch);
+        } else {
+          structuralTimer = setTimeout(() => {
+            structuralTimer = null;
+            dispatchFullOrDelta(debouncedSearch);
+          }, STRUCTURAL_THROTTLE_MS - elapsed);
+        }
+        return;
+      }
+
+      if (prev && prev.previews !== app.previews) {
+        if (structuralTimer) {
+          // Structural compute is already pending and will pick up latest previews together
+          return;
+        }
+        if (previewTimer) {
+          clearTimeout(previewTimer);
+          previewTimer = null;
+        }
+        const elapsed = Date.now() - lastPreviewDispatchMs;
+        if (elapsed >= PREVIEW_ONLY_THROTTLE_MS) {
+          dispatchPreviewsPatch();
+        } else {
+          previewTimer = setTimeout(() => {
+            previewTimer = null;
+            dispatchPreviewsPatch();
+          }, PREVIEW_ONLY_THROTTLE_MS - elapsed);
+        }
+      }
+    };
+
+    // UI state persistence (debounced 2s, JSON.stringify deferred until timer fires)
+    let uiSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastSavedUiJson = "";
+    const initApp = useAppStore.getState();
+    const initUi = useUiStore.getState();
+    let prevHydrated = initApp.hydrated;
+    if (prevHydrated && isTauriRuntime()) {
+      lastSavedUiJson = JSON.stringify(buildUiPersistPayload(initApp, initUi));
+    }
+
+    let prevUiPersistRefs = {
+      viewMode: initUi.viewMode,
+      selectedAddress: initUi.selectedAddress,
+      attachedAddress: initUi.attachedAddress,
+      activeGroup: initUi.activeGroup,
+      terminalWidthPx: initUi.terminalWidthPx,
+      ackTurns: initApp.ackTurns,
+      queuedPrompts: initApp.queuedPrompts,
+      lastAgentByWorktree: initApp.lastAgentByWorktree,
+      worktreeMeta: initApp.worktreeMeta,
+      worktreeOrderByProject: initApp.worktreeOrderByProject,
+    };
+
+    const scheduleUiPersistIfChanged = () => {
+      if (!isTauriRuntime()) return;
+      const app = useAppStore.getState();
+      const ui = useUiStore.getState();
+      if (!app.hydrated) return;
+
+      if (!prevHydrated) {
+        prevHydrated = true;
+        lastSavedUiJson = JSON.stringify(buildUiPersistPayload(app, ui));
+        prevUiPersistRefs = {
+          viewMode: ui.viewMode,
+          selectedAddress: ui.selectedAddress,
+          attachedAddress: ui.attachedAddress,
+          activeGroup: ui.activeGroup,
+          terminalWidthPx: ui.terminalWidthPx,
+          ackTurns: app.ackTurns,
+          queuedPrompts: app.queuedPrompts,
+          lastAgentByWorktree: app.lastAgentByWorktree,
+          worktreeMeta: app.worktreeMeta,
+          worktreeOrderByProject: app.worktreeOrderByProject,
+        };
+        return;
+      }
+
+      const changed =
+        prevUiPersistRefs.viewMode !== ui.viewMode ||
+        prevUiPersistRefs.selectedAddress !== ui.selectedAddress ||
+        prevUiPersistRefs.attachedAddress !== ui.attachedAddress ||
+        prevUiPersistRefs.activeGroup !== ui.activeGroup ||
+        prevUiPersistRefs.terminalWidthPx !== ui.terminalWidthPx ||
+        prevUiPersistRefs.ackTurns !== app.ackTurns ||
+        prevUiPersistRefs.queuedPrompts !== app.queuedPrompts ||
+        prevUiPersistRefs.lastAgentByWorktree !== app.lastAgentByWorktree ||
+        prevUiPersistRefs.worktreeMeta !== app.worktreeMeta ||
+        prevUiPersistRefs.worktreeOrderByProject !== app.worktreeOrderByProject;
+
+      if (!changed) return;
+
+      prevUiPersistRefs = {
+        viewMode: ui.viewMode,
+        selectedAddress: ui.selectedAddress,
+        attachedAddress: ui.attachedAddress,
+        activeGroup: ui.activeGroup,
+        terminalWidthPx: ui.terminalWidthPx,
+        ackTurns: app.ackTurns,
+        queuedPrompts: app.queuedPrompts,
+        lastAgentByWorktree: app.lastAgentByWorktree,
+        worktreeMeta: app.worktreeMeta,
+        worktreeOrderByProject: app.worktreeOrderByProject,
+      };
+
+      if (uiSaveTimer) {
+        clearTimeout(uiSaveTimer);
+      }
+      uiSaveTimer = setTimeout(() => {
+        uiSaveTimer = null;
+        const curApp = useAppStore.getState();
+        const curUi = useUiStore.getState();
+        if (!curApp.hydrated) return;
+        const payload = buildUiPersistPayload(curApp, curUi);
+        const sig = JSON.stringify(payload);
+        if (sig === lastSavedUiJson) return;
+        lastSavedUiJson = sig;
+        void saveUiState(payload).catch(() => {});
+      }, UI_STATE_SAVE_DEBOUNCE_MS);
+    };
+
+    // Initial computation on mount
+    dispatchFullOrDelta(debouncedSearch);
+
+    const unsubApp = useAppStore.subscribe(() => {
+      evaluateDashboardSync();
+      scheduleUiPersistIfChanged();
+    });
+
+    const unsubUi = useUiStore.subscribe((ui) => {
+      if (ui.searchQuery !== lastSearchQuery) {
+        lastSearchQuery = ui.searchQuery;
+        if (searchDebounceTimer) {
+          clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = null;
+        }
+        if (lastSearchQuery === "") {
+          debouncedSearch = "";
+          evaluateDashboardSync();
+        } else {
+          searchDebounceTimer = setTimeout(() => {
+            searchDebounceTimer = null;
+            debouncedSearch = lastSearchQuery;
+            evaluateDashboardSync();
+          }, 120);
+        }
+      } else {
+        evaluateDashboardSync();
+      }
+      scheduleUiPersistIfChanged();
+    });
+
+    // Dedicated 30s elapsed / stuck refresh timer (skips when hidden/background or empty)
     const tick = setInterval(() => {
       if (document.hidden || useUiStore.getState().mainInBackground) return;
       if (Object.keys(useAppStore.getState().terminals).length === 0) return;
-      dispatchFullOrDelta();
+      dispatchFullOrDelta(debouncedSearch);
     }, 30_000);
-    return () => clearInterval(tick);
-  }, [dispatchFullOrDelta]);
 
-  // 4. Persist UI state (debounced 2s + JSON-deduped)
-  const hydrated = useAppStore((s) => s.hydrated);
-  const lastAgentByWorktree = useAppStore((s) => s.lastAgentByWorktree);
-  const viewMode = useUiStore((s) => s.viewMode);
-  const selectedAddress = useUiStore((s) => s.selectedAddress);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
-
-  useEffect(() => {
-    if (!hydrated || !isTauriRuntime()) return;
-    const payload = {
-      view_mode: viewMode,
-      selected_terminal: selectedAddress,
-      attached_terminal: attachedAddress,
-      active_group: activeGroup,
-      ack_turns: ackTurns,
-      queued_prompts: queuedPrompts,
-      last_agent_by_worktree: lastAgentByWorktree,
-      terminal_width_px: terminalWidthPx,
-      worktree_meta: worktreeMeta,
-      worktree_order_by_project: worktreeOrderByProject,
+    return () => {
+      unsubApp();
+      unsubUi();
+      clearInterval(tick);
+      if (structuralTimer) clearTimeout(structuralTimer);
+      if (previewTimer) clearTimeout(previewTimer);
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      if (uiSaveTimer) clearTimeout(uiSaveTimer);
+      worker.terminate();
     };
-    const sig = JSON.stringify(payload);
-    if (sig === lastSavedUiJsonRef.current) return;
-
-    const timer = setTimeout(() => {
-      lastSavedUiJsonRef.current = sig;
-      void saveUiState(payload).catch(() => {});
-    }, UI_STATE_SAVE_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [
-    hydrated,
-    viewMode,
-    selectedAddress,
-    attachedAddress,
-    terminalWidthPx,
-    activeGroup,
-    ackTurns,
-    queuedPrompts,
-    lastAgentByWorktree,
-    worktreeMeta,
-    worktreeOrderByProject,
-  ]);
+  }, []);
 }

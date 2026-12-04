@@ -623,19 +623,28 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   acknowledgeTurn: (address, turn) =>
     set((state) => ({
-      ackTurns: { ...state.ackTurns, [address]: Math.max(state.ackTurns[address] ?? 0, turn) },
+      ackTurns: capRecordEntries(
+        { ...state.ackTurns, [address]: Math.max(state.ackTurns[address] ?? 0, turn) },
+        300
+      ),
     })),
 
   acknowledgeSession: (address, turn, digest) =>
     set((state) => ({
       ackTurns:
         turn > 0
-          ? { ...state.ackTurns, [address]: Math.max(state.ackTurns[address] ?? 0, turn) }
+          ? capRecordEntries(
+              { ...state.ackTurns, [address]: Math.max(state.ackTurns[address] ?? 0, turn) },
+              300
+            )
           : state.ackTurns,
-      ackedSnapshots: {
-        ...state.ackedSnapshots,
-        [address]: { turn, digest },
-      },
+      ackedSnapshots: capRecordEntries(
+        {
+          ...state.ackedSnapshots,
+          [address]: { turn, digest },
+        },
+        300
+      ),
     })),
 
   clearAckedSnapshot: (address) =>
@@ -679,10 +688,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   recordLastAgent: (normWorktreePath, argv) =>
     set((state) => ({
-      lastAgentByWorktree: {
-        ...state.lastAgentByWorktree,
-        [normWorktreePath]: argv,
-      },
+      lastAgentByWorktree: capRecordEntries(
+        {
+          ...state.lastAgentByWorktree,
+          [normWorktreePath]: argv,
+        },
+        200
+      ),
     })),
 
   recordWorktreePromptMission: (normWorktreePath, promptText) =>

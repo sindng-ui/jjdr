@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
@@ -62,15 +62,8 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
   const showToast = useUiStore((s) => s.showToast);
 
   const globalCounts = useAppStore((s) => s.computed.globalCounts);
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
-  const autoMissionByWorktree = useAppStore((s) => s.autoMissionByWorktree);
-  const autoReviewJobsByWorktree = useAppStore(
-    (s) => s.autoReviewJobsByWorktree
-  );
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
   const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
-  const authoredReviewsByPr = useAppStore((s) => s.authoredReviewsByPr);
-  const authoredReviewsByBranch = useAppStore((s) => s.authoredReviewsByBranch);
 
   // Subscribe ONLY to the currently selected worktree cell or external session
   const resolvedWorktree = useAppStore(
@@ -95,35 +88,72 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
     })
   );
 
+  const activeNormPath = resolvedWorktree?.normPath ?? null;
+  const activeBranch = resolvedWorktree?.worktree.branch ?? "";
+  const cardMeta = useAppStore((s) =>
+    activeNormPath ? s.worktreeMeta[activeNormPath] : undefined
+  );
+  const autoMission = useAppStore((s) =>
+    activeNormPath ? s.autoMissionByWorktree[activeNormPath] : undefined
+  );
+  const isAutoReviewWt = useAppStore((s) =>
+    activeNormPath ? Boolean(s.autoReviewJobsByWorktree[activeNormPath]) : false
+  );
+  const activePrNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
+  const candidateReviews = useAppStore((s) => {
+    if (!teamEnabled || isAutoReviewWt || !activeNormPath) return undefined;
+    if (activePrNumber !== null) return s.authoredReviewsByPr[activePrNumber];
+    return activeBranch ? s.authoredReviewsByBranch[activeBranch] : undefined;
+  });
+
   const resolvedExternal = useAppStore((s) => {
     if (!selectedCardKey || !selectedCardKey.startsWith("ext::")) return null;
     const addr = selectedCardKey.slice(5);
     return s.computed.unassignedSessions.find((item) => item.address === addr) ?? null;
   });
 
-  // Only needed for Fleet Overview when no specific card is selected
-  const mergedWorktrees = useAppStore(
+  // Return primitive signature strings inside `useShallow` so unrelated preview ticks
+  // never break shallow equality with freshly allocated objects.
+  const mergedWorktreeSigs = useAppStore(
     useShallow((s) => {
       if (resolvedWorktree || resolvedExternal) return [];
-      const list: MergedWorktreeCandidate[] = [];
+      const sigs: string[] = [];
       for (const lane of s.computed.matrixLanes) {
         for (const cell of lane.cells) {
           if (cell.worktree.is_merged && !cell.worktree.is_main) {
-            list.push({
-              projectId: lane.project.id,
-              projectName: lane.project.name,
-              projectColor: lane.project.color,
-              worktreePath: cell.worktree.path,
-              branch: cell.worktree.branch || "(detached)",
-              dirtyCount: cell.worktree.dirty_count,
-              terminalAddresses: cell.sessions.map((item) => item.address),
-            });
+            const addrs = cell.sessions.map((item) => item.address).join(",");
+            sigs.push(
+              `${lane.project.id}\0${lane.project.name}\0${lane.project.color}\0${cell.worktree.path}\0${cell.worktree.branch || "(detached)"}\0${cell.worktree.dirty_count}\0${addrs}`
+            );
           }
         }
       }
-      return list;
+      return sigs;
     })
   );
+
+  const mergedWorktrees = useMemo<MergedWorktreeCandidate[]>(() => {
+    return mergedWorktreeSigs.map((sig) => {
+      const [
+        projectId,
+        projectName,
+        projectColor,
+        worktreePath,
+        branch,
+        dirtyStr,
+        addrsStr,
+      ] = sig.split("\0");
+      return {
+        projectId,
+        projectName,
+        projectColor,
+        worktreePath,
+        branch,
+        dirtyCount: Number(dirtyStr),
+        terminalAddresses: addrsStr ? addrsStr.split(",") : [],
+      };
+    });
+  }, [mergedWorktreeSigs]);
 
   const [busyAction, setBusyAction] = useState(false);
 
@@ -176,24 +206,13 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
     primary && isLive && isPermissionApprovalPending(primary.terminal)
   );
 
-  const cardMeta = worktreeMeta[normPath];
-  const autoMission = autoMissionByWorktree[normPath];
-  const isAutoReviewWt = Boolean(autoReviewJobsByWorktree[normPath]);
   const displayName = cardMeta?.display_name?.trim() || "";
   const customNote = cardMeta?.note?.trim() || "";
   const branchText = worktree.branch || "(detached)";
   const titleText = displayName || branchText;
 
-  const prNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
+  const prNumber = activePrNumber;
   const prUrl = cardMeta?.pr_url ?? autoMission?.prUrl ?? null;
-  const candidateReviews =
-    teamEnabled && !isAutoReviewWt
-      ? prNumber !== null
-        ? authoredReviewsByPr[prNumber]
-        : worktree.branch
-        ? authoredReviewsByBranch[worktree.branch]
-        : undefined
-      : undefined;
   const authoredReview =
     candidateReviews && candidateReviews.length > 0
       ? findAuthoredReviewForCard(candidateReviews, {

@@ -9,7 +9,18 @@ use crate::gemini::state::GeminiStateEngine;
 pub const FINISHED_TERMINAL_RETENTION_MS: u64 = 5 * 60 * 1000;
 pub const FG_SYNC_INTERVAL_SECS: u64 = 8;
 pub const BG_SYNC_INTERVAL_SECS: u64 = 30;
+pub const BG_WAKE_MIN_COOLDOWN_MS: u64 = 3_000;
 pub const PREVIEW_READ_LINES: u32 = 120;
+
+/// Returns true only when BG power-save is enabled and enough time has elapsed since
+/// the previous sync, preventing Alt-Tab rapid focus bounces from hammering `terminal.list`.
+pub fn should_sync_on_bg_wake(
+    bg_power_save_enabled: bool,
+    last_sync_ms: u64,
+    now_ms: u64,
+) -> bool {
+    bg_power_save_enabled && now_ms.saturating_sub(last_sync_ms) >= BG_WAKE_MIN_COOLDOWN_MS
+}
 
 /// Coordinates foreground/background polling cadence with instant wakeup on focus restore.
 pub struct BgWakeController {
@@ -219,5 +230,14 @@ mod tests {
             .await
             .expect("wake notifier timed out")
             .expect("wait task panicked");
+    }
+
+    #[test]
+    fn bg_wake_sync_respects_power_save_flag_and_min_cooldown() {
+        let base = 1_000_000;
+        assert!(!should_sync_on_bg_wake(false, base, base + 60_000));
+        assert!(!should_sync_on_bg_wake(true, base, base + BG_WAKE_MIN_COOLDOWN_MS - 1));
+        assert!(should_sync_on_bg_wake(true, base, base + BG_WAKE_MIN_COOLDOWN_MS));
+        assert!(should_sync_on_bg_wake(true, 0, base));
     }
 }
