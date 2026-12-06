@@ -62,6 +62,7 @@ function terminalVisuallyEqual(a: TerminalInfo, b: TerminalInfo): boolean {
     a.status?.kind === b.status?.kind &&
     a.status?.msg === b.status?.msg &&
     a.status?.app === b.status?.app &&
+    a.status?.progress === b.status?.progress &&
     a.foreground?.name === b.foreground?.name &&
     a.foreground?.cwd === b.foreground?.cwd &&
     recordsEqual(a.labels, b.labels)
@@ -119,6 +120,7 @@ function sessionEqual(a: EnrichedSession, b: EnrichedSession): boolean {
     a.agentLabel === b.agentLabel &&
     a.worktreeSessionCount === b.worktreeSessionCount &&
     formatElapsed(a.elapsedMs) === formatElapsed(b.elapsedMs) &&
+    a.liveDigest === b.liveDigest &&
     stringArraysEqual(a.previewLines, b.previewLines) &&
     worktreeEqual(a.worktree, b.worktree) &&
     terminalVisuallyEqual(a.terminal, b.terminal)

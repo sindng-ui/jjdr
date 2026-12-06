@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { computeDashboard, type DashboardComputeInput } from "./dashboardLogic";
 import {
+  createDashboardWorkerDispatcher,
   createDashboardWorkerSession,
   patchDashboardPreviews,
 } from "./dashboardIncremental";
+import { applyPreviewDeltaToComputed } from "../store/appStoreHelpers";
 import type { ProjectConfig, TerminalInfo, WorktreeInfo } from "../types/domain";
 
 function makeTerminal(partial: Partial<TerminalInfo>): TerminalInfo {
@@ -314,5 +316,41 @@ describe("dashboardIncremental", () => {
         expect(s).toBe(initByAddr.get(s.address));
       }
     }
+  });
+
+  it("dispatches compact preview_delta with precomputed liveDigest and preserves unaffected references on main thread", () => {
+    const baseInput = makeBaseInput();
+    const dispatch = createDashboardWorkerDispatcher();
+
+    const first = dispatch({ id: 1, kind: "full", payload: baseInput });
+    expect(first?.kind).toBe("full");
+    if (!first || first.kind !== "full") return;
+    expect(first.result.allSessions[0]?.liveDigest).toBe("working...");
+
+    const updatedPreview = {
+      address: "t1",
+      lines: ["step 1", "⠋ Compiling rust crate jjdr"],
+      updated_ms: 2_005_000,
+    };
+    const deltaResp = dispatch({
+      id: 2,
+      kind: "patch_previews",
+      changedPreviews: { t1: updatedPreview },
+      nowMs: 2_005_000,
+    });
+
+    expect(deltaResp?.kind).toBe("preview_delta");
+    if (!deltaResp || deltaResp.kind !== "preview_delta") return;
+    expect(deltaResp.updates.t1?.liveDigest).toBe("Compiling rust crate jjdr");
+
+    const applied = applyPreviewDeltaToComputed(first.result, deltaResp.updates);
+    expect(applied.counts).toBe(first.result.counts);
+    expect(applied.globalCounts).toBe(first.result.globalCounts);
+    expect(applied.allSessions.find((s) => s.address === "t1")?.liveDigest).toBe(
+      "Compiling rust crate jjdr"
+    );
+    expect(applied.allSessions.find((s) => s.address === "t2")).toBe(
+      first.result.allSessions.find((s) => s.address === "t2")
+    );
   });
 });

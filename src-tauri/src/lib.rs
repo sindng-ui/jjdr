@@ -31,7 +31,7 @@ use herdr::events::{spawn_herdr_supervisor, TerminalStateHub};
 #[cfg(not(test))]
 use store::file_index::FileIndexStore;
 #[cfg(not(test))]
-use store::overlay::BgOverlayPayload;
+use store::overlay::{BgOverlayPayload, OverlayAppliedState};
 #[cfg(not(test))]
 use store::projects::PersistenceStore;
 #[cfg(not(test))]
@@ -62,6 +62,7 @@ pub struct AppState {
     pub file_index: Arc<FileIndexStore>,
     pub symbol_index: Arc<SymbolIndexStore>,
     pub bg_overlay_payload: Mutex<Option<BgOverlayPayload>>,
+    pub bg_overlay_applied: Mutex<Option<OverlayAppliedState>>,
     pub bg_overlay_op_lock: tokio::sync::Mutex<()>,
     pub bg_overlay_gen: Arc<AtomicU64>,
 }
@@ -116,6 +117,7 @@ pub fn run() {
         file_index,
         symbol_index,
         bg_overlay_payload: Mutex::new(None),
+        bg_overlay_applied: Mutex::new(None),
         bg_overlay_op_lock: tokio::sync::Mutex::new(()),
         bg_overlay_gen: Arc::new(AtomicU64::new(0)),
     };
@@ -147,8 +149,13 @@ pub fn run() {
                                 .and_then(|g| g.as_ref().map(|p| p.is_preview))
                                 .unwrap_or(false);
                             if !is_preview {
-                                overlay_gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                let next_gen = overlay_gen
+                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                    + 1;
                                 commands::overlay::hide_overlay_window(&handle);
+                                commands::overlay::schedule_overlay_idle_destroy(
+                                    &handle, next_gen,
+                                );
                             }
                         }
                         let _ = handle.emit_to("main", "jjdr:main-bg-changed", !*focused);

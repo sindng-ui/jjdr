@@ -179,4 +179,67 @@ describe("useAppStore pruning and bounded maps", () => {
     expect(Object.keys(state.ackedSnapshots).length).toBeLessThanOrEqual(300);
     expect(Object.keys(state.lastAgentByWorktree).length).toBeLessThanOrEqual(200);
   });
+
+  it("cleans up metadata on batch worktree removal, caps worktreeMeta/queuedPrompts, and skips no-op setComputed", () => {
+    useAppStore.setState({
+      autoMissionByWorktree: {
+        "k:/repo/wt-a": {
+          kind: "dev",
+          prNumber: 1,
+          prUrl: null,
+          source: "prompt",
+          updatedAt: 100,
+        },
+        "k:/repo/wt-keep": {
+          kind: "fix",
+          prNumber: 2,
+          prUrl: null,
+          source: "prompt",
+          updatedAt: 101,
+        },
+      },
+      lastAgentByWorktree: {
+        "k:/repo/wt-a": ["claude"],
+        "k:/repo/wt-keep": ["codex"],
+      },
+      worktreeMeta: {
+        "k:/repo/wt-a": { display_name: "RemoveMe" },
+        "k:/repo/wt-keep": { display_name: "KeepMe" },
+      },
+    });
+
+    useAppStore.getState().finishWorktreesRemovingBatch(["k:/repo/wt-a"], {});
+    const afterBatch = useAppStore.getState();
+    expect(afterBatch.autoMissionByWorktree["k:/repo/wt-a"]).toBeUndefined();
+    expect(afterBatch.lastAgentByWorktree["k:/repo/wt-a"]).toBeUndefined();
+    expect(afterBatch.worktreeMeta["k:/repo/wt-a"]).toBeUndefined();
+    expect(afterBatch.worktreeMeta["k:/repo/wt-keep"]?.display_name).toBe("KeepMe");
+
+    // Cap per-terminal queued prompts at 20
+    for (let i = 0; i < 25; i++) {
+      useAppStore.getState().enqueuePrompt("t-cap", `prompt-${i}`);
+    }
+    expect(useAppStore.getState().queuedPrompts["t-cap"]?.length).toBe(20);
+    expect(useAppStore.getState().queuedPrompts["t-cap"]?.[19]).toBe("prompt-24");
+
+    // No-op setComputed must NOT notify subscribers
+    let notifyCount = 0;
+    const unsub = useAppStore.subscribe(() => {
+      notifyCount += 1;
+    });
+    const curComputed = useAppStore.getState().computed;
+    useAppStore.getState().setComputed({
+      ...curComputed,
+      allSessions: [...curComputed.allSessions],
+      sessions: [...curComputed.sessions],
+      byBucket: { ...curComputed.byBucket },
+      matrixLanes: [...curComputed.matrixLanes],
+      unassignedSessions: [...curComputed.unassignedSessions],
+      counts: { ...curComputed.counts },
+      globalCounts: { ...curComputed.globalCounts },
+      groups: [...curComputed.groups],
+    });
+    unsub();
+    expect(notifyCount).toBe(0);
+  });
 });

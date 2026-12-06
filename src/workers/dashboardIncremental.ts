@@ -5,6 +5,7 @@ import type {
   MatrixWorktreeCell,
   TerminalPreview,
 } from "../types/domain";
+import { extractLiveActivityDigest } from "../utils/liveDigest";
 import {
   classifyBucket,
   computeDashboard,
@@ -12,9 +13,21 @@ import {
   type DashboardComputeInput,
 } from "./dashboardLogic";
 
+export interface PreviewDeltaEntry {
+  previewLines: string[];
+  liveDigest: string | null;
+}
+
 export type DashboardWorkerMessage =
   | { id: number; kind?: "full"; payload: DashboardComputeInput }
-  | { id: number; kind: "compute_delta"; patch: Partial<DashboardComputeInput>; nowMs: number }
+  | {
+      id: number;
+      kind: "compute_delta";
+      patch: Partial<DashboardComputeInput>;
+      changedPreviews?: Record<string, TerminalPreview>;
+      removedPreviewAddresses?: string[];
+      nowMs: number;
+    }
   | {
       id: number;
       kind: "patch_previews";
@@ -23,21 +36,29 @@ export type DashboardWorkerMessage =
       nowMs: number;
     };
 
-/**
- * Incrementally patches `previewLines` inside an existing `DashboardWorkerResult`
- * when ONLY `previews` changed. Returns `null` if any session's bucket/stuck/unackedDone
- * state changed so the caller can fall back to a full `computeDashboard` pass.
- */
-export function patchDashboardPreviews(
+export type DashboardWorkerResponse =
+  | { id: number; kind: "full"; result: DashboardWorkerResult }
+  | {
+      id: number;
+      kind: "preview_delta";
+      updates: Record<string, PreviewDeltaEntry>;
+    };
+
+interface PreviewPatchOutcome {
+  result: DashboardWorkerResult;
+  updates: Record<string, PreviewDeltaEntry>;
+}
+
+function patchDashboardPreviewsDetailed(
   prevResult: DashboardWorkerResult,
   cachedInput: DashboardComputeInput,
   changedPreviews: Record<string, TerminalPreview>,
   removedAddresses: string[] = [],
   nowMs = Date.now()
-): DashboardWorkerResult | null {
+): PreviewPatchOutcome | null {
   const dirtyAddrs = new Set<string>(Object.keys(changedPreviews));
   for (const addr of removedAddresses) dirtyAddrs.add(addr);
-  if (dirtyAddrs.size === 0) return prevResult;
+  if (dirtyAddrs.size === 0) return { result: prevResult, updates: {} };
 
   const termByAddr = new Map<string, DashboardComputeInput["terminals"][number]>();
   for (const t of cachedInput.terminals) {
@@ -45,6 +66,7 @@ export function patchDashboardPreviews(
   }
 
   const updatedByAddr = new Map<string, EnrichedSession>();
+  const deltaUpdates: Record<string, PreviewDeltaEntry> = {};
   for (const s of prevResult.allSessions) {
     if (!dirtyAddrs.has(s.address)) continue;
     const term = termByAddr.get(s.address) ?? s.terminal;
@@ -79,14 +101,17 @@ export function patchDashboardPreviews(
       return null;
     }
 
+    const liveDigest = extractLiveActivityDigest(nextLines, term.status?.msg);
+    deltaUpdates[s.address] = { previewLines: nextLines, liveDigest };
     updatedByAddr.set(s.address, {
       ...s,
       previewLines: nextLines,
+      liveDigest,
     });
   }
 
   if (updatedByAddr.size === 0) {
-    return prevResult;
+    return { result: prevResult, updates: {} };
   }
 
   const mapSession = (s: EnrichedSession): EnrichedSession => {
@@ -133,18 +158,135 @@ export function patchDashboardPreviews(
   });
 
   return {
-    allSessions,
-    sessions,
-    byBucket,
-    matrixLanes: lanesChanged ? matrixLanes : prevResult.matrixLanes,
-    unassignedSessions,
-    counts: prevResult.counts,
-    globalCounts: prevResult.globalCounts,
-    groups: prevResult.groups,
+    result: {
+      allSessions,
+      sessions,
+      byBucket,
+      matrixLanes: lanesChanged ? matrixLanes : prevResult.matrixLanes,
+      unassignedSessions,
+      counts: prevResult.counts,
+      globalCounts: prevResult.globalCounts,
+      groups: prevResult.groups,
+    },
+    updates: deltaUpdates,
   };
 }
 
-/** Stateful processor used inside `dashboardWorker.ts` (and testable in Vitest). */
+/**
+ * Incrementally patches `previewLines` & `liveDigest` inside an existing `DashboardWorkerResult`
+ * when ONLY `previews` changed. Returns `null` if any session's bucket/stuck/unackedDone
+ * state changed so the caller can fall back to a full `computeDashboard` pass.
+ */
+export function patchDashboardPreviews(
+  prevResult: DashboardWorkerResult,
+  cachedInput: DashboardComputeInput,
+  changedPreviews: Record<string, TerminalPreview>,
+  removedAddresses: string[] = [],
+  nowMs = Date.now()
+): DashboardWorkerResult | null {
+  const outcome = patchDashboardPreviewsDetailed(
+    prevResult,
+    cachedInput,
+    changedPreviews,
+    removedAddresses,
+    nowMs
+  );
+  return outcome ? outcome.result : null;
+}
+
+function mergePreviewPatch(
+  prevPreviews: Record<string, TerminalPreview>,
+  changedPreviews?: Record<string, TerminalPreview>,
+  removedAddresses?: string[]
+): Record<string, TerminalPreview> {
+  if (!changedPreviews && (!removedAddresses || removedAddresses.length === 0)) {
+    return prevPreviews;
+  }
+  const nextPreviews = { ...prevPreviews };
+  if (changedPreviews) {
+    for (const [addr, preview] of Object.entries(changedPreviews)) {
+      nextPreviews[addr] = preview;
+    }
+  }
+  if (removedAddresses) {
+    for (const addr of removedAddresses) {
+      delete nextPreviews[addr];
+    }
+  }
+  return nextPreviews;
+}
+
+/**
+ * High-efficiency Worker dispatcher that returns compact `preview_delta` messages
+ * for preview-only ticks (eliminating 4x structured clone of the entire dashboard tree)
+ * and full results only when structure/buckets/counts actually change.
+ */
+export function createDashboardWorkerDispatcher() {
+  let cachedInput: DashboardComputeInput | null = null;
+  let lastResult: DashboardWorkerResult | null = null;
+
+  return (msg: DashboardWorkerMessage): DashboardWorkerResponse | null => {
+    if (!msg.kind || msg.kind === "full") {
+      cachedInput = msg.payload;
+      lastResult = computeDashboard(cachedInput);
+      return { id: msg.id, kind: "full", result: lastResult };
+    }
+
+    if (msg.kind === "compute_delta") {
+      if (!cachedInput) {
+        return null;
+      }
+      const nextPreviews = msg.patch.previews
+        ? msg.patch.previews
+        : mergePreviewPatch(
+            cachedInput.previews,
+            msg.changedPreviews,
+            msg.removedPreviewAddresses
+          );
+      cachedInput = {
+        ...cachedInput,
+        ...msg.patch,
+        previews: nextPreviews,
+        nowMs: msg.nowMs,
+      };
+      lastResult = computeDashboard(cachedInput);
+      return { id: msg.id, kind: "full", result: lastResult };
+    }
+
+    if (msg.kind === "patch_previews") {
+      if (!cachedInput || !lastResult) {
+        return null;
+      }
+      const nextPreviews = mergePreviewPatch(
+        cachedInput.previews,
+        msg.changedPreviews,
+        msg.removedAddresses
+      );
+      cachedInput = {
+        ...cachedInput,
+        previews: nextPreviews,
+        nowMs: msg.nowMs,
+      };
+      const outcome = patchDashboardPreviewsDetailed(
+        lastResult,
+        cachedInput,
+        msg.changedPreviews,
+        msg.removedAddresses,
+        msg.nowMs
+      );
+      if (outcome) {
+        lastResult = outcome.result;
+        return { id: msg.id, kind: "preview_delta", updates: outcome.updates };
+      }
+      lastResult = computeDashboard(cachedInput);
+      return { id: msg.id, kind: "full", result: lastResult };
+    }
+
+    return null;
+  };
+}
+
+/** Stateful processor returning full `DashboardWorkerResult` (preserved for backwards-compatible tests). */
 export function createDashboardWorkerSession() {
   let cachedInput: DashboardComputeInput | null = null;
   let lastResult: DashboardWorkerResult | null = null;
@@ -160,9 +302,17 @@ export function createDashboardWorkerSession() {
       if (!cachedInput) {
         return null;
       }
+      const nextPreviews = msg.patch.previews
+        ? msg.patch.previews
+        : mergePreviewPatch(
+            cachedInput.previews,
+            msg.changedPreviews,
+            msg.removedPreviewAddresses
+          );
       cachedInput = {
         ...cachedInput,
         ...msg.patch,
+        previews: nextPreviews,
         nowMs: msg.nowMs,
       };
       lastResult = computeDashboard(cachedInput);
@@ -173,15 +323,11 @@ export function createDashboardWorkerSession() {
       if (!cachedInput || !lastResult) {
         return null;
       }
-      const nextPreviews = { ...cachedInput.previews };
-      for (const [addr, preview] of Object.entries(msg.changedPreviews)) {
-        nextPreviews[addr] = preview;
-      }
-      if (msg.removedAddresses) {
-        for (const addr of msg.removedAddresses) {
-          delete nextPreviews[addr];
-        }
-      }
+      const nextPreviews = mergePreviewPatch(
+        cachedInput.previews,
+        msg.changedPreviews,
+        msg.removedAddresses
+      );
       cachedInput = {
         ...cachedInput,
         previews: nextPreviews,

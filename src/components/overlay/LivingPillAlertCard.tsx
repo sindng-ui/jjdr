@@ -57,8 +57,8 @@ export const LivingPillAlertCard = React.memo(function LivingPillAlertCard({
       return;
     }
     onCollapseToPill();
-    void resizeOverlayWindow("pill", payload.position).catch(() => {});
-    void dismissBgOverlay(payload.stamp).catch(() => {});
+    // Collapse in-place to pill without hiding/clearing the window (eliminates hide->show flicker)
+    void dismissBgOverlay(payload.stamp, true).catch(() => {});
   };
 
   const handleChip = async (e: React.MouseEvent, chip: PillSmartChip) => {

@@ -1,22 +1,22 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
-use tracing::{info, warn};
 
-use super::client::{HerdrClient, HerdrError};
+use super::client::HerdrClient;
 use super::codex_screen::{is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
-use super::protocol::{Frame, FrameKind};
 pub use super::state_gc::{
     evict_expired_finished_in_maps, should_sync_on_bg_wake, BgWakeController,
     BG_SYNC_INTERVAL_SECS, BG_WAKE_MIN_COOLDOWN_MS, FINISHED_TERMINAL_RETENTION_MS,
     FG_SYNC_INTERVAL_SECS,
 };
-use super::types::{StateBatchPayload, Status, SubscribeResult, Terminal, TerminalPreview};
+#[cfg(not(test))]
+pub use super::supervisor::spawn_herdr_supervisor;
+use super::types::{StateBatchPayload, Status, Terminal, TerminalPreview};
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
 use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
 use crate::store::projects::PersistenceStore;
@@ -33,19 +33,21 @@ pub struct TerminalStateHub {
     dirty_terminals: RwLock<HashSet<String>>,
     removed_terminals: RwLock<HashSet<String>>,
     dirty_previews: RwLock<HashSet<String>>,
-    full_sync_pending: RwLock<bool>,
+    pub(super) full_sync_pending: RwLock<bool>,
     urgent_preview_tx: mpsc::UnboundedSender<String>,
     normal_preview_tx: mpsc::UnboundedSender<String>,
+    pending_urgent_previews: std::sync::Mutex<HashSet<String>>,
+    pending_normal_previews: std::sync::Mutex<HashSet<String>>,
     preview_rxs: tokio::sync::Mutex<
         Option<(
             mpsc::UnboundedReceiver<String>,
             mpsc::UnboundedReceiver<String>,
         )>,
     >,
-    dirty_notify: Notify,
-    reconnect_notify: Notify,
+    pub(super) dirty_notify: Notify,
+    pub(super) reconnect_notify: Notify,
     reconnect_seq_tx: watch::Sender<u64>,
-    bg_wake: BgWakeController,
+    pub(super) bg_wake: BgWakeController,
 }
 
 impl TerminalStateHub {
@@ -65,6 +67,8 @@ impl TerminalStateHub {
             full_sync_pending: RwLock::new(true),
             urgent_preview_tx,
             normal_preview_tx,
+            pending_urgent_previews: std::sync::Mutex::new(HashSet::new()),
+            pending_normal_previews: std::sync::Mutex::new(HashSet::new()),
             preview_rxs: tokio::sync::Mutex::new(Some((urgent_preview_rx, normal_preview_rx))),
             dirty_notify: Notify::new(),
             reconnect_notify: Notify::new(),
@@ -136,7 +140,7 @@ impl TerminalStateHub {
     }
 
     #[cfg_attr(test, allow(dead_code))]
-    fn mark_reconnect_attempt(&self) {
+    pub(super) fn mark_reconnect_attempt(&self) {
         self.reconnect_seq_tx.send_modify(|v| *v = v.wrapping_add(1));
     }
 
@@ -306,13 +310,35 @@ impl TerminalStateHub {
     }
 
     /// Background/polling preview request (lower priority than real-time status transitions).
+    /// Deduplicates already-queued addresses so transient `herdr-core` stalls never grow the channel unboundedly.
     pub fn request_preview(&self, address: String) {
+        if let Ok(mut pending) = self.pending_normal_previews.lock() {
+            if !pending.insert(address.clone()) {
+                return;
+            }
+        }
         let _ = self.normal_preview_tx.send(address);
     }
 
     /// High-priority preview request for live status/turn/blocked/done transitions.
     pub fn request_preview_urgent(&self, address: String) {
+        if let Ok(mut pending) = self.pending_urgent_previews.lock() {
+            if !pending.insert(address.clone()) {
+                return;
+            }
+        }
         let _ = self.urgent_preview_tx.send(address);
+    }
+
+    pub fn mark_preview_dequeued(&self, address: &str, is_urgent: bool) {
+        let lock = if is_urgent {
+            &self.pending_urgent_previews
+        } else {
+            &self.pending_normal_previews
+        };
+        if let Ok(mut pending) = lock.lock() {
+            pending.remove(address);
+        }
     }
 
     /// Force an immediate `terminal.list` sync (used right after launching or periodically for turn/status freshness).
@@ -325,56 +351,61 @@ impl TerminalStateHub {
                     let mut engine = self.gemini_state.write().await;
                     let now = now_ms();
                     let mut live_set = HashSet::new();
-                    for mut t in terms {
-                        let addr = t.address.clone();
-                        let is_live = t.state == "live";
-                        live_set.insert(addr.clone());
-                        engine.observe_native_terminal(&mut t, now);
-                        self.codex_state.read().await.overlay_terminal(&mut t);
-                        let changed = match map.get(&addr) {
-                            Some(prev) => {
-                                prev.state != t.state
-                                    || prev.turn != t.turn
-                                    || prev.status_ms != t.status_ms
-                                    || prev.title != t.title
-                                    || prev.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
-                                        != t.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                    {
+                        // Acquire read guards once outside the loop (eliminates O(N) async lock churn)
+                        let codex_guard = self.codex_state.read().await;
+                        let previews_guard = self.previews.read().await;
+                        for mut t in terms {
+                            let addr = t.address.clone();
+                            let is_live = t.state == "live";
+                            live_set.insert(addr.clone());
+                            engine.observe_native_terminal(&mut t, now);
+                            codex_guard.overlay_terminal(&mut t);
+                            let changed = match map.get(&addr) {
+                                Some(prev) => {
+                                    prev.state != t.state
+                                        || prev.turn != t.turn
+                                        || prev.status_ms != t.status_ms
+                                        || prev.title != t.title
+                                        || prev.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                                            != t.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                                }
+                                None => true,
+                            };
+                            let has_preview = previews_guard.contains_key(&addr);
+                            let is_working =
+                                t.status.as_ref().map(|s| s.state.as_str()) == Some("working");
+                            let is_blocked =
+                                t.status.as_ref().map(|s| s.state.as_str()) == Some("blocked");
+                            let is_idle_or_none = t
+                                .status
+                                .as_ref()
+                                .map(|s| s.state.is_empty() || s.state == "idle")
+                                .unwrap_or(true);
+                            let needs_gemini_screen_check = is_live
+                                && is_gemini_terminal(&t)
+                                && (is_blocked
+                                    || is_idle_or_none
+                                    || (!engine.has_hook_authority(&addr)
+                                        && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
+                            let needs_codex_screen_check = is_live
+                                && is_codex_terminal(&t)
+                                && (is_working || is_blocked || is_idle_or_none);
+                            map.insert(addr.clone(), t);
+                            if changed {
+                                dirty.insert(addr.clone());
                             }
-                            None => true,
-                        };
-                        let has_preview = self.previews.read().await.contains_key(&addr);
-                        let is_working =
-                            t.status.as_ref().map(|s| s.state.as_str()) == Some("working");
-                        let is_blocked =
-                            t.status.as_ref().map(|s| s.state.as_str()) == Some("blocked");
-                        let is_idle_or_none = t
-                            .status
-                            .as_ref()
-                            .map(|s| s.state.is_empty() || s.state == "idle")
-                            .unwrap_or(true);
-                        let needs_gemini_screen_check = is_live
-                            && is_gemini_terminal(&t)
-                            && (is_blocked
-                                || is_idle_or_none
-                                || (!engine.has_hook_authority(&addr)
-                                    && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
-                        let needs_codex_screen_check = is_live
-                            && is_codex_terminal(&t)
-                            && (is_working || is_blocked || is_idle_or_none);
-                        map.insert(addr.clone(), t);
-                        if changed {
-                            dirty.insert(addr.clone());
-                        }
-                        // Only request preview when terminal changed, is actively working, lacks a preview,
-                        // or is a live Gemini/Codex session needing Layer-2 screen fallback
-                        if is_live
-                            && (changed
-                                || is_working
-                                || !has_preview
-                                || needs_gemini_screen_check
-                                || needs_codex_screen_check)
-                        {
-                            self.request_preview(addr);
+                            // Only request preview when terminal changed, is actively working, lacks a preview,
+                            // or is a live Gemini/Codex session needing Layer-2 screen fallback
+                            if is_live
+                                && (changed
+                                    || is_working
+                                    || !has_preview
+                                    || needs_gemini_screen_check
+                                    || needs_codex_screen_check)
+                            {
+                                self.request_preview(addr);
+                            }
                         }
                     }
                     // Mark previously-live terminals that disappeared from live list as finished
@@ -390,11 +421,13 @@ impl TerminalStateHub {
                     // Evict terminals that have been `finished` longer than retention window
                     let evicted = {
                         let mut prev_map = self.previews.write().await;
+                        let mut codex_guard = self.codex_state.write().await;
                         let mut removed = self.removed_terminals.write().await;
                         evict_expired_finished_in_maps(
                             &mut map,
                             &mut prev_map,
                             &mut engine,
+                            &mut codex_guard,
                             &mut dirty,
                             &mut removed,
                             now,
@@ -614,7 +647,7 @@ impl TerminalStateHub {
     }
 
     #[cfg(not(test))]
-    async fn flush_batch(
+    pub(super) async fn flush_batch(
         &self,
         app: &AppHandle,
         client: &HerdrClient,
@@ -685,170 +718,6 @@ impl TerminalStateHub {
         // Emit strictly to the main window so secondary overlay webviews never deserialize state batches
         let _ = app.emit_to("main", STATE_BATCH_EVENT, payload);
     }
-}
-
-/// Spawn the background connection + `events.subscribe` + 30ms coalescing emitter loop.
-#[cfg(not(test))]
-pub fn spawn_herdr_supervisor(
-    app: AppHandle,
-    client: Arc<HerdrClient>,
-    hub: Arc<TerminalStateHub>,
-    store: Arc<PersistenceStore>,
-) {
-    hub.start_preview_worker(client.clone());
-
-    let app_emit = app.clone();
-    let client_emit = client.clone();
-    let hub_emit = hub.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut last_connected: Option<bool> = None;
-        // Perform one immediate initial flush, then sleep silently until state changes.
-        hub_emit.notify_dirty();
-        loop {
-            hub_emit.dirty_notify.notified().await;
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            hub_emit
-                .flush_batch(&app_emit, &client_emit, &mut last_connected)
-                .await;
-        }
-    });
-
-    // Periodic lightweight sync (8s foreground, 30s background power-save; cooldown-guarded focus restore sync)
-    let hub_prev = hub.clone();
-    let client_prev = client.clone();
-    let store_prev = store.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut last_sync_ms: u64 = 0;
-        loop {
-            let bg_power_save = store_prev.get_settings().await.bg_power_save_enabled;
-            let interval_secs = if bg_power_save && hub_prev.is_main_in_background() {
-                BG_SYNC_INTERVAL_SECS
-            } else {
-                FG_SYNC_INTERVAL_SECS
-            };
-            let woke_by_focus = tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(interval_secs)) => false,
-                _ = hub_prev.bg_wake.wake_notifier().notified() => true,
-            };
-            if woke_by_focus && !should_sync_on_bg_wake(bg_power_save, last_sync_ms, now_ms()) {
-                continue;
-            }
-            if !client_prev.is_connected().await {
-                continue;
-            }
-            last_sync_ms = now_ms();
-            hub_prev.sync_terminals_now(&client_prev).await;
-        }
-    });
-
-    let hub_sup = hub.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut backoff_ms: u64 = 500;
-        loop {
-            let mut permanent_err = false;
-            match client.connect().await {
-                Ok(_hello) => {
-                    backoff_ms = 500;
-                    store.clear_doc_versions().await;
-                    hub_sup.mark_reconnect_attempt();
-                    if let Err(err) = run_subscribe_session(&app, &client, &hub_sup, &store).await {
-                        warn!("herdr subscribe session ended: {}", err);
-                    }
-                    client
-                        .set_disconnected_error(
-                            "Connection to herdr-core lost; reconnecting...".into(),
-                            None,
-                        )
-                        .await;
-                    store.clear_doc_versions().await;
-                    *hub_sup.full_sync_pending.write().await = true;
-                }
-                Err(err) => {
-                    warn!("herdr connect attempt failed: {}", err);
-                    permanent_err = matches!(err, HerdrError::HcNotFound)
-                        || matches!(&err, HerdrError::Protocol(msg) if msg.contains("os error 5") || msg.contains("elevated"));
-                    *hub_sup.full_sync_pending.write().await = true;
-                    hub_sup.mark_reconnect_attempt();
-                }
-            }
-            let sleep_ms = if permanent_err { 60_000 } else { backoff_ms };
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {
-                    backoff_ms = if permanent_err { 60_000 } else { (backoff_ms * 2).min(8000) };
-                }
-                _ = hub_sup.reconnect_notify.notified() => {
-                    backoff_ms = 500;
-                }
-            }
-        }
-    });
-}
-
-#[cfg(not(test))]
-async fn run_subscribe_session(
-    app: &AppHandle,
-    client: &Arc<HerdrClient>,
-    hub: &Arc<TerminalStateHub>,
-    store: &Arc<PersistenceStore>,
-) -> Result<(), String> {
-    let res = client
-        .call("events.subscribe", json!({}))
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let sub: SubscribeResult = serde_json::from_value(res).map_err(|e| e.to_string())?;
-    let channel = sub
-        .channel
-        .ok_or_else(|| "events.subscribe returned no framed channel".to_string())?;
-
-    let mut rx = client
-        .register_channel(channel)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    info!(
-        "Subscribed to herdr-core events on channel {} ({} live terminals)",
-        channel,
-        sub.terminals.len()
-    );
-    hub.apply_full_snapshot(sub.terminals, sub.seq).await;
-
-    let mut line_buf = Vec::<u8>::new();
-    let mut uncredited_bytes: u32 = 0;
-
-    while let Some(frame) = rx.recv().await {
-        match frame.kind {
-            FrameKind::Data => {
-                uncredited_bytes = uncredited_bytes.saturating_add(frame.payload.len() as u32);
-                line_buf.extend_from_slice(&frame.payload);
-
-                while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
-                    let line: Vec<u8> = line_buf.drain(..=pos).collect();
-                    let trimmed = std::str::from_utf8(&line).unwrap_or("").trim();
-                    if !trimmed.is_empty() {
-                        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                            hub.apply_event(&val, app, store).await;
-                        }
-                    }
-                }
-
-                if uncredited_bytes >= 4096 {
-                    let _ = client
-                        .send_frame(Frame::credit(channel, uncredited_bytes))
-                        .await;
-                    uncredited_bytes = 0;
-                }
-            }
-            FrameKind::Close => {
-                info!("herdr-core closed events channel {}", channel);
-                break;
-            }
-            _ => {}
-        }
-    }
-
-    client.unregister_channel(channel).await;
-    Ok(())
 }
 
 #[cfg(not(test))]

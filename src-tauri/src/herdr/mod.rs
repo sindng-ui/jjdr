@@ -8,4 +8,6 @@ pub mod naming;
 pub mod preview;
 pub mod protocol;
 pub mod state_gc;
+#[cfg(not(test))]
+pub mod supervisor;
 pub mod types;

@@ -11,6 +11,7 @@ import type {
   WorktreeCardMeta,
   WorktreeInfo,
 } from "../types/domain";
+import { extractLiveActivityDigest } from "../utils/liveDigest";
 
 export interface DashboardComputeInput {
   terminals: TerminalInfo[];
@@ -464,6 +465,7 @@ export function computeDashboard(
       branch,
       worktree,
       previewLines,
+      liveDigest: extractLiveActivityDigest(previewLines, t.status?.msg),
       queuedCount: queuedPrompts[t.address]?.length ?? 0,
       agentLabel,
       elapsedMs,

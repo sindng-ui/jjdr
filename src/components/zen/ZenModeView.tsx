@@ -56,6 +56,30 @@ import "../../styles/zenMode.css";
 const EMPTY_AUTHORED_REVIEWS: ReviewRequestWithAssignments[] = [];
 const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
 const EMPTY_BACKDROP_MONSTERS: WorkingBackdropMonster[] = [];
+const EMPTY_RUNNING_SESSIONS: EnrichedSession[] = [];
+
+/**
+ * Computes a primitive structural signature of `matrixLanes` (ignoring volatile
+ * `previewLines`) so `ZenModeView` skips re-rendering on 280ms preview ticks.
+ */
+function computeDispatchLanesSig(
+  lanes: ReturnType<typeof useAppStore.getState>["computed"]["matrixLanes"]
+): string {
+  if (lanes.length === 0) return "";
+  const parts: string[] = [];
+  for (const lane of lanes) {
+    parts.push(`${lane.project.id}:${lane.project.name}:${lane.project.color}`);
+    for (const cell of lane.cells) {
+      const sPart = cell.sessions
+        .map((s) => `${s.address}:${s.bucket}:${s.terminal.state}`)
+        .join(",");
+      parts.push(
+        `${cell.worktree.path}|${cell.worktree.branch}|${cell.worktree.is_main ? 1 : 0}|${cell.worktree.is_merged ? 1 : 0}|${cell.topBucket}|${sPart}`
+      );
+    }
+  }
+  return parts.join("\n");
+}
 
 const ZenChillBackdropCanvas = lazy(() =>
   import("./ZenChillBackdropCanvas").then((m) => ({
@@ -71,8 +95,18 @@ function sessionReadyStamp(s: EnrichedSession): string {
 }
 
 export const ZenModeView = React.memo(function ZenModeView() {
-  const byBucket = useAppStore((s) => s.computed.byBucket);
-  const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
+  const zenModeTab = useUiStore((s) => s.zenModeTab);
+  const needsYouSessions = useAppStore((s) => s.computed.byBucket.needs_you);
+  const readySessions = useAppStore((s) => s.computed.byBucket.ready);
+  const runningSessions = useAppStore((s) =>
+    zenModeTab === "inbox"
+      ? s.computed.byBucket.running
+      : EMPTY_RUNNING_SESSIONS
+  );
+  const idleCount = useAppStore((s) => s.computed.byBucket.idle.length);
+  const dispatchLanesSig = useAppStore((s) =>
+    computeDispatchLanesSig(s.computed.matrixLanes)
+  );
   const worktreeMeta = useAppStore((s) => s.worktreeMeta);
   const removingWorktreePaths = useAppStore((s) => s.removingWorktreePaths);
   const rootCardMode = useAppStore((s) => s.settings.root_card_mode);
@@ -84,7 +118,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
     teamEnabled ? s.autoReviewJobs : EMPTY_AUTO_REVIEW_JOBS
   );
 
-  const zenModeTab = useUiStore((s) => s.zenModeTab);
   const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
   const openZenDispatch = useUiStore((s) => s.openZenDispatch);
   const openZenReviews = useUiStore((s) => s.openZenReviews);
@@ -221,20 +254,20 @@ export const ZenModeView = React.memo(function ZenModeView() {
   // Filter out cards the user explicitly stamped "결재 완료" at the exact same turn/status_ms
   const visibleNeedsYou = useMemo(
     () =>
-      byBucket.needs_you.filter((s) => {
+      needsYouSessions.filter((s) => {
         const ck = cardKeyForSession(s);
         return dismissedStamps[ck] !== sessionReadyStamp(s);
       }),
-    [byBucket.needs_you, dismissedStamps]
+    [needsYouSessions, dismissedStamps]
   );
 
   const visibleReady = useMemo(
     () =>
-      byBucket.ready.filter((s) => {
+      readySessions.filter((s) => {
         const ck = cardKeyForSession(s);
         return dismissedStamps[ck] !== sessionReadyStamp(s);
       }),
-    [byBucket.ready, dismissedStamps]
+    [readySessions, dismissedStamps]
   );
 
   const actionablePool = useMemo(
@@ -260,15 +293,17 @@ export const ZenModeView = React.memo(function ZenModeView() {
     setFloatNotice({ id: Date.now(), text, color });
   }, []);
 
-  const projectSummaries = useMemo(
-    () =>
-      buildDispatchProjectSummaries(matrixLanes, {
+  const projectSummaries = useMemo(() => {
+    void dispatchLanesSig;
+    return buildDispatchProjectSummaries(
+      useAppStore.getState().computed.matrixLanes,
+      {
         worktreeMeta,
         rootCardMode,
         removingWorktreePaths,
-      }),
-    [matrixLanes, worktreeMeta, rootCardMode, removingWorktreePaths]
-  );
+      }
+    );
+  }, [dispatchLanesSig, worktreeMeta, rootCardMode, removingWorktreePaths]);
 
   const totalDispatchAvailable = useMemo(
     () =>
@@ -376,7 +411,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
       actionablePool,
       activeCard,
       hasExitingCard: Boolean(exitingCard),
-      runningSessions: byBucket.running,
+      runningSessions,
       sfxEnabled,
       terminalDrawerOpen,
       attachedAddress,
@@ -620,17 +655,49 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const showChillBackdrop = isAllClearStage && chillConfig.scene !== "none";
 
   const runningWorktreeSig = useMemo(() => {
-    if (!showChillBackdrop || byBucket.running.length === 0) return "";
+    if (!showChillBackdrop || runningSessions.length === 0) return "";
     const seen = new Set<string>();
     const keys: string[] = [];
-    for (const s of byBucket.running) {
+    for (const s of runningSessions) {
       const norm = normalizePath(s.worktreePath) || s.address;
       if (seen.has(norm)) continue;
       seen.add(norm);
       keys.push(norm);
     }
     return keys.join("\0");
-  }, [showChillBackdrop, byBucket.running]);
+  }, [showChillBackdrop, runningSessions]);
+
+  const handleOpenHeroDiff = useCallback(() => {
+    if (!displayCard?.projectId || !displayCard.worktree) return;
+    setDiffTarget({
+      projectId: displayCard.projectId,
+      worktreePath: displayCard.worktree.path,
+      branch: displayCard.worktree.branch,
+    });
+  }, [displayCard, setDiffTarget]);
+
+  const handleDismissHeroMerged = useCallback(() => {
+    if (
+      !displayCard?.projectId ||
+      !displayCard.worktree ||
+      displayCard.worktree.is_main ||
+      !displayCard.worktree.is_merged
+    ) {
+      return;
+    }
+    const liveTabs = getWorktreeLiveSessions(
+      useAppStore.getState().computed.allSessions,
+      displayCard
+    );
+    setTeardownTarget({
+      projectId: displayCard.projectId,
+      worktreePath: displayCard.worktree.path,
+      branch: displayCard.worktree.branch,
+      isMerged: true,
+      dirtyCount: displayCard.worktree.dirty_count,
+      terminalAddresses: liveTabs.map((s) => s.address),
+    });
+  }, [displayCard, setTeardownTarget]);
 
   const workingBackdropMonsters = useMemo<WorkingBackdropMonster[]>(() => {
     if (!runningWorktreeSig) return EMPTY_BACKDROP_MONSTERS;
@@ -693,8 +760,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
         <ZenDispatchView styleMode={styleMode} sfxEnabled={sfxEnabled} />
       ) : !displayCard ? (
         <ZenEmptyBriefing
-          runningCards={byBucket.running}
-          idleCount={byBucket.idle.length}
+          runningCards={runningSessions}
+          idleCount={idleCount}
           clearedToday={clearedToday}
           celebrateNonce={celebrateNonce}
           peekingAddress={terminalDrawerOpen || attachedAddress ? peekingAddr : null}
@@ -739,12 +806,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
                 onPrimaryAction={handlePrimaryAction}
                 onOpenDiff={
                   displayCard.projectId && displayCard.worktree
-                    ? () =>
-                        setDiffTarget({
-                          projectId: displayCard.projectId!,
-                          worktreePath: displayCard.worktree!.path,
-                          branch: displayCard.worktree!.branch,
-                        })
+                    ? handleOpenHeroDiff
                     : undefined
                 }
                 onDismissMerged={
@@ -752,20 +814,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
                   displayCard.worktree &&
                   !displayCard.worktree.is_main &&
                   displayCard.worktree.is_merged
-                    ? () => {
-                        const liveTabs = getWorktreeLiveSessions(
-                          useAppStore.getState().computed.allSessions,
-                          displayCard
-                        );
-                        setTeardownTarget({
-                          projectId: displayCard.projectId!,
-                          worktreePath: displayCard.worktree!.path,
-                          branch: displayCard.worktree!.branch,
-                          isMerged: true,
-                          dirtyCount: displayCard.worktree!.dirty_count,
-                          terminalAddresses: liveTabs.map((s) => s.address),
-                        });
-                      }
+                    ? handleDismissHeroMerged
                     : undefined
                 }
               />

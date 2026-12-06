@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::Notify;
 
+use super::codex_screen::CodexScreenState;
 use super::types::{Terminal, TerminalPreview};
 use crate::gemini::state::GeminiStateEngine;
 
@@ -86,11 +87,13 @@ pub fn fnv1a_64(bytes: &[u8]) -> u64 {
 }
 
 /// Evicts terminals that remained in `finished` state past `FINISHED_TERMINAL_RETENTION_MS`,
-/// cleaning matching previews, Gemini state, dirty marks, and recording `removed_terminals`.
+/// cleaning matching previews, Gemini state, Codex screen overrides, dirty marks, and recording `removed_terminals`.
+#[allow(clippy::too_many_arguments)]
 pub fn evict_expired_finished_in_maps(
     map: &mut HashMap<String, Terminal>,
     previews: &mut HashMap<String, TerminalPreview>,
     engine: &mut GeminiStateEngine,
+    codex: &mut CodexScreenState,
     dirty: &mut HashSet<String>,
     removed: &mut HashSet<String>,
     now: u64,
@@ -110,6 +113,7 @@ pub fn evict_expired_finished_in_maps(
         map.remove(addr);
         previews.remove(addr);
         engine.remove_terminal(addr);
+        codex.remove_terminal(addr);
         dirty.remove(addr);
         removed.insert(addr.clone());
     }
@@ -149,8 +153,15 @@ mod tests {
         let mut terms = HashMap::new();
         let mut prevs = HashMap::new();
         let mut engine = GeminiStateEngine::new();
+        let mut codex = CodexScreenState::default();
         let mut dirty = HashSet::new();
         let mut removed = HashSet::new();
+
+        codex.apply_screen(
+            "expired-fin",
+            "Would you like to run the following command?\nYes, proceed (y)",
+            now - FINISHED_TERMINAL_RETENTION_MS,
+        );
 
         terms.insert(
             "live-1".into(),
@@ -192,6 +203,7 @@ mod tests {
             &mut terms,
             &mut prevs,
             &mut engine,
+            &mut codex,
             &mut dirty,
             &mut removed,
             now,
@@ -204,6 +216,14 @@ mod tests {
         assert!(!prevs.contains_key("expired-fin"));
         assert!(removed.contains("expired-fin"));
         assert!(!dirty.contains("expired-fin"));
+        // Verify CodexScreenState override was also evicted for expired-fin
+        let mut probe = Terminal {
+            address: "expired-fin".into(),
+            state: "live".into(),
+            ..Default::default()
+        };
+        codex.overlay_terminal(&mut probe);
+        assert!(probe.status.is_none());
     }
 
     #[tokio::test]

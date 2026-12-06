@@ -1,14 +1,13 @@
 import {
-  createDashboardWorkerSession,
+  createDashboardWorkerDispatcher,
   type DashboardWorkerMessage,
 } from "./dashboardIncremental";
 
-const processMessage = createDashboardWorkerSession();
+const dispatchMessage = createDashboardWorkerDispatcher();
 
 self.onmessage = (event: MessageEvent<DashboardWorkerMessage>) => {
-  const msg = event.data;
-  const result = processMessage(msg);
-  if (result) {
-    self.postMessage({ id: msg.id, result });
+  const response = dispatchMessage(event.data);
+  if (response) {
+    self.postMessage(response);
   }
 };

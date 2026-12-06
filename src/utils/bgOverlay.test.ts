@@ -86,5 +86,34 @@ describe("buildLivingPillPayload", () => {
     expect(payload.mode).toBe("pill");
     expect(payload.running_count).toBe(1);
     expect(payload.running_items?.[0].digest).toBe("Running vitest");
+    expect(payload.low_power_animations).toBe(false);
+  });
+
+  it("propagates lowPowerAnimations and prefers precomputed session.liveDigest", () => {
+    const running = makeSession({
+      bucket: "running",
+      liveDigest: "Precomputed worker digest",
+      previewLines: ["ignored raw preview line"],
+      terminal: {
+        ...makeSession().terminal,
+        status: { state: "working", msg: "Working..." },
+      },
+    });
+    const payload = buildLivingPillPayload({
+      allSessions: [running],
+      runningSessions: [running],
+      needsYouCount: 0,
+      readyCount: 0,
+      authoredReviews: [],
+      autoReviewJobs: [],
+      timeoutAlerts: [],
+      dismissedAlertStamp: null,
+      position: "top_center",
+      theme: "aurora",
+      lowPowerAnimations: true,
+    });
+
+    expect(payload.low_power_animations).toBe(true);
+    expect(payload.running_items?.[0].digest).toBe("Precomputed worker digest");
   });
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { SendHorizontal, Terminal } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
@@ -31,6 +31,11 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
 
   const [draft, setDraft] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Clear stale draft when switching to a different terminal card
+  useEffect(() => {
+    setDraft("");
+  }, [session.address]);
 
   const chips = useMemo(
     () => extractSmartReplyChips(session, presets ?? []),

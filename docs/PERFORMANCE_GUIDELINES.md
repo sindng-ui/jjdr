@@ -1,7 +1,8 @@
 # JJDR Performance Guidelines & Engineering Standards
 
-> **목적**: 이 문서는 2026-12-04 대규모 UI/기능 확장 및 다중 AI 장기 실행 성능 최적화에서 얻은 실전 교훈을 바탕으로, 향후 기능 추가·버그 수정 시 **불필요한 리렌더링 · CPU 낭비 · 메모리(RAM) 누적 · I/O 블로킹**이 재발하지 않도록 정한 영구 설계 기준입니다.
+> **목적**: 이 문서는 대규모 UI/기능 확장 및 다중 AI 장기 실행 성능 최적화에서 얻은 실전 교훈을 바탕으로, 향후 기능 추가·버그 수정 시 **불필요한 리렌더링 · CPU 낭비 · 메모리(RAM) 누적 · I/O 블로킹**이 재발하지 않도록 정한 영구 설계 기준입니다.
 > 이 문서의 핵심 규칙은 [src/utils/performanceContracts.test.ts](../src/utils/performanceContracts.test.ts) 및 Rust 단위 테스트로 자동 강제됩니다 (`npm run check:perf`, `npm run test`, `cargo test`).
+> **영구 업데이트 원칙**: 앞으로도 성능 감사·최적화·버그 수정 과정에서 새로운 성능 교훈을 얻을 때마다 **반드시 이 문서와 [important/performance_guidelines.md](../important/performance_guidelines.md)를 함께 업데이트**한다.
 
 ### 🎯 정량 성능 목표 (Target SLO)
 - **유휴 포그라운드 CPU**: `< 1~2%` (메시지/프리뷰 변경 없을 시 리렌더·디스크 저장 0회)
@@ -14,7 +15,7 @@
 ## 1. 일반 성능 6대 원칙 (General Performance Principles)
 
 ### 1.1 Zero-Re-Render 구독 격리 & `useShallow` 안전 원칙
-- **전역 컬렉션 직접 구독 금지**: 뷰/카드/드로어 컴포넌트(`src/components/{board,attention,terminal,layout,shared,zen}/**/*.tsx`), 훅(`src/hooks/**/*.ts`), `src/App.tsx`에서 `useAppStore`로 `s.computed.allSessions`, `s.terminals`, `s.previews` 전체를 직접 구독하지 않는다.
+- **전역 컬렉션 직접 구독 금지**: 뷰/카드/드로어 컴포넌트(`src/components/{board,attention,terminal,layout,shared,zen,rail,overlay}/**/*.tsx`), 훅(`src/hooks/**/*.ts`), `src/App.tsx`에서 `useAppStore`로 `s.computed.allSessions`, `s.terminals`, `s.previews` 전체를 직접 구독하지 않는다. 신규 UI 디렉토리를 추가할 때는 반드시 `performanceContracts.test.ts`의 `strictDirs`에도 등록한다.
   - 한 AI가 매초 로그를 출력할 때마다 다른 모든 카드/뷰가 함께 리렌더되는 연쇄 폭주를 일으킨다.
   - 대신 `useShallow` 원자적 셀렉터, O(1) 단건 조회(`useAppStore((s) => s.terminals[addr])`), 또는 경량 시그니처 문자열(`id|counts`)만 구독한다.
 - **`useShallow` 새 객체 할당 금지**: `useShallow` 콜백 안에서 매번 새 `{ ... }` 객체 배열을 생성해 반환하면 얕은 비교(`Object.is`)가 항상 실패하여 매 배치마다 리렌더된다. 반드시 **원시 문자열 시그니처 배열(`string[]`) 또는 기존 store 객체 참조**를 반환한다 (`RadarGlanceStage.tsx`, `RadarProjectDock.tsx`).
@@ -79,6 +80,16 @@
    - **원시 시그니처 1차 메모이제이션**: `byBucket.running`처럼 프리뷰 스트리밍(`280ms`)마다 배열 참조가 새로 만들어지는 컬렉션에서 경로/ID 집합만 필요할 때(`workingBackdropMonsters` 등)는 원시 문자열 시그니처(`runningWorktreeSig`)로 1차 `useMemo`를 걸어 하위 Canvas/컴포넌트 리렌더를 `0`회로 차단한다.
    - **틱 타이머와 저빈도 계산 분리**: 오늘 완료 건수 등 날짜 단위 계산(`outgoingSummary`)은 15초 프로그레스 틱(`nowMs`)에 직접 의존하지 않고 로컬 자정 타임스탬프(`localDayAnchorMs`)로 분리하며, 카드가 화면에 보이지 않는 모드(Scenic `ambient` 트레이 닫힘)에서는 틱 `setInterval` 자체를 중단한다.
    - **비활성 기능 조건부 구독 & 정규식 결과 재사용**: 기능 플래그 OFF(`!teamEnabled`) 시 고정 모듈 상수(`EMPTY_*`)를 반환해 구독을 격리하고, 상위 분류 엔진에서 이미 계산한 정규식 파싱 결과(`resolveEffectiveMission` → `missionOverride`)는 하위 카드에 그대로 전달해 2중 연산을 막는다.
+
+9. **Companion Rail · Living Pill · 대규모 세션 교훈 (2026-12-06 감사 교훈)**
+   - **비활성 기능 `subscribe` 0-Cost 가드**: `bg_overlay_enabled === false`처럼 꺼져 있는 기능의 명령형 `subscribe` 훅(`useLivingPillSync`)은 초입에서 즉시 return하고, `true → false` 전환 시에만 정리 IPC(`hideBgOverlay(true)`)를 1회 호출한다.
+   - **보조 WebView2 유휴 RAM 회수 & Win32/DWM 절제**: `bg-overlay` 보조 WebView2는 포그라운드 복귀 후 유휴 `5분`(`OVERLAY_IDLE_DESTROY_SECS = 300`) 경과 시 자동 파괴해 ~50~100MB RAM을 회수한다. `show_bg_overlay`는 창 신규 생성 시에만 2차 Z-order 검사를 수행하고, 직전 `(visible, mode, position)`과 동일하면 Win32 리사이즈/스타일/show 호출을 생략한다. `low_power_animations`를 페이로드로 전달해 오버레이 창의 `.jjdr-overlay-beacon`도 일시정지한다.
+   - **스트리밍 deps 금지 & 반복 행 `React.memo` 분리**: `useCallback` deps에 `matrixLanes` 같은 스트리밍 배열을 넣으면 자식 전체의 `React.memo`가 매 280ms마다 파괴된다(`useAppStore.getState()`로 읽고 deps `[]` 고정). `CompanionActiveList` 같은 반복 리스트 행은 `React.memo` 컴포넌트로 분리한다.
+   - **Worker 경량 `preview_delta` & `liveDigest` 사전 계산**: `patch_previews`는 버킷/상태 변화가 없을 때 전체 4중 트리 Structured Clone 대신 경량 `preview_delta`(`{ previewLines, liveDigest }`)만 반환해 메인 스레드에서 O(변경 세션 수) 패치하며, `mainInBackground && !bg_overlay_enabled` 백그라운드 중에는 프리뷰 패치를 유예했다가 포그라운드 복귀 시 1회 catch-up한다. `extractLiveActivityDigest`는 Worker에서 `EnrichedSession.liveDigest`로 1회 사전 계산해 모든 뷰에서 O(1) 재사용한다.
+   - **종료·일괄 삭제 전수 GC 일치**: Rust `finished` 5분 GC는 `CodexScreenState`까지 함께 정리하고, 프론트 일괄 삭제(`finishWorktreesRemovingBatch`)도 단건 삭제와 동일하게 `autoMissionByWorktree`/`lastAgentByWorktree`/`worktreeMeta`를 정리한다. `ZenChillBackdropCanvas`의 `slowTimer`(800ms)도 `bgPowerSave && mainInBackground`에서 중단한다.
+
+10. **성능 교훈 영구 기록 메타 규칙 (Continuous Learning Rule)**
+    - 향후 모든 성능 감사·최적화·버그 수정 완료 시, 새롭게 발견된 CPU/RAM/Re-render/IPC 병목 패턴과 방어 원칙을 **반드시 이 문서와 `important/performance_guidelines.md`에 반영**하고 가능하면 `performanceContracts.test.ts` 또는 단위 테스트로 회귀를 영구 차단한다.
 
 ---
 

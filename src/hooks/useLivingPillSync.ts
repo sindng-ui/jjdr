@@ -17,6 +17,50 @@ import {
   normalizeBgOverlayPosition,
 } from "../utils/bgOverlay";
 
+const PILL_UPDATE_THROTTLE_MS = 1_500;
+
+/**
+ * Lightweight pre-signature computed before `buildLivingPillPayload` so high-frequency
+ * 280ms preview streams skip full filter/sort/regex payload construction when nothing
+ * visible in the Living Pill capsule or top alert changed.
+ */
+function buildLivingPillPreSig(
+  app: ReturnType<typeof useAppStore.getState>,
+  ui: ReturnType<typeof useUiStore.getState>,
+  dismissedAlertStamp: string | null
+): string {
+  const counts = app.computed.globalCounts;
+  const topNeeds = app.computed.byBucket.needs_you[0];
+  const topReady = app.computed.byBucket.ready[0];
+  const topCand = topNeeds ?? topReady;
+  const topKey = topCand
+    ? `${topCand.address}:${topCand.bucket}:${topCand.terminal.turn}:${topCand.terminal.status?.state ?? ""}:${topCand.terminal.status_ms ?? 0}:${topCand.terminal.status?.msg ?? ""}:${topCand.previewLines[topCand.previewLines.length - 1] ?? ""}`
+    : "";
+  const activeIncomingCount = app.autoReviewJobs.reduce(
+    (acc, j) => (j.phase !== "acked" && j.phase !== "cleaning_up" ? acc + 1 : acc),
+    0
+  );
+  const readyReviewCount = app.autoReviewJobs.reduce(
+    (acc, j) => (j.phase === "ready_for_ack" ? acc + 1 : acc),
+    0
+  );
+  return [
+    counts.running,
+    counts.needsYou,
+    counts.ready,
+    topKey,
+    app.authoredReviews.length,
+    activeIncomingCount,
+    readyReviewCount,
+    ui.autoReviewTimeoutAlerts[0]?.id ?? "",
+    dismissedAlertStamp ?? "",
+    app.settings.bg_overlay_position ?? "top_center",
+    app.settings.theme,
+    app.settings.bg_overlay_duration_secs ?? 10,
+    app.settings.low_power_animations ? "1" : "0",
+  ].join("|");
+}
+
 /**
  * Zero-rerender imperative background Living Pill synchronizer.
  * Mounted inside `AppSyncControllers` and replaces the legacy overlay effect
@@ -26,35 +70,61 @@ export function useLivingPillSync(): void {
   const dismissedAlertStampRef = useRef<string | null>(null);
   const sessionHiddenRef = useRef(false);
   const lastSigRef = useRef<string | null>(null);
+  const lastPreSigRef = useRef<string | null>(null);
+  const wasEnabledRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
     let active = true;
     const unlisteners: Array<() => void> = [];
+    let pillThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastPillSentAt = 0;
 
-    const syncNow = () => {
+    const clearThrottle = () => {
+      if (pillThrottleTimer !== null) {
+        clearTimeout(pillThrottleTimer);
+        pillThrottleTimer = null;
+      }
+    };
+
+    const syncNow = (skipIfUnchangedPreSig = true) => {
       const app = useAppStore.getState();
       const ui = useUiStore.getState();
       const enabled = app.settings.bg_overlay_enabled ?? false;
 
       if (!enabled) {
+        clearThrottle();
         dismissedAlertStampRef.current = null;
         sessionHiddenRef.current = false;
         lastSigRef.current = null;
-        void hideBgOverlay(true).catch(() => {});
+        lastPreSigRef.current = null;
+        // Fire destroy IPC ONLY on an actual `true -> false` transition (never on 280ms preview ticks)
+        if (wasEnabledRef.current) {
+          wasEnabledRef.current = false;
+          void hideBgOverlay(true).catch(() => {});
+        }
         return;
       }
+      wasEnabledRef.current = true;
 
       if (!ui.mainInBackground) {
+        clearThrottle();
         sessionHiddenRef.current = false;
         lastSigRef.current = null;
+        lastPreSigRef.current = null;
         return;
       }
 
       if (sessionHiddenRef.current) {
         return;
       }
+
+      const preSig = buildLivingPillPreSig(app, ui, dismissedAlertStampRef.current);
+      if (skipIfUnchangedPreSig && lastPreSigRef.current === preSig) {
+        return;
+      }
+      lastPreSigRef.current = preSig;
 
       const payload = buildLivingPillPayload({
         allSessions: app.computed.allSessions,
@@ -72,6 +142,7 @@ export function useLivingPillSync(): void {
         durationSecs: normalizeBgOverlayDurationSecs(
           app.settings.bg_overlay_duration_secs
         ),
+        lowPowerAnimations: app.settings.low_power_animations ?? false,
       });
 
       const sig = [
@@ -79,6 +150,7 @@ export function useLivingPillSync(): void {
         payload.stamp,
         payload.position,
         payload.theme,
+        payload.low_power_animations ? "1" : "0",
         payload.running_count,
         payload.needs_you_count,
         payload.ready_count,
@@ -88,32 +160,59 @@ export function useLivingPillSync(): void {
       ].join("|");
 
       if (lastSigRef.current === sig) return;
-      lastSigRef.current = sig;
 
-      void showBgOverlay(payload, false)
-        .then((shown) => {
-          if (!shown && lastSigRef.current === sig) {
-            lastSigRef.current = null;
-          }
-        })
-        .catch(() => {
-          if (lastSigRef.current === sig) {
-            lastSigRef.current = null;
-          }
-        });
+      const sendPayload = () => {
+        clearThrottle();
+        lastSigRef.current = sig;
+        if (payload.mode === "pill") {
+          lastPillSentAt = Date.now();
+        }
+        void showBgOverlay(payload, false)
+          .then((shown) => {
+            if (!shown && lastSigRef.current === sig) {
+              lastSigRef.current = null;
+              lastPreSigRef.current = null;
+            }
+          })
+          .catch(() => {
+            if (lastSigRef.current === sig) {
+              lastSigRef.current = null;
+              lastPreSigRef.current = null;
+            }
+          });
+      };
+
+      // Surface alerts and initial pill immediately; throttle steady-state pill count churn
+      if (payload.mode === "alert" || lastSigRef.current === null) {
+        sendPayload();
+        return;
+      }
+
+      const elapsed = Date.now() - lastPillSentAt;
+      if (elapsed >= PILL_UPDATE_THROTTLE_MS) {
+        sendPayload();
+      } else if (pillThrottleTimer === null) {
+        pillThrottleTimer = setTimeout(() => {
+          pillThrottleTimer = null;
+          if (active) syncNow(false);
+        }, PILL_UPDATE_THROTTLE_MS - elapsed);
+      }
     };
 
     void Promise.all([
       listenOverlayDismissed((stamp) => {
         if (!active) return;
         dismissedAlertStampRef.current = stamp;
-        lastSigRef.current = null;
-        syncNow();
+        lastPreSigRef.current = null;
+        // Rust already collapsed the overlay in-place to `pill`; only re-sync if a new alert or count differs
+        syncNow(false);
       }),
       listenLivingPillHidden(() => {
         if (!active) return;
+        clearThrottle();
         sessionHiddenRef.current = true;
         lastSigRef.current = null;
+        lastPreSigRef.current = null;
       }),
       listenOverlayActionSent((ev) => {
         if (!active) return;
@@ -131,32 +230,41 @@ export function useLivingPillSync(): void {
       else unlisteners.push(...fns);
     });
 
+    const initApp = useAppStore.getState();
+    wasEnabledRef.current = initApp.settings.bg_overlay_enabled ?? false;
+
     let prevApp = {
-      allSessions: useAppStore.getState().computed.allSessions,
-      worktreeMeta: useAppStore.getState().worktreeMeta,
-      authoredReviews: useAppStore.getState().authoredReviews,
-      autoReviewJobs: useAppStore.getState().autoReviewJobs,
-      enabled: useAppStore.getState().settings.bg_overlay_enabled ?? false,
-      pos: useAppStore.getState().settings.bg_overlay_position,
-      dur: useAppStore.getState().settings.bg_overlay_duration_secs,
-      theme: useAppStore.getState().settings.theme,
+      allSessions: initApp.computed.allSessions,
+      worktreeMeta: initApp.worktreeMeta,
+      authoredReviews: initApp.authoredReviews,
+      autoReviewJobs: initApp.autoReviewJobs,
+      enabled: initApp.settings.bg_overlay_enabled ?? false,
+      pos: initApp.settings.bg_overlay_position,
+      dur: initApp.settings.bg_overlay_duration_secs,
+      theme: initApp.settings.theme,
+      lowPower: initApp.settings.low_power_animations ?? false,
     };
     let prevBg = useUiStore.getState().mainInBackground;
     let prevTimeouts = useUiStore.getState().autoReviewTimeoutAlerts;
 
-    syncNow();
+    syncNow(false);
 
     const unsubApp = useAppStore.subscribe((state) => {
       const enabled = state.settings.bg_overlay_enabled ?? false;
+      // 0-cost fast path when overlay stays disabled (prevents any work on 280ms preview ticks)
+      if (!enabled && !prevApp.enabled) return;
+
+      const lowPower = state.settings.low_power_animations ?? false;
       const changed =
+        prevApp.enabled !== enabled ||
         prevApp.allSessions !== state.computed.allSessions ||
         prevApp.worktreeMeta !== state.worktreeMeta ||
         prevApp.authoredReviews !== state.authoredReviews ||
         prevApp.autoReviewJobs !== state.autoReviewJobs ||
-        prevApp.enabled !== enabled ||
         prevApp.pos !== state.settings.bg_overlay_position ||
         prevApp.dur !== state.settings.bg_overlay_duration_secs ||
-        prevApp.theme !== state.settings.theme;
+        prevApp.theme !== state.settings.theme ||
+        prevApp.lowPower !== lowPower;
       if (!changed) return;
       prevApp = {
         allSessions: state.computed.allSessions,
@@ -167,8 +275,9 @@ export function useLivingPillSync(): void {
         pos: state.settings.bg_overlay_position,
         dur: state.settings.bg_overlay_duration_secs,
         theme: state.settings.theme,
+        lowPower,
       };
-      syncNow();
+      syncNow(true);
     });
 
     const unsubUi = useUiStore.subscribe((ui) => {
@@ -180,11 +289,15 @@ export function useLivingPillSync(): void {
       }
       prevBg = ui.mainInBackground;
       prevTimeouts = ui.autoReviewTimeoutAlerts;
-      syncNow();
+      if (!(useAppStore.getState().settings.bg_overlay_enabled ?? false)) {
+        return;
+      }
+      syncNow(false);
     });
 
     return () => {
       active = false;
+      clearThrottle();
       unsubApp();
       unsubUi();
       unlisteners.forEach((fn) => fn());

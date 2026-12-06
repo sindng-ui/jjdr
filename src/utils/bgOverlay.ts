@@ -310,6 +310,7 @@ export interface LivingPillContext {
   position: BgOverlayPosition;
   theme: ThemeId;
   durationSecs?: number;
+  lowPowerAnimations?: boolean;
 }
 
 /**
@@ -341,7 +342,8 @@ export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload
         title: customName || s.branch || s.projectName,
         project_color: s.projectColor,
         digest:
-          extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ||
+          s.liveDigest ??
+          extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ??
           "Working...",
         elapsed_label: formatElapsed(s.elapsedMs),
       };
@@ -383,6 +385,7 @@ export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload
     review_attention: reviewAttention,
     running_items: runningItems,
     review_items: reviewItems,
+    low_power_animations: Boolean(ctx.lowPowerAnimations),
   };
 
   const topTimeout = ctx.timeoutAlerts[0] ?? null;

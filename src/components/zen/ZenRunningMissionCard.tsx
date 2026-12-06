@@ -583,7 +583,8 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
       >
         <span className="truncate">
           {s.agentLabel} ·{" "}
-          {extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ||
+          {s.liveDigest ??
+            extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ??
             "Working..."}
         </span>
         <Terminal

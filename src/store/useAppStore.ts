@@ -1,13 +1,4 @@
 import { create } from "zustand";
-import {
-  DEFAULT_BG_OVERLAY_DURATION_SECS,
-  normalizeBgOverlayDurationSecs,
-} from "../utils/bgOverlay";
-import {
-  DEFAULT_ATTACH_HISTORY_LINES,
-  DEFAULT_TERMINAL_SCROLLBACK_LINES,
-  normalizePerformanceSettings,
-} from "../utils/performanceSettings";
 import type {
   AckedSessionSnapshot,
   AppSettings,
@@ -16,7 +7,6 @@ import type {
   DashboardWorkerResult,
   HerdrHealth,
   ProjectConfig,
-  PromptPreset,
   ReviewRequestWithAssignments,
   StateBatchPayload,
   TeamStatusSnapshot,
@@ -27,158 +17,26 @@ import type {
   WorktreeInfo,
 } from "../types/domain";
 import {
-  createDefaultTeamSettings,
-  normalizeTeamSettings,
-} from "../utils/teamSettings";
-import {
   mergeAutoMission,
-  normalizeMissionKind,
-  normalizePrNumber,
-  normalizePrUrl,
   parseMissionFromText,
 } from "../utils/missionDetector";
-import {
-  applyThemeToDom,
-  DEFAULT_RADAR_DENSITY,
-  normalizeRadarDensity,
-  normalizeThemeId,
-  readStoredTheme,
-} from "../utils/themes";
+import { applyThemeToDom } from "../utils/themes";
 import { normalizePath } from "../workers/dashboardLogic";
 import { reconcileDashboardResult } from "../utils/reconcileDashboard";
+import type { PreviewDeltaEntry } from "../workers/dashboardIncremental";
+import {
+  applyPreviewDeltaToComputed,
+  capRecordEntries,
+  DEFAULT_PROMPT_PRESETS,
+  DEFAULT_SETTINGS,
+  EMPTY_COMPUTED,
+  indexAuthoredReviews,
+  isSameHealth,
+  normalizeAppSettings,
+  normalizeWorktreeMetaEntry,
+} from "./appStoreHelpers";
 
-function capRecordEntries<T>(
-  map: Record<string, T>,
-  maxEntries: number
-): Record<string, T> {
-  const keys = Object.keys(map);
-  if (keys.length <= maxEntries) return map;
-  const keepKeys = keys.slice(-maxEntries);
-  const out: Record<string, T> = {};
-  for (const k of keepKeys) {
-    out[k] = map[k];
-  }
-  return out;
-}
-
-function isSameHealth(a: HerdrHealth, b: HerdrHealth): boolean {
-  return (
-    a.connected === b.connected &&
-    a.hc_found === b.hc_found &&
-    a.version === b.version &&
-    a.core_name === b.core_name &&
-    a.error === b.error &&
-    a.hint === b.hint
-  );
-}
-
-function normalizeWorktreeMetaEntry(
-  meta: WorktreeCardMeta | null | undefined
-): WorktreeCardMeta | null {
-  if (!meta) return null;
-  const cleanedName = meta.display_name?.trim() || null;
-  const cleanedNote = meta.note?.trim() || null;
-  const cleanedKind = normalizeMissionKind(meta.mission_kind);
-  const cleanedPr = normalizePrNumber(meta.pr_number);
-  const cleanedUrl = normalizePrUrl(meta.pr_url);
-  if (!cleanedName && !cleanedNote && !cleanedKind && cleanedPr === null && !cleanedUrl) {
-    return null;
-  }
-  return {
-    display_name: cleanedName,
-    note: cleanedNote,
-    mission_kind: cleanedKind,
-    pr_number: cleanedPr,
-    pr_url: cleanedUrl,
-  };
-}
-
-function indexAuthoredReviews(list: ReviewRequestWithAssignments[]): {
-  byPr: Record<number, ReviewRequestWithAssignments[]>;
-  byBranch: Record<string, ReviewRequestWithAssignments[]>;
-} {
-  const byPr: Record<number, ReviewRequestWithAssignments[]> = {};
-  const byBranch: Record<string, ReviewRequestWithAssignments[]> = {};
-  for (const item of list) {
-    const pr = item.request.pr_number;
-    if (typeof pr === "number" && Number.isFinite(pr)) {
-      (byPr[pr] ??= []).push(item);
-    }
-    const branch = item.request.head_branch;
-    if (branch) {
-      (byBranch[branch] ??= []).push(item);
-    }
-  }
-  return { byPr, byBranch };
-}
-
-const INITIAL_THEME = readStoredTheme();
-applyThemeToDom(INITIAL_THEME);
-
-export const DEFAULT_PROMPT_PRESETS: PromptPreset[] = [
-  {
-    id: "test",
-    label: "Run Tests",
-    prompt: "Run the test suite and fix any failures.",
-  },
-  {
-    id: "review",
-    label: "Self Review",
-    prompt: "Review your diff carefully for edge cases, bugs, and performance regressions.",
-  },
-  {
-    id: "lint",
-    label: "Fix Lint",
-    prompt: "Run lint and typecheck, and fix all warnings or errors.",
-  },
-  {
-    id: "commit",
-    label: "Prepare Commit",
-    prompt: "Summarize all changes concisely and propose a clean commit message.",
-  },
-];
-
-function normalizePromptPresets(presets?: PromptPreset[] | null): PromptPreset[] {
-  if (!Array.isArray(presets)) return DEFAULT_PROMPT_PRESETS;
-  return presets
-    .filter((p): p is PromptPreset => Boolean(p && typeof p.id === "string"))
-    .map((p) => ({
-      id: p.id,
-      label: typeof p.label === "string" ? p.label : "",
-      prompt: typeof p.prompt === "string" ? p.prompt : "",
-    }));
-}
-
-const DEFAULT_SETTINGS: AppSettings = {
-  theme: INITIAL_THEME,
-  radar_density: DEFAULT_RADAR_DENSITY,
-  root_card_mode: "header_chip",
-  stuck_minutes: 5,
-  notify_on_blocked: false,
-  notify_on_done: false,
-  show_merge_overlap: true,
-  bg_overlay_enabled: false,
-  bg_overlay_position: "top_center",
-  bg_overlay_duration_secs: DEFAULT_BG_OVERLAY_DURATION_SECS,
-  prompt_presets: DEFAULT_PROMPT_PRESETS,
-  skipped_update_version: null,
-  terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
-  terminal_attach_history_lines: DEFAULT_ATTACH_HISTORY_LINES,
-  bg_power_save_enabled: true,
-  low_power_animations: false,
-  team: createDefaultTeamSettings(),
-};
-
-const EMPTY_COMPUTED: DashboardWorkerResult = {
-  allSessions: [],
-  sessions: [],
-  byBucket: { needs_you: [], ready: [], running: [], idle: [] },
-  matrixLanes: [],
-  unassignedSessions: [],
-  counts: { needsYou: 0, ready: 0, running: 0, idle: 0, total: 0 },
-  globalCounts: { needsYou: 0, ready: 0, running: 0, idle: 0, total: 0 },
-  groups: ["All"],
-};
+export { DEFAULT_PROMPT_PRESETS };
 
 interface AppStoreState {
   health: HerdrHealth;
@@ -254,6 +112,7 @@ interface AppStoreState {
   mergeWorktreeMeta: (entries: Record<string, WorktreeCardMeta>) => void;
   setProjectWorktreeOrder: (projectId: string, orderedNormPaths: string[]) => void;
   setComputed: (result: DashboardWorkerResult) => void;
+  applyComputedPreviewDelta: (updates: Record<string, PreviewDeltaEntry>) => void;
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
@@ -512,8 +371,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   finishWorktreesRemovingBatch: (normPaths, updatedByProj) =>
     set((state) => {
       const nextRemoving = { ...state.removingWorktreePaths };
+      let nextAutoMission = state.autoMissionByWorktree;
+      let nextLastAgent = state.lastAgentByWorktree;
+      let nextWorktreeMeta = state.worktreeMeta;
       for (const p of normPaths) {
         delete nextRemoving[p];
+        if (p in nextAutoMission) {
+          if (nextAutoMission === state.autoMissionByWorktree) {
+            nextAutoMission = { ...nextAutoMission };
+          }
+          delete nextAutoMission[p];
+        }
+        if (p in nextLastAgent) {
+          if (nextLastAgent === state.lastAgentByWorktree) {
+            nextLastAgent = { ...nextLastAgent };
+          }
+          delete nextLastAgent[p];
+        }
+        if (p in nextWorktreeMeta) {
+          if (nextWorktreeMeta === state.worktreeMeta) {
+            nextWorktreeMeta = { ...nextWorktreeMeta };
+          }
+          delete nextWorktreeMeta[p];
+        }
       }
       const nextWtByProj = { ...state.worktreesByProject };
       for (const [projId, list] of Object.entries(updatedByProj)) {
@@ -523,6 +403,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }
       return {
         removingWorktreePaths: nextRemoving,
+        autoMissionByWorktree: nextAutoMission,
+        lastAgentByWorktree: nextLastAgent,
+        worktreeMeta: nextWorktreeMeta,
         worktreesByProject: nextWtByProj,
       };
     }),
@@ -543,11 +426,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         delete nextLastAgent[normWorktreePath];
       }
 
+      let nextWorktreeMeta = state.worktreeMeta;
+      if (normWorktreePath in state.worktreeMeta) {
+        nextWorktreeMeta = { ...state.worktreeMeta };
+        delete nextWorktreeMeta[normWorktreePath];
+      }
+
       if (!latestWorktrees) {
         return {
           removingWorktreePaths: nextRemoving,
           autoMissionByWorktree: nextAutoMission,
           lastAgentByWorktree: nextLastAgent,
+          worktreeMeta: nextWorktreeMeta,
         };
       }
       const filtered = latestWorktrees.filter(
@@ -557,6 +447,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         removingWorktreePaths: nextRemoving,
         autoMissionByWorktree: nextAutoMission,
         lastAgentByWorktree: nextLastAgent,
+        worktreeMeta: nextWorktreeMeta,
         worktreesByProject: {
           ...state.worktreesByProject,
           [projectId]: filtered,
@@ -599,30 +490,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
   setSettings: (settings) => {
-    const normalized: AppSettings = {
-      ...settings,
-      theme: normalizeThemeId(settings.theme),
-      radar_density: normalizeRadarDensity(settings.radar_density),
-      root_card_mode:
-        settings.root_card_mode === "card" ||
-        settings.root_card_mode === "hidden" ||
-        settings.root_card_mode === "header_chip"
-          ? settings.root_card_mode
-          : "header_chip",
-      bg_overlay_enabled: settings.bg_overlay_enabled ?? false,
-      bg_overlay_position:
-        settings.bg_overlay_position === "bottom_center" ||
-        settings.bg_overlay_position === "bottom_right" ||
-        settings.bg_overlay_position === "top_center"
-          ? settings.bg_overlay_position
-          : "top_center",
-      bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
-        settings.bg_overlay_duration_secs
-      ),
-      prompt_presets: normalizePromptPresets(settings.prompt_presets),
-      ...normalizePerformanceSettings(settings),
-      team: normalizeTeamSettings(settings.team),
-    };
+    const normalized = normalizeAppSettings(settings, false);
     applyThemeToDom(normalized.theme);
     set({ settings: normalized });
   },
@@ -636,31 +504,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     worktreeMeta,
     worktreeOrderByProject,
   }) => {
-    const normalizedSettings: AppSettings = {
-      ...DEFAULT_SETTINGS,
-      ...settings,
-      theme: normalizeThemeId(settings?.theme),
-      radar_density: normalizeRadarDensity(settings?.radar_density),
-      root_card_mode:
-        settings?.root_card_mode === "card" ||
-        settings?.root_card_mode === "hidden" ||
-        settings?.root_card_mode === "header_chip"
-          ? settings.root_card_mode
-          : "header_chip",
-      bg_overlay_enabled: settings?.bg_overlay_enabled ?? false,
-      bg_overlay_position:
-        settings?.bg_overlay_position === "bottom_center" ||
-        settings?.bg_overlay_position === "bottom_right" ||
-        settings?.bg_overlay_position === "top_center"
-          ? settings.bg_overlay_position
-          : "top_center",
-      bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
-        settings?.bg_overlay_duration_secs
-      ),
-      prompt_presets: normalizePromptPresets(settings?.prompt_presets),
-      ...normalizePerformanceSettings(settings),
-      team: normalizeTeamSettings(settings?.team),
-    };
+    const normalizedSettings = normalizeAppSettings(settings, true);
     applyThemeToDom(normalizedSettings.theme);
     set({
       projects,
@@ -731,8 +575,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   enqueuePrompt: (address, prompt) =>
     set((state) => {
       const cur = state.queuedPrompts[address] ?? [];
+      const nextList = [...cur, prompt].slice(-20);
       return {
-        queuedPrompts: { ...state.queuedPrompts, [address]: [...cur, prompt] },
+        queuedPrompts: capRecordEntries(
+          { ...state.queuedPrompts, [address]: nextList },
+          200
+        ),
       };
     }),
 
@@ -808,7 +656,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       } else {
         next[normWorktreePath] = normalized;
       }
-      return { worktreeMeta: next };
+      return { worktreeMeta: capRecordEntries(next, 400) };
     }),
 
   mergeWorktreeMeta: (entries) =>
@@ -833,19 +681,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           next[k] = normalized;
         }
       }
-      return changed ? { worktreeMeta: next } : state;
+      return changed ? { worktreeMeta: capRecordEntries(next, 400) } : state;
     }),
 
   setProjectWorktreeOrder: (projectId, orderedNormPaths) =>
     set((state) => ({
-      worktreeOrderByProject: {
-        ...state.worktreeOrderByProject,
-        [projectId]: orderedNormPaths,
-      },
+      worktreeOrderByProject: capRecordEntries(
+        {
+          ...state.worktreeOrderByProject,
+          [projectId]: orderedNormPaths,
+        },
+        100
+      ),
     })),
 
   setComputed: (computed) =>
-    set((state) => ({
-      computed: reconcileDashboardResult(state.computed, computed),
-    })),
+    set((state) => {
+      const reconciled = reconcileDashboardResult(state.computed, computed);
+      return reconciled === state.computed ? state : { computed: reconciled };
+    }),
+
+  applyComputedPreviewDelta: (updates) =>
+    set((state) => {
+      const next = applyPreviewDeltaToComputed(state.computed, updates);
+      return next === state.computed ? state : { computed: next };
+    }),
 }));

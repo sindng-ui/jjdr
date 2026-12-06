@@ -55,8 +55,10 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
   const mainInBackground = useUiStore((s) => s.mainInBackground);
   const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
   const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
-  const motionPausedByPowerSave =
-    lowPowerAnims || (bgPowerSave && mainInBackground);
+  const bgPowerPaused = bgPowerSave && mainInBackground;
+  const motionPausedByPowerSave = lowPowerAnims || bgPowerPaused;
+  const bgPowerPausedRef = useRef(bgPowerPaused);
+  bgPowerPausedRef.current = bgPowerPaused;
 
   const isPhotoScene = config.scene === "custom_photo";
   const pixelScene: PixelBackdropScene | null =
@@ -152,17 +154,18 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       audioEngineRef.current = new ChillSoundscapeEngine();
     }
     const engine = audioEngineRef.current;
-    engine.setPaused(document.hidden);
+    engine.setPaused(document.hidden || bgPowerPausedRef.current);
     engine.syncFrame(elapsedRef.current, audioParamsRef.current);
 
     const onVisibilityChange = () => {
-      engine.setPaused(document.hidden);
-      if (!document.hidden && soundActiveRef.current) {
+      const paused = document.hidden || bgPowerPausedRef.current;
+      engine.setPaused(paused);
+      if (!paused && soundActiveRef.current) {
         engine.syncFrame(elapsedRef.current, audioParamsRef.current);
       }
     };
     const onUnlockGesture = () => {
-      if (soundActiveRef.current && !document.hidden) {
+      if (soundActiveRef.current && !document.hidden && !bgPowerPausedRef.current) {
         engine.syncFrame(elapsedRef.current, audioParamsRef.current);
       }
     };
@@ -183,13 +186,17 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     if (!soundActive) return;
     const engine = audioEngineRef.current;
     if (!engine) return;
+    const paused = document.hidden || bgPowerPaused;
+    engine.setPaused(paused);
+    if (paused) return;
     engine.syncFrame(elapsedRef.current, audioParamsRef.current);
 
-    // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active (Custom Photo or Motion OFF / paused)
+    // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active
+    // and the main window is actively in foreground (never tick in background power-save)
     let slowTimer: ReturnType<typeof setInterval> | null = null;
     if (!pixelScene || !config.motion || motionPausedByPowerSave) {
       slowTimer = setInterval(() => {
-        if (document.hidden || !soundActiveRef.current) return;
+        if (document.hidden || bgPowerPausedRef.current || !soundActiveRef.current) return;
         elapsedRef.current += 0.8;
         engine.syncFrame(elapsedRef.current, audioParamsRef.current);
       }, 800);
@@ -204,6 +211,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     config.scene,
     config.motion,
     motionPausedByPowerSave,
+    bgPowerPaused,
     config.snow,
     config.soundVolume,
     config.photoAmbient,

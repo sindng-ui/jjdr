@@ -8,9 +8,10 @@ use tauri::{
 
 use crate::store::overlay::{
     clamp_overlay_duration_secs, compute_overlay_position, is_window_obscured_by_occluders,
-    overlay_dimensions_for_mode, BgOverlayPayload, OverlayActionSentEvent, OverlayOpenCardEvent,
-    ScreenRect, OVERLAY_HEIGHT_LOGICAL, OVERLAY_MARGIN_LOGICAL, OVERLAY_WIDTH_LOGICAL,
-    OVERLAY_WINDOW_LABEL, PILL_HEIGHT_LOGICAL, PILL_WIDTH_LOGICAL,
+    needs_overlay_window_reconfigure, overlay_dimensions_for_mode, BgOverlayPayload,
+    OverlayActionSentEvent, OverlayAppliedState, OverlayOpenCardEvent, ScreenRect,
+    OVERLAY_HEIGHT_LOGICAL, OVERLAY_IDLE_DESTROY_SECS, OVERLAY_MARGIN_LOGICAL,
+    OVERLAY_WIDTH_LOGICAL, OVERLAY_WINDOW_LABEL, PILL_HEIGHT_LOGICAL, PILL_WIDTH_LOGICAL,
 };
 use crate::AppState;
 
@@ -260,6 +261,11 @@ fn position_overlay_window(
 }
 
 pub fn hide_overlay_window(app: &AppHandle) {
+    if let Ok(mut applied) = app.state::<AppState>().bg_overlay_applied.lock() {
+        if let Some(prev) = applied.as_mut() {
+            prev.visible = false;
+        }
+    }
     if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         // Clear payload in overlay webview so CSS animations stop running while hidden
         let _ = app.emit_to(OVERLAY_WINDOW_LABEL, "jjdr:bg-overlay-clear", ());
@@ -270,9 +276,38 @@ pub fn hide_overlay_window(app: &AppHandle) {
 }
 
 pub fn destroy_overlay_window(app: &AppHandle) {
+    if let Ok(mut applied) = app.state::<AppState>().bg_overlay_applied.lock() {
+        *applied = None;
+    }
     if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         let _ = win.destroy();
     }
+}
+
+/// Schedules destruction of the hidden secondary WebView2 overlay after `OVERLAY_IDLE_DESTROY_SECS`
+/// (5 minutes) so foreground sessions reclaim ~50-100MB RAM when Living Pill is idle.
+pub fn schedule_overlay_idle_destroy(app: &AppHandle, my_gen: u64) {
+    if app.get_webview_window(OVERLAY_WINDOW_LABEL).is_none() {
+        return;
+    }
+    let app_clone = app.clone();
+    let gen_ref = app.state::<AppState>().bg_overlay_gen.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(OVERLAY_IDLE_DESTROY_SECS)).await;
+        if gen_ref.load(Ordering::SeqCst) != my_gen {
+            return;
+        }
+        let still_hidden = app_clone
+            .state::<AppState>()
+            .bg_overlay_applied
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| !s.visible))
+            .unwrap_or(true);
+        if still_hidden {
+            destroy_overlay_window(&app_clone);
+        }
+    });
 }
 
 /// Async command is REQUIRED on Windows Tauri v2 when calling `WebviewWindowBuilder::build()`
@@ -301,46 +336,70 @@ pub async fn show_bg_overlay(
         *guard = Some(payload.clone());
     }
 
+    let mut created_now = false;
     let overlay = match app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         Some(win) => win,
-        None => WebviewWindowBuilder::new(
-            &app,
-            OVERLAY_WINDOW_LABEL,
-            WebviewUrl::App("index.html?overlay=1".into()),
-        )
-        .title("jjdr — Priority Alert")
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .focused(false)
-        .shadow(false)
-        .visible(false)
-        .inner_size(OVERLAY_WIDTH_LOGICAL, OVERLAY_HEIGHT_LOGICAL)
-        .build()
-        .map_err(|e| format!("Failed to create bg overlay window: {}", e))?,
+        None => {
+            created_now = true;
+            WebviewWindowBuilder::new(
+                &app,
+                OVERLAY_WINDOW_LABEL,
+                WebviewUrl::App("index.html?overlay=1".into()),
+            )
+            .title("jjdr — Priority Alert")
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .focused(false)
+            .shadow(false)
+            .visible(false)
+            .inner_size(OVERLAY_WIDTH_LOGICAL, OVERLAY_HEIGHT_LOGICAL)
+            .build()
+            .map_err(|e| format!("Failed to create bg overlay window: {}", e))?
+        }
     };
 
-    // Re-check visibility after async WebView2 creation so returning to main never flashes overlay
-    if !preview && is_main_visible_to_user(&app).await {
+    // Re-check visibility ONLY after async WebView2 creation so returning to main never flashes overlay
+    // while avoiding duplicate 128-window Win32 Z-order scans on steady-state updates.
+    if created_now && !preview && is_main_visible_to_user(&app).await {
         hide_overlay_window(&app);
         return Ok(false);
     }
 
-    let (w_log, h_log) = overlay_dimensions_for_mode(&payload.mode);
-    position_overlay_window(&app, &overlay, &payload.position, w_log, h_log);
-    #[cfg(windows)]
-    if let Ok(hwnd) = overlay.hwnd() {
-        win_vis::apply_overlay_non_activating_style(hwnd.0);
+    let need_reconfigure = created_now
+        || state
+            .bg_overlay_applied
+            .lock()
+            .ok()
+            .map(|g| needs_overlay_window_reconfigure(g.as_ref(), &payload.mode, &payload.position))
+            .unwrap_or(true);
+
+    if need_reconfigure {
+        let (w_log, h_log) = overlay_dimensions_for_mode(&payload.mode);
+        position_overlay_window(&app, &overlay, &payload.position, w_log, h_log);
+        #[cfg(windows)]
+        if let Ok(hwnd) = overlay.hwnd() {
+            win_vis::apply_overlay_non_activating_style(hwnd.0);
+        }
+        let _ = overlay.set_ignore_cursor_events(false);
+        let _ = overlay.set_always_on_top(true);
     }
-    let _ = overlay.set_ignore_cursor_events(false);
-    let _ = overlay.set_always_on_top(true);
     let _ = app.emit_to(OVERLAY_WINDOW_LABEL, "jjdr:bg-overlay-update", &payload);
-    // Show without focusing so user typing in another app is NEVER interrupted
-    let _ = overlay.show();
+    if need_reconfigure {
+        // Show without focusing so user typing in another app is NEVER interrupted
+        let _ = overlay.show();
+        if let Ok(mut applied) = state.bg_overlay_applied.lock() {
+            *applied = Some(OverlayAppliedState {
+                visible: true,
+                mode: payload.mode.clone(),
+                position: payload.position.clone(),
+            });
+        }
+    }
 
     // Guaranteed Rust-side timer:
     // - Settings preview: auto-hide after `duration_secs`
@@ -385,6 +444,14 @@ pub async fn show_bg_overlay(
                         PILL_WIDTH_LOGICAL,
                         PILL_HEIGHT_LOGICAL,
                     );
+                    if let Ok(mut applied) = app_clone.state::<AppState>().bg_overlay_applied.lock()
+                    {
+                        *applied = Some(OverlayAppliedState {
+                            visible: true,
+                            mode: "pill".to_string(),
+                            position: pos.clone(),
+                        });
+                    }
                     let _ = app_clone.emit_to(
                         OVERLAY_WINDOW_LABEL,
                         "jjdr:bg-overlay-update",
@@ -405,7 +472,7 @@ pub async fn hide_bg_overlay(
     state: State<'_, AppState>,
     destroy: Option<bool>,
 ) -> Result<(), String> {
-    state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst);
+    let next_gen = state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     if let Ok(mut g) = state.bg_overlay_payload.lock() {
         if destroy.unwrap_or(false) || g.as_ref().map(|p| p.is_preview).unwrap_or(false) {
             *g = None;
@@ -415,6 +482,7 @@ pub async fn hide_bg_overlay(
         destroy_overlay_window(&app);
     } else {
         hide_overlay_window(&app);
+        schedule_overlay_idle_destroy(&app, next_gen);
     }
     Ok(())
 }
@@ -424,9 +492,41 @@ pub async fn dismiss_bg_overlay(
     app: AppHandle,
     state: State<'_, AppState>,
     stamp: String,
+    collapse_only: Option<bool>,
 ) -> Result<(), String> {
-    state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst);
-    hide_overlay_window(&app);
+    let next_gen = state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    if collapse_only.unwrap_or(false) {
+        let mut pos_for_resize = "top_center".to_string();
+        if let Ok(mut g) = state.bg_overlay_payload.lock() {
+            if let Some(p) = g.as_mut() {
+                p.mode = "pill".to_string();
+                pos_for_resize = p.position.clone();
+            }
+        }
+        if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+            #[cfg(windows)]
+            if let Ok(hwnd) = overlay.hwnd() {
+                win_vis::apply_overlay_non_activating_style(hwnd.0);
+            }
+            position_overlay_window(
+                &app,
+                &overlay,
+                &pos_for_resize,
+                PILL_WIDTH_LOGICAL,
+                PILL_HEIGHT_LOGICAL,
+            );
+            if let Ok(mut applied) = state.bg_overlay_applied.lock() {
+                *applied = Some(OverlayAppliedState {
+                    visible: true,
+                    mode: "pill".to_string(),
+                    position: pos_for_resize,
+                });
+            }
+        }
+    } else {
+        hide_overlay_window(&app);
+        schedule_overlay_idle_destroy(&app, next_gen);
+    }
     let _ = app.emit_to("main", "jjdr:overlay-dismissed", stamp);
     Ok(())
 }
@@ -449,8 +549,9 @@ pub async fn focus_main_from_overlay(
     card_key: String,
     address: String,
 ) -> Result<(), String> {
-    state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst);
+    let next_gen = state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     hide_overlay_window(&app);
+    schedule_overlay_idle_destroy(&app, next_gen);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();
@@ -501,6 +602,13 @@ pub async fn resize_overlay_window(
         }
         let (w, h) = overlay_dimensions_for_mode(&mode);
         position_overlay_window(&app, &overlay, &position, w, h);
+        if let Ok(mut applied) = state.bg_overlay_applied.lock() {
+            *applied = Some(OverlayAppliedState {
+                visible: true,
+                mode,
+                position,
+            });
+        }
     }
     Ok(())
 }
@@ -568,8 +676,9 @@ pub async fn dismiss_living_pill_session(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst);
+    let next_gen = state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
     hide_overlay_window(&app);
+    schedule_overlay_idle_destroy(&app, next_gen);
     let _ = app.emit_to("main", "jjdr:living-pill-hidden", ());
     Ok(())
 }

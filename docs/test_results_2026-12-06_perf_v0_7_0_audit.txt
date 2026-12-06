@@ -1,0 +1,38 @@
+JJDR v0.7.0 & Full Project Performance Optimization + Edge-Case Hardening Test Results
+Date: 2026-12-06
+
+1. Performance Guardrails (`npm run check:perf`)
+   - Result: PASS (6/6 test files, 33/33 tests passed)
+   - Extended static contracts:
+     * `src/components/rail` and `src/components/overlay` added to `strictDirs`
+     * Zero-Blur verified across all `src/`
+     * <= 900-line ceiling verified across all FE & Rust source files
+       - `src-tauri/src/herdr/events.rs`: 867 -> 736 lines (extracted `supervisor.rs`)
+       - `src/store/useAppStore.ts`: 851 -> ~710 lines (extracted `appStoreHelpers.ts`)
+     * All infinite CSS/Tailwind animations (including `.jjdr-overlay-beacon`) paused under `[data-jjdr-idle="true"]`
+
+2. Full Frontend Unit Tests (`npm run test`)
+   - Result: PASS (48/48 test files, 220/220 tests passed)
+   - Added / Expanded tests:
+     * `src/workers/dashboardIncremental.test.ts` (+1: `createDashboardWorkerDispatcher` compact `preview_delta` + precomputed `liveDigest` + reference stability)
+     * `src/store/useAppStore.test.ts` (+1: `finishWorktreesRemovingBatch` metadata cleanup, `queuedPrompts` cap, no-op `setComputed` 0-notify)
+     * `src/utils/bgOverlay.test.ts` (+1: `lowPowerAnimations` propagation & precomputed `session.liveDigest` preference)
+
+3. Production Build (`npm run build` -> `tsc && vite build`)
+   - Result: PASS (0 TypeScript errors, 3373 modules bundled cleanly)
+
+4. Rust Cargo Check & Unit Tests (`cargo check` & `cargo test --manifest-path src-tauri/Cargo.toml`)
+   - `cargo check`: PASS (0 code warnings, 0 errors; non-test `events.rs`/`supervisor.rs`/`overlay.rs`/`lib.rs` verified)
+   - `cargo test`: 180 passed (including new `store::overlay::tests::skips_overlay_window_reconfigure_when_visible_mode_and_position_match` and updated `herdr::state_gc::tests::evicts_finished_terminals_only_after_retention_window` verifying `CodexScreenState` GC).
+   - Note: 5 pre-existing localhost HTTP mock tests fail only due to environment HTTP proxy restriction on `127.0.0.1` ("Direct IP access is not allowed"), identical to baseline `test_results_2026-12-06_companion_living_pill.txt`.
+
+5. APP_MAP Integrity (`npm run check:map`)
+   - Result: PASS (286 mapped entries; all links, paths, coverage, and size ceilings passed)
+   - Updated maps:
+     * `docs/app_map/backend_core.md` (added `supervisor.rs`, updated `events.rs`, `preview.rs`, `state_gc.rs`, `store/overlay.rs`, `commands/overlay.rs`)
+     * `docs/app_map/frontend_core.md` (added `appStoreHelpers.ts`, `liveDigest.ts`, updated `dashboardIncremental.ts`, `dashboardWorker.ts`, `useAppStore.ts`, `quickReply.ts`)
+
+6. Permanent Performance Guidelines Updated
+   - `important/performance_guidelines.md`
+   - `docs/PERFORMANCE_GUIDELINES.md`
+   - Recorded 2026-12-06 audit lessons + permanent continuous-learning rule.

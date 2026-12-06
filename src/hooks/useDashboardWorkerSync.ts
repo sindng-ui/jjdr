@@ -2,8 +2,11 @@ import { useEffect, useRef } from "react";
 import { isTauriRuntime, saveUiState } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
-import type { DashboardWorkerResult, TerminalPreview } from "../types/domain";
-import type { DashboardWorkerMessage } from "../workers/dashboardIncremental";
+import type { TerminalPreview } from "../types/domain";
+import type {
+  DashboardWorkerMessage,
+  DashboardWorkerResponse,
+} from "../workers/dashboardIncremental";
 import type { DashboardComputeInput } from "../workers/dashboardLogic";
 
 const STRUCTURAL_THROTTLE_MS = 80;
@@ -70,12 +73,37 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
 
     let lastSearchQuery = useUiStore.getState().searchQuery;
     let debouncedSearch = lastSearchQuery;
+    let prevBgForPreviewDefer = useUiStore.getState().mainInBackground;
+    let prevOverlayForPreviewDefer =
+      useAppStore.getState().settings.bg_overlay_enabled ?? false;
+    let deferredPreviewsWhileBg = false;
 
-    worker.onmessage = (
-      e: MessageEvent<{ id: number; result: DashboardWorkerResult }>
+    const diffPreviews = (
+      prevPreviews: Record<string, TerminalPreview>,
+      curPreviews: Record<string, TerminalPreview>
     ) => {
+      const changedPreviews: Record<string, TerminalPreview> = {};
+      for (const [addr, p] of Object.entries(curPreviews)) {
+        if (prevPreviews[addr] !== p) {
+          changedPreviews[addr] = p;
+        }
+      }
+      const removedAddresses: string[] = [];
+      for (const addr of Object.keys(prevPreviews)) {
+        if (!(addr in curPreviews)) {
+          removedAddresses.push(addr);
+        }
+      }
+      return { changedPreviews, removedAddresses };
+    };
+
+    worker.onmessage = (e: MessageEvent<DashboardWorkerResponse>) => {
       if (e.data.id !== reqId) return;
-      useAppStore.getState().setComputed(e.data.result);
+      if (e.data.kind === "preview_delta") {
+        useAppStore.getState().applyComputedPreviewDelta(e.data.updates);
+      } else {
+        useAppStore.getState().setComputed(e.data.result);
+      }
       onComputedRef.current?.();
     };
 
@@ -129,7 +157,17 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
 
       const patch: Partial<DashboardComputeInput> = {};
       if (prev.terminals !== app.terminals) patch.terminals = Object.values(app.terminals);
-      if (prev.previews !== app.previews) patch.previews = app.previews;
+      let changedPreviews: Record<string, TerminalPreview> | undefined;
+      let removedPreviewAddresses: string[] | undefined;
+      if (prev.previews !== app.previews) {
+        const diff = diffPreviews(prev.previews, app.previews);
+        if (Object.keys(diff.changedPreviews).length > 0) {
+          changedPreviews = diff.changedPreviews;
+        }
+        if (diff.removedAddresses.length > 0) {
+          removedPreviewAddresses = diff.removedAddresses;
+        }
+      }
       if (prev.projects !== app.projects) patch.projects = app.projects;
       if (prev.worktreesByProject !== app.worktreesByProject) {
         patch.worktreesByProject = app.worktreesByProject;
@@ -168,7 +206,15 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         selectedProjectId: ui.selectedProjectId,
       };
 
-      const msg: DashboardWorkerMessage = { id, kind: "compute_delta", patch, nowMs };
+      deferredPreviewsWhileBg = false;
+      const msg: DashboardWorkerMessage = {
+        id,
+        kind: "compute_delta",
+        patch,
+        changedPreviews,
+        removedPreviewAddresses,
+        nowMs,
+      };
       worker.postMessage(msg);
     };
 
@@ -183,20 +229,13 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       const prevPreviews = prev.previews;
       if (curPreviews === prevPreviews) return;
 
-      const changedPreviews: Record<string, TerminalPreview> = {};
-      for (const [addr, p] of Object.entries(curPreviews)) {
-        if (prevPreviews[addr] !== p) {
-          changedPreviews[addr] = p;
-        }
-      }
-      const removedAddresses: string[] = [];
-      for (const addr of Object.keys(prevPreviews)) {
-        if (!(addr in curPreviews)) {
-          removedAddresses.push(addr);
-        }
-      }
+      const { changedPreviews, removedAddresses } = diffPreviews(
+        prevPreviews,
+        curPreviews
+      );
 
       prev.previews = curPreviews;
+      deferredPreviewsWhileBg = false;
       if (Object.keys(changedPreviews).length === 0 && removedAddresses.length === 0) {
         return;
       }
@@ -255,6 +294,18 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       }
 
       if (prev && prev.previews !== app.previews) {
+        // Skip preview-only worker ticks while hidden in background with Living Pill OFF;
+        // flushed automatically in a single catch-up pass upon returning to foreground.
+        const overlayEnabled = app.settings.bg_overlay_enabled ?? false;
+        const bgPowerSave = app.settings.bg_power_save_enabled ?? true;
+        if (bgPowerSave && ui.mainInBackground && !overlayEnabled) {
+          deferredPreviewsWhileBg = true;
+          if (previewTimer) {
+            clearTimeout(previewTimer);
+            previewTimer = null;
+          }
+          return;
+        }
         if (structuralTimer) {
           // Structural compute is already pending and will pick up latest previews together
           return;
@@ -384,12 +435,27 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     // Initial computation on mount
     dispatchFullOrDelta(debouncedSearch);
 
-    const unsubApp = useAppStore.subscribe(() => {
+    const unsubApp = useAppStore.subscribe((state) => {
+      const overlayEnabled = state.settings.bg_overlay_enabled ?? false;
+      if (overlayEnabled !== prevOverlayForPreviewDefer) {
+        prevOverlayForPreviewDefer = overlayEnabled;
+        if (overlayEnabled && deferredPreviewsWhileBg) {
+          deferredPreviewsWhileBg = false;
+          dispatchPreviewsPatch();
+        }
+      }
       evaluateDashboardSync();
       scheduleUiPersistIfChanged();
     });
 
     const unsubUi = useUiStore.subscribe((ui) => {
+      if (ui.mainInBackground !== prevBgForPreviewDefer) {
+        prevBgForPreviewDefer = ui.mainInBackground;
+        if (!ui.mainInBackground && deferredPreviewsWhileBg) {
+          deferredPreviewsWhileBg = false;
+          dispatchPreviewsPatch();
+        }
+      }
       if (ui.searchQuery !== lastSearchQuery) {
         lastSearchQuery = ui.searchQuery;
         if (searchDebounceTimer) {

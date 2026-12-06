@@ -98,6 +98,8 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       "src/components/layout",
       "src/components/shared",
       "src/components/zen",
+      "src/components/rail",
+      "src/components/overlay",
       "src/hooks",
     ];
     const targetFiles = [

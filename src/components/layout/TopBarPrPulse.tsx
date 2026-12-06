@@ -1,8 +1,15 @@
 import React, { useMemo, useState } from "react";
 import { ExternalLink, FileText, GitPullRequest, X } from "lucide-react";
+import type {
+  AutoReviewJob,
+  ReviewRequestWithAssignments,
+} from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { openExternalUrl } from "../../services/tauriBridge";
+
+const EMPTY_AUTHORED_REVIEWS: ReviewRequestWithAssignments[] = [];
+const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
 
 /**
  * Slim live PR Review Pulse pill in Full-mode TopStatusBar.
@@ -10,8 +17,12 @@ import { openExternalUrl } from "../../services/tauriBridge";
  */
 export const TopBarPrPulse = React.memo(function TopBarPrPulse() {
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const authoredReviews = useAppStore((s) => s.authoredReviews);
-  const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
+  const authoredReviews = useAppStore((s) =>
+    teamEnabled ? s.authoredReviews : EMPTY_AUTHORED_REVIEWS
+  );
+  const autoReviewJobs = useAppStore((s) =>
+    teamEnabled ? s.autoReviewJobs : EMPTY_AUTO_REVIEW_JOBS
+  );
   const openZenReviews = useUiStore((s) => s.openZenReviews);
   const setMarkdownViewerTarget = useUiStore((s) => s.setMarkdownViewerTarget);
 

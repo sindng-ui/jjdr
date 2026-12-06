@@ -8,6 +8,17 @@ import { useUiStore } from "../store/useUiStore";
 import { detectPrCreatedSignal } from "../utils/teamReviews";
 import { normalizePath } from "../workers/dashboardLogic";
 
+const MAX_INSPECTED_PRS = 500;
+
+function markInspectedPr(set: Set<string>, key: string): void {
+  set.add(key);
+  while (set.size > MAX_INSPECTED_PRS) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
 /**
  * Track B PR Creation Detector:
  * Watches live terminal previews when Team Orchestration is enabled, detects `gh pr create`
@@ -86,7 +97,7 @@ export function useTrackBPrDetector() {
         })
           .then((candidate) => {
             inFlightRef.current.delete(dedupKey);
-            inspectedRef.current.add(dedupKey);
+            markInspectedPr(inspectedRef.current, dedupKey);
             if (!mounted || !candidate.eligible_for_auto_prompt) return;
 
             const ui = useUiStore.getState();
@@ -97,7 +108,7 @@ export function useTrackBPrDetector() {
           .catch(() => {
             inFlightRef.current.delete(dedupKey);
             // Mark inspected to avoid hammering `gh` on non-repo or transient invalid PR numbers
-            inspectedRef.current.add(dedupKey);
+            markInspectedPr(inspectedRef.current, dedupKey);
           });
       }
 

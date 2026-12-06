@@ -15,6 +15,24 @@ const URGENT_COOLDOWN_MS: u64 = 500;
 const NORMAL_COOLDOWN_MS: u64 = 3000;
 const MAX_HASH_CACHE_ENTRIES: usize = 200;
 
+/// Evicts the oldest half of entries instead of wiping the entire cache at cap,
+/// avoiding sudden all-terminal re-parse spikes when crossing `MAX_HASH_CACHE_ENTRIES`.
+fn evict_oldest_half_entries(
+    last_fetched: &mut HashMap<String, u64>,
+    last_raw_sig: &mut HashMap<String, (usize, u64)>,
+) {
+    let mut entries: Vec<(String, u64)> = last_fetched
+        .iter()
+        .map(|(k, &ts)| (k.clone(), ts))
+        .collect();
+    entries.sort_unstable_by_key(|(_, ts)| *ts);
+    let drop_count = entries.len() / 2;
+    for (addr, _) in entries.into_iter().take(drop_count) {
+        last_fetched.remove(&addr);
+        last_raw_sig.remove(&addr);
+    }
+}
+
 /// Background worker that fetches lightweight screen previews for live terminals.
 /// Separates urgent status transitions from background polling (`biased; select!`)
 /// and skips ANSI/Gemini parsing completely when the raw screen hash is unchanged.
@@ -40,6 +58,8 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                 },
             };
 
+            hub.mark_preview_dequeued(&addr, is_urgent);
+
             let now = now_ms();
             let cooldown = if is_urgent {
                 URGENT_COOLDOWN_MS
@@ -52,7 +72,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                 }
             }
             if last_fetched.len() > MAX_HASH_CACHE_ENTRIES {
-                last_fetched.clear();
+                evict_oldest_half_entries(&mut last_fetched, &mut last_raw_sig);
             }
             last_fetched.insert(addr.clone(), now);
 
@@ -68,7 +88,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                             continue;
                         }
                         if last_raw_sig.len() > MAX_HASH_CACHE_ENTRIES {
-                            last_raw_sig.clear();
+                            evict_oldest_half_entries(&mut last_fetched, &mut last_raw_sig);
                         }
                         last_raw_sig.insert(addr.clone(), sig);
 

@@ -173,6 +173,19 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
     ]
   );
 
+  const activeCardKeyForReply = resolvedWorktree?.key ?? "";
+  const activePrimaryAddrForReply = resolvedWorktree
+    ? pickPreferredWorktreeSession(
+        resolvedWorktree.sessions,
+        lastSessionByCardKey[resolvedWorktree.key] ?? null
+      )?.address ?? ""
+    : "";
+
+  const handleOpenQuickReplyTerminal = useCallback(() => {
+    if (!activeCardKeyForReply || !activePrimaryAddrForReply) return;
+    openSessionInTerminal(activeCardKeyForReply, activePrimaryAddrForReply);
+  }, [openSessionInTerminal, activeCardKeyForReply, activePrimaryAddrForReply]);
+
   // External Shell Glance
   if (resolvedExternal) {
     return (
@@ -683,7 +696,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
         {isLive && primary && !isPlainShellSession(primary) && (
           <QuickReplyBar
             session={primary}
-            onOpenTerminal={() => openSessionInTerminal(cardKey, primary.address)}
+            onOpenTerminal={handleOpenQuickReplyTerminal}
           />
         )}
 

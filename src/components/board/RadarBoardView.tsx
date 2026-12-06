@@ -73,6 +73,13 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
     [showToast]
   );
 
+  const handleReorderProjectsSync = useCallback(
+    (nextIds: string[]) => {
+      void handleReorderProjects(nextIds);
+    },
+    [handleReorderProjects]
+  );
+
   const {
     draggingId: draggingProjectId,
     overId: overProjectId,
@@ -81,7 +88,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
   } = usePointerReorder({
     ids: visibleProjectIds,
     containerRef: lanesListRef,
-    onReorder: (nextIds) => void handleReorderProjects(nextIds),
+    onReorder: handleReorderProjectsSync,
     disabled: visibleProjectIds.length <= 1,
     itemAttribute: "data-project-reorder-id",
     allowSelfButton: true,
@@ -143,30 +150,30 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
     }
   }, [selectedCardKey, firstCardInfo, setSelectedCardKey, setSelectedAddress]);
 
-  // Double-click a project header: Solo-expand that project and collapse all others (or restore all)
-  const handleSoloToggle = useCallback(
-    (projectId: string) => {
-      const ui = useUiStore.getState();
-      const laneIds = matrixLanes.map((l) => l.project.id);
-      if (laneIds.length <= 1) return;
+  // Double-click a project header: Solo-expand that project and collapse all others (or restore all).
+  // Reads `matrixLanes` imperatively so callback identity stays stable and preserves `React.memo` on every `RadarProjectNest`.
+  const handleSoloToggle = useCallback((projectId: string) => {
+    const ui = useUiStore.getState();
+    const laneIds = useAppStore
+      .getState()
+      .computed.matrixLanes.map((l) => l.project.id);
+    if (laneIds.length <= 1) return;
 
-      const othersAllCollapsed = laneIds
-        .filter((id) => id !== projectId)
-        .every((id) => Boolean(ui.collapsedProjects[id]));
-      const targetExpanded = !ui.collapsedProjects[projectId];
+    const othersAllCollapsed = laneIds
+      .filter((id) => id !== projectId)
+      .every((id) => Boolean(ui.collapsedProjects[id]));
+    const targetExpanded = !ui.collapsedProjects[projectId];
 
-      const nextCollapsed: Record<string, boolean> = {
-        ...ui.collapsedProjects,
-      };
-      if (othersAllCollapsed && targetExpanded) {
-        for (const id of laneIds) nextCollapsed[id] = false;
-      } else {
-        for (const id of laneIds) nextCollapsed[id] = id !== projectId;
-      }
-      useUiStore.setState({ collapsedProjects: nextCollapsed });
-    },
-    [matrixLanes]
-  );
+    const nextCollapsed: Record<string, boolean> = {
+      ...ui.collapsedProjects,
+    };
+    if (othersAllCollapsed && targetExpanded) {
+      for (const id of laneIds) nextCollapsed[id] = false;
+    } else {
+      for (const id of laneIds) nextCollapsed[id] = id !== projectId;
+    }
+    useUiStore.setState({ collapsedProjects: nextCollapsed });
+  }, []);
 
   // Drag handle to resize left nav pane in Glance mode (shared width with Terminal mode!)
   const handleStartResizeNav = useCallback(

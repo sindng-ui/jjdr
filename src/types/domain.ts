@@ -412,6 +412,7 @@ export interface BgOverlayPayload {
   can_quick_reply?: boolean;
   running_items?: PillMiniSession[];
   review_items?: PillMiniReview[];
+  low_power_animations?: boolean;
 }
 
 export interface OverlayOpenCardEvent {
@@ -497,6 +498,8 @@ export interface EnrichedSession {
   branch: string;
   worktree: WorktreeInfo | null;
   previewLines: string[];
+  /** Pre-computed single-line live activity digest extracted in Web Worker (zero UI-thread regex work) */
+  liveDigest?: string | null;
   queuedCount: number;
   agentLabel: string;
   elapsedMs: number;

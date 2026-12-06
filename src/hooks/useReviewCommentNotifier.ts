@@ -77,6 +77,8 @@ export function diffAuthoredReviewAlerts(
   return alerts;
 }
 
+const MAX_SEEN_VERDICTS = 400;
+
 function recordBaseline(
   target: Map<string, SeenVerdict>,
   list: ReviewRequestWithAssignments[]
@@ -90,6 +92,11 @@ function recordBaseline(
         target.set(key, { status: a.status, updatedMs: a.updated_ms });
       }
     }
+  }
+  while (target.size > MAX_SEEN_VERDICTS) {
+    const oldest = target.keys().next().value;
+    if (oldest === undefined) break;
+    target.delete(oldest);
   }
 }
 
@@ -118,7 +125,12 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
 
   const label = statusKoreanLabel(alert.status);
   if (wantHud) {
+    const app = useAppStore.getState();
+    const activeIncomingCount = app.autoReviewJobs.filter(
+      (j) => j.phase !== "acked" && j.phase !== "cleaning_up"
+    ).length;
     const payload: BgOverlayPayload = {
+      mode: "alert",
       card_key: `__review_comment__:${alert.prNumber}`,
       address: "",
       bucket: alert.status === "changes_requested" ? "needs_you" : "ready",
@@ -139,6 +151,17 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
       duration_secs: normalizeBgOverlayDurationSecs(
         settings.bg_overlay_duration_secs
       ),
+      running_count: app.computed.globalCounts.running,
+      needs_you_count: app.computed.globalCounts.needsYou,
+      ready_count: app.computed.globalCounts.ready,
+      outgoing_pr_count: app.authoredReviews.length,
+      incoming_review_count: activeIncomingCount,
+      review_attention: true,
+      smart_chips: [],
+      can_quick_reply: false,
+      running_items: [],
+      review_items: [],
+      low_power_animations: settings.low_power_animations ?? false,
     };
     void showBgOverlay(payload, false).catch(() => {});
   }
@@ -163,31 +186,51 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
 }
 
 /**
- * Watches outgoing (`authoredReviews`) PR assignments and alerts the author immediately
- * whenever a reviewer posts a new review comment / verdict (including re-review rounds).
+ * Imperative zero-rerender monitor watching outgoing (`authoredReviews`) PR assignments
+ * and alerting the author immediately whenever a reviewer posts a new review comment / verdict.
  */
 export function useReviewCommentNotifier() {
-  const hydrated = useAppStore((s) => s.hydrated);
-  const authoredReviews = useAppStore((s) => s.authoredReviews);
   const initializedRef = useRef(false);
   const seenRef = useRef<Map<string, SeenVerdict>>(new Map());
 
   useEffect(() => {
-    if (!hydrated) return;
+    const processReviews = (
+      hydrated: boolean,
+      authoredReviews: ReviewRequestWithAssignments[]
+    ) => {
+      if (!hydrated) return;
 
-    if (!initializedRef.current) {
-      // Seed baseline on first hydrated snapshot so app startup never spams old comments
+      if (!initializedRef.current) {
+        // Seed baseline on first hydrated snapshot so app startup never spams old comments
+        recordBaseline(seenRef.current, authoredReviews);
+        initializedRef.current = true;
+        return;
+      }
+
+      const freshAlerts = diffAuthoredReviewAlerts(seenRef.current, authoredReviews);
       recordBaseline(seenRef.current, authoredReviews);
-      initializedRef.current = true;
-      return;
-    }
 
-    const freshAlerts = diffAuthoredReviewAlerts(seenRef.current, authoredReviews);
-    recordBaseline(seenRef.current, authoredReviews);
+      if (freshAlerts.length > 0) {
+        useUiStore.getState().enqueueReviewCommentAlerts(freshAlerts);
+        void sendBackgroundNotifications(freshAlerts[freshAlerts.length - 1]);
+      }
+    };
 
-    if (freshAlerts.length > 0) {
-      useUiStore.getState().enqueueReviewCommentAlerts(freshAlerts);
-      void sendBackgroundNotifications(freshAlerts[freshAlerts.length - 1]);
-    }
-  }, [hydrated, authoredReviews]);
+    const init = useAppStore.getState();
+    let prevHydrated = init.hydrated;
+    let prevAuthored = init.authoredReviews;
+    processReviews(prevHydrated, prevAuthored);
+
+    return useAppStore.subscribe((state) => {
+      if (
+        state.hydrated === prevHydrated &&
+        state.authoredReviews === prevAuthored
+      ) {
+        return;
+      }
+      prevHydrated = state.hydrated;
+      prevAuthored = state.authoredReviews;
+      processReviews(prevHydrated, prevAuthored);
+    });
+  }, []);
 }

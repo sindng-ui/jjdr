@@ -25,6 +25,29 @@ fn default_overlay_mode() -> String {
 pub const DEFAULT_OVERLAY_DURATION_SECS: u64 = 10;
 pub const MIN_OVERLAY_DURATION_SECS: u64 = 5;
 pub const MAX_OVERLAY_DURATION_SECS: u64 = 3600;
+/// Destroy hidden secondary overlay WebView2 after 5 minutes in foreground to reclaim ~50-100MB RAM.
+pub const OVERLAY_IDLE_DESTROY_SECS: u64 = 300;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayAppliedState {
+    pub visible: bool,
+    pub mode: String,
+    pub position: String,
+}
+
+/// Returns `true` when Win32/DWM window geometry, style, or visibility must be updated.
+/// When already visible with identical `(mode, position)`, callers can skip heavy Win32 calls
+/// and emit only the lightweight JSON payload update.
+pub fn needs_overlay_window_reconfigure(
+    prev: Option<&OverlayAppliedState>,
+    next_mode: &str,
+    next_position: &str,
+) -> bool {
+    match prev {
+        Some(p) if p.visible && p.mode == next_mode && p.position == next_position => false,
+        _ => true,
+    }
+}
 
 pub fn clamp_overlay_duration_secs(secs: u64) -> u64 {
     secs.clamp(MIN_OVERLAY_DURATION_SECS, MAX_OVERLAY_DURATION_SECS)
@@ -120,6 +143,8 @@ pub struct BgOverlayPayload {
     pub running_items: Vec<PillMiniSession>,
     #[serde(default)]
     pub review_items: Vec<PillMiniReview>,
+    #[serde(default)]
+    pub low_power_animations: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +257,43 @@ mod tests {
         assert_eq!(overlay_dimensions_for_mode("alert"), (488.0, 176.0));
         assert_eq!(overlay_dimensions_for_mode("expanded"), (390.0, 360.0));
         assert_eq!(overlay_dimensions_for_mode("unknown"), (488.0, 176.0));
+    }
+
+    #[test]
+    fn skips_overlay_window_reconfigure_when_visible_mode_and_position_match() {
+        assert!(needs_overlay_window_reconfigure(None, "pill", "top_center"));
+
+        let visible_pill = OverlayAppliedState {
+            visible: true,
+            mode: "pill".to_string(),
+            position: "top_center".to_string(),
+        };
+        assert!(!needs_overlay_window_reconfigure(
+            Some(&visible_pill),
+            "pill",
+            "top_center"
+        ));
+        assert!(needs_overlay_window_reconfigure(
+            Some(&visible_pill),
+            "alert",
+            "top_center"
+        ));
+        assert!(needs_overlay_window_reconfigure(
+            Some(&visible_pill),
+            "pill",
+            "bottom_right"
+        ));
+
+        let hidden_pill = OverlayAppliedState {
+            visible: false,
+            mode: "pill".to_string(),
+            position: "top_center".to_string(),
+        };
+        assert!(needs_overlay_window_reconfigure(
+            Some(&hidden_pill),
+            "pill",
+            "top_center"
+        ));
     }
 
     #[test]

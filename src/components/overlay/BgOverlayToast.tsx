@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   getBgOverlayPayload,
   hideBgOverlay,
@@ -29,8 +29,15 @@ export const BgOverlayToast: React.FC = () => {
     const applyPayload = (next: BgOverlayPayload | null) => {
       if (!active || !next) return;
       applyThemeToDom(normalizeThemeId(next.theme));
+      if (next.low_power_animations) {
+        document.documentElement.dataset.jjdrIdle = "true";
+      } else {
+        delete document.documentElement.dataset.jjdrIdle;
+      }
       setPayload(next);
-      setLocalModeOverride(null);
+      // Preserve user's open `expanded` drawer during routine `pill` count updates;
+      // only reset local mode override when an incoming `alert` takes precedence.
+      setLocalModeOverride((cur) => (next.mode === "alert" ? null : cur));
     };
 
     void getBgOverlayPayload()
@@ -41,6 +48,7 @@ export const BgOverlayToast: React.FC = () => {
       listenBgOverlayUpdate((next) => applyPayload(next)),
       listenBgOverlayClear(() => {
         if (active) {
+          delete document.documentElement.dataset.jjdrIdle;
           setPayload(null);
           setLocalModeOverride(null);
         }
@@ -54,6 +62,7 @@ export const BgOverlayToast: React.FC = () => {
 
     return () => {
       active = false;
+      delete document.documentElement.dataset.jjdrIdle;
       unlisteners.forEach((fn) => fn());
     };
   }, []);
@@ -68,6 +77,14 @@ export const BgOverlayToast: React.FC = () => {
     return () => clearTimeout(timer);
   }, [payload, durationSecs]);
 
+  const handleCollapseToPill = useCallback(() => {
+    setLocalModeOverride("pill");
+  }, []);
+
+  const handleExpandDrawer = useCallback(() => {
+    setLocalModeOverride("expanded");
+  }, []);
+
   if (!payload) return null;
 
   const effectiveMode: LivingPillMode =
@@ -77,24 +94,21 @@ export const BgOverlayToast: React.FC = () => {
     return (
       <LivingPillExpandedDrawer
         payload={payload}
-        onCollapse={() => setLocalModeOverride("pill")}
+        onCollapse={handleCollapseToPill}
       />
     );
   }
 
   if (effectiveMode === "pill") {
     return (
-      <LivingPillCompact
-        payload={payload}
-        onExpand={() => setLocalModeOverride("expanded")}
-      />
+      <LivingPillCompact payload={payload} onExpand={handleExpandDrawer} />
     );
   }
 
   return (
     <LivingPillAlertCard
       payload={payload}
-      onCollapseToPill={() => setLocalModeOverride("pill")}
+      onCollapseToPill={handleCollapseToPill}
     />
   );
 };

@@ -530,9 +530,12 @@ export async function hideBgOverlay(destroy = false): Promise<void> {
   return invoke<void>("hide_bg_overlay", { destroy });
 }
 
-export async function dismissBgOverlay(stamp: string): Promise<void> {
+export async function dismissBgOverlay(
+  stamp: string,
+  collapseOnly = false
+): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke<void>("dismiss_bg_overlay", { stamp });
+  return invoke<void>("dismiss_bg_overlay", { stamp, collapseOnly });
 }
 
 export async function getBgOverlayPayload(): Promise<BgOverlayPayload | null> {

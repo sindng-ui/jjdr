@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
@@ -64,6 +64,13 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const safeIndex =
     actionableList.length > 0 ? skipIdx % actionableList.length : 0;
   const topSession = actionableList[safeIndex] ?? null;
+  const topCardKey = topSession ? cardKeyForSession(topSession) : "";
+  const topAddress = topSession?.address ?? "";
+
+  const handleOpenTopTerminal = useCallback(() => {
+    if (!topAddress) return;
+    onOpenTerminal(topCardKey, topAddress);
+  }, [onOpenTerminal, topCardKey, topAddress]);
 
   if (topReviewAlert) {
     return (
@@ -267,7 +274,7 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
       <QuickReplyBar
         session={topSession}
         compact
-        onOpenTerminal={() => onOpenTerminal(cardKey, topSession.address)}
+        onOpenTerminal={handleOpenTopTerminal}
       />
 
       {/* Footer Micro Actions */}

@@ -1,0 +1,302 @@
+import {
+  DEFAULT_BG_OVERLAY_DURATION_SECS,
+  normalizeBgOverlayDurationSecs,
+} from "../utils/bgOverlay";
+import {
+  DEFAULT_ATTACH_HISTORY_LINES,
+  DEFAULT_TERMINAL_SCROLLBACK_LINES,
+  normalizePerformanceSettings,
+} from "../utils/performanceSettings";
+import type {
+  AppSettings,
+  DashboardWorkerResult,
+  EnrichedSession,
+  HerdrHealth,
+  MatrixProjectLane,
+  MatrixWorktreeCell,
+  PromptPreset,
+  ReviewRequestWithAssignments,
+  WorktreeCardMeta,
+} from "../types/domain";
+import type { PreviewDeltaEntry } from "../workers/dashboardIncremental";
+import {
+  createDefaultTeamSettings,
+  normalizeTeamSettings,
+} from "../utils/teamSettings";
+import {
+  normalizeMissionKind,
+  normalizePrNumber,
+  normalizePrUrl,
+} from "../utils/missionDetector";
+import {
+  applyThemeToDom,
+  DEFAULT_RADAR_DENSITY,
+  normalizeRadarDensity,
+  normalizeThemeId,
+  readStoredTheme,
+} from "../utils/themes";
+
+export function capRecordEntries<T>(
+  map: Record<string, T>,
+  maxEntries: number
+): Record<string, T> {
+  const keys = Object.keys(map);
+  if (keys.length <= maxEntries) return map;
+  const keepKeys = keys.slice(-maxEntries);
+  const out: Record<string, T> = {};
+  for (const k of keepKeys) {
+    out[k] = map[k];
+  }
+  return out;
+}
+
+export function isSameHealth(a: HerdrHealth, b: HerdrHealth): boolean {
+  return (
+    a.connected === b.connected &&
+    a.hc_found === b.hc_found &&
+    a.version === b.version &&
+    a.core_name === b.core_name &&
+    a.error === b.error &&
+    a.hint === b.hint
+  );
+}
+
+export function normalizeWorktreeMetaEntry(
+  meta: WorktreeCardMeta | null | undefined
+): WorktreeCardMeta | null {
+  if (!meta) return null;
+  const cleanedName = meta.display_name?.trim() || null;
+  const cleanedNote = meta.note?.trim() || null;
+  const cleanedKind = normalizeMissionKind(meta.mission_kind);
+  const cleanedPr = normalizePrNumber(meta.pr_number);
+  const cleanedUrl = normalizePrUrl(meta.pr_url);
+  if (!cleanedName && !cleanedNote && !cleanedKind && cleanedPr === null && !cleanedUrl) {
+    return null;
+  }
+  return {
+    display_name: cleanedName,
+    note: cleanedNote,
+    mission_kind: cleanedKind,
+    pr_number: cleanedPr,
+    pr_url: cleanedUrl,
+  };
+}
+
+export function indexAuthoredReviews(list: ReviewRequestWithAssignments[]): {
+  byPr: Record<number, ReviewRequestWithAssignments[]>;
+  byBranch: Record<string, ReviewRequestWithAssignments[]>;
+} {
+  const byPr: Record<number, ReviewRequestWithAssignments[]> = {};
+  const byBranch: Record<string, ReviewRequestWithAssignments[]> = {};
+  for (const item of list) {
+    const pr = item.request.pr_number;
+    if (typeof pr === "number" && Number.isFinite(pr)) {
+      (byPr[pr] ??= []).push(item);
+    }
+    const branch = item.request.head_branch;
+    if (branch) {
+      (byBranch[branch] ??= []).push(item);
+    }
+  }
+  return { byPr, byBranch };
+}
+
+const INITIAL_THEME = readStoredTheme();
+applyThemeToDom(INITIAL_THEME);
+
+export const DEFAULT_PROMPT_PRESETS: PromptPreset[] = [
+  {
+    id: "test",
+    label: "Run Tests",
+    prompt: "Run the test suite and fix any failures.",
+  },
+  {
+    id: "review",
+    label: "Self Review",
+    prompt: "Review your diff carefully for edge cases, bugs, and performance regressions.",
+  },
+  {
+    id: "lint",
+    label: "Fix Lint",
+    prompt: "Run lint and typecheck, and fix all warnings or errors.",
+  },
+  {
+    id: "commit",
+    label: "Prepare Commit",
+    prompt: "Summarize all changes concisely and propose a clean commit message.",
+  },
+];
+
+export function normalizePromptPresets(presets?: PromptPreset[] | null): PromptPreset[] {
+  if (!Array.isArray(presets)) return DEFAULT_PROMPT_PRESETS;
+  return presets
+    .filter((p): p is PromptPreset => Boolean(p && typeof p.id === "string"))
+    .map((p) => ({
+      id: p.id,
+      label: typeof p.label === "string" ? p.label : "",
+      prompt: typeof p.prompt === "string" ? p.prompt : "",
+    }));
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: INITIAL_THEME,
+  radar_density: DEFAULT_RADAR_DENSITY,
+  root_card_mode: "header_chip",
+  stuck_minutes: 5,
+  notify_on_blocked: false,
+  notify_on_done: false,
+  show_merge_overlap: true,
+  bg_overlay_enabled: false,
+  bg_overlay_position: "top_center",
+  bg_overlay_duration_secs: DEFAULT_BG_OVERLAY_DURATION_SECS,
+  prompt_presets: DEFAULT_PROMPT_PRESETS,
+  skipped_update_version: null,
+  terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
+  terminal_attach_history_lines: DEFAULT_ATTACH_HISTORY_LINES,
+  bg_power_save_enabled: true,
+  low_power_animations: false,
+  team: createDefaultTeamSettings(),
+};
+
+export const EMPTY_COMPUTED: DashboardWorkerResult = {
+  allSessions: [],
+  sessions: [],
+  byBucket: { needs_you: [], ready: [], running: [], idle: [] },
+  matrixLanes: [],
+  unassignedSessions: [],
+  counts: { needsYou: 0, ready: 0, running: 0, idle: 0, total: 0 },
+  globalCounts: { needsYou: 0, ready: 0, running: 0, idle: 0, total: 0 },
+  groups: ["All"],
+};
+
+export function normalizeAppSettings(
+  settings: AppSettings,
+  mergeDefaults = false
+): AppSettings {
+  return {
+    ...(mergeDefaults ? DEFAULT_SETTINGS : {}),
+    ...settings,
+    theme: normalizeThemeId(settings?.theme),
+    radar_density: normalizeRadarDensity(settings?.radar_density),
+    root_card_mode:
+      settings?.root_card_mode === "card" ||
+      settings?.root_card_mode === "hidden" ||
+      settings?.root_card_mode === "header_chip"
+        ? settings.root_card_mode
+        : "header_chip",
+    bg_overlay_enabled: settings?.bg_overlay_enabled ?? false,
+    bg_overlay_position:
+      settings?.bg_overlay_position === "bottom_center" ||
+      settings?.bg_overlay_position === "bottom_right" ||
+      settings?.bg_overlay_position === "top_center"
+        ? settings.bg_overlay_position
+        : "top_center",
+    bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
+      settings?.bg_overlay_duration_secs
+    ),
+    prompt_presets: normalizePromptPresets(settings?.prompt_presets),
+    ...normalizePerformanceSettings(settings),
+    team: normalizeTeamSettings(settings?.team),
+  };
+}
+
+/**
+ * Applies compact Worker `preview_delta` updates directly to the existing `DashboardWorkerResult`
+ * in O(changed sessions) while preserving 100% object/array reference identity for all unchanged
+ * lanes, cells, buckets, and cards.
+ */
+export function applyPreviewDeltaToComputed(
+  prev: DashboardWorkerResult,
+  updates: Record<string, PreviewDeltaEntry>
+): DashboardWorkerResult {
+  const dirtyKeys = Object.keys(updates);
+  if (dirtyKeys.length === 0) return prev;
+
+  const updatedByAddr = new Map<string, EnrichedSession>();
+  for (const s of prev.allSessions) {
+    const delta = updates[s.address];
+    if (!delta) continue;
+    const sameLines =
+      s.previewLines.length === delta.previewLines.length &&
+      s.previewLines.every((line, idx) => line === delta.previewLines[idx]);
+    if (sameLines && s.liveDigest === delta.liveDigest) {
+      continue;
+    }
+    updatedByAddr.set(s.address, {
+      ...s,
+      previewLines: delta.previewLines,
+      liveDigest: delta.liveDigest,
+    });
+  }
+
+  if (updatedByAddr.size === 0) return prev;
+
+  const mapSession = (s: EnrichedSession): EnrichedSession => {
+    const patched = updatedByAddr.get(s.address);
+    if (!patched) return s;
+    return s.worktreeSessionCount !== undefined
+      ? { ...patched, worktreeSessionCount: s.worktreeSessionCount }
+      : patched;
+  };
+
+  const mapList = (list: EnrichedSession[]): EnrichedSession[] => {
+    let changed = false;
+    const next = list.map((s) => {
+      const m = mapSession(s);
+      if (m !== s) changed = true;
+      return m;
+    });
+    return changed ? next : list;
+  };
+
+  const allSessions = mapList(prev.allSessions);
+  const sessions = mapList(prev.sessions);
+  const unassignedSessions = mapList(prev.unassignedSessions);
+
+  const byBucket = {
+    needs_you: mapList(prev.byBucket.needs_you),
+    ready: mapList(prev.byBucket.ready),
+    running: mapList(prev.byBucket.running),
+    idle: mapList(prev.byBucket.idle),
+  };
+  const sameByBucket =
+    byBucket.needs_you === prev.byBucket.needs_you &&
+    byBucket.ready === prev.byBucket.ready &&
+    byBucket.running === prev.byBucket.running &&
+    byBucket.idle === prev.byBucket.idle;
+
+  let lanesChanged = false;
+  const matrixLanes: MatrixProjectLane[] = prev.matrixLanes.map((lane) => {
+    let cellsChanged = false;
+    const nextCells: MatrixWorktreeCell[] = lane.cells.map((cell) => {
+      const nextSessions = mapList(cell.sessions);
+      if (nextSessions === cell.sessions) return cell;
+      cellsChanged = true;
+      return { ...cell, sessions: nextSessions };
+    });
+    if (!cellsChanged) return lane;
+    lanesChanged = true;
+    return { ...lane, cells: nextCells };
+  });
+
+  if (
+    allSessions === prev.allSessions &&
+    sessions === prev.sessions &&
+    sameByBucket &&
+    !lanesChanged &&
+    unassignedSessions === prev.unassignedSessions
+  ) {
+    return prev;
+  }
+
+  return {
+    allSessions,
+    sessions,
+    byBucket: sameByBucket ? prev.byBucket : byBucket,
+    matrixLanes: lanesChanged ? matrixLanes : prev.matrixLanes,
+    unassignedSessions,
+    counts: prev.counts,
+    globalCounts: prev.globalCounts,
+    groups: prev.groups,
+  };
+}

@@ -89,15 +89,20 @@ pub async fn list_worktrees_with_status(
     default_branch_override: Option<&str>,
 ) -> Result<Vec<WorktreeInfo>, String> {
     let root = PathBuf::from(repo_path);
-    let porcelain = run_git(&root, &["worktree", "list", "--porcelain"]).await?;
-    let parsed = parse_worktree_porcelain(&porcelain);
-
-    let default_branch = match default_branch_override {
-        Some(b) if !b.trim().is_empty() => b.to_string(),
-        _ => detect_default_branch(&root).await,
+    // Gate project-level git subprocesses behind the same global semaphore so 10+ projects
+    // refreshing simultaneously never burst past the 4-process concurrency cap.
+    let (porcelain, default_branch, merged_set) = {
+        let sem = git_inspect_semaphore();
+        let _permit = sem.acquire_owned().await.ok();
+        let porcelain = run_git(&root, &["worktree", "list", "--porcelain"]).await?;
+        let default_branch = match default_branch_override {
+            Some(b) if !b.trim().is_empty() => b.to_string(),
+            _ => detect_default_branch(&root).await,
+        };
+        let merged_set = fetch_merged_branches(&root, &default_branch).await;
+        (porcelain, default_branch, merged_set)
     };
-
-    let merged_set = fetch_merged_branches(&root, &default_branch).await;
+    let parsed = parse_worktree_porcelain(&porcelain);
     let main_norm = normalize_path(repo_path);
 
     let mut join_set = JoinSet::new();
