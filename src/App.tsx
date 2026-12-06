@@ -11,6 +11,8 @@ import { useCompanionWindowMode } from "./hooks/useCompanionWindowMode";
 import { useLivingPillSync } from "./hooks/useLivingPillSync";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
+import { LeftNavRail } from "./components/layout/LeftNavRail";
+import { GlobalQuickDispatchPopover } from "./components/layout/GlobalQuickDispatchPopover";
 import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
 import { AppErrorBoundary } from "./components/shared/AppErrorBoundary";
 import { StartupSplash } from "./components/shared/StartupSplash";
@@ -18,6 +20,8 @@ import { AttentionBoard } from "./components/attention/AttentionBoard";
 import { RadarBoardView } from "./components/board/RadarBoardView";
 import { RadarProjectDock } from "./components/board/RadarProjectDock";
 import { ZenModeView } from "./components/zen/ZenModeView";
+import { ZenReviewsView } from "./components/zen/ZenReviewsView";
+import { ZenRecapModal } from "./components/zen/ZenRecapModal";
 import { CompanionRailView } from "./components/rail/CompanionRailView";
 import { WorktreeContextMenu } from "./components/board/WorktreeContextMenu";
 import { CommandPalette } from "./components/modals/CommandPalette";
@@ -116,10 +120,17 @@ const AppModals = React.memo(function AppModals() {
   const setManualReviewModalOpen = useUiStore(
     (s) => s.setManualReviewModalOpen
   );
+  const quickDispatchTarget = useUiStore((s) => s.quickDispatchTarget);
+  const recapModalOpen = useUiStore((s) => s.recapModalOpen);
+  const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
   const updateModalOpen = useUiStore((s) => s.updateModalOpen);
   const handleCloseManualReviewModal = React.useCallback(
     () => setManualReviewModalOpen(false),
     [setManualReviewModalOpen]
+  );
+  const handleCloseRecapModal = React.useCallback(
+    () => setRecapModalOpen(false),
+    [setRecapModalOpen]
   );
 
   return (
@@ -154,6 +165,10 @@ const AppModals = React.memo(function AppModals() {
       {reviewPickerTarget && <ReviewerPickerModal />}
       {manualReviewModalOpen && (
         <ManualPrReviewModal onClose={handleCloseManualReviewModal} />
+      )}
+      {quickDispatchTarget && <GlobalQuickDispatchPopover />}
+      {recapModalOpen && (
+        <ZenRecapModal open={recapModalOpen} onClose={handleCloseRecapModal} />
       )}
       {updateModalOpen && (
         <Suspense fallback={null}>
@@ -201,11 +216,12 @@ const AppToast = React.memo(function AppToast() {
 export function App() {
   const startupReady = useUiStore((s) => s.startupReady);
   const viewMode = useUiStore((s) => s.viewMode);
+  const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
   const companionMode = useUiStore((s) => s.companionMode);
   const showDrawer = useUiStore(
     (s) =>
       !s.companionMode &&
-      !(s.viewMode === "zen" && s.zenModeTab === "reviews") &&
+      s.viewMode !== "reviews" &&
       (s.terminalDrawerOpen || Boolean(s.attachedAddress))
   );
 
@@ -215,8 +231,9 @@ export function App() {
       <TopStatusBar />
       <HerdrHealthBanner />
 
-      {/* Frameless Shell Body -> Floating 22px Rounded Stage */}
-      <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-3">
+      {/* Frameless Shell Body -> Left 48px Slim Nav Rail + Floating 22px Rounded Stage */}
+      <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-2.5">
+        {startupReady && !companionMode && leftNavRailOpen && <LeftNavRail />}
         <main className="jjdr-stage flex-1 rounded-[22px] flex flex-col min-w-0 min-h-0 overflow-hidden">
           {startupReady && !companionMode && viewMode === "radar" && (
             <RadarProjectDock />
@@ -230,6 +247,10 @@ export function App() {
               <RadarBoardView />
             ) : viewMode === "queue" ? (
               <AttentionBoard />
+            ) : viewMode === "reviews" ? (
+              <div className="flex-1 h-full min-h-0 overflow-hidden flex flex-col px-6 py-4 min-w-0">
+                <ZenReviewsView />
+              </div>
             ) : (
               <ZenModeView />
             )}

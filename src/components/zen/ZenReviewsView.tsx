@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -36,6 +37,8 @@ let lastAutoRefreshMs = 0;
 export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const projects = useAppStore((s) => s.projects);
   const settings = useAppStore((s) => s.settings);
+  const teamEnabled = settings.team?.enabled ?? false;
+  const needsYouCount = useAppStore((s) => s.computed.globalCounts.needsYou);
   const setSettings = useAppStore((s) => s.setSettings);
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
   const setTeamSnapshot = useAppStore((s) => s.setTeamSnapshot);
@@ -52,13 +55,13 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const dismissedAuthoredReviewIds = useUiStore(
     (s) => s.dismissedAuthoredReviewIds
   );
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
+  const openSettingsAt = useUiStore((s) => s.openSettingsAt);
+  const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
   const showToast = useUiStore((s) => s.showToast);
 
   const [refreshing, setRefreshing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(() => readReviewsHistoryOpen());
+  const [dismissedBannerCount, setDismissedBannerCount] = useState<number>(0);
 
   const handleToggleOutgoingHistory = useCallback(() => {
     setHistoryOpen((prev) => {
@@ -124,33 +127,42 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     [setTeamSnapshot, setAuthoredReviews, setAutoReviewJobs]
   );
 
-  // Cooldown-guarded one-shot ETag refresh when entering Reviews tab
+  // Cooldown-guarded one-shot ETag refresh when entering Reviews view (only when team mode is ON)
   useEffect(() => {
+    if (!teamEnabled) return;
     void handleRefresh(false);
-  }, [handleRefresh]);
+  }, [teamEnabled, handleRefresh]);
 
   const handleOpenManualModal = useCallback(() => {
     setManualModalOpen(true);
   }, [setManualModalOpen]);
 
   const handleTogglePause = useCallback(async () => {
+    const prevSettings = settings;
     const normalized = normalizeTeamSettings(settings.team);
     const nextPaused = !normalized.auto_review_paused;
     const nextSettings = {
       ...settings,
-      team: { ...normalized, auto_review_paused: nextPaused },
+      team: {
+        ...normalized,
+        auto_review_paused: nextPaused,
+        enabled_since_ms: nextPaused
+          ? normalized.enabled_since_ms ?? null
+          : Date.now(),
+      },
     };
     setSettings(nextSettings);
     try {
       await saveSettings(nextSettings);
       showToast(
         nextPaused
-          ? "자동 리뷰 수신 일시정지 (Paused)"
-          : "자동 리뷰 수신 재개 (Receiving ON)",
+          ? "자동 리뷰 수신 꺼짐 (Receiving OFF · 리뷰 요청만 사용)"
+          : "자동 리뷰 수신 켜짐 (Receiving ON · 지금부터 새 요청만 수신)",
         "info",
-        1800
+        2200
       );
     } catch (err) {
+      setSettings(prevSettings);
       showToast(`설정 저장 실패: ${String(err)}`, "error");
     }
   }, [settings, setSettings, showToast]);
@@ -160,25 +172,106 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     return analyzeModelTierWarnings(norm).some((w) => w.severity === "warn");
   }, [settings.team]);
 
-  const handlePeekTerminal = useCallback(
-    (address: string) => {
-      const ui = useUiStore.getState();
-      if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
-        ui.setViewMode("radar");
-      }
-      setSelectedAddress(address);
-      setAttachedAddress(address);
-      requestTerminalFocus();
-    },
-    [setSelectedAddress, setAttachedAddress, requestTerminalFocus]
-  );
+  if (!teamEnabled) {
+    return (
+      <div className="flex-1 min-h-0 flex items-center justify-center p-8">
+        <div
+          className="w-full max-w-md rounded-3xl p-6 text-center space-y-4"
+          style={{
+            background: "var(--card-bg)",
+            border: "1px solid var(--card-border)",
+          }}
+        >
+          <div
+            className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
+            style={{
+              background: "var(--accent-soft)",
+              border: "1px solid var(--accent-border)",
+              color: "var(--accent)",
+            }}
+          >
+            <GitPullRequest className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2
+              className="text-sm font-bold"
+              style={{ color: "var(--text-primary)" }}
+            >
+              팀 자동 PR 리뷰가 비활성화되어 있습니다
+            </h2>
+            <p
+              className="text-xs leading-relaxed"
+              style={{ color: "var(--text-muted)" }}
+            >
+              GitHub ETag 폴링을 켜면 내 오픈 PR 리뷰 현황 확인, 리뷰어별 AI 모델 등급 지정,
+              나에게 온 PR 자동 리뷰를 한 화면에서 관리할 수 있습니다.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => openSettingsAt("team")}
+              className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>Team 자동 리뷰 설정 열기</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (zenReviewSettingsOpen) {
     return <ZenReviewSettingsWorkspace />;
   }
 
+  const showIncomingTaskBanner =
+    needsYouCount > 0 && needsYouCount > dismissedBannerCount;
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3 pt-3">
+    <div className="flex-1 min-h-0 flex flex-col gap-3">
+      {/* Non-intrusive incoming task banner (replaces forced jump to Zen Inbox) */}
+      {showIncomingTaskBanner && (
+        <div
+          className="rounded-2xl px-4 py-2 flex items-center justify-between gap-2 flex-wrap shrink-0 text-xs"
+          style={{
+            background: "var(--action-bg)",
+            border: "1px solid var(--action-border)",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="w-2 h-2 rounded-full jjdr-dot-pulse shrink-0"
+              style={{ background: "var(--action-fg)" }}
+            />
+            <span
+              className="font-semibold truncate"
+              style={{ color: "var(--text-primary)" }}
+            >
+              확인이 필요한 결재 요청 {needsYouCount}건이 대기 중입니다
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => returnToZenInbox()}
+              className="jjdr-primary-btn px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+            >
+              Zen Inbox에서 처리 →
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedBannerCount(needsYouCount)}
+              title="알림 배너 닫기"
+              className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
       {/* Compact 1-Line Top Control Bar */}
       <div
         className="rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap shrink-0"
@@ -213,7 +306,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             className="text-[11px] font-mono-code hidden md:inline"
             style={{ color: "var(--text-faint)" }}
           >
-            Ctrl+Shift+R / Ctrl+Shift+D / Esc · Inbox 복귀 · 새 승인/완료 도착 시 자동 전환
+            Ctrl+4 / Ctrl+Shift+R · Esc Zen Inbox 복귀
           </span>
         </div>
 
@@ -249,6 +342,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             <span>
               {hasError
                 ? "GitHub Auth/Sync Error"
+                : isPaused
+                ? `GitHub ETag ${pollIntervalSecs}s · Outgoing only`
                 : `GitHub ETag ${pollIntervalSecs}s · ${watchedCount} repos`}
             </span>
             {teamSnapshot?.github_id && !hasError && (
@@ -269,7 +364,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             )}
           </div>
 
-          {/* 1-Click Auto-Review Receiving Toggle */}
+          {/* 1-Click Auto-Review Receiving Toggle (Receiving ON <-> Receiving OFF) */}
           <button
             type="button"
             onClick={() => void handleTogglePause()}
@@ -279,16 +374,20 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
               borderColor: isPaused ? "var(--warn-border)" : "var(--ready-border)",
               color: isPaused ? "var(--warn-fg)" : "var(--ready-fg)",
             }}
-            title="클릭하여 자동 리뷰 수신 일시정지 / 재개"
+            title={
+              isPaused
+                ? "현재 Receiving OFF (리뷰 요청만 가능 · 돌던 리뷰는 끝까지 진행) · 클릭 시 이후 요청부터 수신"
+                : "현재 Receiving ON (나에게 온 리뷰 자동 실행) · 클릭 시 신규 수신 끄기"
+            }
           >
             {isPaused ? (
               <>
-                <Play className="w-3 h-3" />
-                <span>Paused</span>
+                <Pause className="w-3 h-3" />
+                <span>Receiving OFF</span>
               </>
             ) : (
               <>
-                <Pause className="w-3 h-3" />
+                <Play className="w-3 h-3" />
                 <span>Receiving ON</span>
               </>
             )}
@@ -332,7 +431,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           completedTodayCount={incomingPartition.completedTodayCount}
           historyOpen={historyOpen.incoming}
           onToggleHistory={handleToggleIncomingHistory}
-          onPeekTerminal={handlePeekTerminal}
+          receivingOff={isPaused}
         />
       </div>
     </div>

@@ -1,0 +1,81 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildReviewCommentFixPrompt,
+  findLatestActionableCommentReviewer,
+  findWorktreeMatchForPr,
+} from "./prWorktreeActions";
+import type {
+  EnrichedSession,
+  MatrixProjectLane,
+  ReviewAssignmentView,
+} from "../types/domain";
+
+describe("prWorktreeActions", () => {
+  it("prioritizes changes_requested over commented and picks most recent", () => {
+    const assignments = [
+      {
+        request_id: "r1",
+        reviewer_id: "alice",
+        status: "commented",
+        updated_ms: 2000,
+      },
+      {
+        request_id: "r1",
+        reviewer_id: "bob",
+        status: "changes_requested",
+        updated_ms: 1000,
+      },
+      {
+        request_id: "r1",
+        reviewer_id: "carol",
+        status: "approved",
+        updated_ms: 3000,
+      },
+    ] as ReviewAssignmentView[];
+    expect(findLatestActionableCommentReviewer(assignments)?.reviewer_id).toBe(
+      "bob"
+    );
+  });
+
+  it("matches a worktree cell by repo leaf and branch when no live session exists", () => {
+    const lanes = [
+      {
+        project: {
+          id: "proj-jjdr",
+          name: "jjdr",
+          repo_path: "k:/repos/jjdr",
+        },
+        cells: [
+          {
+            worktree: {
+              path: "k:/repos/jjdr-wt/feat-nav",
+              branch: "feat/nav",
+            },
+          },
+        ],
+      },
+    ] as unknown as MatrixProjectLane[];
+
+    const match = findWorktreeMatchForPr(
+      "https://github.com/org/jjdr.git",
+      "feat/nav",
+      lanes,
+      [] as EnrichedSession[]
+    );
+    expect(match).not.toBeNull();
+    expect(match?.projectId).toBe("proj-jjdr");
+    expect(match?.worktreePath).toBe("k:/repos/jjdr-wt/feat-nav");
+    expect(match?.session).toBeNull();
+  });
+
+  it("builds a clear Korean fix prompt with PR number, URL, and reviewer ID", () => {
+    const prompt = buildReviewCommentFixPrompt(
+      418,
+      "https://github.com/org/jjdr/pull/418",
+      "kim"
+    );
+    expect(prompt).toContain("PR #418");
+    expect(prompt).toContain("@kim");
+    expect(prompt).toContain("gh pr view 418 --comments");
+  });
+});

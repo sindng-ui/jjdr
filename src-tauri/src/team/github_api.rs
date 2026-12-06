@@ -35,7 +35,7 @@ impl GithubApiClient {
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))
             .pool_max_idle_per_host(6)
-            .user_agent(concat!("jjdr/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("jjdr/", env!("JJDR_APP_VERSION")))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 

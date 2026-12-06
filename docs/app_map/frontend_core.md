@@ -94,7 +94,9 @@
 | `src/components/overlay/LivingPillAlertCard.tsx` | `488×176px` 확장 액션 배너(Smart Chips 원클릭 무포커스 전송 + 선택적 키보드 포커스 1줄 Quick Reply) | `LivingPillAlertCard` |
 | `src/components/overlay/LivingPillExpandedDrawer.tsx` | `390×360px` Living Pill 미니 드롭다운(실행 중 워커 최대 5건 Live Digest + Reviews 최대 4건 + 본창 열기) | `LivingPillExpandedDrawer` |
 | `src/components/shared/QuickReplyBar.tsx` | Full/Rail 공용 Zero-Terminal 퀵 답장 바(Smart Reply Chips + 1줄 Enter 즉시 전송, `React.memo`, Zero-Blur) | `QuickReplyBar` |
-| `src/components/layout/TopBarPrPulse.tsx` | Full 모드 `TopStatusBar` 우측 상시 PR 리뷰 펄스 칩(`[📤 N · 📥 M]`) 및 경량 미리보기 팝오버 (`React.memo`, Zero-Blur) | `TopBarPrPulse` |
+| `src/components/layout/LeftNavRail.tsx` | Full 모드 좌측 `48px` 초슬림 아이콘 전용 네비게이션 레일(Zero-Blur, `React.memo`, `Ctrl+1~4` 순서의 `Radar`/`Queue`/`Zen`/`PR Reviews`(팀 OFF 시에도 항상 표시) 1클릭 전환 + `+` Quick Dispatch + `일지` Daily Recap + `Settings` + 메모리 전용 접기 토글) | `LeftNavRail` |
+| `src/components/layout/TopBarStatusCapsule.tsx` | `TopStatusBar` 좌측 3분할 인터랙티브 상태 캡슐(`Action`/`Ready` 버킷별 즉시 점프 + `Run ▾` 지연 마운트 라이브 워커 다이제스트 팝오버, `React.memo`, Zero-Blur) | `TopBarStatusCapsule` |
+| `src/components/layout/GlobalQuickDispatchPopover.tsx` | 전역 Zero-Blur Quick Dispatch 모달/팝오버(프로젝트·Worktree 신규/기존 선택 + live AI 세션 직접 전달 + Outgoing PR `[AI 코멘트 반영]` Pre-fill 지원, 터미널 미오픈) | `GlobalQuickDispatchPopover` |
 | `src/components/shared/MissionBadges.tsx` | 초슬림 미션 배지(`MissionBadges`: 작업 유형 + PR# 원클릭 브라우저 열기), 1줄 공용 태그 피커(`MissionTagPicker`), Hire 모달용 접이식 1줄 바(`MissionOptionalTagBar`) | `MissionBadges`, `MissionTagPicker`, `MissionOptionalTagBar` |
 | `src/components/shared/StatusBadge.tsx` | 상태 알약 뱃지 (`React.memo`) | `StatusBadge` |
 | `src/components/shared/HerdrHealthBanner.tsx` | `herdr-core` 연결 장애 안내 & 재연결 배너 | `HerdrHealthBanner` |

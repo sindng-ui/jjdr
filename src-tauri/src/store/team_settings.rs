@@ -83,7 +83,7 @@ pub struct TeamOrchestrationSettings {
     /// Optional manual override for GitHub / corporate GHE login ID (auto-detected via `gh api user` when empty).
     #[serde(default)]
     pub github_id_override: String,
-    /// Local pause toggle (stops starting new incoming auto-reviews while keeping Reviews tab accessible).
+    /// Local Receiving OFF toggle (stops tracking & starting new incoming auto-reviews while keeping Outgoing Requests & Reviews tab active).
     #[serde(default)]
     pub auto_review_paused: bool,
 
@@ -329,6 +329,27 @@ impl TeamOrchestrationSettings {
     }
 }
 
+/// Update `enabled_since_ms` when Team Auto-Review is newly enabled or transitions from
+/// Receiving OFF (`auto_review_paused = true`) to Receiving ON (`auto_review_paused = false`),
+/// ensuring only PRs requested after turning Receiving ON are picked up.
+/// Returns `true` when Auto-Review was newly enabled.
+pub fn apply_receiving_cutoff_transition(
+    prev: &TeamOrchestrationSettings,
+    next: &mut TeamOrchestrationSettings,
+    now_ms: i64,
+) -> bool {
+    let newly_enabled = !prev.enabled && next.enabled;
+    let newly_resumed = next.enabled && prev.auto_review_paused && !next.auto_review_paused;
+    if newly_enabled || newly_resumed {
+        next.enabled_since_ms = Some(now_ms);
+    } else if !next.enabled {
+        next.enabled_since_ms = None;
+    } else if next.enabled_since_ms.is_none() {
+        next.enabled_since_ms = prev.enabled_since_ms.or(Some(now_ms));
+    }
+    newly_enabled
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +426,30 @@ mod tests {
         assert_eq!(s.effective_poll_interval_secs(), 30);
         s.poll_interval_secs = 9999;
         assert_eq!(s.effective_poll_interval_secs(), 300);
+    }
+
+    #[test]
+    fn receiving_off_to_on_advances_cutoff_to_resume_time() {
+        let mut prev = TeamOrchestrationSettings::default();
+        prev.enabled = true;
+        prev.auto_review_paused = true;
+        prev.enabled_since_ms = Some(1_000);
+
+        // Staying Receiving OFF preserves existing cutoff
+        let mut still_off = prev.clone();
+        assert!(!apply_receiving_cutoff_transition(&prev, &mut still_off, 5_000));
+        assert_eq!(still_off.enabled_since_ms, Some(1_000));
+
+        // Transitioning Receiving OFF -> ON resets cutoff to now so stale PRs during OFF are skipped
+        let mut resumed = prev.clone();
+        resumed.auto_review_paused = false;
+        assert!(!apply_receiving_cutoff_transition(&prev, &mut resumed, 9_000));
+        assert_eq!(resumed.enabled_since_ms, Some(9_000));
+
+        // Turning Receiving ON -> OFF preserves cutoff
+        let mut turned_off = resumed.clone();
+        turned_off.auto_review_paused = true;
+        assert!(!apply_receiving_cutoff_transition(&resumed, &mut turned_off, 12_000));
+        assert_eq!(turned_off.enabled_since_ms, Some(9_000));
     }
 }

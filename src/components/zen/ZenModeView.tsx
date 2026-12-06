@@ -42,9 +42,7 @@ import { ZenHeroCard } from "./ZenHeroCard";
 import { ZenTactileControl } from "./ZenTactileControl";
 import { ZenEmptyBriefing } from "./ZenEmptyBriefing";
 import { ZenDispatchView } from "./ZenDispatchView";
-import { ZenReviewsView } from "./ZenReviewsView";
 import { ZenModeTopBar } from "./ZenModeTopBar";
-import { ZenRecapModal } from "./ZenRecapModal";
 import { useZenChillBackdrop } from "../../hooks/useZenChillBackdrop";
 import type {
   AutoReviewJob,
@@ -118,11 +116,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
     teamEnabled ? s.autoReviewJobs : EMPTY_AUTO_REVIEW_JOBS
   );
 
-  const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
   const openZenDispatch = useUiStore((s) => s.openZenDispatch);
   const openZenReviews = useUiStore((s) => s.openZenReviews);
   const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
   const setManualReviewModalOpen = useUiStore((s) => s.setManualReviewModalOpen);
+  const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
   const dismissedAuthoredReviewIds = useUiStore(
     (s) => s.dismissedAuthoredReviewIds
   );
@@ -152,7 +150,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
     readTodayClearedCount()
   );
   const [celebrateNonce, setCelebrateNonce] = useState(0);
-  const [recapOpen, setRecapOpen] = useState(false);
   const {
     chillConfig,
     peekSceneryOnly,
@@ -312,8 +309,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   );
 
   const isDispatchTab = zenModeTab === "dispatch";
-  const isReviewsTab = zenModeTab === "reviews" && teamEnabled;
-  const isNonInboxTab = isDispatchTab || isReviewsTab;
+  const isNonInboxTab = isDispatchTab;
 
   const visibleAuthoredReviews = useMemo(
     () =>
@@ -339,8 +335,10 @@ export const ZenModeView = React.memo(function ZenModeView() {
     [openZenDispatch]
   );
   const handleOpenRadar = useCallback(() => setViewMode("radar"), [setViewMode]);
-  const handleOpenRecapModal = useCallback(() => setRecapOpen(true), []);
-  const handleCloseRecapModal = useCallback(() => setRecapOpen(false), []);
+  const handleOpenRecapModal = useCallback(
+    () => setRecapModalOpen(true),
+    [setRecapModalOpen]
+  );
   const handleOpenManualModal = useCallback(
     () => setManualReviewModalOpen(true),
     [setManualReviewModalOpen]
@@ -405,10 +403,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
   const { peekingAddr, setPeekingAddr, handlePeekRunning } =
     useZenInboxShortcuts({
-      isReviewsTab,
       isNonInboxTab,
-      zenReviewSettingsOpen,
-      actionablePool,
       activeCard,
       hasExitingCard: Boolean(exitingCard),
       runningSessions,
@@ -727,14 +722,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
         </Suspense>
       )}
 
-      {/* Calm Minimal Top Bar: Inbox <-> Dispatch <-> Reviews + Style Switcher + Backdrop + Today Cleared */}
+      {/* Calm Minimal Top Bar: Inbox <-> Dispatch + Style Switcher + Backdrop + Today Cleared */}
       <ZenModeTopBar
-        zenModeTab={isReviewsTab ? "reviews" : isDispatchTab ? "dispatch" : "inbox"}
-        teamEnabled={teamEnabled}
+        zenModeTab={isDispatchTab ? "dispatch" : "inbox"}
         actionableCount={actionablePool.length}
         totalDispatchAvailable={totalDispatchAvailable}
-        reviewBadgeCount={reviewSummary?.totalBadgeCount ?? 0}
-        reviewHasAttention={reviewSummary?.hasAttention ?? false}
         styleMode={styleMode}
         isAllClearStage={isAllClearStage}
         chillConfig={chillConfig}
@@ -744,7 +736,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
         clearedToday={clearedToday}
         onSelectInbox={returnToZenInbox}
         onSelectDispatch={handleSelectDispatchTab}
-        onSelectReviews={openZenReviews}
         onChangeStyle={handleChangeStyle}
         onChangeChillConfig={handleChangeChillConfig}
         onTogglePeekScenery={handleTogglePeekScenery}
@@ -753,10 +744,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
         onOpenRecap={handleOpenRecapModal}
       />
 
-      {/* Main Zen Stage: Reviews Dashboard OR Dispatch View OR Inbox Hero Card OR All Clear Briefing */}
-      {isReviewsTab ? (
-        <ZenReviewsView />
-      ) : isDispatchTab ? (
+      {/* Main Zen Stage: Dispatch View OR Inbox Hero Card OR All Clear Briefing */}
+      {isDispatchTab ? (
         <ZenDispatchView styleMode={styleMode} sfxEnabled={sfxEnabled} />
       ) : !displayCard ? (
         <ZenEmptyBriefing
@@ -829,10 +818,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
             />
           </div>
         </div>
-      )}
-
-      {recapOpen && (
-        <ZenRecapModal open={recapOpen} onClose={handleCloseRecapModal} />
       )}
     </div>
   );

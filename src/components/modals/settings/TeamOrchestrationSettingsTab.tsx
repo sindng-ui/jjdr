@@ -352,7 +352,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
               className="text-[11px]"
               style={{ color: "var(--text-muted)" }}
             >
-              활성화 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (기존·수동 지정 PR 자동 제외 · Fork upstream 자동 감지).
+              활성화 또는 Receiving ON 전환 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (기존·수동 지정 PR 자동 제외 · Fork upstream 자동 감지).
             </span>
 
             <button
@@ -374,12 +374,12 @@ export const TeamOrchestrationSettingsTab = React.memo(
               {team.auto_review_paused ? (
                 <>
                   <PauseCircle className="w-3.5 h-3.5" />
-                  Auto-Review PAUSED (수신 중지)
+                  Receiving OFF (요청 전용)
                 </>
               ) : (
                 <>
                   <PlayCircle className="w-3.5 h-3.5" />
-                  Auto-Review ACTIVE
+                  Receiving ON (수신 중)
                 </>
               )}
             </button>

@@ -1,9 +1,22 @@
-import type { MatrixProjectLane, WorktreeCardMeta } from "../types/domain";
+import type {
+  AutoReviewJob,
+  MatrixProjectLane,
+  ReviewRequestWithAssignments,
+  WorktreeCardMeta,
+} from "../types/domain";
 import { normalizePath } from "../workers/dashboardLogic";
 import { getWorkerPersona } from "./workerPersona";
 
 export type RecapEventKind = "cleared" | "dispatched";
 export type RecapMarkdownFormat = "standup" | "compact";
+
+export interface DailyPrReviewRecapItem {
+  kind: "outgoing" | "incoming";
+  prNumber: number;
+  repoName: string;
+  title: string;
+  statusLabel: string;
+}
 
 export interface DailyWorkerRecapEntry {
   cardKey: string;
@@ -251,23 +264,80 @@ export function pickDailyMvp(
   })[0];
 }
 
+/**
+ * Collects today's PR review activity (outgoing authored PRs with reviewer
+ * progress + incoming completed/ready auto-reviews) for Daily Recap integration.
+ */
+export function collectTodayPrReviewRecap(
+  authoredReviews: ReviewRequestWithAssignments[],
+  autoReviewJobs: AutoReviewJob[],
+  dateKey: string
+): DailyPrReviewRecapItem[] {
+  const out: DailyPrReviewRecapItem[] = [];
+
+  for (const item of authoredReviews) {
+    const ts = item.request.updated_ms ?? item.request.created_ms ?? 0;
+    const latestAssignMs = item.assignments.reduce(
+      (max, a) => Math.max(max, a.updated_ms ?? 0),
+      0
+    );
+    const effectiveMs = Math.max(ts, latestAssignMs);
+    if (effectiveMs <= 0 || getRecapDateKey(new Date(effectiveMs)) !== dateKey) {
+      continue;
+    }
+    const repoName =
+      item.request.repo_url.replace(/\.git$/i, "").split("/").pop() ||
+      item.request.repo_url;
+    const statuses = item.assignments.map((a) => `@${a.reviewer_id}:${a.status}`);
+    out.push({
+      kind: "outgoing",
+      prNumber: item.request.pr_number,
+      repoName,
+      title: item.request.pr_title || `PR #${item.request.pr_number}`,
+      statusLabel: statuses.length > 0 ? statuses.join(", ") : "Requested",
+    });
+  }
+
+  for (const job of autoReviewJobs) {
+    if (job.phase !== "ready_for_ack" && job.phase !== "acked") continue;
+    const ts = job.updated_ms ?? job.created_ms ?? 0;
+    if (ts <= 0 || getRecapDateKey(new Date(ts)) !== dateKey) continue;
+    const repoName =
+      job.project_name ||
+      job.repo_url.replace(/\.git$/i, "").split("/").pop() ||
+      job.repo_url;
+    out.push({
+      kind: "incoming",
+      prNumber: job.pr_number,
+      repoName,
+      title: job.pr_title || `PR #${job.pr_number}`,
+      statusLabel: job.phase === "acked" ? "Reviewed (Acked)" : "Review Ready",
+    });
+  }
+
+  return out;
+}
+
 /** Formats the daily recap into ready-to-paste Markdown for Slack / Standup / Notion. */
 export function buildDailyRecapMarkdown(
   dateKey: string,
   entries: DailyWorkerRecapEntry[],
   totals: { cleared: number; dispatched: number },
-  format: RecapMarkdownFormat = "standup"
+  format: RecapMarkdownFormat = "standup",
+  prReviews: DailyPrReviewRecapItem[] = []
 ): string {
-  if (entries.length === 0) {
+  if (entries.length === 0 && prReviews.length === 0) {
     return `## Daily Recap — ${dateKey}\n- No completed or dispatched tasks logged yet.`;
   }
 
   if (format === "compact") {
     const projectCount = new Set(entries.map((e) => e.projectName)).size;
+    const prPart =
+      prReviews.length > 0 ? `, ${prReviews.length} PR reviews` : "";
     const lines = [
       `[${dateKey}] ${totals.cleared} cleared, ${totals.dispatched} dispatched across ${projectCount} ${
         projectCount === 1 ? "project" : "projects"
-      }`,
+      }${prPart}`,
     ];
     for (const e of entries) {
       const label = e.displayName ? `${e.displayName} (${e.branch})` : e.branch;
@@ -277,6 +347,12 @@ export function buildDailyRecapMarkdown(
           : "";
       const mergedPart = e.isMerged ? " [MERGED]" : "";
       lines.push(`- ${e.projectName} / ${label}${diffPart}${mergedPart}`);
+    }
+    for (const pr of prReviews) {
+      const tag = pr.kind === "outgoing" ? "PR Out" : "PR Review";
+      lines.push(
+        `- [${tag}] ${pr.repoName} #${pr.prNumber} ${pr.title} (${pr.statusLabel})`
+      );
     }
     return lines.join("\n");
   }
@@ -289,8 +365,10 @@ export function buildDailyRecapMarkdown(
     else byProject.set(e.projectName, [e]);
   }
 
+  const prHeader =
+    prReviews.length > 0 ? ` · ${prReviews.length} PR reviews` : "";
   const lines: string[] = [
-    `## Daily Recap — ${dateKey} (${totals.cleared} cleared · ${totals.dispatched} dispatched)`,
+    `## Daily Recap — ${dateKey} (${totals.cleared} cleared · ${totals.dispatched} dispatched${prHeader})`,
   ];
 
   for (const [projName, projEntries] of byProject.entries()) {
@@ -320,6 +398,16 @@ export function buildDailyRecapMarkdown(
       if (detail) {
         lines.push(`  - ${detail}`);
       }
+    }
+  }
+
+  if (prReviews.length > 0) {
+    lines.push("", "### PR Reviews");
+    for (const pr of prReviews) {
+      const prefix = pr.kind === "outgoing" ? "📤 Outgoing" : "📥 Incoming";
+      lines.push(
+        `- ${prefix} **${pr.repoName} #${pr.prNumber}** ${pr.title} · ${pr.statusLabel}`
+      );
     }
   }
 

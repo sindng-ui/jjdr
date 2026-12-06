@@ -4,7 +4,6 @@ import {
   ExternalLink,
   FileText,
   RefreshCw,
-  Terminal,
   X,
 } from "lucide-react";
 import type { AutoReviewJob } from "../../types/domain";
@@ -68,11 +67,9 @@ const PHASE_META: Record<
 
 interface ZenIncomingReviewCardProps {
   job: AutoReviewJob;
-  liveTerminalAddr: string | null;
   isBusy: boolean;
   isRerunning: boolean;
   hasInFlightForSamePr: boolean;
-  onPeekTerminal: (address: string) => void;
   onOpenReport: (job: AutoReviewJob) => void;
   onAck: (job: AutoReviewJob) => void;
   onRerunAsRereview: (job: AutoReviewJob) => void;
@@ -82,11 +79,9 @@ interface ZenIncomingReviewCardProps {
 export const ZenIncomingReviewCard = React.memo(
   function ZenIncomingReviewCard({
     job,
-    liveTerminalAddr,
     isBusy,
     isRerunning,
     hasInFlightForSamePr,
-    onPeekTerminal,
     onOpenReport,
     onAck,
     onRerunAsRereview,
@@ -263,19 +258,8 @@ export const ZenIncomingReviewCard = React.memo(
           )}
         </div>
 
-        {/* Quick Actions */}
+        {/* Quick Actions (Reviews is strictly terminal-free: no Peek button) */}
         <div className="flex items-center justify-end gap-1.5 flex-wrap pt-0.5">
-          {liveTerminalAddr && (
-            <button
-              type="button"
-              onClick={() => onPeekTerminal(liveTerminalAddr)}
-              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-              style={{ color: "var(--run-fg)" }}
-            >
-              <Terminal className="w-3 h-3" />
-              <span>Peek</span>
-            </button>
-          )}
           {job.report_path && (
             <button
               type="button"

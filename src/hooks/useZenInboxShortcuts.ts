@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useUiStore } from "../store/useUiStore";
 import { cardKeyForSession } from "../utils/worktreeSessions";
 import { playZenLeverSfx } from "../utils/zenSound";
-import { shouldAutoReturnFromReviews } from "../utils/zenReviews";
 import type { EnrichedSession } from "../types/domain";
 
 interface UseZenInboxShortcutsOptions {
-  isReviewsTab: boolean;
   isNonInboxTab: boolean;
-  zenReviewSettingsOpen: boolean;
-  actionablePool: EnrichedSession[];
   activeCard: EnrichedSession | null;
   hasExitingCard: boolean;
   runningSessions: EnrichedSession[];
@@ -21,14 +17,11 @@ interface UseZenInboxShortcutsOptions {
 }
 
 /**
- * Handles Zen Inbox edge-triggered return from Reviews, All Clear running-session
- * peeking/cycling, and global shortcut nonce reactions (`Ctrl+N`, `Ctrl+Arrow`, `Ctrl+Enter`).
+ * Handles Zen Inbox All Clear running-session peeking/cycling and global
+ * shortcut nonce reactions (`Ctrl+N`, `Ctrl+Arrow`, `Ctrl+Enter`).
  */
 export function useZenInboxShortcuts({
-  isReviewsTab,
   isNonInboxTab,
-  zenReviewSettingsOpen,
-  actionablePool,
   activeCard,
   hasExitingCard,
   runningSessions,
@@ -41,64 +34,15 @@ export function useZenInboxShortcuts({
   const zenSkipNonce = useUiStore((s) => s.zenSkipNonce);
   const zenPrevNonce = useUiStore((s) => s.zenPrevNonce);
   const zenApproveNonce = useUiStore((s) => s.zenApproveNonce);
-  const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
   const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const showToast = useUiStore((s) => s.showToast);
 
   const [peekingAddr, setPeekingAddr] = useState<string | null>(null);
   const prevSkipNonceRef = useRef(zenSkipNonce);
   const prevPrevNonceRef = useRef(zenPrevNonce);
   const prevApproveNonceRef = useRef(zenApproveNonce);
-  const reviewsBaselineKeysRef = useRef<Set<string> | null>(null);
-  const lastActionableSigRef = useRef<string | null>(null);
-
-  const actionableKeysSig = useMemo(
-    () => actionablePool.map((s) => cardKeyForSession(s)).join("\0"),
-    [actionablePool]
-  );
-
-  // Edge-triggered auto-return to Zen Inbox whenever a NEW approval or completed task arrives while viewing Reviews
-  useEffect(() => {
-    if (!isReviewsTab) {
-      reviewsBaselineKeysRef.current = null;
-      lastActionableSigRef.current = null;
-      return;
-    }
-    if (
-      reviewsBaselineKeysRef.current !== null &&
-      lastActionableSigRef.current === actionableKeysSig
-    ) {
-      return;
-    }
-    lastActionableSigRef.current = actionableKeysSig;
-    const keys = actionableKeysSig ? actionableKeysSig.split("\0") : [];
-    if (reviewsBaselineKeysRef.current === null) {
-      reviewsBaselineKeysRef.current = new Set(keys);
-      return;
-    }
-    const decision = shouldAutoReturnFromReviews(
-      reviewsBaselineKeysRef.current,
-      keys
-    );
-    reviewsBaselineKeysRef.current = decision.nextBaselineKeys;
-    if (decision.shouldReturn && !zenReviewSettingsOpen) {
-      returnToZenInbox();
-      showToast(
-        "새 승인/완료 태스크가 도착해 Inbox로 자동 전환했습니다",
-        "info",
-        2200
-      );
-    }
-  }, [
-    isReviewsTab,
-    zenReviewSettingsOpen,
-    actionableKeysSig,
-    returnToZenInbox,
-    showToast,
-  ]);
 
   const handlePeekRunning = useCallback(
     (session: EnrichedSession) => {

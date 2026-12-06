@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ExternalLink,
   GitPullRequest,
+  MessageSquareText,
   Plus,
   RefreshCw,
   X,
@@ -16,6 +17,7 @@ import {
   REVIEW_MODEL_TIER_META,
   REVIEW_MODEL_TIER_ORDER,
 } from "../../utils/teamReviews";
+import { findLatestActionableCommentReviewer } from "../../utils/prWorktreeActions";
 import { formatElapsed } from "../../utils/format";
 
 const TONE_STYLE: Record<
@@ -61,6 +63,7 @@ interface ZenOutgoingReviewCardProps {
   ) => void;
   onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
   onDismissCard: (item: ReviewRequestWithAssignments) => void;
+  onRequestCommentFix: (item: ReviewRequestWithAssignments) => void;
 }
 
 export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
@@ -71,12 +74,15 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
   onRerequest,
   onCancel,
   onDismissCard,
+  onRequestCommentFix,
 }: ZenOutgoingReviewCardProps) {
   const [tierPickerReviewer, setTierPickerReviewer] = useState<string | null>(
     null
   );
   const { request, assignments } = item;
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
+  const actionableCommentReviewer =
+    findLatestActionableCommentReviewer(assignments);
 
   return (
     <div
@@ -131,6 +137,18 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {actionableCommentReviewer && (
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={() => onRequestCommentFix(item)}
+              title={`@${actionableCommentReviewer.reviewer_id} 리뷰 코멘트를 Quick Dispatch로 AI에게 전달 (터미널 미오픈)`}
+              className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
+            >
+              <MessageSquareText className="w-3 h-3" />
+              <span>AI 코멘트 반영</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={busyKey !== null}

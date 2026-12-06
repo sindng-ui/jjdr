@@ -24,6 +24,11 @@ import {
   normalizeRepoKey,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
+import {
+  buildReviewCommentFixPrompt,
+  findLatestActionableCommentReviewer,
+  findWorktreeMatchForPr,
+} from "../../utils/prWorktreeActions";
 import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
 
 interface ZenOutgoingReviewsColumnProps {
@@ -193,6 +198,35 @@ export const ZenOutgoingReviewsColumn = React.memo(
       [projects, setReviewPickerTarget, showToast]
     );
 
+    const handleRequestCommentFix = useCallback(
+      (item: ReviewRequestWithAssignments) => {
+        const reviewer = findLatestActionableCommentReviewer(item.assignments);
+        if (!reviewer) return;
+        const { computed } = useAppStore.getState();
+        const match = findWorktreeMatchForPr(
+          item.request.repo_url,
+          item.request.head_branch,
+          computed.matrixLanes,
+          computed.allSessions
+        );
+        const project = match?.projectId
+          ? projects.find((p) => p.id === match.projectId) ?? null
+          : findProjectForReview(item, projects);
+        const prompt = buildReviewCommentFixPrompt(
+          item.request.pr_number,
+          item.request.pr_url,
+          reviewer.reviewer_id
+        );
+        useUiStore.getState().openQuickDispatch({
+          projectId: project?.id ?? undefined,
+          worktreePath: match?.worktreePath ?? undefined,
+          initialPrompt: prompt,
+          heading: `PR #${item.request.pr_number} 리뷰 코멘트 반영 (@${reviewer.reviewer_id})`,
+        });
+      },
+      [projects]
+    );
+
     const totalCount = activeReviews.length + completedReviews.length;
 
     return (
@@ -276,6 +310,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                       onRerequest={handleRerequest}
                       onCancel={handleCancel}
                       onDismissCard={handleDismissCard}
+                      onRequestCommentFix={handleRequestCommentFix}
                     />
                   ))}
                 </div>
@@ -334,6 +369,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                           onRerequest={handleRerequest}
                           onCancel={handleCancel}
                           onDismissCard={handleDismissCard}
+                          onRequestCommentFix={handleRequestCommentFix}
                         />
                       ))}
                     </div>

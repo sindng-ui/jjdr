@@ -12,7 +12,6 @@ import {
   cancelAutoReviewJob,
   rerunAutoReviewAsRereview,
 } from "../../services/tauriBridge";
-import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { ZenIncomingReviewCard } from "./ZenIncomingReviewCard";
 
@@ -22,7 +21,7 @@ interface ZenIncomingReviewsColumnProps {
   completedTodayCount: number;
   historyOpen: boolean;
   onToggleHistory: () => void;
-  onPeekTerminal: (address: string) => void;
+  receivingOff?: boolean;
 }
 
 function prKeyForJob(job: AutoReviewJob): string {
@@ -36,31 +35,13 @@ export const ZenIncomingReviewsColumn = React.memo(
     completedTodayCount,
     historyOpen,
     onToggleHistory,
-    onPeekTerminal,
+    receivingOff = false,
   }: ZenIncomingReviewsColumnProps) {
     const showToast = useUiStore((s) => s.showToast);
     const setMarkdownViewerTarget = useUiStore((s) => s.setMarkdownViewerTarget);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [rerunningId, setRerunningId] = useState<string | null>(null);
     const [clearingHistory, setClearingHistory] = useState(false);
-
-    // Subscribe only to a primitive key of live matching terminal addresses on active jobs so streaming terminal output causes ZERO re-renders
-    const liveReviewTerminalsKey = useAppStore((s) => {
-      if (activeJobs.length === 0) return "";
-      let key = "";
-      for (const job of activeJobs) {
-        const addr = job.terminal_address;
-        if (addr && s.terminals[addr]?.state === "live") {
-          key += `${addr}\0`;
-        }
-      }
-      return key;
-    });
-
-    const liveReviewTerminalSet = useMemo(() => {
-      if (!liveReviewTerminalsKey) return new Set<string>();
-      return new Set(liveReviewTerminalsKey.split("\0").filter(Boolean));
-    }, [liveReviewTerminalsKey]);
 
     const inFlightPrKeys = useMemo(() => {
       const set = new Set<string>();
@@ -216,19 +197,35 @@ export const ZenIncomingReviewsColumn = React.memo(
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+          {receivingOff && (
+            <div
+              className="rounded-xl px-3 py-2 text-[11px] leading-snug"
+              style={{
+                background: "var(--warn-soft)",
+                border: "1px solid var(--warn-border)",
+                color: "var(--warn-fg)",
+              }}
+            >
+              <strong>Receiving OFF</strong> · 나에게 온 신규 리뷰는 받지 않고 리뷰 요청(Outgoing)만 사용 중입니다. 이미 진행 중인 리뷰는 끝까지 완료됩니다.
+            </div>
+          )}
           {totalCount === 0 ? (
             <div className="py-10 px-4 text-center space-y-2">
               <p
                 className="text-xs font-semibold"
                 style={{ color: "var(--text-secondary)" }}
               >
-                현재 진행 중이거나 대기 중인 자동 리뷰가 없습니다
+                {receivingOff
+                  ? "현재 자동 리뷰 수신이 꺼져 있습니다 (Receiving OFF)"
+                  : "현재 진행 중이거나 대기 중인 자동 리뷰가 없습니다"}
               </p>
               <p
                 className="text-[11px]"
                 style={{ color: "var(--text-muted)" }}
               >
-                팀원이 리뷰를 요청하면 이곳과 Zen Inbox에 실시간으로 표시됩니다.
+                {receivingOff
+                  ? "상단 Receiving ON을 누르면 그 시점 이후 요청되는 PR부터 자동 리뷰합니다."
+                  : "팀원이 리뷰를 요청하면 이곳과 Zen Inbox에 실시간으로 표시됩니다."}
               </p>
             </div>
           ) : (
@@ -255,18 +252,11 @@ export const ZenIncomingReviewsColumn = React.memo(
                     <ZenIncomingReviewCard
                       key={job.request_id}
                       job={job}
-                      liveTerminalAddr={
-                        job.terminal_address &&
-                        liveReviewTerminalSet.has(job.terminal_address)
-                          ? job.terminal_address
-                          : null
-                      }
                       isBusy={busyId === job.request_id || clearingHistory}
                       isRerunning={rerunningId === job.request_id}
                       hasInFlightForSamePr={inFlightPrKeys.has(
                         prKeyForJob(job)
                       )}
-                      onPeekTerminal={onPeekTerminal}
                       onOpenReport={handleOpenReport}
                       onAck={handleAck}
                       onRerunAsRereview={handleRerunAsRereview}
@@ -323,13 +313,11 @@ export const ZenIncomingReviewsColumn = React.memo(
                         <ZenIncomingReviewCard
                           key={job.request_id}
                           job={job}
-                          liveTerminalAddr={null}
                           isBusy={busyId === job.request_id || clearingHistory}
                           isRerunning={rerunningId === job.request_id}
                           hasInFlightForSamePr={inFlightPrKeys.has(
                             prKeyForJob(job)
                           )}
-                          onPeekTerminal={onPeekTerminal}
                           onOpenReport={handleOpenReport}
                           onAck={handleAck}
                           onRerunAsRereview={handleRerunAsRereview}

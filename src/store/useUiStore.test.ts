@@ -91,21 +91,21 @@ describe("useUiStore Zen view transitions", () => {
     store.setViewMode("radar");
     store.setSettingsOpen(true);
 
-    // Jumping from Settings -> Zen Reviews Settings closes SettingsModal and opens full-width workspace
+    // Jumping from Settings -> Reviews Settings closes SettingsModal and opens full-width workspace
     store.openZenReviewSettings();
-    expect(useUiStore.getState().viewMode).toBe("zen");
-    expect(useUiStore.getState().zenModeTab).toBe("reviews");
+    expect(useUiStore.getState().viewMode).toBe("reviews");
     expect(useUiStore.getState().zenReviewSettingsOpen).toBe(true);
     expect(useUiStore.getState().settingsOpen).toBe(false);
 
-    // Closing workspace returns to Reviews board without leaving Reviews tab
+    // Closing workspace returns to Reviews board without leaving Reviews view
     store.setZenReviewSettingsOpen(false);
-    expect(useUiStore.getState().zenModeTab).toBe("reviews");
+    expect(useUiStore.getState().viewMode).toBe("reviews");
     expect(useUiStore.getState().zenReviewSettingsOpen).toBe(false);
 
-    // Leaving Reviews tab via returnToZenInbox also closes review settings
+    // Leaving Reviews via returnToZenInbox returns to Zen inbox and closes review settings
     store.setZenReviewSettingsOpen(true);
     store.returnToZenInbox();
+    expect(useUiStore.getState().viewMode).toBe("zen");
     expect(useUiStore.getState().zenModeTab).toBe("inbox");
     expect(useUiStore.getState().zenReviewSettingsOpen).toBe(false);
   });
@@ -166,9 +166,9 @@ describe("useUiStore Zen view transitions", () => {
     store.setAttachedAddress("zen-addr-1");
     expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
 
-    // Entering Zen Reviews closes the right pane immediately
+    // Entering Reviews closes the right pane immediately
     store.openZenReviews();
-    expect(useUiStore.getState().zenModeTab).toBe("reviews");
+    expect(useUiStore.getState().viewMode).toBe("reviews");
     expect(useUiStore.getState().attachedAddress).toBeNull();
     expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
 
@@ -185,9 +185,33 @@ describe("useUiStore Zen view transitions", () => {
 
     // Leaving Reviews allows opening drawer again
     store.returnToZenInbox();
+    expect(useUiStore.getState().viewMode).toBe("zen");
+    expect(useUiStore.getState().zenModeTab).toBe("inbox");
     store.setAttachedAddress("zen-addr-3");
     expect(useUiStore.getState().attachedAddress).toBe("zen-addr-3");
     expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+  });
+
+  it("manages memory-only leftNavRailOpen, quickDispatchTarget, and recapModalOpen", () => {
+    const store = useUiStore.getState();
+    expect(store.leftNavRailOpen).toBe(true);
+    store.toggleLeftNavRail();
+    expect(useUiStore.getState().leftNavRailOpen).toBe(false);
+    store.setLeftNavRailOpen(true);
+    expect(useUiStore.getState().leftNavRailOpen).toBe(true);
+
+    store.openQuickDispatch({ projectId: "p1", initialPrompt: "fix bug" });
+    expect(useUiStore.getState().quickDispatchTarget).toEqual({
+      projectId: "p1",
+      initialPrompt: "fix bug",
+    });
+    store.closeQuickDispatch();
+    expect(useUiStore.getState().quickDispatchTarget).toBeNull();
+
+    store.setRecapModalOpen(true);
+    expect(useUiStore.getState().recapModalOpen).toBe(true);
+    store.setRecapModalOpen(false);
+    expect(useUiStore.getState().recapModalOpen).toBe(false);
   });
 
   it("caps zenRecentAckedAt, zenDismissedStamps, and lastSessionByCardKey to prevent unbounded RAM growth", () => {

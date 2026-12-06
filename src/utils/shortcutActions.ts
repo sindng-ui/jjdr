@@ -104,7 +104,7 @@ export async function openOrLaunchCard(
 export async function toggleSelectedTerminal(fromXterm: boolean) {
   const ui = useUiStore.getState();
 
-  if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
+  if (ui.viewMode === "reviews") {
     return;
   }
 
@@ -307,14 +307,30 @@ export function buildActionableCardList(): ActionableCardItem[] {
   return [...needs, ...ready];
 }
 
-export function jumpToNextActionable(delta: 1 | -1 = 1) {
-  const actionable = buildActionableCardList();
+export function jumpToNextActionable(
+  delta: 1 | -1 = 1,
+  bucketFilter?: "needs_you" | "ready"
+) {
+  const allActionable = buildActionableCardList();
+  const actionable = bucketFilter
+    ? allActionable.filter((item) => item.bucket === bucketFilter)
+    : allActionable;
   if (actionable.length === 0) {
-    useUiStore.getState().showToast("확인할 작업이 없습니다!", "success");
+    const emptyMsg =
+      bucketFilter === "needs_you"
+        ? "승인 대기 작업이 없습니다!"
+        : bucketFilter === "ready"
+        ? "완료된 작업이 없습니다!"
+        : "확인할 작업이 없습니다!";
+    useUiStore.getState().showToast(emptyMsg, "success");
     return;
   }
 
-  const ui = useUiStore.getState();
+  let ui = useUiStore.getState();
+  if (ui.viewMode === "reviews") {
+    ui.setViewMode("radar");
+    ui = useUiStore.getState();
+  }
   const curIdx = actionable.findIndex(
     (item) =>
       (ui.selectedCardKey && item.cardKey === ui.selectedCardKey) ||

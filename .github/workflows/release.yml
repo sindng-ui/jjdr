@@ -91,16 +91,20 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Sync tauri.conf.json Version with package.json
+      - name: Verify tauri.conf.json Version Source
         run: |
           node -e "
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
             const tauriPath = './src-tauri/tauri.conf.json';
             const tauriConf = JSON.parse(fs.readFileSync(tauriPath, 'utf8'));
-            tauriConf.version = pkg.version;
-            fs.writeFileSync(tauriPath, JSON.stringify(tauriConf, null, 2) + '\n');
-            console.log('Updated tauri.conf.json version to:', pkg.version);
+            if (String(tauriConf.version || '').endsWith('package.json')) {
+              console.log('tauri.conf.json reads version directly from package.json:', pkg.version);
+            } else {
+              tauriConf.version = pkg.version;
+              fs.writeFileSync(tauriPath, JSON.stringify(tauriConf, null, 2) + '\n');
+              console.log('Synced tauri.conf.json version to:', pkg.version);
+            }
           "
 
       - name: Install Frontend Dependencies

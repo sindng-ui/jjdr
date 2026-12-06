@@ -20,6 +20,8 @@ export type BlockingModalState = Pick<
   | "contextMenu"
 > & {
   reviewCommentAlerts?: UiStoreState["reviewCommentAlerts"];
+  quickDispatchTarget?: UiStoreState["quickDispatchTarget"];
+  recapModalOpen?: UiStoreState["recapModalOpen"];
 };
 
 /**
@@ -44,6 +46,8 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.codeViewerTarget ||
       ui.reviewPickerTarget ||
       ui.manualReviewModalOpen ||
+      ui.quickDispatchTarget ||
+      ui.recapModalOpen ||
       ui.contextMenu
   );
 }

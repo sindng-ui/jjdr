@@ -8,9 +8,16 @@ import type {
 import type { TabSplitEntry, TerminalSlot } from "../utils/terminalSplit";
 import type { AutoReviewTimeoutAlert } from "../utils/autoReviewTimeout";
 
-export type ViewMode = "radar" | "queue" | "zen";
-export type ZenModeTab = "inbox" | "dispatch" | "reviews";
+export type ViewMode = "radar" | "queue" | "zen" | "reviews";
+export type ZenModeTab = "inbox" | "dispatch";
 export type ZenDispatchStep = "pick_project" | "pick_action" | "browse_worker";
+
+export interface QuickDispatchTarget {
+  projectId?: string;
+  worktreePath?: string;
+  initialPrompt?: string;
+  heading?: string;
+}
 
 export interface ZenHiredSoloState {
   cardKey: string;
@@ -129,6 +136,9 @@ export interface UiStoreState {
   alwaysOnTop: boolean;
   uiZoomFactor: number;
   viewMode: ViewMode;
+  leftNavRailOpen: boolean;
+  quickDispatchTarget: QuickDispatchTarget | null;
+  recapModalOpen: boolean;
   radarNavWidthPx: number;
   radarQuietStandby: boolean;
   activeGroup: string;
@@ -190,6 +200,11 @@ export interface UiStoreState {
 
   setUiZoomFactor: (factor: number) => void;
   setViewMode: (mode: ViewMode) => void;
+  setLeftNavRailOpen: (open: boolean) => void;
+  toggleLeftNavRail: () => void;
+  openQuickDispatch: (target?: QuickDispatchTarget) => void;
+  closeQuickDispatch: () => void;
+  setRecapModalOpen: (open: boolean) => void;
   setRadarNavWidthPx: (widthPx: number) => void;
   setRadarQuietStandby: (enabled: boolean) => void;
   toggleRadarQuietStandby: () => void;

@@ -349,17 +349,14 @@ export function useGlobalShortcuts() {
           return;
         }
         if (k === "r" || e.code === "KeyR") {
-          const teamEnabled = useAppStore.getState().settings.team?.enabled ?? false;
-          if (teamEnabled) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
-              ui.returnToZenInbox();
-            } else {
-              ui.openZenReviews();
-            }
-            return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (ui.viewMode === "reviews") {
+            ui.returnToZenInbox();
+          } else {
+            ui.openZenReviews();
           }
+          return;
         }
         if (k === "d" || e.code === "KeyD") {
           e.preventDefault();
@@ -367,10 +364,7 @@ export function useGlobalShortcuts() {
           if (ui.viewMode !== "zen") {
             ui.setViewMode("zen");
             ui.returnToZenInbox();
-          } else if (
-            ui.zenModeTab === "dispatch" ||
-            ui.zenModeTab === "reviews"
-          ) {
+          } else if (ui.zenModeTab === "dispatch") {
             ui.returnToZenInbox();
           } else {
             ui.openZenDispatch();
@@ -465,6 +459,12 @@ export function useGlobalShortcuts() {
           ui.setViewMode("zen");
           return;
         }
+        if (k === "4" || e.code === "Digit4") {
+          e.preventDefault();
+          e.stopPropagation();
+          ui.openZenReviews();
+          return;
+        }
       }
 
       // 5. Escape: card grab -> context menu -> modals -> input blur -> close terminal -> clear search -> clear project filter (#9)
@@ -476,6 +476,14 @@ export function useGlobalShortcuts() {
         }
         if (ui.contextMenu) {
           ui.setContextMenu(null);
+          return;
+        }
+        if (ui.quickDispatchTarget) {
+          ui.closeQuickDispatch();
+          return;
+        }
+        if (ui.recapModalOpen) {
+          ui.setRecapModalOpen(false);
           return;
         }
         if (ui.manualReviewModalOpen) {
@@ -596,7 +604,7 @@ export function useGlobalShortcuts() {
           target.blur();
           return;
         }
-        if (!inXterm && ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
+        if (!inXterm && ui.viewMode === "reviews") {
           e.preventDefault();
           if (ui.zenReviewSettingsOpen) {
             ui.setZenReviewSettingsOpen(false);

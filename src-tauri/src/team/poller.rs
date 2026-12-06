@@ -409,7 +409,10 @@ impl GithubReviewPoller {
                     continue;
                 }
 
-                // B) Incoming PRs where I am requested as reviewer
+                // B) Incoming PRs where I am requested as reviewer (skipped when Receiving is OFF)
+                if team.auto_review_paused {
+                    continue;
+                }
                 let requested_me = pr.requested_reviewers.iter().any(|u| {
                     normalize_github_id(&u.login).as_deref() == Some(github_id.as_str())
                 });
@@ -417,10 +420,6 @@ impl GithubReviewPoller {
                     continue;
                 }
                 current_requested_prs.insert((repo_url.clone(), pr.number), pr.head.sha.clone());
-
-                if team.auto_review_paused {
-                    continue;
-                }
 
                 let is_baseline_skipped = self
                     .baseline
@@ -546,7 +545,11 @@ impl GithubReviewPoller {
             }
         }
 
-        if last_error.is_none() {
+        if team.auto_review_paused {
+            if let Ok(mut seen) = self.seen_requested_prs.lock() {
+                seen.clear();
+            }
+        } else if last_error.is_none() {
             self.reconcile_dropped_requested_prs(current_requested_prs, &github_id)
                 .await;
         }

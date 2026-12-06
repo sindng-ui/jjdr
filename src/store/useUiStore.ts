@@ -33,6 +33,7 @@ export type {
   EditWorktreeTarget,
   LaunchModalTarget,
   MarkdownViewerTarget,
+  QuickDispatchTarget,
   ReviewCommentAlert,
   ReviewPickerTarget,
   SettingsTabId,
@@ -98,15 +99,19 @@ function pickBoardFocus(s: UiStoreState): BoardFocusSnapshot {
   };
 }
 
-/** Snapshot radar/queue focus & drawer state when entering Zen, and restore it when leaving Zen. */
+function isBoardView(mode: ViewMode): boolean {
+  return mode === "radar" || mode === "queue";
+}
+
+/** Snapshot radar/queue focus & drawer state when leaving board views, and restore it when returning. */
 function transitionBoardFocus(
   s: UiStoreState,
   nextViewMode: ViewMode
 ): Partial<UiStoreState> {
-  if (nextViewMode === "zen" && s.viewMode !== "zen") {
+  if (!isBoardView(nextViewMode) && isBoardView(s.viewMode)) {
     return { savedBoardFocus: pickBoardFocus(s) };
   }
-  if (nextViewMode !== "zen" && s.viewMode === "zen" && s.savedBoardFocus) {
+  if (isBoardView(nextViewMode) && !isBoardView(s.viewMode) && s.savedBoardFocus) {
     return {
       ...s.savedBoardFocus,
       savedBoardFocus: null,
@@ -122,6 +127,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
   alwaysOnTop: readSavedAlwaysOnTop(),
   uiZoomFactor: readStoredUiZoom(),
   viewMode: "zen",
+  leftNavRailOpen: true,
+  quickDispatchTarget: null,
+  recapModalOpen: false,
   radarNavWidthPx: readStoredRadarNavWidth(),
   radarQuietStandby: readStoredRadarQuietStandby(),
   activeGroup: "All",
@@ -197,13 +205,31 @@ export const useUiStore = create<UiStoreState>((set) => ({
           zenHiringState: null,
         };
       }
+      if (viewMode === "reviews") {
+        return {
+          ...focusPatch,
+          viewMode,
+          startupReady: true,
+          zenReviewSettingsOpen:
+            s.viewMode === "reviews" ? s.zenReviewSettingsOpen : false,
+          zenHiredSolo: null,
+          zenHiringState: null,
+          attachedAddress: null,
+          terminalDrawerOpen: false,
+        };
+      }
       return {
         ...focusPatch,
         viewMode,
         startupReady: true,
-        zenReviewSettingsOpen: viewMode === "zen" ? s.zenReviewSettingsOpen : false,
+        zenReviewSettingsOpen: false,
       };
     }),
+  setLeftNavRailOpen: (leftNavRailOpen) => set({ leftNavRailOpen }),
+  toggleLeftNavRail: () => set((s) => ({ leftNavRailOpen: !s.leftNavRailOpen })),
+  openQuickDispatch: (target) => set({ quickDispatchTarget: target ?? {} }),
+  closeQuickDispatch: () => set({ quickDispatchTarget: null }),
+  setRecapModalOpen: (recapModalOpen) => set({ recapModalOpen }),
   setRadarNavWidthPx: (radarNavWidthPx) => {
     const clamped = clampRadarNavWidthPx(radarNavWidthPx);
     writeStoredRadarNavWidthDebounced(clamped);
@@ -287,11 +313,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setHoveredAddress: (hoveredAddress) => set({ hoveredAddress }),
   setAttachedAddress: (attachedAddress) =>
     set((s) => {
-      if (
-        attachedAddress !== null &&
-        s.viewMode === "zen" &&
-        s.zenModeTab === "reviews"
-      ) {
+      if (attachedAddress !== null && s.viewMode === "reviews") {
         return {
           attachedAddress: null,
           terminalDrawerOpen: false,
@@ -304,11 +326,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   setTerminalDrawerOpen: (terminalDrawerOpen) =>
     set((s) => {
-      if (
-        terminalDrawerOpen &&
-        s.viewMode === "zen" &&
-        s.zenModeTab === "reviews"
-      ) {
+      if (terminalDrawerOpen && s.viewMode === "reviews") {
         return {
           terminalDrawerOpen: false,
           attachedAddress: null,
@@ -321,7 +339,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   detachToEmptyDrawer: () =>
     set((s) => {
-      if (s.viewMode === "zen" && s.zenModeTab === "reviews") {
+      if (s.viewMode === "reviews") {
         return {
           attachedAddress: null,
           terminalDrawerOpen: false,
@@ -384,13 +402,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setZenModeTab: (zenModeTab) =>
     set((s) => ({
       zenModeTab,
-      zenReviewSettingsOpen:
-        zenModeTab === "reviews" ? s.zenReviewSettingsOpen : false,
+      zenReviewSettingsOpen: false,
       zenDispatchStep:
         zenModeTab === "dispatch" ? s.zenDispatchStep : "pick_project",
-      ...(zenModeTab === "reviews"
-        ? { attachedAddress: null, terminalDrawerOpen: false }
-        : {}),
     })),
   setZenReviewSettingsOpen: (zenReviewSettingsOpen) =>
     set({ zenReviewSettingsOpen }),
@@ -408,9 +422,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
     })),
   openZenReviews: () =>
     set((s) => ({
-      ...transitionBoardFocus(s, "zen"),
-      viewMode: "zen",
-      zenModeTab: "reviews",
+      ...transitionBoardFocus(s, "reviews"),
+      viewMode: "reviews",
       zenReviewSettingsOpen: false,
       zenHiredSolo: null,
       zenHiringState: null,
@@ -419,9 +432,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
     })),
   openZenReviewSettings: () =>
     set((s) => ({
-      ...transitionBoardFocus(s, "zen"),
-      viewMode: "zen",
-      zenModeTab: "reviews",
+      ...transitionBoardFocus(s, "reviews"),
+      viewMode: "reviews",
       zenReviewSettingsOpen: true,
       settingsOpen: false,
       zenHiredSolo: null,
@@ -437,14 +449,16 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setZenDispatchProjectId: (zenDispatchProjectId) =>
     set({ zenDispatchProjectId }),
   returnToZenInbox: () =>
-    set({
+    set((s) => ({
+      ...transitionBoardFocus(s, "zen"),
+      viewMode: "zen",
       zenModeTab: "inbox",
       zenReviewSettingsOpen: false,
       zenDispatchStep: "pick_project",
       zenDispatchProjectId: null,
       zenHiredSolo: null,
       zenHiringState: null,
-    }),
+    })),
   recordZenAcked: (cardKey, nowMs = Date.now()) =>
     set((s) => ({
       zenRecentAckedAt: capRecordEntries(

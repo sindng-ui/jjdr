@@ -1,13 +1,17 @@
 import React from "react";
 import {
+  ClipboardList,
   Command,
   DownloadCloud,
   FileSearch,
+  GitPullRequest,
   Inbox,
   Maximize2,
   Minimize2,
   Minus,
+  PanelLeftOpen,
   Pin,
+  Plus,
   Radar,
   RefreshCw,
   Search,
@@ -42,7 +46,7 @@ import {
   windowSetAlwaysOnTop,
   windowToggleCompanionSize,
 } from "../../services/tauriCompanionBridge";
-import { TopBarPrPulse } from "./TopBarPrPulse";
+import { TopBarStatusCapsule } from "./TopBarStatusCapsule";
 
 export const TopStatusBar = React.memo(function TopStatusBar() {
   const counts = useAppStore((s) => s.computed.globalCounts);
@@ -54,6 +58,11 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
 
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
+  const openZenReviews = useUiStore((s) => s.openZenReviews);
+  const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
+  const toggleLeftNavRail = useUiStore((s) => s.toggleLeftNavRail);
+  const openQuickDispatch = useUiStore((s) => s.openQuickDispatch);
+  const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
   const companionMode = useUiStore((s) => s.companionMode);
   const alwaysOnTop = useUiStore((s) => s.alwaysOnTop);
   const setAlwaysOnTop = useUiStore((s) => s.setAlwaysOnTop);
@@ -272,8 +281,22 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
       onDoubleClick={handleHeaderDoubleClick}
       className="h-14 pl-3.5 pr-2.5 flex items-center justify-between gap-3 shrink-0 select-none"
     >
-      {/* Left: Squircle Brand + Floating Status Capsule */}
+      {/* Left: Expand Rail (when collapsed) + Squircle Brand + Split Status Capsule */}
       <div className="flex items-center gap-2.5 min-w-0">
+        {!leftNavRailOpen && (
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={toggleLeftNavRail}
+            title="좌측 네비게이션 레일 펼치기"
+            aria-label="Expand Navigation Rail"
+            className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <PanelLeftOpen className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         <div className="flex items-center gap-2 pr-1.5">
           <div
             className="w-7 h-7 rounded-[10px] flex items-center justify-center shadow-sm shrink-0"
@@ -312,85 +335,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           </div>
         </div>
 
-        {/* Floating Pill Status Capsule */}
-        <button
-          onClick={() =>
-            viewMode === "zen"
-              ? useUiStore.getState().requestZenSkip()
-              : jumpToNextActionable()
-          }
-          title="다음 확인 필요한 세션으로 점프 (Ctrl+N)"
-          className="jjdr-pill flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-xs tabular-nums transition-colors cursor-pointer"
-        >
-          <span
-            className="inline-flex items-center gap-1.5"
-            style={{
-              color:
-                counts.needsYou > 0 ? "var(--action-fg)" : "var(--text-faint)",
-              fontWeight: counts.needsYou > 0 ? 600 : 400,
-            }}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                counts.needsYou > 0 ? "jjdr-dot-pulse" : ""
-              }`}
-              style={{
-                background:
-                  counts.needsYou > 0 ? "var(--action-fg)" : "var(--text-faint)",
-              }}
-            />
-            <span>{counts.needsYou}</span>
-            <span className="hidden sm:inline text-[11px] opacity-85">
-              Action
-            </span>
-          </span>
-
-          <span style={{ color: "var(--text-faint)", opacity: 0.4 }}>·</span>
-
-          <span
-            className="inline-flex items-center gap-1.5"
-            style={{
-              color:
-                counts.ready > 0 ? "var(--ready-fg)" : "var(--text-faint)",
-              fontWeight: counts.ready > 0 ? 600 : 400,
-            }}
-          >
-            <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{
-                background:
-                  counts.ready > 0 ? "var(--ready-fg)" : "var(--text-faint)",
-              }}
-            />
-            <span>{counts.ready}</span>
-            <span className="hidden sm:inline text-[11px] opacity-85">
-              Ready
-            </span>
-          </span>
-
-          <span style={{ color: "var(--text-faint)", opacity: 0.4 }}>·</span>
-
-          <span
-            className="inline-flex items-center gap-1.5"
-            style={{
-              color:
-                counts.running > 0 ? "var(--run-fg)" : "var(--text-faint)",
-              fontWeight: counts.running > 0 ? 500 : 400,
-            }}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                counts.running > 0 ? "jjdr-dot-pulse" : ""
-              }`}
-              style={{
-                background:
-                  counts.running > 0 ? "var(--run-fg)" : "var(--text-faint)",
-              }}
-            />
-            <span>{counts.running}</span>
-            <span className="hidden sm:inline text-[11px] opacity-85">Run</span>
-          </span>
-        </button>
+        {/* Split Interactive Status Capsule (Action / Ready / Run Popover) */}
+        <TopBarStatusCapsule />
 
         {hasActionable && (
           <button
@@ -478,52 +424,89 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
         </button>
       </div>
 
-      {/* Right: Pill View Switch + Circular Controls + Soft Frameless Window Controls */}
+      {/* Right: Fallback View Switch (when rail collapsed) + Circular Controls + Soft Frameless Window Controls */}
       <div data-no-drag="true" className="flex items-center gap-1.5">
-        <div className="jjdr-pill flex items-center rounded-full p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setViewMode("radar")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full transition-colors cursor-pointer ${
-              viewMode === "radar" ? "jjdr-pill-active font-semibold" : ""
-            }`}
-            style={
-              viewMode === "radar" ? undefined : { color: "var(--text-muted)" }
-            }
-            title="전체 프로젝트·Worktree 레이더 (Ctrl+1)"
-          >
-            <Radar className="w-3.5 h-3.5" />
-            Radar
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("queue")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full transition-colors cursor-pointer ${
-              viewMode === "queue" ? "jjdr-pill-active font-semibold" : ""
-            }`}
-            style={
-              viewMode === "queue" ? undefined : { color: "var(--text-muted)" }
-            }
-            title="할 일 우선순위 인박스 (Ctrl+2)"
-          >
-            <Inbox className="w-3.5 h-3.5" />
-            Queue
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("zen")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full transition-colors cursor-pointer ${
-              viewMode === "zen" ? "jjdr-pill-active font-semibold" : ""
-            }`}
-            style={
-              viewMode === "zen" ? undefined : { color: "var(--text-muted)" }
-            }
-            title="Zen 모드 · 최상단 1장만 집중 (Ctrl+3)"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Zen
-          </button>
-        </div>
+        {!leftNavRailOpen && (
+          <>
+            <div className="jjdr-pill flex items-center rounded-full p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setViewMode("radar")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                  viewMode === "radar" ? "jjdr-pill-active font-semibold" : ""
+                }`}
+                style={
+                  viewMode === "radar" ? undefined : { color: "var(--text-muted)" }
+                }
+                title="전체 프로젝트·Worktree 레이더 (Ctrl+1)"
+              >
+                <Radar className="w-3.5 h-3.5" />
+                Radar
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("queue")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                  viewMode === "queue" ? "jjdr-pill-active font-semibold" : ""
+                }`}
+                style={
+                  viewMode === "queue" ? undefined : { color: "var(--text-muted)" }
+                }
+                title="할 일 우선순위 인박스 (Ctrl+2)"
+              >
+                <Inbox className="w-3.5 h-3.5" />
+                Queue
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("zen")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                  viewMode === "zen" ? "jjdr-pill-active font-semibold" : ""
+                }`}
+                style={
+                  viewMode === "zen" ? undefined : { color: "var(--text-muted)" }
+                }
+                title="Zen 모드 · 최상단 1장만 집중 (Ctrl+3)"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Zen
+              </button>
+              <button
+                type="button"
+                onClick={() => openZenReviews()}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                  viewMode === "reviews" ? "jjdr-pill-active font-semibold" : ""
+                }`}
+                style={
+                  viewMode === "reviews" ? undefined : { color: "var(--text-muted)" }
+                }
+                title="PR Reviews 대시보드 (Ctrl+4)"
+              >
+                <GitPullRequest className="w-3.5 h-3.5" />
+                Reviews
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => openQuickDispatch()}
+              title="새 AI 작업 즉시 출동 (Quick Dispatch)"
+              className="jjdr-primary-btn h-8 w-8 inline-flex items-center justify-center rounded-full cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRecapModalOpen(true)}
+              title="Daily Recap · 오늘의 업무 일보"
+              className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
 
         <button
           type="button"
@@ -579,8 +562,6 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           </button>
         )}
 
-        <TopBarPrPulse />
-
         <button
           type="button"
           onClick={() => void handleToggleAlwaysOnTop()}
@@ -612,15 +593,17 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          title="Settings, Themes & Prompt Presets"
-          className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <Settings className="w-3.5 h-3.5" />
-        </button>
+        {!leftNavRailOpen && (
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings, Themes & Prompt Presets"
+            className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         {/* Subtle divider + Soft Circular Frameless Window Controls */}
         <div

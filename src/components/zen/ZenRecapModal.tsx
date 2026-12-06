@@ -12,6 +12,7 @@ import { useUiStore } from "../../store/useUiStore";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import {
   buildDailyRecapMarkdown,
+  collectTodayPrReviewRecap,
   enrichRecapEntries,
   getRecapDateKey,
   getYesterdayDateKey,
@@ -36,6 +37,8 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
 }: ZenRecapModalProps) {
   const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
   const worktreeMeta = useAppStore((s) => s.worktreeMeta);
+  const authoredReviews = useAppStore((s) => s.authoredReviews);
+  const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
   const showToast = useUiStore((s) => s.showToast);
 
   const todayKey = getRecapDateKey();
@@ -90,6 +93,14 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
     [activeLog, matrixLanes, worktreeMeta, isToday]
   );
 
+  const todayPrReviews = useMemo(
+    () =>
+      isToday
+        ? collectTodayPrReviewRecap(authoredReviews, autoReviewJobs, selectedDate)
+        : [],
+    [isToday, authoredReviews, autoReviewJobs, selectedDate]
+  );
+
   const mvp = useMemo(() => pickDailyMvp(entries), [entries]);
   const mvpPersona = useMemo(
     () => (mvp ? getWorkerPersona(mvp.normWtPath) : null),
@@ -126,7 +137,8 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
       selectedDate,
       entries,
       { cleared: totalCleared, dispatched: totalDispatched },
-      format
+      format,
+      todayPrReviews
     );
     try {
       await navigator.clipboard.writeText(md);

@@ -15,50 +15,19 @@ import {
   sendTerminalKeys,
   sendTerminalText,
 } from "../../services/tauriBridge";
-import { cardKeyForSession, isPlainShellSession } from "../../utils/worktreeSessions";
-import { normalizePath } from "../../workers/dashboardLogic";
+import {
+  buildReviewCommentFixPrompt,
+  findWorktreeMatchForPr,
+} from "../../utils/prWorktreeActions";
 
 function findMatchingWorktreeTarget(alert: ReviewCommentAlert) {
   const { computed } = useAppStore.getState();
-  const normBranch = alert.headBranch.trim().toLowerCase();
-  const repoLeaf = alert.repoUrl.split("/").pop()?.toLowerCase() ?? "";
-
-  // 1. Prefer live AI session on the exact head branch (and matching repo name if multiple)
-  const branchMatches = computed.allSessions.filter(
-    (s) =>
-      s.terminal.state === "live" &&
-      s.branch.trim().toLowerCase() === normBranch
+  return findWorktreeMatchForPr(
+    alert.repoUrl,
+    alert.headBranch,
+    computed.matrixLanes,
+    computed.allSessions
   );
-  const scoredSession =
-    branchMatches.find(
-      (s) =>
-        !isPlainShellSession(s) &&
-        repoLeaf &&
-        s.projectName.toLowerCase().includes(repoLeaf)
-    ) ??
-    branchMatches.find((s) => !isPlainShellSession(s)) ??
-    branchMatches[0] ??
-    null;
-
-  if (scoredSession) {
-    return {
-      session: scoredSession,
-      cardKey: cardKeyForSession(scoredSession),
-    };
-  }
-
-  // 2. Fallback: find matching worktree cell even if no live AI session is currently running
-  for (const lane of computed.matrixLanes) {
-    for (const cell of lane.cells) {
-      if (cell.worktree.branch.trim().toLowerCase() === normBranch) {
-        return {
-          session: null,
-          cardKey: `wt::${lane.project.id}::${normalizePath(cell.worktree.path)}`,
-        };
-      }
-    }
-  }
-  return null;
 }
 
 /**
@@ -110,17 +79,31 @@ export const ReviewCommentAlertModal = React.memo(
       }
 
       const ui = useUiStore.getState();
+      const prompt = buildReviewCommentFixPrompt(
+        current.prNumber,
+        current.prUrl,
+        current.reviewerId
+      );
+
+      // In Reviews view, never open the right terminal drawer — route through Quick Dispatch pre-fill
+      if (ui.viewMode === "reviews") {
+        ui.openQuickDispatch({
+          projectId: target.projectId ?? undefined,
+          worktreePath: target.worktreePath,
+          initialPrompt: prompt,
+          heading: `PR #${current.prNumber} 리뷰 코멘트 반영 (@${current.reviewerId})`,
+        });
+        dismissAlert(current.id);
+        return;
+      }
+
       if (target.session) {
         setSendingFix(true);
         try {
-          const prompt = `PR #${current.prNumber} (${current.prUrl})에 @${current.reviewerId}님이 리뷰 코멘트를 등록했습니다. GitHub PR 리뷰 코멘트(gh pr view ${current.prNumber} --comments / gh api)를 확인하고 지적된 항목을 검토해 코드 수정 및 테스트를 진행해줘.`;
           await sendTerminalText(target.session.address, prompt, true);
           await new Promise<void>((resolve) => setTimeout(resolve, 90));
           await sendTerminalKeys(target.session.address, ["enter"]);
           ui.recordTerminalSubmit(target.session.address);
-          if (ui.viewMode === "zen" && ui.zenModeTab === "reviews") {
-            ui.setViewMode("radar");
-          }
           ui.setSelectedCardKey(target.cardKey);
           ui.setSelectedAddress(target.session.address);
           ui.setAttachedAddress(target.session.address);

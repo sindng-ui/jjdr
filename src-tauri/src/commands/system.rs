@@ -69,16 +69,11 @@ pub async fn save_settings(
     mut settings: AppSettings,
 ) -> Result<(), String> {
     let prev_team = state.store.get_settings().await.team;
-    let newly_enabled = !prev_team.enabled && settings.team.enabled;
-    if newly_enabled {
-        settings.team.enabled_since_ms = Some(chrono::Utc::now().timestamp_millis());
-    } else if !settings.team.enabled {
-        settings.team.enabled_since_ms = None;
-    } else if settings.team.enabled_since_ms.is_none() {
-        settings.team.enabled_since_ms = prev_team
-            .enabled_since_ms
-            .or_else(|| Some(chrono::Utc::now().timestamp_millis()));
-    }
+    let newly_enabled = crate::store::team_settings::apply_receiving_cutoff_transition(
+        &prev_team,
+        &mut settings.team,
+        chrono::Utc::now().timestamp_millis(),
+    );
 
     let symbol_enabled = settings.symbol_index_enabled;
     state.store.save_settings(&state.herdr, settings).await;

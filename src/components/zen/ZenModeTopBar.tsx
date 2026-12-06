@@ -1,5 +1,5 @@
 import React from "react";
-import { GitPullRequest, Inbox, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
+import { Inbox, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
 import type { ZenModeTab } from "../../store/useUiStore";
 import type { ZenCardStyle } from "../../utils/zenQueue";
 import type { ChillBackdropConfig } from "../../utils/zenChillBackdrop";
@@ -7,11 +7,8 @@ import { ZenChillBackdropPicker } from "./ZenChillBackdropPicker";
 
 interface ZenModeTopBarProps {
   zenModeTab: ZenModeTab;
-  teamEnabled: boolean;
   actionableCount: number;
   totalDispatchAvailable: number;
-  reviewBadgeCount: number;
-  reviewHasAttention: boolean;
   styleMode: ZenCardStyle;
   isAllClearStage: boolean;
   chillConfig: ChillBackdropConfig;
@@ -21,7 +18,6 @@ interface ZenModeTopBarProps {
   clearedToday: number;
   onSelectInbox: () => void;
   onSelectDispatch: () => void;
-  onSelectReviews: () => void;
   onChangeStyle: (style: ZenCardStyle) => void;
   onChangeChillConfig: (next: ChillBackdropConfig) => void;
   onTogglePeekScenery: () => void;
@@ -32,11 +28,8 @@ interface ZenModeTopBarProps {
 
 export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   zenModeTab,
-  teamEnabled,
   actionableCount,
   totalDispatchAvailable,
-  reviewBadgeCount,
-  reviewHasAttention,
   styleMode,
   isAllClearStage,
   chillConfig,
@@ -46,7 +39,6 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   clearedToday,
   onSelectInbox,
   onSelectDispatch,
-  onSelectReviews,
   onChangeStyle,
   onChangeChillConfig,
   onTogglePeekScenery,
@@ -56,7 +48,6 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
 }: ZenModeTopBarProps) {
   const isInbox = zenModeTab === "inbox";
   const isDispatch = zenModeTab === "dispatch";
-  const isReviews = zenModeTab === "reviews";
 
   return (
     <div className="relative z-20 flex items-center justify-between gap-2 flex-wrap shrink-0 select-none">
@@ -109,70 +100,38 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
               </span>
             )}
           </button>
-
-          {teamEnabled && (
-            <button
-              type="button"
-              onClick={onSelectReviews}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full cursor-pointer transition-colors ${
-                isReviews ? "jjdr-pill-active font-bold" : ""
-              }`}
-              style={isReviews ? undefined : { color: "var(--text-muted)" }}
-              title="Team PR Reviews Dashboard (Ctrl+Shift+R · Esc returns to Inbox)"
-            >
-              <GitPullRequest className="w-3.5 h-3.5" />
-              <span>Reviews</span>
-              {reviewBadgeCount > 0 && (
-                <span
-                  className="text-[10px] font-mono-code px-1.5 py-0.2 rounded-full"
-                  style={{
-                    background: reviewHasAttention
-                      ? "var(--warn-soft)"
-                      : "var(--run-soft)",
-                    color: reviewHasAttention
-                      ? "var(--warn-fg)"
-                      : "var(--run-fg)",
-                  }}
-                >
-                  {reviewBadgeCount}
-                </span>
-              )}
-            </button>
-          )}
         </div>
 
-        {!isReviews && (
-          <div className="jjdr-pill inline-flex items-center rounded-full p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => onChangeStyle("holo_stamp")}
-              className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
-                styleMode === "holo_stamp" ? "jjdr-pill-active font-semibold" : ""
-              }`}
-              style={
-                styleMode === "holo_stamp"
-                  ? undefined
-                  : { color: "var(--text-muted)" }
-              }
-            >
-              Holo + Lever
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeStyle("gacha_dial")}
-              className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
-                styleMode === "gacha_dial" ? "jjdr-pill-active font-semibold" : ""
-              }`}
-              style={
-                styleMode === "gacha_dial"
-                  ? undefined
-                  : { color: "var(--text-muted)" }
-              }
-            >
-              Gacha Dial
-            </button>
-          </div>
-        )}
+        <div className="jjdr-pill inline-flex items-center rounded-full p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => onChangeStyle("holo_stamp")}
+            className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+              styleMode === "holo_stamp" ? "jjdr-pill-active font-semibold" : ""
+            }`}
+            style={
+              styleMode === "holo_stamp"
+                ? undefined
+                : { color: "var(--text-muted)" }
+            }
+          >
+            Holo + Lever
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeStyle("gacha_dial")}
+            className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+              styleMode === "gacha_dial" ? "jjdr-pill-active font-semibold" : ""
+            }`}
+            style={
+              styleMode === "gacha_dial"
+                ? undefined
+                : { color: "var(--text-muted)" }
+            }
+          >
+            Gacha Dial
+          </button>
+        </div>
       </div>
 
       <div className="flex items-center gap-2">
