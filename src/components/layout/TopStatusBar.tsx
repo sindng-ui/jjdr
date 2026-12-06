@@ -4,7 +4,10 @@ import {
   DownloadCloud,
   FileSearch,
   Inbox,
+  Maximize2,
+  Minimize2,
   Minus,
+  Pin,
   Radar,
   RefreshCw,
   Search,
@@ -31,6 +34,15 @@ import {
   DEFAULT_UI_ZOOM,
   formatUiZoomPercent,
 } from "../../utils/uiZoom";
+import {
+  readSavedFullWindowSize,
+  writeSavedFullWindowSize,
+} from "../../utils/companionLayout";
+import {
+  windowSetAlwaysOnTop,
+  windowToggleCompanionSize,
+} from "../../services/tauriCompanionBridge";
+import { TopBarPrPulse } from "./TopBarPrPulse";
 
 export const TopStatusBar = React.memo(function TopStatusBar() {
   const counts = useAppStore((s) => s.computed.globalCounts);
@@ -42,6 +54,9 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
 
   const viewMode = useUiStore((s) => s.viewMode);
   const setViewMode = useUiStore((s) => s.setViewMode);
+  const companionMode = useUiStore((s) => s.companionMode);
+  const alwaysOnTop = useUiStore((s) => s.alwaysOnTop);
+  const setAlwaysOnTop = useUiStore((s) => s.setAlwaysOnTop);
   const activeGroup = useUiStore((s) => s.activeGroup);
   const setActiveGroup = useUiStore((s) => s.setActiveGroup);
   const searchQuery = useUiStore((s) => s.searchQuery);
@@ -54,6 +69,38 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const uiZoomFactor = useUiStore((s) => s.uiZoomFactor);
   const setUiZoomFactor = useUiStore((s) => s.setUiZoomFactor);
   const showToast = useUiStore((s) => s.showToast);
+
+  const handleToggleAlwaysOnTop = async () => {
+    const next = !alwaysOnTop;
+    try {
+      const applied = await windowSetAlwaysOnTop(next);
+      setAlwaysOnTop(applied);
+      showToast(
+        applied ? "항상 위 고정됨" : "항상 위 해제됨",
+        "info",
+        1100
+      );
+    } catch {
+      showToast("항상 위 전환 실패", "error");
+    }
+  };
+
+  const handleToggleCompanion = async () => {
+    const targetCompanion = !companionMode;
+    try {
+      if (targetCompanion) {
+        const prev = await windowToggleCompanionSize(true);
+        if (prev.width >= 960 && prev.height >= 620) {
+          writeSavedFullWindowSize(prev);
+        }
+      } else {
+        const saved = readSavedFullWindowSize();
+        await windowToggleCompanionSize(false, saved.width, saved.height);
+      }
+    } catch {
+      showToast("창 크기 전환 실패", "error");
+    }
+  };
 
   const handleRefreshGit = async () => {
     try {
@@ -145,6 +192,79 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
     if (e.button !== 0 || isInteractiveHeaderChild(e.target)) return;
     void windowToggleMaximize();
   };
+
+  if (companionMode) {
+    return (
+      <header
+        onPointerDown={handleHeaderPointerDown}
+        onDoubleClick={() => void handleToggleCompanion()}
+        className="h-11 px-3 flex items-center justify-between gap-2 shrink-0 select-none"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <div
+            className="w-6 h-6 rounded-[8px] flex items-center justify-center shrink-0"
+            style={{ background: "var(--brand-bg)" }}
+          >
+            <BrandMascotIcon size={17} />
+          </div>
+          <span
+            className="font-bold text-xs tracking-tight shrink-0"
+            style={{ color: "var(--text-primary)" }}
+          >
+            jjdr
+          </span>
+          <div className="flex items-center gap-1.5 text-[11px] font-mono-code tabular-nums">
+            {counts.needsYou > 0 && (
+              <span style={{ color: "var(--action-fg)" }}>● {counts.needsYou}</span>
+            )}
+            {counts.ready > 0 && (
+              <span style={{ color: "var(--ready-fg)" }}>● {counts.ready}</span>
+            )}
+            <span style={{ color: "var(--run-fg)" }}>● {counts.running}</span>
+          </div>
+        </div>
+
+        <div data-no-drag="true" className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void handleToggleAlwaysOnTop()}
+            title={alwaysOnTop ? "항상 위 해제" : "창 항상 위 고정"}
+            className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-black/15 cursor-pointer"
+            style={{ color: alwaysOnTop ? "var(--accent)" : "var(--text-muted)" }}
+          >
+            <Pin className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleToggleCompanion()}
+            title="원래 크기로 확장"
+            className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-black/15 cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void windowMinimize()}
+            title="Minimize"
+            className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-black/15 cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void windowClose()}
+            title="Close"
+            className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-[#e11d48] hover:text-white cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header
@@ -458,6 +578,39 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
             {formatUiZoomPercent(uiZoomFactor)}
           </button>
         )}
+
+        <TopBarPrPulse />
+
+        <button
+          type="button"
+          onClick={() => void handleToggleAlwaysOnTop()}
+          title={alwaysOnTop ? "항상 위 해제" : "창 항상 위 고정"}
+          className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+          style={{
+            color: alwaysOnTop ? "var(--accent)" : "var(--text-secondary)",
+            borderColor: alwaysOnTop ? "var(--accent-border)" : undefined,
+          }}
+        >
+          <Pin className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleToggleCompanion()}
+          title={
+            companionMode
+              ? "원래 크기로 확장"
+              : "슬림 컴패니언 레일로 축소 (420px)"
+          }
+          className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          {companionMode ? (
+            <Maximize2 className="w-3.5 h-3.5" />
+          ) : (
+            <Minimize2 className="w-3.5 h-3.5" />
+          )}
+        </button>
 
         <button
           type="button"

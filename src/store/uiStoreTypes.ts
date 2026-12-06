@@ -125,6 +125,8 @@ export interface BoardFocusSnapshot {
 export interface UiStoreState {
   startupReady: boolean;
   mainInBackground: boolean;
+  companionMode: boolean;
+  alwaysOnTop: boolean;
   uiZoomFactor: number;
   viewMode: ViewMode;
   radarNavWidthPx: number;
@@ -269,6 +271,8 @@ export interface UiStoreState {
   ) => void;
   clearToast: () => void;
   setMainInBackground: (inBackground: boolean) => void;
+  setCompanionMode: (companionMode: boolean) => void;
+  setAlwaysOnTop: (alwaysOnTop: boolean) => void;
   clearAllTabSplits: () => void;
   radarBulkSelectMode: boolean;
   radarSelectedWorktreeKeys: Record<string, true>;

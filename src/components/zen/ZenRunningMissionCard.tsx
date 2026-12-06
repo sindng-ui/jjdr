@@ -23,6 +23,7 @@ import {
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
 import { openExternalUrl } from "../../services/tauriBridge";
+import { extractLiveActivityDigest } from "../../utils/quickReply";
 import { MissionBadges } from "../shared/MissionBadges";
 import { useAppStore } from "../../store/useAppStore";
 
@@ -581,7 +582,9 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
         style={{ color: "var(--text-muted)" }}
       >
         <span className="truncate">
-          {s.agentLabel} · {s.terminal.status?.msg || "Working..."}
+          {s.agentLabel} ·{" "}
+          {extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ||
+            "Working..."}
         </span>
         <Terminal
           className="w-3 h-3 shrink-0 ml-1"

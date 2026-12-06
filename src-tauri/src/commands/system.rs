@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, State};
 
 use crate::herdr::types::{HerdrHealth, StateBatchPayload, TemplateInfo, TemplatesResult};
 use crate::store::projects::{AppSettings, PersistedBundle, PersistedUiState};
@@ -149,6 +150,119 @@ pub async fn window_start_dragging(app: AppHandle) -> Result<(), String> {
         win.start_dragging().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowSizeSnapshot {
+    pub width: f64,
+    pub height: f64,
+}
+
+#[tauri::command]
+pub async fn window_set_always_on_top(app: AppHandle, pinned: bool) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_always_on_top(pinned).map_err(|e| e.to_string())?;
+    }
+    Ok(pinned)
+}
+
+#[tauri::command]
+pub async fn window_get_logical_size(app: AppHandle) -> Result<WindowSizeSnapshot, String> {
+    let Some(win) = app.get_webview_window("main") else {
+        return Ok(WindowSizeSnapshot {
+            width: 1380.0,
+            height: 860.0,
+        });
+    };
+    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let inner = win.inner_size().map_err(|e| e.to_string())?;
+    Ok(WindowSizeSnapshot {
+        width: (inner.width as f64 / scale).round(),
+        height: (inner.height as f64 / scale).round(),
+    })
+}
+
+#[tauri::command]
+pub async fn window_toggle_companion_size(
+    app: AppHandle,
+    target_companion: bool,
+    saved_full_width: Option<f64>,
+    saved_full_height: Option<f64>,
+) -> Result<WindowSizeSnapshot, String> {
+    let Some(win) = app.get_webview_window("main") else {
+        return Ok(WindowSizeSnapshot {
+            width: if target_companion { 420.0 } else { 1380.0 },
+            height: 860.0,
+        });
+    };
+
+    crate::commands::window_bounds::release_stuck_mouse_capture();
+    if win.is_fullscreen().unwrap_or(false) {
+        let _ = win.set_fullscreen(false);
+    }
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+    }
+
+    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let cur_inner = win.inner_size().map_err(|e| e.to_string())?;
+    let cur_w = (cur_inner.width as f64 / scale).round();
+    let cur_h = (cur_inner.height as f64 / scale).round();
+
+    let monitor = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let (work_x, work_y, work_w_phys, work_h_phys) = monitor
+        .map(|m| {
+            let a = m.work_area();
+            (
+                a.position.x,
+                a.position.y,
+                a.size.width as i32,
+                a.size.height as i32,
+            )
+        })
+        .unwrap_or((0, 0, (1920.0 * scale) as i32, (1040.0 * scale) as i32));
+
+    let work_w_log = (work_w_phys as f64 / scale).max(640.0);
+    let work_h_log = (work_h_phys as f64 / scale).max(480.0);
+
+    let (next_w, next_h) = if target_companion {
+        (420.0_f64.min(work_w_log), cur_h.clamp(560.0, work_h_log))
+    } else {
+        let fw = saved_full_width.unwrap_or(1380.0);
+        let fh = saved_full_height.unwrap_or(860.0);
+        (fw.clamp(960.0, work_w_log), fh.clamp(620.0, work_h_log))
+    };
+
+    win.set_size(LogicalSize::new(next_w, next_h))
+        .map_err(|e| e.to_string())?;
+
+    if let Ok(pos) = win.outer_position() {
+        let new_w_phys = (next_w * scale).round() as i32;
+        let new_h_phys = (next_h * scale).round() as i32;
+        let max_x = work_x + (work_w_phys - new_w_phys).max(0);
+        let max_y = work_y + (work_h_phys - new_h_phys).max(0);
+        let clamped_x = pos.x.clamp(work_x, max_x);
+        let clamped_y = pos.y.clamp(work_y, max_y);
+        if clamped_x != pos.x || clamped_y != pos.y {
+            let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
+        }
+    }
+
+    if target_companion {
+        Ok(WindowSizeSnapshot {
+            width: cur_w,
+            height: cur_h,
+        })
+    } else {
+        Ok(WindowSizeSnapshot {
+            width: next_w,
+            height: next_h,
+        })
+    }
 }
 
 #[tauri::command]

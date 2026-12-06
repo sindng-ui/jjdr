@@ -19,6 +19,10 @@ import {
   readStoredUiZoom,
   writeStoredUiZoom,
 } from "../utils/uiZoom";
+import {
+  readSavedAlwaysOnTop,
+  writeSavedAlwaysOnTop,
+} from "../utils/companionLayout";
 import type { BoardFocusSnapshot, UiStoreState, ViewMode } from "./uiStoreTypes";
 
 export type {
@@ -114,6 +118,8 @@ function transitionBoardFocus(
 export const useUiStore = create<UiStoreState>((set) => ({
   startupReady: false,
   mainInBackground: false,
+  companionMode: false,
+  alwaysOnTop: readSavedAlwaysOnTop(),
   uiZoomFactor: readStoredUiZoom(),
   viewMode: "zen",
   radarNavWidthPx: readStoredRadarNavWidth(),
@@ -595,6 +601,12 @@ export const useUiStore = create<UiStoreState>((set) => ({
   },
   clearToast: () => set({ toast: null }),
   setMainInBackground: (mainInBackground) => set({ mainInBackground }),
+  setCompanionMode: (companionMode) =>
+    set((s) => (s.companionMode === companionMode ? s : { companionMode })),
+  setAlwaysOnTop: (alwaysOnTop) => {
+    writeSavedAlwaysOnTop(alwaysOnTop);
+    set((s) => (s.alwaysOnTop === alwaysOnTop ? s : { alwaysOnTop }));
+  },
   clearAllTabSplits: () => {
     writeStoredTabSplits({});
     set({ tabSplitsByPrimary: {} });

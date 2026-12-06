@@ -7,7 +7,6 @@ import {
 import {
   getInitialState,
   getTeamStatus,
-  hideBgOverlay,
   isMainVisibleOnScreen,
   isTauriRuntime,
   listAllWorktrees,
@@ -16,7 +15,6 @@ import {
   listTemplates,
   listenAutoReviewJobsChanged,
   listenMainBgChanged,
-  listenOverlayDismissed,
   listenOverlayOpenCard,
   listenStateBatch,
   listenTeamAuthoredChanged,
@@ -24,7 +22,6 @@ import {
   listenTeamWorktreesDirty,
   listenWorktreeTeardownResult,
   loadPersistedBundle,
-  showBgOverlay,
   updateTraySummary,
 } from "../services/tauriBridge";
 import { listenWorktreeBatchTeardownResult } from "../services/tauriMaintenanceBridge";
@@ -33,13 +30,6 @@ import { useUiStore } from "../store/useUiStore";
 import type { StateBatchPayload } from "../types/domain";
 import { normalizePath } from "../workers/dashboardLogic";
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
-import {
-  buildAutoReviewTimeoutBgOverlayPayload,
-  buildBgOverlayPayload,
-  normalizeBgOverlayDurationSecs,
-  normalizeBgOverlayPosition,
-  selectTopBgOverlayCandidate,
-} from "../utils/bgOverlay";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { useDashboardWorkerSync } from "./useDashboardWorkerSync";
 
@@ -50,8 +40,6 @@ export function useHerdrSync() {
   const rehydratedAttachRef = useRef(false);
   const worktreesLoadedRef = useRef(false);
   const startupZenRoutedRef = useRef(false);
-  const dismissedOverlayStampRef = useRef<string | null>(null);
-  const lastOverlaySignatureRef = useRef<string | null>(null);
   const isMainInBackgroundRef = useRef<boolean>(false);
   const lastWorktreesJsonRef = useRef<string>("");
   const lastWorktreesRefreshAtRef = useRef<number>(0);
@@ -466,7 +454,6 @@ export function useHerdrSync() {
       }
       if (!inBg) {
         isMainInBackgroundRef.current = false;
-        lastOverlaySignatureRef.current = null;
         useUiStore.getState().setMainInBackground(false);
         return;
       }
@@ -529,10 +516,6 @@ export function useHerdrSync() {
 
     void Promise.all([
       listenMainBgChanged((inBg) => markBg(inBg)),
-      listenOverlayDismissed((stamp) => {
-        dismissedOverlayStampRef.current = stamp;
-        lastOverlaySignatureRef.current = null;
-      }),
       listenOverlayOpenCard(({ card_key, address }) => {
         const ui = useUiStore.getState();
         if (card_key?.startsWith("__auto_review_timeout__:")) {
@@ -622,145 +605,6 @@ export function useHerdrSync() {
       window.removeEventListener("keydown", onUserActivityInMain, true);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unlisteners.forEach((fn) => fn());
-    };
-  }, []);
-
-  // 4c. Background Top-Priority Card HUD Notification sync via imperative subscribe (0 re-renders)
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-
-    const syncBgOverlay = () => {
-      const app = useAppStore.getState();
-      const ui = useUiStore.getState();
-      const bgOverlayEnabled = app.settings.bg_overlay_enabled ?? false;
-
-      if (!bgOverlayEnabled) {
-        dismissedOverlayStampRef.current = null;
-        lastOverlaySignatureRef.current = null;
-        // Destroy overlay webview when disabled so it consumes 0 MB RAM / 0 GPU
-        void hideBgOverlay(true).catch(() => {});
-        return;
-      }
-
-      if (!ui.mainInBackground) {
-        // Foreground hides real alerts (Rust Focused(true) already hides immediately,
-        // and leaving settings preview untouched if SettingsModal triggered one)
-        lastOverlaySignatureRef.current = null;
-        return;
-      }
-
-      const timeoutAlerts = ui.autoReviewTimeoutAlerts;
-      const topTimeoutAlert = timeoutAlerts[0] ?? null;
-      const { top, pendingCount: sessionPendingCount } =
-        selectTopBgOverlayCandidate(app.computed.allSessions);
-      if (!topTimeoutAlert && !top) {
-        lastOverlaySignatureRef.current = null;
-        void hideBgOverlay().catch(() => {});
-        return;
-      }
-
-      const bgOverlayPosition = normalizeBgOverlayPosition(
-        app.settings.bg_overlay_position
-      );
-      const bgOverlayDurationSecs = normalizeBgOverlayDurationSecs(
-        app.settings.bg_overlay_duration_secs
-      );
-      const payload = topTimeoutAlert
-        ? buildAutoReviewTimeoutBgOverlayPayload(
-            topTimeoutAlert,
-            timeoutAlerts.length + sessionPendingCount,
-            bgOverlayPosition,
-            app.settings.theme,
-            bgOverlayDurationSecs
-          )
-        : buildBgOverlayPayload(
-            top!,
-            sessionPendingCount,
-            bgOverlayPosition,
-            app.settings.theme,
-            false,
-            app.worktreeMeta,
-            bgOverlayDurationSecs
-          );
-
-      if (dismissedOverlayStampRef.current === payload.stamp) {
-        return;
-      }
-
-      const sig = `${payload.stamp}|${payload.position}|${payload.theme}|${payload.pending_count}|${payload.duration_secs}`;
-      if (lastOverlaySignatureRef.current === sig) {
-        return;
-      }
-      lastOverlaySignatureRef.current = sig;
-
-      void showBgOverlay(payload, false)
-        .then((shown) => {
-          if (shown) {
-            // Remember the shown stamp across fg/bg transitions so clicking HUD -> minimizing
-            // does not re-trigger the exact same HUD until a new turn/card stamp arrives.
-            dismissedOverlayStampRef.current = payload.stamp;
-          } else if (lastOverlaySignatureRef.current === sig) {
-            // If suppressed because main window is visible on screen (e.g. dual monitor / split-screen),
-            // clear signature so hiding/minimizing main later can still display this alert cleanly.
-            lastOverlaySignatureRef.current = null;
-          }
-        })
-        .catch(() => {
-          if (lastOverlaySignatureRef.current === sig) {
-            lastOverlaySignatureRef.current = null;
-          }
-        });
-    };
-
-    let prevApp = {
-      allSessions: useAppStore.getState().computed.allSessions,
-      worktreeMeta: useAppStore.getState().worktreeMeta,
-      bgOverlayEnabled: useAppStore.getState().settings.bg_overlay_enabled ?? false,
-      bgOverlayPosition: useAppStore.getState().settings.bg_overlay_position,
-      bgOverlayDurationSecs: useAppStore.getState().settings.bg_overlay_duration_secs,
-      theme: useAppStore.getState().settings.theme,
-    };
-    let prevMainBg = useUiStore.getState().mainInBackground;
-    let prevTimeoutAlerts = useUiStore.getState().autoReviewTimeoutAlerts;
-
-    syncBgOverlay();
-
-    const unsubApp = useAppStore.subscribe((state) => {
-      const enabled = state.settings.bg_overlay_enabled ?? false;
-      const changed =
-        prevApp.allSessions !== state.computed.allSessions ||
-        prevApp.worktreeMeta !== state.worktreeMeta ||
-        prevApp.bgOverlayEnabled !== enabled ||
-        prevApp.bgOverlayPosition !== state.settings.bg_overlay_position ||
-        prevApp.bgOverlayDurationSecs !== state.settings.bg_overlay_duration_secs ||
-        prevApp.theme !== state.settings.theme;
-      if (!changed) return;
-      prevApp = {
-        allSessions: state.computed.allSessions,
-        worktreeMeta: state.worktreeMeta,
-        bgOverlayEnabled: enabled,
-        bgOverlayPosition: state.settings.bg_overlay_position,
-        bgOverlayDurationSecs: state.settings.bg_overlay_duration_secs,
-        theme: state.settings.theme,
-      };
-      syncBgOverlay();
-    });
-
-    const unsubUi = useUiStore.subscribe((ui) => {
-      if (
-        ui.mainInBackground === prevMainBg &&
-        ui.autoReviewTimeoutAlerts === prevTimeoutAlerts
-      ) {
-        return;
-      }
-      prevMainBg = ui.mainInBackground;
-      prevTimeoutAlerts = ui.autoReviewTimeoutAlerts;
-      syncBgOverlay();
-    });
-
-    return () => {
-      unsubApp();
-      unsubUi();
     };
   }, []);
 }

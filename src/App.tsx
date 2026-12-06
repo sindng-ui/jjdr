@@ -7,6 +7,8 @@ import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useTrackBPrDetector } from "./hooks/useTrackBPrDetector";
 import { useReviewCommentNotifier } from "./hooks/useReviewCommentNotifier";
 import { useAutoReviewTimeoutNotifier } from "./hooks/useAutoReviewTimeoutNotifier";
+import { useCompanionWindowMode } from "./hooks/useCompanionWindowMode";
+import { useLivingPillSync } from "./hooks/useLivingPillSync";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
 import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
@@ -16,6 +18,7 @@ import { AttentionBoard } from "./components/attention/AttentionBoard";
 import { RadarBoardView } from "./components/board/RadarBoardView";
 import { RadarProjectDock } from "./components/board/RadarProjectDock";
 import { ZenModeView } from "./components/zen/ZenModeView";
+import { CompanionRailView } from "./components/rail/CompanionRailView";
 import { WorktreeContextMenu } from "./components/board/WorktreeContextMenu";
 import { CommandPalette } from "./components/modals/CommandPalette";
 import { QuickFileModal } from "./components/modals/QuickFileModal";
@@ -29,6 +32,7 @@ import { BatchTeardownModal } from "./components/modals/BatchTeardownModal";
 import { SettingsModal } from "./components/modals/SettingsModal";
 import { PrReviewPromptBar } from "./components/team/PrReviewPromptBar";
 import { ReviewerPickerModal } from "./components/team/ReviewerPickerModal";
+import { ManualPrReviewModal } from "./components/team/ManualPrReviewModal";
 import { ReviewCommentAlertModal } from "./components/team/ReviewCommentAlertModal";
 import { AutoReviewTimeoutAlertModal } from "./components/team/AutoReviewTimeoutAlertModal";
 
@@ -71,6 +75,8 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useTrackBPrDetector();
   useReviewCommentNotifier();
   useAutoReviewTimeoutNotifier();
+  useCompanionWindowMode();
+  useLivingPillSync();
 
   const mainInBackground = useUiStore((s) => s.mainInBackground);
   const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
@@ -106,7 +112,15 @@ const AppModals = React.memo(function AppModals() {
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const pendingPrReviewPrompt = useUiStore((s) => s.pendingPrReviewPrompt);
   const reviewPickerTarget = useUiStore((s) => s.reviewPickerTarget);
+  const manualReviewModalOpen = useUiStore((s) => s.manualReviewModalOpen);
+  const setManualReviewModalOpen = useUiStore(
+    (s) => s.setManualReviewModalOpen
+  );
   const updateModalOpen = useUiStore((s) => s.updateModalOpen);
+  const handleCloseManualReviewModal = React.useCallback(
+    () => setManualReviewModalOpen(false),
+    [setManualReviewModalOpen]
+  );
 
   return (
     <>
@@ -138,6 +152,9 @@ const AppModals = React.memo(function AppModals() {
       {settingsOpen && <SettingsModal />}
       {pendingPrReviewPrompt && <PrReviewPromptBar />}
       {reviewPickerTarget && <ReviewerPickerModal />}
+      {manualReviewModalOpen && (
+        <ManualPrReviewModal onClose={handleCloseManualReviewModal} />
+      )}
       {updateModalOpen && (
         <Suspense fallback={null}>
           <UpdateModal />
@@ -184,8 +201,10 @@ const AppToast = React.memo(function AppToast() {
 export function App() {
   const startupReady = useUiStore((s) => s.startupReady);
   const viewMode = useUiStore((s) => s.viewMode);
+  const companionMode = useUiStore((s) => s.companionMode);
   const showDrawer = useUiStore(
     (s) =>
+      !s.companionMode &&
       !(s.viewMode === "zen" && s.zenModeTab === "reviews") &&
       (s.terminalDrawerOpen || Boolean(s.attachedAddress))
   );
@@ -199,10 +218,14 @@ export function App() {
       {/* Frameless Shell Body -> Floating 22px Rounded Stage */}
       <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-3">
         <main className="jjdr-stage flex-1 rounded-[22px] flex flex-col min-w-0 min-h-0 overflow-hidden">
-          {startupReady && viewMode === "radar" && <RadarProjectDock />}
+          {startupReady && !companionMode && viewMode === "radar" && (
+            <RadarProjectDock />
+          )}
           <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
             {!startupReady ? (
               <StartupSplash />
+            ) : companionMode ? (
+              <CompanionRailView />
             ) : viewMode === "radar" ? (
               <RadarBoardView />
             ) : viewMode === "queue" ? (

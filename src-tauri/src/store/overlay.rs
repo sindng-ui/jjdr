@@ -2,8 +2,26 @@ use serde::{Deserialize, Serialize};
 
 pub const OVERLAY_WINDOW_LABEL: &str = "bg-overlay";
 pub const OVERLAY_WIDTH_LOGICAL: f64 = 488.0;
-pub const OVERLAY_HEIGHT_LOGICAL: f64 = 138.0;
+pub const OVERLAY_HEIGHT_LOGICAL: f64 = 176.0;
+pub const PILL_WIDTH_LOGICAL: f64 = 308.0;
+pub const PILL_HEIGHT_LOGICAL: f64 = 44.0;
+pub const ALERT_WIDTH_LOGICAL: f64 = 488.0;
+pub const ALERT_HEIGHT_LOGICAL: f64 = 176.0;
+pub const EXPANDED_WIDTH_LOGICAL: f64 = 390.0;
+pub const EXPANDED_HEIGHT_LOGICAL: f64 = 360.0;
 pub const OVERLAY_MARGIN_LOGICAL: f64 = 20.0;
+
+pub fn overlay_dimensions_for_mode(mode: &str) -> (f64, f64) {
+    match mode {
+        "pill" => (PILL_WIDTH_LOGICAL, PILL_HEIGHT_LOGICAL),
+        "expanded" => (EXPANDED_WIDTH_LOGICAL, EXPANDED_HEIGHT_LOGICAL),
+        _ => (ALERT_WIDTH_LOGICAL, ALERT_HEIGHT_LOGICAL),
+    }
+}
+
+fn default_overlay_mode() -> String {
+    "alert".to_string()
+}
 pub const DEFAULT_OVERLAY_DURATION_SECS: u64 = 10;
 pub const MIN_OVERLAY_DURATION_SECS: u64 = 5;
 pub const MAX_OVERLAY_DURATION_SECS: u64 = 3600;
@@ -17,7 +35,53 @@ fn default_overlay_duration_secs() -> u64 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillSmartChip {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub keys: Option<Vec<String>>,
+    #[serde(default)]
+    pub tone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillMiniSession {
+    pub card_key: String,
+    pub address: String,
+    pub title: String,
+    pub project_color: String,
+    pub digest: String,
+    pub elapsed_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PillMiniReview {
+    pub pr_number: u64,
+    pub title: String,
+    pub direction: String,
+    pub status_label: String,
+    pub url: String,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub tone: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverlayActionSentEvent {
+    pub address: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub keys: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BgOverlayPayload {
+    #[serde(default = "default_overlay_mode")]
+    pub mode: String,
     pub card_key: String,
     pub address: String,
     pub bucket: String,
@@ -36,6 +100,26 @@ pub struct BgOverlayPayload {
     pub is_preview: bool,
     #[serde(default = "default_overlay_duration_secs")]
     pub duration_secs: u64,
+    #[serde(default)]
+    pub running_count: usize,
+    #[serde(default)]
+    pub needs_you_count: usize,
+    #[serde(default)]
+    pub ready_count: usize,
+    #[serde(default)]
+    pub outgoing_pr_count: usize,
+    #[serde(default)]
+    pub incoming_review_count: usize,
+    #[serde(default)]
+    pub review_attention: bool,
+    #[serde(default)]
+    pub smart_chips: Vec<PillSmartChip>,
+    #[serde(default)]
+    pub can_quick_reply: bool,
+    #[serde(default)]
+    pub running_items: Vec<PillMiniSession>,
+    #[serde(default)]
+    pub review_items: Vec<PillMiniReview>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +225,14 @@ pub fn is_window_obscured_by_occluders(target: ScreenRect, occluders: &[ScreenRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_dimensions_for_living_pill_modes() {
+        assert_eq!(overlay_dimensions_for_mode("pill"), (308.0, 44.0));
+        assert_eq!(overlay_dimensions_for_mode("alert"), (488.0, 176.0));
+        assert_eq!(overlay_dimensions_for_mode("expanded"), (390.0, 360.0));
+        assert_eq!(overlay_dimensions_for_mode("unknown"), (488.0, 176.0));
+    }
 
     #[test]
     fn normalizes_unknown_position_to_top_center() {

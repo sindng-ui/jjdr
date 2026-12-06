@@ -1,0 +1,29 @@
+JJDR Phase 1 (Companion Rail / Quick Reply / Live Digest / PR Pulse) & Phase 2 (Living Pill) Test Results
+Date: 2026-12-06
+
+1. Frontend Unit Tests (`npm run test`)
+   - Result: PASS (48/48 test files, 217/217 tests passed)
+   - New suites:
+     * src/utils/quickReply.test.ts (9 tests) - PASS
+     * src/utils/companionLayout.test.ts (5 tests) - PASS
+     * src/utils/bgOverlay.test.ts (2 tests) - PASS
+
+2. Performance Contracts (`npm run check:perf`)
+   - Result: PASS (6/6 test files, 31/31 tests passed)
+   - Verified: Zero-Blur across all src/, <= 900-line ceiling on all FE & Rust files,
+     zero whole-map store subscriptions in always-live UI/hooks/App.tsx,
+     all infinite animations paused under [data-jjdr-idle="true"].
+
+3. Production Build (`npm run build` -> `tsc && vite build`)
+   - Result: PASS (0 TypeScript errors, 3370 modules bundled cleanly)
+
+4. Rust Cargo Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Compilation: PASS (0 errors)
+   - Unit tests: 179 passed (all store::overlay::tests including resolves_dimensions_for_living_pill_modes passed).
+   - Note: 5 pre-existing localhost HTTP mock tests failed only due to sandbox `127.0.0.1` proxy restriction ("Direct IP access is not allowed").
+
+5. APP_MAP Integrity (`npm run check:map`)
+   - Updated maps:
+     * docs/app_map/backend_core.md
+     * docs/app_map/frontend_core.md
+     * docs/app_map/frontend_views.md

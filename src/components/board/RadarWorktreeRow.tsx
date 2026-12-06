@@ -13,6 +13,7 @@ import {
   normalizePath,
 } from "../../workers/dashboardLogic";
 import { pickPreferredWorktreeSession } from "../../utils/worktreeSessions";
+import { extractLiveActivityDigest } from "../../utils/quickReply";
 import { launchSession, sendTerminalKeys } from "../../services/tauriBridge";
 
 interface RadarWorktreeRowProps {
@@ -349,6 +350,22 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               aria-label="Running"
             />
           )}
+
+          {isRunning && session && (() => {
+            const digest = extractLiveActivityDigest(
+              session.previewLines,
+              session.terminal.status?.msg
+            );
+            return digest ? (
+              <span
+                className="text-[11px] font-mono-code truncate min-w-0 max-w-[160px] opacity-70"
+                style={{ color: "var(--text-muted)" }}
+                title={digest}
+              >
+                {digest}
+              </span>
+            ) : null;
+          })()}
 
           {worktree.is_merged && (
             <span

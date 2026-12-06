@@ -1,0 +1,176 @@
+import React, { useCallback, useMemo, useState } from "react";
+import { SendHorizontal, Terminal } from "lucide-react";
+import type { EnrichedSession } from "../../types/domain";
+import { useAppStore } from "../../store/useAppStore";
+import { useUiStore } from "../../store/useUiStore";
+import {
+  dispatchQuickReply,
+  extractSmartReplyChips,
+  type SmartReplyChip,
+} from "../../utils/quickReply";
+
+interface QuickReplyBarProps {
+  session: EnrichedSession;
+  compact?: boolean;
+  onSent?: () => void;
+  onOpenTerminal?: () => void;
+}
+
+/**
+ * Zero-terminal quick reply bar with contextual Smart Reply Chips and a 1-line
+ * direct input. Dispatches straight to herdr-core without mounting xterm.js.
+ */
+export const QuickReplyBar = React.memo(function QuickReplyBar({
+  session,
+  compact = false,
+  onSent,
+  onOpenTerminal,
+}: QuickReplyBarProps) {
+  const presets = useAppStore((s) => s.settings.prompt_presets);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const [draft, setDraft] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const chips = useMemo(
+    () => extractSmartReplyChips(session, presets ?? []),
+    [session, presets]
+  );
+
+  const handleChipClick = useCallback(
+    async (chip: SmartReplyChip) => {
+      if (busyId) return;
+      setBusyId(chip.id);
+      try {
+        await dispatchQuickReply(session.address, chip.text, chip.keys);
+        showToast(`전송됨: ${chip.label}`, "success", 1200);
+        onSent?.();
+      } catch (err) {
+        showToast(`전송 실패: ${String(err)}`, "error");
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [busyId, session.address, showToast, onSent]
+  );
+
+  const handleSubmit = useCallback(async () => {
+    const clean = draft.trim();
+    if (!clean || busyId) return;
+    setBusyId("__input__");
+    try {
+      await dispatchQuickReply(session.address, clean);
+      setDraft("");
+      showToast("지시 전송 완료", "success", 1100);
+      onSent?.();
+    } catch (err) {
+      showToast(`전송 실패: ${String(err)}`, "error");
+    } finally {
+      setBusyId(null);
+    }
+  }, [draft, busyId, session.address, showToast, onSent]);
+
+  if (session.terminal.state !== "live") return null;
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      className={`space-y-1.5 ${compact ? "pt-1" : "pt-1.5"}`}
+    >
+      {chips.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {chips.map((chip) => {
+            const isBusy = busyId === chip.id;
+            const style =
+              chip.tone === "action"
+                ? {
+                    background: "var(--action-soft)",
+                    border: "1px solid var(--action-border)",
+                    color: "var(--action-fg)",
+                  }
+                : chip.tone === "ready"
+                ? {
+                    background: "var(--ready-soft)",
+                    border: "1px solid var(--ready-border)",
+                    color: "var(--ready-fg)",
+                  }
+                : {
+                    background: "var(--pill-bg)",
+                    border: "1px solid var(--pill-border)",
+                    color: "var(--text-secondary)",
+                  };
+
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => void handleChipClick(chip)}
+                title={chip.tooltip ?? chip.label}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={style}
+              >
+                <span>{isBusy ? "전송 중..." : chip.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div
+        className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5"
+        style={{
+          background: "var(--input-bg)",
+          border: "1px solid var(--divider)",
+        }}
+      >
+        <input
+          type="text"
+          value={draft}
+          disabled={busyId !== null}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void handleSubmit();
+            }
+          }}
+          placeholder={
+            compact
+              ? "바로 답장 (Enter)..."
+              : "터미널 열지 않고 바로 지시 (Enter)..."
+          }
+          className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-60"
+          style={{ color: "var(--text-primary)" }}
+        />
+
+        <button
+          type="button"
+          disabled={!draft.trim() || busyId !== null}
+          onClick={() => void handleSubmit()}
+          title="전송 (Enter)"
+          className="p-1 rounded-lg transition-opacity cursor-pointer disabled:opacity-35 hover:opacity-90"
+          style={{
+            background: "var(--accent-soft)",
+            color: "var(--accent)",
+          }}
+        >
+          <SendHorizontal className="w-3.5 h-3.5" />
+        </button>
+
+        {onOpenTerminal && (
+          <button
+            type="button"
+            onClick={onOpenTerminal}
+            title="터미널 열기"
+            className="p-1 rounded-lg transition-colors cursor-pointer hover:bg-black/15"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <Terminal className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+});

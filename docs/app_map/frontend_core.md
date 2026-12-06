@@ -16,6 +16,7 @@
 | `src/types/domain.ts` | 프론트엔드 전체 도메인, 성능 설정(`terminal_scrollback_lines`, `terminal_attach_history_lines`, `bg_power_save_enabled`, `low_power_animations`), `RootCardMode`, `BgOverlayPosition`/`BgOverlayPayload`, Worktree 카드 메타, UI 영속화, 업데이트 체크/진행률, Gemini CLI 브릿지 상태(`GeminiTransitionEntry`/`GeminiSessionDiagnostic`/`GeminiBridgeStatus`), GitHub ETag 팀 자동 리뷰(`TeamOrchestrationSettings`/`TeamStatusSnapshot`/`TeamDiagnosticEvent`/`GithubTestResult`/`GithubReviewerCandidate`/`AutoReviewJob`(요청 시각 `requested_at_ms`·완료 검증 `review_verified`·증거 `completion_evidence` 포함)/`PrReviewCandidate`/`ReviewRequestWithAssignments`/`SubmitTeamReviewResult`) 및 Worker 결과 타입 | `AppSettings`, `TerminalInfo`, `ProjectConfig`, `WorktreeInfo`, `WorktreeCardMeta`, `RootCardMode`, `BgOverlayPosition`, `BgOverlayPayload`, `OverlayOpenCardEvent`, `PersistedUiState`, `UpdateCheckResult`, `UpdateProgressEvent`, `DownloadOutcome`, `GeminiTransitionEntry`, `GeminiSessionDiagnostic`, `GeminiBridgeStatus`, `TeamOrchestrationSettings`, `TeamStatusSnapshot`, `TeamDiagnosticEvent`, `GithubTestResult`, `GithubReviewerCandidate`, `AutoReviewJob`, `PrReviewCandidate`, `ReviewRequestWithAssignments`, `SubmitTeamReviewResult`, `EnrichedSession`, `DashboardWorkerResult` |
 | `src/services/tauriBridge.ts` | Tauri `invoke` / `Channel<ArrayBuffer>` / `listen` 타입 안전 래퍼 | 모든 백엔드 커맨드 |
 | `src/services/tauriMaintenanceBridge.ts` | 전체 세션 일괄 종료(`killAllTerminals`) 및 Radar 다중 Worktree 배치 삭제(`teardownWorktreesBatch`, `listenWorktreeBatchTeardownResult`) IPC 브릿지 | `killAllTerminals`, `teardownWorktreesBatch`, `listenWorktreeBatchTeardownResult`, `WorktreeBatchTeardownItemResult`, `WorktreeBatchTeardownResultEvent` |
+| `src/services/tauriCompanionBridge.ts` | Companion Rail 창 크기/항상 위 제어 및 Living Pill 오버레이 리사이즈·포커스·직접 답장 IPC 브릿지 | `windowSetAlwaysOnTop`, `windowGetLogicalSize`, `windowToggleCompanionSize`, `resizeOverlayWindow`, `setOverlayInteractiveFocus`, `overlayQuickReply`, `dismissLivingPillSession`, `listenOverlayActionSent`, `listenLivingPillHidden` |
 
 ---
 
@@ -47,6 +48,8 @@
 | `src/hooks/useResizableModalWidth.ts` | 내장 Markdown/Code 뷰어 공용 좌·우 드래그 폭 리사이즈 + `localStorage`(`jjdr.viewer_width_px`) 영속화 + 더블클릭 기본 폭 복원 훅 | `useResizableModalWidth` |
 | `src/hooks/useFileIndexWarmup.ts` | 포커스된 카드의 프로젝트만 450ms 디바운스 후 백그라운드 파일 인덱스 워밍 트리거 (미포커스 프로젝트 스캔 0) | `useFileIndexWarmup` |
 | `src/hooks/useUpdateChecker.ts` | 초기 Hydration + 시작 라우팅(`startupReady`) 완료 2.5초 후 비동기 GitHub 릴리즈 체크, 수동 업데이트 확인 및 Skip 버전 영속화/초기화 훅 | `useUpdateChecker`, `runManualUpdateCheck`, `skipUpdateVersion`, `clearSkippedUpdateVersion` |
+| `src/hooks/useCompanionWindowMode.ts` | 창 폭 rAF 감시 기반 Full↔Companion Rail 히스테리시스 자동 모핑 및 Full 창 크기 영속화 훅 | `useCompanionWindowMode` |
+| `src/hooks/useLivingPillSync.ts` | 명령형 `subscribe` 기반 0-리렌더 백그라운드 Living Pill 동기화 및 오버레이 직접 답장 턴 동기화 훅 | `useLivingPillSync` |
 
 ---
 
@@ -75,6 +78,8 @@
 | `src/utils/worktreeSessions.ts` | 같은 Worktree 내 다중 live 세션 안정 정렬(`created_ms`), Worktree당 PowerShell 최대 6개 카운트(`countWorktreeLiveShells`), 탭 순환, AI/마지막 탭 우선 선택 헬퍼 | `MAX_SHELLS_PER_WORKTREE`, `isPlainShellSession`, `countWorktreeLiveShells`, `cardKeyForSession`, `getWorktreeLiveSessions`, `pickPreferredWorktreeSession`, `getCycledSession` |
 | `src/utils/agents.ts` | AI CLI 객관식 프리셋, 자율성(YOLO) 플래그 프리뷰, 재개 옵션, 기본 그룹, 브랜치 prefix | `AGENT_OPTIONS`, `RESUME_AGENT_OPTIONS`, `formatEffectiveCommand`, `DEFAULT_PROJECT_GROUPS`, `BRANCH_PREFIXES` |
 | `src/utils/missionDetector.ts` | Zero-Input 자동 미션 감지기 (프롬프트·AI 터미널 출력·브랜치에서 `Dev`/`Review`/`Fix`/`Refactor` 작업 유형 및 GitHub/GitLab PR 번호·URL 추출, 수동 오버라이드 우선 합성) | `MISSION_KINDS`, `MISSION_KIND_META`, `parseMissionFromText`, `parseMissionFromBranch`, `mergeAutoMission`, `resolveEffectiveMission`, `normalizeMissionKind`, `normalizePrNumber`, `normalizePrUrl` |
+| `src/utils/quickReply.ts` | Zero-Terminal 퀵 답장 엔진: 프리뷰 0ms 로컬 파싱 기반 Smart Reply Chips·Live 1-Line Activity Digest 추출 및 XTerm 0개 직접 전송 (+ `quickReply.test.ts`) | `SmartReplyChip`, `extractLiveActivityDigest`, `extractSmartReplyChips`, `dispatchQuickReply` |
+| `src/utils/companionLayout.ts` | Companion Rail 창 폭 히스테리시스 판정, Full 창 크기 및 항상 위(`alwaysOnTop`) 상태 영속화 순수 유틸 (+ `companionLayout.test.ts`) | `COMPANION_ENTER_WIDTH_PX`, `COMPANION_EXIT_WIDTH_PX`, `resolveCompanionMode`, `clampFullWindowSize`, `readSavedFullWindowSize`, `writeSavedFullWindowSize`, `readSavedAlwaysOnTop`, `writeSavedAlwaysOnTop` |
 
 ---
 
@@ -82,7 +87,12 @@
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/overlay/BgOverlayToast.tsx` | 백그라운드 최우선 카드 고시인성 플로팅 HUD 창 UI (4종 테마 동기화, Zero-Blur, 사용자 지정 `duration_secs` 자동 숨김 & 동기화 카운트다운 바, 클릭 시 앱 복귀·카드 자동 포커스, `×` 숨김) | `BgOverlayToast` |
+| `src/components/overlay/BgOverlayToast.tsx` | Living Pill 오버레이 오케스트레이터(`?overlay=1`): `pill`/`alert`/`expanded` 3모드 전환 및 설정 미리보기 타이머 제어 | `BgOverlayToast` |
+| `src/components/overlay/LivingPillCompact.tsx` | `308×44px` Zero-Blur 백그라운드 다이나믹 아일랜드 상시 캡슐(진행·대기·PR 펄스, 클릭 펼침, 더블클릭 본창 복귀) | `LivingPillCompact` |
+| `src/components/overlay/LivingPillAlertCard.tsx` | `488×176px` 확장 액션 배너(Smart Chips 원클릭 무포커스 전송 + 선택적 키보드 포커스 1줄 Quick Reply) | `LivingPillAlertCard` |
+| `src/components/overlay/LivingPillExpandedDrawer.tsx` | `390×360px` Living Pill 미니 드롭다운(실행 중 워커 최대 5건 Live Digest + Reviews 최대 4건 + 본창 열기) | `LivingPillExpandedDrawer` |
+| `src/components/shared/QuickReplyBar.tsx` | Full/Rail 공용 Zero-Terminal 퀵 답장 바(Smart Reply Chips + 1줄 Enter 즉시 전송, `React.memo`, Zero-Blur) | `QuickReplyBar` |
+| `src/components/layout/TopBarPrPulse.tsx` | Full 모드 `TopStatusBar` 우측 상시 PR 리뷰 펄스 칩(`[📤 N · 📥 M]`) 및 경량 미리보기 팝오버 (`React.memo`, Zero-Blur) | `TopBarPrPulse` |
 | `src/components/shared/MissionBadges.tsx` | 초슬림 미션 배지(`MissionBadges`: 작업 유형 + PR# 원클릭 브라우저 열기), 1줄 공용 태그 피커(`MissionTagPicker`), Hire 모달용 접이식 1줄 바(`MissionOptionalTagBar`) | `MissionBadges`, `MissionTagPicker`, `MissionOptionalTagBar` |
 | `src/components/shared/StatusBadge.tsx` | 상태 알약 뱃지 (`React.memo`) | `StatusBadge` |
 | `src/components/shared/HerdrHealthBanner.tsx` | `herdr-core` 연결 장애 안내 & 재연결 배너 | `HerdrHealthBanner` |

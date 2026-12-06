@@ -45,7 +45,6 @@ import { ZenDispatchView } from "./ZenDispatchView";
 import { ZenReviewsView } from "./ZenReviewsView";
 import { ZenModeTopBar } from "./ZenModeTopBar";
 import { ZenRecapModal } from "./ZenRecapModal";
-import { ManualPrReviewModal } from "../team/ManualPrReviewModal";
 import { useZenChillBackdrop } from "../../hooks/useZenChillBackdrop";
 import type {
   AutoReviewJob,
@@ -90,7 +89,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const openZenDispatch = useUiStore((s) => s.openZenDispatch);
   const openZenReviews = useUiStore((s) => s.openZenReviews);
   const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
-  const manualReviewModalOpen = useUiStore((s) => s.manualReviewModalOpen);
   const setManualReviewModalOpen = useUiStore((s) => s.setManualReviewModalOpen);
   const dismissedAuthoredReviewIds = useUiStore(
     (s) => s.dismissedAuthoredReviewIds
@@ -310,10 +308,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const handleCloseRecapModal = useCallback(() => setRecapOpen(false), []);
   const handleOpenManualModal = useCallback(
     () => setManualReviewModalOpen(true),
-    [setManualReviewModalOpen]
-  );
-  const handleCloseManualModal = useCallback(
-    () => setManualReviewModalOpen(false),
     [setManualReviewModalOpen]
   );
 
@@ -790,9 +784,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
       {recapOpen && (
         <ZenRecapModal open={recapOpen} onClose={handleCloseRecapModal} />
-      )}
-      {manualReviewModalOpen && (
-        <ManualPrReviewModal onClose={handleCloseManualModal} />
       )}
     </div>
   );

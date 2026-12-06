@@ -32,7 +32,7 @@ import {
 } from "./ZenDispatchPicker";
 import { ZenWorkerCard } from "./ZenWorkerCard";
 import { ZenWorkerSearchBar } from "./ZenWorkerSearchBar";
-import { ZenTactileControl } from "./ZenTactileControl";
+import { ZenWorkerDeckNav } from "./ZenWorkerDeckNav";
 
 interface ZenDispatchViewProps {
   styleMode: ZenCardStyle;
@@ -86,7 +86,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const showToast = useUiStore((s) => s.showToast);
 
   const [activeCardKey, setActiveCardKey] = useState<string | null>(null);
-  const [dialAngle, setDialAngle] = useState(0);
   const [enterNonce, setEnterNonce] = useState(0);
   const [enterKind, setEnterKind] = useState<"rise" | "drop">("rise");
   const [exitAnimClass, setExitAnimClass] = useState("");
@@ -104,17 +103,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
 
   const animatingRef = useRef(false);
   const pullLiftRef = useRef<HTMLDivElement>(null);
-  const handlePullProgress = useCallback((ratio: number) => {
-    const el = pullLiftRef.current;
-    if (!el) return;
-    el.style.transform =
-      ratio > 0
-        ? `translateY(${-(ratio * 22).toFixed(1)}px) scale(${(
-            1 -
-            ratio * 0.03
-          ).toFixed(3)})`
-        : "";
-  }, []);
   const wakingCardKeyRef = useRef<string | null>(null);
   const lastSyncRef = useRef<string | null>(null);
 
@@ -415,9 +403,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         return;
       }
       if (deck.length <= 1) {
-        if (styleMode === "gacha_dial") {
-          setDialAngle((a) => a + 180);
-        }
         setThumpActive(true);
         setTimeout(() => setThumpActive(false), 220);
         triggerFloat("Only standby worker in this project", "var(--text-secondary)");
@@ -427,9 +412,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       animatingRef.current = true;
       playZenLeverSfx(sfxEnabled);
       const isGacha = styleMode === "gacha_dial";
-      if (isGacha) {
-        setDialAngle((a) => a + (delta > 0 ? 180 : -180));
-      }
       setExitAnimClass(isGacha ? "zen-exit-roll" : "zen-exit-fly-up");
 
       const nextIdx = stepDispatchIndex(activeIndex, deck.length, delta);
@@ -757,18 +739,11 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
           </div>
 
           {!isSolo && (
-            <ZenTactileControl
-              styleMode={styleMode}
-              remainingCount={Math.max(0, deck.length - 1)}
-              dialAngle={dialAngle}
-              onPullProgress={handlePullProgress}
-              onTriggerNext={handleNextWorker}
-              label={styleMode === "gacha_dial" ? "NEXT ↻" : "NEXT!"}
-              titleOverride={
-                deck.length > 1
-                  ? `Next standby worker (${deck.length} available · Ctrl+N / Ctrl+Right)`
-                  : "Only standby worker in this project"
-              }
+            <ZenWorkerDeckNav
+              currentIndex={Math.max(0, activeIndex)}
+              totalCount={deck.length}
+              onPrev={handlePrevWorker}
+              onNext={handleNextWorker}
             />
           )}
         </div>

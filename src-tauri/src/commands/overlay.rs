@@ -8,8 +8,9 @@ use tauri::{
 
 use crate::store::overlay::{
     clamp_overlay_duration_secs, compute_overlay_position, is_window_obscured_by_occluders,
-    BgOverlayPayload, OverlayOpenCardEvent, ScreenRect, OVERLAY_HEIGHT_LOGICAL,
-    OVERLAY_MARGIN_LOGICAL, OVERLAY_WIDTH_LOGICAL, OVERLAY_WINDOW_LABEL,
+    overlay_dimensions_for_mode, BgOverlayPayload, OverlayActionSentEvent, OverlayOpenCardEvent,
+    ScreenRect, OVERLAY_HEIGHT_LOGICAL, OVERLAY_MARGIN_LOGICAL, OVERLAY_WIDTH_LOGICAL,
+    OVERLAY_WINDOW_LABEL, PILL_HEIGHT_LOGICAL, PILL_WIDTH_LOGICAL,
 };
 use crate::AppState;
 
@@ -63,13 +64,17 @@ mod win_vis {
         ) -> Bool;
     }
 
-    pub fn apply_overlay_non_activating_style(hwnd: Hwnd) {
+    pub fn set_overlay_no_activate(hwnd: Hwnd, no_activate: bool) {
         if hwnd.is_null() {
             return;
         }
         unsafe {
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-            let next = ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let next = if no_activate {
+                ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            } else {
+                (ex | WS_EX_TOOLWINDOW) & !WS_EX_NOACTIVATE
+            };
             if next != ex {
                 let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next);
                 let _ = SetWindowPos(
@@ -83,6 +88,10 @@ mod win_vis {
                 );
             }
         }
+    }
+
+    pub fn apply_overlay_non_activating_style(hwnd: Hwnd) {
+        set_overlay_no_activate(hwnd, true);
     }
 
     #[link(name = "dwmapi")]
@@ -215,22 +224,25 @@ pub async fn is_main_visible_on_screen(app: AppHandle) -> bool {
     is_main_visible_to_user(&app).await
 }
 
-fn position_overlay_window(app: &AppHandle, overlay: &tauri::WebviewWindow, position: &str) {
+fn position_overlay_window(
+    app: &AppHandle,
+    overlay: &tauri::WebviewWindow,
+    position: &str,
+    width_logical: f64,
+    height_logical: f64,
+) {
     let monitor = app
         .get_webview_window("main")
         .and_then(|w| w.current_monitor().ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
 
-    let _ = overlay.set_size(LogicalSize::new(
-        OVERLAY_WIDTH_LOGICAL,
-        OVERLAY_HEIGHT_LOGICAL,
-    ));
+    let _ = overlay.set_size(LogicalSize::new(width_logical, height_logical));
 
     if let Some(mon) = monitor {
         let area = mon.work_area();
         let scale = mon.scale_factor();
-        let win_w = (OVERLAY_WIDTH_LOGICAL * scale).round() as i32;
-        let win_h = (OVERLAY_HEIGHT_LOGICAL * scale).round() as i32;
+        let win_w = (width_logical * scale).round() as i32;
+        let win_h = (height_logical * scale).round() as i32;
         let margin = (OVERLAY_MARGIN_LOGICAL * scale).round() as i32;
 
         let (x, y) = compute_overlay_position(
@@ -318,7 +330,8 @@ pub async fn show_bg_overlay(
         return Ok(false);
     }
 
-    position_overlay_window(&app, &overlay, &payload.position);
+    let (w_log, h_log) = overlay_dimensions_for_mode(&payload.mode);
+    position_overlay_window(&app, &overlay, &payload.position, w_log, h_log);
     #[cfg(windows)]
     if let Ok(hwnd) = overlay.hwnd() {
         win_vis::apply_overlay_non_activating_style(hwnd.0);
@@ -329,27 +342,59 @@ pub async fn show_bg_overlay(
     // Show without focusing so user typing in another app is NEVER interrupted
     let _ = overlay.show();
 
-    // Guaranteed Rust-side auto-hide timer (immune to background WebView JS timer throttling)
+    // Guaranteed Rust-side timer:
+    // - Settings preview: auto-hide after `duration_secs`
+    // - Real alert: collapse smoothly into compact Living Pill after `duration_secs`
+    // - Compact pill / expanded drawer: stay pinned while main window is hidden
     let my_gen = state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst) + 1;
-    let gen_ref = state.bg_overlay_gen.clone();
-    let app_clone = app.clone();
-    let stamp = payload.stamp.clone();
-    let payload_ref = app.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(duration_secs)).await;
-        if gen_ref.load(Ordering::SeqCst) == my_gen {
-            hide_overlay_window(&app_clone);
+    if preview || payload.mode == "alert" {
+        let gen_ref = state.bg_overlay_gen.clone();
+        let app_clone = app.clone();
+        let stamp = payload.stamp.clone();
+        let pos = payload.position.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(duration_secs)).await;
+            if gen_ref.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
             if preview {
-                if let Ok(mut g) = payload_ref.state::<AppState>().bg_overlay_payload.lock() {
+                hide_overlay_window(&app_clone);
+                if let Ok(mut g) = app_clone.state::<AppState>().bg_overlay_payload.lock() {
                     if g.as_ref().map(|p| p.is_preview).unwrap_or(false) {
                         *g = None;
                     }
                 }
             } else {
+                let collapsed = {
+                    let st = app_clone.state::<AppState>();
+                    let mut g = st.bg_overlay_payload.lock().ok();
+                    g.as_mut().and_then(|opt| {
+                        opt.as_mut().map(|p| {
+                            p.mode = "pill".to_string();
+                            p.clone()
+                        })
+                    })
+                };
+                if let (Some(win), Some(next_payload)) =
+                    (app_clone.get_webview_window(OVERLAY_WINDOW_LABEL), collapsed)
+                {
+                    position_overlay_window(
+                        &app_clone,
+                        &win,
+                        &pos,
+                        PILL_WIDTH_LOGICAL,
+                        PILL_HEIGHT_LOGICAL,
+                    );
+                    let _ = app_clone.emit_to(
+                        OVERLAY_WINDOW_LABEL,
+                        "jjdr:bg-overlay-update",
+                        &next_payload,
+                    );
+                }
                 let _ = app_clone.emit_to("main", "jjdr:overlay-dismissed", stamp);
             }
-        }
-    });
+        });
+    }
 
     Ok(true)
 }
@@ -416,5 +461,115 @@ pub async fn focus_main_from_overlay(
         "jjdr:overlay-open-card",
         OverlayOpenCardEvent { card_key, address },
     );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_overlay_interactive_focus(
+    app: AppHandle,
+    interactive: bool,
+) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        #[cfg(windows)]
+        if let Ok(hwnd) = overlay.hwnd() {
+            win_vis::set_overlay_no_activate(hwnd.0, !interactive);
+        }
+        if interactive {
+            let _ = overlay.set_focus();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn resize_overlay_window(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: String,
+    position: String,
+) -> Result<(), String> {
+    state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut guard) = state.bg_overlay_payload.lock() {
+        if let Some(p) = guard.as_mut() {
+            p.mode = mode.clone();
+        }
+    }
+    if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        #[cfg(windows)]
+        if let Ok(hwnd) = overlay.hwnd() {
+            win_vis::apply_overlay_non_activating_style(hwnd.0);
+        }
+        let (w, h) = overlay_dimensions_for_mode(&mode);
+        position_overlay_window(&app, &overlay, &position, w, h);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn overlay_quick_reply(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    address: String,
+    text: Option<String>,
+    keys: Option<Vec<String>>,
+) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
+        #[cfg(windows)]
+        if let Ok(hwnd) = overlay.hwnd() {
+            win_vis::apply_overlay_non_activating_style(hwnd.0);
+        }
+    }
+
+    let clean = text
+        .as_deref()
+        .map(|s| s.replace("\r\n", "\n").trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if let Some(ref body) = clean {
+        crate::commands::terminals::send_terminal_text(
+            state.clone(),
+            address.clone(),
+            body.clone(),
+            Some(true),
+        )
+        .await?;
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        crate::commands::terminals::send_terminal_keys(
+            state.clone(),
+            address.clone(),
+            vec!["enter".to_string()],
+        )
+        .await?;
+    } else if let Some(ref k) = keys {
+        if !k.is_empty() {
+            crate::commands::terminals::send_terminal_keys(
+                state.clone(),
+                address.clone(),
+                k.clone(),
+            )
+            .await?;
+        }
+    }
+
+    let _ = app.emit_to(
+        "main",
+        "jjdr:overlay-action-sent",
+        OverlayActionSentEvent {
+            address,
+            text: clean,
+            keys,
+        },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn dismiss_living_pill_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.bg_overlay_gen.fetch_add(1, Ordering::SeqCst);
+    hide_overlay_window(&app);
+    let _ = app.emit_to("main", "jjdr:living-pill-hidden", ());
     Ok(())
 }

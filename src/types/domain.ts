@@ -349,7 +349,43 @@ export interface GeminiBridgeStatus {
   sessions?: GeminiSessionDiagnostic[];
 }
 
+export type LivingPillMode = "pill" | "alert" | "expanded";
+
+export interface PillSmartChip {
+  id: string;
+  label: string;
+  text?: string | null;
+  keys?: string[] | null;
+  tone: string;
+}
+
+export interface PillMiniSession {
+  card_key: string;
+  address: string;
+  title: string;
+  project_color: string;
+  digest: string;
+  elapsed_label: string;
+}
+
+export interface PillMiniReview {
+  pr_number: number;
+  title: string;
+  direction: "outgoing" | "incoming" | string;
+  status_label: string;
+  url: string;
+  worktree_path?: string | null;
+  tone: string;
+}
+
+export interface OverlayActionSentEvent {
+  address: string;
+  text?: string | null;
+  keys?: string[] | null;
+}
+
 export interface BgOverlayPayload {
+  mode?: LivingPillMode;
   card_key: string;
   address: string;
   bucket: string;
@@ -366,6 +402,16 @@ export interface BgOverlayPayload {
   stamp: string;
   is_preview?: boolean;
   duration_secs?: number;
+  running_count?: number;
+  needs_you_count?: number;
+  ready_count?: number;
+  outgoing_pr_count?: number;
+  incoming_review_count?: number;
+  review_attention?: boolean;
+  smart_chips?: PillSmartChip[];
+  can_quick_reply?: boolean;
+  running_items?: PillMiniSession[];
+  review_items?: PillMiniReview[];
 }
 
 export interface OverlayOpenCardEvent {

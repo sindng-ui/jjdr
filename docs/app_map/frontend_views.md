@@ -42,3 +42,15 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 | `src/components/terminal/TerminalEmptyState.tsx` | 빈 Worktree 카드 포커스 시 0ms로 표시되는 경량 대기 화면 (원클릭 기본 AI / PowerShell / 세션 선택) | `TerminalEmptyState` |
 | `src/components/terminal/SplitShellPane.tsx` | 활성 탭의 세로(하단) 또는 가로(우측) 분할이 열렸을 때만 마운트되는 짝궁 PowerShell XTerm 호스트 (`keepExisting: true`, `direction`별 포커스선/`Alt+↑↓`·`Alt+←→` 힌트/접기 아이콘) | `SplitShellPane` |
 | `src/components/terminal/AttachedTerminalDrawer.tsx` | `React.lazy` 우측 터미널 드로어(`useDrawerWorkspaceSlots` 구독 격리 + `useCallback` 핸들러 안정화): Radar 좌측 트리 공유 리사이즈 및 Queue/Zen 폭 리사이즈, 탭별 세로·가로 배타적 분할, 원클릭 프리셋 바, 단일 Primary WebGL 재사용(`useXtermSession`) | `AttachedTerminalDrawer` |
+
+---
+
+## 4. Companion Rail (`src/components/rail/`)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/rail/CompanionRailView.tsx` | 창 폭 `<= 560px` 자동 모핑 세로 1열 컴패니언 오케스트레이터(`NOW → ACTIVE → REVIEWS → Quick Dispatch`, 터미널 열기 시 Full 폭 자동 확장) | `CompanionRailView` |
+| `src/components/rail/CompanionNowCard.tsx` | Companion Rail 최상단 1장 결재 카드(액션/리뷰 코멘트 우선 노출 + `<QuickReplyBar compact />` + 0건 시 `All Clear` 1줄 축소) | `CompanionNowCard` |
+| `src/components/rail/CompanionActiveList.tsx` | Companion Rail 중단 `Working` 워커 리스트(몬스터·진행률·Live 1-Line Activity Digest + 클릭 인라인 아코디언 프리뷰) | `CompanionActiveList` |
+| `src/components/rail/CompanionReviewsStrip.tsx` | Companion Rail 하단 Outgoing PR + Incoming 자동 리뷰 상시 콤팩트 스트립 | `CompanionReviewsStrip` |
+| `src/components/rail/CompanionQuickDispatchBar.tsx` | Companion Rail 하단 1줄 `[+ AI에게 새 일 시키기]` 인라인 팝오버 출동 바 (프로젝트 및 새 워크트리 / 기존 워크트리·root 선택 후 `createWorktreeAndLaunch` 또는 `launchSession` 실행) | `CompanionQuickDispatchBar` |

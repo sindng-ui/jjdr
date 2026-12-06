@@ -1,13 +1,23 @@
 import type {
+  AutoReviewJob,
   BgOverlayPayload,
   BgOverlayPosition,
   EnrichedSession,
+  PillMiniReview,
+  PillMiniSession,
+  PromptPreset,
+  ReviewRequestWithAssignments,
   ThemeId,
   WorktreeCardMeta,
 } from "../types/domain";
 import type { AutoReviewTimeoutAlert } from "./autoReviewTimeout";
 import { normalizePath } from "../workers/dashboardLogic";
 import { cardKeyForSession } from "./worktreeSessions";
+import {
+  extractLiveActivityDigest,
+  extractSmartReplyChips,
+} from "./quickReply";
+import { formatElapsed } from "./format";
 
 export interface BgOverlayPositionPreset {
   id: BgOverlayPosition;
@@ -253,15 +263,16 @@ export function buildPreviewBgOverlayPayload(
   }
 
   return {
+    mode: "alert",
     card_key: "__preview__",
     address: "",
     bucket: "needs_you",
     badge: "APPROVAL",
     project_name: "jjdr",
     project_color: "#818cf8",
-    branch: "feat/bg-priority-hud",
+    branch: "feat/living-pill-hud",
     agent_label: "claude",
-    message: "백그라운드 최우선 카드 알림 미리보기입니다. 클릭하면 앱으로 바로 이동합니다.",
+    message: "Living Pill 백그라운드 알림 미리보기입니다. 버튼으로 바로 승인하거나 클릭해 앱으로 이동합니다.",
     pending_count: 3,
     is_approval: true,
     position,
@@ -269,5 +280,179 @@ export function buildPreviewBgOverlayPayload(
     stamp: `preview|${position}|${Date.now()}`,
     is_preview: true,
     duration_secs: clampedDuration,
+    running_count: 3,
+    needs_you_count: 1,
+    ready_count: 2,
+    outgoing_pr_count: 1,
+    incoming_review_count: 1,
+    review_attention: true,
+    smart_chips: [
+      { id: "preview-approve", label: "✓ 승인", text: "y", tone: "action" },
+      { id: "preview-pr", label: "PR 올려줘", text: "gh pr create", tone: "ready" },
+    ],
+    can_quick_reply: false,
+    running_items: [],
+    review_items: [],
+  };
+}
+
+export interface LivingPillContext {
+  allSessions: EnrichedSession[];
+  runningSessions: EnrichedSession[];
+  needsYouCount: number;
+  readyCount: number;
+  authoredReviews: ReviewRequestWithAssignments[];
+  autoReviewJobs: AutoReviewJob[];
+  timeoutAlerts: AutoReviewTimeoutAlert[];
+  dismissedAlertStamp: string | null;
+  worktreeMeta?: Record<string, WorktreeCardMeta>;
+  presets?: PromptPreset[];
+  position: BgOverlayPosition;
+  theme: ThemeId;
+  durationSecs?: number;
+}
+
+/**
+ * Builds the unified Living Pill payload:
+ * - `"alert"` when an undismissed actionable session or 1h timeout alert exists
+ * - `"pill"` otherwise (persistent compact status capsule while in background)
+ */
+export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload {
+  const clampedDuration = normalizeBgOverlayDurationSecs(ctx.durationSecs);
+  const activeIncoming = ctx.autoReviewJobs.filter(
+    (j) => j.phase !== "acked" && j.phase !== "cleaning_up"
+  );
+  const reviewAttention =
+    activeIncoming.some((j) => j.phase === "ready_for_ack") ||
+    ctx.authoredReviews.some((r) =>
+      r.assignments.some(
+        (a) => a.status === "changes_requested" || a.status === "commented"
+      )
+    );
+
+  const runningItems: PillMiniSession[] = ctx.runningSessions
+    .slice(0, 5)
+    .map((s) => {
+      const norm = normalizePath(s.worktreePath);
+      const customName = ctx.worktreeMeta?.[norm]?.display_name?.trim();
+      return {
+        card_key: cardKeyForSession(s),
+        address: s.address,
+        title: customName || s.branch || s.projectName,
+        project_color: s.projectColor,
+        digest:
+          extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ||
+          "Working...",
+        elapsed_label: formatElapsed(s.elapsedMs),
+      };
+    });
+
+  const reviewItems: PillMiniReview[] = [
+    ...ctx.authoredReviews.slice(0, 2).map((r) => ({
+      pr_number: r.request.pr_number,
+      title: r.request.pr_title,
+      direction: "outgoing" as const,
+      status_label: r.assignments.some((a) => a.status === "changes_requested")
+        ? "Changes"
+        : r.assignments.some((a) => a.status === "approved")
+        ? "Approved"
+        : "Reviewing",
+      url: r.request.pr_url,
+      worktree_path: null,
+      tone: r.assignments.some((a) => a.status === "changes_requested")
+        ? "action"
+        : "neutral",
+    })),
+    ...activeIncoming.slice(0, 2).map((j) => ({
+      pr_number: j.pr_number,
+      title: j.pr_title,
+      direction: "incoming" as const,
+      status_label: j.phase,
+      url: j.pr_url,
+      worktree_path: j.worktree_path ?? null,
+      tone: j.phase === "ready_for_ack" ? "ready" : "neutral",
+    })),
+  ].slice(0, 4);
+
+  const sharedCounts = {
+    running_count: ctx.runningSessions.length,
+    needs_you_count: ctx.needsYouCount,
+    ready_count: ctx.readyCount,
+    outgoing_pr_count: ctx.authoredReviews.length,
+    incoming_review_count: activeIncoming.length,
+    review_attention: reviewAttention,
+    running_items: runningItems,
+    review_items: reviewItems,
+  };
+
+  const topTimeout = ctx.timeoutAlerts[0] ?? null;
+  const { top, pendingCount } = selectTopBgOverlayCandidate(ctx.allSessions);
+
+  if (topTimeout) {
+    const base = buildAutoReviewTimeoutBgOverlayPayload(
+      topTimeout,
+      ctx.timeoutAlerts.length + pendingCount,
+      ctx.position,
+      ctx.theme,
+      clampedDuration
+    );
+    const showAlert = ctx.dismissedAlertStamp !== base.stamp;
+    return {
+      ...base,
+      ...sharedCounts,
+      mode: showAlert ? "alert" : "pill",
+      smart_chips: [],
+      can_quick_reply: false,
+    };
+  }
+
+  if (top) {
+    const base = buildBgOverlayPayload(
+      top,
+      pendingCount,
+      ctx.position,
+      ctx.theme,
+      false,
+      ctx.worktreeMeta,
+      clampedDuration
+    );
+    const showAlert = ctx.dismissedAlertStamp !== base.stamp;
+    const chips = extractSmartReplyChips(top, ctx.presets ?? []).map((c) => ({
+      id: c.id,
+      label: c.label,
+      text: c.text ?? null,
+      keys: c.keys ?? null,
+      tone: c.tone,
+    }));
+    return {
+      ...base,
+      ...sharedCounts,
+      mode: showAlert ? "alert" : "pill",
+      smart_chips: chips,
+      can_quick_reply: top.terminal.state === "live",
+    };
+  }
+
+  return {
+    mode: "pill",
+    card_key: "",
+    address: "",
+    bucket: "running",
+    badge: "PILL",
+    project_name: "jjdr",
+    project_color: "#38bdf8",
+    branch: "",
+    agent_label: "",
+    message: "",
+    pending_count: 0,
+    is_approval: false,
+    position: ctx.position,
+    theme: ctx.theme,
+    stamp: `pill|${sharedCounts.running_count}|${sharedCounts.outgoing_pr_count}|${sharedCounts.incoming_review_count}`,
+    is_preview: false,
+    duration_secs: clampedDuration,
+    smart_chips: [],
+    can_quick_reply: false,
+    ...sharedCounts,
   };
 }

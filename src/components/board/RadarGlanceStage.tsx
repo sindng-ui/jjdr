@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { QuickReplyBar } from "../shared/QuickReplyBar";
 import {
   isPermissionApprovalPending,
   normalizePath,
@@ -676,6 +677,14 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
               ))}
             </div>
           </div>
+        )}
+
+        {/* 4.5 Zero-Terminal Quick Reply Bar */}
+        {isLive && primary && !isPlainShellSession(primary) && (
+          <QuickReplyBar
+            session={primary}
+            onOpenTerminal={() => openSessionInTerminal(cardKey, primary.address)}
+          />
         )}
 
         {/* 5. Conditional Context Blocks (rendered ONLY when present) */}

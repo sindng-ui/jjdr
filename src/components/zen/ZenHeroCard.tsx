@@ -16,6 +16,7 @@ import { inspectPrForReviewRequest, readTextFile } from "../../services/tauriBri
 import { resolveEffectiveMission } from "../../utils/missionDetector";
 import { findAuthoredReviewForCard } from "../../utils/teamReviews";
 import { MissionBadges } from "../shared/MissionBadges";
+import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
 
 interface ZenHeroCardProps {
@@ -469,6 +470,12 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
               projectName={session.projectName}
               worktreePath={session.worktreePath}
             />
+          </div>
+        )}
+
+        {session.terminal.state === "live" && (
+          <div className="relative z-10">
+            <QuickReplyBar session={session} compact />
           </div>
         )}
 
