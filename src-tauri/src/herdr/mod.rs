@@ -9,6 +9,7 @@ pub mod naming;
 pub mod preview;
 pub mod protocol;
 pub mod sleep_guard;
+pub mod smart_approve;
 pub mod state_gc;
 #[cfg(not(test))]
 pub mod supervisor;

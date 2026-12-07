@@ -29,9 +29,9 @@ import {
 } from "../../utils/worktreeSessions";
 import { formatElapsed } from "../../utils/format";
 import {
+  approveTerminal,
   launchSession,
   openInExplorer,
-  sendTerminalKeys,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
 import { findAuthoredReviewForCard } from "../../utils/teamReviews";
@@ -477,7 +477,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
           {canQuickApprove && primary && (
             <button
               type="button"
-              onClick={() => void sendTerminalKeys(primary.address, ["enter"])}
+              onClick={() => void approveTerminal(primary.address)}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold cursor-pointer shadow-sm transition-opacity hover:opacity-90"
               style={{
                 background: "var(--action-fg)",

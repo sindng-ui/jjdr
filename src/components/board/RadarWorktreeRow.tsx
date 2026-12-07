@@ -20,8 +20,8 @@ import {
 import { pickPreferredWorktreeSession } from "../../utils/worktreeSessions";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
 import {
+  approveTerminal,
   launchSession,
-  sendTerminalKeys,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
 
@@ -396,7 +396,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           {canQuickApprove && session ? (
             <button
               type="button"
-              onClick={() => void sendTerminalKeys(session.address, ["enter"])}
+              onClick={() => void approveTerminal(session.address)}
               title={
                 session.terminal.status?.msg
                   ? `승인 (Enter) · ${session.terminal.status.msg}`

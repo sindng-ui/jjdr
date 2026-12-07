@@ -432,6 +432,10 @@ export async function sendTerminalKeys(
   return invoke<void>("send_terminal_keys", { address, keys });
 }
 
+export async function approveTerminal(address: string): Promise<string[]> {
+  return invoke<string[]>("approve_terminal", { address });
+}
+
 export async function getAutoApproveStatus(): Promise<AutoApproveStatus> {
   return invoke<AutoApproveStatus>("get_auto_approve_status");
 }

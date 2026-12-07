@@ -9,7 +9,7 @@ import {
   isPermissionApprovalPending,
   normalizePath,
 } from "../../workers/dashboardLogic";
-import { sendTerminalKeys } from "../../services/tauriBridge";
+import { approveTerminal } from "../../services/tauriBridge";
 import {
   acknowledgeReadySession,
   computeSessionReadyStamp,
@@ -555,7 +555,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     );
 
     if (isApproval) {
-      void sendTerminalKeys(cardSnapshot.address, ["enter"]).catch((err) =>
+      void approveTerminal(cardSnapshot.address).catch((err) =>
         showToast(`Approval send failed: ${String(err)}`, "error")
       );
       dismissZenCardStamp(activeKey, stampKey);

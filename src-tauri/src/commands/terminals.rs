@@ -386,6 +386,17 @@ pub async fn send_terminal_keys(
 }
 
 #[tauri::command]
+pub async fn approve_terminal(
+    state: State<'_, AppState>,
+    address: String,
+) -> Result<Vec<String>, String> {
+    let keys = crate::herdr::smart_approve::execute_smart_approve(&state.herdr, &address).await?;
+    state.hub.notify_gemini_user_approved(&address).await;
+    state.hub.notify_codex_user_input(&address).await;
+    Ok(keys)
+}
+
+#[tauri::command]
 pub async fn get_auto_approve_status(
     state: State<'_, AppState>,
 ) -> Result<AutoApproveStatus, String> {

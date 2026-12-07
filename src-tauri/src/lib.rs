@@ -232,6 +232,7 @@ pub fn run() {
             commands::terminals::launch_session,
             commands::terminals::send_terminal_text,
             commands::terminals::send_terminal_keys,
+            commands::terminals::approve_terminal,
             commands::terminals::get_auto_approve_status,
             commands::terminals::set_auto_approve_mode,
             commands::terminals::interrupt_terminal,

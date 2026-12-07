@@ -1,0 +1,20 @@
+jjdr v0.7.8 Verification Results (2026-12-07)
+=============================================
+
+Changes:
+- Smart Approve (`src-tauri/src/herdr/smart_approve.rs`):
+  - Reads live terminal tail (`terminal.read`, 24 lines, 800ms timeout) and strips ANSI sequences.
+  - Detects vertical interactive menus (`❯ 1. No / 2. Yes`, `> No / Yes`, `1. Allow / ❯ 2. Reject`), horizontal choices (`[No] Yes`), and `[y/N]` text prompts, sending the exact navigation + `enter` (or `y` + `enter`) sequence so `Yes`/`Allow` is selected even when `No` is first or highlighted.
+  - Falls back safely to `["enter"]` when `Yes` is already selected or unrecognized.
+- Wired `approve_terminal` Tauri command + `approveTerminal()` bridge into:
+  - `RadarWorktreeRow.tsx`
+  - `RadarGlanceStage.tsx`
+  - `SessionCard.tsx`
+  - `ZenModeView.tsx`
+  - Backend Auto-Approve (`src-tauri/src/herdr/events.rs`)
+- Updated `docs/app_map/backend_core.md` and bumped version to `0.7.8`.
+
+Test Results:
+- `npm run check:map`: PASS (298 mapped entries)
+- `npm run check:perf`: PASS (6/6 files, 34/34 tests)
+- `cargo test --manifest-path src-tauri/Cargo.toml`: PASS (201/201 tests, including 8/8 `herdr::smart_approve::tests`, 0 warnings)

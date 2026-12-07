@@ -112,15 +112,7 @@ impl TerminalStateHub {
             return;
         }
         for (addr, stamp) in due {
-            let res = client
-                .call(
-                    "terminal.keys",
-                    json!({
-                        "terminal": addr,
-                        "keys": ["enter"]
-                    }),
-                )
-                .await;
+            let res = super::smart_approve::execute_smart_approve(client, &addr).await;
             match res {
                 Ok(_) => {
                     self.notify_gemini_user_approved(&addr).await;

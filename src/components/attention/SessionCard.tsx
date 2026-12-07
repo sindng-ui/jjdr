@@ -23,10 +23,10 @@ import {
   getWorktreeLiveSessions,
 } from "../../utils/worktreeSessions";
 import {
+  approveTerminal,
   interruptTerminal,
   killTerminal,
   popoutExternalTerminal,
-  sendTerminalKeys,
 } from "../../services/tauriBridge";
 
 interface SessionCardProps {
@@ -205,7 +205,7 @@ export const SessionCard = React.memo(function SessionCard({
 
           {isLive && isPermissionApprovalPending(terminal) && (
             <button
-              onClick={() => void sendTerminalKeys(session.address, ["enter"])}
+              onClick={() => void approveTerminal(session.address)}
               title={
                 terminal.status?.msg
                   ? `Approve (Enter) · ${terminal.status.msg}`
