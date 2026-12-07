@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Moves plan markdown files in `docs/` older than 7 days into `docs/history/`.
  * Usage:
