@@ -1,8 +1,9 @@
 use serde::Deserialize;
 use serde_json::json;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::git::worktree::normalize_path;
+use crate::herdr::auto_approve::{AutoApproveStatus, AUTO_APPROVE_STATUS_EVENT};
 use crate::herdr::client::HerdrClient;
 use crate::herdr::naming::{is_recoverable_name_error, sanitize_herdr_name};
 use crate::herdr::types::Terminal;
@@ -49,6 +50,8 @@ pub struct LaunchSessionInput {
     pub initial_prompt: Option<String>,
     pub name: Option<String>,
     pub autonomous: Option<bool>,
+    #[serde(default)]
+    pub standalone: Option<bool>,
 }
 
 /// Flatten line breaks in CLI prompt arguments so Windows `.cmd`/`.bat` npm wrappers
@@ -260,6 +263,9 @@ pub async fn launch_session(
     if let Some(br) = input.branch {
         labels.insert("jjdr.branch".into(), json!(br));
     }
+    if input.standalone.unwrap_or(false) {
+        labels.insert("jjdr.role".into(), json!("standalone_shell"));
+    }
 
     let is_gemini = !is_plain_shell
         && argv
@@ -377,6 +383,24 @@ pub async fn send_terminal_keys(
         state.hub.notify_gemini_user_approved(&address).await;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_auto_approve_status(
+    state: State<'_, AppState>,
+) -> Result<AutoApproveStatus, String> {
+    Ok(state.hub.auto_approve_status())
+}
+
+#[tauri::command]
+pub async fn set_auto_approve_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<AutoApproveStatus, String> {
+    let st = state.hub.set_auto_approve_enabled(enabled);
+    let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
+    Ok(st)
 }
 
 #[tauri::command]

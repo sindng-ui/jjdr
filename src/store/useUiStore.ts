@@ -37,6 +37,7 @@ export type {
   ReviewCommentAlert,
   ReviewPickerTarget,
   SettingsTabId,
+  StandaloneShellModalMode,
   TeardownModalTarget,
   UiStoreState,
   ViewMode,
@@ -182,6 +183,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   pendingPrReviewPrompt: null,
   reviewPickerTarget: null,
   manualReviewModalOpen: false,
+  standaloneShellModalMode: null,
   dismissedAuthoredReviewIds: readDismissedAuthoredIds(),
   reviewCommentAlerts: [],
   updateInfo: null,
@@ -550,6 +552,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setReviewPickerTarget: (reviewPickerTarget) => set({ reviewPickerTarget }),
   setManualReviewModalOpen: (manualReviewModalOpen) =>
     set({ manualReviewModalOpen }),
+  openStandaloneShellModal: (mode = "pick") =>
+    set({ standaloneShellModalMode: mode }),
+  closeStandaloneShellModal: () => set({ standaloneShellModalMode: null }),
   dismissAuthoredReview: (requestIds) =>
     set((s) => {
       const incoming = (Array.isArray(requestIds) ? requestIds : [requestIds]).filter(
@@ -579,11 +584,36 @@ export const useUiStore = create<UiStoreState>((set) => ({
   enqueueReviewCommentAlerts: (alerts) =>
     set((s) => {
       if (alerts.length === 0) return s;
-      const existingIds = new Set(s.reviewCommentAlerts.map((a) => a.id));
-      const fresh = alerts.filter((a) => !existingIds.has(a.id));
-      if (fresh.length === 0) return s;
+      const keyOf = (a: {
+        repoUrl: string;
+        prNumber: number;
+        reviewerId: string;
+      }) =>
+        `${a.repoUrl.toLowerCase()}#${a.prNumber}:${a.reviewerId.toLowerCase()}`;
+
+      let next = [...s.reviewCommentAlerts];
+      let mutated = false;
+      for (const incoming of alerts) {
+        if (next.some((a) => a.id === incoming.id)) continue;
+        const k = keyOf(incoming);
+        const sameReviewerIdx = next.findIndex((a) => keyOf(a) === k);
+        if (sameReviewerIdx >= 0) {
+          const prev = next[sameReviewerIdx];
+          if (
+            incoming.updatedMs >= prev.updatedMs ||
+            incoming.status !== prev.status
+          ) {
+            next[sameReviewerIdx] = incoming;
+            mutated = true;
+          }
+        } else {
+          next.push(incoming);
+          mutated = true;
+        }
+      }
+      if (!mutated) return s;
       return {
-        reviewCommentAlerts: [...s.reviewCommentAlerts, ...fresh].slice(-20),
+        reviewCommentAlerts: next.slice(-20),
       };
     }),
   dismissReviewCommentAlert: (id) =>
@@ -673,4 +703,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
       return { autoReviewTimeoutAlerts: next };
     }),
   clearAutoReviewTimeoutAlerts: () => set({ autoReviewTimeoutAlerts: [] }),
+  autoApproveEnabled: false,
+  autoApproveCount: 0,
+  setAutoApproveStatus: (status) =>
+    set({
+      autoApproveEnabled: Boolean(status.enabled),
+      autoApproveCount: status.approved_count ?? 0,
+    }),
 }));

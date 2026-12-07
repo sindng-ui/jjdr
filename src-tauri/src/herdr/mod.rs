@@ -1,4 +1,5 @@
 pub mod attach_mgr;
+pub mod auto_approve;
 pub mod client;
 pub mod codex_screen;
 #[cfg(not(test))]

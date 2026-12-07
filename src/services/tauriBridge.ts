@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
   AttachResult,
+  AutoApproveStatus,
   AutoReviewJob,
   BgOverlayPayload,
   BootstrapConfig,
@@ -407,6 +408,7 @@ export interface LaunchSessionPayload {
   initial_prompt?: string;
   name?: string;
   autonomous?: boolean;
+  standalone?: boolean;
 }
 
 export async function launchSession(
@@ -428,6 +430,24 @@ export async function sendTerminalKeys(
   keys: string[]
 ): Promise<void> {
   return invoke<void>("send_terminal_keys", { address, keys });
+}
+
+export async function getAutoApproveStatus(): Promise<AutoApproveStatus> {
+  return invoke<AutoApproveStatus>("get_auto_approve_status");
+}
+
+export async function setAutoApproveMode(
+  enabled: boolean
+): Promise<AutoApproveStatus> {
+  return invoke<AutoApproveStatus>("set_auto_approve_mode", { enabled });
+}
+
+export async function listenAutoApproveStatus(
+  cb: (payload: AutoApproveStatus) => void
+): Promise<UnlistenFn> {
+  return listen<AutoApproveStatus>("jjdr:auto-approve-status", (e) =>
+    cb(e.payload)
+  );
 }
 
 export async function interruptTerminal(address: string): Promise<void> {

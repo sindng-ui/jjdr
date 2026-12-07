@@ -300,10 +300,15 @@ pub async fn submit_team_review_request(
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
     state.team_poller.api().clear_etags_for_repo(&norm_repo);
     if let Some(ref pr_for_cache) = updated_pr_for_cache {
-        let optimistic = crate::team::poller::build_authored_review_entry(
+        let (cached_reviews, cached_comments) = state
+            .team_poller
+            .cached_reviews_and_comments(&norm_repo, input.pr_number)
+            .await;
+        let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
             &norm_repo,
             pr_for_cache,
-            &[],
+            &cached_reviews,
+            &cached_comments,
         );
         if !optimistic.assignments.is_empty() {
             state
@@ -435,7 +440,16 @@ pub async fn rerequest_authored_team_review(
                 avatar_url: None,
             });
     }
-    let optimistic = crate::team::poller::build_authored_review_entry(&norm_repo, &pr_detail, &[]);
+    let (cached_reviews, cached_comments) = state
+        .team_poller
+        .cached_reviews_and_comments(&norm_repo, pr_number)
+        .await;
+    let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
+        &norm_repo,
+        &pr_detail,
+        &cached_reviews,
+        &cached_comments,
+    );
     if !optimistic.assignments.is_empty() {
         state
             .team_poller

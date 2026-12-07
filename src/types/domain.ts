@@ -267,6 +267,17 @@ export interface PromptPreset {
   prompt: string;
 }
 
+export interface ShellFavoritePath {
+  id: string;
+  label: string;
+  path: string;
+}
+
+export interface AutoApproveStatus {
+  enabled: boolean;
+  approved_count: number;
+}
+
 export interface AppSettings {
   theme: ThemeId;
   radar_density: RadarDensity;
@@ -285,6 +296,7 @@ export interface AppSettings {
   terminal_attach_history_lines?: number;
   bg_power_save_enabled?: boolean;
   low_power_animations?: boolean;
+  shell_favorites?: ShellFavoritePath[];
   team?: TeamOrchestrationSettings;
 }
 

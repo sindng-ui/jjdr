@@ -1,9 +1,11 @@
 import React from "react";
-import { Plus, Terminal, Trash2 } from "lucide-react";
+import { Check, Plus, Star, Terminal, Trash2 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
+import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { shortPath } from "../../utils/format";
-import { killTerminal, launchSession } from "../../services/tauriBridge";
+import { killTerminal } from "../../services/tauriBridge";
+import { acknowledgeReadySession } from "../../utils/sessionAck";
 
 interface ExternalShellTrayProps {
   unassigned: EnrichedSession[];
@@ -108,18 +110,32 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
         onClick={(e) => e.stopPropagation()}
         className="flex items-center gap-1.5 shrink-0"
       >
-        {(isNeedsYou || isReady) && (
+        {isReady ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              acknowledgeReadySession(session, {
+                showFeedbackToast: true,
+                toastLabel: session.terminal.name || session.address,
+              });
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+            title="완료 확인 (Zen 도장 찍기와 동일하게 처리)"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold cursor-pointer transition-opacity hover:opacity-90"
+            style={{ background: "var(--ready-fg)", color: "#091712" }}
+          >
+            <Check className="w-3 h-3" />
+            <span>완료</span>
+          </button>
+        ) : isNeedsYou ? (
           <span
             className="px-2 py-0.5 rounded-full text-[11px] font-extrabold"
-            style={
-              isNeedsYou
-                ? { background: "var(--action-fg)", color: "#ffffff" }
-                : { background: "var(--ready-fg)", color: "#091712" }
-            }
+            style={{ background: "var(--action-fg)", color: "#ffffff" }}
           >
-            {isNeedsYou ? "확인" : "완료"}
+            확인
           </span>
-        )}
+        ) : null}
         {isAttached && (
           <Terminal
             className="w-3.5 h-3.5 shrink-0"
@@ -146,30 +162,12 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
 export const ExternalShellTray = React.memo(function ExternalShellTray({
   unassigned,
 }: ExternalShellTrayProps) {
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const showToast = useUiStore((s) => s.showToast);
-
-  const handleLaunchStandaloneShell = async () => {
-    try {
-      const addr = await launchSession({
-        cwd: "",
-        argv: [],
-      });
-      if (addr) {
-        setSelectedCardKey(`ext::${addr}`);
-        setSelectedAddress(addr);
-        setAttachedAddress(addr);
-        requestTerminalFocus();
-      }
-    } catch (err) {
-      showToast(`Shell 실행 실패: ${String(err)}`, "error");
-    }
-  };
-
-  if (unassigned.length === 0) return null;
+  const openStandaloneShellModal = useUiStore(
+    (s) => s.openStandaloneShellModal
+  );
+  const favoritesCount = useAppStore(
+    (s) => s.settings.shell_favorites?.length ?? 0
+  );
 
   return (
     <section
@@ -202,47 +200,66 @@ export const ExternalShellTray = React.memo(function ExternalShellTray({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleLaunchStandaloneShell()}
-          className="jjdr-pill w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer"
-          style={{ color: "var(--text-primary)" }}
-          title="새 독립 PowerShell 열기"
-        >
-          <Plus className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => openStandaloneShellModal("manage")}
+            className="jjdr-pill inline-flex items-center gap-1 h-7 px-2 rounded-full text-[11px] font-semibold cursor-pointer"
+            style={{ color: "var(--text-secondary)" }}
+            title="독립 Shell 즐겨찾기 경로 관리"
+          >
+            <Star className="w-3 h-3" style={{ color: "var(--accent)" }} />
+            <span className="tabular-nums">{favoritesCount}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openStandaloneShellModal("pick")}
+            className="jjdr-pill w-7 h-7 rounded-full inline-flex items-center justify-center cursor-pointer"
+            style={{ color: "var(--text-primary)" }}
+            title={
+              favoritesCount > 0
+                ? "즐겨찾기에서 새 독립 PowerShell 열기"
+                : "독립 Shell 즐겨찾기 등록 및 열기"
+            }
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
-      <div className="mt-2 ml-[21px] flex flex-col gap-1.5">
-        {unassigned.map((s, idx) => {
-          const isLast = idx === unassigned.length - 1;
-          return (
-            <div key={s.address} className="relative pl-3.5">
-              {isLast ? (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
-                  style={{ borderColor: "var(--divider)" }}
-                />
-              ) : (
-                <>
+      {unassigned.length > 0 && (
+        <div className="mt-2 ml-[21px] flex flex-col gap-1.5">
+          {unassigned.map((s, idx) => {
+            const isLast = idx === unassigned.length - 1;
+            return (
+              <div key={s.address} className="relative pl-3.5">
+                {isLast ? (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-0 top-0 -bottom-1.5 w-0 border-l"
+                    className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
                     style={{ borderColor: "var(--divider)" }}
                   />
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
-                    style={{ background: "var(--divider)" }}
-                  />
-                </>
-              )}
-              <ExternalShellRow session={s} />
-            </div>
-          );
-        })}
-      </div>
+                ) : (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 top-0 -bottom-1.5 w-0 border-l"
+                      style={{ borderColor: "var(--divider)" }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
+                      style={{ background: "var(--divider)" }}
+                    />
+                  </>
+                )}
+                <ExternalShellRow session={s} />
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 });

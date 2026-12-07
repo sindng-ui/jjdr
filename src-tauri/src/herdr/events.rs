@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
 
+use super::auto_approve::{AutoApproveState, AutoApproveStatus, AUTO_APPROVE_STATUS_EVENT};
 use super::client::HerdrClient;
 use super::codex_screen::{is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
@@ -48,6 +49,7 @@ pub struct TerminalStateHub {
     pub(super) reconnect_notify: Notify,
     reconnect_seq_tx: watch::Sender<u64>,
     pub(super) bg_wake: BgWakeController,
+    pub auto_approve: AutoApproveState,
 }
 
 impl TerminalStateHub {
@@ -74,7 +76,63 @@ impl TerminalStateHub {
             reconnect_notify: Notify::new(),
             reconnect_seq_tx,
             bg_wake: BgWakeController::new(),
+            auto_approve: AutoApproveState::new(),
         })
+    }
+
+    pub fn set_auto_approve_enabled(&self, enabled: bool) -> AutoApproveStatus {
+        let st = self.auto_approve.set_enabled(enabled);
+        if enabled {
+            self.notify_dirty();
+        }
+        st
+    }
+
+    pub fn auto_approve_status(&self) -> AutoApproveStatus {
+        self.auto_approve.status()
+    }
+
+    pub fn is_auto_approve_enabled(&self) -> bool {
+        self.auto_approve.is_enabled()
+    }
+
+    pub async fn process_auto_approve_if_enabled(
+        &self,
+        app: &AppHandle,
+        client: &HerdrClient,
+    ) {
+        if !self.auto_approve.is_enabled() {
+            return;
+        }
+        let due = {
+            let map = self.terminals.read().await;
+            self.auto_approve.collect_due_addresses(&map, now_ms())
+        };
+        if due.is_empty() {
+            return;
+        }
+        for (addr, stamp) in due {
+            let res = client
+                .call(
+                    "terminal.keys",
+                    json!({
+                        "terminal": addr,
+                        "keys": ["enter"]
+                    }),
+                )
+                .await;
+            match res {
+                Ok(_) => {
+                    self.notify_gemini_user_approved(&addr).await;
+                    self.notify_codex_user_input(&addr).await;
+                    let st = self.auto_approve.record_success();
+                    let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
+                }
+                Err(_) => {
+                    self.auto_approve.rollback_failed_attempt(&addr, &stamp);
+                }
+            }
+        }
     }
 
     pub fn set_main_in_background(&self, in_bg: bool) {

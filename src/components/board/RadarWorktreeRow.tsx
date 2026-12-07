@@ -23,6 +23,7 @@ import {
   launchSession,
   sendTerminalKeys,
 } from "../../services/tauriBridge";
+import { acknowledgeReadySession } from "../../utils/sessionAck";
 
 interface RadarWorktreeRowProps {
   project: ProjectConfig;
@@ -436,10 +437,17 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           ) : isReady && session ? (
             <button
               type="button"
-              onClick={() => void openOrLaunch()}
-              title={`작업 완료 · 클릭 또는 Ctrl+N으로 바로 확인 (${session.agentLabel} · ${formatElapsed(
+              onClick={(e) => {
+                e.stopPropagation();
+                acknowledgeReadySession(session, {
+                  showFeedbackToast: true,
+                  toastLabel: titleText,
+                });
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+              title={`완료 확인 (Zen 도장 찍기와 동일하게 처리) · ${session.agentLabel} · ${formatElapsed(
                 session.elapsedMs
-              )})`}
+              )}`}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer transition-opacity hover:opacity-90"
               style={{
                 background: "var(--ready-fg)",

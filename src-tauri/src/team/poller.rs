@@ -20,7 +20,7 @@ use crate::team::github_api::EtagFetch;
 #[cfg(not(test))]
 use crate::team::github_api_types::parse_rfc3339_ms;
 #[cfg(not(test))]
-use crate::team::github_api::GhRestIssueComment;
+use crate::team::github_api::{GhRestIssueComment, GhRestReview};
 use crate::team::github_api::{GhRestPull, GithubApiClient};
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
@@ -179,6 +179,30 @@ impl GithubReviewPoller {
         if !trimmed.is_empty() {
             self.extra_watched_repos.write().await.insert(trimmed);
         }
+    }
+
+    /// Return any cached PR reviews and issue comments so optimistic updates preserve existing
+    /// teammate verdicts while waiting for the next background GitHub poll.
+    #[cfg(not(test))]
+    pub async fn cached_reviews_and_comments(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+    ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+        let key = (repo_url.to_ascii_lowercase(), pr_number);
+        let reviews = self
+            .reviews_cache
+            .write()
+            .await
+            .get(&key)
+            .unwrap_or_default();
+        let comments = self
+            .issue_comments_cache
+            .write()
+            .await
+            .get(&key)
+            .unwrap_or_default();
+        (reviews, comments)
     }
 
     /// Optimistically upsert an authored PR entry immediately after Request Review / Re-request

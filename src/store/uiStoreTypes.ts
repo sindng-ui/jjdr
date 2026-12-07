@@ -11,6 +11,7 @@ import type { AutoReviewTimeoutAlert } from "../utils/autoReviewTimeout";
 export type ViewMode = "radar" | "queue" | "zen" | "reviews";
 export type ZenModeTab = "inbox" | "dispatch";
 export type ZenDispatchStep = "pick_project" | "pick_action" | "browse_worker";
+export type StandaloneShellModalMode = "pick" | "manage" | null;
 
 export interface QuickDispatchTarget {
   projectId?: string;
@@ -191,6 +192,7 @@ export interface UiStoreState {
   pendingPrReviewPrompt: PrReviewCandidate | null;
   reviewPickerTarget: ReviewPickerTarget | null;
   manualReviewModalOpen: boolean;
+  standaloneShellModalMode: StandaloneShellModalMode;
   dismissedAuthoredReviewIds: Record<string, true>;
   reviewCommentAlerts: ReviewCommentAlert[];
   updateInfo: UpdateCheckResult | null;
@@ -270,6 +272,8 @@ export interface UiStoreState {
   setPendingPrReviewPrompt: (candidate: PrReviewCandidate | null) => void;
   setReviewPickerTarget: (target: ReviewPickerTarget | null) => void;
   setManualReviewModalOpen: (open: boolean) => void;
+  openStandaloneShellModal: (mode?: "pick" | "manage") => void;
+  closeStandaloneShellModal: () => void;
   dismissAuthoredReview: (requestIds: string | string[]) => void;
   undismissAuthoredReviewByPr: (repoUrl: string, prNumber: number) => void;
   enqueueReviewCommentAlerts: (alerts: ReviewCommentAlert[]) => void;
@@ -302,4 +306,7 @@ export interface UiStoreState {
   pushAutoReviewTimeoutAlert: (alert: AutoReviewTimeoutAlert) => void;
   dismissAutoReviewTimeoutAlert: (id?: string) => void;
   clearAutoReviewTimeoutAlerts: () => void;
+  autoApproveEnabled: boolean;
+  autoApproveCount: number;
+  setAutoApproveStatus: (status: { enabled: boolean; approved_count: number }) => void;
 }

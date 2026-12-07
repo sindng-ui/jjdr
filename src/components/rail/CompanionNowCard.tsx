@@ -5,6 +5,7 @@ import {
   FileDiff,
   MessageSquareText,
   Send,
+  ShieldAlert,
   SkipForward,
   Sparkles,
   Terminal,
@@ -145,25 +146,55 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   }, [topReviewAlert, dismissReviewAlert]);
 
   if (topReviewAlert) {
+    const isApproved = topReviewAlert.status === "approved";
+    const isChanges = topReviewAlert.status === "changes_requested";
+    const alertAccent = isChanges
+      ? "var(--action-fg)"
+      : isApproved
+      ? "var(--ready-fg)"
+      : "var(--accent)";
+    const alertBorder = isChanges
+      ? "var(--action-border)"
+      : isApproved
+      ? "var(--ready-border)"
+      : "var(--accent-border)";
+    const alertHeaderLabel = isApproved
+      ? `PR #${topReviewAlert.prNumber} 리뷰 승인`
+      : isChanges
+      ? `PR #${topReviewAlert.prNumber} 수정 요청`
+      : `PR #${topReviewAlert.prNumber} 리뷰 코멘트`;
+
     return (
       <section
         className="rounded-[18px] p-3 space-y-2 shrink-0"
         style={{
           background: "var(--card-bg)",
-          border: "1px solid var(--accent-border)",
+          border: `1px solid ${alertBorder}`,
         }}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="inline-flex items-center gap-1.5 min-w-0">
-            <MessageSquareText
-              className="w-3.5 h-3.5 shrink-0"
-              style={{ color: "var(--accent)" }}
-            />
+            {isApproved ? (
+              <CheckCircle2
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: alertAccent }}
+              />
+            ) : isChanges ? (
+              <ShieldAlert
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: alertAccent }}
+              />
+            ) : (
+              <MessageSquareText
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: alertAccent }}
+              />
+            )}
             <span
               className="text-[11px] font-extrabold uppercase tracking-wide"
-              style={{ color: "var(--accent)" }}
+              style={{ color: alertAccent }}
             >
-              PR #{topReviewAlert.prNumber} 리뷰 코멘트
+              {alertHeaderLabel}
             </span>
           </div>
           <span
@@ -192,24 +223,52 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
         )}
 
         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          <button
-            type="button"
-            onClick={handleRequestCommentFix}
-            className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
-            title="미리 설정한 코멘트 반영 프롬프트로 AI에게 수정 지시 전달"
-          >
-            <Send className="w-3 h-3" />
-            <span>AI 코멘트 반영</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void openExternalUrl(topReviewAlert.prUrl)}
-            className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
-            style={{ color: "var(--accent)", borderColor: "var(--accent-border)" }}
-          >
-            <ExternalLink className="w-3 h-3" />
-            <span>PR 열기</span>
-          </button>
+          {isApproved ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(topReviewAlert.prUrl)}
+                className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>PR 열기</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRequestCommentFix}
+                className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+                title="승인 코멘트 내용을 AI에게 전달"
+              >
+                <Send className="w-3 h-3" />
+                <span>AI 코멘트 반영</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleRequestCommentFix}
+                className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+                title="미리 설정한 코멘트 반영 프롬프트로 AI에게 수정 지시 전달"
+              >
+                <Send className="w-3 h-3" />
+                <span>AI 코멘트 반영</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(topReviewAlert.prUrl)}
+                className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+                style={{
+                  color: "var(--accent)",
+                  borderColor: "var(--accent-border)",
+                }}
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>PR 열기</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => {

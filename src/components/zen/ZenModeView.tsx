@@ -6,15 +6,14 @@ import {
   getWorktreeLiveSessions,
 } from "../../utils/worktreeSessions";
 import {
-  computeSessionDigest,
   isPermissionApprovalPending,
   normalizePath,
 } from "../../workers/dashboardLogic";
+import { sendTerminalKeys } from "../../services/tauriBridge";
 import {
-  ackAutoReviewJob,
-  acknowledgeGeminiSession,
-  sendTerminalKeys,
-} from "../../services/tauriBridge";
+  acknowledgeReadySession,
+  computeSessionReadyStamp,
+} from "../../utils/sessionAck";
 import {
   computeNextSkippedOrder,
   incrementTodayClearedCount,
@@ -84,13 +83,6 @@ const ZenChillBackdropCanvas = lazy(() =>
     default: m.ZenChillBackdropCanvas,
   }))
 );
-
-function sessionReadyStamp(s: EnrichedSession): string {
-  const digest = computeSessionDigest(s.terminal, s.previewLines);
-  const st = s.terminal.status?.state ?? "";
-  const statusMs = st === "blocked" ? `:${s.terminal.status_ms ?? 0}` : "";
-  return `${s.address}:${s.terminal.turn}:${st}${statusMs}:${digest}`;
-}
 
 export const ZenModeView = React.memo(function ZenModeView() {
   const zenModeTab = useUiStore((s) => s.zenModeTab);
@@ -253,7 +245,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     () =>
       needsYouSessions.filter((s) => {
         const ck = cardKeyForSession(s);
-        return dismissedStamps[ck] !== sessionReadyStamp(s);
+        return dismissedStamps[ck] !== computeSessionReadyStamp(s);
       }),
     [needsYouSessions, dismissedStamps]
   );
@@ -262,7 +254,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     () =>
       readySessions.filter((s) => {
         const ck = cardKeyForSession(s);
-        return dismissedStamps[ck] !== sessionReadyStamp(s);
+        return dismissedStamps[ck] !== computeSessionReadyStamp(s);
       }),
     [readySessions, dismissedStamps]
   );
@@ -545,11 +537,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     const isApproval = isPermissionApprovalPending(cardSnapshot.terminal);
     const stamp = isApproval ? "APPROVED" : "CLEARED";
     const isGacha = styleMode === "gacha_dial";
-    const digest = computeSessionDigest(
-      cardSnapshot.terminal,
-      cardSnapshot.previewLines
-    );
-    const stampKey = sessionReadyStamp(cardSnapshot);
+    const stampKey = computeSessionReadyStamp(cardSnapshot);
 
     // Freeze the exiting card visually for the 560ms stamp + fly-out animation,
     // while immediately persisting acknowledgment so status_ms updates can NEVER resurrect it.
@@ -570,27 +558,16 @@ export const ZenModeView = React.memo(function ZenModeView() {
       void sendTerminalKeys(cardSnapshot.address, ["enter"]).catch((err) =>
         showToast(`Approval send failed: ${String(err)}`, "error")
       );
+      dismissZenCardStamp(activeKey, stampKey);
+      recordZenAcked(activeKey);
+      logClearedSession(cardSnapshot);
     } else {
-      useAppStore
-        .getState()
-        .acknowledgeSession(
-          cardSnapshot.address,
-          cardSnapshot.terminal.turn,
-          digest
-        );
-      void acknowledgeGeminiSession(cardSnapshot.address).catch(() => {});
-      // If this card is an ephemeral Auto-Review worker, trigger background worktree teardown & next FIFO dispatch
-      const autoJob =
-        useAppStore.getState().autoReviewJobsByWorktree[
-          normalizePath(cardSnapshot.worktreePath)
-        ];
-      if (autoJob) {
-        void ackAutoReviewJob(autoJob.request_id).catch(() => {});
-      }
+      acknowledgeReadySession(cardSnapshot, {
+        playSfx: false,
+        incrementDailyCount: false,
+        showFeedbackToast: false,
+      });
     }
-    dismissZenCardStamp(activeKey, stampKey);
-    recordZenAcked(activeKey);
-    logClearedSession(cardSnapshot);
     lastLockedSessionRef.current = null;
 
     setTimeout(() => {

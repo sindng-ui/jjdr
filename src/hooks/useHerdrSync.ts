@@ -5,6 +5,7 @@ import {
   sendNotification,
 } from "@tauri-apps/plugin-notification";
 import {
+  getAutoApproveStatus,
   getInitialState,
   getTeamStatus,
   isMainVisibleOnScreen,
@@ -13,6 +14,7 @@ import {
   listAuthoredTeamReviews,
   listAutoReviewJobs,
   listTemplates,
+  listenAutoApproveStatus,
   listenAutoReviewJobsChanged,
   listenMainBgChanged,
   listenOverlayOpenCard,
@@ -291,13 +293,15 @@ export function useHerdrSync() {
           }, 800);
         }
 
-        const [wts, templates, teamSnap, reviewJobs, authoredList] = await Promise.all([
-          listAllWorktrees().catch(() => ({})),
-          listTemplates().catch(() => []),
-          getTeamStatus().catch(() => null),
-          listAutoReviewJobs().catch(() => []),
-          listAuthoredTeamReviews().catch(() => []),
-        ]);
+        const [wts, templates, teamSnap, reviewJobs, authoredList, autoApproveStatus] =
+          await Promise.all([
+            listAllWorktrees().catch(() => ({})),
+            listTemplates().catch(() => []),
+            getTeamStatus().catch(() => null),
+            listAutoReviewJobs().catch(() => []),
+            listAuthoredTeamReviews().catch(() => []),
+            getAutoApproveStatus().catch(() => null),
+          ]);
         if (!active) return;
         worktreesLoadedRef.current = true;
         lastWorktreesRefreshAtRef.current = Date.now();
@@ -309,6 +313,9 @@ export function useHerdrSync() {
         }
         useAppStore.getState().setAutoReviewJobs(reviewJobs);
         useAppStore.getState().setAuthoredReviews(authoredList);
+        if (autoApproveStatus) {
+          useUiStore.getState().setAutoApproveStatus(autoApproveStatus);
+        }
       } catch (err) {
         console.error("Failed to bootstrap jjdr state:", err);
       }
@@ -516,6 +523,9 @@ export function useHerdrSync() {
 
     void Promise.all([
       listenMainBgChanged((inBg) => markBg(inBg)),
+      listenAutoApproveStatus((st) => {
+        useUiStore.getState().setAutoApproveStatus(st);
+      }),
       listenOverlayOpenCard(({ card_key, address }) => {
         const ui = useUiStore.getState();
         if (card_key?.startsWith("__auto_review_timeout__:")) {

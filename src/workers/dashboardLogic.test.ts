@@ -490,4 +490,58 @@ describe("dashboardLogic", () => {
     expect(isAutoReviewFolderTrustPending(normalUserTrust, [], now)).toBe(false);
     expect(classifyBucket(normalUserTrust, 0, 5, now, null, "", []).bucket).toBe("needs_you");
   });
+
+  it("keeps standalone_shell terminals unassigned even when cwd matches a registered project", () => {
+    const sampleProjects: ProjectConfig[] = [
+      {
+        id: "p1",
+        name: "HappyText",
+        repo_path: "K:/repo/happytext",
+        color: "#3b82f6",
+        default_branch: "main",
+        default_agent: "agy",
+        bootstrap: { copy_files: [] },
+        group: "Default",
+      },
+    ];
+    const sampleWts: Record<string, WorktreeInfo[]> = {
+      p1: [
+        {
+          path: "K:/repo/happytext",
+          head: "aaa111",
+          branch: "main",
+          is_main: true,
+          is_bare: false,
+          is_detached: false,
+          is_merged: false,
+          dirty_count: 0,
+          added_lines: 0,
+          deleted_lines: 0,
+          changed_files: [],
+          overlap_files: [],
+        },
+      ],
+    };
+    const standalone = makeTerminal({
+      address: "t-standalone",
+      cwd: "K:/repo/happytext",
+      argv: [],
+      labels: { "jjdr.agent": "shell", "jjdr.role": "standalone_shell" },
+    });
+    const res = computeDashboard({
+      terminals: [standalone],
+      previews: {},
+      projects: sampleProjects,
+      worktreesByProject: sampleWts,
+      ackTurns: {},
+      queuedPrompts: {},
+      stuckMinutesThreshold: 5,
+      searchQuery: "",
+      activeGroup: "All",
+      nowMs: 2_000_000,
+    });
+    expect(res.unassignedSessions).toHaveLength(1);
+    expect(res.unassignedSessions[0].address).toBe("t-standalone");
+    expect(res.matrixLanes[0].cells.every((c) => c.sessions.length === 0)).toBe(true);
+  });
 });

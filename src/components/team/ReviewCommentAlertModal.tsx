@@ -229,7 +229,11 @@ export const ReviewCommentAlertModal = React.memo(
                   )}
                 </div>
                 <h3 className="text-[15px] font-extrabold tracking-tight mt-0.5 truncate">
-                  @{current.reviewerId}님이 PR #{current.prNumber}에 리뷰를 남겼습니다
+                  {isApproved
+                    ? `@${current.reviewerId}님이 PR #${current.prNumber} 리뷰를 승인했습니다`
+                    : isChanges
+                    ? `@${current.reviewerId}님이 PR #${current.prNumber}에 수정을 요청했습니다`
+                    : `@${current.reviewerId}님이 PR #${current.prNumber}에 리뷰 코멘트를 남겼습니다`}
                 </h3>
               </div>
             </div>
@@ -281,8 +285,11 @@ export const ReviewCommentAlertModal = React.memo(
             </div>
 
             <p className="text-xs leading-relaxed" style={{ color: "var(--text-muted)" }}>
-              GitHub PR에서 리뷰 코멘트를 확인하거나, 해당 브랜치의 AI CLI에 바로 수정
-              지시를 전달할 수 있습니다.
+              {isApproved
+                ? "리뷰가 승인되었습니다. GitHub PR에서 최종 상태를 확인하고 머지를 진행할 수 있습니다."
+                : isChanges
+                ? "GitHub PR에서 수정 요청 내용을 확인하거나, 해당 브랜치의 AI CLI에 바로 수정 지시를 전달할 수 있습니다."
+                : "GitHub PR에서 리뷰 코멘트를 확인하거나, 해당 브랜치의 AI CLI에 바로 수정 지시를 전달할 수 있습니다."}
             </p>
           </div>
 
@@ -295,8 +302,16 @@ export const ReviewCommentAlertModal = React.memo(
               <button
                 type="button"
                 onClick={handleOpenPr}
-                className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
+                className={
+                  isApproved
+                    ? "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
+                    : "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                }
+                style={
+                  isApproved
+                    ? { background: accent, color: "#0b0f1c" }
+                    : { color: "var(--text-primary)" }
+                }
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>PR 열기</span>
@@ -305,11 +320,25 @@ export const ReviewCommentAlertModal = React.memo(
                 type="button"
                 disabled={sendingFix}
                 onClick={() => void handleSendToAi()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
-                style={{ background: accent, color: "#0b0f1c" }}
+                className={
+                  isApproved
+                    ? "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                }
+                style={
+                  isApproved
+                    ? { color: "var(--text-primary)" }
+                    : { background: accent, color: "#0b0f1c" }
+                }
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>{sendingFix ? "전달 중..." : "AI에게 수정 지시 전달"}</span>
+                <span>
+                  {sendingFix
+                    ? "전달 중..."
+                    : isApproved
+                    ? "AI에게 코멘트 전달"
+                    : "AI에게 수정 지시 전달"}
+                </span>
               </button>
             </div>
 

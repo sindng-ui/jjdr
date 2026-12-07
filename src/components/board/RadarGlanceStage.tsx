@@ -33,6 +33,7 @@ import {
   openInExplorer,
   sendTerminalKeys,
 } from "../../services/tauriBridge";
+import { acknowledgeReadySession } from "../../utils/sessionAck";
 import { findAuthoredReviewForCard } from "../../utils/teamReviews";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
 import {
@@ -485,6 +486,27 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
             >
               <Check className="w-4 h-4" />
               <span>바로 승인 (Enter)</span>
+            </button>
+          )}
+
+          {isReady && primary && (
+            <button
+              type="button"
+              onClick={() =>
+                acknowledgeReadySession(primary, {
+                  showFeedbackToast: true,
+                  toastLabel: titleText,
+                })
+              }
+              title="완료 확인 (Zen 도장 찍기와 동일하게 처리)"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-extrabold cursor-pointer shadow-sm transition-opacity hover:opacity-90"
+              style={{
+                background: "var(--ready-fg)",
+                color: "#091712",
+              }}
+            >
+              <Check className="w-4 h-4" />
+              <span>완료 확인</span>
             </button>
           )}
 

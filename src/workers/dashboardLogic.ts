@@ -286,6 +286,10 @@ function matchProjectAndWorktree(
   projects: ProjectConfig[],
   worktreesByProject: Record<string, WorktreeInfo[]>
 ): { project: ProjectConfig | null; worktree: WorktreeInfo | null } {
+  if (t.labels["jjdr.role"] === "standalone_shell") {
+    return { project: null, worktree: null };
+  }
+
   const labeledProjId = t.labels["jjdr.project"];
   const labeledWt = t.labels["jjdr.worktree"]
     ? normalizePath(t.labels["jjdr.worktree"])

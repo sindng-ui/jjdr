@@ -37,6 +37,7 @@ import { SettingsModal } from "./components/modals/SettingsModal";
 import { PrReviewPromptBar } from "./components/team/PrReviewPromptBar";
 import { ReviewerPickerModal } from "./components/team/ReviewerPickerModal";
 import { ManualPrReviewModal } from "./components/team/ManualPrReviewModal";
+import { StandaloneShellFavoriteModal } from "./components/modals/StandaloneShellFavoriteModal";
 import { ReviewCommentAlertModal } from "./components/team/ReviewCommentAlertModal";
 import { AutoReviewTimeoutAlertModal } from "./components/team/AutoReviewTimeoutAlertModal";
 
@@ -117,6 +118,9 @@ const AppModals = React.memo(function AppModals() {
   const pendingPrReviewPrompt = useUiStore((s) => s.pendingPrReviewPrompt);
   const reviewPickerTarget = useUiStore((s) => s.reviewPickerTarget);
   const manualReviewModalOpen = useUiStore((s) => s.manualReviewModalOpen);
+  const standaloneShellModalMode = useUiStore(
+    (s) => s.standaloneShellModalMode
+  );
   const setManualReviewModalOpen = useUiStore(
     (s) => s.setManualReviewModalOpen
   );
@@ -166,6 +170,7 @@ const AppModals = React.memo(function AppModals() {
       {manualReviewModalOpen && (
         <ManualPrReviewModal onClose={handleCloseManualReviewModal} />
       )}
+      {standaloneShellModalMode && <StandaloneShellFavoriteModal />}
       {quickDispatchTarget && <GlobalQuickDispatchPopover />}
       {recapModalOpen && (
         <ZenRecapModal open={recapModalOpen} onClose={handleCloseRecapModal} />

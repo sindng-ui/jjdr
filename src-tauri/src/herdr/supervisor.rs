@@ -34,6 +34,9 @@ pub fn spawn_herdr_supervisor(
             hub_emit
                 .flush_batch(&app_emit, &client_emit, &mut last_connected)
                 .await;
+            hub_emit
+                .process_auto_approve_if_enabled(&app_emit, &client_emit)
+                .await;
         }
     });
 
@@ -45,7 +48,10 @@ pub fn spawn_herdr_supervisor(
         let mut last_sync_ms: u64 = 0;
         loop {
             let bg_power_save = store_prev.get_settings().await.bg_power_save_enabled;
-            let interval_secs = if bg_power_save && hub_prev.is_main_in_background() {
+            let interval_secs = if bg_power_save
+                && hub_prev.is_main_in_background()
+                && !hub_prev.is_auto_approve_enabled()
+            {
                 BG_SYNC_INTERVAL_SECS
             } else {
                 FG_SYNC_INTERVAL_SECS

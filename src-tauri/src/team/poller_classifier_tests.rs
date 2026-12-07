@@ -434,3 +434,58 @@ fn propagates_per_reviewer_model_tiers_to_outgoing_and_incoming_payloads() {
     .expect("charlie incoming");
     assert_eq!(charlie_incoming.requested_tier, ReviewModelTier::Low);
 }
+
+#[test]
+fn issue_comment_keeps_commented_status_and_uses_created_at_until_explicit_rerequest() {
+    use crate::team::github_api::GhRestIssueComment;
+
+    let req_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
+    let comment_created_ms = parse_rfc3339_ms("2026-12-01T12:05:00Z").unwrap();
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", req_ms);
+    // PR updated_at is AFTER comment_created_at (e.g. another activity) and bob remains in requested_reviewers
+    let pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:06:00Z",
+        "head999",
+        Some(body),
+    );
+    let comments = vec![GhRestIssueComment {
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        created_at: "2026-12-01T12:05:00Z".into(),
+        updated_at: "2026-12-01T12:08:00Z".into(),
+    }];
+
+    let entry = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr,
+        &[],
+        &comments,
+    );
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Commented);
+    // Timestamp uses created_at, not edited updated_at
+    assert_eq!(entry.assignments[0].updated_ms, comment_created_ms);
+
+    // When author explicitly re-requests bob after the comment, marker_ts advances -> returns to Requested
+    let rereq_ms = parse_rfc3339_ms("2026-12-01T12:10:00Z").unwrap();
+    let rereq_body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", rereq_ms);
+    let rereq_pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:10:00Z",
+        "head999",
+        Some(rereq_body),
+    );
+    let rereq_entry = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &rereq_pr,
+        &[],
+        &comments,
+    );
+    assert_eq!(rereq_entry.assignments[0].status, ReviewAssignmentStatus::Requested);
+}

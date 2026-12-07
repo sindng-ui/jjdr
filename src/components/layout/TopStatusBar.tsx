@@ -47,6 +47,7 @@ import {
   windowToggleCompanionSize,
 } from "../../services/tauriCompanionBridge";
 import { TopBarStatusCapsule } from "./TopBarStatusCapsule";
+import { AutoApproveTogglePill } from "./AutoApproveTogglePill";
 
 export const TopStatusBar = React.memo(function TopStatusBar() {
   const counts = useAppStore((s) => s.computed.globalCounts);
@@ -335,8 +336,9 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           </div>
         </div>
 
-        {/* Split Interactive Status Capsule (Action / Ready / Run Popover) */}
+        {/* Split Interactive Status Capsule (Action / Ready / Run Popover) + Auto-Approve Toggle */}
         <TopBarStatusCapsule />
+        <AutoApproveTogglePill />
 
         {hasActionable && (
           <button

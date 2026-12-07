@@ -60,8 +60,10 @@ pub fn build_authored_review_entry_with_comments(
     let mut assignments: Vec<ReviewAssignmentView> = Vec::new();
 
     if let Some(marker) = jjdr_marker {
-        let mut latest_by_reviewer: HashMap<String, (ReviewAssignmentStatus, i64, Option<String>)> =
-            HashMap::new();
+        let mut latest_by_reviewer: HashMap<
+            String,
+            (ReviewAssignmentStatus, i64, Option<String>, bool),
+        > = HashMap::new();
 
         // 1. Apply submitted GitHub PR reviews in chronological order (latest verdict wins per reviewer),
         //    restricted strictly to reviewers requested through `jjdr`.
@@ -95,7 +97,7 @@ pub fn build_authored_review_entry_with_comments(
                 Some("Reviewed older commit".to_string())
             };
             match latest_by_reviewer.get(&login) {
-                Some((prev_status, prev_ts, _)) => {
+                Some((prev_status, prev_ts, _, _)) => {
                     if *prev_ts > ts {
                         // Older review never overrides a newer verdict
                     } else if status == ReviewAssignmentStatus::Commented
@@ -107,17 +109,18 @@ pub fn build_authored_review_entry_with_comments(
                     {
                         // Plain COMMENTED review does not downgrade a formal APPROVED / CHANGES_REQUESTED verdict
                     } else {
-                        latest_by_reviewer.insert(login, (status, ts, detail));
+                        latest_by_reviewer.insert(login, (status, ts, detail, false));
                     }
                 }
                 None => {
-                    latest_by_reviewer.insert(login, (status, ts, detail));
+                    latest_by_reviewer.insert(login, (status, ts, detail, false));
                 }
             }
         }
 
         // 1b. Also incorporate PR issue comments (`gh pr comment` path) from `jjdr` reviewers
         //     so comments posted via issue-comments API are never missed by the author.
+        //     Use `created_at` first so comment edits/reactions never bump the timestamp and re-alert.
         for cmt in issue_comments {
             let Some(login) = cmt.user.as_ref().and_then(|u| normalize_github_id(&u.login)) else {
                 continue;
@@ -125,14 +128,14 @@ pub fn build_authored_review_entry_with_comments(
             if login == author_id || !marker.includes_reviewer(&login) {
                 continue;
             }
-            let raw_ts = if !cmt.updated_at.trim().is_empty() {
-                cmt.updated_at.as_str()
-            } else {
+            let raw_ts = if !cmt.created_at.trim().is_empty() {
                 cmt.created_at.as_str()
+            } else {
+                cmt.updated_at.as_str()
             };
             let ts = parse_rfc3339_ms(raw_ts).unwrap_or(updated_ms);
             match latest_by_reviewer.get(&login) {
-                Some((prev_status, prev_ts, _)) => {
+                Some((prev_status, prev_ts, _, _)) => {
                     if *prev_ts >= ts
                         || matches!(
                             prev_status,
@@ -148,6 +151,7 @@ pub fn build_authored_review_entry_with_comments(
                                 ReviewAssignmentStatus::Commented,
                                 ts,
                                 Some("PR comment posted".to_string()),
+                                true,
                             ),
                         );
                     }
@@ -159,6 +163,7 @@ pub fn build_authored_review_entry_with_comments(
                             ReviewAssignmentStatus::Commented,
                             ts,
                             Some("PR comment posted".to_string()),
+                            true,
                         ),
                     );
                 }
@@ -167,7 +172,10 @@ pub fn build_authored_review_entry_with_comments(
 
         // 2. Any currently pending `requested_reviewers` that were requested via `jjdr`
         //    override older verdicts back to `Requested` (e.g. re-requested after pushing fixes),
-        //    EXCEPT when the PR snapshot is stale relative to a newer submitted review (`prev_ts > updated_ms`).
+        //    EXCEPT when:
+        //    - the PR snapshot is stale relative to a newer submitted review (`prev_ts > updated_ms`), OR
+        //    - the verdict came from an issue comment (`gh pr comment` leaves the reviewer in
+        //      `requested_reviewers` on GitHub) posted at/after the latest `jjdr` request on this SHA.
         for req_user in &pr.requested_reviewers {
             let Some(login) = normalize_github_id(&req_user.login) else {
                 continue;
@@ -176,15 +184,20 @@ pub fn build_authored_review_entry_with_comments(
                 continue;
             }
             let marker_ts = marker.effective_ts_for(&login);
-            if let Some((prev_status, prev_ts, _)) = latest_by_reviewer.get(&login) {
-                if matches!(
+            if let Some((prev_status, prev_ts, _, is_issue_comment)) = latest_by_reviewer.get(&login)
+            {
+                let stale_pr_snapshot = matches!(
                     prev_status,
                     ReviewAssignmentStatus::Approved
                         | ReviewAssignmentStatus::ChangesRequested
                         | ReviewAssignmentStatus::Commented
                 ) && *prev_ts > updated_ms
-                    && (marker_ts == 0 || *prev_ts >= marker_ts)
-                {
+                    && (marker_ts == 0 || *prev_ts >= marker_ts);
+                let sticky_issue_comment = *is_issue_comment
+                    && marker_ts > 0
+                    && *prev_ts >= marker_ts
+                    && (marker.sha.is_empty() || marker.sha.eq_ignore_ascii_case(&pr.head.sha));
+                if stale_pr_snapshot || sticky_issue_comment {
                     continue;
                 }
             }
@@ -193,7 +206,7 @@ pub fn build_authored_review_entry_with_comments(
             } else {
                 updated_ms
             };
-            latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, req_ts, None));
+            latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, req_ts, None, false));
         }
 
         // 3. Fallback: keep recently-requested reviewers (within 90s of marker timestamp) even if
@@ -209,13 +222,16 @@ pub fn build_authored_review_entry_with_comments(
             }
             let marker_ts = marker.effective_ts_for(&login);
             if marker_ts > 0 && now_ms.saturating_sub(marker_ts) <= 90_000 {
-                latest_by_reviewer.insert(login, (ReviewAssignmentStatus::Requested, marker_ts, None));
+                latest_by_reviewer.insert(
+                    login,
+                    (ReviewAssignmentStatus::Requested, marker_ts, None, false),
+                );
             }
         }
 
         assignments = latest_by_reviewer
             .into_iter()
-            .map(|(reviewer_id, (status, ts, detail))| {
+            .map(|(reviewer_id, (status, ts, detail, _))| {
                 let requested_tier = marker.explicit_tier_for(&reviewer_id);
                 ReviewAssignmentView {
                     request_id: request_id.clone(),

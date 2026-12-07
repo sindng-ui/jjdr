@@ -29,12 +29,13 @@ import {
   normalizePrUrl,
 } from "../utils/missionDetector";
 import {
+  normalizeThemeId,
+  readStoredTheme,
   applyThemeToDom,
   DEFAULT_RADAR_DENSITY,
   normalizeRadarDensity,
-  normalizeThemeId,
-  readStoredTheme,
 } from "../utils/themes";
+import { normalizeShellFavorites } from "../utils/shellFavorites";
 
 export function capRecordEntries<T>(
   map: Record<string, T>,
@@ -155,6 +156,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminal_attach_history_lines: DEFAULT_ATTACH_HISTORY_LINES,
   bg_power_save_enabled: true,
   low_power_animations: false,
+  shell_favorites: [],
   team: createDefaultTeamSettings(),
 };
 
@@ -195,6 +197,7 @@ export function normalizeAppSettings(
       settings?.bg_overlay_duration_secs
     ),
     prompt_presets: normalizePromptPresets(settings?.prompt_presets),
+    shell_favorites: normalizeShellFavorites(settings?.shell_favorites),
     ...normalizePerformanceSettings(settings),
     team: normalizeTeamSettings(settings?.team),
   };

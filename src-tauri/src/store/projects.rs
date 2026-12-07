@@ -88,6 +88,13 @@ pub struct PromptPreset {
     pub prompt: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShellFavoritePath {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_theme")]
@@ -124,6 +131,8 @@ pub struct AppSettings {
     pub bg_power_save_enabled: bool,
     #[serde(default)]
     pub low_power_animations: bool,
+    #[serde(default)]
+    pub shell_favorites: Vec<ShellFavoritePath>,
     #[serde(default)]
     pub team: TeamOrchestrationSettings,
 }
@@ -226,6 +235,7 @@ impl Default for AppSettings {
             terminal_attach_history_lines: DEFAULT_TERMINAL_ATTACH_HISTORY_LINES,
             bg_power_save_enabled: true,
             low_power_animations: false,
+            shell_favorites: Vec::new(),
             team: TeamOrchestrationSettings::default(),
         }
     }

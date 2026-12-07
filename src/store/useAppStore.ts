@@ -61,6 +61,7 @@ interface AppStoreState {
   authoredReviews: ReviewRequestWithAssignments[];
   authoredReviewsByPr: Record<number, ReviewRequestWithAssignments[]>;
   authoredReviewsByBranch: Record<string, ReviewRequestWithAssignments[]>;
+  authoredReviewsLoaded: boolean;
   hydrated: boolean;
   seq: number;
 
@@ -145,6 +146,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   authoredReviews: [],
   authoredReviewsByPr: {},
   authoredReviewsByBranch: {},
+  authoredReviewsLoaded: false,
   hydrated: false,
   seq: 0,
 
@@ -471,6 +473,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       authoredReviews,
       authoredReviewsByPr: byPr,
       authoredReviewsByBranch: byBranch,
+      authoredReviewsLoaded: true,
     });
   },
   upsertAuthoredReview: (item) =>

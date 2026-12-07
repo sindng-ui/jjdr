@@ -21,18 +21,31 @@ import type {
   ReviewRequestWithAssignments,
 } from "../types/domain";
 
+export type NotifiableReviewStatus =
+  | "commented"
+  | "approved"
+  | "changes_requested";
+
 const NOTIFIABLE_STATUSES = new Set<ReviewAssignmentStatus>([
   "commented",
   "approved",
   "changes_requested",
 ]);
 
-interface SeenVerdict {
+export interface SeenVerdict {
   status: ReviewAssignmentStatus;
   updatedMs: number;
 }
 
-function makeAssignmentKey(
+export interface NotifiedVerdictHighWater {
+  status: NotifiableReviewStatus;
+  notifiedMs: number;
+}
+
+const NOTIFIED_VERDICTS_STORAGE_KEY = "jjdr.notified_review_verdicts.v1";
+export const MAX_SEEN_VERDICTS = 400;
+
+export function makeAssignmentKey(
   repoUrl: string,
   prNumber: number,
   reviewerId: string
@@ -40,44 +53,125 @@ function makeAssignmentKey(
   return `${repoUrl.toLowerCase()}#${prNumber}:${reviewerId.toLowerCase()}`;
 }
 
+function isFormalVerdict(status: ReviewAssignmentStatus): boolean {
+  return status === "approved" || status === "changes_requested";
+}
+
+function shouldAllowNotifiedHighWater(
+  high: NotifiedVerdictHighWater | undefined,
+  nextStatus: NotifiableReviewStatus,
+  nextUpdatedMs: number
+): boolean {
+  if (!high) return true;
+  if (nextUpdatedMs < high.notifiedMs) return false;
+  if (nextUpdatedMs === high.notifiedMs) {
+    if (nextStatus === high.status) return false;
+    if (isFormalVerdict(high.status) && nextStatus === "commented") {
+      return false;
+    }
+    return isFormalVerdict(nextStatus);
+  }
+  return true;
+}
+
+export function readPersistedNotifiedVerdicts(): Map<
+  string,
+  NotifiedVerdictHighWater
+> {
+  const out = new Map<string, NotifiedVerdictHighWater>();
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return out;
+    const raw = window.localStorage.getItem(NOTIFIED_VERDICTS_STORAGE_KEY);
+    if (!raw) return out;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return out;
+    for (const [k, v] of Object.entries(
+      parsed as Record<string, Partial<NotifiedVerdictHighWater>>
+    )) {
+      if (
+        v &&
+        (v.status === "commented" ||
+          v.status === "approved" ||
+          v.status === "changes_requested") &&
+        typeof v.notifiedMs === "number" &&
+        Number.isFinite(v.notifiedMs)
+      ) {
+        out.set(k, { status: v.status, notifiedMs: v.notifiedMs });
+      }
+    }
+    while (out.size > MAX_SEEN_VERDICTS) {
+      const oldest = out.keys().next().value;
+      if (oldest === undefined) break;
+      out.delete(oldest);
+    }
+  } catch {
+    // ignore storage read failures
+  }
+  return out;
+}
+
+export function writePersistedNotifiedVerdicts(
+  map: Map<string, NotifiedVerdictHighWater>
+): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    while (map.size > MAX_SEEN_VERDICTS) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    const obj: Record<string, NotifiedVerdictHighWater> = {};
+    for (const [k, v] of map.entries()) {
+      obj[k] = v;
+    }
+    window.localStorage.setItem(
+      NOTIFIED_VERDICTS_STORAGE_KEY,
+      JSON.stringify(obj)
+    );
+  } catch {
+    // ignore storage write failures
+  }
+}
+
 export function diffAuthoredReviewAlerts(
   prevMap: Map<string, SeenVerdict>,
-  list: ReviewRequestWithAssignments[]
+  list: ReviewRequestWithAssignments[],
+  highWaterMap?: Map<string, NotifiedVerdictHighWater>
 ): ReviewCommentAlert[] {
   const alerts: ReviewCommentAlert[] = [];
 
   for (const item of list) {
     const req = item.request;
     for (const a of item.assignments) {
+      if (!NOTIFIABLE_STATUSES.has(a.status)) continue;
+      const status = a.status as NotifiableReviewStatus;
       const key = makeAssignmentKey(req.repo_url, req.pr_number, a.reviewer_id);
       const prev = prevMap.get(key);
-      const isNotifiable = NOTIFIABLE_STATUSES.has(a.status);
-      if (isNotifiable) {
-        const isFreshTransition =
-          !prev ||
-          prev.status !== a.status ||
-          a.updated_ms > prev.updatedMs;
-        if (isFreshTransition) {
-          alerts.push({
-            id: `${key}@${a.status}@${a.updated_ms}`,
-            repoUrl: req.repo_url,
-            prNumber: req.pr_number,
-            prUrl: req.pr_url,
-            prTitle: req.pr_title,
-            headBranch: req.head_branch,
-            reviewerId: a.reviewer_id,
-            status: a.status as "commented" | "approved" | "changes_requested",
-            detail: a.detail ?? null,
-            updatedMs: a.updated_ms,
-          });
-        }
+      const isFreshTransition =
+        !prev || prev.status !== status || a.updated_ms > prev.updatedMs;
+      if (!isFreshTransition) continue;
+
+      const high = highWaterMap?.get(key);
+      if (!shouldAllowNotifiedHighWater(high, status, a.updated_ms)) {
+        continue;
       }
+
+      alerts.push({
+        id: `${key}@${status}@${a.updated_ms}`,
+        repoUrl: req.repo_url,
+        prNumber: req.pr_number,
+        prUrl: req.pr_url,
+        prTitle: req.pr_title,
+        headBranch: req.head_branch,
+        reviewerId: a.reviewer_id,
+        status,
+        detail: a.detail ?? null,
+        updatedMs: a.updated_ms,
+      });
     }
   }
   return alerts;
 }
-
-const MAX_SEEN_VERDICTS = 400;
 
 function recordBaseline(
   target: Map<string, SeenVerdict>,
@@ -100,13 +194,79 @@ function recordBaseline(
   }
 }
 
-function statusKoreanLabel(status: ReviewCommentAlert["status"]): string {
-  if (status === "approved") return "리뷰 승인";
-  if (status === "changes_requested") return "수정 요청";
-  return "리뷰 코멘트 등록";
+export function recordNotifiedHighWater(
+  highWaterMap: Map<string, NotifiedVerdictHighWater>,
+  list: ReviewRequestWithAssignments[]
+): boolean {
+  let changed = false;
+  for (const item of list) {
+    const req = item.request;
+    for (const a of item.assignments) {
+      if (!NOTIFIABLE_STATUSES.has(a.status)) continue;
+      const status = a.status as NotifiableReviewStatus;
+      const key = makeAssignmentKey(req.repo_url, req.pr_number, a.reviewer_id);
+      const prev = highWaterMap.get(key);
+      if (
+        !prev ||
+        a.updated_ms > prev.notifiedMs ||
+        (a.updated_ms === prev.notifiedMs &&
+          status !== prev.status &&
+          isFormalVerdict(status))
+      ) {
+        // Refresh insertion order for bounded LRU eviction
+        highWaterMap.delete(key);
+        highWaterMap.set(key, {
+          status,
+          notifiedMs: Math.max(prev?.notifiedMs ?? 0, a.updated_ms),
+        });
+        changed = true;
+      }
+    }
+  }
+  while (highWaterMap.size > MAX_SEEN_VERDICTS) {
+    const oldest = highWaterMap.keys().next().value;
+    if (oldest === undefined) break;
+    highWaterMap.delete(oldest);
+    changed = true;
+  }
+  return changed;
 }
 
-async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<void> {
+export function formatReviewAlertNotification(
+  alert: Pick<ReviewCommentAlert, "reviewerId" | "prNumber" | "status" | "detail">
+): {
+  label: string;
+  headline: string;
+  hudMessage: string;
+} {
+  const suffix = alert.detail ? ` — ${alert.detail}` : "";
+  if (alert.status === "approved") {
+    const headline = `@${alert.reviewerId}님이 PR #${alert.prNumber} 리뷰를 승인했습니다`;
+    return {
+      label: "리뷰 승인",
+      headline,
+      hudMessage: `${headline}.${suffix}`,
+    };
+  }
+  if (alert.status === "changes_requested") {
+    const headline = `@${alert.reviewerId}님이 PR #${alert.prNumber}에 수정을 요청했습니다`;
+    return {
+      label: "수정 요청",
+      headline,
+      hudMessage: `${headline}.${suffix}`,
+    };
+  }
+  const headline = `@${alert.reviewerId}님이 PR #${alert.prNumber}에 리뷰 코멘트를 남겼습니다`;
+  return {
+    label: "리뷰 코멘트",
+    headline,
+    hudMessage: `${headline}.${suffix}`,
+  };
+}
+
+async function sendBackgroundNotifications(
+  alert: ReviewCommentAlert
+): Promise<void> {
   if (!isTauriRuntime()) return;
   const settings = useAppStore.getState().settings;
   const wantHud = Boolean(settings.bg_overlay_enabled);
@@ -123,7 +283,7 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
     return;
   }
 
-  const label = statusKoreanLabel(alert.status);
+  const formatted = formatReviewAlertNotification(alert);
   if (wantHud) {
     const app = useAppStore.getState();
     const activeIncomingCount = app.autoReviewJobs.filter(
@@ -134,15 +294,16 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
       card_key: `__review_comment__:${alert.prNumber}`,
       address: "",
       bucket: alert.status === "changes_requested" ? "needs_you" : "ready",
-      badge: "PR REVIEW",
+      badge: alert.status === "approved" ? "PR APPROVED" : "PR REVIEW",
       project_name: `PR #${alert.prNumber}`,
-      project_color: "#38bdf8",
+      project_color: alert.status === "approved" ? "#34d399" : "#38bdf8",
       branch: alert.prTitle || alert.headBranch || `PR #${alert.prNumber}`,
       agent_label: `@${alert.reviewerId}`,
-      message: `@${alert.reviewerId}님이 ${label}을(를) 등록했습니다.${
-        alert.detail ? ` — ${alert.detail}` : ""
-      }`,
-      pending_count: Math.max(1, useUiStore.getState().reviewCommentAlerts.length),
+      message: formatted.hudMessage,
+      pending_count: Math.max(
+        1,
+        useUiStore.getState().reviewCommentAlerts.length
+      ),
       is_approval: alert.status === "changes_requested",
       position: normalizeBgOverlayPosition(settings.bg_overlay_position),
       theme: settings.theme,
@@ -175,7 +336,7 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
       }
       if (granted) {
         sendNotification({
-          title: `PR #${alert.prNumber} · ${label} (@${alert.reviewerId})`,
+          title: `PR #${alert.prNumber} · ${formatted.label} (@${alert.reviewerId})`,
           body: alert.prTitle || alert.headBranch,
         });
       }
@@ -192,23 +353,43 @@ async function sendBackgroundNotifications(alert: ReviewCommentAlert): Promise<v
 export function useReviewCommentNotifier() {
   const initializedRef = useRef(false);
   const seenRef = useRef<Map<string, SeenVerdict>>(new Map());
+  const highWaterRef = useRef<Map<string, NotifiedVerdictHighWater> | null>(
+    null
+  );
 
   useEffect(() => {
+    if (!highWaterRef.current) {
+      highWaterRef.current = readPersistedNotifiedVerdicts();
+    }
+    const highWaterMap = highWaterRef.current;
+
     const processReviews = (
       hydrated: boolean,
+      authoredReviewsLoaded: boolean,
       authoredReviews: ReviewRequestWithAssignments[]
     ) => {
-      if (!hydrated) return;
+      // Wait until both persisted store and initial authoredReviews snapshot are loaded
+      // so startup never treats pre-existing comments as brand new events.
+      if (!hydrated || !authoredReviewsLoaded) return;
 
       if (!initializedRef.current) {
-        // Seed baseline on first hydrated snapshot so app startup never spams old comments
         recordBaseline(seenRef.current, authoredReviews);
+        if (recordNotifiedHighWater(highWaterMap, authoredReviews)) {
+          writePersistedNotifiedVerdicts(highWaterMap);
+        }
         initializedRef.current = true;
         return;
       }
 
-      const freshAlerts = diffAuthoredReviewAlerts(seenRef.current, authoredReviews);
+      const freshAlerts = diffAuthoredReviewAlerts(
+        seenRef.current,
+        authoredReviews,
+        highWaterMap
+      );
       recordBaseline(seenRef.current, authoredReviews);
+      if (recordNotifiedHighWater(highWaterMap, authoredReviews)) {
+        writePersistedNotifiedVerdicts(highWaterMap);
+      }
 
       if (freshAlerts.length > 0) {
         useUiStore.getState().enqueueReviewCommentAlerts(freshAlerts);
@@ -218,19 +399,22 @@ export function useReviewCommentNotifier() {
 
     const init = useAppStore.getState();
     let prevHydrated = init.hydrated;
+    let prevLoaded = init.authoredReviewsLoaded;
     let prevAuthored = init.authoredReviews;
-    processReviews(prevHydrated, prevAuthored);
+    processReviews(prevHydrated, prevLoaded, prevAuthored);
 
     return useAppStore.subscribe((state) => {
       if (
         state.hydrated === prevHydrated &&
+        state.authoredReviewsLoaded === prevLoaded &&
         state.authoredReviews === prevAuthored
       ) {
         return;
       }
       prevHydrated = state.hydrated;
+      prevLoaded = state.authoredReviewsLoaded;
       prevAuthored = state.authoredReviews;
-      processReviews(prevHydrated, prevAuthored);
+      processReviews(prevHydrated, prevLoaded, prevAuthored);
     });
   }, []);
 }

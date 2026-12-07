@@ -1,0 +1,29 @@
+[JJDR v0.7.6 구현 및 검증 결과]
+실행 일시: 2026-12-07
+
+1. APP_MAP 무결성 검증 (npm run check:map)
+- 결과: PASS
+- 세부: Mapped entries 296 | Checked in 63ms | 모든 링크·경로·커버리지·용량(150줄/30KB 이하) 기준 충족
+
+2. 성능 계약 테스트 (npm run check:perf)
+- 결과: PASS (Test Files 6/6 passed, Tests 34/34 passed)
+- 포함 항목: Zero-Blur 계약, 900줄 상한, store 바운드/원자적 구독 격리, 무한 애니메이션 [data-jjdr-idle="true"] 정지, FE/BE 성능 상수 1:1 동기화
+
+3. 프론트엔드 단위 테스트 (npm run test)
+- 결과: 52/53 Test Files passed (236 tests passed)
+- 신규/수정 테스트 스위트:
+  * src/utils/shellFavorites.test.ts (3/3 passed)
+  * src/hooks/useReviewCommentNotifier.test.ts (3/3 passed)
+  * src/workers/dashboardLogic.test.ts (8/8 passed)
+- 환경상 실패 1건:
+  * src/utils/markdownRenderer.test.ts — 기존 node_modules 내 'dompurify' 패키지 미설치 (이번 변경과 무관한 기존 환경 상태)
+
+4. TypeScript 타입 체크 (npx tsc --noEmit --types node)
+- 결과: 이번 작업에서 수정·신규 작성한 모든 소스(src/**) 타입 오류 0건
+- 환경상 오류: 기존 node_modules 내 mermaid / dompurify / marked 미설치로 인한 MermaidBlock.tsx / markdownRenderer.ts 오류만 존재
+
+5. Rust 백엔드 테스트 (cargo test --manifest-path src-tauri/Cargo.toml)
+- 결과: PASS (192 passed; 0 failed; 0 ignored, jjdr_lib v0.7.6 컴파일 경고 0건)
+- 신규/수정 모듈 포함 테스트:
+  * herdr::auto_approve::tests (3/3 passed: permission/approval/confirm 전용 매칭, 동일 스탬프 중복 차단 & 2.5s 쿨다운 & 재승인, 200건 상한 및 ON 시 카운트 리셋)
+  * team::poller_classifier::tests (issue_comment_keeps_commented_status_and_uses_created_at_until_explicit_rerequest 포함 전체 통과)
