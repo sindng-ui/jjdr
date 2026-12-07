@@ -431,9 +431,9 @@ pub async fn teardown_worktrees_batch(
                         it.force,
                     )
                     .await;
-                    file_index_c.evict_worktree(&project_id, &it.worktree_path).await;
+                    file_index_c.evict_worktree(&project_id, &norm_wt).await;
                     symbol_index_c
-                        .evict_worktree(&project_id, &it.worktree_path)
+                        .evict_worktree(&project_id, &norm_wt)
                         .await;
                     let (ok, error) = match res {
                         Ok(()) => (true, None),

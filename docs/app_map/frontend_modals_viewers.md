@@ -12,7 +12,7 @@
 | :--- | :--- | :--- |
 | `src/components/modals/CommandPalette.tsx` | `Ctrl+K` 통합 커맨드 팔레트 (`Workspace Text / Regex Search` 진입 포함) | `CommandPalette` |
 | `src/components/modals/QuickFileModal.tsx` | `Ctrl+P` 빠른 파일 검색 전용 모달 (Rust Shared Base+Delta + Fuzzy/Glob(`*.cpp`)/Regex(`.*`, `Alt+R`), Settings `symbol_index_enabled` ON 시 현재 활성 프로젝트 1개만 백그라운드 심볼 인덱싱 Lazy 시동 및 진행 배지 표시, `Enter`: 내장 MD/코드 뷰어 / `Shift+Enter`: 기본 앱) | `QuickFileModal` |
-| `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`Ctrl+P`와 동일 레벨 스코프 드랍다운, 원시 `activeRootPath` 의존성 격리, `git grep` + PCRE 폴백 검색, 결과 클릭 시 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
+| `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`Ctrl+P`와 동일 레벨 스코프 드랍다운, 원시 `activeRootPath` 의존성 격리, `@tanstack/react-virtual` 결과 가상 스크롤, `git grep` + PCRE 폴백 검색, 결과 클릭 시 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
 | `src/components/modals/ProjectDefaultsSection.tsx` | 프로젝트 모달 기본 AI CLI·그룹 선택 섹션 | `ProjectDefaultsSection` |
 | `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드) 섹션 | `ProjectAdvancedSection` |
 | `src/components/modals/ProjectModal.tsx` | Git 프로젝트 등록/수정 모달 (폴더 자동 분석 + **Git 브랜치 드랍다운 선택** + 기본 AI + 그룹) | `ProjectModal` |
@@ -34,7 +34,7 @@
 | `src/utils/markdownRenderer.ts` | `marked` + `DOMPurify` 기반 상용급 GitHub Flavored Markdown(GFM) 렌더러 (중첩 리스트/체크박스, 안전 HTML `<a>`/`<details>`/`<kbd>`, 구문 강조 코드블록, Alerts, Mermaid 슬롯 분리, TOC 헤딩 추출, 로컬 이미지 마킹, XSS 방어) | `renderMarkdownDocument`, `renderMarkdownToHtml`, `isMarkdownFile`, `escapeHtml`, `MarkdownHeading`, `MarkdownRenderResult` |
 | `src/utils/markdownFind.ts` | DOM `TreeWalker` 기반 Markdown 문서 내 `Ctrl+F` 텍스트 검색·`<mark>` 하이라이트·활성 매치 중앙 스크롤 엔진 (+ `markdownFind.test.ts`) | `findMatchRangesInText`, `applyFindHighlights`, `clearFindHighlights`, `setActiveFindMark` |
 | `src/styles/githubMarkdown.css` | 4종 테마 CSS 토큰 연동 GitHub 스타일 Markdown 뷰어 전용 스타일시트 | `.jjdr-md-body` |
-| `src/components/modals/MarkdownViewerModal.tsx` | `React.lazy` 넓은 폭·좌우 드래그 리사이즈(`localStorage` 저장)·**외부 클릭 닫힘 차단(명시적 닫기/`Esc` 계층)** 지원 상용급 GitHub Markdown 뷰어 모달 (`Ctrl+F` 문서 내 검색, TOC 사이드바, 동적 Mermaid 다이어그램, 로컬 이미지 자동 표시, 앵커 스크롤·외부 링크 열기) | `MarkdownViewerModal` |
+| `src/components/modals/MarkdownViewerModal.tsx` | `React.lazy` 넓은 폭·좌우 드래그 리사이즈(`localStorage` 저장)·**외부 클릭 닫힘 차단(명시적 닫기/`Esc` 계층)** 지원 상용급 GitHub Markdown 뷰어 모달 (`Ctrl+F` 문서 내 검색, TOC 사이드바, 동적 Mermaid 다이어그램, 로컬 이미지 상한 40건 캐시 및 닫힘 정리, 앵커 스크롤·외부 링크 열기) | `MarkdownViewerModal` |
 | `src/components/modals/markdownViewer/MermaidBlock.tsx` | 동적 코드 스플리팅(`import("mermaid")`)·4테마 동기화·SVG 캐시·확대/축소/리셋/소스 토글/복사/전체화면 드래그·휠 인스펙터·오류 폴백 지원 Mermaid 다이어그램 렌더러 (`React.memo`, Zero-Blur) | `MermaidBlock` |
 | `src/components/modals/markdownViewer/MarkdownFindBar.tsx` | `MarkdownViewerModal` 전용 `Ctrl+F` 인라인 검색 바 (`Aa` 대소문자 토글, 매치 카운트, `Enter`/`Shift+Enter` 점프, `Esc` 닫기, `React.memo`) | `MarkdownFindBar` |
 | `src/components/modals/markdownViewer/MarkdownTocPanel.tsx` | `MarkdownViewerModal` 접이식 목차(H1~H6) 클릭 점프 사이드바 (`React.memo`) | `MarkdownTocPanel` |
@@ -49,7 +49,7 @@
 | `src/utils/symbolClickTarget.ts` | 코드뷰어 클릭 지점 문자 컬럼 계산(`caretRangeFromPoint`) 및 식별자·앞쪽 한정자(`Foo::Bar`/`Foo.Bar`/`ptr->Bar`)·`#include "..."` 추출 순수 유틸 (+ `symbolClickTarget.test.ts`) | `SymbolClickTarget`, `extractSymbolClickTarget`, `resolveClickColumnInLineElement` |
 | `src/hooks/useCodeNavigationHistory.ts` | 코드뷰어 파일/줄 점프 히스토리 스택(`Alt+←`/`Alt+→`, 마우스 4/5버튼, 최대 60건) 상태 머신 및 훅 (+ `useCodeNavigationHistory.test.ts`) | `CodeNavLocation`, `CodeNavHistoryState`, `createCodeNavHistoryState`, `pushNavLocation`, `stepNavBack`, `stepNavForward`, `useCodeNavigationHistory` |
 | `src/styles/codeViewer.css` | 4종 테마(다크/라이트) 연동 내장 코드뷰어 구문 강조·검색 매치 스타일시트 | `.jjdr-code-viewer`, `.jjdr-code-row` |
-| `src/components/modals/CodeViewerModal.tsx` | `React.lazy` 내장 코드뷰어 모달: 가상 스크롤, C# 포함 구문 강조, `Ctrl+Click`/`F12` 심볼 정의 점프 & `#include` 파일 점프, `Ctrl+Shift+O` 파일 내 심볼 아웃라인, `Alt+←/→` 점프 히스토리, `VS Code -g 줄번호` 연동, `Ctrl+F` 파일 내 검색 | `CodeViewerModal` |
+| `src/components/modals/CodeViewerModal.tsx` | `React.lazy` 내장 코드뷰어 모달: 가상 스크롤, C# 포함 구문 강조, `Ctrl+Click`/`F12` 심볼 정의 점프 & `#include` 파일 점프, `Ctrl+Shift+O` 파일 내 심볼 아웃라인, `Alt+←/→` 점프 히스토리, `VS Code -g 줄번호` 연동, `useDeferredValue` 비차단 `Ctrl+F` 파일 내 검색 | `CodeViewerModal` |
 | `src/components/modals/codeViewer/CodeViewerHeader.tsx` | `CodeViewerModal` 분리 헤더 (히스토리 뒤로/앞으로, 파일 메타, `SymbolIndexBadge`, Outline/Find/Wrap/Refresh/Copy/DefaultApp/VS Code 버튼) | `CodeViewerHeader` |
 | `src/components/modals/codeViewer/CodeViewerBody.tsx` | `CodeViewerModal` 분리 가상 스크롤(`wordWrap` 동적 높이 측정 포함)·줄별 구문 강조 캐시 본문 렌더러 (도착 줄 플래시 하이라이트, 줄번호 참조 복사, `Ctrl+Click` 핸들러) | `CodeViewerBody` |
 | `src/components/modals/codeViewer/SymbolIndexBadge.tsx` | 코드뷰어·`Ctrl+P` 공용 백그라운드 심볼 인덱싱 진행률/준비 상태 컴팩트 배지 (`React.memo`, OFF 시 미렌더링) | `SymbolIndexBadge` |

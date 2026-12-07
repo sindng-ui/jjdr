@@ -281,10 +281,42 @@ function detectAgentLabel(t: TerminalInfo): string {
   return "shell";
 }
 
-function matchProjectAndWorktree(
-  t: TerminalInfo,
+interface NormalizedProjectIndex {
+  projectById: Map<string, ProjectConfig>;
+  worktreesByProjectNorm: Map<string, Array<{ wt: WorktreeInfo; normPath: string }>>;
+  repoPathsNorm: Array<{ proj: ProjectConfig; normRepo: string }>;
+}
+
+function buildNormalizedProjectIndex(
   projects: ProjectConfig[],
   worktreesByProject: Record<string, WorktreeInfo[]>
+): NormalizedProjectIndex {
+  const projectById = new Map<string, ProjectConfig>();
+  const worktreesByProjectNorm = new Map<
+    string,
+    Array<{ wt: WorktreeInfo; normPath: string }>
+  >();
+  const repoPathsNorm: Array<{ proj: ProjectConfig; normRepo: string }> = [];
+
+  for (const proj of projects) {
+    projectById.set(proj.id, proj);
+    const wts = worktreesByProject[proj.id] ?? [];
+    worktreesByProjectNorm.set(
+      proj.id,
+      wts.map((wt) => ({ wt, normPath: normalizePath(wt.path) }))
+    );
+    const normRepo = normalizePath(proj.repo_path);
+    if (normRepo) {
+      repoPathsNorm.push({ proj, normRepo });
+    }
+  }
+
+  return { projectById, worktreesByProjectNorm, repoPathsNorm };
+}
+
+function matchProjectAndWorktree(
+  t: TerminalInfo,
+  index: NormalizedProjectIndex
 ): { project: ProjectConfig | null; worktree: WorktreeInfo | null } {
   if (t.labels["jjdr.role"] === "standalone_shell") {
     return { project: null, worktree: null };
@@ -296,42 +328,54 @@ function matchProjectAndWorktree(
     : "";
   const termCwd = normalizePath(t.cwd || t.foreground?.cwd || "");
 
-  // 1st pass: exact label match
+  // 1st pass: O(1) exact label match using pre-normalized worktree paths
   if (labeledProjId) {
-    const proj = projects.find((p) => p.id === labeledProjId) ?? null;
+    const proj = index.projectById.get(labeledProjId) ?? null;
     if (proj) {
-      const wts = worktreesByProject[proj.id] ?? [];
-      const wt =
-        wts.find((w) => normalizePath(w.path) === labeledWt) ??
-        wts.find((w) => termCwd.startsWith(normalizePath(w.path))) ??
-        null;
-      return { project: proj, worktree: wt };
+      const normWts = index.worktreesByProjectNorm.get(proj.id) ?? [];
+      let exact: WorktreeInfo | null = null;
+      let prefix: WorktreeInfo | null = null;
+      let prefixLen = -1;
+      for (const { wt, normPath } of normWts) {
+        if (labeledWt && normPath === labeledWt) {
+          exact = wt;
+          break;
+        }
+        if (
+          normPath &&
+          (termCwd === normPath || termCwd.startsWith(normPath + "/")) &&
+          normPath.length > prefixLen
+        ) {
+          prefix = wt;
+          prefixLen = normPath.length;
+        }
+      }
+      return { project: proj, worktree: exact ?? prefix };
     }
   }
 
-  // 2nd pass: longest-prefix CWD match across all registered projects & worktrees
-  // (Automatically rehydrates sessions launched externally via `hc` CLI or `herdr-app`)
+  // 2nd pass: longest-prefix CWD match across pre-normalized registered projects & worktrees
   let bestProj: ProjectConfig | null = null;
   let bestWt: WorktreeInfo | null = null;
   let bestLen = -1;
 
-  for (const proj of projects) {
-    const wts = worktreesByProject[proj.id] ?? [];
-    for (const wt of wts) {
-      const normWt = normalizePath(wt.path);
+  for (const [projId, normWts] of index.worktreesByProjectNorm.entries()) {
+    const proj = index.projectById.get(projId);
+    if (!proj) continue;
+    for (const { wt, normPath } of normWts) {
       if (
-        normWt &&
-        (termCwd === normWt || termCwd.startsWith(normWt + "/")) &&
-        normWt.length > bestLen
+        normPath &&
+        (termCwd === normPath || termCwd.startsWith(normPath + "/")) &&
+        normPath.length > bestLen
       ) {
-        bestLen = normWt.length;
+        bestLen = normPath.length;
         bestProj = proj;
         bestWt = wt;
       }
     }
-    const normRepo = normalizePath(proj.repo_path);
+  }
+  for (const { proj, normRepo } of index.repoPathsNorm) {
     if (
-      normRepo &&
       (termCwd === normRepo || termCwd.startsWith(normRepo + "/")) &&
       normRepo.length > bestLen
     ) {
@@ -401,6 +445,8 @@ export function computeDashboard(
     total: 0,
   };
 
+  const projectIndex = buildNormalizedProjectIndex(projects, worktreesByProject);
+
   for (const t of terminals) {
     // Hide all finished/exited terminals (both clean and failed) so dead processes
     // never linger as phantom red "Failed" cards or inflate Attention counts.
@@ -408,11 +454,7 @@ export function computeDashboard(
       continue;
     }
 
-    const { project, worktree } = matchProjectAndWorktree(
-      t,
-      projects,
-      worktreesByProject
-    );
+    const { project, worktree } = matchProjectAndWorktree(t, projectIndex);
 
     // Filter out unassigned OS/system-directory helper processes (e.g. C:\Windows\System32)
     if (!project && !t.labels["jjdr.project"]) {
@@ -591,17 +633,21 @@ export function computeDashboard(
           ];
 
     const customOrder = worktreeOrderByProject[proj.id];
-    const wts: WorktreeInfo[] =
-      customOrder && customOrder.length > 0
-        ? [...baseWts].sort((a, b) => {
-            const ia = customOrder.indexOf(normalizePath(a.path));
-            const ib = customOrder.indexOf(normalizePath(b.path));
-            if (ia === -1 && ib === -1) return 0;
-            if (ia === -1) return 1;
-            if (ib === -1) return -1;
-            return ia - ib;
-          })
-        : baseWts;
+    let wts: WorktreeInfo[] = baseWts;
+    if (customOrder && customOrder.length > 0) {
+      const orderIndexMap = new Map<string, number>();
+      for (let i = 0; i < customOrder.length; i++) {
+        orderIndexMap.set(customOrder[i], i);
+      }
+      wts = [...baseWts].sort((a, b) => {
+        const ia = orderIndexMap.get(normalizePath(a.path)) ?? -1;
+        const ib = orderIndexMap.get(normalizePath(b.path)) ?? -1;
+        if (ia === -1 && ib === -1) return 0;
+        if (ia === -1) return 1;
+        if (ib === -1) return -1;
+        return ia - ib;
+      });
+    }
 
     const cells = wts
       .filter((wt) => {

@@ -91,4 +91,19 @@ describe("zenChillAudio real-audio & winter celesta motion-sync", () => {
     expect(() => engine.stop()).not.toThrow();
     expect(() => engine.dispose()).not.toThrow();
   });
+
+  it("does not initialize audio profiles or start decoders while paused in background", () => {
+    const engine = new ChillSoundscapeEngine();
+    engine.setPaused(true);
+    engine.syncFrame(5, {
+      scene: "resort_beach",
+      mood: "sunset",
+      motion: true,
+      snow: false,
+      volume: 60,
+      photoAmbient: "ocean",
+    });
+    expect(engine.isRunning()).toBe(false);
+    engine.dispose();
+  });
 });

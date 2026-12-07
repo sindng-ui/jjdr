@@ -644,8 +644,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set({ toast: { message, kind } });
     toastTimer = setTimeout(() => set({ toast: null }), durationMs);
   },
-  clearToast: () => set({ toast: null }),
-  setMainInBackground: (mainInBackground) => set({ mainInBackground }),
+  clearToast: () => {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    set({ toast: null });
+  },
+  setMainInBackground: (mainInBackground) =>
+    set((s) => (s.mainInBackground === mainInBackground ? s : { mainInBackground })),
   setCompanionMode: (companionMode) =>
     set((s) => (s.companionMode === companionMode ? s : { companionMode })),
   setAlwaysOnTop: (alwaysOnTop) =>

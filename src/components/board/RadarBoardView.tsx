@@ -42,6 +42,13 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
   const showToast = useUiStore((s) => s.showToast);
 
   const [resizingNav, setResizingNav] = useState(false);
+  const activeNavDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeNavDragCleanupRef.current?.();
+    };
+  }, []);
   const lanesListRef = useRef<HTMLDivElement>(null);
 
   const visibleProjectIds = useMemo(
@@ -179,6 +186,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
   const handleStartResizeNav = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
+      activeNavDragCleanupRef.current?.();
       const startX = e.clientX;
       const startWidth = radarNavWidthPx;
       setResizingNav(true);
@@ -199,6 +207,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
       };
 
       const onPointerUp = () => {
+        activeNavDragCleanupRef.current = null;
         if (rafId !== null) {
           cancelAnimationFrame(rafId);
           rafId = null;
@@ -213,6 +222,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
         window.removeEventListener("blur", onPointerUp);
       };
 
+      activeNavDragCleanupRef.current = onPointerUp;
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
       window.addEventListener("pointercancel", onPointerUp);

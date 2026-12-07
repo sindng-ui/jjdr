@@ -510,6 +510,7 @@ html.jjdr-overlay-root #root {
 :root[data-jjdr-idle="true"] .animate-bounce,
 :root[data-jjdr-idle="true"] .animate-ping {
   animation-play-state: paused !important;
+  will-change: auto !important;
 }
 
 /* Slim organic scrollbars */

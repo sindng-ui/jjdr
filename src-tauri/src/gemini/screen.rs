@@ -81,6 +81,14 @@ pub fn analyze_gemini_screen_detailed(
     prev_state: Option<&str>,
 ) -> GeminiScreenAnalysis {
     let cleaned = strip_ansi(raw_text);
+    analyze_gemini_screen_detailed_clean(&cleaned, prev_state)
+}
+
+/// Zero-strip variant used when caller has already stripped ANSI escape sequences once.
+pub fn analyze_gemini_screen_detailed_clean(
+    cleaned: &str,
+    prev_state: Option<&str>,
+) -> GeminiScreenAnalysis {
     let non_empty: Vec<&str> = cleaned
         .lines()
         .map(|l| l.trim())

@@ -58,6 +58,7 @@ function buildLivingPillPreSig(
     app.settings.theme,
     app.settings.bg_overlay_duration_secs ?? 10,
     app.settings.low_power_animations ? "1" : "0",
+    ui.autoApproveEnabled ? "1" : "0",
   ].join("|");
 }
 
@@ -154,6 +155,7 @@ export function useLivingPillSync(): void {
           app.settings.bg_overlay_duration_secs
         ),
         lowPowerAnimations: app.settings.low_power_animations ?? false,
+        autoApproveEnabled: ui.autoApproveEnabled,
       });
 
       const sig = [
@@ -260,6 +262,7 @@ export function useLivingPillSync(): void {
     let prevTimeouts = initUi.autoReviewTimeoutAlerts;
     let prevCompanion = initUi.companionMode;
     let prevAlwaysOnTop = initUi.alwaysOnTop;
+    let prevAutoApprove = initUi.autoApproveEnabled;
 
     syncNow(false);
 
@@ -299,7 +302,8 @@ export function useLivingPillSync(): void {
         ui.mainInBackground === prevBg &&
         ui.autoReviewTimeoutAlerts === prevTimeouts &&
         ui.companionMode === prevCompanion &&
-        ui.alwaysOnTop === prevAlwaysOnTop
+        ui.alwaysOnTop === prevAlwaysOnTop &&
+        ui.autoApproveEnabled === prevAutoApprove
       ) {
         return;
       }
@@ -307,6 +311,7 @@ export function useLivingPillSync(): void {
       prevTimeouts = ui.autoReviewTimeoutAlerts;
       prevCompanion = ui.companionMode;
       prevAlwaysOnTop = ui.alwaysOnTop;
+      prevAutoApprove = ui.autoApproveEnabled;
       if (!(useAppStore.getState().settings.bg_overlay_enabled ?? false)) {
         return;
       }

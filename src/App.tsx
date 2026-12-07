@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { useAppStore } from "./store/useAppStore";
 import { useHerdrSync } from "./hooks/useHerdrSync";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
@@ -88,15 +88,49 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   const mainInBackground = useUiStore((s) => s.mainInBackground);
   const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
   const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
+  const [afkIdle, setAfkIdle] = useState(false);
+
+  // Secondary 5-minute AFK idle safety net so CSS animations pause even if a hardware
+  // monitor power button or non-Windows compositor does not emit OS focus/display events.
+  useEffect(() => {
+    if (!bgPowerSave) {
+      setAfkIdle(false);
+      return;
+    }
+    const AFK_IDLE_MS = 5 * 60 * 1000;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const arm = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        setAfkIdle(true);
+      }, AFK_IDLE_MS);
+    };
+    const onActivity = () => {
+      setAfkIdle((prev) => (prev ? false : prev));
+      arm();
+    };
+    arm();
+    window.addEventListener("pointerdown", onActivity, { passive: true, capture: true });
+    window.addEventListener("keydown", onActivity, { passive: true, capture: true });
+    window.addEventListener("wheel", onActivity, { passive: true, capture: true });
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      window.removeEventListener("pointerdown", onActivity, true);
+      window.removeEventListener("keydown", onActivity, true);
+      window.removeEventListener("wheel", onActivity, true);
+    };
+  }, [bgPowerSave]);
 
   useEffect(() => {
-    const shouldPauseIdleAnims = lowPowerAnims || (bgPowerSave && mainInBackground);
+    const shouldPauseIdleAnims =
+      lowPowerAnims || (bgPowerSave && (mainInBackground || afkIdle));
     if (shouldPauseIdleAnims) {
       document.documentElement.dataset.jjdrIdle = "true";
     } else {
       delete document.documentElement.dataset.jjdrIdle;
     }
-  }, [bgPowerSave, lowPowerAnims, mainInBackground]);
+  }, [bgPowerSave, lowPowerAnims, mainInBackground, afkIdle]);
 
   return null;
 });
@@ -225,12 +259,34 @@ export function App() {
   const viewMode = useUiStore((s) => s.viewMode);
   const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
   const companionMode = useUiStore((s) => s.companionMode);
-  const showDrawer = useUiStore(
+  const drawerActive = useUiStore(
     (s) =>
-      !s.companionMode &&
       s.viewMode !== "reviews" &&
       (s.terminalDrawerOpen || Boolean(s.attachedAddress))
   );
+  // Keep AttachedTerminalDrawer mounted (CSS-hidden) for 30s when collapsing into Companion
+  // so quick Full <-> Companion toggles return at 0ms without destroying WebGL/PTY streams,
+  // while long Companion stays still unmount cleanly and reclaim 100% of XTerm RAM.
+  const [drawerGraceKeepAlive, setDrawerGraceKeepAlive] = useState(false);
+
+  useEffect(() => {
+    if (!drawerActive) {
+      setDrawerGraceKeepAlive(false);
+      return;
+    }
+    if (!companionMode) {
+      setDrawerGraceKeepAlive(true);
+      return;
+    }
+    if (!drawerGraceKeepAlive) return;
+    const timer = setTimeout(() => {
+      setDrawerGraceKeepAlive(false);
+    }, 30_000);
+    return () => clearTimeout(timer);
+  }, [companionMode, drawerActive, drawerGraceKeepAlive]);
+
+  const showDrawerVisible = !companionMode && drawerActive;
+  const mountDrawer = showDrawerVisible || (drawerActive && drawerGraceKeepAlive);
 
   return (
     <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">
@@ -261,35 +317,40 @@ export function App() {
             ) : (
               <ZenModeView />
             )}
-            {startupReady && showDrawer && (
-              <Suspense
-                fallback={
-                  <div
-                    style={viewMode === "radar" ? undefined : { width: "50%" }}
-                    className={`${
-                      viewMode === "radar" ? "flex-1" : "max-w-[78%] shrink-0"
-                    } min-w-[360px] p-2.5 pl-0`}
-                  >
-                    <div
-                      className="h-full rounded-[18px] flex items-center justify-center text-xs"
-                      style={{
-                        background: "var(--term-bg)",
-                        border: "1px solid var(--term-border)",
-                        color: "var(--text-muted)",
-                      }}
-                    >
-                      Opening terminal...
-                    </div>
-                  </div>
-                }
+            {startupReady && mountDrawer && (
+              <div
+                className={showDrawerVisible ? "contents" : "hidden"}
+                aria-hidden={!showDrawerVisible}
               >
-                <AppErrorBoundary
-                  scope="drawer"
-                  onReset={() => useUiStore.getState().closeTerminalDrawer()}
+                <Suspense
+                  fallback={
+                    <div
+                      style={viewMode === "radar" ? undefined : { width: "50%" }}
+                      className={`${
+                        viewMode === "radar" ? "flex-1" : "max-w-[78%] shrink-0"
+                      } min-w-[360px] p-2.5 pl-0`}
+                    >
+                      <div
+                        className="h-full rounded-[18px] flex items-center justify-center text-xs"
+                        style={{
+                          background: "var(--term-bg)",
+                          border: "1px solid var(--term-border)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        Opening terminal...
+                      </div>
+                    </div>
+                  }
                 >
-                  <AttachedTerminalDrawer />
-                </AppErrorBoundary>
-              </Suspense>
+                  <AppErrorBoundary
+                    scope="drawer"
+                    onReset={() => useUiStore.getState().closeTerminalDrawer()}
+                  >
+                    <AttachedTerminalDrawer />
+                  </AppErrorBoundary>
+                </Suspense>
+              </div>
             )}
           </div>
         </main>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../store/useAppStore";
 import type {
@@ -439,14 +439,14 @@ export function useZenDispatchMonitor({
     terminals,
   ]);
 
-  const resetTracking = (nextWorker: ZenDispatchWorker | null = null) => {
+  const resetTracking = useCallback((nextWorker: ZenDispatchWorker | null = null) => {
     lastViewedWorkerRef.current = nextWorker;
     trackedCardKeyRef.current = nextWorker?.cardKey ?? null;
     workerReadyAtRef.current = Date.now();
     initialTurnsRef.current = null;
     seenTrustPromptRef.current = false;
     setWorkingConfirmedKey(null);
-  };
+  }, []);
 
   return { isAwaitingTrustSetup, dispatchedWorkerPending, resetTracking };
 }

@@ -69,6 +69,13 @@ export function useXtermSession(
   const autoFocusOnAttach = options?.autoFocusOnAttach ?? true;
 
   const themeId = useAppStore((s) => s.settings.theme);
+  const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
+  const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
+  const mainInBackground = useUiStore((s) => s.mainInBackground);
+  const companionMode = useUiStore((s) => s.companionMode);
+  const bgPaused = (bgPowerSave && mainInBackground) || companionMode;
+  const bgPausedRef = useRef(bgPaused);
+  bgPausedRef.current = bgPaused;
   const focusNonce = useUiStore((s) =>
     slot === "split" ? s.splitFocusNonce : s.terminalFocusNonce
   );
@@ -152,11 +159,30 @@ export function useXtermSession(
   );
 
   const flushWriteQueue = useCallback(() => {
-    rafIdRef.current = null;
-    flushTimerRef.current = null;
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
     const term = termRef.current;
     if (!term || writeQueueRef.current.length === 0) return;
-    const batch = writeQueueRef.current.splice(0);
+
+    // Cap per-frame write payload at 128KB so massive attach-history or burst dumps never freeze UI
+    const MAX_FRAME_BYTES = 131_072;
+    const batch: Uint8Array[] = [];
+    let batchBytes = 0;
+    while (writeQueueRef.current.length > 0) {
+      const next = writeQueueRef.current[0];
+      if (batch.length > 0 && batchBytes + next.byteLength > MAX_FRAME_BYTES) {
+        break;
+      }
+      writeQueueRef.current.shift();
+      batch.push(next);
+      batchBytes += next.byteLength;
+    }
     const merged = concatBytes(batch);
     const consumedLen = merged.byteLength;
     const writeGen = attachGenRef.current;
@@ -173,6 +199,15 @@ export function useXtermSession(
         writeQueueRef.current.length > 0 || inFlightWritesRef.current > 0;
       revealGateRef.current?.onWriteParsed(writeGen, hasPending);
     });
+
+    if (writeQueueRef.current.length > 0) {
+      if (document.hidden || bgPausedRef.current) {
+        flushTimerRef.current = setTimeout(flushWriteQueue, 300);
+      } else {
+        rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+        flushTimerRef.current = setTimeout(flushWriteQueue, 200);
+      }
+    }
   }, [reportConsumedBytes]);
 
   const enqueueBytes = useCallback(
@@ -180,11 +215,14 @@ export function useXtermSession(
       revealGateRef.current?.onBytesQueued(attachGenRef.current);
       writeQueueRef.current.push(bytes);
       if (rafIdRef.current === null && flushTimerRef.current === null) {
-        // When hidden, rAF is paused by the browser; use a 16ms timer so xterm parsing & credit flow never stall.
-        if (document.hidden) {
-          flushTimerRef.current = setTimeout(flushWriteQueue, 16);
+        // When hidden or in background power-save, coalesce at 300ms (~3.3Hz) to save CPU/GPU
+        // while keeping PTY credit flow alive. In foreground, pair rAF with a 200ms watchdog so
+        // DWM VSync stalls (monitor power-off without document.hidden) can never deadlock PTY credits.
+        if (document.hidden || bgPausedRef.current) {
+          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
         } else {
           rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
         }
       }
     },
@@ -323,14 +361,22 @@ export function useXtermSession(
     const onVisibilityChange = () => {
       if (disposed) return;
       if (document.hidden) {
+        term.options.cursorBlink = false;
         if (rafIdRef.current !== null) {
           cancelAnimationFrame(rafIdRef.current);
           rafIdRef.current = null;
           if (flushTimerRef.current === null && writeQueueRef.current.length > 0) {
-            flushTimerRef.current = setTimeout(flushWriteQueue, 16);
+            flushTimerRef.current = setTimeout(flushWriteQueue, 300);
           }
         }
       } else {
+        const appSettings = useAppStore.getState().settings;
+        const shouldBlink = !(
+          (appSettings.low_power_animations ?? false) ||
+          ((appSettings.bg_power_save_enabled ?? true) &&
+            useUiStore.getState().mainInBackground)
+        );
+        term.options.cursorBlink = shouldBlink;
         if (writeQueueRef.current.length > 0) {
           flushWriteQueue();
         }
@@ -486,6 +532,17 @@ export function useXtermSession(
       termRef.current.options.scrollback = scrollbackLines;
     }
   }, [scrollbackLines]);
+
+  // Pause 530ms cursorBlink interval & switch write queue to low-power cadence in background/low-power mode
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    const shouldBlink = !(document.hidden || bgPaused || lowPowerAnims);
+    term.options.cursorBlink = shouldBlink;
+    if (!bgPaused && !document.hidden && writeQueueRef.current.length > 0) {
+      flushWriteQueue();
+    }
+  }, [bgPaused, lowPowerAnims, flushWriteQueue]);
 
   // 2b. Explicit focus requests (e.g. Ctrl+Arrow card switch, Ctrl+N jump, Alt+Up/Down split jump, or Zen card rise)
   useEffect(() => {

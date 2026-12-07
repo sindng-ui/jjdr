@@ -33,6 +33,7 @@ import {
 import { ZenWorkerCard } from "./ZenWorkerCard";
 import { ZenWorkerSearchBar } from "./ZenWorkerSearchBar";
 import { ZenWorkerDeckNav } from "./ZenWorkerDeckNav";
+import { computeDispatchLanesSig } from "./ZenModeView";
 
 interface ZenDispatchViewProps {
   styleMode: ZenCardStyle;
@@ -44,7 +45,14 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   sfxEnabled,
 }: ZenDispatchViewProps) {
   const projects = useAppStore((s) => s.projects);
-  const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
+  const dispatchLanesSig = useAppStore((s) =>
+    computeDispatchLanesSig(s.computed)
+  );
+  const matrixLanes = useMemo(
+    () => useAppStore.getState().computed.matrixLanes,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dispatchLanesSig]
+  );
   const worktreeMeta = useAppStore((s) => s.worktreeMeta);
   const autoMissionByWorktree = useAppStore((s) => s.autoMissionByWorktree);
   const removingWorktreePaths = useAppStore((s) => s.removingWorktreePaths);

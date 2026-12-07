@@ -16,14 +16,21 @@ export function useCompanionWindowMode(): void {
   useEffect(() => {
     let rafId = 0;
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    let pinSyncGen = 0;
 
     const syncPinForMode = (isCompanion: boolean) => {
+      const myGen = ++pinSyncGen;
       const desired = readSavedAlwaysOnTop(isCompanion);
       void windowSetAlwaysOnTop(desired)
         .then((applied) => {
+          // Discard stale out-of-order IPC responses from rapid Companion <-> Full toggles
+          if (myGen !== pinSyncGen) return;
+          if (useUiStore.getState().companionMode !== isCompanion) return;
           useUiStore.getState().setAlwaysOnTop(applied);
         })
         .catch(() => {
+          if (myGen !== pinSyncGen) return;
+          if (useUiStore.getState().companionMode !== isCompanion) return;
           useUiStore.getState().setAlwaysOnTop(false);
         });
     };

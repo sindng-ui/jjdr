@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 const STORAGE_KEY = "jjdr.viewer_width_px";
 const MIN_VIEWER_WIDTH_PX = 640;
@@ -57,19 +57,24 @@ export function useResizableModalWidth() {
     () => readStoredWidth() ?? computeDefaultWidth()
   );
   const [resizing, setResizing] = useState(false);
+  const activeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const onWindowResize = () => {
       setWidthPx((prev) => clampWidth(prev));
     };
     window.addEventListener("resize", onWindowResize);
-    return () => window.removeEventListener("resize", onWindowResize);
+    return () => {
+      window.removeEventListener("resize", onWindowResize);
+      activeCleanupRef.current?.();
+    };
   }, []);
 
   const startResize = useCallback(
     (side: "left" | "right", e: React.PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       e.stopPropagation();
+      activeCleanupRef.current?.();
 
       const startX = e.clientX;
       const startWidth = widthPx;
@@ -94,6 +99,7 @@ export function useResizableModalWidth() {
       };
 
       const onUp = () => {
+        activeCleanupRef.current = null;
         if (rafId !== null) {
           cancelAnimationFrame(rafId);
           rafId = null;
@@ -106,11 +112,14 @@ export function useResizableModalWidth() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
+        window.removeEventListener("blur", onUp);
       };
 
+      activeCleanupRef.current = onUp;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onUp);
+      window.addEventListener("blur", onUp);
     },
     [widthPx]
   );

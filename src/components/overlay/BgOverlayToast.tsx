@@ -26,19 +26,27 @@ export const BgOverlayToast: React.FC = () => {
     let active = true;
     const unlisteners: Array<() => void> = [];
 
-    const applyPayload = (next: BgOverlayPayload | null) => {
-      if (!active || !next) return;
-      applyThemeToDom(normalizeThemeId(next.theme));
-      if (next.low_power_animations) {
+    let lowPowerFlag = false;
+    const syncIdleAttr = () => {
+      if (lowPowerFlag || document.hidden) {
         document.documentElement.dataset.jjdrIdle = "true";
       } else {
         delete document.documentElement.dataset.jjdrIdle;
       }
+    };
+
+    const applyPayload = (next: BgOverlayPayload | null) => {
+      if (!active || !next) return;
+      applyThemeToDom(normalizeThemeId(next.theme));
+      lowPowerFlag = Boolean(next.low_power_animations);
+      syncIdleAttr();
       setPayload(next);
       // Preserve user's open `expanded` drawer during routine `pill` count updates;
       // only reset local mode override when an incoming `alert` takes precedence.
       setLocalModeOverride((cur) => (next.mode === "alert" ? null : cur));
     };
+
+    document.addEventListener("visibilitychange", syncIdleAttr);
 
     void getBgOverlayPayload()
       .then((initial) => applyPayload(initial))
@@ -48,6 +56,7 @@ export const BgOverlayToast: React.FC = () => {
       listenBgOverlayUpdate((next) => applyPayload(next)),
       listenBgOverlayClear(() => {
         if (active) {
+          lowPowerFlag = false;
           delete document.documentElement.dataset.jjdrIdle;
           setPayload(null);
           setLocalModeOverride(null);
@@ -62,6 +71,7 @@ export const BgOverlayToast: React.FC = () => {
 
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", syncIdleAttr);
       delete document.documentElement.dataset.jjdrIdle;
       unlisteners.forEach((fn) => fn());
     };

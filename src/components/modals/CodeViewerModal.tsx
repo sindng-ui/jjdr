@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
@@ -157,15 +164,17 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     return fileData.content.replace(/\r\n/g, "\n").split("\n");
   }, [fileData]);
 
+  const deferredFindQuery = useDeferredValue(findQuery);
+
   const matchLineIndices = useMemo(() => {
-    const q = findQuery.trim().toLowerCase();
+    const q = deferredFindQuery.trim().toLowerCase();
     if (!q || lines.length === 0) return [];
     const out: number[] = [];
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].toLowerCase().includes(q)) out.push(i);
     }
     return out;
-  }, [lines, findQuery]);
+  }, [lines, deferredFindQuery]);
 
   const matchLineSet = useMemo(() => new Set(matchLineIndices), [matchLineIndices]);
 
@@ -210,7 +219,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     if (matchLineIndices.length > 0) {
       rowVirtualizer.scrollToIndex(matchLineIndices[0], { align: "center" });
     }
-  }, [findQuery, matchLineIndices, rowVirtualizer]);
+  }, [deferredFindQuery, matchLineIndices, rowVirtualizer]);
 
   const makeCurrentNavLocation = useCallback((): CodeNavLocation | null => {
     if (!target) return null;

@@ -116,4 +116,69 @@ describe("buildLivingPillPayload", () => {
     expect(payload.low_power_animations).toBe(true);
     expect(payload.running_items?.[0].digest).toBe("Precomputed worker digest");
   });
+
+  it("keeps alert stamp stable across volatile preview tail updates and suppresses permission alerts during Auto-Approve", () => {
+    const blockedA = makeSession({
+      bucket: "needs_you",
+      previewLines: ["⠋ Spinner frame 1"],
+      terminal: {
+        ...makeSession().terminal,
+        status: { state: "blocked", kind: "permission" },
+        status_ms: 5000,
+      },
+    });
+    const blockedB = makeSession({
+      bucket: "needs_you",
+      previewLines: ["⠙ Spinner frame 2"],
+      terminal: {
+        ...makeSession().terminal,
+        status: { state: "blocked", kind: "permission" },
+        status_ms: 5000,
+      },
+    });
+
+    const p1 = buildLivingPillPayload({
+      allSessions: [blockedA],
+      runningSessions: [],
+      needsYouCount: 1,
+      readyCount: 0,
+      authoredReviews: [],
+      autoReviewJobs: [],
+      timeoutAlerts: [],
+      dismissedAlertStamp: null,
+      position: "top_center",
+      theme: "aurora",
+      autoApproveEnabled: false,
+    });
+    const p2 = buildLivingPillPayload({
+      allSessions: [blockedB],
+      runningSessions: [],
+      needsYouCount: 1,
+      readyCount: 0,
+      authoredReviews: [],
+      autoReviewJobs: [],
+      timeoutAlerts: [],
+      dismissedAlertStamp: p1.stamp,
+      position: "top_center",
+      theme: "aurora",
+      autoApproveEnabled: false,
+    });
+    expect(p1.stamp).toBe(p2.stamp);
+    expect(p2.mode).toBe("pill");
+
+    const suppressed = buildLivingPillPayload({
+      allSessions: [blockedA],
+      runningSessions: [],
+      needsYouCount: 1,
+      readyCount: 0,
+      authoredReviews: [],
+      autoReviewJobs: [],
+      timeoutAlerts: [],
+      dismissedAlertStamp: null,
+      position: "top_center",
+      theme: "aurora",
+      autoApproveEnabled: true,
+    });
+    expect(suppressed.mode).toBe("pill");
+  });
 });

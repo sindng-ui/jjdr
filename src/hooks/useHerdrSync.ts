@@ -31,7 +31,7 @@ import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import type { StateBatchPayload } from "../types/domain";
-import { normalizePath } from "../workers/dashboardLogic";
+import { isPermissionApprovalPending, normalizePath } from "../workers/dashboardLogic";
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { useDashboardWorkerSync } from "./useDashboardWorkerSync";
@@ -48,6 +48,8 @@ export function useHerdrSync() {
   const lastWorktreesRefreshAtRef = useRef<number>(0);
   const worktreeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const worktreeRefreshInFlightRef = useRef<boolean>(false);
+  const worktreesDirtyWhileBgRef = useRef<boolean>(false);
+  const scheduleWorktreesRefreshRef = useRef<(() => void) | null>(null);
 
   const handleWorkerComputed = useCallback(() => {
     const app = useAppStore.getState();
@@ -111,6 +113,16 @@ export function useHerdrSync() {
       const prevTerminals = store.terminals;
       store.applyBatch(batch);
 
+      // Prune persisted split-pane entries for removed terminals so tabSplitsByPrimary stays bounded
+      if (batch.removed_addresses.length > 0) {
+        const uiForPrune = useUiStore.getState();
+        for (const removedAddr of batch.removed_addresses) {
+          if (removedAddr in uiForPrune.tabSplitsByPrimary) {
+            uiForPrune.clearTabSplit(removedAddr);
+          }
+        }
+      }
+
       // Only restore attached terminal if it is verified live (prevents "tX has finished" errors)
       if (batch.health.connected) {
         tryRehydrateAttach(batch.terminals);
@@ -154,6 +166,7 @@ export function useHerdrSync() {
 
       // Calm notifications: notify once on newly blocked/error terminals
       const { settings } = useAppStore.getState();
+      const autoApproveOn = useUiStore.getState().autoApproveEnabled;
       let shouldRefreshWorktrees = false;
       for (const t of batch.terminals) {
         const st = t.status?.state;
@@ -162,6 +175,10 @@ export function useHerdrSync() {
           shouldRefreshWorktrees = true;
         }
         if (st === "blocked" || st === "error") {
+          // Suppress OS notifications for permission prompts handled automatically by Auto-Approve
+          if (autoApproveOn && isPermissionApprovalPending(t)) {
+            continue;
+          }
           const key = `${t.address}:${t.status_ms ?? t.turn}`;
           // Only send OS notification when app is in background (never interrupt active foreground use)
           if (
@@ -192,6 +209,11 @@ export function useHerdrSync() {
     };
 
     const scheduleWorktreesRefresh = () => {
+      if (document.hidden || isMainInBackgroundRef.current) {
+        // Defer background Git worktree scans during AFK/Auto-Approve; flush once on foreground return
+        worktreesDirtyWhileBgRef.current = true;
+        return;
+      }
       if (worktreeRefreshTimerRef.current) {
         return;
       }
@@ -199,7 +221,17 @@ export function useHerdrSync() {
       const delay = Math.max(1500, WORKTREE_REFRESH_COOLDOWN_MS - sinceLast);
       worktreeRefreshTimerRef.current = setTimeout(() => {
         worktreeRefreshTimerRef.current = null;
-        if (!active || worktreeRefreshInFlightRef.current) return;
+        if (
+          !active ||
+          worktreeRefreshInFlightRef.current ||
+          document.hidden ||
+          isMainInBackgroundRef.current
+        ) {
+          if (document.hidden || isMainInBackgroundRef.current) {
+            worktreesDirtyWhileBgRef.current = true;
+          }
+          return;
+        }
         worktreeRefreshInFlightRef.current = true;
         lastWorktreesRefreshAtRef.current = Date.now();
         void listAllWorktrees()
@@ -216,6 +248,7 @@ export function useHerdrSync() {
           });
       }, delay);
     };
+    scheduleWorktreesRefreshRef.current = scheduleWorktreesRefresh;
 
     const bootstrap = async () => {
       try {
@@ -469,6 +502,10 @@ export function useHerdrSync() {
       if (!inBg) {
         isMainInBackgroundRef.current = false;
         useUiStore.getState().setMainInBackground(false);
+        if (worktreesDirtyWhileBgRef.current) {
+          worktreesDirtyWhileBgRef.current = false;
+          scheduleWorktreesRefreshRef.current?.();
+        }
         return;
       }
       // Small debounce prevents false notifications during brief internal focus flickers

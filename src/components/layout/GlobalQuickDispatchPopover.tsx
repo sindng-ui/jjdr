@@ -60,12 +60,13 @@ export const GlobalQuickDispatchPopover = React.memo(
 
     useEffect(() => {
       if (!target) return;
-      setProjectId(target.projectId || projects[0]?.id || "");
+      const curProjects = useAppStore.getState().projects;
+      setProjectId(target.projectId || curProjects[0]?.id || "");
       setWorktreeTarget(target.worktreePath || NEW_WORKTREE_VALUE);
       setPrompt(target.initialPrompt || "");
       setAutoRerequestAfterPush(false);
       setShowHiddenPushPreview(false);
-    }, [target, projects]);
+    }, [target]);
 
     const effectiveProjectId = projects.some((p) => p.id === projectId)
       ? projectId

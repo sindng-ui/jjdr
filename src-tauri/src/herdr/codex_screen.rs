@@ -54,6 +54,11 @@ fn is_codex_idle_composer_line(orig: &str) -> bool {
 /// bottom of the screen and not superseded by an idle composer below it.
 pub fn analyze_codex_screen(raw_text: &str) -> Option<CodexScreenAnalysis> {
     let clean = strip_ansi(raw_text);
+    analyze_codex_screen_clean(&clean)
+}
+
+/// Zero-strip variant used when caller has already stripped ANSI escape sequences once.
+pub fn analyze_codex_screen_clean(clean: &str) -> Option<CodexScreenAnalysis> {
     let non_empty: Vec<&str> = clean
         .lines()
         .map(str::trim)
@@ -183,18 +188,44 @@ pub struct CodexScreenState {
 }
 
 impl CodexScreenState {
+    pub fn is_suppressed(&self, addr: &str, now_ms: u64) -> bool {
+        self.suppress_until_ms
+            .get(addr)
+            .map(|&until| now_ms < until)
+            .unwrap_or(false)
+    }
+
+    pub fn has_override(&self, addr: &str) -> bool {
+        self.overrides.contains_key(addr)
+    }
+
     pub fn apply_screen(&mut self, addr: &str, raw_text: &str, now_ms: u64) -> bool {
-        if let Some(&until) = self.suppress_until_ms.get(addr) {
-            if now_ms < until {
-                return false;
-            }
+        if self.is_suppressed(addr, now_ms) {
+            return false;
         }
-        match analyze_codex_screen(raw_text) {
+        let analysis = analyze_codex_screen(raw_text);
+        self.apply_analysis(addr, analysis, now_ms)
+    }
+
+    pub fn apply_analysis(
+        &mut self,
+        addr: &str,
+        analysis: Option<CodexScreenAnalysis>,
+        now_ms: u64,
+    ) -> bool {
+        if self.is_suppressed(addr, now_ms) {
+            return false;
+        }
+        match analysis {
             Some(analysis) => {
                 let changed = self
                     .overrides
                     .get(addr)
-                    .map(|(prev, _)| prev.state != analysis.status.state || prev.kind != analysis.status.kind || prev.msg != analysis.status.msg)
+                    .map(|(prev, _)| {
+                        prev.state != analysis.status.state
+                            || prev.kind != analysis.status.kind
+                            || prev.msg != analysis.status.msg
+                    })
                     .unwrap_or(true);
                 if changed {
                     self.overrides
@@ -207,6 +238,9 @@ impl CodexScreenState {
     }
 
     pub fn clear_on_user_input(&mut self, addr: &str, now_ms: u64) -> bool {
+        if self.suppress_until_ms.len() > 200 {
+            self.suppress_until_ms.retain(|_, &mut until| until > now_ms);
+        }
         self.suppress_until_ms
             .insert(addr.to_string(), now_ms + CODEX_USER_INPUT_SUPPRESS_MS);
         self.overrides.remove(addr).is_some()
@@ -215,6 +249,11 @@ impl CodexScreenState {
     pub fn remove_terminal(&mut self, addr: &str) {
         self.overrides.remove(addr);
         self.suppress_until_ms.remove(addr);
+    }
+
+    pub fn retain_addresses(&mut self, keep: &std::collections::HashSet<String>) {
+        self.overrides.retain(|addr, _| keep.contains(addr));
+        self.suppress_until_ms.retain(|addr, _| keep.contains(addr));
     }
 
     pub fn overlay_terminal(&self, term: &mut Terminal) {
@@ -256,5 +295,20 @@ mod tests {
     fn ignores_stale_scrollback_above_idle_composer() {
         let screen = "Would you like to run the following command?\nYes, proceed (y)\nDone!\n› Ask Codex anything\n? for shortcuts · 92% context left";
         assert!(analyze_codex_screen(screen).is_none());
+    }
+
+    #[test]
+    fn retain_addresses_and_suppress_pruning_keep_maps_bounded() {
+        let mut st = CodexScreenState::default();
+        for i in 0..220u64 {
+            st.clear_on_user_input(&format!("t{}", i), 1_000 + i);
+        }
+        // Trigger pruning once past 200 with newer timestamps
+        st.clear_on_user_input("live", 50_000);
+        assert!(st.suppress_until_ms.len() <= 2);
+
+        let keep: std::collections::HashSet<String> = ["live".to_string()].into_iter().collect();
+        st.retain_addresses(&keep);
+        assert!(st.suppress_until_ms.contains_key("live"));
     }
 }

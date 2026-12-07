@@ -342,6 +342,10 @@ impl PersistenceStore {
         self.settings.read().await.clone()
     }
 
+    pub async fn is_bg_power_save_enabled(&self) -> bool {
+        self.settings.read().await.bg_power_save_enabled
+    }
+
     pub async fn upsert_project(
         &self,
         client: &Arc<HerdrClient>,

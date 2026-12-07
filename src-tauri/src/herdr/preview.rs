@@ -7,7 +7,7 @@ use tracing::debug;
 
 use super::client::HerdrClient;
 use super::events::{now_ms, TerminalStateHub};
-use super::protocol::extract_smart_preview_lines;
+use super::protocol::{extract_smart_preview_lines_from_clean, strip_ansi};
 pub use super::state_gc::{fnv1a_64, should_skip_unchanged_screen, PREVIEW_READ_LINES};
 use super::types::ReadResult;
 
@@ -60,7 +60,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
 
             hub.mark_preview_dequeued(&addr, is_urgent);
 
-            let mut now = now_ms();
+            let now = now_ms();
             let cooldown = if is_urgent {
                 URGENT_COOLDOWN_MS
             } else {
@@ -70,11 +70,10 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                 let elapsed = now.saturating_sub(prev);
                 if elapsed < cooldown {
                     if is_urgent {
-                        tokio::time::sleep(Duration::from_millis(cooldown - elapsed)).await;
-                        now = now_ms();
-                    } else {
-                        continue;
+                        // Never sleep inline inside the single worker loop; reschedule non-blocking so other terminals never starve
+                        hub.schedule_delayed_preview(addr, (cooldown - elapsed).max(50));
                     }
+                    continue;
                 }
             }
             if last_fetched.len() > MAX_HASH_CACHE_ENTRIES {
@@ -101,9 +100,11 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                         }
                         last_raw_sig.insert(addr.clone(), sig);
 
-                        hub.apply_gemini_screen_fallback(&addr, &read_res.text).await;
-                        hub.apply_codex_screen_fallback(&addr, &read_res.text).await;
-                        let lines = extract_preview_lines(&read_res.text, 16);
+                        // Strip ANSI once and reuse across Gemini, Codex, and preview extraction outside write locks
+                        let clean = strip_ansi(&read_res.text);
+                        hub.apply_gemini_screen_fallback_clean(&addr, &clean).await;
+                        hub.apply_codex_screen_fallback_clean(&addr, &clean).await;
+                        let lines = extract_smart_preview_lines_from_clean(&clean, 16);
                         hub.update_preview_if_changed(addr, lines).await;
                     }
                 }
@@ -119,7 +120,8 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
 }
 
 pub fn extract_preview_lines(raw_text: &str, max_lines: usize) -> Vec<String> {
-    extract_smart_preview_lines(raw_text, max_lines)
+    let clean = strip_ansi(raw_text);
+    extract_smart_preview_lines_from_clean(&clean, max_lines)
 }
 
 #[cfg(test)]

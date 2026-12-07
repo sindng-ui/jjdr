@@ -55,27 +55,44 @@ const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
 const EMPTY_BACKDROP_MONSTERS: WorkingBackdropMonster[] = [];
 const EMPTY_RUNNING_SESSIONS: EnrichedSession[] = [];
 
+const dispatchLanesSigCache = new WeakMap<
+  ReturnType<typeof useAppStore.getState>["computed"],
+  string
+>();
+
 /**
  * Computes a primitive structural signature of `matrixLanes` (ignoring volatile
- * `previewLines`) so `ZenModeView` skips re-rendering on 280ms preview ticks.
+ * `previewLines`) with WeakMap memoization keyed on `computed` so 30ms `applyBatch`
+ * ticks hit O(1) cache and 280ms preview ticks never re-render `ZenModeView`.
  */
-function computeDispatchLanesSig(
-  lanes: ReturnType<typeof useAppStore.getState>["computed"]["matrixLanes"]
+export function computeDispatchLanesSig(
+  computed: ReturnType<typeof useAppStore.getState>["computed"]
 ): string {
-  if (lanes.length === 0) return "";
+  const cached = dispatchLanesSigCache.get(computed);
+  if (cached !== undefined) return cached;
+  const lanes = computed.matrixLanes;
+  if (lanes.length === 0) {
+    dispatchLanesSigCache.set(computed, "");
+    return "";
+  }
   const parts: string[] = [];
   for (const lane of lanes) {
     parts.push(`${lane.project.id}:${lane.project.name}:${lane.project.color}`);
     for (const cell of lane.cells) {
       const sPart = cell.sessions
-        .map((s) => `${s.address}:${s.bucket}:${s.terminal.state}`)
+        .map(
+          (s) =>
+            `${s.address}:${s.bucket}:${s.terminal.state}:${s.terminal.status?.state ?? ""}:${s.terminal.status?.msg ?? ""}:${s.terminal.turn}`
+        )
         .join(",");
       parts.push(
-        `${cell.worktree.path}|${cell.worktree.branch}|${cell.worktree.is_main ? 1 : 0}|${cell.worktree.is_merged ? 1 : 0}|${cell.topBucket}|${sPart}`
+        `${cell.worktree.path}|${cell.worktree.branch}|${cell.worktree.is_main ? 1 : 0}|${cell.worktree.is_merged ? 1 : 0}|${cell.worktree.dirty_count}|${cell.topBucket}|${sPart}`
       );
     }
   }
-  return parts.join("\n");
+  const sig = parts.join("\n");
+  dispatchLanesSigCache.set(computed, sig);
+  return sig;
 }
 
 const ZenChillBackdropCanvas = lazy(() =>
@@ -95,7 +112,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   );
   const idleCount = useAppStore((s) => s.computed.byBucket.idle.length);
   const dispatchLanesSig = useAppStore((s) =>
-    computeDispatchLanesSig(s.computed.matrixLanes)
+    computeDispatchLanesSig(s.computed)
   );
   const worktreeMeta = useAppStore((s) => s.worktreeMeta);
   const removingWorktreePaths = useAppStore((s) => s.removingWorktreePaths);

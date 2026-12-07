@@ -222,34 +222,56 @@ impl AutoReviewJobStore {
     }
 
     pub fn upsert(&mut self, job: AutoReviewJob) {
+        const MAX_FAILED_HISTORY: usize = 50;
+
         if let Some(existing) = self.jobs.iter_mut().find(|j| j.request_id == job.request_id) {
             *existing = job;
         } else {
             self.jobs.push(job);
         }
-        let acked_count = self
-            .jobs
-            .iter()
-            .filter(|j| j.phase == AutoReviewJobPhase::Acked)
-            .count();
-        if acked_count > MAX_ACKED_HISTORY {
-            let mut acked_ids: Vec<(i64, String)> = self
-                .jobs
-                .iter()
-                .filter(|j| j.phase == AutoReviewJobPhase::Acked)
-                .map(|j| (j.updated_ms, j.request_id.clone()))
-                .collect();
-            acked_ids.sort_by_key(|(ts, _)| *ts);
-            let to_drop = acked_count - MAX_ACKED_HISTORY;
-            let drop_set: std::collections::HashSet<String> = acked_ids
-                .into_iter()
-                .take(to_drop)
-                .map(|(_, id)| id)
-                .collect();
-            for evicted in self.jobs.iter().filter(|j| drop_set.contains(&j.request_id)) {
-                remove_archived_report_sync(&self.config_dir, evicted.report_path.as_deref());
+
+        let mut evicted_reports: Vec<String> = Vec::new();
+        for (target_phase, cap) in [
+            (AutoReviewJobPhase::Acked, MAX_ACKED_HISTORY),
+            (AutoReviewJobPhase::Failed, MAX_FAILED_HISTORY),
+        ] {
+            let count = self.jobs.iter().filter(|j| j.phase == target_phase).count();
+            if count > cap {
+                let mut ids: Vec<(i64, String)> = self
+                    .jobs
+                    .iter()
+                    .filter(|j| j.phase == target_phase)
+                    .map(|j| (j.updated_ms, j.request_id.clone()))
+                    .collect();
+                ids.sort_by_key(|(ts, _)| *ts);
+                let to_drop = count - cap;
+                let drop_set: std::collections::HashSet<String> = ids
+                    .into_iter()
+                    .take(to_drop)
+                    .map(|(_, id)| id)
+                    .collect();
+                for evicted in self.jobs.iter().filter(|j| drop_set.contains(&j.request_id)) {
+                    if let Some(rp) = evicted.report_path.clone() {
+                        evicted_reports.push(rp);
+                    }
+                }
+                self.jobs.retain(|j| !drop_set.contains(&j.request_id));
             }
-            self.jobs.retain(|j| !drop_set.contains(&j.request_id));
+        }
+
+        if !evicted_reports.is_empty() {
+            let cfg_dir = self.config_dir.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(move || {
+                    for rp in evicted_reports {
+                        remove_archived_report_sync(&cfg_dir, Some(&rp));
+                    }
+                });
+            } else {
+                for rp in evicted_reports {
+                    remove_archived_report_sync(&cfg_dir, Some(&rp));
+                }
+            }
         }
         self.persist();
     }

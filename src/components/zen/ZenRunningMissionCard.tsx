@@ -338,11 +338,12 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
             style={{ background: "rgba(255, 255, 255, 0.14)" }}
           >
             <div
-              className="h-full rounded-full"
+              className="h-full w-full rounded-full"
               style={{
-                width: `${progressVis.percent}%`,
+                transform: `scaleX(${Math.max(0, Math.min(1, progressVis.percent / 100))})`,
+                transformOrigin: "left center",
                 backgroundColor: progressVis.color,
-                transition: "width 600ms ease, background-color 600ms ease",
+                transition: "transform 600ms ease, background-color 600ms ease",
               }}
             />
           </div>
@@ -569,11 +570,12 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
         style={{ background: "var(--input-bg)" }}
       >
         <div
-          className="h-full rounded-full"
+          className="h-full w-full rounded-full"
           style={{
-            width: `${progressVis.percent}%`,
+            transform: `scaleX(${Math.max(0, Math.min(1, progressVis.percent / 100))})`,
+            transformOrigin: "left center",
             backgroundColor: progressVis.color,
-            transition: "width 600ms ease, background-color 600ms ease",
+            transition: "transform 600ms ease, background-color 600ms ease",
           }}
         />
       </div>

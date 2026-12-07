@@ -54,10 +54,12 @@ export function partitionRadarLanesForAutoReview(
   const userLanes: MatrixProjectLane[] = [];
 
   for (const lane of lanes) {
+    let laneModified = false;
     const remainingCells: MatrixWorktreeCell[] = [];
     for (const cell of lane.cells) {
       const normWt = normalizePath(cell.worktree.path);
       if (removingWorktreePaths[normWt]) {
+        laneModified = true;
         continue;
       }
       const job = autoReviewJobsByWorktree[normWt] ?? null;
@@ -70,6 +72,7 @@ export function partitionRadarLanesForAutoReview(
         (!cell.worktree.is_main && isAutoReviewWorktreePath(cell.worktree.path));
 
       if (isAutoReview) {
+        laneModified = true;
         if (job && (job.phase === "acked" || job.phase === "cleaning_up")) {
           continue;
         }
@@ -83,10 +86,16 @@ export function partitionRadarLanesForAutoReview(
       }
     }
 
-    userLanes.push({
-      ...lane,
-      cells: remainingCells,
-    });
+    // Preserve original `lane` object reference when unchanged so `React.memo(RadarProjectNest)`
+    // skips re-rendering untouched projects on every 280ms preview tick.
+    userLanes.push(
+      laneModified
+        ? {
+            ...lane,
+            cells: remainingCells,
+          }
+        : lane
+    );
   }
 
   autoReviewItems.sort((a, b) => {

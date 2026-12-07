@@ -76,6 +76,11 @@ pub fn is_volatile_tui_chrome(trimmed: &str) -> bool {
 /// Zero heap allocations per line in the hot loop (only hashes the final 10 slices).
 pub fn compute_stable_screen_fingerprint(raw_text: &str) -> u64 {
     let cleaned = strip_ansi(raw_text);
+    compute_stable_screen_fingerprint_clean(&cleaned)
+}
+
+/// Zero-strip variant used when caller has already stripped ANSI escape sequences once.
+pub fn compute_stable_screen_fingerprint_clean(cleaned: &str) -> u64 {
     // Scan from the bottom and stop as soon as we collect 10 substantive lines (O(1) on 50k-line floods)
     let mut substantive: Vec<&str> = Vec::with_capacity(FINGERPRINT_TAIL_LINES);
     for raw_line in cleaned.lines().rev() {

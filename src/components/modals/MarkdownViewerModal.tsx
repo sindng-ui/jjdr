@@ -132,6 +132,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
   }, []);
 
   useEffect(() => {
+    localImgCacheRef.current.clear();
     if (!target) {
       setFileData(null);
       setFindOpen(false);
@@ -173,6 +174,10 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
       void readLocalImageDataUrl(target.absolutePath, relSrc, target.rootPath)
         .then((dataUrl) => {
           if (cancelled || !dataUrl) return;
+          if (localImgCacheRef.current.size >= 40) {
+            const oldest = localImgCacheRef.current.keys().next().value;
+            if (oldest !== undefined) localImgCacheRef.current.delete(oldest);
+          }
           localImgCacheRef.current.set(cacheKey, dataUrl);
           img.src = dataUrl;
         })

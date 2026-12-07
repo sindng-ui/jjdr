@@ -32,4 +32,17 @@ describe("radarAutoReview", () => {
     expect(userLanes[0].cells).toHaveLength(2);
     expect(userLanes[0].cells.map((c) => c.worktree.branch)).toEqual(["main", "feat"]);
   });
+
+  it("preserves original lane object reference when no cells are separated or removed", () => {
+    const untouchedLane = {
+      project: { id: "p2", name: "app", color: "#34d399", repo_path: "K:/repo/app" },
+      cells: [
+        { worktree: { path: "K:/repo/app", branch: "main", is_main: true }, sessions: [] },
+        { worktree: { path: "K:/repo/app-feat", branch: "feat", is_main: false }, sessions: [] },
+      ],
+    } as unknown as MatrixProjectLane;
+
+    const { userLanes } = partitionRadarLanesForAutoReview([untouchedLane], {}, {});
+    expect(userLanes[0]).toBe(untouchedLane);
+  });
 });

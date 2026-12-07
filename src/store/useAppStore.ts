@@ -38,6 +38,10 @@ import {
 
 export { DEFAULT_PROMPT_PRESETS };
 
+// Bounded per-address signature cache so 30ms applyBatch skips redundant 10-regex mission scans
+const lastMissionSampleByAddr = new Map<string, string>();
+const MAX_MISSION_SAMPLE_CACHE = 300;
+
 interface AppStoreState {
   health: HerdrHealth;
   terminals: Record<string, TerminalInfo>;
@@ -222,9 +226,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
             delete nextAckTurns[addr];
           }
+          lastMissionSampleByAddr.delete(addr);
         }
       }
-      if (Object.keys(nextAckTurns).length > 300) {
+      if (ackTurnsChanged && Object.keys(nextAckTurns).length > 300) {
         nextAckTurns = capRecordEntries(nextAckTurns, 300);
       }
 
@@ -262,6 +267,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             .filter(Boolean)
             .join("\n");
           if (!sample) continue;
+          if (lastMissionSampleByAddr.get(addr) === sample) {
+            continue;
+          }
+          if (lastMissionSampleByAddr.size >= MAX_MISSION_SAMPLE_CACHE) {
+            const oldest = lastMissionSampleByAddr.keys().next().value;
+            if (oldest !== undefined) lastMissionSampleByAddr.delete(oldest);
+          }
+          lastMissionSampleByAddr.set(addr, sample);
           const signal = parseMissionFromText(sample);
           if (!signal.kind && signal.prNumber === null && !signal.prUrl) {
             continue;

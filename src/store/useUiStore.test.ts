@@ -265,4 +265,25 @@ describe("useUiStore Zen view transitions", () => {
     expect(useUiStore.getState().autoApproveCount).toBe(2);
     expect(useUiStore.getState().autoApproveRevision).toBe(4);
   });
+
+  it("keeps setMainInBackground idempotent so triple focus-restore events do not notify subscribers redundantly", () => {
+    useUiStore.setState({ mainInBackground: false });
+    let notifyCount = 0;
+    const unsub = useUiStore.subscribe(() => {
+      notifyCount += 1;
+    });
+    const store = useUiStore.getState();
+    store.setMainInBackground(false);
+    store.setMainInBackground(false);
+    expect(notifyCount).toBe(0);
+
+    store.setMainInBackground(true);
+    expect(notifyCount).toBe(1);
+    store.setMainInBackground(true);
+    expect(notifyCount).toBe(1);
+
+    store.setMainInBackground(false);
+    expect(notifyCount).toBe(2);
+    unsub();
+  });
 });

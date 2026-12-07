@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, FileDiff, Terminal } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import { requestPreviewRefresh } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
+import { useUiStore } from "../../store/useUiStore";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import { formatElapsed } from "../../utils/format";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
@@ -207,11 +208,21 @@ export const CompanionActiveList = React.memo(function CompanionActiveList({
   const running = useAppStore((s) => s.computed.byBucket.running);
   const [expandedAddr, setExpandedAddr] = useState<string | null>(null);
 
+  // Auto-clear expanded accordion if its session finished or left the running bucket
+  useEffect(() => {
+    if (expandedAddr && !running.some((s) => s.address === expandedAddr)) {
+      setExpandedAddr(null);
+    }
+  }, [expandedAddr, running]);
+
   useEffect(() => {
     if (!expandedAddr) return;
     void requestPreviewRefresh(expandedAddr).catch(() => {});
     const timer = setInterval(() => {
       if (document.hidden) return;
+      const ui = useUiStore.getState();
+      const bgPowerSave = useAppStore.getState().settings.bg_power_save_enabled ?? true;
+      if (bgPowerSave && ui.mainInBackground && !ui.alwaysOnTop) return;
       void requestPreviewRefresh(expandedAddr).catch(() => {});
     }, 2500);
     return () => clearInterval(timer);

@@ -270,9 +270,12 @@ fn compute_target_window_placement(
 #[tauri::command]
 pub async fn window_toggle_companion_size(
     app: AppHandle,
+    state: State<'_, AppState>,
     target_companion: bool,
     saved_bounds: Option<WindowBoundsSnapshot>,
 ) -> Result<WindowBoundsSnapshot, String> {
+    let _mode_guard = state.window_mode_lock.lock().await;
+
     let Some(win) = app.get_webview_window("main") else {
         return Ok(WindowBoundsSnapshot {
             x: None,
@@ -322,20 +325,27 @@ pub async fn window_toggle_companion_size(
         })
         .collect();
 
-    let fallback_monitor = win
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| app.primary_monitor().ok().flatten())
-        .map(|m| {
-            let a = m.work_area();
-            MonitorWorkRect {
-                x: a.position.x,
-                y: a.position.y,
-                w: a.size.width as i32,
-                h: a.size.height as i32,
-                scale: m.scale_factor().max(0.5),
-            }
+    let fallback_monitor = cur_pos
+        .and_then(|p| {
+            find_monitor_for_point(&available, p.x + 32, p.y + 32)
+                .or_else(|| find_monitor_for_point(&available, p.x, p.y))
+        })
+        .or_else(|| available.first().copied())
+        .or_else(|| {
+            win.current_monitor()
+                .ok()
+                .flatten()
+                .or_else(|| app.primary_monitor().ok().flatten())
+                .map(|m| {
+                    let a = m.work_area();
+                    MonitorWorkRect {
+                        x: a.position.x,
+                        y: a.position.y,
+                        w: a.size.width as i32,
+                        h: a.size.height as i32,
+                        scale: m.scale_factor().max(0.5),
+                    }
+                })
         })
         .unwrap_or(MonitorWorkRect {
             x: 0,
@@ -364,12 +374,24 @@ pub async fn window_toggle_companion_size(
         saved_matched,
     );
 
-    win.set_size(LogicalSize::new(next_w, next_h))
-        .map_err(|e| e.to_string())?;
-    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
-
     if should_maximize {
+        // Move to target monitor first without intermediate resize, then maximize + clamp once
+        let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
         let _ = win.maximize();
+        crate::commands::window_bounds::clamp_maximized_bounds_if_overflowing(&win);
+    } else {
+        let phys_w = (next_w * target_work.scale).round() as i32;
+        let phys_h = (next_h * target_work.scale).round() as i32;
+        // Single atomic SetWindowPos on Windows avoids cross-DPI mis-scaling and duplicate WM_SIZE storms
+        if crate::commands::window_bounds::set_window_bounds_atomic(
+            &win, target_x, target_y, phys_w, phys_h,
+        )
+        .is_err()
+        {
+            let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+            win.set_size(LogicalSize::new(next_w, next_h))
+                .map_err(|e| e.to_string())?;
+        }
     }
 
     Ok(prev_snapshot)

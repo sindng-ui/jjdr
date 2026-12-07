@@ -65,6 +65,8 @@ pub struct AppState {
     pub bg_overlay_applied: Mutex<Option<OverlayAppliedState>>,
     pub bg_overlay_op_lock: tokio::sync::Mutex<()>,
     pub bg_overlay_gen: Arc<AtomicU64>,
+    pub window_mode_lock: tokio::sync::Mutex<()>,
+    pub main_vis_cache: Mutex<Option<(std::time::Instant, bool)>>,
 }
 
 #[cfg(not(test))]
@@ -123,6 +125,8 @@ pub fn run() {
         bg_overlay_applied: Mutex::new(None),
         bg_overlay_op_lock: tokio::sync::Mutex::new(()),
         bg_overlay_gen: Arc::new(AtomicU64::new(0)),
+        window_mode_lock: tokio::sync::Mutex::new(()),
+        main_vis_cache: Mutex::new(None),
     };
 
     let app = tauri::Builder::default()
@@ -132,17 +136,25 @@ pub fn run() {
         .setup(move |app| {
             setup_tray(app)?;
             if let Some(main_win) = app.get_webview_window("main") {
-                commands::window_bounds::install_main_window_guards(&main_win);
+                commands::window_bounds::install_main_window_guards(app.handle(), &main_win);
                 let handle = app.handle().clone();
                 let overlay_gen = app.state::<AppState>().bg_overlay_gen.clone();
                 let main_for_events = main_win.clone();
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::Focused(focused) => {
-                        handle.state::<AppState>().hub.set_main_in_background(!*focused);
+                        if let Ok(mut c) = handle.state::<AppState>().main_vis_cache.lock() {
+                            *c = None;
+                        }
+                        let effective_bg =
+                            commands::window_bounds::report_main_window_focused(*focused);
+                        handle
+                            .state::<AppState>()
+                            .hub
+                            .set_main_in_background(effective_bg);
                         if !*focused {
                             commands::window_bounds::release_stuck_mouse_capture();
                         }
-                        if *focused {
+                        if *focused && !effective_bg {
                             // Keep explicit settings preview visible for its full 7s timer even when main regains focus
                             let is_preview = handle
                                 .state::<AppState>()
@@ -155,15 +167,26 @@ pub fn run() {
                                 let next_gen = overlay_gen
                                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                                     + 1;
-                                commands::overlay::hide_overlay_window(&handle);
-                                commands::overlay::schedule_overlay_idle_destroy(
-                                    &handle, next_gen,
-                                );
+                                let h_hide = handle.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    commands::overlay::hide_overlay_serialized(
+                                        &h_hide, next_gen,
+                                    )
+                                    .await;
+                                });
                             }
                         }
-                        let _ = handle.emit_to("main", "jjdr:main-bg-changed", !*focused);
+                        let _ = handle.emit_to("main", "jjdr:main-bg-changed", effective_bg);
+                    }
+                    WindowEvent::Moved(_) => {
+                        if let Ok(mut c) = handle.state::<AppState>().main_vis_cache.lock() {
+                            *c = None;
+                        }
                     }
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        if let Ok(mut c) = handle.state::<AppState>().main_vis_cache.lock() {
+                            *c = None;
+                        }
                         if main_for_events.is_maximized().unwrap_or(false) {
                             commands::window_bounds::clamp_maximized_bounds_if_overflowing(
                                 &main_for_events,
@@ -171,6 +194,7 @@ pub fn run() {
                         }
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                        commands::window_bounds::uninstall_main_window_guards();
                         commands::overlay::destroy_overlay_window(&handle);
                     }
                     _ => {}
@@ -298,6 +322,7 @@ pub fn run() {
 
     app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
+            commands::window_bounds::uninstall_main_window_guards();
             hub_exit.release_auto_approve_on_exit();
             commands::overlay::destroy_overlay_window(app_handle);
             // Gracefully close only our hc connect bridges; herdr-core & all AI sessions remain alive!

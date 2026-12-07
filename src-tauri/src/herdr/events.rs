@@ -1,17 +1,14 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
 
-use super::auto_approve::{
-    is_terminal_permission_approval_pending, AutoApproveState, AutoApproveStatus,
-    AUTO_APPROVE_STATUS_EVENT,
-};
+use super::auto_approve::{is_terminal_permission_approval_pending, AutoApproveState, AutoApproveStatus};
 use super::client::HerdrClient;
-use super::codex_screen::{is_codex_terminal, CodexScreenState};
+use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
 pub use super::state_gc::{
     evict_expired_finished_in_maps, should_sync_on_bg_wake, BgWakeController,
@@ -21,6 +18,8 @@ pub use super::state_gc::{
 #[cfg(not(test))]
 pub use super::supervisor::spawn_herdr_supervisor;
 use super::types::{StateBatchPayload, Status, Terminal, TerminalPreview};
+use crate::gemini::fingerprint::compute_stable_screen_fingerprint_clean;
+use crate::gemini::screen::analyze_gemini_screen_detailed_clean;
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
 use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
 use crate::store::projects::PersistenceStore;
@@ -34,15 +33,17 @@ pub struct TerminalStateHub {
     gemini_state: RwLock<GeminiStateEngine>,
     codex_state: RwLock<CodexScreenState>,
     pub seq: RwLock<u64>,
-    dirty_terminals: RwLock<HashSet<String>>,
-    removed_terminals: RwLock<HashSet<String>>,
-    dirty_previews: RwLock<HashSet<String>>,
+    pub(super) dirty_terminals: RwLock<HashSet<String>>,
+    pub(super) removed_terminals: RwLock<HashSet<String>>,
+    pub(super) dirty_previews: RwLock<HashSet<String>>,
     pub(super) full_sync_pending: RwLock<bool>,
     urgent_preview_tx: mpsc::UnboundedSender<String>,
     normal_preview_tx: mpsc::UnboundedSender<String>,
-    pending_urgent_previews: std::sync::Mutex<HashSet<String>>,
+    pending_urgent_previews: Arc<std::sync::Mutex<HashSet<String>>>,
     pending_normal_previews: std::sync::Mutex<HashSet<String>>,
+    pending_delayed_previews: Arc<std::sync::Mutex<HashSet<String>>>,
     force_recheck_previews: std::sync::Mutex<HashSet<String>>,
+    sync_cycle_counter: AtomicU64,
     preview_rxs: tokio::sync::Mutex<
         Option<(
             mpsc::UnboundedReceiver<String>,
@@ -50,6 +51,7 @@ pub struct TerminalStateHub {
         )>,
     >,
     pub(super) dirty_notify: Notify,
+    pub(super) auto_approve_notify: Notify,
     pub(super) reconnect_notify: Notify,
     reconnect_seq_tx: watch::Sender<u64>,
     pub(super) bg_wake: BgWakeController,
@@ -73,11 +75,14 @@ impl TerminalStateHub {
             full_sync_pending: RwLock::new(true),
             urgent_preview_tx,
             normal_preview_tx,
-            pending_urgent_previews: std::sync::Mutex::new(HashSet::new()),
+            pending_urgent_previews: Arc::new(std::sync::Mutex::new(HashSet::new())),
             pending_normal_previews: std::sync::Mutex::new(HashSet::new()),
+            pending_delayed_previews: Arc::new(std::sync::Mutex::new(HashSet::new())),
             force_recheck_previews: std::sync::Mutex::new(HashSet::new()),
+            sync_cycle_counter: AtomicU64::new(0),
             preview_rxs: tokio::sync::Mutex::new(Some((urgent_preview_rx, normal_preview_rx))),
             dirty_notify: Notify::new(),
+            auto_approve_notify: Notify::new(),
             reconnect_notify: Notify::new(),
             reconnect_seq_tx,
             bg_wake: BgWakeController::new(),
@@ -88,6 +93,7 @@ impl TerminalStateHub {
     pub fn set_auto_approve_enabled(&self, enabled: bool) -> AutoApproveStatus {
         let st = self.auto_approve.set_enabled(enabled);
         if enabled {
+            self.auto_approve_notify.notify_one();
             self.notify_dirty();
         }
         st
@@ -124,46 +130,6 @@ impl TerminalStateHub {
         }
     }
 
-    pub async fn process_auto_approve_if_enabled(
-        &self,
-        app: &AppHandle,
-        client: &HerdrClient,
-    ) -> Option<u64> {
-        if !self.auto_approve.is_enabled() {
-            return None;
-        }
-        let batch = {
-            let map = self.terminals.read().await;
-            self.auto_approve.collect_due_batch(&map, now_ms())
-        };
-        let mut next_wakeup = batch.next_wakeup_ms;
-        if batch.targets.is_empty() {
-            return next_wakeup;
-        }
-        let mut failed_any = false;
-        for (addr, stamp) in batch.targets {
-            let res = super::smart_approve::execute_smart_approve(client, &addr).await;
-            match res {
-                Ok(_) => {
-                    self.notify_gemini_user_approved(&addr).await;
-                    self.notify_codex_user_input(&addr).await;
-                    self.mark_preview_force_recheck(&addr);
-                    self.schedule_delayed_preview(addr, 1200);
-                    let st = self.auto_approve.record_success();
-                    let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
-                }
-                Err(_) => {
-                    self.auto_approve.rollback_failed_attempt(&addr, &stamp);
-                    failed_any = true;
-                }
-            }
-        }
-        if failed_any {
-            next_wakeup = Some(next_wakeup.map_or(2_500, |ms| ms.min(2_500)));
-        }
-        next_wakeup
-    }
-
     pub fn set_main_in_background(&self, in_bg: bool) {
         self.bg_wake.set_in_background(in_bg);
     }
@@ -172,24 +138,33 @@ impl TerminalStateHub {
         self.bg_wake.is_in_background()
     }
 
-    pub async fn apply_codex_screen_fallback(&self, addr: &str, raw_text: &str) {
-        let mut map = self.terminals.write().await;
-        let Some(term) = map.get_mut(addr) else {
-            return;
+    pub async fn apply_codex_screen_fallback_clean(&self, addr: &str, clean_text: &str) {
+        let now = now_ms();
+        let is_eligible = {
+            let map = self.terminals.read().await;
+            map.get(addr)
+                .map(|t| t.state == "live" && is_codex_terminal(t))
+                .unwrap_or(false)
         };
-        if term.state != "live" || !is_codex_terminal(term) {
+        if !is_eligible || self.codex_state.read().await.is_suppressed(addr, now) {
             return;
         }
-        let now = now_ms();
+        let analysis = analyze_codex_screen_clean(clean_text);
         let changed = {
+            let mut map = self.terminals.write().await;
+            let Some(term) = map.get_mut(addr) else {
+                return;
+            };
+            if term.state != "live" || !is_codex_terminal(term) {
+                return;
+            }
             let mut codex = self.codex_state.write().await;
-            let did_change = codex.apply_screen(addr, raw_text, now);
+            let did_change = codex.apply_analysis(addr, analysis, now);
             if did_change {
                 codex.overlay_terminal(term);
             }
             did_change
         };
-        drop(map);
         if changed {
             self.dirty_terminals.write().await.insert(addr.to_string());
             self.notify_dirty();
@@ -198,8 +173,38 @@ impl TerminalStateHub {
 
     pub async fn notify_codex_user_input(&self, addr: &str) {
         let now = now_ms();
-        let cleared = self.codex_state.write().await.clear_on_user_input(addr, now);
-        if cleared {
+        let dirty = {
+            let mut map = self.terminals.write().await;
+            let is_codex = map.get(addr).map(is_codex_terminal).unwrap_or(false);
+            let mut codex = self.codex_state.write().await;
+            if !is_codex && !codex.has_override(addr) {
+                return;
+            }
+            let cleared = codex.clear_on_user_input(addr, now);
+            let mut released_blocked = false;
+            if let Some(term) = map.get_mut(addr) {
+                if term.state == "live"
+                    && term
+                        .status
+                        .as_ref()
+                        .map(|s| s.state.eq_ignore_ascii_case("blocked"))
+                        .unwrap_or(false)
+                {
+                    term.status = Some(Status {
+                        state: "working".to_string(),
+                        app: Some("codex".to_string()),
+                        kind: None,
+                        msg: None,
+                        progress: None,
+                        title: None,
+                    });
+                    term.status_ms = Some(now);
+                    released_blocked = true;
+                }
+            }
+            cleared || released_blocked
+        };
+        if dirty {
             self.dirty_terminals.write().await.insert(addr.to_string());
             self.notify_dirty();
         }
@@ -207,6 +212,9 @@ impl TerminalStateHub {
 
     pub fn notify_dirty(&self) {
         self.dirty_notify.notify_one();
+        if self.auto_approve.is_enabled() {
+            self.auto_approve_notify.notify_one();
+        }
     }
 
     pub async fn get_terminal_and_preview(
@@ -331,15 +339,25 @@ impl TerminalStateHub {
         engine.diagnostics_for_terminals(&map)
     }
 
-    /// Passive Layer-2 fallback invoked from `preview.rs` when `terminal.read` completes.
-    /// Skips work entirely for non-Gemini sessions or whenever a recent Layer-1 hook event exists
-    /// (except when recovering out of `blocked` into `working`).
-    pub async fn apply_gemini_screen_fallback(&self, addr: &str, raw_text: &str) {
+    /// Lock-friendly Layer-2 fallback invoked from `preview.rs` with pre-stripped clean text.
+    /// Runs ANSI fingerprinting and screen analysis outside `terminals.write()`.
+    pub async fn apply_gemini_screen_fallback_clean(&self, addr: &str, clean_text: &str) {
+        let prev_state = {
+            let map = self.terminals.read().await;
+            match map.get(addr) {
+                Some(t) if t.state == "live" && is_gemini_terminal(t) => {
+                    t.status.as_ref().map(|s| s.state.clone())
+                }
+                _ => return,
+            }
+        };
+        let tail_hash = compute_stable_screen_fingerprint_clean(clean_text);
+        let analysis = analyze_gemini_screen_detailed_clean(clean_text, prev_state.as_deref());
         let now = now_ms();
         let outcome = {
             let mut map = self.terminals.write().await;
             let mut engine = self.gemini_state.write().await;
-            engine.apply_screen_fallback(&mut map, addr, raw_text, now)
+            engine.apply_screen_fallback_preparsed(&mut map, addr, tail_hash, analysis, now)
         };
         if let Some((matched_addr, should_preview)) = outcome {
             self.dirty_terminals
@@ -418,15 +436,31 @@ impl TerminalStateHub {
         let _ = self.urgent_preview_tx.send(address);
     }
 
-    /// Schedule a one-shot follow-up urgent preview after a short settle delay so final
-    /// TUI output painted right after a status/turn event is always captured.
+    /// Schedule a deduplicated one-shot follow-up urgent preview after a short settle delay.
     pub fn schedule_delayed_preview(&self, address: String, delay_ms: u64) {
+        if let Ok(mut pending) = self.pending_delayed_previews.lock() {
+            if !pending.insert(address.clone()) {
+                return;
+            }
+        }
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let tx = self.urgent_preview_tx.clone();
+            let delayed = self.pending_delayed_previews.clone();
+            let urgent = self.pending_urgent_previews.clone();
             handle.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                if let Ok(mut pending) = delayed.lock() {
+                    pending.remove(&address);
+                }
+                if let Ok(mut u) = urgent.lock() {
+                    if !u.insert(address.clone()) {
+                        return;
+                    }
+                }
                 let _ = tx.send(address);
             });
+        } else if let Ok(mut pending) = self.pending_delayed_previews.lock() {
+            pending.remove(&address);
         }
     }
 
@@ -443,9 +477,10 @@ impl TerminalStateHub {
 
     /// Force an immediate `terminal.list` sync (used right after launching or periodically for turn/status freshness).
     pub async fn sync_terminals_now(&self, client: &HerdrClient) {
-        if let Ok(val) = client.call("terminal.list", json!({})).await {
-            if let Some(terms_val) = val.get("terminals") {
-                if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val.clone()) {
+        if let Ok(mut val) = client.call("terminal.list", json!({})).await {
+            if let Some(terms_val) = val.get_mut("terminals").map(Value::take) {
+                if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val) {
+                    let sync_tick = self.sync_cycle_counter.fetch_add(1, Ordering::Relaxed);
                     let mut map = self.terminals.write().await;
                     let mut dirty = self.dirty_terminals.write().await;
                     let mut engine = self.gemini_state.write().await;
@@ -482,21 +517,23 @@ impl TerminalStateHub {
                                 .as_ref()
                                 .map(|s| s.state.is_empty() || s.state == "idle")
                                 .unwrap_or(true);
+                            let idle_backoff_due = !has_preview || (sync_tick % 4 == 0);
                             let needs_gemini_screen_check = is_live
                                 && is_gemini_terminal(&t)
                                 && (is_blocked
-                                    || is_idle_or_none
+                                    || (is_idle_or_none
+                                        && (!engine.has_hook_authority(&addr) || idle_backoff_due))
                                     || (!engine.has_hook_authority(&addr)
                                         && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
                             let needs_codex_screen_check = is_live
                                 && is_codex_terminal(&t)
-                                && (is_working || is_blocked || is_idle_or_none);
+                                && (is_working
+                                    || is_blocked
+                                    || (is_idle_or_none && (!has_preview || sync_tick % 3 == 0)));
                             map.insert(addr.clone(), t);
                             if changed {
                                 dirty.insert(addr.clone());
                             }
-                            // Only request preview when terminal changed, is actively working, lacks a preview,
-                            // or is a live Gemini/Codex session needing Layer-2 screen fallback
                             if is_live
                                 && (changed
                                     || is_working
@@ -523,7 +560,7 @@ impl TerminalStateHub {
                         let mut prev_map = self.previews.write().await;
                         let mut codex_guard = self.codex_state.write().await;
                         let mut removed = self.removed_terminals.write().await;
-                        evict_expired_finished_in_maps(
+                        let cnt = evict_expired_finished_in_maps(
                             &mut map,
                             &mut prev_map,
                             &mut engine,
@@ -531,7 +568,13 @@ impl TerminalStateHub {
                             &mut dirty,
                             &mut removed,
                             now,
-                        )
+                        );
+                        if cnt > 0 {
+                            if let Ok(mut fr) = self.force_recheck_previews.lock() {
+                                fr.retain(|a| map.contains_key(a));
+                            }
+                        }
+                        cnt
                     };
                     if evicted > 0 || !dirty.is_empty() {
                         self.notify_dirty();
@@ -546,8 +589,10 @@ impl TerminalStateHub {
         let mut engine = self.gemini_state.write().await;
         let now = now_ms();
         map.clear();
+        let mut keep_addrs = HashSet::with_capacity(terminals.len());
         for mut t in terminals {
             let addr = t.address.clone();
+            keep_addrs.insert(addr.clone());
             engine.observe_native_terminal(&mut t, now);
             let should_preview = t.state == "live"
                 && (is_gemini_terminal(&t)
@@ -560,13 +605,26 @@ impl TerminalStateHub {
                 self.request_preview(addr);
             }
         }
+        engine.retain_addresses(&keep_addrs);
+        drop(engine);
+        drop(map);
+        self.previews.write().await.retain(|a, _| keep_addrs.contains(a));
+        self.codex_state.write().await.retain_addresses(&keep_addrs);
+        if let Ok(mut fr) = self.force_recheck_previews.lock() {
+            fr.retain(|a| keep_addrs.contains(a));
+        }
         *self.seq.write().await = seq;
         *self.full_sync_pending.write().await = true;
         self.notify_dirty();
     }
 
     #[cfg(not(test))]
-    pub async fn apply_event(&self, raw: &Value, app: &AppHandle, store: &PersistenceStore) {
+    pub async fn apply_event(
+        &self,
+        raw: &Value,
+        app: &tauri::AppHandle,
+        store: &PersistenceStore,
+    ) {
         let seq = raw.get("seq").and_then(|v| v.as_u64());
         if let Some(s) = seq {
             let mut cur = self.seq.write().await;
@@ -600,7 +658,7 @@ impl TerminalStateHub {
                 } else {
                     store.clear_doc_versions().await;
                 }
-                let _ = app.emit_to("main", DOC_CHANGED_EVENT, raw.clone());
+                let _ = tauri::Emitter::emit_to(app, "main", DOC_CHANGED_EVENT, raw.clone());
                 return;
             }
             "removed" => {
@@ -608,6 +666,10 @@ impl TerminalStateHub {
                     self.terminals.write().await.remove(&addr);
                     self.previews.write().await.remove(&addr);
                     self.gemini_state.write().await.remove_terminal(&addr);
+                    self.codex_state.write().await.remove_terminal(&addr);
+                    if let Ok(mut fr) = self.force_recheck_previews.lock() {
+                        fr.remove(&addr);
+                    }
                     self.removed_terminals.write().await.insert(addr);
                     self.notify_dirty();
                 }
@@ -750,79 +812,6 @@ impl TerminalStateHub {
                 }
             }
         }
-    }
-
-    #[cfg(not(test))]
-    pub(super) async fn flush_batch(
-        &self,
-        app: &AppHandle,
-        client: &HerdrClient,
-        last_connected: &mut Option<bool>,
-    ) {
-        let health = client.health().await;
-        let health_changed = *last_connected != Some(health.connected);
-        *last_connected = Some(health.connected);
-
-        let full_sync = {
-            let mut f = self.full_sync_pending.write().await;
-            let prev = *f;
-            *f = false;
-            prev
-        };
-
-        let dirty_addrs: Vec<String> = {
-            let mut d = self.dirty_terminals.write().await;
-            d.drain().collect()
-        };
-        let removed: Vec<String> = {
-            let mut r = self.removed_terminals.write().await;
-            r.drain().collect()
-        };
-        let dirty_prevs: Vec<String> = {
-            let mut p = self.dirty_previews.write().await;
-            p.drain().collect()
-        };
-
-        if !full_sync
-            && !health_changed
-            && dirty_addrs.is_empty()
-            && removed.is_empty()
-            && dirty_prevs.is_empty()
-        {
-            return;
-        }
-
-        let terminals = if full_sync {
-            self.terminals.read().await.values().cloned().collect()
-        } else {
-            let map = self.terminals.read().await;
-            dirty_addrs
-                .iter()
-                .filter_map(|a| map.get(a).cloned())
-                .collect()
-        };
-
-        let previews = if full_sync {
-            self.previews.read().await.values().cloned().collect()
-        } else {
-            let map = self.previews.read().await;
-            dirty_prevs
-                .iter()
-                .filter_map(|a| map.get(a).cloned())
-                .collect()
-        };
-
-        let payload = StateBatchPayload {
-            full_sync,
-            terminals,
-            removed_addresses: removed,
-            previews,
-            health,
-            seq: *self.seq.read().await,
-        };
-
-        // Emit strictly to the main window so secondary overlay webviews never deserialize state batches
-        let _ = app.emit_to("main", STATE_BATCH_EVENT, payload);
     }
 }
 

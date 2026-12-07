@@ -128,11 +128,23 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
 
   // Release cached static offscreen canvas and audio nodes cleanly on unmount
   useEffect(() => {
+    const releaseStaticCache = () => {
+      const cache = staticCacheRef.current;
+      if (cache) {
+        cache.canvas.width = 0;
+        cache.canvas.height = 0;
+        if (cache.foreCanvas) {
+          cache.foreCanvas.width = 0;
+          cache.foreCanvas.height = 0;
+        }
+        staticCacheRef.current = null;
+      }
+    };
     if (!pixelScene) {
-      staticCacheRef.current = null;
+      releaseStaticCache();
     }
     return () => {
-      staticCacheRef.current = null;
+      releaseStaticCache();
     };
   }, [pixelScene]);
 
@@ -154,8 +166,11 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       audioEngineRef.current = new ChillSoundscapeEngine();
     }
     const engine = audioEngineRef.current;
-    engine.setPaused(document.hidden || bgPowerPausedRef.current);
-    engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+    const initiallyPaused = document.hidden || bgPowerPausedRef.current;
+    engine.setPaused(initiallyPaused);
+    if (!initiallyPaused) {
+      engine.syncFrame(elapsedRef.current, audioParamsRef.current);
+    }
 
     const onVisibilityChange = () => {
       const paused = document.hidden || bgPowerPausedRef.current;
@@ -396,7 +411,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
               .filter((_, idx) => idx % 2 === 0)
               .slice(0, 3)
               .map((w) => (
-                <div key={w.key} className="opacity-95 drop-shadow">
+                <div key={w.key} className="opacity-95">
                   <WorkerMonsterAvatar
                     persona={w.persona}
                     mood="working"
@@ -410,7 +425,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
               .filter((_, idx) => idx % 2 === 1)
               .slice(0, 3)
               .map((w) => (
-                <div key={w.key} className="opacity-95 drop-shadow">
+                <div key={w.key} className="opacity-95">
                   <WorkerMonsterAvatar
                     persona={w.persona}
                     mood="working"

@@ -87,6 +87,13 @@ export const AttachedTerminalDrawer = React.memo(
     const [spawningShell, setSpawningShell] = useState(false);
     const [resizingWidth, setResizingWidth] = useState(false);
     const [resizingSplit, setResizingSplit] = useState(false);
+    const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => {
+      return () => {
+        activeDragCleanupRef.current?.();
+      };
+    }, []);
 
     const handleFocusPrimary = useCallback(() => {
       setFocusedTerminalSlot("primary");
@@ -148,6 +155,7 @@ export const AttachedTerminalDrawer = React.memo(
     const handleStartResizeWidth = useCallback(
       (e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
+        activeDragCleanupRef.current?.();
         const sectionEl = drawerRef.current;
         const parentEl = sectionEl?.parentElement;
         if (!sectionEl || !parentEl) return;
@@ -192,6 +200,7 @@ export const AttachedTerminalDrawer = React.memo(
         };
 
         const onPointerUp = () => {
+          activeDragCleanupRef.current = null;
           if (rafId !== null) {
             cancelAnimationFrame(rafId);
             rafId = null;
@@ -211,6 +220,7 @@ export const AttachedTerminalDrawer = React.memo(
           requestAnimationFrame(() => fitNow());
         };
 
+        activeDragCleanupRef.current = onPointerUp;
         window.addEventListener("pointermove", onPointerMove);
         window.addEventListener("pointerup", onPointerUp);
         window.addEventListener("pointercancel", onPointerUp);
@@ -238,6 +248,7 @@ export const AttachedTerminalDrawer = React.memo(
     const handleStartResizeSplit = useCallback(
       (e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
+        activeDragCleanupRef.current?.();
         const bodyEl = bodyRef.current;
         if (!bodyEl) return;
 
@@ -268,6 +279,7 @@ export const AttachedTerminalDrawer = React.memo(
         };
 
         const onPointerUp = () => {
+          activeDragCleanupRef.current = null;
           if (rafId !== null) {
             cancelAnimationFrame(rafId);
             rafId = null;
@@ -283,6 +295,7 @@ export const AttachedTerminalDrawer = React.memo(
           requestAnimationFrame(() => fitNow());
         };
 
+        activeDragCleanupRef.current = onPointerUp;
         window.addEventListener("pointermove", onPointerMove);
         window.addEventListener("pointerup", onPointerUp);
         window.addEventListener("pointercancel", onPointerUp);

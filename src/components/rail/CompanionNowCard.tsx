@@ -43,7 +43,6 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const needsYou = useAppStore((s) => s.computed.byBucket.needs_you);
   const ready = useAppStore((s) => s.computed.byBucket.ready);
   const runningCount = useAppStore((s) => s.computed.globalCounts.running);
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
 
   const reviewAlerts = useUiStore((s) => s.reviewCommentAlerts);
   const dismissReviewAlert = useUiStore((s) => s.dismissReviewCommentAlert);
@@ -73,6 +72,10 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const topSession = actionableList[safeIndex] ?? null;
   const topCardKey = topSession ? cardKeyForSession(topSession) : "";
   const topAddress = topSession?.address ?? "";
+  const topNormPath = topSession ? normalizePath(topSession.worktreePath) : "";
+  const topCustomName = useAppStore((s) =>
+    topNormPath ? s.worktreeMeta[topNormPath]?.display_name?.trim() || "" : ""
+  );
   const previewBoxRef = useRef<HTMLDivElement>(null);
 
   const previewTail = useMemo(
@@ -354,8 +357,8 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   }
 
   const cardKey = cardKeyForSession(topSession);
-  const normPath = normalizePath(topSession.worktreePath);
-  const customName = worktreeMeta[normPath]?.display_name?.trim();
+  const normPath = topNormPath;
+  const customName = topCustomName;
   const title = customName || topSession.branch || topSession.projectName;
   const persona = getWorkerPersona(normPath || topSession.address);
   const isAction = topSession.bucket === "needs_you";

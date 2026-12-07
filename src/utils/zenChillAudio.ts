@@ -537,8 +537,8 @@ export class ChillSoundscapeEngine {
       return;
     }
 
-    if (!this.ensureProfile(profile, params.volume)) return;
     if (this.paused) return;
+    if (!this.ensureProfile(profile, params.volume)) return;
 
     const volumeChanged = this.lastVolume !== params.volume;
     const nowMs = performance.now();

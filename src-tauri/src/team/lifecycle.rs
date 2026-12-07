@@ -225,6 +225,9 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.missing_terminal_since.lock() {
             guard.remove(&job.request_id);
         }
+        if let Ok(mut guard) = self.trust_attempts.lock() {
+            guard.remove(&job.request_id);
+        }
         let mut failed = job.clone();
         failed.phase = AutoReviewJobPhase::Failed;
         failed.review_verified = Some(false);

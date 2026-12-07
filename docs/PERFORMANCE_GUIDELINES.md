@@ -88,7 +88,14 @@
    - **Worker 경량 `preview_delta` & `liveDigest` 사전 계산**: `patch_previews`는 버킷/상태 변화가 없을 때 전체 4중 트리 Structured Clone 대신 경량 `preview_delta`(`{ previewLines, liveDigest }`)만 반환해 메인 스레드에서 O(변경 세션 수) 패치하며, `mainInBackground && !bg_overlay_enabled` 백그라운드 중에는 프리뷰 패치를 유예했다가 포그라운드 복귀 시 1회 catch-up한다. `extractLiveActivityDigest`는 Worker에서 `EnrichedSession.liveDigest`로 1회 사전 계산해 모든 뷰에서 O(1) 재사용한다.
    - **종료·일괄 삭제 전수 GC 일치**: Rust `finished` 5분 GC는 `CodexScreenState`까지 함께 정리하고, 프론트 일괄 삭제(`finishWorktreesRemovingBatch`)도 단건 삭제와 동일하게 `autoMissionByWorktree`/`lastAgentByWorktree`/`worktreeMeta`를 정리한다. `ZenChillBackdropCanvas`의 `slowTimer`(800ms)도 `bgPowerSave && mainInBackground`에서 중단한다.
 
-10. **성능 교훈 영구 기록 메타 규칙 (Continuous Learning Rule)**
+10. **야간 Auto-Approve · 모니터 OFF · Companion ↔ Full 심층 감사 교훈 (2026-12-08 감사 교훈)**
+    - **모니터 OFF / 세션 잠금 네이티브 절전 + Modern Standby**: Windows에서 창이 포커스된 상태로 모니터만 꺼지면 `WindowEvent::Focused`/`document.hidden`이 발화하지 않으므로 `window_bounds.rs`의 `RegisterPowerSettingNotification(GUID_CONSOLE_DISPLAY_STATE)` + `WTSRegisterSessionNotification(WTS_SESSION_LOCK)`으로 `main_in_background = true`를 즉시 동기화하고, 프론트엔드 5분 무입력 AFK 타이머를 보조 안전망으로 둔다. `SystemSleepGuard`는 Modern Standby(S0ix) 대응을 위해 `PowerCreateRequest` + `PowerSetRequest(SystemRequired | ExecutionRequired)`를 우선 적용하고 `SetThreadExecutionState`로 폴백한다.
+    - **XTerm 백그라운드/모니터 OFF 데드락 및 60Hz 소비 방지**: `useXtermSession`은 `bgPaused`(`(bgPowerSave && mainInBackground) || companionMode`) 시 `cursorBlink = false`로 530ms 리페인트 루프를 끄고 300ms 저빈도 플러시로 전환하며, 포그라운드 `rAF`에는 200ms 워치독 타이머를 병행해 DWM VSync 정지 시 PTY 크레딧 데드락을 원천 차단하고, 프레임당 최대 128KB 청크로 분할 파싱한다.
+    - **일시정지 오디오 선행 가드 & `drop-shadow` 금지**: `ChillSoundscapeEngine.syncFrame()`은 반드시 `ensureProfile()` 이전에 `if (this.paused) return;`을 검사한다. Tailwind `drop-shadow`도 Gaussian blur 필터이므로 `performanceContracts.test.ts`에서 전면 차단한다.
+    - **자동승인·프리뷰 파이프라인 비동기 분리 & 락 밖 단일 ANSI 제거**: `process_auto_approve_batch`는 `flush_state_batch`와 분리된 전용 Tokio 태스크(`Semaphore(4)` + `terminal.keys` 3초 타임아웃 + 미연결 조기 리턴)로 실행한다. `notify_codex_user_input`은 `hub.terminals`의 `blocked` 상태까지 즉시 해제해 5초 중복 Enter를 막는다. `preview.rs`는 락 밖에서 `strip_ansi`를 1회만 수행하고 단일 루프 내 인라인 `sleep`을 금지한다.
+    - **Companion ↔ Full 원자 전환 & 30초 XTerm 유예 & `WeakMap` 셀렉터 캐시**: `window_toggle_companion_size`는 `window_mode_lock` + 단일 `SetWindowPos`로 크로스-DPI 오차와 다중 `WM_SIZE`를 제거하고, `App.tsx`는 Companion 전환 시 `AttachedTerminalDrawer`를 30초간 CSS-hidden(`display: none`) 유예 후 언마운트한다. `partitionRadarLanesForAutoReview`는 변경 없는 원본 `lane` 참조를 그대로 반환하며, `computed` 스캔 셀렉터(`RadarProjectDock`, `useDrawerWorkspaceSlots`, `ZenModeView`/`ZenDispatchView`)는 `WeakMap<DashboardWorkerResult, T>`로 캐시해 30ms `applyBatch`를 O(1)로 통과한다. `bgOverlay.ts` `stamp`에는 변동 프리뷰 텍스트를 넣지 않고, `bg-overlay`의 모든 창 조작은 `bg_overlay_op_lock`으로 직렬화한다.
+
+11. **성능 교훈 영구 기록 메타 규칙 (Continuous Learning Rule)**
     - 향후 모든 성능 감사·최적화·버그 수정 완료 시, 새롭게 발견된 CPU/RAM/Re-render/IPC 병목 패턴과 방어 원칙을 **반드시 이 문서와 `important/performance_guidelines.md`에 반영**하고 가능하면 `performanceContracts.test.ts` 또는 단위 테스트로 회귀를 영구 차단한다.
 
 ---

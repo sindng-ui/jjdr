@@ -7,6 +7,7 @@ use super::types::ReadResult;
 
 const SMART_APPROVE_READ_LINES: usize = 32;
 const SMART_APPROVE_READ_TIMEOUT_MS: u64 = 800;
+const SMART_APPROVE_KEYS_TIMEOUT_MS: u64 = 3_000;
 
 /// Strips ANSI CSI/OSC escape sequences so terminal screen lines can be parsed reliably.
 pub fn strip_ansi(input: &str) -> String {
@@ -332,40 +333,50 @@ pub async fn execute_smart_approve(
     };
 
     let keys = resolve_approve_keys(&screen_text);
+    let keys_timeout = Duration::from_millis(SMART_APPROVE_KEYS_TIMEOUT_MS);
     if keys.len() > 1 && keys.last().map(|s| s.as_str()) == Some("enter") {
         let nav_keys = &keys[..keys.len() - 1];
-        client
-            .call(
+        tokio::time::timeout(
+            keys_timeout,
+            client.call(
                 "terminal.keys",
                 json!({
                     "terminal": addr,
                     "keys": nav_keys
                 }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            ),
+        )
+        .await
+        .map_err(|_| "smart approve nav keys timed out".to_string())?
+        .map_err(|e| e.to_string())?;
         tokio::time::sleep(Duration::from_millis(60)).await;
-        client
-            .call(
+        tokio::time::timeout(
+            keys_timeout,
+            client.call(
                 "terminal.keys",
                 json!({
                     "terminal": addr,
                     "keys": ["enter"]
                 }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            ),
+        )
+        .await
+        .map_err(|_| "smart approve enter key timed out".to_string())?
+        .map_err(|e| e.to_string())?;
     } else {
-        client
-            .call(
+        tokio::time::timeout(
+            keys_timeout,
+            client.call(
                 "terminal.keys",
                 json!({
                     "terminal": addr,
                     "keys": keys
                 }),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            ),
+        )
+        .await
+        .map_err(|_| "smart approve keys timed out".to_string())?
+        .map_err(|e| e.to_string())?;
     }
 
     Ok(keys)

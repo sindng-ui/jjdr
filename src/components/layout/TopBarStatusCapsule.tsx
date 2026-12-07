@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -152,6 +152,7 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
   const viewMode = useUiStore((s) => s.viewMode);
 
   const [runOpen, setRunOpen] = useState(false);
+  const handleCloseRun = useCallback(() => setRunOpen(false), []);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -256,7 +257,7 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
         <ChevronDown className="w-3 h-3 opacity-70" />
       </button>
 
-      {runOpen && <RunningWorkersPopover onClose={() => setRunOpen(false)} />}
+      {runOpen && <RunningWorkersPopover onClose={handleCloseRun} />}
     </div>
   );
 });

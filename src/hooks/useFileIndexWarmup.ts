@@ -44,6 +44,10 @@ export function useFileIndexWarmup() {
     }
 
     const timer = setTimeout(() => {
+      if (lastWarmedRef.current.size >= 200) {
+        const oldest = lastWarmedRef.current.keys().next().value;
+        if (oldest !== undefined) lastWarmedRef.current.delete(oldest);
+      }
       lastWarmedRef.current.set(dedupeKey, Date.now());
       void warmProjectFileIndex(projectId!, worktreePath).catch(() => {});
     }, 450);

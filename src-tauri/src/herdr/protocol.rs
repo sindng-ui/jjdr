@@ -300,6 +300,11 @@ auto · Gemini 3.8 Flash · medium
 /// by stripping ANSI codes, box-drawing dividers, empty prompts, and footer status bars.
 pub fn extract_smart_preview_lines(raw_text: &str, max_lines: usize) -> Vec<String> {
     let clean = strip_ansi(raw_text);
+    extract_smart_preview_lines_from_clean(&clean, max_lines)
+}
+
+/// Zero-strip variant used when caller has already stripped ANSI escape sequences once.
+pub fn extract_smart_preview_lines_from_clean(clean: &str, max_lines: usize) -> Vec<String> {
     let mut meaningful = Vec::<&str>::new();
     let mut fallback = Vec::<&str>::new();
 

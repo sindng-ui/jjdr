@@ -10,6 +10,7 @@ import type {
 import type { DashboardComputeInput } from "../workers/dashboardLogic";
 
 const STRUCTURAL_THROTTLE_MS = 80;
+const BG_STRUCTURAL_THROTTLE_MS = 1_000;
 const PREVIEW_ONLY_THROTTLE_MS = 280;
 const UI_STATE_SAVE_DEBOUNCE_MS = 2_000;
 
@@ -273,6 +274,13 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         prev.activeGroup !== ui.activeGroup ||
         prev.selectedProjectId !== ui.selectedProjectId;
 
+      const overlayEnabled = app.settings.bg_overlay_enabled ?? false;
+      const bgPowerSave = app.settings.bg_power_save_enabled ?? true;
+      const companionVisiblyPinned =
+        ui.companionMode && !document.hidden && ui.alwaysOnTop;
+      const isBgPowerThrottled =
+        bgPowerSave && ui.mainInBackground && !overlayEnabled && !companionVisiblyPinned;
+
       if (structuralChanged) {
         if (previewTimer) {
           clearTimeout(previewTimer);
@@ -282,25 +290,27 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           clearTimeout(structuralTimer);
           structuralTimer = null;
         }
+        const effectiveStructuralThrottle =
+          prev && isBgPowerThrottled
+            ? BG_STRUCTURAL_THROTTLE_MS
+            : STRUCTURAL_THROTTLE_MS;
         const elapsed = Date.now() - lastStructuralDispatchMs;
-        if (elapsed >= STRUCTURAL_THROTTLE_MS) {
+        if (elapsed >= effectiveStructuralThrottle) {
           dispatchFullOrDelta(debouncedSearch);
         } else {
           structuralTimer = setTimeout(() => {
             structuralTimer = null;
             dispatchFullOrDelta(debouncedSearch);
-          }, STRUCTURAL_THROTTLE_MS - elapsed);
+          }, effectiveStructuralThrottle - elapsed);
         }
         return;
       }
 
       if (prev && prev.previews !== app.previews) {
-        // Skip preview-only worker ticks while hidden in background with Living Pill OFF
-        // (except when Companion Rail is visible so its inline previews stay live alongside IDEs);
+        // Skip preview-only worker ticks while hidden/background with Living Pill OFF
+        // (except when Companion Rail is visibly pinned on-screen alongside IDEs);
         // flushed automatically in a single catch-up pass upon returning to foreground.
-        const overlayEnabled = app.settings.bg_overlay_enabled ?? false;
-        const bgPowerSave = app.settings.bg_power_save_enabled ?? true;
-        if (bgPowerSave && ui.mainInBackground && !overlayEnabled && !ui.companionMode) {
+        if (isBgPowerThrottled) {
           deferredPreviewsWhileBg = true;
           if (previewTimer) {
             clearTimeout(previewTimer);
@@ -423,7 +433,8 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         void saveUiState(payload).catch(() => {});
       };
 
-      if (ackChanged) {
+      // Flush manual foreground acks immediately; debounce background auto-prune churn
+      if (ackChanged && !ui.mainInBackground && !document.hidden) {
         flushNow();
         return;
       }

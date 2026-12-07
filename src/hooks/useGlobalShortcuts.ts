@@ -308,6 +308,7 @@ export function useGlobalShortcuts() {
 
       // 3c. Ctrl+Shift+S (Split Shell toggle) / Ctrl+Shift+T (+Shell tab) / Ctrl+Shift+A (+Session modal)
       if (
+        !ui.companionMode &&
         (e.ctrlKey || e.metaKey) &&
         e.shiftKey &&
         !e.altKey &&

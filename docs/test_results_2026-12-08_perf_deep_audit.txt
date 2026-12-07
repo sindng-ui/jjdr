@@ -1,0 +1,60 @@
+================================================================================
+jjdr Performance Deep Audit & Optimization Verification Results
+Date: 2026-12-08
+Plan: docs/perf_v0_7_10_deep_audit_fixes_plan_2026-12-08.md
+================================================================================
+
+1. Rust Unit Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS
+   - Summary: 208 passed; 0 failed; 0 ignored
+   - Includes new test:
+     * herdr::codex_screen::tests::retain_addresses_and_suppress_pruning_keep_maps_bounded
+
+2. Rust Build Check (`cargo check --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (0 errors, 0 warnings)
+   - Finished `dev` profile in 31.27s
+
+3. Frontend Unit & Contract Tests (`npm run test`)
+   - Result: PASS
+   - Summary: 54 test files passed (54), 255 tests passed (255), 0 failed
+   - Includes new/updated tests:
+     * src/utils/radarAutoReview.test.ts (reference stability when lane unmodified)
+     * src/utils/bgOverlay.test.ts (stable stamp excluding volatile preview tail, auto-approve suppression)
+     * src/store/useUiStore.test.ts (setMainInBackground equality guard, clearToast timer cleanup)
+     * src/utils/zenChillAudio.test.ts (paused syncFrame early-return without profile allocation)
+     * src/utils/performanceContracts.test.ts (drop-shadow Zero-Blur contract + QuickFileModal allSessions removal)
+
+4. Performance Contract Suite (`npm run check:perf`)
+   - Result: PASS
+   - Summary: 6 test files passed (6), 36 tests passed (36) in 1.24s
+
+5. Frontend TypeCheck & Production Build (`npm run build` -> `tsc && vite build`)
+   - Result: PASS (0 TypeScript errors)
+   - Built in 23.41s
+
+6. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS
+   - Mapped entries: 300 | Checked in 61ms
+   - Updated maps:
+     * docs/app_map/backend_core.md
+     * docs/app_map/frontend_core.md
+     * docs/app_map/frontend_zen.md
+     * docs/app_map/frontend_modals_viewers.md
+
+7. File Size Ceiling Check (<= 900 lines across src/ and src-tauri/src/)
+   - Result: PASS (0 files > 900 lines)
+   - Largest files:
+     * 899 lines: src/services/tauriBridge.ts (unmodified)
+     * 881 lines: src/components/terminal/AttachedTerminalDrawer.tsx
+     * 871 lines: src-tauri/src/symbols/parser.rs (unmodified)
+     * 870 lines: src-tauri/src/commands/files.rs (unmodified)
+     * 853 lines: src/utils/shortcutActions.ts (unmodified)
+     * 831 lines: src-tauri/src/herdr/events.rs
+
+8. Docs Housekeeping (7-day archival rule)
+   - Moved: docs/github_etag_auto_review_plan_2026-12-01.md
+     -> docs/history/github_etag_auto_review_plan_2026-12-01.md
+   - Updated guidelines:
+     * important/performance_guidelines.md
+     * docs/PERFORMANCE_GUIDELINES.md
+================================================================================

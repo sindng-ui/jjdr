@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Code2,
   ExternalLink,
@@ -223,12 +224,17 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     return () => clearTimeout(timer);
   }, [open, activeRootPath, query, useRegex, caseSensitive, wholeWord]);
 
+  const rowVirtualizer = useVirtualizer({
+    count: matches.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => 52,
+    overscan: 8,
+  });
+
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(
-      `[data-ws-idx="${activeIdx}"]`
-    );
-    el?.scrollIntoView({ block: "nearest" });
-  }, [activeIdx]);
+    if (matches.length === 0) return;
+    rowVirtualizer.scrollToIndex(activeIdx, { align: "auto" });
+  }, [activeIdx, matches.length, rowVirtualizer]);
 
   const openMatch = useCallback(
     async (match: WorkspaceTextMatch, isShift: boolean) => {
@@ -496,67 +502,85 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
               일치하는 결과가 없습니다.
             </div>
           ) : (
-            matches.map((m, idx) => {
-              const active = idx === activeIdx;
-              return (
-                <div
-                  key={`${m.relative_path}:${m.line}:${m.col}:${idx}`}
-                  data-ws-idx={idx}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => void openMatch(m, false)}
-                  className="px-4 py-2 flex items-center justify-between gap-3 cursor-pointer"
-                  style={{
-                    background: active ? "var(--accent-soft)" : "transparent",
-                  }}
-                >
-                  <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="text-xs font-mono-code font-semibold truncate"
-                        style={{ color: "var(--accent)" }}
+            <div
+              style={{
+                height: `${rowVirtualizer.getTotalSize()}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {rowVirtualizer.getVirtualItems().map((vRow) => {
+                const idx = vRow.index;
+                const m = matches[idx];
+                if (!m) return null;
+                const active = idx === activeIdx;
+                return (
+                  <div
+                    key={`${m.relative_path}:${m.line}:${m.col}:${idx}`}
+                    data-ws-idx={idx}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => void openMatch(m, false)}
+                    className="px-4 py-2 flex items-center justify-between gap-3 cursor-pointer"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                      background: active ? "var(--accent-soft)" : "transparent",
+                      borderBottom: "1px solid rgba(255, 255, 255, 0.05)",
+                    }}
+                  >
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="text-xs font-mono-code font-semibold truncate"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          {m.relative_path}
+                        </span>
+                        <span
+                          className="text-[11px] font-mono-code tabular-nums shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          :{m.line}
+                        </span>
+                      </div>
+                      <div
+                        className="text-[11.5px] font-mono-code truncate"
+                        style={{ color: "var(--text-primary)" }}
                       >
-                        {m.relative_path}
-                      </span>
-                      <span
-                        className="text-[11px] font-mono-code tabular-nums shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        :{m.line}
-                      </span>
+                        {m.line_text}
+                      </div>
                     </div>
                     <div
-                      className="text-[11.5px] font-mono-code truncate"
-                      style={{ color: "var(--text-primary)" }}
+                      className="flex items-center gap-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {m.line_text}
+                      <button
+                        type="button"
+                        onClick={() => void openMatchInVsCode(m)}
+                        title={`VS Code에서 열기 (${m.line}번 줄)`}
+                        className="jjdr-pill p-1.5 rounded-full cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <Code2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openMatch(m, true)}
+                        title="기본 앱으로 열기 (Shift+Enter)"
+                        className="jjdr-pill p-1.5 rounded-full cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <div
-                    className="flex items-center gap-1 shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void openMatchInVsCode(m)}
-                      title={`VS Code에서 열기 (${m.line}번 줄)`}
-                      className="jjdr-pill p-1.5 rounded-full cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <Code2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void openMatch(m, true)}
-                      title="기본 앱으로 열기 (Shift+Enter)"
-                      className="jjdr-pill p-1.5 rounded-full cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </div>
 

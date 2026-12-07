@@ -53,8 +53,12 @@ export async function windowToggleCompanionSize(
   });
 }
 
+let companionToggleInFlight: Promise<WindowBoundsSnapshot> | null = null;
+
 /**
  * Bidirectional Companion Rail <-> Full App switcher:
+ * - Serializes rapid toggles via an in-flight guard so double-clicks / shortcut mashing
+ *   can never race `window_toggle_companion_size` or corrupt saved bounds.
  * - Restores the target mode's last saved position/size (and maximized state for Full),
  *   or smart-docks/centers on the active monitor if no prior snapshot exists.
  * - Persists the departing mode's live bounds returned by Rust.
@@ -62,21 +66,34 @@ export async function windowToggleCompanionSize(
 export async function toggleCompanionWindowMode(
   targetCompanion: boolean
 ): Promise<WindowBoundsSnapshot> {
-  const savedTarget = targetCompanion
-    ? readSavedCompanionWindowBounds()
-    : readSavedFullWindowBounds();
-
-  const prev = await windowToggleCompanionSize(targetCompanion, savedTarget);
-
-  if (targetCompanion) {
-    if (prev.maximized || (prev.width >= 960 && prev.height >= 620)) {
-      writeSavedFullWindowBounds(prev);
-    }
-  } else if (prev.width <= COMPANION_EXIT_WIDTH_PX && prev.height >= 400) {
-    writeSavedCompanionWindowBounds(prev);
+  if (companionToggleInFlight) {
+    return companionToggleInFlight;
   }
+  const run = (async () => {
+    const savedTarget = targetCompanion
+      ? readSavedCompanionWindowBounds()
+      : readSavedFullWindowBounds();
 
-  return prev;
+    const prev = await windowToggleCompanionSize(targetCompanion, savedTarget);
+
+    if (targetCompanion) {
+      if (prev.maximized || (prev.width >= 960 && prev.height >= 620)) {
+        writeSavedFullWindowBounds(prev);
+      }
+    } else if (prev.width <= COMPANION_EXIT_WIDTH_PX && prev.height >= 400) {
+      writeSavedCompanionWindowBounds(prev);
+    }
+
+    return prev;
+  })();
+  companionToggleInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (companionToggleInFlight === run) {
+      companionToggleInFlight = null;
+    }
+  }
 }
 
 export async function resizeOverlayWindow(

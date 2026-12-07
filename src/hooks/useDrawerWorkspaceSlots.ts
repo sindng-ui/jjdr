@@ -13,6 +13,9 @@ import {
   getWorktreeLiveSessions,
 } from "../utils/worktreeSessions";
 
+type ComputedSnapshot = ReturnType<typeof useAppStore.getState>["computed"];
+const drawerTabsSigCache = new WeakMap<ComputedSnapshot, Map<string, string>>();
+
 /**
  * Narrowly subscribes ONLY to the sessions & metadata belonging to the currently
  * attached worktree (or selected empty worktree), preventing unrelated AI session
@@ -23,20 +26,31 @@ export function useDrawerWorkspaceSlots() {
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
 
-  // Subscribe via a compact primitive signature that intentionally excludes `previewLines`
-  // so high-frequency AI log streaming in the active XTerm never re-renders AttachedTerminalDrawer.
+  // Subscribe via a compact primitive signature with WeakMap cache on `computed`
+  // so 30ms applyBatch ticks hit O(1) cache and 280ms preview ticks never re-render the drawer.
   const worktreeTabsSig = useAppStore((s) => {
     if (!attachedAddress) return "";
+    let perComputed = drawerTabsSigCache.get(s.computed);
+    if (!perComputed) {
+      perComputed = new Map<string, string>();
+      drawerTabsSigCache.set(s.computed, perComputed);
+    }
+    const cached = perComputed.get(attachedAddress);
+    if (cached !== undefined) return cached;
     const all = s.computed.allSessions;
     const raw = all.find((item) => item.address === attachedAddress) ?? null;
     const tabs = getWorktreeLiveSessions(all, raw);
-    if (tabs.length === 0) return "";
-    return tabs
-      .map(
-        (t) =>
-          `${t.address}|${t.bucket}|${t.isStuck ? 1 : 0}|${t.terminal.state}|${t.terminal.status?.state ?? ""}|${t.terminal.status?.msg ?? ""}|${t.terminal.title}|${t.terminal.turn}|${t.agentLabel}|${t.queuedCount}|${t.branch}|${t.projectId ?? ""}|${t.worktreePath}|${t.worktree?.dirty_count ?? 0}|${t.worktree?.branch ?? ""}`
-      )
-      .join("\n");
+    const sig =
+      tabs.length === 0
+        ? ""
+        : tabs
+            .map(
+              (t) =>
+                `${t.address}|${t.bucket}|${t.isStuck ? 1 : 0}|${t.terminal.state}|${t.terminal.status?.state ?? ""}|${t.terminal.status?.msg ?? ""}|${t.terminal.title}|${t.terminal.turn}|${t.agentLabel}|${t.queuedCount}|${t.branch}|${t.projectId ?? ""}|${t.worktreePath}|${t.worktree?.dirty_count ?? 0}|${t.worktree?.branch ?? ""}`
+            )
+            .join("\n");
+    perComputed.set(attachedAddress, sig);
+    return sig;
   });
 
   const worktreeTabs = useMemo(() => {

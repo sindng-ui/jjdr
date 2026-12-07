@@ -11,7 +11,7 @@ import type {
   WorktreeCardMeta,
 } from "../types/domain";
 import type { AutoReviewTimeoutAlert } from "./autoReviewTimeout";
-import { normalizePath } from "../workers/dashboardLogic";
+import { isPermissionApprovalPending, normalizePath } from "../workers/dashboardLogic";
 import { cardKeyForSession } from "./worktreeSessions";
 import {
   extractLiveActivityDigest,
@@ -82,13 +82,15 @@ export interface TopBgOverlaySelection {
  * deduplicated per worktree card.
  */
 export function selectTopBgOverlayCandidate(
-  allSessions: EnrichedSession[]
+  allSessions: EnrichedSession[],
+  autoApproveEnabled = false
 ): TopBgOverlaySelection {
   const actionable = allSessions.filter(
     (s) =>
       s.terminal.state === "live" &&
       s.terminal.status?.state !== "working" &&
       !s.isStuck &&
+      !(autoApproveEnabled && isPermissionApprovalPending(s.terminal)) &&
       (s.bucket === "needs_you" || s.bucket === "ready")
   );
   if (actionable.length === 0) {
@@ -185,7 +187,10 @@ export function buildBgOverlayPayload(
     "";
   const branchText = session.branch || session.terminal.name || session.address;
   const titleLabel = displayName ? `${displayName} (${branchText})` : branchText;
-  const stamp = `${cardKey}|${session.address}|${session.bucket}|${badge}|${session.terminal.turn}|${titleLabel}|${message.slice(0, 64)}`;
+  // Exclude volatile preview tail from stamp so 280ms spinner ticks never bypass the 1.5s
+  // Living Pill throttle or resurrect already-dismissed alerts.
+  const statusMsgKey = (session.terminal.status?.msg ?? "").trim().slice(0, 64);
+  const stamp = `${cardKey}|${session.address}|${session.bucket}|${badge}|${session.terminal.turn}|${session.terminal.status_ms ?? 0}|${titleLabel}|${statusMsgKey}`;
   const clampedDuration = normalizeBgOverlayDurationSecs(durationSecs);
 
   return {
@@ -311,6 +316,7 @@ export interface LivingPillContext {
   theme: ThemeId;
   durationSecs?: number;
   lowPowerAnimations?: boolean;
+  autoApproveEnabled?: boolean;
 }
 
 /**
@@ -389,7 +395,10 @@ export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload
   };
 
   const topTimeout = ctx.timeoutAlerts[0] ?? null;
-  const { top, pendingCount } = selectTopBgOverlayCandidate(ctx.allSessions);
+  const { top, pendingCount } = selectTopBgOverlayCandidate(
+    ctx.allSessions,
+    Boolean(ctx.autoApproveEnabled)
+  );
 
   if (topTimeout) {
     const base = buildAutoReviewTimeoutBgOverlayPayload(

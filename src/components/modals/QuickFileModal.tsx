@@ -61,7 +61,6 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
 
   const projects = useAppStore((s) => s.projects);
   const worktreesByProject = useAppStore((s) => s.worktreesByProject);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
   const symbolIndexEnabled = useAppStore(
     (s) => s.settings.symbol_index_enabled ?? false
   );
@@ -99,7 +98,9 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     if (scopes.length === 0) return null;
     // 1. If a terminal is actively attached (e.g. Zen Time to chill right pane), prefer its project/worktree
     if (attachedAddress) {
-      const liveSess = allSessions.find((s) => s.address === attachedAddress);
+      const liveSess = useAppStore
+        .getState()
+        .computed.allSessions.find((s) => s.address === attachedAddress);
       if (liveSess?.projectId) {
         const normWt = normalizePath(liveSess.worktreePath);
         const byAttached =
@@ -129,7 +130,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
       if (byProj) return byProj;
     }
     return scopes[0];
-  }, [scopes, attachedAddress, allSessions, selectedCardKey, selectedProjectId]);
+  }, [scopes, attachedAddress, selectedCardKey, selectedProjectId]);
 
   const [scopeKey, setScopeKey] = useState<string>("");
   const [query, setQuery] = useState("");

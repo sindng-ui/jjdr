@@ -4,6 +4,16 @@ import { CheckSquare, Eye, EyeOff, Layers, Plus } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+
+type DockAppState = ReturnType<typeof useAppStore.getState>;
+const dockPulseCache = new WeakMap<
+  DockAppState["computed"],
+  {
+    projects: DockAppState["projects"];
+    worktreesByProject: DockAppState["worktreesByProject"];
+    sigs: string[];
+  }
+>();
 import { reorderProjects } from "../../services/tauriBridge";
 import { usePointerReorder } from "../../hooks/usePointerReorder";
 
@@ -35,9 +45,18 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
   const dockListRef = useRef<HTMLDivElement>(null);
   const projectIds = useMemo(() => projects.map((p) => p.id), [projects]);
 
-  // Subscribe only to compact per-project pulse counts so preview streaming never re-renders the dock
+  // Subscribe only to compact per-project pulse counts with WeakMap caching on `computed`
+  // so 30ms applyBatch ticks hit O(1) cache and 280ms preview ticks never re-render the dock.
   const pulseSignatures = useAppStore(
     useShallow((s) => {
+      const hit = dockPulseCache.get(s.computed);
+      if (
+        hit &&
+        hit.projects === s.projects &&
+        hit.worktreesByProject === s.worktreesByProject
+      ) {
+        return hit.sigs;
+      }
       const wtBucket = new Map<string, "needs_you" | "ready" | "running">();
       const rank = { needs_you: 3, ready: 2, running: 1 } as const;
       for (const sess of s.computed.allSessions) {
@@ -76,7 +95,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
         else if (bucket === "ready") entry.ready += 1;
         else entry.running += 1;
       }
-      return s.projects.map((p) => {
+      const sigs = s.projects.map((p) => {
         const c = countsByProj.get(p.id);
         const nonAutoWt = (s.worktreesByProject[p.id] ?? []).filter(
           (w) => !isAutoReviewWorktreePath(w.path)
@@ -84,6 +103,12 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
         const totalWt = Math.max(1, nonAutoWt);
         return `${p.id}|${c?.needs ?? 0}|${c?.ready ?? 0}|${c?.running ?? 0}|${totalWt}`;
       });
+      dockPulseCache.set(s.computed, {
+        projects: s.projects,
+        worktreesByProject: s.worktreesByProject,
+        sigs,
+      });
+      return sigs;
     })
   );
 

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::gemini::bridge::build_override;
 use crate::gemini::fingerprint::compute_stable_screen_fingerprint;
 use crate::gemini::resolver::{build_session_diagnostics, resolve_target_address, TransitionRingLog};
-use crate::gemini::screen::analyze_gemini_screen_detailed;
+use crate::gemini::screen::{analyze_gemini_screen_detailed, GeminiScreenAnalysis};
 use crate::gemini::{
     is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusOverride, GeminiStatusSource,
 };
@@ -56,6 +56,18 @@ impl GeminiStateEngine {
         self.user_input_since_ack.remove(addr);
         self.pending_screen_working.remove(addr);
         self.transitions.remove(addr);
+    }
+
+    pub fn retain_addresses(&mut self, keep: &HashSet<String>) {
+        self.overrides.retain(|k, _| keep.contains(k));
+        self.hook_sessions.retain(|k| keep.contains(k));
+        self.worked_since_done.retain(|k| keep.contains(k));
+        self.last_screen_hashes.retain(|k, _| keep.contains(k));
+        self.acked_screen_hashes.retain(|k, _| keep.contains(k));
+        self.acked_at_ms.retain(|k, _| keep.contains(k));
+        self.pending_ack_lock.retain(|k| keep.contains(k));
+        self.user_input_since_ack.retain(|k| keep.contains(k));
+        self.pending_screen_working.retain(|k, _| keep.contains(k));
     }
 
     pub fn has_hook_authority(&self, addr: &str) -> bool {
@@ -367,8 +379,28 @@ impl GeminiStateEngine {
             }
             _ => return None,
         };
-
         let tail_hash = compute_stable_screen_fingerprint(raw_text);
+        let analysis = analyze_gemini_screen_detailed(raw_text, prev_state.as_deref());
+        self.apply_screen_fallback_preparsed(terminals, addr, tail_hash, analysis, ts)
+    }
+
+    /// Lock-friendly variant taking pre-computed `tail_hash` and `GeminiScreenAnalysis`
+    /// calculated outside `terminals.write()`.
+    pub fn apply_screen_fallback_preparsed(
+        &mut self,
+        terminals: &mut HashMap<String, Terminal>,
+        addr: &str,
+        tail_hash: u64,
+        analysis: GeminiScreenAnalysis,
+        ts: u64,
+    ) -> Option<(String, bool)> {
+        let prev_state = match terminals.get(addr) {
+            Some(t) if t.state == "live" && is_gemini_terminal(t) => {
+                t.status.as_ref().map(|s| s.state.clone())
+            }
+            _ => return None,
+        };
+
         self.last_screen_hashes.insert(addr.to_string(), tail_hash);
 
         let prev_is_user_acked = self
@@ -396,7 +428,6 @@ impl GeminiStateEngine {
             return None;
         }
 
-        let analysis = analyze_gemini_screen_detailed(raw_text, prev_state.as_deref());
         let Some((status, bump_turn)) = analysis.status else {
             self.pending_screen_working.remove(addr);
             return None;

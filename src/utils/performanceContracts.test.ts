@@ -60,10 +60,10 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       (f) => !relPath(f).endsWith("performanceContracts.test.ts")
     );
     const violations: string[] = [];
-    // Catch CSS backdrop-filter/backdropFilter, filter: blur(...), and Tailwind backdrop-blur / blur-{size} utilities
+    // Catch CSS backdrop-filter/backdropFilter, filter: blur(...), drop-shadow(...), and Tailwind backdrop-blur / blur-{size} / drop-shadow utilities
     // without flagging DOM element `.blur()` method calls.
     const blurPattern =
-      /\bbackdrop-blur\b|backdrop-filter\s*:|backdropFilter\s*:|filter\s*:\s*blur\s*\(|(?<![.\w-])blur-(?:xs|sm|md|lg|xl|2xl|3xl|\[)/i;
+      /\bbackdrop-blur\b|backdrop-filter\s*:|backdropFilter\s*:|filter\s*:\s*(?:blur|drop-shadow)\s*\(|(?<![.\w-])blur-(?:xs|sm|md|lg|xl|2xl|3xl|\[)|(?<![.\w-])drop-shadow(?:-(?:sm|md|lg|xl|2xl|\[)|\b)/i;
 
     for (const file of files) {
       const code = stripComments(fs.readFileSync(file, "utf8"));
@@ -122,7 +122,6 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     const allowedFiles = new Set([
       "src/components/modals/CommandPalette.tsx",
       "src/components/modals/LaunchSessionModal.tsx",
-      "src/components/modals/QuickFileModal.tsx",
       "src/components/modals/WorkspaceSearchModal.tsx",
     ]);
     const unexpected: string[] = [];

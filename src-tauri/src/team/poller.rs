@@ -175,9 +175,16 @@ impl GithubReviewPoller {
     }
 
     pub async fn add_extra_watched_repo(&self, norm_repo: &str) {
+        const MAX_EXTRA_WATCHED_REPOS: usize = 32;
         let trimmed = norm_repo.trim().to_ascii_lowercase();
         if !trimmed.is_empty() {
-            self.extra_watched_repos.write().await.insert(trimmed);
+            let mut guard = self.extra_watched_repos.write().await;
+            if guard.len() >= MAX_EXTRA_WATCHED_REPOS && !guard.contains(&trimmed) {
+                if let Some(evict) = guard.iter().next().cloned() {
+                    guard.remove(&evict);
+                }
+            }
+            guard.insert(trimmed);
         }
     }
 
