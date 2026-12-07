@@ -276,6 +276,7 @@ export interface ShellFavoritePath {
 export interface AutoApproveStatus {
   enabled: boolean;
   approved_count: number;
+  keep_awake?: boolean;
 }
 
 export interface AppSettings {

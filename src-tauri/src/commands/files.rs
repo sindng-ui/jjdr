@@ -421,6 +421,26 @@ fn parse_git_grep_line(line_str: &str) -> Option<(String, u32, u16, &str)> {
     Some((line_str[..first_colon].replace('\\', "/"), line_no, col, content))
 }
 
+fn clean_windows_root_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    #[cfg(windows)]
+    {
+        if let Some(rest) = trimmed.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{}", rest);
+        }
+        if let Some(rest) = trimmed.strip_prefix(r"\\?\") {
+            return rest.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn uses_pcre_syntax(query: &str) -> bool {
+    ["\\d", "\\D", "\\w", "\\W", "\\s", "\\S", "(?"]
+        .iter()
+        .any(|tok| query.contains(tok))
+}
+
 fn scan_untracked_files_for_search(
     root: &str,
     re: &regex::Regex,
@@ -438,7 +458,16 @@ fn scan_untracked_files_for_search(
     }
 
     let mut cmd = std::process::Command::new("git");
-    cmd.args(["-C", root, "ls-files", "--others", "--exclude-standard"]);
+    cmd.current_dir(root);
+    cmd.args([
+        "-c",
+        "core.quotepath=false",
+        "-C",
+        root,
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+    ]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -525,9 +554,17 @@ async fn run_git_grep_search(
     if *cancel_rx.borrow() != my_gen || WORKSPACE_SEARCH_GEN.load(Ordering::Relaxed) != my_gen {
         return Some((Vec::new(), false));
     }
+    // POSIX ERE (`git grep -E`) treats `\d`, `\w`, `\s`, `(?...)` as literals rather than PCRE classes;
+    // route those queries to the Rust `regex::Regex` scanner so regex searches match accurately.
+    if use_regex && uses_pcre_syntax(query) {
+        return None;
+    }
 
     let mut cmd = tokio::process::Command::new("git");
+    cmd.current_dir(root);
     cmd.args([
+        "-c",
+        "core.quotepath=false",
         "-C",
         root,
         "grep",
@@ -736,7 +773,7 @@ pub async fn search_workspace_text(
     whole_word: Option<bool>,
     max_results: Option<usize>,
 ) -> Result<WorkspaceTextSearchResult, String> {
-    let trimmed_root = root_path.trim().to_string();
+    let trimmed_root = clean_windows_root_path(&root_path);
     if trimmed_root.is_empty() {
         return Err("Root path cannot be empty".into());
     }

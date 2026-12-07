@@ -99,11 +99,11 @@
 | `src/components/shared/QuickReplyBar.tsx` | Full/Rail 공용 Zero-Terminal 퀵 답장 바(Smart Reply Chips + 1줄 Enter 즉시 전송, `React.memo`, Zero-Blur) | `QuickReplyBar` |
 | `src/components/layout/LeftNavRail.tsx` | Full 모드 좌측 `48px` 초슬림 아이콘 전용 네비게이션 레일(Zero-Blur, `React.memo`, `Ctrl+1~4` 순서의 `Radar`/`Queue`/`Zen`/`PR Reviews`(팀 OFF 시에도 항상 표시) 1클릭 전환 + `+` Quick Dispatch + `일지` Daily Recap + `Settings` + 메모리 전용 접기 토글) | `LeftNavRail` |
 | `src/components/layout/TopBarStatusCapsule.tsx` | `TopStatusBar` 좌측 3분할 인터랙티브 상태 캡슐(`Action`/`Ready` 버킷별 즉시 점프 + `Run ▾` 지연 마운트 라이브 워커 다이제스트 팝오버, `React.memo`, Zero-Blur) | `TopBarStatusCapsule` |
-| `src/components/layout/AutoApproveTogglePill.tsx` | `TopBarStatusCapsule` 우측 백그라운드 퇴근 자동승인 ON/OFF 토글 알약(기본 OFF, 누적 승인 건수 표시, `React.memo`, Zero-Blur) | `AutoApproveTogglePill` |
+| `src/components/layout/AutoApproveTogglePill.tsx` | `TopBarStatusCapsule` 우측 백그라운드 퇴근 자동승인 ON/OFF 토글 알약(기본 OFF, 누적 승인 건수 & PC 자동 절전 방지 상태 안내, `React.memo`, Zero-Blur) | `AutoApproveTogglePill` |
 | `src/components/layout/GlobalQuickDispatchPopover.tsx` | 전역 Zero-Blur Quick Dispatch 모달/팝오버(프로젝트·Worktree 신규/기존 선택 + live AI 세션 직접 전달 + Outgoing PR `[AI 코멘트 반영]` Pre-fill 지원, 터미널 미오픈) | `GlobalQuickDispatchPopover` |
 | `src/components/shared/MissionBadges.tsx` | 초슬림 미션 배지(`MissionBadges`: 작업 유형 + PR# 원클릭 브라우저 열기), 1줄 공용 태그 피커(`MissionTagPicker`), Hire 모달용 접이식 1줄 바(`MissionOptionalTagBar`) | `MissionBadges`, `MissionTagPicker`, `MissionOptionalTagBar` |
 | `src/components/shared/StatusBadge.tsx` | 상태 알약 뱃지 (`React.memo`) | `StatusBadge` |
 | `src/components/shared/HerdrHealthBanner.tsx` | `herdr-core` 연결 장애 안내 & 재연결 배너 | `HerdrHealthBanner` |
 | `src/components/shared/AppErrorBoundary.tsx` | 루트/터미널 드로어 이중 격리 Zero-Blur React ErrorBoundary (`[진단 복사]`·`[화면 복구]`·`[앱 새로고침]`) | `AppErrorBoundary` |
 | `src/components/shared/StartupSplash.tsx` | 초기 Hydration + `herdr-core` 첫 스냅샷 판정 완료 전 표시되는 초경량 Zero-Blur 시작 스플래시 및 공용 Zen 마스코트 브랜드 아이콘(`BrandMascotIcon`) | `StartupSplash`, `BrandMascotIcon` |
-| `src/components/layout/TopStatusBar.tsx` | 프레임리스 통합 타이틀바 + `BrandMascotIcon`, 글로벌 카운터 캡슐 + `AutoApproveTogglePill`, Next Action, 그룹 필터, `Ctrl+F` 검색창 + 우측 `Files (Ctrl+P)`, 3단 뷰 토글(`Radar`/`Queue`/`Zen`), 100% 아닐 때 UI 배율 리셋 칩(`110%`), 새 버전 배지(`vX.Y.Z`), Palette/Settings | `TopStatusBar` |
+| `src/components/layout/TopStatusBar.tsx` | 프레임리스 통합 타이틀바 + `BrandMascotIcon`, 글로벌 카운터 캡슐 + `AutoApproveTogglePill`, Next Action, 그룹 필터, `Ctrl+F` 검색창 + 우측 `Files (Ctrl+P)`/`Grep (Ctrl+Shift+F)`, 3단 뷰 토글(`Radar`/`Queue`/`Zen`), 100% 아닐 때 UI 배율 리셋 칩(`110%`), 새 버전 배지(`vX.Y.Z`), Palette/Settings | `TopStatusBar` |

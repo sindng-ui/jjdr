@@ -45,7 +45,6 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
 
   const projects = useAppStore((s) => s.projects);
   const worktreesByProject = useAppStore((s) => s.worktreesByProject);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
 
   const scopes = useMemo<SearchScope[]>(() => {
     const out: SearchScope[] = [];
@@ -84,7 +83,9 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
       if (fromOpen) return fromOpen;
     }
     if (attachedAddress) {
-      const liveSess = allSessions.find((s) => s.address === attachedAddress);
+      const liveSess = useAppStore
+        .getState()
+        .computed.allSessions.find((s) => s.address === attachedAddress);
       if (liveSess?.projectId) {
         const normWt = normalizePath(liveSess.worktreePath);
         const byAttached =
@@ -114,7 +115,7 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
       if (byProj) return byProj;
     }
     return scopes[0];
-  }, [scopes, codeViewerTarget, attachedAddress, allSessions, selectedCardKey, selectedProjectId]);
+  }, [scopes, codeViewerTarget, attachedAddress, selectedCardKey, selectedProjectId]);
 
   const [scopeKey, setScopeKey] = useState("");
   const [query, setQuery] = useState("");
@@ -175,9 +176,11 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     });
   }, [open, defaultScope]);
 
-  // Debounced native git grep search
+  const activeRootPath = activeScope?.worktreePath ?? "";
+
+  // Debounced native git grep search (depends only on primitive `activeRootPath` so store ticks never cancel typing)
   useEffect(() => {
-    if (!open || !activeScope) return;
+    if (!open || !activeRootPath) return;
     const trimmed = query.trim();
     const gen = ++reqGenRef.current;
     if (!trimmed) {
@@ -192,7 +195,7 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     const timer = setTimeout(() => {
       setLoading(true);
       void searchWorkspaceText({
-        rootPath: activeScope.worktreePath,
+        rootPath: activeRootPath,
         query: trimmed,
         useRegex,
         caseSensitive,
@@ -218,7 +221,7 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     }, delay);
 
     return () => clearTimeout(timer);
-  }, [open, activeScope, query, useRegex, caseSensitive, wholeWord]);
+  }, [open, activeRootPath, query, useRegex, caseSensitive, wholeWord]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(
@@ -301,10 +304,12 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
 
   return (
     <div
+      onClick={() => setOpen(false)}
       className="fixed inset-0 z-[60] flex items-start justify-center pt-16 px-4"
       style={{ background: "var(--modal-overlay)" }}
     >
       <div
+        onClick={(e) => e.stopPropagation()}
         className="jjdr-modal w-full max-w-3xl rounded-[22px] overflow-hidden flex flex-col"
         style={{ maxHeight: "76vh" }}
       >
@@ -388,11 +393,16 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
           />
           <input
             ref={inputRef}
+            data-jjdr-ws-search-input="true"
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="프로젝트 전체에서 단어 또는 정규식 검색..."
+            placeholder={
+              activeScope
+                ? `${activeScope.projectName} / ${activeScope.branch} 전체 텍스트·정규식 검색...`
+                : "프로젝트 전체에서 단어 또는 정규식 검색..."
+            }
             className="flex-1 bg-transparent outline-none font-mono-code text-sm"
             style={{ color: "var(--text-primary)" }}
           />
@@ -455,7 +465,7 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
               borderBottom: "1px solid var(--action-border)",
             }}
           >
-            정규식 오류: {regexError}
+            검색 오류: {regexError}
           </div>
         )}
 

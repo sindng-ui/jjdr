@@ -347,6 +347,17 @@ export function useGlobalShortcuts() {
         if (k === "f" || e.code === "KeyF") {
           e.preventDefault();
           e.stopPropagation();
+          if (e.repeat) return;
+          if (ui.workspaceSearchOpen) {
+            const wsInput = document.querySelector<HTMLInputElement>(
+              "[data-jjdr-ws-search-input]"
+            );
+            if (wsInput && document.activeElement !== wsInput) {
+              wsInput.focus();
+              wsInput.select();
+              return;
+            }
+          }
           ui.setWorkspaceSearchOpen(!ui.workspaceSearchOpen);
           return;
         }

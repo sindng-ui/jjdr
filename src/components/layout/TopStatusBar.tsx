@@ -73,6 +73,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const setSearchQuery = useUiStore((s) => s.setSearchQuery);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const setQuickFileOpen = useUiStore((s) => s.setQuickFileOpen);
+  const setWorkspaceSearchOpen = useUiStore((s) => s.setWorkspaceSearchOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const updateInfo = useUiStore((s) => s.updateInfo);
   const openUpdateModal = useUiStore((s) => s.openUpdateModal);
@@ -423,6 +424,18 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           <FileSearch className="w-3.5 h-3.5" />
           <span className="hidden md:inline">Files</span>
           <kbd className="text-[10px] font-mono-code opacity-75">Ctrl+P</kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setWorkspaceSearchOpen(true)}
+          title="프로젝트 전체 텍스트/정규식 검색 (Ctrl+Shift+F)"
+          className="jjdr-pill inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">Grep</span>
+          <kbd className="text-[10px] font-mono-code opacity-75">Ctrl+Shift+F</kbd>
         </button>
       </div>
 

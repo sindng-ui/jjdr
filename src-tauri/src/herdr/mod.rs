@@ -8,6 +8,7 @@ pub mod naming;
 #[cfg(not(test))]
 pub mod preview;
 pub mod protocol;
+pub mod sleep_guard;
 pub mod state_gc;
 #[cfg(not(test))]
 pub mod supervisor;

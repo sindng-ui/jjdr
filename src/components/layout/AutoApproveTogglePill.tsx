@@ -22,10 +22,10 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
       setAutoApproveStatus(next);
       showToast(
         next.enabled
-          ? "퇴근 자동승인 ON — 권한 승인 요청을 백그라운드에서 자동 승인합니다"
-          : "퇴근 자동승인 OFF",
+          ? "퇴근 자동승인 ON — 권한 승인 자동 처리 · PC 자동 절전 방지 활성(모니터는 꺼짐)"
+          : "퇴근 자동승인 OFF — PC 자동 절전 방지 해제",
         next.enabled ? "success" : "info",
-        2400
+        2800
       );
     } catch (err) {
       showToast(`자동승인 전환 실패: ${String(err)}`, "error");
@@ -43,8 +43,8 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
       aria-pressed={enabled}
       title={
         enabled
-          ? `퇴근 자동승인 ON (누적 ${count}건) · 백그라운드/잠금 상태에서도 권한 승인 요청을 자동 승인합니다`
-          : "퇴근 자동승인 OFF · 클릭하면 권한 승인(승인 버튼) 요청을 백그라운드에서 자동 승인합니다"
+          ? `퇴근 자동승인 ON (누적 ${count}건) · 백그라운드/잠금 상태에서도 권한 승인 자동 처리 · PC 자동 절전 방지 활성 (모니터는 정상 꺼짐)`
+          : "퇴근 자동승인 OFF · 클릭하면 권한 승인 자동 처리 및 PC 자동 절전 방지를 켭니다"
       }
       className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs transition-colors cursor-pointer shrink-0 disabled:opacity-60 ${
         enabled ? "font-bold" : "jjdr-pill font-medium"

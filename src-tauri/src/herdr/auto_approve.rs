@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use super::sleep_guard::SystemSleepGuard;
 use super::types::Terminal;
 
 pub const AUTO_APPROVE_COOLDOWN_MS: u64 = 2_500;
@@ -14,6 +15,8 @@ pub const AUTO_APPROVE_STATUS_EVENT: &str = "jjdr:auto-approve-status";
 pub struct AutoApproveStatus {
     pub enabled: bool,
     pub approved_count: u64,
+    #[serde(default)]
+    pub keep_awake: bool,
 }
 
 /// Returns true strictly when a live terminal is blocked waiting for a
@@ -49,6 +52,7 @@ pub struct AutoApproveState {
     enabled: AtomicBool,
     approved_count: AtomicU64,
     records: Mutex<HashMap<String, (String, u64)>>,
+    sleep_guard: SystemSleepGuard,
 }
 
 impl Default for AutoApproveState {
@@ -63,6 +67,7 @@ impl AutoApproveState {
             enabled: AtomicBool::new(false),
             approved_count: AtomicU64::new(0),
             records: Mutex::new(HashMap::new()),
+            sleep_guard: SystemSleepGuard::new(),
         }
     }
 
@@ -74,11 +79,13 @@ impl AutoApproveState {
         AutoApproveStatus {
             enabled: self.enabled.load(Ordering::Relaxed),
             approved_count: self.approved_count.load(Ordering::Relaxed),
+            keep_awake: self.sleep_guard.is_preventing_sleep(),
         }
     }
 
     pub fn set_enabled(&self, enabled: bool) -> AutoApproveStatus {
         self.enabled.store(enabled, Ordering::Relaxed);
+        self.sleep_guard.set_prevent_sleep(enabled);
         if enabled {
             self.approved_count.store(0, Ordering::Relaxed);
         }
@@ -161,6 +168,7 @@ impl AutoApproveState {
         AutoApproveStatus {
             enabled: self.enabled.load(Ordering::Relaxed),
             approved_count: next_count,
+            keep_awake: self.sleep_guard.is_preventing_sleep(),
         }
     }
 }
@@ -386,6 +394,11 @@ mod tests {
 
         let reset = mgr.set_enabled(true);
         assert!(reset.enabled);
+        assert!(reset.keep_awake);
         assert_eq!(reset.approved_count, 0);
+
+        let disabled = mgr.set_enabled(false);
+        assert!(!disabled.enabled);
+        assert!(!disabled.keep_awake);
     }
 }

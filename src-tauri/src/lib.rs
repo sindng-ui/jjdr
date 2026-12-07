@@ -289,9 +289,11 @@ pub fn run() {
     let herdr_exit = app.state::<AppState>().herdr.clone();
     let stream_herdr_exit = app.state::<AppState>().stream_herdr.clone();
     let attach_exit = app.state::<AppState>().attach.clone();
+    let hub_exit = app.state::<AppState>().hub.clone();
 
     app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
+            hub_exit.set_auto_approve_enabled(false);
             commands::overlay::destroy_overlay_window(app_handle);
             // Gracefully close only our hc connect bridges; herdr-core & all AI sessions remain alive!
             tauri::async_runtime::block_on(async {

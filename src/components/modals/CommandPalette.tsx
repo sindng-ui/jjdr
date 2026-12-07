@@ -92,6 +92,13 @@ export const CommandPalette = React.memo(function CommandPalette() {
         run: () => ui.setSettingsOpen(true),
       },
       {
+        id: "workspace-search",
+        label: "Workspace Text / Regex Search",
+        detail: "Ctrl+Shift+F · 프로젝트 전체 단어/정규식 검색",
+        icon: <Search className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        run: () => ui.setWorkspaceSearchOpen(true),
+      },
+      {
         id: "check-updates",
         label: "Check for Updates",
         detail: "GitHub Releases 최신 버전 확인",
