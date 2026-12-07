@@ -304,30 +304,65 @@ pub fn extract_smart_preview_lines(raw_text: &str, max_lines: usize) -> Vec<Stri
 }
 
 /// Zero-strip variant used when caller has already stripped ANSI escape sequences once.
+/// Scans in reverse so we stop immediately once `max_lines` meaningful lines are collected (~80% skip).
 pub fn extract_smart_preview_lines_from_clean(clean: &str, max_lines: usize) -> Vec<String> {
-    let mut meaningful = Vec::<&str>::new();
-    let mut fallback = Vec::<&str>::new();
+    if max_lines == 0 {
+        return Vec::new();
+    }
+    let mut meaningful = Vec::<&str>::with_capacity(max_lines);
+    let mut fallback = Vec::<&str>::with_capacity(max_lines);
 
-    for raw_line in clean.lines() {
+    for raw_line in clean.lines().rev() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        fallback.push(trimmed);
-
+        if fallback.len() < max_lines {
+            fallback.push(trimmed);
+        }
         if is_tui_chrome_line(trimmed) {
             continue;
         }
         meaningful.push(trimmed);
+        if meaningful.len() >= max_lines {
+            break;
+        }
     }
 
     let source = if meaningful.is_empty() {
-        &fallback
+        &mut fallback
     } else {
-        &meaningful
+        &mut meaningful
     };
-    let start = source.len().saturating_sub(max_lines);
-    source[start..].iter().map(|s| (*s).to_string()).collect()
+    source.reverse();
+    source.iter().map(|s| (*s).to_string()).collect()
+}
+
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len())
+        .any(|w| w.iter().zip(n.iter()).all(|(&a, &b)| a.to_ascii_lowercase() == b))
+}
+
+#[inline]
+fn starts_with_ascii_ci(haystack: &str, prefix_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let p = prefix_lower.as_bytes();
+    if p.len() > h.len() {
+        return false;
+    }
+    h[..p.len()]
+        .iter()
+        .zip(p.iter())
+        .all(|(&a, &b)| a.to_ascii_lowercase() == b)
 }
 
 fn is_tui_chrome_line(line: &str) -> bool {
@@ -351,31 +386,30 @@ fn is_tui_chrome_line(line: &str) -> bool {
         return true;
     }
 
-    // 3. Common AI CLI TUI footer/hint/status bars (agy, claude, gemini, codex)
-    let lower = line.to_lowercase();
-    if lower.contains("? for shortcuts")
-        || lower.contains("for shortcuts")
-        || lower.contains("? for help")
-        || lower.contains("shift+tab")
-        || lower.contains("esc to interrupt")
-        || lower.contains("esc to dismiss")
-        || lower.contains("esc to cancel")
-        || lower.contains("ctrl+c to exit")
-        || lower.contains("ctrl+o to expand")
-        || lower.contains("press enter to send")
-        || lower.contains("type your message")
-        || lower.contains("bypass permissions on")
-        || lower.contains("accept edits on")
-        || lower.contains("yolo mode")
-        || lower.contains("% context left")
-        || lower.contains("context left")
-        || lower.contains("no sandbox")
-        || lower.starts_with("auto · ")
-        || lower.starts_with("plan · ")
-        || lower.starts_with("accept-edits · ")
-        || lower.contains("ai: out of credit")
-        || lower.contains("antigravity cli ")
-        || lower.contains("(google ai pro)")
+    // 3. Common AI CLI TUI footer/hint/status bars (zero-allocation ASCII case-insensitive match)
+    if contains_ascii_ci(line, "? for shortcuts")
+        || contains_ascii_ci(line, "for shortcuts")
+        || contains_ascii_ci(line, "? for help")
+        || contains_ascii_ci(line, "shift+tab")
+        || contains_ascii_ci(line, "esc to interrupt")
+        || contains_ascii_ci(line, "esc to dismiss")
+        || contains_ascii_ci(line, "esc to cancel")
+        || contains_ascii_ci(line, "ctrl+c to exit")
+        || contains_ascii_ci(line, "ctrl+o to expand")
+        || contains_ascii_ci(line, "press enter to send")
+        || contains_ascii_ci(line, "type your message")
+        || contains_ascii_ci(line, "bypass permissions on")
+        || contains_ascii_ci(line, "accept edits on")
+        || contains_ascii_ci(line, "yolo mode")
+        || contains_ascii_ci(line, "% context left")
+        || contains_ascii_ci(line, "context left")
+        || contains_ascii_ci(line, "no sandbox")
+        || starts_with_ascii_ci(line, "auto · ")
+        || starts_with_ascii_ci(line, "plan · ")
+        || starts_with_ascii_ci(line, "accept-edits · ")
+        || contains_ascii_ci(line, "ai: out of credit")
+        || contains_ascii_ci(line, "antigravity cli ")
+        || contains_ascii_ci(line, "(google ai pro)")
     {
         return true;
     }

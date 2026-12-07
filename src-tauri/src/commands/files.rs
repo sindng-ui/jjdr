@@ -116,7 +116,12 @@ pub async fn read_text_file(path: String) -> Result<TextFileContent, String> {
         });
     }
 
-    let content = String::from_utf8_lossy(slice).to_string();
+    let content = if !truncated {
+        String::from_utf8(buf)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    } else {
+        String::from_utf8_lossy(slice).into_owned()
+    };
 
     Ok(TextFileContent {
         path: trimmed,

@@ -211,10 +211,31 @@ pub fn classify_terminal_outcome(
     }
 }
 
+/// Exponential backoff delay (seconds) between uncached GitHub evidence checks
+/// while an auto-review terminal is `idle` with a local report written but no GH comment yet.
+/// Prevents 2-second polling loops from burning 3,600 GitHub REST requests/hour.
+pub fn compute_idle_gh_backoff_secs(attempt: u32) -> u64 {
+    match attempt {
+        0 => 0,
+        1 => 15,
+        2 => 30,
+        _ => 60,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::team::github_api::GhRestUser;
+
+    #[test]
+    fn computes_idle_gh_backoff_sequence() {
+        assert_eq!(compute_idle_gh_backoff_secs(0), 0);
+        assert_eq!(compute_idle_gh_backoff_secs(1), 15);
+        assert_eq!(compute_idle_gh_backoff_secs(2), 30);
+        assert_eq!(compute_idle_gh_backoff_secs(3), 60);
+        assert_eq!(compute_idle_gh_backoff_secs(10), 60);
+    }
 
     #[test]
     fn rejects_ghost_completions_without_report_or_github_review() {

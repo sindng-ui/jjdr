@@ -119,30 +119,29 @@ export const AttachedTerminalDrawer = React.memo(
 
     const isRadarMode = viewMode === "radar";
 
-    // Re-fit primary XTerm cleanly after width, split toggle, or split ratio transitions
+    // Re-fit primary XTerm cleanly after split/drawer visibility transitions
+    // (ResizeObserver inside useXtermSession handles smooth width/ratio drags without timer churn)
     useEffect(() => {
       if (!terminalDrawerOpen && !attachedAddress) return;
       const timer = setTimeout(() => fitNow(), 80);
       return () => clearTimeout(timer);
     }, [
       isRadarMode,
-      radarNavWidthPx,
-      terminalWidthPx,
       activeSplitOpen,
       activeSplitDirection,
-      splitPaneRatio,
-      splitHorizontalRatio,
       terminalDrawerOpen,
       attachedAddress,
       fitNow,
     ]);
 
-    // Remember active primary tab per worktree
+    // Remember active primary tab per worktree (primitive deps prevent re-running on turn/status updates)
+    const sessionCardKey = session ? cardKeyForSession(session) : null;
+    const sessionAddr = session?.address ?? null;
     useEffect(() => {
-      if (session && primaryStreamAddr === session.address) {
-        rememberCardSession(cardKeyForSession(session), session.address);
+      if (sessionCardKey && sessionAddr && primaryStreamAddr === sessionAddr) {
+        rememberCardSession(sessionCardKey, sessionAddr);
       }
-    }, [session, primaryStreamAddr, rememberCardSession]);
+    }, [sessionCardKey, sessionAddr, primaryStreamAddr, rememberCardSession]);
 
     // Reset focus slot to primary whenever split closes
     useEffect(() => {

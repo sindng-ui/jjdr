@@ -1,0 +1,71 @@
+================================================================================
+JJDR Full UI Scenario Audit & Batch 1~4 Performance Optimization Test Results
+Date: 2026-12-08
+================================================================================
+
+[1] Batch 1 — 핫패스 즉시 체감 팩 + 치명 버그 2건
+- Rust worktrees.rs: teardown_worktrees_batch force/delete_branch 인자 반전 수정
+- Rust monitor.rs / orchestrator.rs / completion.rs / report_archive.rs:
+  idle_with_report GitHub API 지수 백오프(15s->30s->60s) + tokio::fs::metadata 비동기화 + UT
+- FE computedStructureToken 도입 -> RadarProjectDock, useDrawerWorkspaceSlots, ZenModeView WeakMap 100% O(1) 히트
+- FE liveDigest !== undefined 4곳 수정 (RadarWorktreeRow, TopBarStatusCapsule, CompanionActiveList, bgOverlay)
+- FE useAppStore 무변경 applyBatch 조기 반환, 미션 정규식 1500ms 스로틀, 팀 세터 동등성 가드
+- FE Worker 30s tick_elapsed 경량 델타 + dashboardLogic/reconcileDashboard/zenChillOverview 최적화
+- Gate: npm run test (258 passed), check:perf (38 passed), check:map PASS, build PASS, cargo test (209 passed)
+
+[2] Batch 2 — 60fps 조작감 · XTerm 백프레셔 · 구독 격리 · 성능 HUD & 7일 플랜 아카이브
+- shortcutActions.ts: zero-reflow readBoardCardNodes() 분리
+- useXtermSession.ts / xtermInteraction.ts: O(1) head dequeue + inFlightWritesRef >= 2 백프레셔 + visibilitychange 가드 + 드래그 선택 억제
+- RadarBoardView / AttachedTerminalDrawer / SplitShellPane / usePointerReorder: 60fps DOM 리사이즈 + 중복 fitNow 제거 + window capture scroll
+- 구독 격리: AppSyncControllers 0-rerender + AFK 5s 스로틀, useFileIndexWarmup/useUpdateChecker subscribe 전환, SessionCard 1-entry 경로 캐시, AttentionBoard/RadarGlanceStage/useLivingPillSync/themes/pruneTabSplits
+- 추가 아이디어 A: PerfProfilerHud (React.lazy, Zero-Blur, Ctrl+Shift+Alt+P, Settings 토글, Rust get_runtime_perf_stats IPC)
+- 추가 아이디어 B: scripts/archive-old-plans.mjs (npm run docs:archive, --dry-run, UT 포함)
+- Gate: npm run test (262 passed), check:perf (38 passed), check:map PASS (303 entries), build PASS, cargo test (209 passed)
+
+[3] Batch 3 — Zen Chill · 뷰어/검색/모달 · Team UI 최적화
+- Zen Chill: zenPixelScenes 캔버스 해제, ZenChillBackdropCanvas { alpha: false } + 60s BG 가드 + 정지 모션 타이머 생략, zenPhotoStore 8.3MB 임시 캔버스 해제, ZenChillBackdropPicker setThumbUrl(null), zenChillAudio resort_beach hold 제외
+- Zen Mode: ZenModeView worktreeMeta 구독 제거, ZenWorkerSearchBar 닫힘 스킵 + 30건 상한, ZenRecapModal 스냅샷화, zenRecap 일일 200건 상한
+- Viewers/Modals/Team: CodeViewerBody LRU 2,000줄 캐시, MermaidBlock SVG 32건+4MB 상한, markdownFind FILTER_REJECT + O(1) 활성 토글, LaunchSessionModal 원시 셀렉터 + performanceContracts 라쳇 강화, SettingsModal 원시 teamState 구독, ZenOutgoingReviewsColumn 카드별 cardBusyKey 격리
+- Gate: npm run test (262 passed), check:perf (38 passed), check:map PASS, build PASS
+
+[4] Batch 4 — Rust 백엔드 RAM · Lock · IPC 다이어트
+- file_index.rs: AtomicU64 last_accessed + search() read() 락 전환
+- protocol.rs: extract_smart_preview_lines_from_clean 역순 16줄 추출(80% 스킵) + 0-alloc ASCII 대소문자 무시 매칭
+- attach.rs: send_binary_chunk Vec::with_capacity 유지 + non-bracketed 스캔 512자 상한
+- files.rs: read_text_file 미절단 UTF-8 제로카피 이동
+- poller_cache.rs / github_api.rs: LruPrListCache::len_of() 0-clone 읽기 + ETag 캐시 절반 LRU eviction
+
+[5] 최종 전체 회귀 · 성능 검증 결과
+- npm run test: 56 files, 262 passed, 0 failed
+- npm run check:perf: 6 files, 38 passed, 0 failed (Zero-Blur 0건, 900줄 상한 0건, 구독 격리 라쳇 통과)
+- npm run check:map: PASS (303 mapped entries)
+- node scripts/archive-old-plans.mjs --dry-run: PASS (0 old plan docs)
+- npm run build: tsc && vite build PASS
+- cargo check & cargo test: 209 passed, 0 failed
+================================================================================
+
+========================================================================
+Batch 5 (FE Safety Fix + Remaining FE Hot-Paths + Initial Bundle Split)
+========================================================================
+- useXtermSession.ts: fixed writeQueueHeadRef.current = 0 reset on queue clear (lines 534, 611) & head-cursor length check (line 586)
+- QuickFileModal.tsx: primitive activeProjectId / activeWorktreePath deps for effects
+- codeHighlighter.ts: charCodeAt helpers replacing per-char regex .test()
+- zenPixelResortCoast.ts: 5-state (mood, sway) offscreen palm canvas cache (1 drawImage vs ~1,800 fillRects/frame)
+- App.tsx: React.lazy + Suspense code splitting for 13 non-initial views/modals + conditional AppAlerts
+- Bundle size impact:
+  - BEFORE: dist/assets/index-*.js = 1,060.87 kB (gzip: 283.28 kB)
+  - AFTER:  dist/assets/index-*.js =   776.58 kB (gzip: 216.64 kB)  [-284.29 kB / -26.8%!]
+- FE tests: 56 files, 262 passed
+- check:perf: 6 files, 38 passed
+- check:map: PASS (303 entries)
+- npm run build: PASS (23.13s)
+
+========================================================================
+Batch 6 (Rust Backend Remaining Polish)
+========================================================================
+- src-tauri/src/symbols/store.rs: AtomicU64 last_accessed + shared read-lock fast path in lookup_definitions() & ensure_indexed() + async tokio::fs::metadata
+- src-tauri/src/symbols/indexer.rs: MAX_WORKTREE_DELTA_FILES = 500 cap in build_worktree_delta_blocking
+- src-tauri/src/team/author.rs: PromptedPrStore::persist offloaded to spawn_blocking with atomic tmp+rename
+- FE tests: 56 files, 262 passed | check:perf: 38 passed | check:map: PASS (303 entries) | docs:archive --dry-run: PASS
+- Rust cargo test: 209 passed, 0 failed (6.81s)
+- ALL BATCHES (Batch 1 ~ Batch 6 + Bonus A & B) COMPLETE & VERIFIED!

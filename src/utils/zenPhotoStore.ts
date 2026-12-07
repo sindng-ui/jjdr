@@ -144,12 +144,13 @@ export async function optimizeChillPhotoFile(file: File): Promise<{
   if (err) throw new Error(err);
 
   const decoded = await decodeImageSource(file);
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const { width, height } = computePhotoFitDimensions(
       decoded.width,
       decoded.height
     );
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
@@ -170,6 +171,10 @@ export async function optimizeChillPhotoFile(file: File): Promise<{
     }
     return { blob: file, width: decoded.width, height: decoded.height };
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     decoded.cleanup();
   }
 }

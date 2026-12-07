@@ -205,7 +205,11 @@ impl GithubApiClient {
             {
                 if let Ok(mut guard) = self.etags.write() {
                     if guard.len() >= MAX_ETAG_CACHE_ENTRIES && !guard.contains_key(url) {
-                        guard.clear();
+                        let drop_count = guard.len() / 2;
+                        let keys: Vec<String> = guard.keys().take(drop_count).cloned().collect();
+                        for k in keys {
+                            guard.remove(&k);
+                        }
                     }
                     guard.insert(url.to_string(), new_etag);
                 }

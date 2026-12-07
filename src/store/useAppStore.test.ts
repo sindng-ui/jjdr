@@ -242,4 +242,80 @@ describe("useAppStore pruning and bounded maps", () => {
     unsub();
     expect(notifyCount).toBe(0);
   });
+
+  it("keeps computedStructureToken stable across preview/elapsed deltas and skips no-op applyBatch & team setters", () => {
+    const t = makeTerminal("term-token", "live");
+    useAppStore.getState().setComputed({
+      ...useAppStore.getState().computed,
+      allSessions: [
+        {
+          address: "term-token",
+          terminal: t,
+          bucket: "running",
+          priorityScore: 1,
+          isStuck: false,
+          stuckMinutes: 0,
+          unackedDone: false,
+          projectId: null,
+          projectName: "External",
+          projectColor: "#fff",
+          projectGroup: "Default",
+          worktreePath: t.cwd,
+          branch: "main",
+          worktree: null,
+          previewLines: ["line1"],
+          liveDigest: "line1",
+          queuedCount: 0,
+          agentLabel: "Claude",
+          elapsedMs: 5_000,
+        },
+      ],
+    });
+    const tokenAfterStruct = useAppStore.getState().computedStructureToken;
+
+    useAppStore.getState().applyComputedPreviewDelta({
+      "term-token": { previewLines: ["line2"], liveDigest: "line2" },
+    });
+    expect(useAppStore.getState().computedStructureToken).toBe(tokenAfterStruct);
+
+    useAppStore.getState().applyComputedElapsedDelta({
+      "term-token": { elapsedMs: 65_000, isStuck: false, stuckMinutes: 1 },
+    });
+    expect(useAppStore.getState().computedStructureToken).toBe(tokenAfterStruct);
+    expect(useAppStore.getState().computed.allSessions[0]?.elapsedMs).toBe(65_000);
+
+    // No-op applyBatch must NOT notify subscribers
+    let notifications = 0;
+    const unsub = useAppStore.subscribe(() => {
+      notifications += 1;
+    });
+    useAppStore.getState().applyBatch({
+      full_sync: false,
+      terminals: [],
+      removed_addresses: [],
+      previews: [],
+      health: { ...useAppStore.getState().health },
+      seq: 99,
+    });
+    expect(notifications).toBe(0);
+
+    // Identical teamSnapshot must NOT notify subscribers
+    const snap = {
+      enabled: true,
+      state: "active" as const,
+      github_id: "alice",
+      watched_repos: ["org/a", "org/b"],
+      poll_interval_secs: 60,
+      etag_hit_count: 5,
+      total_poll_requests: 10,
+      rate_limit_remaining: 4990,
+      last_poll_ms: 12345,
+      last_error: null,
+    };
+    useAppStore.getState().setTeamSnapshot(snap);
+    expect(notifications).toBe(1);
+    useAppStore.getState().setTeamSnapshot({ ...snap });
+    expect(notifications).toBe(1);
+    unsub();
+  });
 });

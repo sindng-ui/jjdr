@@ -121,6 +121,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     setResolvedMood(resolveEffectiveChillMood(config.mood));
     if (config.mood !== "auto") return;
     const id = setInterval(() => {
+      if (document.hidden || bgPowerPausedRef.current) return;
       setResolvedMood(resolveEffectiveChillMood("auto"));
     }, 60_000);
     return () => clearInterval(id);
@@ -206,10 +207,10 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     if (paused) return;
     engine.syncFrame(elapsedRef.current, audioParamsRef.current);
 
-    // Only run a slow 800ms ambient heartbeat when the 12fps pixel loop is NOT active
-    // and the main window is actively in foreground (never tick in background power-save)
+    // Only run a slow 800ms ambient heartbeat when photo scene (no 12fps loop) is active
+    // and motion is enabled; static pixel scenes need only the initial syncFrame above.
     let slowTimer: ReturnType<typeof setInterval> | null = null;
-    if (!pixelScene || !config.motion || motionPausedByPowerSave) {
+    if (!pixelScene && config.motion && !motionPausedByPowerSave) {
       slowTimer = setInterval(() => {
         if (document.hidden || bgPowerPausedRef.current || !soundActiveRef.current) return;
         elapsedRef.current += 0.8;
@@ -238,7 +239,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     if (!pixelScene) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
     const dims = getScenePixelDimensions(pixelScene);

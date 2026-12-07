@@ -104,7 +104,10 @@ export const ZenChillBackdropPicker = React.memo(function ZenChillBackdropPicker
     });
     return () => {
       active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+        setThumbUrl(null);
+      }
     };
   }, [open, photoVersion]);
 

@@ -186,22 +186,29 @@ export function reconcileDashboardResult(
     prev.sessions,
     next.sessions.map(mapQueueSession)
   );
+  const reconciledQueueByAddr = new Map<string, EnrichedSession>();
+  for (const s of sessions) {
+    reconciledQueueByAddr.set(s.address, s);
+  }
+  const reuseBucketSession = (s: EnrichedSession): EnrichedSession =>
+    reconciledQueueByAddr.get(s.address) ?? mapQueueSession(s);
+
   const byBucket = {
     needs_you: reuseArrayIfIdentical(
       prev.byBucket.needs_you,
-      next.byBucket.needs_you.map(mapQueueSession)
+      next.byBucket.needs_you.map(reuseBucketSession)
     ),
     ready: reuseArrayIfIdentical(
       prev.byBucket.ready,
-      next.byBucket.ready.map(mapQueueSession)
+      next.byBucket.ready.map(reuseBucketSession)
     ),
     running: reuseArrayIfIdentical(
       prev.byBucket.running,
-      next.byBucket.running.map(mapQueueSession)
+      next.byBucket.running.map(reuseBucketSession)
     ),
     idle: reuseArrayIfIdentical(
       prev.byBucket.idle,
-      next.byBucket.idle.map(mapQueueSession)
+      next.byBucket.idle.map(reuseBucketSession)
     ),
   };
   const sameByBucket =
@@ -232,8 +239,8 @@ export function reconcileDashboardResult(
 
     const nextCellsRaw: MatrixWorktreeCell[] = lane.cells.map((cell) => {
       const prevCell = prevCellByPath.get(cell.worktree.path);
-      const cellSessions = cell.sessions.map((s) =>
-        mapSession(s, reconciledByAddr)
+      const cellSessions = cell.sessions.map(
+        (s) => reconciledByAddr.get(s.address) ?? s
       );
       if (
         prevCell &&

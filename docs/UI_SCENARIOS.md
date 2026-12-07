@@ -1,0 +1,344 @@
+# JJDR 전체 UI 시나리오 마스터 명세서 (`UI_SCENARIOS.md`)
+
+> **단일 진실 원천 (SSOT)**: 이 문서는 JJDR 앱의 처음부터 끝까지 모든 사용자 시나리오(**10개 Phase · 37개 시나리오, `S0-1` ~ `S9-3`**)를 정의합니다.
+>
+> **필수 유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md) — UI 흐름·뷰·모달·단축키·오버레이가 추가/삭제/수정될 때마다 반드시 이 문서를 동기화하세요.
+>
+> **연계 문서**: [APP_MAP.md](../APP_MAP.md) · [PERFORMANCE_GUIDELINES.md](PERFORMANCE_GUIDELINES.md) · [TEST_COVERAGE_MATRIX.md](TEST_COVERAGE_MATRIX.md) · [INTERACTION_AND_SHORTCUT_SPEC.md](INTERACTION_AND_SHORTCUT_SPEC.md) · [FAILURE_MODES_AND_RECOVERY.md](FAILURE_MODES_AND_RECOVERY.md) · [STATE_AND_PERSISTENCE_SCHEMA.md](STATE_AND_PERSISTENCE_SCHEMA.md)
+
+---
+
+## 빠른 목차 (Phase Index)
+
+| Phase | 영역 | 시나리오 ID | 건수 |
+| :---: | :--- | :--- | :---: |
+| **Phase 0** | [부팅 · 복구 · 자동 업데이트](#phase-0-부팅--복구--자동-업데이트) | `S0-1` ~ `S0-3` | 3 |
+| **Phase 1** | [글로벌 크롬 · 자동승인 · 단축키 · 출동](#phase-1-글로벌-크롬--자동승인--단축키--출동) | `S1-1` ~ `S1-4` | 4 |
+| **Phase 2** | [Radar v2 2-Pane 보드 & Glance Stage](#phase-2-radar-v2-2-pane-보드--glance-stage) | `S2-1` ~ `S2-8` | 8 |
+| **Phase 3** | [Attention Queue 4-Tier 인박스](#phase-3-attention-queue-4-tier-인박스) | `S3-1` | 1 |
+| **Phase 4** | [하이브리드 터미널 드로어 & Split Shell](#phase-4-하이브리드-터미널-드로어--split-shell) | `S4-1` ~ `S4-4` | 4 |
+| **Phase 5** | [Zen(놈팽이) 모드 · Time to Chill · Recap](#phase-5-zen놈팽이-모드--time-to-chill--recap) | `S5-1` ~ `S5-6` | 6 |
+| **Phase 6** | [팀 자동 PR 리뷰 · Track B · 최상위 알림](#phase-6-팀-자동-pr-리뷰--track-b--최상위-알림) | `S6-1` ~ `S6-7` | 7 |
+| **Phase 7** | [팔레트 · 검색 · 내장 뷰어 · 관리 모달 · Settings](#phase-7-팔레트--검색--내장-뷰어--관리-모달--settings) | `S7-1` ~ `S7-7` | 7 |
+| **Phase 8** | [Companion Rail 모핑 & 30초 드로어 유예](#phase-8-companion-rail-모핑--30초-드로어-유예) | `S8-1` ~ `S8-2` | 2 |
+| **Phase 9** | [백그라운드/모니터 OFF 절전 · Living Pill · 감시 훅](#phase-9-백그라운드모니터-off-절전--living-pill--감시-훅) | `S9-1` ~ `S9-3` | 3 |
+
+---
+
+## Phase 0: 부팅 · 복구 · 자동 업데이트
+
+### `S0-1` 엔트리 분기 & 부팅 스플래시
+- **진입 트리거**: 앱 최초 실행 (`src/main.tsx` → `?overlay=1` 분기 또는 메인 `App`)
+- **핵심 흐름**: URL 쿼리가 `?overlay=1`이면 경량 `BgOverlayToast`만 마운트. 메인 창은 `StartupSplash` 표시 중 `get_initial_state`로 프로젝트/UI상태/설정을 수화하고 `useHerdrSync`로 `herdr-core` 초기 스냅샷을 수신한 뒤 `startupReady = true`로 전환. 초기 뷰(`radar`/`queue`/`zen`) 복원.
+- **연관 핵심 파일**: `src/main.tsx`, `src/App.tsx`, `src/components/shared/StartupSplash.tsx`, `src/hooks/useHerdrSync.ts`, `src-tauri/src/commands/system.rs` (`get_initial_state`)
+- **성능·UX 불변식**: 비초기 뷰/모달 13종은 `React.lazy` 코드 스플리팅 유지(`index.js` 초기 파싱 최소화). Zero-Blur 유지.
+
+### `S0-2` `herdr-core` 연결 장애 배너 & 재연결
+- **진입 트리거**: `hc connect` 프로세스 단절, 파이프 에러, 헬스 상태 `disconnected` / `reconnecting`
+- **핵심 흐름**: 상단 `HerdrHealthBanner`가 자동 노출되어 연결 상태와 `[Reconnect]` 버튼 제공. 클릭 시 `reconnect_herdr` 호출로 스트림 재수립 및 풀 스냅샷 동기화.
+- **연관 핵심 파일**: `src/components/shared/HerdrHealthBanner.tsx`, `src-tauri/src/herdr/client.rs`, `src-tauri/src/commands/system.rs` (`get_herdr_health`, `reconnect_herdr`)
+- **성능·UX 불변식**: 백그라운드 AI 세션은 `outlive_parent: true`로 생존하며 재연결 시 `labels`/`cwd`로 무손실 복원.
+
+### `S0-3` 자동/수동 앱 업데이트 (`UpdateModal`)
+- **진입 트리거**: 부팅 완료 2.5초 후 자동 체크(`useUpdateChecker`) 또는 Settings 수동 체크(`runManualUpdateCheck`)
+- **핵심 흐름**: 3단 조회(`latest.json` CDN → 웹 리다이렉트 → GitHub API + Windows PAC 폴백)로 새 버전 감지 시 `UpdateModal`(`z-[80]`) 표시. `[업데이트 설치]` 클릭 시 스트리밍 다운로드 진행률(`jjdr:update-progress`) 표시 후 NSIS `/P /R` 패시브 업그레이드 및 자동 재실행. `[이 버전 건너뛰기]`로 `skipped_update_version` 저장.
+- **연관 핵심 파일**: `src/hooks/useUpdateChecker.ts`, `src/components/modals/UpdateModal.tsx`, `src-tauri/src/update/{github,web_fallback,installer,win_http,semver}.rs`, `src-tauri/src/commands/update.rs`
+- **성능·UX 불변식**: `useUpdateChecker`는 명령형 `subscribe`로 `AppSyncControllers` 0-rerender 유지. `UpdateModal` 오픈 중 전역 단축키 전면 차단.
+
+---
+
+## Phase 1: 글로벌 크롬 · 자동승인 · 단축키 · 출동
+
+### `S1-1` 프레임리스 상단바 & Status Capsule
+- **진입 트리거**: 메인 창 상시 노출 (`TopStatusBar`, `TopBarStatusCapsule`)
+- **핵심 흐름**: 프레임리스 창 드래그, 최소화/안전 최대화(`toggle_maximize_safe`)/닫기, 전역 검색창(`Ctrl+F`), 활성 세션 수·긴급(Needs Attention) 배지 캡슐 클릭 시 다음 처리 대상(`jumpToNextActionable`)으로 즉시 점프.
+- **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src/components/layout/TopBarStatusCapsule.tsx`, `src-tauri/src/commands/window_bounds.rs`
+- **성능·UX 불변식**: `liveDigest !== undefined` 검사로 메인 스레드 정규식 재실행 차단. 멀티모니터 Work-Area 안전 클램핑.
+
+### `S1-2` 퇴근 자동승인 모드 토글 (`Auto-Approve`)
+- **진입 트리거**: 상단바 자동승인 토글 버튼 클릭
+- **핵심 흐름**: 활성화 시 `set_auto_approve_mode`로 백엔드 상태 영속화(`auto_approve.json`). 대기 중인 권한 확인 프롬프트를 전용 비동기 태스크(`Semaphore(4)`)가 자동 승인. 해제 시 즉시 중단.
+- **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src-tauri/src/herdr/auto_approve.rs`, `src-tauri/src/commands/terminals.rs`
+- **성능·UX 불변식**: `flush_batch` 핫패스와 분리된 전용 태스크로 실행해 이벤트 루프 지연 0ms 유지.
+
+### `S1-3` 좌측 슬림 네비게이션 레일 & 전역 단축키
+- **진입 트리거**: 좌측 48px `LeftNavRail` 클릭 또는 `Ctrl+1`(Radar) / `Ctrl+2`(Queue) / `Ctrl+3`(Zen) / `Ctrl+4`(Reviews) / `Ctrl+M`(토글) / `Ctrl+=/-/0`(UI 줌) / `Ctrl+Shift+Alt+P`(성능 HUD)
+- **핵심 흐름**: 뷰 전환 시 보드 포커스(`savedBoardFocus`) 스냅샷·복원, Companion 모드에서 전체 뷰 단축키 입력 시 자동 Full 확장.
+- **연관 핵심 파일**: `src/components/layout/LeftNavRail.tsx`, `src/hooks/useGlobalShortcuts.ts`, `src/utils/shortcutActions.ts`, `src/components/shared/PerfProfilerHud.tsx`
+- **성능·UX 불변식**: 일반 입력(`INPUT`/`TEXTAREA`) 시 비수정키 조기 리턴. `PerfProfilerHud`는 닫힘 시 `React.lazy` 0-cost.
+
+### `S1-4` 전역 Quick Dispatch 팝오버
+- **진입 트리거**: 상단바/레일 빠른 출동 버튼 클릭
+- **핵심 흐름**: 현재 뷰를 떠나지 않고 프로젝트·워크트리·에이전트를 선택해 즉시 AI 세션 기동(`launch_session`).
+- **연관 핵심 파일**: `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/App.tsx`
+- **성능·UX 불변식**: `React.lazy` 지연 로드, `Escape` 1회로 즉시 닫힘.
+
+---
+
+## Phase 2: Radar v2 2-Pane 보드 & Glance Stage
+
+### `S2-1` Radar 빈 상태 & 검색/필터 0건 상태
+- **진입 트리거**: 등록 프로젝트 0개 또는 검색어/프로젝트 필터 결과 0건
+- **핵심 흐름**: 프로젝트 추가 유도 CTA 또는 `[필터 초기화]`(`Escape`) 안내 표시.
+- **연관 핵심 파일**: `src/components/board/RadarBoardView.tsx`
+- **성능·UX 불변식**: 불필요한 카드 DOM 0개.
+
+### `S2-2` Project Pulse Dock
+- **진입 트리거**: Radar 모드 상단 도크 클릭 또는 `Alt+0..9`
+- **핵심 흐름**: 프로젝트별 실행 중/대기/완료 펄스 카운트 표시 및 클릭·단축키로 단일 프로젝트 필터링(`Esc`로 전체 복귀).
+- **연관 핵심 파일**: `src/components/board/RadarProjectDock.tsx`
+- **성능·UX 불변식**: `computedStructureToken` 기반 `WeakMap` 캐시로 280ms 프리뷰 틱에서 O(1) 히트.
+
+### `S2-3` Project Nest / Solo / ROOT 카드 그룹
+- **진입 트리거**: Radar 좌측 네비게이션 패인
+- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시.
+- **연관 핵심 파일**: `src/components/board/RadarProjectNest.tsx`, `src/components/board/RadarBoardView.tsx`
+- **성능·UX 불변식**: 프로젝트별 독립 `React.memo` 격리.
+
+### `S2-4` PR Auto-Review 전용 Nest
+- **진입 트리거**: 진행 중·완료된 팀 자동 PR 리뷰 세션 존재 시 자동 분리 표시
+- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지.
+- **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarBoardView.tsx`
+- **성능·UX 불변식**: 변경 없는 원본 `lane` 참조 보존 및 빈 상태 `EMPTY_AUTO_REVIEW_ITEMS` 상수 재사용.
+
+### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환
+- **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경
+- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장.
+- **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
+- **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드.
+
+### `S2-6` 다중 정리 (Bulk Select & Batch Teardown)
+- **진입 트리거**: Radar 다중 선택 모드 진입 → 워크트리 체크 → `[일괄 삭제]`
+- **핵심 흐름**: `BatchTeardownModal`에서 `force`/`delete_branch` 옵션 선택 후 `teardown_worktrees_batch`로 병렬 비동기 삭제.
+- **연관 핵심 파일**: `src/components/modals/BatchTeardownModal.tsx`, `src-tauri/src/commands/worktrees.rs`
+- **성능·UX 불변식**: 삭제 시 `file_index`/`symbol_index` Evict 및 `pruneTabSplits` 동시 정리.
+
+### `S2-7` 좌우 패인 리사이즈 & 0ms Glance Stage
+- **진입 트리거**: Radar 중앙 분할선 드래그 / 드로어 닫힌 상태에서 워크트리 선택
+- **핵심 흐름**: 드로어 미오픈 시 우측에 `RadarGlanceStage`가 선택 워크트리의 최근 프리뷰·세션 목록·빠른 액션을 0ms로 표시. 분할선 드래그 시 `navPaneRef` DOM 직접 조작 후 `pointerup` 1회 커밋.
+- **연관 핵심 파일**: `src/components/board/RadarBoardView.tsx`, `src/components/board/RadarGlanceStage.tsx`
+- **성능·UX 불변식**: 60fps 드래그 중 React 리렌더 0회. `WeakMap` + 좁은 셀렉터 구독.
+
+### `S2-8` 독립 Shell Tray & 컨텍스트 메뉴
+- **진입 트리거**: 독립 Shell 트레이 클릭 / 카드 우클릭 또는 `Alt+Enter`
+- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, VS Code, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색.
+- **연관 핵심 파일**: `src/components/board/WorktreeContextMenu.tsx`, `src/components/modals/StandaloneShellFavoriteModal.tsx`
+- **성능·UX 불변식**: `Escape` 최상위 우선순위로 닫힘.
+
+---
+
+## Phase 3: Attention Queue 4-Tier 인박스
+
+### `S3-1` 4-Tier 우선순위 할 일 인박스 (`AttentionBoard` / `SessionCard`)
+- **진입 트리거**: `Ctrl+2` 또는 좌측 레일 Queue 아이콘
+- **핵심 흐름**: 전체 세션을 `Needs Attention`(권한/질문/에러) → `Done`(완료) → `Running`(진행 중) → `Idle`(유휴, 접기 가능) 4단계 버킷으로 정렬. `↑↓`/`jk`/`Enter`로 즉시 터미널 부착 및 빠른 답장.
+- **연관 핵심 파일**: `src/components/attention/AttentionBoard.tsx`, `src/components/attention/SessionCard.tsx`, `src/workers/dashboardLogic.ts`
+- **성능·UX 불변식**: `AttentionBoard`는 boolean `hasNoProjects`만 구독. `SessionCard` 1-entry `resolveAttachedTarget` 캐시.
+
+---
+
+## Phase 4: 하이브리드 터미널 드로어 & Split Shell
+
+### `S4-1` 터미널 드로어 열기 · 빈 상태 · 리사이즈
+- **진입 트리거**: 카드 클릭/`Enter`, `Ctrl+\`` 토글, `Ctrl+\` 또는 `Alt+Esc` 분리
+- **핵심 흐름**: 우측 `AttachedTerminalDrawer`가 열리며 마지막 선택 세션 자동 부착. 경계 드래그로 너비 조절.
+- **연관 핵심 파일**: `src/components/terminal/AttachedTerminalDrawer.tsx`, `src/App.tsx`
+- **성능·UX 불변식**: `React.lazy` 단일 XTerm+WebGL 인스턴스 재사용(세션 전환 0ms). Full↔Companion 전환 시 30초 CSS-hidden 유예 후 언마운트.
+
+### `S4-2` 워크스페이스 탭 & 프리셋 바
+- **진입 트리거**: 드로어 상단 탭 클릭, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Ctrl+Shift+T`(+Shell), `Ctrl+Shift+A`(+AI 세션)
+- **핵심 흐름**: 동일 워크트리 내 여러 AI/Shell 세션을 탭으로 전환하고, 원클릭 빠른 프롬프트/프리셋 전송.
+- **연관 핵심 파일**: `src/hooks/useDrawerWorkspaceSlots.ts`, `src/components/terminal/AttachedTerminalDrawer.tsx`
+- **성능·UX 불변식**: `computedStructureToken` 기반 `WeakMap` 캐시로 중복 `buildWorkspaceTabSlots` 호출 제거.
+
+### `S4-3` 세로/가로 배타적 Shell 분할 (`SplitShellPane`)
+- **진입 트리거**: `Ctrl+Shift+S`(세로 분할) / `Ctrl+Shift+H`(가로 분할) / `Alt+Arrow`(Primary↔Split 포커스 전환)
+- **핵심 흐름**: 주 AI 세션 옆/아래에 보조 Shell 터미널을 배타적으로 분할하고 분할 비율을 `localStorage`에 영속화.
+- **연관 핵심 파일**: `src/components/terminal/SplitShellPane.tsx`, `src/utils/terminalSplit.ts`
+- **성능·UX 불변식**: Split Scrollback `5,000~10,000` 제한, 워크트리 삭제 시 `pruneTabSplits` 자동 정리.
+
+### `S4-4` XTerm 스트리밍 · Reveal Gate · IME · WebGL
+- **진입 트리거**: 세션 부착 시 바이너리 `tauri::ipc::Channel` 스트리밍 시작
+- **핵심 흐름**: 초기 256KB 버스트 + `Reveal Gate`로 깜빡임 없는 화면 표시, 한글 IME 조합 및 `Shift+Enter` 줄바꿈 안전 처리, 드래그 복사 시 `onSelectionChange` 억제.
+- **연관 핵심 파일**: `src/hooks/useXtermSession.ts`, `src/utils/xtermInteraction.ts`, `src/utils/xtermRevealGate.ts`, `src/utils/xtermImeShiftEnter.ts`, `src-tauri/src/commands/attach.rs`
+- **성능·UX 불변식**: O(1) 헤드 커서 dequeue(`writeQueueHeadRef`), `inFlightWritesRef < 2` 백프레셔 게이트, 프레임당 128KB 청크 캡, 200ms 워치독.
+
+---
+
+## Phase 5: Zen(놈팽이) 모드 · Time to Chill · Recap
+
+### `S5-1` Zen 상단바 & 탭 전환
+- **진입 트리거**: `Ctrl+3` 또는 좌측 레일 Zen 아이콘
+- **핵심 흐름**: `Inbox`(결재) / `Dispatch`(출동) 전환, 완료 건수 배지 및 Daily Recap 버튼 제공.
+- **연관 핵심 파일**: `src/components/zen/ZenModeView.tsx`
+- **성능·UX 불변식**: `worktreeMeta` 불필요 구독 제거, `computedStructureToken` 캐시 활용.
+
+### `S5-2` Zen Inbox Hero Card 결재
+- **진입 트리거**: Zen `Inbox` 탭 (대기 결재 항목 존재 시)
+- **핵심 흐름**: 가장 시급한 세션 1건을 `ZenHeroCard`로 집중 표시. `Ctrl+Enter` 승인/답장, `Ctrl+N`/`Ctrl+Right` 스킵, `Ctrl+Left` 이전 카드.
+- **연관 핵심 파일**: `src/components/zen/ZenHeroCard.tsx`, `src/utils/zenQueue.ts`
+- **성능·UX 불변식**: 레버/틸트 인터랙션은 `ref` 기반 DOM 직접 제어.
+
+### `S5-3` Zen Dispatch 3-Step 고용·배정
+- **진입 트리거**: `Ctrl+Shift+D` 또는 Zen `Dispatch` 탭
+- **핵심 흐름**: 1단계 프로젝트 선택 → 2단계 액션 선택 → 3단계 워커(몬스터 페르소나) 검색(`Ctrl+F`/`Ctrl+Up`)·배정. `Escape`로 단계별 역행.
+- **연관 핵심 파일**: `src/components/zen/ZenDispatchView.tsx`, `src/components/zen/ZenWorkerSearchBar.tsx`, `src/utils/zenDispatch.ts`
+- **성능·UX 불변식**: 검색바 닫힘 시 계산 스킵 + 결과 30건 상한.
+
+### `S5-4` All Clear / Time to Chill (Classic & Scenic)
+- **진입 트리거**: Zen Inbox 처리 대기 0건 도달
+- **핵심 흐름**: 실행 중 미션 요약 카드(`ZenRunningMissionCard`)와 함께 휴식 화면(`Classic` / `Scenic`) 표시.
+- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/utils/zenChillOverview.ts`
+- **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트).
+
+### `S5-5` 2D 픽셀/사진 배경 & Chill 사운드
+- **진입 트리거**: Scenic 배경 선택(`ZenChillBackdropPicker`) 및 사운드 토글
+- **핵심 흐름**: 240×135 픽셀 씬(리조트 해변 등) 또는 사용자 업로드 커스텀 사진(`IndexedDB`) 렌더링 + WebAudio 환경음 재생.
+- **연관 핵심 파일**: `src/components/zen/ZenChillBackdropCanvas.tsx`, `src/utils/zenPixelResortCoast.ts`, `src/utils/zenPixelScenes.ts`, `src/utils/zenPhotoStore.ts`, `src/utils/zenChillAudio.ts`
+- **성능·UX 불변식**: `{ alpha: false }`, 야자수 5-상태 오프스크린 캔버스 캐시(1 `drawImage`), 모드 전환 시 이전 캔버스 즉시 해제, BG/정지 모션 시 타이머·오디오 중단.
+
+### `S5-6` Daily Work Recap 모달
+- **진입 트리거**: Zen 상단 Recap 버튼 클릭
+- **핵심 흐름**: 오늘 완료한 작업 이력과 통계를 스냅샷으로 요약 표시.
+- **연관 핵심 파일**: `src/components/zen/ZenRecapModal.tsx`, `src/utils/zenRecap.ts`
+- **성능·UX 불변식**: `React.lazy` 로드, 모달 오픈 시 `matrixLanes` 1회 스냅샷, 일일 200건 저장 상한.
+
+---
+
+## Phase 6: 팀 자동 PR 리뷰 · Track B · 최상위 알림
+
+### `S6-1` Zen Reviews 대시보드
+- **진입 트리거**: `Ctrl+4` / `Ctrl+Shift+R` 또는 좌측 레일 Reviews 아이콘
+- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침.
+- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/utils/zenReviews.ts`, `src-tauri/src/team/poller.rs`
+- **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화.
+
+### `S6-2` Outgoing PR & Push 후 자동 재리뷰
+- **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / 새 커밋 Push 감지(`useAutoRerequestWatcher`)
+- **핵심 흐름**: 팀원 리뷰 코멘트 상태 확인, Push 후 자동 재리뷰 요청 및 카드별 개별 busy 상태 표시.
+- **연관 핵심 파일**: `src/components/zen/ZenOutgoingReviewsColumn.tsx`, `src/hooks/useAutoRerequestWatcher.ts`, `src-tauri/src/team/rereview.rs`
+- **성능·UX 불변식**: 카드별 `cardBusyKey` 격리, 유휴 시 0-alloc 조기 리턴.
+
+### `S6-3` Incoming 자동 리뷰 오케스트레이션
+- **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
+- **핵심 흐름**: 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → 리포트 아카이브 및 GitHub 코멘트 등록 → 완료/실패 모니터링.
+- **연관 핵심 파일**: `src-tauri/src/team/{orchestrator,monitor,reject,report_archive,completion}.rs`
+- **성능·UX 불변식**: `idle_with_report` 미캐시 체크 지수 백오프(`15s→30s→60s`), `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한.
+
+### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
+- **진입 트리거**: `[수동 리뷰 요청]` 버튼(`ManualPrReviewModal`) 또는 내 PR Push 감지 시 하단 `PrReviewPromptBar`
+- **핵심 흐름**: Track B 3단계 검증 게이트 통과 시 1회성 리뷰 요청 바 노출(`prompted_pr_keys.json` 최대 500건 영속화로 중복 방지).
+- **연관 핵심 파일**: `src/components/team/PrReviewPromptBar.tsx`, `src/components/team/ManualPrReviewModal.tsx`, `src/hooks/useTrackBPrDetector.ts`, `src-tauri/src/team/author.rs`
+- **성능·UX 불변식**: `PromptedPrStore::persist`는 `spawn_blocking` 원자적 쓰기.
+
+### `S6-5` 리뷰어 선택 & 3-Tier 모델 피커 모달
+- **진입 트리거**: PR 리뷰 요청 또는 리뷰어 교체 클릭
+- **핵심 흐름**: 팀원 목록 조회(본인·봇 제외, 최대 5명) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송.
+- **연관 핵심 파일**: `src/components/team/ReviewerPickerModal.tsx`, `src-tauri/src/team/reviewers.rs`
+- **성능·UX 불변식**: `React.lazy` 로드.
+
+### `S6-6` 풀-폭 팀 리뷰 세부 설정 워크스페이스
+- **진입 트리거**: `ZenReviewsView` 내 `[세부 설정]` 클릭
+- **핵심 흐름**: 프롬프트 템플릿, 3-Tier 모델 매핑, 감시 레포(`extra_watched_repos` 최대 32개) 편집 및 저장. `Escape`로 대시보드 복귀.
+- **연관 핵심 파일**: `src/components/zen/ZenReviewSettingsWorkspace.tsx`, `src-tauri/src/store/team_settings.rs`
+- **성능·UX 불변식**: 설정 변경 시에만 저장 활성화.
+
+### `S6-7` 최상위 리뷰 코멘트 / 1시간 타임아웃 알림 모달
+- **진입 트리거**: `useReviewCommentNotifier` / `useAutoReviewTimeoutNotifier` 이벤트 감지
+- **핵심 흐름**: 현재 뷰와 무관하게 최상위(`z-[100]` / `z-[105]`) 팝업 표시. 코멘트 알림에서 매칭 워크트리로 즉시 수정 프롬프트 전송 가능.
+- **연관 핵심 파일**: `src/components/team/ReviewCommentAlertModal.tsx`, `src/components/team/AutoReviewTimeoutAlertModal.tsx`, `src/App.tsx` (`AppAlerts`)
+- **성능·UX 불변식**: 알림 0건 시 `AppAlerts` 조건부 언마운트(훅 0개).
+
+---
+
+## Phase 7: 팔레트 · 검색 · 내장 뷰어 · 관리 모달 · Settings
+
+### `S7-1` Command Palette
+- **진입 트리거**: `Ctrl+K`
+- **핵심 흐름**: 모든 주요 액션(뷰 전환, 프로젝트 추가, 설정, 터미널 제어 등)을 퍼지 검색으로 즉시 실행.
+- **연관 핵심 파일**: `src/components/modals/CommandPalette.tsx`
+- **성능·UX 불변식**: 닫힘 시 언마운트.
+
+### `S7-2` Quick File Search (`Ctrl+P`)
+- **진입 트리거**: `Ctrl+P`
+- **핵심 흐름**: 포커스된 프로젝트/워크트리의 Rust `FileIndexStore`에서 Fuzzy/Glob/Regex 파일 검색 → 선택 시 Code/Markdown 뷰어 오픈.
+- **연관 핵심 파일**: `src/components/modals/QuickFileModal.tsx`, `src/hooks/useFileIndexWarmup.ts`, `src-tauri/src/store/file_index.rs`
+- **성능·UX 불변식**: `React.lazy`, `FileIndexStore` `AtomicU64` + 공유 `read()` 락, `QuickFileModal` 원시 `useEffect` 의존성.
+
+### `S7-3` Workspace 전체 텍스트/정규식 검색 (`Ctrl+Shift+F`)
+- **진입 트리거**: `Ctrl+Shift+F`
+- **핵심 흐름**: Rust 비동기 `git grep --threads=4 --column`(+ PCRE 폴백, `kill_on_drop`)으로 초고속 검색 후 `@tanstack/react-virtual` 가상 리스트 표시 → 클릭 시 해당 파일·줄로 Code Viewer 점프.
+- **연관 핵심 파일**: `src/components/modals/WorkspaceSearchModal.tsx`, `src-tauri/src/commands/files.rs`
+- **성능·UX 불변식**: `React.lazy`, `z-[60]`, 가상 스크롤로 수천 건 결과도 60fps 유지.
+
+### `S7-4` Code Viewer & AST 심볼 점프
+- **진입 트리거**: Quick File / Workspace Search / Diff에서 코드 파일 선택
+- **핵심 흐름**: 구문 강조 코드 뷰어 + `Ctrl+Click` `tree-sitter` AST 심볼 정의 점프 + 탐색 히스토리 뒤로/앞으로 + 문서 내 검색(`Ctrl+F`).
+- **연관 핵심 파일**: `src/components/modals/CodeViewerModal.tsx`, `src/components/modals/codeViewer/CodeViewerBody.tsx`, `src/utils/codeHighlighter.ts`, `src-tauri/src/symbols/{store,indexer,ranking}.rs`
+- **성능·UX 불변식**: `React.lazy`, LRU 2,000줄 하이라이트 캐시, `charCodeAt` 토크나이저, Rust `SymbolIndexStore` `AtomicU64` 공유 `read()` 락 + `tokio::fs::metadata` + dirty 500파일 상한 + RAM 최대 2프로젝트 LRU.
+
+### `S7-5` Markdown Viewer & Mermaid 다이어그램
+- **진입 트리거**: `.md` 파일 선택
+- **핵심 흐름**: GFM 마크다운 + KaTeX 수식 + 로컬 상대 이미지 안전 Data URL(8MB 제한) + Mermaid 다이어그램 렌더링/라이트박스 줌 + 문서 내 검색(`Ctrl+F`).
+- **연관 핵심 파일**: `src/components/modals/MarkdownViewerModal.tsx`, `src/components/modals/markdownViewer/MermaidBlock.tsx`, `src/utils/markdownFind.ts`
+- **성능·UX 불변식**: `React.lazy`, Mermaid SVG 캐시 32건/4MB 상한, `TreeWalker` `FILTER_REJECT` 서브트리 스킵 + O(1) 활성 마크 토글.
+
+### `S7-6` Diff · Project · Worktree · Session · Shell 관리 모달군
+- **진입 트리거**: 컨텍스트 메뉴 / 버튼 / 단축키
+- **핵심 흐름**: `DiffPreviewModal`, `ProjectModal`, `CreateWorktreeModal`, `EditWorktreeModal`, `LaunchSessionModal`, `TeardownModal`, `StandaloneShellFavoriteModal`을 통한 CRUD 및 세션 기동.
+- **연관 핵심 파일**: `src/components/modals/{DiffPreview,Project,CreateWorktree,EditWorktree,LaunchSession,Teardown,StandaloneShellFavorite}Modal.tsx`
+- **성능·UX 불변식**: 비빈도 모달 `React.lazy`, `LaunchSessionModal` 원시 `liveShellCount` 셀렉터.
+
+### `S7-7` 4-탭 Settings 모달
+- **진입 트리거**: 좌측 레일/상단바 설정 아이콘
+- **핵심 흐름**: 외관(4-Theme, UI 줌), 일반/성능(Scrollback, Attach History, 성능 HUD 토글), Gemini 브릿지, 팀 자동 리뷰 연결 설정.
+- **연관 핵심 파일**: `src/components/modals/SettingsModal.tsx`, `src/components/modals/settings/PerformanceSettingsSection.tsx`
+- **성능·UX 불변식**: `React.lazy`, 원시 `teamState` 구독, FE↔BE 성능 상수 1:1 일치.
+
+---
+
+## Phase 8: Companion Rail 모핑 & 30초 드로어 유예
+
+### `S8-1` Full ↔ Companion 창 모핑 & 30초 드로어 유예
+- **진입 트리거**: `Ctrl+Shift+M` 또는 상단바 Companion 토글
+- **핵심 흐름**: `window_toggle_companion_size`가 `window_mode_lock` + 단일 `SetWindowPos`로 좁은 사이드 레일 창으로 원자적 전환. 전환 시 열려 있던 `AttachedTerminalDrawer`는 30초간 CSS-hidden 유지(빠른 복귀 0ms) 후 언마운트(RAM 100% 회수).
+- **연관 핵심 파일**: `src/hooks/useCompanionWindowMode.ts`, `src/App.tsx`, `src/utils/companionLayout.ts`, `src-tauri/src/commands/system.rs`
+- **성능·UX 불변식**: `CompanionRailView` `React.lazy`, 멀티모니터 경계 안전 클램핑.
+
+### `S8-2` Companion NOW / ACTIVE / REVIEWS / Quick Dispatch
+- **진입 트리거**: Companion 모드 활성 시
+- **핵심 흐름**: 최우선 처리 카드(`NOW`), 실행 중 미니 리스트(`ACTIVE`), 리뷰 요약, 빠른 출동 바 제공. `Ctrl+N`이나 뷰 단축키 시 Full 모드로 자동 확장.
+- **연관 핵심 파일**: `src/components/rail/{CompanionRailView,CompanionNowCard,CompanionActiveList,CompanionQuickDispatchBar}.tsx`
+- **성능·UX 불변식**: `liveDigest !== undefined` 가드, 리스트 행 `React.memo`.
+
+---
+
+## Phase 9: 백그라운드/모니터 OFF 절전 · Living Pill · 감시 훅
+
+### `S9-1` 백그라운드 · 모니터 OFF · 5분 AFK 절전
+- **진입 트리거**: 창 숨김/최소화, Win32 `GUID_CONSOLE_DISPLAY_STATE`(모니터 OFF), `WTS_SESSION_LOCK`(잠금), 5분 무입력 AFK
+- **핵심 흐름**: `:root[data-jjdr-idle="true"]` 적용(CSS 무한 애니메이션 정지), 백엔드 폴링 `8s → 30s`, XTerm `cursorBlink` 정지 및 300ms 저빈도 플러시, Chill 오디오/캔버스 일시정지. 복귀 시 3초 쿨다운으로 스파이크 방지.
+- **연관 핵심 파일**: `src/App.tsx` (`AppSyncControllers`), `src/hooks/useXtermSession.ts`, `src-tauri/src/commands/window_bounds.rs`
+- **성능·UX 불변식**: AFK 리스너 5초 스로틀, 절전 중 CPU 사용률 최소화.
+
+### `S9-2` Living Pill 항상 위 오버레이 (`?overlay=1`)
+- **진입 트리거**: 메인 창이 가려지거나 최소화된 상태에서 긴급/완료 이벤트 발생 (`useLivingPillSync`)
+- **핵심 흐름**: 투명 항상 위 보조 WebView2(`bg-overlay`)가 우하단 등에 `pill` 형태로 등장, 클릭 시 메인 창 포커스 또는 직접 답장(`overlay_quick_reply`). 숨김 후 5분 유휴 시 보조 WebView2 자동 파괴(`schedule_overlay_idle_destroy`).
+- **연관 핵심 파일**: `src/components/overlay/BgOverlayToast.tsx`, `src/hooks/useLivingPillSync.ts`, `src/utils/bgOverlay.ts`, `src-tauri/src/commands/overlay.rs`
+- **성능·UX 불변식**: `bg_overlay_op_lock` 직렬화, rect 교차 선검사 + 500ms TTL 가시성 캐시, Zero-Blur.
+
+### `S9-3` 백그라운드 감시 훅 5종 (`AppSyncControllers`)
+- **진입 트리거**: 앱 실행 중 상시 백그라운드 동작
+- **핵심 흐름**: `useHerdrSync`(실시간 이벤트 배치), `useDashboardWorkerSync`(Web Worker `compute_delta` / `patch_previews` / 30초 `tick_elapsed`), `useFileIndexWarmup`(포커스 450ms 디바운스 워밍), `useTrackBPrDetector`, `useAutoRerequestWatcher` + 알림 훅 2종이 `App` 리렌더 없이 동작.
+- **연관 핵심 파일**: `src/App.tsx`, `src/hooks/{useHerdrSync,useDashboardWorkerSync,useFileIndexWarmup,useTrackBPrDetector,useAutoRerequestWatcher,useReviewCommentNotifier,useAutoReviewTimeoutNotifier}.ts`
+- **성능·UX 불변식**: 모두 명령형 `useAppStore.subscribe` 사용(비활성 기능 0-cost 스킵), `AppSyncControllers` 리렌더 0회.
+
+---
+
+## Deprecated Scenarios (폐기된 시나리오 이력)
+
+> 삭제된 시나리오의 ID는 절대 재사용하지 않고 아래 표로 이관하여 과거 테스트 결과·커밋 이력과의 참조 무결성을 유지합니다.
+
+| 폐기 ID | 기존 시나리오명 | 폐기일 | 사유 / 대체 ID |
+| :---: | :--- | :---: | :--- |
+| *(현재 없음)* | — | — | — |

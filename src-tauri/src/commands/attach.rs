@@ -288,7 +288,7 @@ pub async fn attach_terminal(
 }
 
 fn send_binary_chunk(on_data: &Channel<InvokeResponseBody>, buf: &mut Vec<u8>) -> bool {
-    let payload = std::mem::take(buf);
+    let payload = std::mem::replace(buf, Vec::with_capacity(STEADY_STREAM_CHUNK_LIMIT));
     on_data.send(InvokeResponseBody::Raw(payload)).is_ok()
 }
 
@@ -346,7 +346,8 @@ pub async fn write_terminal_input(
                 }
             }
         } else {
-            for ch in unwrapped.chars() {
+            // Bound non-bracketed paste char scan under mutex to prevent stalling on multi-KB pastes
+            for ch in unwrapped.chars().take(512) {
                 if ch == '\r' || ch == '\n' {
                     if *count > 0 {
                         submitted_non_empty_prompt = true;

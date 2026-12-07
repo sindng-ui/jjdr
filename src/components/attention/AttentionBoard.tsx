@@ -10,7 +10,7 @@ export const AttentionBoard = React.memo(function AttentionBoard() {
   const byBucket = useAppStore((s) => s.computed.byBucket);
   const total = useAppStore((s) => s.computed.counts.total);
   const globalTotal = useAppStore((s) => s.computed.globalCounts.total);
-  const projects = useAppStore((s) => s.projects);
+  const hasNoProjects = useAppStore((s) => s.projects.length === 0);
 
   const idleCollapsed = useUiStore((s) => s.idleCollapsed);
   const toggleIdleCollapsed = useUiStore((s) => s.toggleIdleCollapsed);
@@ -55,7 +55,7 @@ export const AttentionBoard = React.memo(function AttentionBoard() {
             >
               Reset Filters ({globalTotal})
             </button>
-          ) : projects.length === 0 ? (
+          ) : hasNoProjects ? (
             <button
               onClick={() => setProjectModalProject("new")}
               className="jjdr-primary-btn px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"

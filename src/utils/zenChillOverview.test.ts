@@ -361,4 +361,43 @@ describe("zenChillOverview", () => {
     ]);
     expect(summary.active[0].linkedWorkingSession?.address).toBe("term-my-1");
   });
+
+  it("preserves mission and ClassifiedWorkingItem references for unchanged sessions across 280ms preview ticks", () => {
+    const sStable = makeSession({
+      address: "term-stable",
+      worktreePath: "k:/repo/wt-stable",
+      branch: "feat/stable",
+    });
+    const sChanging1 = makeSession({
+      address: "term-changing",
+      worktreePath: "k:/repo/wt-changing",
+      branch: "feat/changing",
+      previewLines: ["step 1"],
+    });
+    const sChanging2 = { ...sChanging1, previewLines: ["step 2"] };
+
+    const common = {
+      worktreeMeta: {},
+      autoMissionByWorktree: {},
+      autoReviewJobs: [],
+      autoReviewJobsByWorktree: {},
+      authoredReviewsByPr: {},
+      authoredReviewsByBranch: {},
+    };
+
+    const first = classifyChillWorkingSessions({
+      ...common,
+      runningCards: [sStable, sChanging1],
+    });
+    const second = classifyChillWorkingSessions({
+      ...common,
+      runningCards: [sStable, sChanging2],
+    });
+
+    const stable1 = first.other.find((i) => i.session.address === "term-stable");
+    const stable2 = second.other.find((i) => i.session.address === "term-stable");
+    expect(stable1).toBeDefined();
+    expect(stable2).toBe(stable1);
+    expect(stable2?.mission).toBe(stable1?.mission);
+  });
 });

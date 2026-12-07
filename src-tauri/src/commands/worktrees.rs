@@ -427,8 +427,8 @@ pub async fn teardown_worktrees_batch(
                         &repo_path,
                         &it.worktree_path,
                         it.branch_name.as_deref(),
-                        it.delete_branch,
                         it.force,
+                        it.delete_branch,
                     )
                     .await;
                     file_index_c.evict_worktree(&project_id, &norm_wt).await;

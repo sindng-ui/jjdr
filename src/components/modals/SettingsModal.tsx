@@ -78,11 +78,12 @@ export const SettingsModal = React.memo(function SettingsModal() {
   const radarNavWidthPx = useUiStore((s) => s.radarNavWidthPx);
   const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
   const showToast = useUiStore((s) => s.showToast);
-  const current = useAppStore((s) => s.settings);
-  const teamSnapshot = useAppStore((s) => s.teamSnapshot);
+  const teamState = useAppStore((s) => s.teamSnapshot?.state ?? "disabled");
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("appearance");
-  const [draft, setDraft] = useState<AppSettings>(current);
+  const [draft, setDraft] = useState<AppSettings>(() =>
+    useAppStore.getState().settings
+  );
   const bodyScrollRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
 
@@ -241,11 +242,11 @@ export const SettingsModal = React.memo(function SettingsModal() {
   };
 
   const teamDotColor =
-    teamSnapshot?.state === "active"
+    teamState === "active"
       ? "var(--ready-fg)"
-      : teamSnapshot?.state === "paused"
+      : teamState === "paused"
       ? "var(--warn-fg)"
-      : teamSnapshot?.state === "error"
+      : teamState === "error"
       ? "var(--action-fg)"
       : "var(--text-faint)";
 
@@ -327,7 +328,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ background: teamDotColor }}
-                          title={`GitHub Auto-Review: ${teamSnapshot?.state ?? "disabled"}`}
+                          title={`GitHub Auto-Review: ${teamState}`}
                         />
                       )}
                     </div>

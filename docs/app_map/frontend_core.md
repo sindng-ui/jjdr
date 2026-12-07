@@ -85,6 +85,7 @@
 | `src/utils/companionLayout.ts` | Companion Rail 창 폭 히스테리시스 판정, Companion/Full 양방향 창 위치·크기·최대화 스냅샷 및 모드별 항상 위(`alwaysOnTop`) 영속화 순수 유틸 (+ `companionLayout.test.ts`) | `COMPANION_ENTER_WIDTH_PX`, `COMPANION_EXIT_WIDTH_PX`, `SavedWindowBounds`, `resolveCompanionMode`, `clampFullWindowSize`, `clampCompanionWindowBounds`, `readSavedFullWindowBounds`, `writeSavedFullWindowBounds`, `readSavedCompanionWindowBounds`, `writeSavedCompanionWindowBounds`, `readSavedAlwaysOnTop`, `writeSavedAlwaysOnTop` |
 | `src/utils/sessionAck.ts` | Zen/Radar 공용 `완료 확인(도장 찍기)` 헬퍼 (`acknowledgeSession`, Gemini/Auto-Review ack, Zen 스탬프·Recap·카운터·SFX 통합 처리) | `computeSessionReadyStamp`, `acknowledgeReadySession`, `AcknowledgeReadySessionOptions`, `AcknowledgeReadySessionResult` |
 | `src/utils/shellFavorites.ts` | 독립 Shell 즐겨찾기 경로 정규화, 중복 방지, 기본 별칭 추출 및 50개 상한 CRUD 순수 유틸 (+ `shellFavorites.test.ts`) | `MAX_SHELL_FAVORITES`, `normalizeFavoritePathKey`, `deriveDefaultFavoriteLabel`, `normalizeShellFavorites`, `isSameFavoritePath`, `addShellFavorite`, `updateShellFavorite`, `removeShellFavorite` |
+| `src/utils/perfMetrics.ts` | 비활성 시 0-cost 런타임 성능 지표 수집기(링버퍼 30샘플, `applyBatch` Hz, Worker 왕복 지연, XTerm 백로그, JS Heap + `perfMetrics.test.ts`) | `isPerfHudActive`, `setPerfHudActive`, `recordApplyBatch`, `recordWorkerRoundTrip`, `recordXtermMetrics`, `getPerfMetricsSnapshot`, `resetPerfMetrics` |
 
 ---
 
@@ -106,4 +107,5 @@
 | `src/components/shared/HerdrHealthBanner.tsx` | `herdr-core` 연결 장애 안내 & 재연결 배너 | `HerdrHealthBanner` |
 | `src/components/shared/AppErrorBoundary.tsx` | 루트/터미널 드로어 이중 격리 Zero-Blur React ErrorBoundary (`[진단 복사]`·`[화면 복구]`·`[앱 새로고침]`) | `AppErrorBoundary` |
 | `src/components/shared/StartupSplash.tsx` | 초기 Hydration + `herdr-core` 첫 스냅샷 판정 완료 전 표시되는 초경량 Zero-Blur 시작 스플래시 및 공용 Zen 마스코트 브랜드 아이콘(`BrandMascotIcon`) | `StartupSplash`, `BrandMascotIcon` |
+| `src/components/shared/PerfProfilerHud.tsx` | `React.lazy` Zero-Blur 우하단 실시간 성능 프로파일러 HUD (`Ctrl+Shift+Alt+P` / Settings 토글, 닫힘 시 0-cost, Worker·스토어·JS Heap·Rust `RuntimePerfStats` 실시간 표시) | `PerfProfilerHud` |
 | `src/components/layout/TopStatusBar.tsx` | 프레임리스 통합 타이틀바 + `BrandMascotIcon`, 글로벌 카운터 캡슐 + `AutoApproveTogglePill`, Next Action, 그룹 필터, `Ctrl+F` 검색창 + 우측 `Files (Ctrl+P)`/`Grep (Ctrl+Shift+F)`, 3단 뷰 토글(`Radar`/`Queue`/`Zen`), 100% 아닐 때 UI 배율 리셋 칩(`110%`), 새 버전 배지(`vX.Y.Z`), Palette/Settings | `TopStatusBar` |

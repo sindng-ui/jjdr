@@ -9,6 +9,7 @@ import {
 } from "../utils/performanceSettings";
 import type {
   AppSettings,
+  AutoReviewJob,
   DashboardWorkerResult,
   EnrichedSession,
   HerdrHealth,
@@ -16,9 +17,13 @@ import type {
   MatrixWorktreeCell,
   PromptPreset,
   ReviewRequestWithAssignments,
+  TeamStatusSnapshot,
   WorktreeCardMeta,
 } from "../types/domain";
-import type { PreviewDeltaEntry } from "../workers/dashboardIncremental";
+import type {
+  ElapsedDeltaEntry,
+  PreviewDeltaEntry,
+} from "../workers/dashboardIncremental";
 import {
   createDefaultTeamSettings,
   normalizeTeamSettings,
@@ -49,6 +54,88 @@ export function capRecordEntries<T>(
     out[k] = map[k];
   }
   return out;
+}
+
+export function isSameTeamSnapshot(
+  a: TeamStatusSnapshot | null,
+  b: TeamStatusSnapshot | null
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.enabled === b.enabled &&
+    a.state === b.state &&
+    a.github_id === b.github_id &&
+    a.watched_repos.length === b.watched_repos.length &&
+    a.watched_repos.every((r, i) => r === b.watched_repos[i]) &&
+    a.poll_interval_secs === b.poll_interval_secs &&
+    a.etag_hit_count === b.etag_hit_count &&
+    a.total_poll_requests === b.total_poll_requests &&
+    a.rate_limit_remaining === b.rate_limit_remaining &&
+    a.last_poll_ms === b.last_poll_ms &&
+    a.last_error === b.last_error
+  );
+}
+
+export function isSameAutoReviewJobs(
+  a: AutoReviewJob[],
+  b: AutoReviewJob[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.request_id !== y.request_id ||
+      x.phase !== y.phase ||
+      x.updated_ms !== y.updated_ms ||
+      x.terminal_address !== y.terminal_address ||
+      x.report_path !== y.report_path ||
+      x.last_error !== y.last_error ||
+      x.resume_attempts !== y.resume_attempts ||
+      x.completion_evidence !== y.completion_evidence ||
+      x.fallback_used !== y.fallback_used ||
+      x.requested_tier !== y.requested_tier
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isSameAuthoredReviews(
+  a: ReviewRequestWithAssignments[],
+  b: ReviewRequestWithAssignments[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.request.request_id !== y.request.request_id ||
+      x.request.pr_number !== y.request.pr_number ||
+      x.request.head_sha !== y.request.head_sha ||
+      x.request.updated_ms !== y.request.updated_ms ||
+      x.assignments.length !== y.assignments.length
+    ) {
+      return false;
+    }
+    for (let j = 0; j < x.assignments.length; j++) {
+      const xa = x.assignments[j];
+      const ya = y.assignments[j];
+      if (
+        xa.reviewer_id !== ya.reviewer_id ||
+        xa.status !== ya.status ||
+        xa.requested_tier !== ya.requested_tier ||
+        xa.updated_ms !== ya.updated_ms
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function isSameHealth(a: HerdrHealth, b: HerdrHealth): boolean {
@@ -267,6 +354,101 @@ export function applyPreviewDeltaToComputed(
     byBucket.ready === prev.byBucket.ready &&
     byBucket.running === prev.byBucket.running &&
     byBucket.idle === prev.byBucket.idle;
+
+  let lanesChanged = false;
+  const matrixLanes: MatrixProjectLane[] = prev.matrixLanes.map((lane) => {
+    let cellsChanged = false;
+    const nextCells: MatrixWorktreeCell[] = lane.cells.map((cell) => {
+      const nextSessions = mapList(cell.sessions);
+      if (nextSessions === cell.sessions) return cell;
+      cellsChanged = true;
+      return { ...cell, sessions: nextSessions };
+    });
+    if (!cellsChanged) return lane;
+    lanesChanged = true;
+    return { ...lane, cells: nextCells };
+  });
+
+  if (
+    allSessions === prev.allSessions &&
+    sessions === prev.sessions &&
+    sameByBucket &&
+    !lanesChanged &&
+    unassignedSessions === prev.unassignedSessions
+  ) {
+    return prev;
+  }
+
+  return {
+    allSessions,
+    sessions,
+    byBucket: sameByBucket ? prev.byBucket : byBucket,
+    matrixLanes: lanesChanged ? matrixLanes : prev.matrixLanes,
+    unassignedSessions,
+    counts: prev.counts,
+    globalCounts: prev.globalCounts,
+    groups: prev.groups,
+  };
+}
+
+/**
+ * Applies a compact `elapsed_delta` patch from the 30s tick timer onto `prev`,
+ * mutating only sessions whose visible `formatElapsed` or `isStuck` changed.
+ */
+export function applyElapsedDeltaToComputed(
+  prev: DashboardWorkerResult,
+  updates: Record<string, ElapsedDeltaEntry>
+): DashboardWorkerResult {
+  const keys = Object.keys(updates);
+  if (keys.length === 0) return prev;
+
+  const patchedByAddr = new Map<string, EnrichedSession>();
+  const mapSession = (s: EnrichedSession): EnrichedSession => {
+    const u = updates[s.address];
+    if (!u) return s;
+    const cached = patchedByAddr.get(s.address);
+    if (cached) return cached;
+    if (
+      s.elapsedMs === u.elapsedMs &&
+      s.isStuck === u.isStuck &&
+      s.stuckMinutes === u.stuckMinutes
+    ) {
+      return s;
+    }
+    const next: EnrichedSession = {
+      ...s,
+      elapsedMs: u.elapsedMs,
+      isStuck: u.isStuck,
+      stuckMinutes: u.stuckMinutes,
+    };
+    patchedByAddr.set(s.address, next);
+    return next;
+  };
+
+  const mapList = (list: EnrichedSession[]): EnrichedSession[] => {
+    let changed = false;
+    const out = list.map((s) => {
+      const next = mapSession(s);
+      if (next !== s) changed = true;
+      return next;
+    });
+    return changed ? out : list;
+  };
+
+  const allSessions = mapList(prev.allSessions);
+  const sessions = mapList(prev.sessions);
+  const byBucket = {
+    needs_you: mapList(prev.byBucket.needs_you),
+    ready: mapList(prev.byBucket.ready),
+    running: mapList(prev.byBucket.running),
+    idle: mapList(prev.byBucket.idle),
+  };
+  const sameByBucket =
+    byBucket.needs_you === prev.byBucket.needs_you &&
+    byBucket.ready === prev.byBucket.ready &&
+    byBucket.running === prev.byBucket.running &&
+    byBucket.idle === prev.byBucket.idle;
+  const unassignedSessions = mapList(prev.unassignedSessions);
 
   let lanesChanged = false;
   const matrixLanes: MatrixProjectLane[] = prev.matrixLanes.map((lane) => {

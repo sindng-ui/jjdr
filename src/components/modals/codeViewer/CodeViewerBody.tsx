@@ -48,18 +48,30 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
   onOpenDefaultApp,
 }: CodeViewerBodyProps) {
   const lineDigits = Math.max(3, String(lines.length).length);
-  const fileKey = fileData ? `${fileData.path}::${fileData.size_bytes}::${lang}` : "";
-  const highlightCacheRef = useRef<{ fileKey: string; map: Map<number, string> }>({
-    fileKey: "",
+  const MAX_HIGHLIGHT_CACHE = 2_000;
+  const highlightCacheRef = useRef<{
+    linesRef: string[];
+    lang: CodeLanguage;
+    map: Map<number, string>;
+  }>({
+    linesRef: lines,
+    lang,
     map: new Map(),
   });
-  if (highlightCacheRef.current.fileKey !== fileKey) {
-    highlightCacheRef.current = { fileKey, map: new Map() };
+  if (
+    highlightCacheRef.current.linesRef !== lines ||
+    highlightCacheRef.current.lang !== lang
+  ) {
+    highlightCacheRef.current = { linesRef: lines, lang, map: new Map() };
   }
   const getHighlightedLine = (idx: number, rawLine: string): string => {
     const cache = highlightCacheRef.current.map;
     let html = cache.get(idx);
     if (html === undefined) {
+      if (cache.size >= MAX_HIGHLIGHT_CACHE) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
       html = highlightCodeLine(rawLine, lang);
       cache.set(idx, html);
     }

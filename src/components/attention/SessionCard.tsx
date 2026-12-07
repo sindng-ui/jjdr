@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   AlertTriangle,
   Check,
@@ -33,14 +33,40 @@ interface SessionCardProps {
   session: EnrichedSession;
 }
 
+// 1-entry module cache so N mounted SessionCards don't each run normalizePath() on every useUiStore tick
+let cachedAttachedAddr: string | null = null;
+let cachedAttachedTermRef: unknown = null;
+let cachedAttachedProj: string | undefined;
+let cachedAttachedWt = "";
+
+function resolveAttachedTarget(attachedAddress: string): {
+  labeledProj: string | undefined;
+  attachedWt: string;
+} | null {
+  const term = useAppStore.getState().terminals[attachedAddress];
+  if (!term) return null;
+  if (cachedAttachedAddr === attachedAddress && cachedAttachedTermRef === term) {
+    return { labeledProj: cachedAttachedProj, attachedWt: cachedAttachedWt };
+  }
+  cachedAttachedAddr = attachedAddress;
+  cachedAttachedTermRef = term;
+  cachedAttachedProj = term.labels["jjdr.project"];
+  cachedAttachedWt = normalizePath(
+    term.labels["jjdr.worktree"] || term.cwd || ""
+  );
+  return { labeledProj: cachedAttachedProj, attachedWt: cachedAttachedWt };
+}
+
 export const SessionCard = React.memo(function SessionCard({
   session,
 }: SessionCardProps) {
   const cardKey = cardKeyForSession(session);
-  const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
-  const cardMeta = useAppStore(
-    (s) => s.worktreeMeta[normalizePath(session.worktreePath)]
+  const cardWt = useMemo(
+    () => normalizePath(session.worktreePath),
+    [session.worktreePath]
   );
+  const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
+  const cardMeta = useAppStore((s) => s.worktreeMeta[cardWt]);
 
   // Atomic boolean selectors so moving focus or attaching only re-renders the 2 affected cards
   const selected = useUiStore(
@@ -50,19 +76,15 @@ export const SessionCard = React.memo(function SessionCard({
     if (!s.attachedAddress) return false;
     if (s.attachedAddress === session.address) return true;
     // External sessions without a registered project are keyed per-address (`ext::addr`)
-    if (!session.projectId) return false;
-    const term = useAppStore.getState().terminals[s.attachedAddress];
-    if (!term) return false;
-    const labeledProj = term.labels["jjdr.project"];
-    if (labeledProj && labeledProj !== session.projectId) return false;
-    const attachedWt = normalizePath(
-      term.labels["jjdr.worktree"] || term.cwd || ""
-    );
-    const cardWt = normalizePath(session.worktreePath);
+    if (!session.projectId || !cardWt) return false;
+    const target = resolveAttachedTarget(s.attachedAddress);
+    if (!target) return false;
+    if (target.labeledProj && target.labeledProj !== session.projectId) {
+      return false;
+    }
     return (
-      Boolean(attachedWt) &&
-      Boolean(cardWt) &&
-      (attachedWt === cardWt || attachedWt.startsWith(`${cardWt}/`))
+      Boolean(target.attachedWt) &&
+      (target.attachedWt === cardWt || target.attachedWt.startsWith(`${cardWt}/`))
     );
   });
 

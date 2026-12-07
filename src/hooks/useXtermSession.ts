@@ -106,6 +106,8 @@ export function useXtermSession(
   const revealGateRef = useRef<XtermRevealGate | null>(null);
   const inFlightWritesRef = useRef(0);
   const writeQueueRef = useRef<Uint8Array[]>([]);
+  const writeQueueHeadRef = useRef(0);
+  const hadOutputWhileHiddenRef = useRef(false);
   const rafIdRef = useRef<number | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAckRef = useRef<{ gen: number; bytes: number }>({ gen: 0, bytes: 0 });
@@ -168,20 +170,33 @@ export function useXtermSession(
       flushTimerRef.current = null;
     }
     const term = termRef.current;
-    if (!term || writeQueueRef.current.length === 0) return;
+    const queue = writeQueueRef.current;
+    if (!term || writeQueueHeadRef.current >= queue.length) return;
+    // Backpressure gate: wait for xterm parser to drain in-flight writes before feeding another 128KB chunk
+    if (inFlightWritesRef.current >= 2) return;
 
     // Cap per-frame write payload at 128KB so massive attach-history or burst dumps never freeze UI
     const MAX_FRAME_BYTES = 131_072;
     const batch: Uint8Array[] = [];
     let batchBytes = 0;
-    while (writeQueueRef.current.length > 0) {
-      const next = writeQueueRef.current[0];
+    while (writeQueueHeadRef.current < queue.length) {
+      const next = queue[writeQueueHeadRef.current];
       if (batch.length > 0 && batchBytes + next.byteLength > MAX_FRAME_BYTES) {
         break;
       }
-      writeQueueRef.current.shift();
+      writeQueueHeadRef.current += 1;
       batch.push(next);
       batchBytes += next.byteLength;
+    }
+    if (writeQueueHeadRef.current >= queue.length) {
+      queue.length = 0;
+      writeQueueHeadRef.current = 0;
+    } else if (
+      writeQueueHeadRef.current > 64 &&
+      writeQueueHeadRef.current * 2 >= queue.length
+    ) {
+      queue.splice(0, writeQueueHeadRef.current);
+      writeQueueHeadRef.current = 0;
     }
     const merged = concatBytes(batch);
     const consumedLen = merged.byteLength;
@@ -195,12 +210,28 @@ export function useXtermSession(
         term.scrollToBottom();
       }
       reportConsumedBytes(writeGen, consumedLen);
-      const hasPending =
-        writeQueueRef.current.length > 0 || inFlightWritesRef.current > 0;
+      const hasRemaining = writeQueueHeadRef.current < writeQueueRef.current.length;
+      const hasPending = hasRemaining || inFlightWritesRef.current > 0;
       revealGateRef.current?.onWriteParsed(writeGen, hasPending);
+      if (
+        hasRemaining &&
+        inFlightWritesRef.current < 2 &&
+        rafIdRef.current === null &&
+        flushTimerRef.current === null
+      ) {
+        if (document.hidden || bgPausedRef.current) {
+          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
+        } else {
+          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
+        }
+      }
     });
 
-    if (writeQueueRef.current.length > 0) {
+    if (
+      writeQueueHeadRef.current < writeQueueRef.current.length &&
+      inFlightWritesRef.current < 2
+    ) {
       if (document.hidden || bgPausedRef.current) {
         flushTimerRef.current = setTimeout(flushWriteQueue, 300);
       } else {
@@ -212,9 +243,16 @@ export function useXtermSession(
 
   const enqueueBytes = useCallback(
     (bytes: Uint8Array) => {
+      if (document.hidden) {
+        hadOutputWhileHiddenRef.current = true;
+      }
       revealGateRef.current?.onBytesQueued(attachGenRef.current);
       writeQueueRef.current.push(bytes);
-      if (rafIdRef.current === null && flushTimerRef.current === null) {
+      if (
+        inFlightWritesRef.current < 2 &&
+        rafIdRef.current === null &&
+        flushTimerRef.current === null
+      ) {
         // When hidden or in background power-save, coalesce at 300ms (~3.3Hz) to save CPU/GPU
         // while keeping PTY credit flow alive. In foreground, pair rAF with a 200ms watchdog so
         // DWM VSync stalls (monitor power-off without document.hidden) can never deadlock PTY credits.
@@ -365,7 +403,10 @@ export function useXtermSession(
         if (rafIdRef.current !== null) {
           cancelAnimationFrame(rafIdRef.current);
           rafIdRef.current = null;
-          if (flushTimerRef.current === null && writeQueueRef.current.length > 0) {
+          if (
+            flushTimerRef.current === null &&
+            writeQueueHeadRef.current < writeQueueRef.current.length
+          ) {
             flushTimerRef.current = setTimeout(flushWriteQueue, 300);
           }
         }
@@ -377,19 +418,22 @@ export function useXtermSession(
             useUiStore.getState().mainInBackground)
         );
         term.options.cursorBlink = shouldBlink;
-        if (writeQueueRef.current.length > 0) {
+        const hadHiddenOutput = hadOutputWhileHiddenRef.current;
+        hadOutputWhileHiddenRef.current = false;
+        if (writeQueueHeadRef.current < writeQueueRef.current.length) {
           flushWriteQueue();
         }
-        requestAnimationFrame(() => {
-          if (disposed || termRef.current !== term) return;
-          try {
-            term.clearTextureAtlas();
-            term.refresh(0, Math.max(0, term.rows - 1));
-          } catch {
-            // ignore
-          }
-          fitNow();
-        });
+        if (hadHiddenOutput) {
+          requestAnimationFrame(() => {
+            if (disposed || termRef.current !== term) return;
+            try {
+              term.refresh(0, Math.max(0, term.rows - 1));
+            } catch {
+              // ignore
+            }
+            fitNow();
+          });
+        }
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -488,6 +532,7 @@ export function useXtermSession(
       }
       pendingAckRef.current = { gen: 0, bytes: 0 };
       writeQueueRef.current = [];
+      writeQueueHeadRef.current = 0;
       detachedChannelsRef.current.clear();
       lastSentSizeRef.current = null;
       lastSentFocusRef.current = null;
@@ -539,7 +584,11 @@ export function useXtermSession(
     if (!term) return;
     const shouldBlink = !(document.hidden || bgPaused || lowPowerAnims);
     term.options.cursorBlink = shouldBlink;
-    if (!bgPaused && !document.hidden && writeQueueRef.current.length > 0) {
+    if (
+      !bgPaused &&
+      !document.hidden &&
+      writeQueueHeadRef.current < writeQueueRef.current.length
+    ) {
       flushWriteQueue();
     }
   }, [bgPaused, lowPowerAnims, flushWriteQueue]);
@@ -565,6 +614,7 @@ export function useXtermSession(
     activeAddressRef.current = attachedAddress;
 
     writeQueueRef.current = [];
+    writeQueueHeadRef.current = 0;
     inFlightWritesRef.current = 0;
     pendingAckRef.current = { gen, bytes: 0 };
     if (rafIdRef.current !== null) {

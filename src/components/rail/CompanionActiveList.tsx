@@ -46,8 +46,9 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
 
   const digest = useMemo(
     () =>
-      s.liveDigest ??
-      extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ??
+      (s.liveDigest !== undefined
+        ? s.liveDigest
+        : extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg)) ??
       "Working...",
     [s.liveDigest, s.previewLines, s.terminal.status?.msg]
   );

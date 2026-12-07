@@ -230,6 +230,7 @@ pub fn run() {
             commands::system::window_toggle_companion_size,
             commands::system::set_ui_zoom,
             commands::system::open_in_explorer,
+            commands::system::get_runtime_perf_stats,
             commands::files::warm_project_file_index,
             commands::files::search_project_files,
             commands::files::read_text_file,

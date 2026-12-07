@@ -205,6 +205,39 @@ const KEYWORDS_BY_LANG: Partial<Record<CodeLanguage, Set<string>>> = {
   ]),
 };
 
+function isIdentStartCode(c: number): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+}
+
+function isIdentCharCode(c: number): boolean {
+  return isIdentStartCode(c) || (c >= 48 && c <= 57);
+}
+
+function isNumPartCode(c: number): boolean {
+  return (
+    (c >= 48 && c <= 57) ||
+    (c >= 65 && c <= 70) ||
+    (c >= 97 && c <= 102) ||
+    c === 120 || c === 88 || // x X
+    c === 111 || c === 79 || // o O
+    c === 98 || c === 66 ||  // b B
+    c === 46 || c === 95     // . _
+  );
+}
+
+function isPascalTypeWord(word: string): boolean {
+  if (word.length <= 1) return false;
+  const first = word.charCodeAt(0);
+  if (first < 65 || first > 90) return false;
+  for (let k = 1; k < word.length; k++) {
+    const c = word.charCodeAt(k);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function wrapToken(cls: string, raw: string): string {
   return `<span class="${cls}">${escapeHtml(raw)}</span>`;
 }
@@ -321,26 +354,32 @@ export function highlightCodeLine(line: string, lang: CodeLanguage): string {
       continue;
     }
 
-    // Numbers
+    // Numbers (charCodeAt fast path, zero regex in hot loop)
+    const chCode = ch.charCodeAt(0);
     if (
-      (ch >= "0" && ch <= "9") &&
-      (i === 0 || !/[A-Za-z0-9_$]/.test(line[i - 1]))
+      chCode >= 48 &&
+      chCode <= 57 &&
+      (i === 0 || !isIdentCharCode(line.charCodeAt(i - 1)))
     ) {
       let j = i + 1;
-      while (j < n && /[0-9a-fA-FxXoObB._]/.test(line[j])) j++;
+      while (j < n && isNumPartCode(line.charCodeAt(j))) j++;
       out += wrapToken("cv-number", line.slice(i, j));
       i = j;
       continue;
     }
 
     // Identifiers / Keywords / Types / YAML-TOML keys
-    if (/[A-Za-z_$]/.test(ch)) {
+    if (isIdentStartCode(chCode)) {
       let j = i + 1;
-      while (j < n && /[A-Za-z0-9_$-]/.test(line[j])) {
-        if (line[j] === "-" && lang !== "css" && lang !== "yaml" && lang !== "toml") {
+      while (j < n) {
+        const c = line.charCodeAt(j);
+        if (isIdentCharCode(c)) {
+          j++;
+        } else if (c === 45 && (lang === "css" || lang === "yaml" || lang === "toml")) {
+          j++;
+        } else {
           break;
         }
-        j++;
       }
       const word = line.slice(i, j);
       const lookup = caseInsensitiveKw ? word.toLowerCase() : word;
@@ -353,7 +392,7 @@ export function highlightCodeLine(line: string, lang: CodeLanguage): string {
         out += wrapToken("cv-keyword", word);
       } else if (keywords?.has(lookup)) {
         out += wrapToken("cv-keyword", word);
-      } else if (/^[A-Z][A-Za-z0-9_]*$/.test(word) && word.length > 1) {
+      } else if (isPascalTypeWord(word)) {
         out += wrapToken("cv-type", word);
       } else if (line[j] === "(") {
         out += wrapToken("cv-fn", word);

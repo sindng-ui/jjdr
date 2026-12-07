@@ -84,7 +84,18 @@ export function attachXtermInteractionHandlers({
     return copyTextWithFeedback(text);
   };
 
+  let isPointerSelecting = false;
+  const onMouseDownTrack = () => {
+    isPointerSelecting = true;
+  };
+  const onMouseUpTrack = () => {
+    isPointerSelecting = false;
+  };
+  hostEl.addEventListener("mousedown", onMouseDownTrack, true);
+  window.addEventListener("mouseup", onMouseUpTrack, true);
+
   const selSub = term.onSelectionChange(() => {
+    if (isPointerSelecting) return;
     if (term.hasSelection()) {
       rememberSelection(term.getSelection());
     }
@@ -316,6 +327,8 @@ export function attachXtermInteractionHandlers({
   });
 
   return () => {
+    hostEl.removeEventListener("mousedown", onMouseDownTrack, true);
+    window.removeEventListener("mouseup", onMouseUpTrack, true);
     imeTarget.removeEventListener("compositionstart", onCompositionStart, true);
     imeTarget.removeEventListener("compositionend", onCompositionEnd, true);
     imeShiftEnter.dispose();

@@ -21,13 +21,40 @@ import {
   type SplitDirection,
 } from "./terminalSplit";
 
-export interface DomBoardCard extends CardRect {
+export interface DomBoardCardNode {
+  key: string;
   el: HTMLElement;
   addr: string | null;
   projectId: string | null;
   worktreePath: string | null;
   branch: string | null;
   unreorderable: boolean;
+}
+
+export interface DomBoardCard extends CardRect, DomBoardCardNode {}
+
+/**
+ * Zero-reflow board card reader (does NOT call `getBoundingClientRect()`).
+ * Use for 1D linear navigation, Enter, context menu, and drawer actions.
+ */
+export function readBoardCardNodes(): DomBoardCardNode[] {
+  const nodes = document.querySelectorAll<HTMLElement>("[data-jjdr-card]");
+  const out: DomBoardCardNode[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const key = el.dataset.jjdrCard || "";
+    if (!key) continue;
+    out.push({
+      key,
+      el,
+      addr: el.dataset.jjdrSessionAddr || null,
+      projectId: el.dataset.jjdrProjectId || null,
+      worktreePath: el.dataset.jjdrWorktreePath || null,
+      branch: el.dataset.jjdrBranch || null,
+      unreorderable: el.dataset.jjdrUnreorderable === "true",
+    });
+  }
+  return out;
 }
 
 export function readBoardCards(): DomBoardCard[] {
@@ -57,7 +84,7 @@ export function readBoardCards(): DomBoardCard[] {
 }
 
 export async function openOrLaunchCard(
-  card: DomBoardCard | null,
+  card: DomBoardCardNode | null,
   fallbackAddr: string | null
 ) {
   const ui = useUiStore.getState();
@@ -114,11 +141,11 @@ export async function toggleSelectedTerminal(fromXterm: boolean) {
     return;
   }
 
-  let currentCard: DomBoardCard | null = null;
+  let currentCard: DomBoardCardNode | null = null;
   let targetAddr: string | null = ui.selectedAddress;
 
   if (ui.viewMode === "radar") {
-    const cards = readBoardCards();
+    const cards = readBoardCardNodes();
     currentCard =
       cards.find((c) => c.key === ui.selectedCardKey) ?? cards[0] ?? null;
     if (currentCard) {
@@ -184,7 +211,7 @@ export function moveRadarSpatial(
     return;
   }
 
-  const cards = readBoardCards();
+  const cards = readBoardCardNodes();
   if (cards.length === 0) return;
 
   // Single-column linear navigation (Up/Down) across visible project nests
@@ -685,7 +712,7 @@ export function openContextMenuForSelectedCard(): boolean {
     }
   }
 
-  const cards = readBoardCards();
+  const cards = readBoardCardNodes();
   const targetCard =
     cards.find((c) => c.key === preferredKey) ??
     cards.find((c) => c.key === ui.selectedCardKey) ??

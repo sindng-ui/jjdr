@@ -348,8 +348,9 @@ export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload
         title: customName || s.branch || s.projectName,
         project_color: s.projectColor,
         digest:
-          s.liveDigest ??
-          extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg) ??
+          (s.liveDigest !== undefined
+            ? s.liveDigest
+            : extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg)) ??
           "Working...",
         elapsed_label: formatElapsed(s.elapsedMs),
       };

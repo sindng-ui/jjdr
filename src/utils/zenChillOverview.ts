@@ -131,6 +131,26 @@ const ACTIVE_AUTO_JOB_PHASES = new Set<string>([
  * 3) other: all other running sessions
  * Also extracts queued / creating_wt auto-review jobs that do not yet have a running session.
  */
+interface CachedChillMission {
+  cardMeta: WorktreeCardMeta | undefined;
+  autoMission: AutoMissionInfo | undefined;
+  normWt: string;
+  mission: EffectiveMission;
+}
+
+interface CachedChillWorkingItem {
+  mission: EffectiveMission;
+  autoJob: AutoReviewJob | null;
+  authoredReview: ReviewRequestWithAssignments | null;
+  item: ClassifiedWorkingItem;
+}
+
+const chillMissionCache = new WeakMap<EnrichedSession, CachedChillMission>();
+const chillWorkingItemCache = new WeakMap<
+  EnrichedSession,
+  CachedChillWorkingItem
+>();
+
 export function classifyChillWorkingSessions(
   input: ClassifyChillWorkingInput
 ): ChillWorkingBuckets {
@@ -163,20 +183,47 @@ export function classifyChillWorkingSessions(
   const other: ClassifiedWorkingItem[] = [];
 
   for (const session of runningCards) {
-    const normWt = normalizePath(session.worktreePath);
+    const cachedMission = chillMissionCache.get(session);
+    const normWt = cachedMission?.normWt ?? normalizePath(session.worktreePath);
     const cardMeta = worktreeMeta[normWt];
     const autoMission = autoMissionByWorktree[normWt];
-    const mission = resolveEffectiveMission(cardMeta, autoMission, {
-      branch: session.branch,
-      statusMsg: session.terminal.status?.msg,
-      previewLines: session.previewLines,
-    });
+    let mission: EffectiveMission;
+    if (
+      cachedMission &&
+      cachedMission.cardMeta === cardMeta &&
+      cachedMission.autoMission === autoMission
+    ) {
+      mission = cachedMission.mission;
+    } else {
+      mission = resolveEffectiveMission(cardMeta, autoMission, {
+        branch: session.branch,
+        statusMsg: session.terminal.status?.msg,
+        previewLines: session.previewLines,
+      });
+      chillMissionCache.set(session, {
+        cardMeta,
+        autoMission,
+        normWt,
+        mission,
+      });
+    }
 
     const autoJob =
       autoReviewJobsByWorktree[normWt] ?? jobByAddr.get(session.address) ?? null;
     if (autoJob) {
       matchedAutoJobIds.add(autoJob.request_id);
-      autoReview.push({
+      const cachedItem = chillWorkingItemCache.get(session);
+      if (
+        cachedItem &&
+        cachedItem.mission === mission &&
+        cachedItem.autoJob === autoJob &&
+        cachedItem.authoredReview === null &&
+        cachedItem.item.category === "auto_review"
+      ) {
+        autoReview.push(cachedItem.item);
+        continue;
+      }
+      const nextItem: ClassifiedWorkingItem = {
         session,
         category: "auto_review",
         normWorktreePath: normWt,
@@ -185,7 +232,14 @@ export function classifyChillWorkingSessions(
         autoReviewJob: autoJob,
         authoredReview: null,
         mission,
+      };
+      chillWorkingItemCache.set(session, {
+        mission,
+        autoJob,
+        authoredReview: null,
+        item: nextItem,
       });
+      autoReview.push(nextItem);
       continue;
     }
 
@@ -205,7 +259,18 @@ export function classifyChillWorkingSessions(
         : null;
 
     if (authoredReview !== null) {
-      myPr.push({
+      const cachedItem = chillWorkingItemCache.get(session);
+      if (
+        cachedItem &&
+        cachedItem.mission === mission &&
+        cachedItem.autoJob === null &&
+        cachedItem.authoredReview === authoredReview &&
+        cachedItem.item.category === "my_pr"
+      ) {
+        myPr.push(cachedItem.item);
+        continue;
+      }
+      const nextItem: ClassifiedWorkingItem = {
         session,
         category: "my_pr",
         normWorktreePath: normWt,
@@ -214,12 +279,30 @@ export function classifyChillWorkingSessions(
         autoReviewJob: null,
         authoredReview,
         mission,
+      };
+      chillWorkingItemCache.set(session, {
+        mission,
+        autoJob: null,
+        authoredReview,
+        item: nextItem,
       });
+      myPr.push(nextItem);
       continue;
     }
 
     if (mission.prNumber !== null && mission.kind !== "review") {
-      myPr.push({
+      const cachedItem = chillWorkingItemCache.get(session);
+      if (
+        cachedItem &&
+        cachedItem.mission === mission &&
+        cachedItem.autoJob === null &&
+        cachedItem.authoredReview === null &&
+        cachedItem.item.category === "my_pr"
+      ) {
+        myPr.push(cachedItem.item);
+        continue;
+      }
+      const nextItem: ClassifiedWorkingItem = {
         session,
         category: "my_pr",
         normWorktreePath: normWt,
@@ -228,11 +311,29 @@ export function classifyChillWorkingSessions(
         autoReviewJob: null,
         authoredReview: null,
         mission,
+      };
+      chillWorkingItemCache.set(session, {
+        mission,
+        autoJob: null,
+        authoredReview: null,
+        item: nextItem,
       });
+      myPr.push(nextItem);
       continue;
     }
 
-    other.push({
+    const cachedItem = chillWorkingItemCache.get(session);
+    if (
+      cachedItem &&
+      cachedItem.mission === mission &&
+      cachedItem.autoJob === null &&
+      cachedItem.authoredReview === null &&
+      cachedItem.item.category === "other"
+    ) {
+      other.push(cachedItem.item);
+      continue;
+    }
+    const nextItem: ClassifiedWorkingItem = {
       session,
       category: "other",
       normWorktreePath: normWt,
@@ -241,7 +342,14 @@ export function classifyChillWorkingSessions(
       autoReviewJob: null,
       authoredReview: null,
       mission,
+    };
+    chillWorkingItemCache.set(session, {
+      mission,
+      autoJob: null,
+      authoredReview: null,
+      item: nextItem,
     });
+    other.push(nextItem);
   }
 
   const pendingAutoReviewJobs = autoReviewJobs

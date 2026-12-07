@@ -1,0 +1,83 @@
+# JJDR 테스트 커버리지 매트릭스 & 릴리즈 스모크 체크리스트 (`TEST_COVERAGE_MATRIX.md`)
+
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+>
+> **자동 검증 스위트 현황 (기준일 2026-12-08)**:
+> - `npm run test` (Vitest): **56 files / 262 passed**
+> - `npm run check:perf` (성능 계약 가드레일): **6 files / 38 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **303 entries PASS**
+> - `cargo test` (Rust 백엔드): **209 passed**
+
+---
+
+## 1. 시나리오별 테스트 커버리지 매트릭스 (`S0-1` ~ `S9-3`)
+
+| ID | 시나리오 | FE UT (Vitest) | Rust UT (Cargo) | 성능 계약 (`check:perf`) | 등급 | 실기 확인 포인트 |
+| :---: | :--- | :--- | :--- | :--- | :---: | :--- |
+| `S0-1` | 엔트리 분기 & 부팅 스플래시 | `useAppStore.test.ts`, `useUiStore.test.ts` | `store::*` | `performanceContracts.test.ts` | **Partial** | `?overlay=1` 분기, 첫 모달 lazy 청크 지연 |
+| `S0-2` | `herdr-core` 장애 배너 & 재연결 | `useAppStore.test.ts` | `herdr::*` | — | **Partial** | `hc` 강제 종료 후 `[Reconnect]` 복구 |
+| `S0-3` | 자동/수동 앱 업데이트 | `updatePolicy.test.ts` | `update::{github,web_fallback,installer,win_http,semver}::tests` | — | **Full** | `npm run test:update-mock` 로컬 E2E |
+| `S1-1` | 프레임리스 상단바 & Status Capsule | `themes.test.ts`, `uiZoom.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 멀티모니터 최대화 클램핑 (`F11`) |
+| `S1-2` | 퇴근 자동승인 모드 토글 | — | `herdr::auto_approve` | — | **Partial** | 재실행 후 `auto_approve.json` 복원 |
+| `S1-3` | 좌측 레일 & 전역 단축키 & 성능 HUD | `shortcutActions.test.ts`, `perfMetrics.test.ts`, `modalGuard.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+Alt+P` HUD 2초 통계 갱신 |
+| `S1-4` | 전역 Quick Dispatch 팝오버 | `agents.test.ts` | — | — | **Partial** | 팝오버 열기/ESC 닫기/세션 기동 |
+| `S2-1` | Radar 빈 상태 & 필터 0건 | `dashboardLogic.test.ts` | — | `dashboardIncremental.test.ts` | **Full** | 검색 0건 후 `Esc` 복귀 |
+| `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
+| `S2-3` | Project Nest / Solo / ROOT | `dashboardLogic.test.ts`, `useUiStore.test.ts` | — | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기 유지 |
+| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts` | — | `performanceContracts.test.ts` | **Full** | 자동 리뷰 진행 시 Nest 자동 분리 |
+| `S2-5` | Worktree Row 탐색 · 교환 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts` | — | `performanceContracts.test.ts` | **Full** | 포인터 드래그 & `Ctrl+Shift+Alt+Arrow` 교환 |
+| `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제 |
+| `S2-7` | 좌우 패인 리사이즈 & Glance Stage | — | — | `performanceContracts.test.ts` | **Manual** | 분할선 60fps 드래그 & 0ms Glance 전환 |
+| `S2-8` | 독립 Shell Tray & 컨텍스트 메뉴 | `shellFavorites.test.ts`, `modalGuard.test.ts` | — | — | **Partial** | `Alt+Enter` 메뉴 키보드 탐색 |
+| `S3-1` | Attention Queue 4-Tier 인박스 | `dashboardLogic.test.ts`, `quickReply.test.ts` | — | `dashboardIncremental.test.ts`, `reconcileDashboard.test.ts` | **Full** | 4-Tier 정렬 및 `Ctrl+N` 점프 |
+| `S4-1` | 터미널 드로어 열기/리사이즈 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 경계 드래그 & 30초 유예 언마운트 |
+| `S4-2` | 워크스페이스 탭 & 프리셋 바 | `worktreeSessions.test.ts`, `quickReply.test.ts` | — | `useAppStore.test.ts` | **Full** | `Ctrl+Tab` 탭 순환 & `+Shell`/`+AI` |
+| `S4-3` | 세로/가로 배타적 Shell 분할 | `terminalSplit.test.ts`, `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+S`/`H` 분할 & `Alt+Arrow` 포커스 |
+| `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 대량 폭주 로그 출력 + 드래그 복사 + 한글 IME |
+| `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
+| `S5-2` | Zen Inbox Hero Card 결재 | `zenQueue.test.ts`, `zenSimulation.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Enter` 결재 / `Ctrl+N` 스킵 |
+| `S5-3` | Zen Dispatch 3-Step 고용·배정 | `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `workerPersona.test.ts` | — | — | **Full** | `Ctrl+Up` 검색 → `Esc` 단계별 복귀 |
+| `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지 & 깜빡임 없음 |
+| `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
+| `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
+| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts` | `team::{poller_classifier,remotes,types}::tests` | — | **Full** | Outgoing/Incoming 목록 & ETag 갱신 |
+| `S6-2` | Outgoing PR & 자동 재리뷰 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts` | `team::rereview::tests` | — | **Full** | Push 후 자동 재리뷰 트리거 |
+| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed}::tests` | — | **Full** | 3-Tier 폴백 및 리포트 아카이브 |
+| `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
+| `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
+| `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |
+| `S6-7` | 최상위 리뷰/타임아웃 알림 모달 | `useReviewCommentNotifier.test.ts`, `autoReviewTimeout.test.ts` | — | — | **Full** | `z-[100]`/`z-[105]` 노출 & 워크트리 수정 전송 |
+| `S7-1` | Command Palette | `modalGuard.test.ts` | — | — | **Partial** | `Ctrl+K` 열기/실행/ESC |
+| `S7-2` | Quick File Search (`Ctrl+P`) | — | `store::file_index` | — | **Partial** | 대형 레포 Fuzzy/Glob 검색 속도 |
+| `S7-3` | Workspace 전체 텍스트 검색 | — | `commands::files` | — | **Partial** | `Ctrl+Shift+F` 가상 스크롤 & 줄 점프 |
+| `S7-4` | Code Viewer & AST 심볼 점프 | `codeHighlighter.test.ts`, `symbolClickTarget.test.ts`, `useCodeNavigationHistory.test.ts` | `symbols::tests` (20k C#/10k C++ 스트레스 포함) | — | **Full** | `Ctrl+Click` 정의 점프 & 뒤로/앞으로 |
+| `S7-5` | Markdown Viewer & Mermaid | `markdownRenderer.test.ts`, `markdownFind.test.ts` | `commands::files` | — | **Full** | 로컬 이미지, KaTeX, Mermaid 줌, `Ctrl+F` |
+| `S7-6` | 관리 모달군 (Diff/Project/WT 등) | `agents.test.ts`, `shellFavorites.test.ts` | `commands::{projects,worktrees}` | `performanceContracts.test.ts` | **Partial** | 프로젝트/워크트리 생성·수정·삭제 |
+| `S7-7` | 4-탭 Settings 모달 | `performanceSettings.test.ts`, `themes.test.ts` | — | `performanceSettings.test.ts` | **Full** | 4-Theme 전환, 성능 수치 저장, HUD 토글 |
+| `S8-1` | Full ↔ Companion 모핑 & 30초 유예 | `companionLayout.test.ts` | `commands::window_bounds` | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+M` 왕복 0ms 복귀 & 30초 후 RAM 회수 |
+| `S8-2` | Companion NOW/ACTIVE/Dispatch | `companionLayout.test.ts` | — | `performanceContracts.test.ts` | **Partial** | Companion에서 `Ctrl+N` 시 Full 자동 확장 |
+| `S9-1` | 백그라운드/모니터 OFF/AFK 절전 | `performanceSettings.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 모니터 OFF/잠금 후 복귀 시 UI 정상 갱신 |
+| `S9-2` | Living Pill 오버레이 (`?overlay=1`) | `bgOverlay.test.ts`, `__tests__/bgOverlay.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 최소화 시 Pill 노출·직접 답장·5분 후 파괴 |
+| `S9-3` | 백그라운드 감시 훅 5종 | `missionDetector.test.ts`, `geminiSimulation.test.ts` | `gemini::{bridge,fingerprint,installer,screen,state}::tests` | `useAppStore.test.ts`, `performanceContracts.test.ts` | **Full** | 장시간 유휴 시 메모리/CPU 증가 0 |
+
+---
+
+## 2. 식별된 커버리지 공백 (우선 보강 백로그)
+
+1. **`S2-7` (Radar 패인 리사이즈 & Glance Stage)**: DOM 직접 리사이즈 및 Glance 전환은 현재 수동 확인 의존 → 추후 jsdom 통합 테스트 후보.
+2. **`S1-2` (자동승인 토글 UI)**: Rust 영속화 로직은 검증되나 상단바 토글 ↔ 백엔드 상태 동기화는 실기 확인 필요.
+3. **`S7-2` / `S7-3` (Quick File / Workspace Search UI)**: Rust 인덱서/검색기는 강하나 모달 키보드 탐색·포커스 복원은 실기 확인 필요.
+4. **`S9-1` / `S9-2` (Win32 모니터 OFF / Living Pill 보조 WebView2)**: OS 이벤트·멀티모니터 환경 특성상 아래 5분 수동 스모크로 보완.
+
+---
+
+## 3. 릴리즈 전 5분 수동 스모크 체크리스트
+
+자동 검증(`npm run test && npm run check:perf && npm run check:map && npm run build && cargo test`) **ALL PASS** 이후, 릴리즈 직전 실기에서 아래 6가지만 빠르게 확인합니다:
+
+- [ ] **1. 부팅 & Lazy 청크 (`S0-1`, `S7-7`, `S6-1`)**: 앱 실행 직후 `Settings`, `Reviews`, `QuickFile(Ctrl+P)`, `WorkspaceSearch(Ctrl+Shift+F)` 최초 1회 오픈 시 지체·에러 없이 뜨는지
+- [ ] **2. XTerm 폭주 · IME · 분할 (`S4-3`, `S4-4`)**: 대량 출력 스트리밍 중 스크롤/드래그 복사, 한글 입력 + `Shift+Enter`, `Ctrl+Shift+S` 세로 분할 및 `Alt+Arrow` 포커스 이동
+- [ ] **3. Radar 리사이즈 & 카드 교환 (`S2-5`, `S2-7`)**: 중앙 분할선 60fps 드래그, 포인터 드래그 및 `Ctrl+Shift+Alt+Arrow` 카드 교환
+- [ ] **4. Zen Chill & 사운드 (`S5-5`)**: 리조트 해변 씬 야자수 흔들림 정상 렌더, 창 숨김 시 오디오/애니메이션 자동 일시정지
+- [ ] **5. Companion & Living Pill (`S8-1`, `S9-2`)**: `Ctrl+Shift+M` 왕복 시 창 크기·위치 클램핑 및 30초 내 드로어 0ms 복귀, 최소화 중 알림 시 Living Pill 정상 표시
+- [ ] **6. 성능 HUD 점검 (`S1-3`)**: `Ctrl+Shift+Alt+P`로 HUD 열어 Worker 지연(ms), `applyBatch` Hz, JS Heap, Rust 활성 스트림 수가 정상 범위인지 확인 후 닫기

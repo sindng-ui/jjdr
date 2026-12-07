@@ -498,12 +498,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
       ),
     })),
   rememberCardSession: (cardKey, addr) =>
-    set((s) => ({
-      lastSessionByCardKey: capRecordEntries(
-        { ...s.lastSessionByCardKey, [cardKey]: addr },
-        200
-      ),
-    })),
+    set((s) => {
+      if (s.lastSessionByCardKey[cardKey] === addr) return s;
+      return {
+        lastSessionByCardKey: capRecordEntries(
+          { ...s.lastSessionByCardKey, [cardKey]: addr },
+          200
+        ),
+      };
+    }),
   toggleProjectCollapsed: (projectId) =>
     set((s) => ({
       collapsedProjects: {
@@ -657,8 +660,33 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set((s) => (s.companionMode === companionMode ? s : { companionMode })),
   setAlwaysOnTop: (alwaysOnTop) =>
     set((s) => {
+      if (s.alwaysOnTop === alwaysOnTop) return s;
       writeSavedAlwaysOnTop(alwaysOnTop, s.companionMode);
-      return s.alwaysOnTop === alwaysOnTop ? s : { alwaysOnTop };
+      return { alwaysOnTop };
+    }),
+  perfHudOpen: false,
+  setPerfHudOpen: (perfHudOpen) =>
+    set((s) => (s.perfHudOpen === perfHudOpen ? s : { perfHudOpen })),
+  togglePerfHud: () => set((s) => ({ perfHudOpen: !s.perfHudOpen })),
+  pruneTabSplits: (removedAddresses) =>
+    set((s) => {
+      if (removedAddresses.length === 0) return s;
+      const removedSet = new Set(removedAddresses);
+      let changed = false;
+      const next: typeof s.tabSplitsByPrimary = {};
+      for (const [primaryAddr, entry] of Object.entries(s.tabSplitsByPrimary)) {
+        if (
+          removedSet.has(primaryAddr) ||
+          (entry.shellAddress && removedSet.has(entry.shellAddress))
+        ) {
+          changed = true;
+          continue;
+        }
+        next[primaryAddr] = entry;
+      }
+      if (!changed) return s;
+      writeStoredTabSplits(next);
+      return { tabSplitsByPrimary: next };
     }),
   clearAllTabSplits: () => {
     writeStoredTabSplits({});

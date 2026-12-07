@@ -35,7 +35,10 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
   open,
   onClose,
 }: ZenRecapModalProps) {
-  const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
+  // Snapshot matrixLanes on open so 280ms background preview ticks don't re-render & re-sort the recap modal
+  const [matrixLanes, setMatrixLanes] = useState(
+    () => useAppStore.getState().computed.matrixLanes
+  );
   const worktreeMeta = useAppStore((s) => s.worktreeMeta);
   const authoredReviews = useAppStore((s) => s.authoredReviews);
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
@@ -48,9 +51,10 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
   const [format, setFormat] = useState<RecapMarkdownFormat>("standup");
   const [copied, setCopied] = useState(false);
 
-  // Refresh selectedDate to today whenever opened
+  // Refresh selectedDate & live diff snapshot whenever opened
   useEffect(() => {
     if (open) {
+      setMatrixLanes(useAppStore.getState().computed.matrixLanes);
       setSelectedDate(getRecapDateKey());
       setCopied(false);
     }

@@ -62,35 +62,50 @@ export async function clearSkippedUpdateVersion(): Promise<void> {
  * and startup routing complete, so the update modal never races with boot transitions.
  */
 export function useUpdateChecker() {
-  const hydrated = useAppStore((s) => s.hydrated);
-  const startupReady = useUiStore((s) => s.startupReady);
   const checkedRef = useRef(false);
 
   useEffect(() => {
-    if (!hydrated || !startupReady || checkedRef.current || !isTauriRuntime()) return;
-    checkedRef.current = true;
-
+    if (!isTauriRuntime()) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
-      void checkForUpdate()
-        .then((result) => {
-          if (cancelled) return;
-          const ui = useUiStore.getState();
-          ui.setUpdateInfo(result);
-          const skipped = useAppStore.getState().settings.skipped_update_version;
-          if (shouldShowUpdatePopup(result, skipped, false)) {
-            ui.setUpdateModalOpen(true);
-          }
-        })
-        .catch((err) => {
-          // Stay completely silent on offline / rate-limit errors during startup
-          console.debug("[jjdr:updater] Startup check skipped:", err);
-        });
-    }, STARTUP_CHECK_DELAY_MS);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const maybeRun = () => {
+      if (
+        checkedRef.current ||
+        !useAppStore.getState().hydrated ||
+        !useUiStore.getState().startupReady
+      ) {
+        return;
+      }
+      checkedRef.current = true;
+      timer = setTimeout(() => {
+        timer = null;
+        void checkForUpdate()
+          .then((result) => {
+            if (cancelled) return;
+            const ui = useUiStore.getState();
+            ui.setUpdateInfo(result);
+            const skipped = useAppStore.getState().settings.skipped_update_version;
+            if (shouldShowUpdatePopup(result, skipped, false)) {
+              ui.setUpdateModalOpen(true);
+            }
+          })
+          .catch((err) => {
+            // Stay completely silent on offline / rate-limit errors during startup
+            console.debug("[jjdr:updater] Startup check skipped:", err);
+          });
+      }, STARTUP_CHECK_DELAY_MS);
+    };
+
+    maybeRun();
+    const unsubApp = useAppStore.subscribe(maybeRun);
+    const unsubUi = useUiStore.subscribe(maybeRun);
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
+      unsubApp();
+      unsubUi();
     };
-  }, [hydrated, startupReady]);
+  }, []);
 }

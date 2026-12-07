@@ -8,6 +8,7 @@ import type {
   DashboardWorkerResponse,
 } from "../workers/dashboardIncremental";
 import type { DashboardComputeInput } from "../workers/dashboardLogic";
+import { isPerfHudActive, recordWorkerRoundTrip } from "../utils/perfMetrics";
 
 const STRUCTURAL_THROTTLE_MS = 80;
 const BG_STRUCTURAL_THROTTLE_MS = 1_000;
@@ -65,6 +66,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     );
 
     let reqId = 0;
+    let lastReqStartMs = 0;
     let lastSent: SentWorkerSnapshot | null = null;
     let lastStructuralDispatchMs = 0;
     let lastPreviewDispatchMs = 0;
@@ -101,8 +103,14 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
 
     worker.onmessage = (e: MessageEvent<DashboardWorkerResponse>) => {
       if (e.data.id !== reqId) return;
+      if (isPerfHudActive() && lastReqStartMs > 0) {
+        recordWorkerRoundTrip(e.data.kind, performance.now() - lastReqStartMs);
+      }
+      if (e.data.kind === "noop") return;
       if (e.data.kind === "preview_delta") {
         useAppStore.getState().applyComputedPreviewDelta(e.data.updates);
+      } else if (e.data.kind === "elapsed_delta") {
+        useAppStore.getState().applyComputedElapsedDelta(e.data.updates);
       } else {
         useAppStore.getState().setComputed(e.data.result);
       }
@@ -118,6 +126,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       lastPreviewDispatchMs = nowMs;
 
       const id = ++reqId;
+      if (isPerfHudActive()) lastReqStartMs = performance.now();
       const prev = lastSent;
 
       if (!prev) {
@@ -498,11 +507,21 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       scheduleUiPersistIfChanged();
     });
 
-    // Dedicated 30s elapsed / stuck refresh timer (skips when hidden/background or empty)
+    // Dedicated 30s elapsed / stuck refresh timer (lightweight elapsed_delta, skips when hidden/background or empty)
     const tick = setInterval(() => {
       if (document.hidden || useUiStore.getState().mainInBackground) return;
       if (Object.keys(useAppStore.getState().terminals).length === 0) return;
-      dispatchFullOrDelta(debouncedSearch);
+      if (!lastSent) {
+        dispatchFullOrDelta(debouncedSearch);
+        return;
+      }
+      const id = ++reqId;
+      const msg: DashboardWorkerMessage = {
+        id,
+        kind: "tick_elapsed",
+        nowMs: Date.now(),
+      };
+      worker.postMessage(msg);
     }, 30_000);
 
     const onBeforeUnload = () => {

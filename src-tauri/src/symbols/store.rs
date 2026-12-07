@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{Mutex, RwLock};
 
@@ -25,6 +25,13 @@ const MAX_RAM_PROJECTS: usize = 2;
 /// Refresh worktree dirty delta if older than 25s.
 const WORKTREE_DELTA_TTL: Duration = Duration::from_secs(25);
 
+fn now_epoch_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub(crate) struct WorktreeSymbolDelta {
     pub overridden_files: HashSet<String>,
     pub deleted_files: HashSet<String>,
@@ -38,7 +45,7 @@ pub(crate) struct ProjectSymbolIndex {
     pub(crate) symbols: Vec<CompactSymbol>,
     pub(crate) by_name: HashMap<u32, Vec<u32>>,
     pub(crate) estimated_ram_bytes: u64,
-    pub(crate) last_accessed: Instant,
+    pub(crate) last_accessed: AtomicU64,
     pub(crate) worktree_deltas: HashMap<String, WorktreeSymbolDelta>,
 }
 
@@ -76,7 +83,7 @@ impl ProjectSymbolIndex {
             symbols,
             by_name,
             estimated_ram_bytes,
-            last_accessed: Instant::now(),
+            last_accessed: AtomicU64::new(now_epoch_millis()),
             worktree_deltas: HashMap::new(),
         }
     }
@@ -201,10 +208,10 @@ impl SymbolIndexStore {
 
         // If already in RAM for the same repo, refresh LRU touch & optional worktree delta only
         {
-            let mut entries = self.entries.write().await;
-            if let Some(entry) = entries.get_mut(&project_id) {
+            let entries = self.entries.read().await;
+            if let Some(entry) = entries.get(&project_id) {
                 if normalize_path(&entry.repo_path) == norm_repo {
-                    entry.last_accessed = Instant::now();
+                    entry.last_accessed.store(now_epoch_millis(), Ordering::Relaxed);
                     let status = self.get_status(&project_id).await;
                     drop(entries);
                     if let Some(wt) = worktree_path {
@@ -453,7 +460,8 @@ impl SymbolIndexStore {
         // Extract `#include` / `using` context from the currently open file (cached by path + mtime)
         let cur_abs = Path::new(effective_root_str).join(current_rel_path);
         let cur_abs_str = cur_abs.to_string_lossy().to_string();
-        let cur_mtime = std::fs::metadata(&cur_abs)
+        let cur_mtime = tokio::fs::metadata(&cur_abs)
+            .await
             .ok()
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -500,12 +508,12 @@ impl SymbolIndexStore {
             }
         };
 
-        // Collect candidates from RAM Base + Worktree Delta
+        // Collect candidates from RAM Base + Worktree Delta under a shared read lock
         let mut candidates: Vec<CandidateSymbol> = Vec::new();
         {
-            let mut entries = self.entries.write().await;
-            if let Some(entry) = entries.get_mut(project_id) {
-                entry.last_accessed = Instant::now();
+            let entries = self.entries.read().await;
+            if let Some(entry) = entries.get(project_id) {
+                entry.last_accessed.store(now_epoch_millis(), Ordering::Relaxed);
                 let delta_opt = norm_wt.as_deref().and_then(|k| entry.worktree_deltas.get(k));
 
                 let mut name_ids: Vec<u32> = Vec::new();
@@ -594,7 +602,7 @@ fn evict_lru_projects(entries: &mut HashMap<String, ProjectSymbolIndex>, keep_id
         let oldest = entries
             .iter()
             .filter(|(id, _)| id.as_str() != keep_id)
-            .min_by_key(|(_, e)| e.last_accessed)
+            .min_by_key(|(_, e)| e.last_accessed.load(Ordering::Relaxed))
             .map(|(id, _)| id.clone());
         match oldest {
             Some(evict_id) => {

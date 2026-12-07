@@ -439,7 +439,9 @@ export class ChillSoundscapeEngine {
     if (this.activeProfile === profile) {
       // Resume audio elements if unlocked after gesture
       if (!this.paused) {
-        this.acquireAudioHold();
+        if (profile !== "resort_beach") {
+          this.acquireAudioHold();
+        }
         if (this.primaryTrack?.audio.paused) {
           void this.primaryTrack.audio.play().catch(() => {});
         }
@@ -468,7 +470,7 @@ export class ChillSoundscapeEngine {
 
     this.activeProfile = profile;
     this.lastVolume = volume;
-    if (!this.paused) {
+    if (!this.paused && profile !== "resort_beach") {
       this.acquireAudioHold();
     }
 

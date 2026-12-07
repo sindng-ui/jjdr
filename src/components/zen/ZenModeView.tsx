@@ -55,24 +55,22 @@ const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
 const EMPTY_BACKDROP_MONSTERS: WorkingBackdropMonster[] = [];
 const EMPTY_RUNNING_SESSIONS: EnrichedSession[] = [];
 
-const dispatchLanesSigCache = new WeakMap<
-  ReturnType<typeof useAppStore.getState>["computed"],
-  string
->();
+const dispatchLanesSigCache = new WeakMap<object, string>();
 
 /**
  * Computes a primitive structural signature of `matrixLanes` (ignoring volatile
- * `previewLines`) with WeakMap memoization keyed on `computed` so 30ms `applyBatch`
- * ticks hit O(1) cache and 280ms preview ticks never re-render `ZenModeView`.
+ * `previewLines`) with WeakMap memoization keyed on `structureToken` (or `computed`)
+ * so 30ms `applyBatch` & 280ms preview ticks hit 100% O(1) cache.
  */
 export function computeDispatchLanesSig(
-  computed: ReturnType<typeof useAppStore.getState>["computed"]
+  computed: ReturnType<typeof useAppStore.getState>["computed"],
+  structureToken: object = computed
 ): string {
-  const cached = dispatchLanesSigCache.get(computed);
+  const cached = dispatchLanesSigCache.get(structureToken);
   if (cached !== undefined) return cached;
   const lanes = computed.matrixLanes;
   if (lanes.length === 0) {
-    dispatchLanesSigCache.set(computed, "");
+    dispatchLanesSigCache.set(structureToken, "");
     return "";
   }
   const parts: string[] = [];
@@ -91,7 +89,7 @@ export function computeDispatchLanesSig(
     }
   }
   const sig = parts.join("\n");
-  dispatchLanesSigCache.set(computed, sig);
+  dispatchLanesSigCache.set(structureToken, sig);
   return sig;
 }
 
@@ -112,9 +110,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
   );
   const idleCount = useAppStore((s) => s.computed.byBucket.idle.length);
   const dispatchLanesSig = useAppStore((s) =>
-    computeDispatchLanesSig(s.computed)
+    computeDispatchLanesSig(s.computed, s.computedStructureToken)
   );
-  const worktreeMeta = useAppStore((s) => s.worktreeMeta);
   const removingWorktreePaths = useAppStore((s) => s.removingWorktreePaths);
   const rootCardMode = useAppStore((s) => s.settings.root_card_mode);
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
@@ -217,28 +214,26 @@ export const ZenModeView = React.memo(function ZenModeView() {
     [setEditWorktreeTarget]
   );
 
-  const logClearedSession = useCallback(
-    (s: EnrichedSession | null) => {
-      if (!s) return;
-      const meta = worktreeMeta[normalizePath(s.worktreePath)];
-      recordZenRecapEvent({
-        kind: "cleared",
-        cardKey: cardKeyForSession(s),
-        worktreePath: s.worktreePath,
-        projectId: s.projectId,
-        projectName: s.projectName,
-        projectColor: s.projectColor,
-        branch: s.branch,
-        displayName: meta?.display_name ?? undefined,
-        note: meta?.note ?? undefined,
-        addedLines: s.worktree?.added_lines,
-        deletedLines: s.worktree?.deleted_lines,
-        isMerged: s.worktree?.is_merged,
-        summary: s.terminal.status?.msg || s.previewLines.slice(-1)[0] || "",
-      });
-    },
-    [worktreeMeta]
-  );
+  const logClearedSession = useCallback((s: EnrichedSession | null) => {
+    if (!s) return;
+    const meta =
+      useAppStore.getState().worktreeMeta[normalizePath(s.worktreePath)];
+    recordZenRecapEvent({
+      kind: "cleared",
+      cardKey: cardKeyForSession(s),
+      worktreePath: s.worktreePath,
+      projectId: s.projectId,
+      projectName: s.projectName,
+      projectColor: s.projectColor,
+      branch: s.branch,
+      displayName: meta?.display_name ?? undefined,
+      note: meta?.note ?? undefined,
+      addedLines: s.worktree?.added_lines,
+      deletedLines: s.worktree?.deleted_lines,
+      isMerged: s.worktree?.is_merged,
+      summary: s.terminal.status?.msg || s.previewLines.slice(-1)[0] || "",
+    });
+  }, []);
 
   const nextComboStep = useCallback((isApproval: boolean): string => {
     const now = Date.now();
@@ -304,12 +299,12 @@ export const ZenModeView = React.memo(function ZenModeView() {
     return buildDispatchProjectSummaries(
       useAppStore.getState().computed.matrixLanes,
       {
-        worktreeMeta,
+        worktreeMeta: useAppStore.getState().worktreeMeta,
         rootCardMode,
         removingWorktreePaths,
       }
     );
-  }, [dispatchLanesSig, worktreeMeta, rootCardMode, removingWorktreePaths]);
+  }, [dispatchLanesSig, rootCardMode, removingWorktreePaths]);
 
   const totalDispatchAvailable = useMemo(
     () =>

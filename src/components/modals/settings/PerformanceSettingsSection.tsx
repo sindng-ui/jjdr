@@ -1,5 +1,6 @@
 import React from "react";
-import { Gauge, Minus, Plus, RotateCcw } from "lucide-react";
+import { Activity, Gauge, Minus, Plus, RotateCcw } from "lucide-react";
+import { useUiStore } from "../../../store/useUiStore";
 import {
   ATTACH_HISTORY_STEP,
   computeSplitScrollbackLines,
@@ -304,6 +305,32 @@ export const PerformanceSettingsSection = React.memo(
               }
             />
           </label>
+
+          <div
+            className="flex items-center justify-between gap-3 pt-2"
+            style={{ borderTop: "1px solid var(--divider)" }}
+          >
+            <div className="space-y-0.5">
+              <div
+                className="text-xs font-semibold flex items-center gap-1.5"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Activity className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                실시간 성능 프로파일러 HUD
+              </div>
+              <div className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                워커 지연·배치 빈도·스토어 맵·Rust 메모리 통계를 우하단에 표시합니다 (닫힘 시 0-cost · Ctrl+Shift+Alt+P).
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => useUiStore.getState().togglePerfHud()}
+              className="jjdr-pill px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer shrink-0"
+              style={{ color: "var(--text-primary)" }}
+            >
+              HUD 토글
+            </button>
+          </div>
         </div>
       </div>
     );

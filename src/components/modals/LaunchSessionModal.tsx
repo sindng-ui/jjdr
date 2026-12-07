@@ -41,8 +41,15 @@ export const LaunchSessionModal = React.memo(function LaunchSessionModal() {
   const target = useUiStore((s) => s.launchTarget);
   const setTarget = useUiStore((s) => s.setLaunchTarget);
   const showToast = useUiStore((s) => s.showToast);
-  const lastAgentMap = useAppStore((s) => s.lastAgentByWorktree);
-  const allSessions = useAppStore((s) => s.computed.allSessions);
+  const liveShellCount = useAppStore((s) =>
+    target
+      ? countWorktreeLiveShells(
+          s.computed.allSessions,
+          target.cwd,
+          target.projectId
+        )
+      : 0
+  );
   const templates = useAppStore((s) => s.templates);
 
   const [sessionKind, setSessionKind] = useState<SessionKind>("ai");
@@ -54,26 +61,22 @@ export const LaunchSessionModal = React.memo(function LaunchSessionModal() {
 
   useEffect(() => {
     if (!target) return;
-    const saved = lastAgentMap[normalizePath(target.cwd)];
+    const saved =
+      useAppStore.getState().lastAgentByWorktree[normalizePath(target.cwd)];
     const initial = saved?.join(" ") || target.defaultAgent || "agy";
     setSessionKind("ai");
     setSelectedShellId("powershell");
     setCmdText(initial);
     const isKnown =
       RESUME_AGENT_OPTIONS.some((o) => o.cmd === initial) ||
-      templates.some((t) => t.name === initial);
+      useAppStore.getState().templates.some((t) => t.name === initial);
     setCustomMode(!isKnown);
     setAutonomous(true);
     setPrompt("");
-  }, [target, lastAgentMap, templates]);
+  }, [target]);
 
   if (!target) return null;
 
-  const liveShellCount = countWorktreeLiveShells(
-    allSessions,
-    target.cwd,
-    target.projectId
-  );
   const shellLimitReached = liveShellCount >= MAX_SHELLS_PER_WORKTREE;
 
   const handleSubmit = (e: React.FormEvent) => {

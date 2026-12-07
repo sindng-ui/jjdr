@@ -1,7 +1,7 @@
 {
   "name": "jjdr",
   "private": true,
-  "version": "0.7.9",
+  "version": "0.7.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "test": "vitest run",
     "check:perf": "vitest run src/utils/performanceContracts.test.ts src/workers/dashboardIncremental.test.ts src/utils/reconcileDashboard.test.ts src/utils/performanceSettings.test.ts src/store/useAppStore.test.ts src/store/useUiStore.test.ts",
     "check:map": "node scripts/check-app-map.mjs",
+    "docs:archive": "node scripts/archive-old-plans.mjs",
     "test:update-mock": "node scripts/mock-update-server.mjs",
     "release:notes": "node scripts/generate-release-notes.mjs",
     "tauri": "tauri",

@@ -66,6 +66,15 @@ function getOrBakeStaticLayer(
   if (holder.current && holder.current.key === key) {
     return holder.current;
   }
+  if (holder.current) {
+    holder.current.canvas.width = 0;
+    holder.current.canvas.height = 0;
+    if (holder.current.foreCanvas) {
+      holder.current.foreCanvas.width = 0;
+      holder.current.foreCanvas.height = 0;
+    }
+    holder.current = null;
+  }
   const off = document.createElement("canvas");
   off.width = width;
   off.height = height;

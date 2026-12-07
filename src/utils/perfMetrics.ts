@@ -1,0 +1,161 @@
+/**
+ * Zero-cost runtime performance metrics collector for the built-in Perf Profiler HUD.
+ * When `active` is false (default), every `record*` function returns immediately in O(1)
+ * with zero allocations and zero timers.
+ */
+
+export type WorkerTickKind = "full" | "preview_delta" | "elapsed_delta" | "noop";
+
+export interface PerfMetricsSnapshot {
+  active: boolean;
+  applyBatchTotal: number;
+  applyBatchHz: number;
+  workerFullCount: number;
+  workerPreviewDeltaCount: number;
+  workerElapsedDeltaCount: number;
+  workerNoopCount: number;
+  workerFullAvgMs: number;
+  workerFullP95Ms: number;
+  workerPreviewAvgMs: number;
+  xtermActiveCount: number;
+  xtermQueuedBytes: number;
+  jsHeapUsedMb: number | null;
+  jsHeapLimitMb: number | null;
+}
+
+const MAX_SAMPLES = 30;
+const HZ_WINDOW_MS = 5_000;
+
+let active = false;
+let applyBatchTotal = 0;
+let batchTimestamps: number[] = [];
+
+let workerFullCount = 0;
+let workerPreviewDeltaCount = 0;
+let workerElapsedDeltaCount = 0;
+let workerNoopCount = 0;
+
+let fullSamples: number[] = [];
+let previewSamples: number[] = [];
+
+let xtermActiveCount = 0;
+let xtermQueuedBytes = 0;
+
+export function isPerfHudActive(): boolean {
+  return active;
+}
+
+export function setPerfHudActive(next: boolean): void {
+  active = next;
+  if (!next) {
+    batchTimestamps = [];
+  }
+}
+
+export function recordApplyBatch(nowMs = Date.now()): void {
+  if (!active) return;
+  applyBatchTotal += 1;
+  batchTimestamps.push(nowMs);
+  if (batchTimestamps.length > 256) {
+    const cutoff = nowMs - HZ_WINDOW_MS;
+    let firstValid = 0;
+    while (firstValid < batchTimestamps.length && batchTimestamps[firstValid] < cutoff) {
+      firstValid += 1;
+    }
+    if (firstValid > 0) {
+      batchTimestamps.splice(0, firstValid);
+    }
+  }
+}
+
+export function recordWorkerRoundTrip(kind: WorkerTickKind, durationMs: number): void {
+  if (!active) return;
+  const clamped = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+  if (kind === "full") {
+    workerFullCount += 1;
+    fullSamples.push(clamped);
+    if (fullSamples.length > MAX_SAMPLES) fullSamples.shift();
+  } else if (kind === "preview_delta") {
+    workerPreviewDeltaCount += 1;
+    previewSamples.push(clamped);
+    if (previewSamples.length > MAX_SAMPLES) previewSamples.shift();
+  } else if (kind === "elapsed_delta") {
+    workerElapsedDeltaCount += 1;
+  } else {
+    workerNoopCount += 1;
+  }
+}
+
+export function recordXtermMetrics(activeCountDelta: number, queuedBytes?: number): void {
+  if (activeCountDelta !== 0) {
+    xtermActiveCount = Math.max(0, xtermActiveCount + activeCountDelta);
+  }
+  if (queuedBytes !== undefined) {
+    xtermQueuedBytes = Math.max(0, queuedBytes);
+  }
+}
+
+function avg(arr: number[]): number {
+  if (arr.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < arr.length; i++) sum += arr[i];
+  return Math.round((sum / arr.length) * 10) / 10;
+}
+
+function p95(arr: number[]): number {
+  if (arr.length === 0) return 0;
+  const sorted = [...arr].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+  return Math.round(sorted[idx] * 10) / 10;
+}
+
+export function getPerfMetricsSnapshot(nowMs = Date.now()): PerfMetricsSnapshot {
+  const cutoff = nowMs - HZ_WINDOW_MS;
+  let recentCount = 0;
+  for (let i = batchTimestamps.length - 1; i >= 0; i--) {
+    if (batchTimestamps[i] >= cutoff) recentCount += 1;
+    else break;
+  }
+  const applyBatchHz = Math.round((recentCount / (HZ_WINDOW_MS / 1000)) * 10) / 10;
+
+  let jsHeapUsedMb: number | null = null;
+  let jsHeapLimitMb: number | null = null;
+  const perfMem = (
+    performance as unknown as {
+      memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
+    }
+  )?.memory;
+  if (perfMem && typeof perfMem.usedJSHeapSize === "number") {
+    jsHeapUsedMb = Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10;
+    jsHeapLimitMb = Math.round((perfMem.jsHeapSizeLimit / (1024 * 1024)) * 10) / 10;
+  }
+
+  return {
+    active,
+    applyBatchTotal,
+    applyBatchHz,
+    workerFullCount,
+    workerPreviewDeltaCount,
+    workerElapsedDeltaCount,
+    workerNoopCount,
+    workerFullAvgMs: avg(fullSamples),
+    workerFullP95Ms: p95(fullSamples),
+    workerPreviewAvgMs: avg(previewSamples),
+    xtermActiveCount,
+    xtermQueuedBytes,
+    jsHeapUsedMb,
+    jsHeapLimitMb,
+  };
+}
+
+export function resetPerfMetrics(): void {
+  applyBatchTotal = 0;
+  batchTimestamps = [];
+  workerFullCount = 0;
+  workerPreviewDeltaCount = 0;
+  workerElapsedDeltaCount = 0;
+  workerNoopCount = 0;
+  fullSamples = [];
+  previewSamples = [];
+  xtermQueuedBytes = 0;
+}

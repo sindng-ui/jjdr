@@ -20,8 +20,9 @@ use crate::git::inspect::run_git;
 use crate::store::team_settings::ReviewModelTier;
 #[cfg(not(test))]
 use crate::team::completion::{
-    classify_terminal_outcome, has_gh_issue_comment_evidence, has_gh_review_evidence,
-    TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS, ZOMBIE_MISSING_TERMINAL_SECS,
+    classify_terminal_outcome, compute_idle_gh_backoff_secs, has_gh_issue_comment_evidence,
+    has_gh_review_evidence, TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS,
+    ZOMBIE_MISSING_TERMINAL_SECS,
 };
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
@@ -36,7 +37,7 @@ use crate::team::reject::{
     detect_folder_trust_prompt, detect_quota_exhausted, normalize_model_flag_value,
 };
 #[cfg(not(test))]
-use crate::team::report_archive::report_file_is_substantive;
+use crate::team::report_archive::report_file_is_substantive_async;
 
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
@@ -78,7 +79,8 @@ impl AutoReviewOrchestrator {
                     if let Ok(mut map) = self.missing_terminal_since.lock() {
                         map.remove(&job.request_id);
                     }
-                    let report_ok = report_file_is_substantive(job.report_path.as_deref());
+                    let report_ok =
+                        report_file_is_substantive_async(job.report_path.as_deref()).await;
                     let gh_ok = self.check_github_review_evidence(&job, &team).await;
                     if report_ok || gh_ok {
                         let evidence = match (gh_ok, report_ok) {
@@ -195,7 +197,7 @@ impl AutoReviewOrchestrator {
             let elapsed_ms = Utc::now()
                 .timestamp_millis()
                 .saturating_sub(job.updated_ms.max(job.created_ms));
-            let report_ok = report_file_is_substantive(job.report_path.as_deref());
+            let report_ok = report_file_is_substantive_async(job.report_path.as_deref()).await;
             let idle_with_report =
                 status_state == "idle" && report_ok && elapsed_ms >= 20_000;
             let candidate_terminal = is_finished
@@ -206,10 +208,30 @@ impl AutoReviewOrchestrator {
                 continue;
             }
 
+            // Back off uncached GitHub evidence checks when the terminal is merely `idle`
+            // with a local report (prevents 2s poll loop from burning GitHub API rate limits).
+            let is_idle_report_probe = idle_with_report && !is_finished && status_state == "idle";
+            if is_idle_report_probe {
+                let now_inst = Instant::now();
+                let should_skip = self
+                    .idle_gh_check_backoff
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(&job.request_id).copied())
+                    .map(|(next_at, _)| now_inst < next_at)
+                    .unwrap_or(false);
+                if should_skip {
+                    continue;
+                }
+            }
+
             // One-shot GitHub verification ONLY at completion transition (zero cost while running)
             let gh_ok = self.check_github_review_evidence(&job, &team).await;
-            if idle_with_report && !is_finished && status_state == "idle" {
+            if is_idle_report_probe {
                 if gh_ok {
+                    if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+                        map.remove(&job.request_id);
+                    }
                     self.diagnostics.record(
                         "monitor",
                         "completed",
@@ -227,8 +249,21 @@ impl AutoReviewOrchestrator {
                         &team,
                     )
                     .await;
+                } else if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+                    if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                        map.clear();
+                    }
+                    let attempts = map.get(&job.request_id).map(|(_, a)| *a).unwrap_or(0) + 1;
+                    let delay_secs = compute_idle_gh_backoff_secs(attempts);
+                    map.insert(
+                        job.request_id.clone(),
+                        (Instant::now() + Duration::from_secs(delay_secs), attempts),
+                    );
                 }
                 continue;
+            }
+            if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+                map.remove(&job.request_id);
             }
 
             match classify_terminal_outcome(

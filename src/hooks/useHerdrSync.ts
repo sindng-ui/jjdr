@@ -113,14 +113,9 @@ export function useHerdrSync() {
       const prevTerminals = store.terminals;
       store.applyBatch(batch);
 
-      // Prune persisted split-pane entries for removed terminals so tabSplitsByPrimary stays bounded
+      // Prune persisted split-pane entries for removed terminals (both primary & companion shell) in one batch
       if (batch.removed_addresses.length > 0) {
-        const uiForPrune = useUiStore.getState();
-        for (const removedAddr of batch.removed_addresses) {
-          if (removedAddr in uiForPrune.tabSplitsByPrimary) {
-            uiForPrune.clearTabSplit(removedAddr);
-          }
-        }
+        useUiStore.getState().pruneTabSplits(batch.removed_addresses);
       }
 
       // Only restore attached terminal if it is verified live (prevents "tX has finished" errors)

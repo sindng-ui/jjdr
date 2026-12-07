@@ -237,6 +237,10 @@ export interface UiStoreState {
   setSplitHorizontalRatio: (ratio: number) => void;
   setTabSplit: (primaryAddress: string, entry: TabSplitEntry) => void;
   clearTabSplit: (primaryAddress: string) => void;
+  pruneTabSplits: (removedAddresses: string[]) => void;
+  perfHudOpen: boolean;
+  setPerfHudOpen: (open: boolean) => void;
+  togglePerfHud: () => void;
   recordTerminalSubmit: (address: string) => void;
   requestZenSkip: () => void;
   requestZenPrev: () => void;

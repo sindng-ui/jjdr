@@ -1,7 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { WorktreeInfo } from "../types/domain";
+import type { RuntimePerfStats, WorktreeInfo } from "../types/domain";
 import { isTauriRuntime } from "./tauriBridge";
+
+export async function getRuntimePerfStats(): Promise<RuntimePerfStats | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<RuntimePerfStats>("get_runtime_perf_stats");
+}
 
 export interface BatchRemoveWorktreeInput {
   project_id: string;

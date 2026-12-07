@@ -7,7 +7,7 @@ import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 
 type DockAppState = ReturnType<typeof useAppStore.getState>;
 const dockPulseCache = new WeakMap<
-  DockAppState["computed"],
+  object,
   {
     projects: DockAppState["projects"];
     worktreesByProject: DockAppState["worktreesByProject"];
@@ -45,11 +45,11 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
   const dockListRef = useRef<HTMLDivElement>(null);
   const projectIds = useMemo(() => projects.map((p) => p.id), [projects]);
 
-  // Subscribe only to compact per-project pulse counts with WeakMap caching on `computed`
-  // so 30ms applyBatch ticks hit O(1) cache and 280ms preview ticks never re-render the dock.
+  // Subscribe only to compact per-project pulse counts with WeakMap caching on
+  // `computedStructureToken` so 30ms applyBatch & 280ms preview ticks hit 100% O(1) cache.
   const pulseSignatures = useAppStore(
     useShallow((s) => {
-      const hit = dockPulseCache.get(s.computed);
+      const hit = dockPulseCache.get(s.computedStructureToken);
       if (
         hit &&
         hit.projects === s.projects &&
@@ -103,7 +103,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
         const totalWt = Math.max(1, nonAutoWt);
         return `${p.id}|${c?.needs ?? 0}|${c?.ready ?? 0}|${c?.running ?? 0}|${totalWt}`;
       });
-      dockPulseCache.set(s.computed, {
+      dockPulseCache.set(s.computedStructureToken, {
         projects: s.projects,
         worktreesByProject: s.worktreesByProject,
         sigs,

@@ -46,6 +46,17 @@ export interface TerminalPreview {
   updated_ms: number;
 }
 
+export interface RuntimePerfStats {
+  terminal_count: number;
+  preview_count: number;
+  attached_streams: number;
+  file_index_projects: number;
+  file_index_files: number;
+  symbol_index_projects: number;
+  symbol_index_ram_bytes: number;
+  auto_review_jobs: number;
+}
+
 export interface HerdrHealth {
   connected: boolean;
   hc_found: boolean;

@@ -34,16 +34,16 @@ function buildLivingPillPreSig(
   const topReady = app.computed.byBucket.ready[0];
   const topCand = topNeeds ?? topReady;
   const topKey = topCand
-    ? `${topCand.address}:${topCand.bucket}:${topCand.terminal.turn}:${topCand.terminal.status?.state ?? ""}:${topCand.terminal.status_ms ?? 0}:${topCand.terminal.status?.msg ?? ""}:${topCand.previewLines[topCand.previewLines.length - 1] ?? ""}`
+    ? `${topCand.address}:${topCand.bucket}:${topCand.terminal.turn}:${topCand.terminal.status?.state ?? ""}:${topCand.terminal.status_ms ?? 0}:${topCand.terminal.status?.msg ?? ""}`
     : "";
-  const activeIncomingCount = app.autoReviewJobs.reduce(
-    (acc, j) => (j.phase !== "acked" && j.phase !== "cleaning_up" ? acc + 1 : acc),
-    0
-  );
-  const readyReviewCount = app.autoReviewJobs.reduce(
-    (acc, j) => (j.phase === "ready_for_ack" ? acc + 1 : acc),
-    0
-  );
+  let activeIncomingCount = 0;
+  let readyReviewCount = 0;
+  for (const j of app.autoReviewJobs) {
+    if (j.phase !== "acked" && j.phase !== "cleaning_up") {
+      activeIncomingCount += 1;
+      if (j.phase === "ready_for_ack") readyReviewCount += 1;
+    }
+  }
   return [
     counts.running,
     counts.needsYou,

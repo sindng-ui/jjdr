@@ -69,6 +69,17 @@ pub fn report_file_is_substantive(path: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// Async non-blocking variant of `report_file_is_substantive` for Tokio polling loops.
+pub async fn report_file_is_substantive_async(path: Option<&str>) -> bool {
+    let Some(raw) = path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    tokio::fs::metadata(raw)
+        .await
+        .map(|m| m.is_file() && m.len() >= MIN_SUBSTANTIVE_REPORT_BYTES)
+        .unwrap_or(false)
+}
+
 /// Copy a finished review markdown report out of an ephemeral PR worktree into
 /// `%APPDATA%/jjdr/review_reports/` before the worktree is deleted.
 /// Returns the archived absolute path string on success, or `None` if source is missing/empty/too large.

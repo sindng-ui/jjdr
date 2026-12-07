@@ -1,6 +1,14 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 use tokio::sync::{Mutex, RwLock};
 
@@ -25,7 +33,7 @@ struct ProjectFileCacheEntry {
     repo_path: String,
     base_files: Arc<Vec<String>>,
     updated_at: Instant,
-    last_accessed: Instant,
+    last_accessed: AtomicU64,
     worktree_deltas: HashMap<String, WorktreeDelta>,
 }
 
@@ -118,9 +126,9 @@ impl FileIndexStore {
 
         let mut from_cache = false;
         let snapshot: Option<(Arc<Vec<String>>, Option<(Vec<String>, HashSet<String>)>, bool)> = {
-            let mut guard = self.entries.write().await;
-            if let Some(entry) = guard.get_mut(project_id) {
-                entry.last_accessed = Instant::now();
+            let guard = self.entries.read().await;
+            if let Some(entry) = guard.get(project_id) {
+                entry.last_accessed.store(now_epoch_ms(), Ordering::Relaxed);
                 let base_stale = entry.updated_at.elapsed() >= BASE_TTL;
                 match &norm_wt {
                     None => {
@@ -192,6 +200,13 @@ impl FileIndexStore {
         })
     }
 
+    pub async fn stats(&self) -> (usize, usize) {
+        let map = self.entries.read().await;
+        let projects = map.len();
+        let files: usize = map.values().map(|e| e.base_files.len()).sum();
+        (projects, files)
+    }
+
     pub async fn evict_project(&self, project_id: &str) {
         self.entries.write().await.remove(project_id);
     }
@@ -230,7 +245,7 @@ impl FileIndexStore {
                     repo_path: repo_path.to_string(),
                     base_files: Arc::new(files),
                     updated_at: now,
-                    last_accessed: now,
+                    last_accessed: AtomicU64::new(now_epoch_ms()),
                     worktree_deltas: HashMap::new(),
                 },
             );
@@ -253,7 +268,7 @@ impl FileIndexStore {
                     .map_err(|e| format!("Delta worker failed: {}", e))?;
                     let mut guard = self.entries.write().await;
                     if let Some(entry) = guard.get_mut(project_id) {
-                        entry.last_accessed = Instant::now();
+                        entry.last_accessed.store(now_epoch_ms(), Ordering::Relaxed);
                         if !entry.worktree_deltas.contains_key(&norm_wt)
                             && entry.worktree_deltas.len() >= MAX_CACHED_WORKTREE_DELTAS
                         {
@@ -281,7 +296,7 @@ fn evict_lru_if_needed(map: &mut HashMap<String, ProjectFileCacheEntry>, keep_id
         let oldest = map
             .iter()
             .filter(|(k, _)| k.as_str() != keep_id)
-            .min_by_key(|(_, v)| v.last_accessed)
+            .min_by_key(|(_, v)| v.last_accessed.load(Ordering::Relaxed))
             .map(|(k, _)| k.clone());
         if let Some(k) = oldest {
             map.remove(&k);

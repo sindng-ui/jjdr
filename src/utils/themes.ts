@@ -226,6 +226,9 @@ export function applyThemeToDom(themeId: ThemeId): void {
   const id = normalizeThemeId(themeId);
   const preset = getThemePreset(id);
   if (typeof document !== "undefined") {
+    if (document.documentElement.dataset.theme === id) {
+      return;
+    }
     document.documentElement.dataset.theme = id;
     document.documentElement.classList.toggle("dark", !preset.isLight);
   }

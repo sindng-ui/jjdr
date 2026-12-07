@@ -45,8 +45,15 @@ export const ZenWorkerSearchBar = React.memo(function ZenWorkerSearchBar({
 
   const matches = useMemo(
     () =>
-      filterDispatchWorkers(deck, query, worktreeMeta, autoMissionByWorktree),
-    [deck, query, worktreeMeta, autoMissionByWorktree]
+      open
+        ? filterDispatchWorkers(
+            deck,
+            query,
+            worktreeMeta,
+            autoMissionByWorktree
+          ).slice(0, 30)
+        : [],
+    [open, deck, query, worktreeMeta, autoMissionByWorktree]
   );
 
   // Keep highlight index clamped to current match list

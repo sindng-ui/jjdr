@@ -362,11 +362,12 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
 
           {isRunning && session && (() => {
             const digest =
-              session.liveDigest ??
-              extractLiveActivityDigest(
-                session.previewLines,
-                session.terminal.status?.msg
-              );
+              session.liveDigest !== undefined
+                ? session.liveDigest
+                : extractLiveActivityDigest(
+                    session.previewLines,
+                    session.terminal.status?.msg
+                  );
             return digest ? (
               <span
                 className="text-[11px] font-mono-code truncate min-w-0 max-w-[160px] opacity-70"

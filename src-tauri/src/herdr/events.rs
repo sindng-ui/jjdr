@@ -401,6 +401,12 @@ impl TerminalStateHub {
         spawn_preview_worker(self.clone(), client);
     }
 
+    pub async fn counts(&self) -> (usize, usize) {
+        let t = self.terminals.read().await.len();
+        let p = self.previews.read().await.len();
+        (t, p)
+    }
+
     pub async fn snapshot(&self, client: &HerdrClient) -> StateBatchPayload {
         let terminals = self.terminals.read().await.values().cloned().collect();
         let previews = self.previews.read().await.values().cloned().collect();

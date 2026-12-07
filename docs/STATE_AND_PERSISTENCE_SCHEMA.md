@@ -1,0 +1,98 @@
+# JJDR 영속 데이터 스키마 · 상한 · 핵심 상태 머신 (`STATE_AND_PERSISTENCE_SCHEMA.md`)
+
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+>
+> **목적**: 버전 업그레이드 시 사용자 설정·이력 호환성을 보장하고, FE↔Rust 간 상태 전이 불일치를 예방하기 위한 영속 스키마 및 상태 머신 사전입니다.
+
+---
+
+## 1. 백엔드 영속 파일 (`%APPDATA%/jjdr/` & `~/.gemini/`)
+
+| 경로 / 파일 | 담당 모듈 | 저장 내용 | 쓰기 방식 & 상한 | 연계 시나리오 |
+| :--- | :--- | :--- | :--- | :---: |
+| `projects.json` | `store/projects.rs` | 등록 프로젝트 목록·색상·기본 에이전트·그룹·순서 | 비동기 JSON 쓰기 + `herdr` `doc.set("jjdr.*")` 동기화 | `S0-1`, `S7-6` |
+| `ui_state.json` | `store/projects.rs` | 접힌 프로젝트, 워크트리 커스텀 순서, 선택 상태 등 | 비동기 JSON 쓰기 | `S0-1`, `S2-3`, `S2-5` |
+| `settings.json` | `store/projects.rs`, `store/team_settings.rs` | 테마, Scrollback/Attach History, 팀 리뷰 설정, `skipped_update_version` | 비동기 JSON 쓰기 (`0` 이하는 기본값 복원, `extra_watched_repos` 최대 32) | `S0-3`, `S6-6`, `S7-7` |
+| `auto_approve.json` | `herdr/auto_approve.rs` | 퇴근 자동승인 모드 활성화 여부 | 원자적 JSON 저장 | `S1-2` |
+| `state.json` | `gemini/disk_io.rs` | Gemini 브릿지 세션 상태 스냅샷 | 비동기 디스크 I/O | `S9-3` |
+| `endpoint.json` | `gemini/bridge.rs` | 로컬 UDP 브릿지 포트 & 인증 토큰 | 기동 시 갱신 | `S9-3` |
+| `~/.gemini/settings.json` | `gemini/installer.rs` | Gemini CLI 3-이벤트 턴 경계 훅 등록 | 비파괴적(non-destructive) 병합·제거 | `S7-7`, `S9-3` |
+| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 | Acked 최대 **100**, Failed 최대 **50** (초과 시 아카이브 리포트 동시 삭제) | `S6-3` |
+| `auto_review_baseline.json` | `team/baseline.rs` | 자동 리뷰 활성화 시점 기준선(이전 수동 요청 무시용) | JSON 영속 | `S6-1`, `S6-3` |
+| `auto_review_dismissed.json` | `team/dismissed.rs` | 사용자가 숨긴 리뷰 요청 ID 목록 | 유계 FIFO 상한 | `S6-1` |
+| `prompted_pr_keys.json` | `team/author.rs` | Track B 이미 프롬프트한 `(repo#pr#sha)` 키 | `spawn_blocking` tmp+rename 원자적 쓰기, 최대 **500건** FIFO | `S6-4` |
+| `symbol_cache/` | `symbols/cache.rs` | 레포별 AST 심볼 바이너리 디스크 캐시 | RAM 최대 **2개 프로젝트** LRU, Worktree Delta 최대 **8개 / 500파일** | `S7-4` |
+| `report_archive/` | `team/report_archive.rs` | 완료된 자동 PR 리뷰 마크다운 리포트 아카이브 | 잡 Evict 시 연동 정리 | `S6-3` |
+
+---
+
+## 2. 프론트엔드 영속 스토리지 (`localStorage` & `IndexedDB`)
+
+| 저장소 | 담당 모듈 | 저장 내용 | 상한 / 비고 | 연계 시나리오 |
+| :--- | :--- | :--- | :--- | :---: |
+| `localStorage` | `store/useUiStore.ts` | 숨긴 Authored 리뷰 ID 목록 (`DISMISSED_AUTHORED_KEY`) | 최근 **200건** | `S6-2` |
+| `localStorage` | `utils/companionLayout.ts` | Full / Companion 창 크기·위치 스냅샷 & 모드 | 레거시 키 폴백 지원 | `S8-1` |
+| `localStorage` | `utils/terminalSplit.ts` | 탭별 세로/가로 분할 매핑 & 분할 비율 | 워크트리 삭제 시 `pruneTabSplits` | `S4-3` |
+| `localStorage` | `utils/themes.ts` | 선택된 4-Theme ID | `normalizeThemeId` 정규화 | `S7-7` |
+| `localStorage` | `utils/uiZoom.ts` | UI 줌 배율 (`0.75` ~ `1.50`) | 기본 `1.0` | `S1-3` |
+| `localStorage` | `hooks/useResizableModalWidth.ts` | 리사이즈 가능한 모달 너비 | 키별 저장 | `S7-4`, `S7-5` |
+| `localStorage` | `hooks/useReviewCommentNotifier.ts` | 이미 알림 표시한 리뷰 코멘트 ID | 중복 팝업 방지 | `S6-7` |
+| `localStorage` | `utils/teamReviews.ts`, `utils/zenReviews.ts` | 리뷰 필터·정렬·로컬 확인 상태 | 경량 JSON | `S6-1`, `S6-2` |
+| `localStorage` | `utils/zenChillBackdrop.ts`, `zenChillOverview.ts`, `zenSound.ts` | Scenic 씬/무드, 개요 표시 모드, 사운드 볼륨/음소거 | 경량 JSON | `S5-4`, `S5-5` |
+| `localStorage` | `utils/zenQueue.ts` | Zen Inbox 스킵/우선순위 보조 상태 | 경량 JSON | `S5-2` |
+| `localStorage` | `utils/zenRecap.ts` | 일일 완료 작업 Recap 로그 | 일일 최대 **200건** 상한 | `S5-6` |
+| `IndexedDB` | `utils/zenPhotoStore.ts` | 사용자 업로드 커스텀 Chill 배경 사진 Blob | 1920×1080 리사이즈 후 임시 캔버스 즉시 해제 | `S5-5` |
+
+---
+
+## 3. 버전 업그레이드 & 스키마 호환성 규칙
+1. **Rust `#[serde(default)]` 필수**: 모든 영속 구조체 신규 필드는 기본값을 부여해 이전 버전 JSON을 역직렬화할 때 절대 실패하지 않도록 유지합니다.
+2. **성능 수치 방어 정규화**: `scrollback_lines`(기본 `20,000`, 범위 `5,000~50,000`), `attach_history_lines`(기본 `10,000`, 범위 `2,000~20,000`)는 `0` 이하 값이 들어오면 기본값으로 복원합니다.
+3. **비파괴적 외부 설정 병합**: `~/.gemini/settings.json`은 JJDR 전용 훅 3개만 병합·제거하며 사용자의 기존 훅/설정을 절대 덮어쓰지 않습니다.
+
+---
+
+## 4. 핵심 상태 머신 (Mermaid)
+
+### 1) 세션 수명주기 (`S2-5`, `S3-1`, `S9-3`)
+```mermaid
+stateDiagram-v2
+    [*] --> Idle: "세션 생성 / 대기"
+    Idle --> Running: "프롬프트 전송 / 작업 시작"
+    Running --> NeedsAttention: "권한 요청 / 질문 / 에러"
+    NeedsAttention --> Running: "승인 / 답장 / 자동승인"
+    Running --> Done: "턴 완료"
+    Done --> Idle: "사용자 확인 (Ack)"
+    Done --> Running: "후속 프롬프트"
+    Idle --> Finished: "프로세스 종료"
+    Running --> Finished: "프로세스 종료"
+    Finished --> [*]: "5분 유휴 GC (5종 맵 동시 정리)"
+```
+
+### 2) 팀 자동 PR 리뷰 잡 수명주기 (`S6-3`, `S6-7`)
+```mermaid
+stateDiagram-v2
+    [*] --> Queued: "jjdr 마커 PR 감지"
+    Queued --> Running: "워커 기동 (요청 등급)"
+    Running --> FallbackRunning: "쿼터/오류 감지 (하위 등급 전환)"
+    FallbackRunning --> Completed: "리포트 + GitHub 코멘트 등록"
+    Running --> Completed: "리포트 + GitHub 코멘트 등록"
+    Running --> Superseded: "새 커밋 Push / 재요청"
+    Running --> Failed: "복구 불가 오류 / 타임아웃"
+    FallbackRunning --> Failed: "최종 실패"
+    Completed --> Acked: "사용자 확인 (최대 100건 유지)"
+    Failed --> [*]: "최대 50건 유지 후 정리"
+```
+
+### 3) 창 모핑 & Living Pill 오버레이 전이 (`S8-1`, `S9-1`, `S9-2`)
+```mermaid
+stateDiagram-v2
+    [*] --> FullMode: "앱 부팅 완료"
+    FullMode --> CompanionMode: "Ctrl+Shift+M (드로어 30초 CSS-hidden 유예)"
+    CompanionMode --> FullMode: "Ctrl+Shift+M 또는 뷰 단축키 (30초 내 0ms 복귀)"
+    FullMode --> BackgroundIdle: "최소화 / 모니터 OFF / 5분 AFK (data-jjdr-idle)"
+    CompanionMode --> BackgroundIdle: "최소화 / 모니터 OFF / 5분 AFK"
+    BackgroundIdle --> LivingPillVisible: "긴급/완료 이벤트 발생 (bg-overlay 표시)"
+    LivingPillVisible --> FullMode: "Pill 클릭 (메인 창 포커스)"
+    LivingPillVisible --> BackgroundIdle: "답장/닫기 (5분 후 보조 WebView2 파괴)"
+```

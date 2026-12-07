@@ -42,6 +42,9 @@ import {
   type MergedWorktreeCandidate,
 } from "./RadarFleetGlance";
 
+const EMPTY_MERGED_SIGS: string[] = [];
+const glanceMergedSigsCache = new WeakMap<object, string[]>();
+
 /**
  * 0ms Right-Side Quick Glance Stage (zero xterm DOM nodes):
  * displays big, high-contrast status, live preview snippet, and one-click actions
@@ -49,8 +52,9 @@ import {
  */
 export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
-  const lastSessionByCardKey = useUiStore((s) => s.lastSessionByCardKey);
-  const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
+  const rememberedSessionAddr = useUiStore((s) =>
+    selectedCardKey ? s.lastSessionByCardKey[selectedCardKey] ?? null : null
+  );
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
   const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
   const rememberCardSession = useUiStore((s) => s.rememberCardSession);
@@ -114,11 +118,13 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
     return s.computed.unassignedSessions.find((item) => item.address === addr) ?? null;
   });
 
-  // Return primitive signature strings inside `useShallow` so unrelated preview ticks
-  // never break shallow equality with freshly allocated objects.
+  // Return primitive signature strings with WeakMap cache on `computedStructureToken`
+  // so 30ms applyBatch & 280ms preview ticks hit 100% O(1) cache.
   const mergedWorktreeSigs = useAppStore(
     useShallow((s) => {
-      if (resolvedWorktree || resolvedExternal) return [];
+      if (resolvedWorktree || resolvedExternal) return EMPTY_MERGED_SIGS;
+      const cached = glanceMergedSigsCache.get(s.computedStructureToken);
+      if (cached) return cached;
       const sigs: string[] = [];
       for (const lane of s.computed.matrixLanes) {
         for (const cell of lane.cells) {
@@ -130,7 +136,9 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
           }
         }
       }
-      return sigs;
+      const finalSigs = sigs.length === 0 ? EMPTY_MERGED_SIGS : sigs;
+      glanceMergedSigsCache.set(s.computedStructureToken, finalSigs);
+      return finalSigs;
     })
   );
 
@@ -175,12 +183,17 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
   );
 
   const activeCardKeyForReply = resolvedWorktree?.key ?? "";
-  const activePrimaryAddrForReply = resolvedWorktree
-    ? pickPreferredWorktreeSession(
-        resolvedWorktree.sessions,
-        lastSessionByCardKey[resolvedWorktree.key] ?? null
-      )?.address ?? ""
-    : "";
+  const preferredPrimary = useMemo(
+    () =>
+      resolvedWorktree
+        ? pickPreferredWorktreeSession(
+            resolvedWorktree.sessions,
+            rememberedSessionAddr
+          )
+        : null,
+    [resolvedWorktree, rememberedSessionAddr]
+  );
+  const activePrimaryAddrForReply = preferredPrimary?.address ?? "";
 
   const handleOpenQuickReplyTerminal = useCallback(() => {
     if (!activeCardKeyForReply || !activePrimaryAddrForReply) return;
@@ -209,8 +222,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
 
   // Worktree Quick Glance
   const { key: cardKey, normPath, project, worktree, sessions } = resolvedWorktree;
-  const rememberedAddr = lastSessionByCardKey[cardKey] ?? null;
-  const primary = pickPreferredWorktreeSession(sessions, rememberedAddr);
+  const primary = preferredPrimary;
   const liveSessions = sessions.filter((s) => s.terminal.state === "live");
   const isLive = Boolean(primary && primary.terminal.state === "live");
   const bucket = primary?.bucket ?? "idle";
@@ -300,7 +312,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
       if (!primaryAddr) return;
 
       if (withSplitShell) {
-        const existingSplit = tabSplitsByPrimary[primaryAddr];
+        const existingSplit = useUiStore.getState().tabSplitsByPrimary[primaryAddr];
         const existingShellLive = existingSplit?.shellAddress
           ? liveSessions.some((s) => s.address === existingSplit.shellAddress)
           : false;

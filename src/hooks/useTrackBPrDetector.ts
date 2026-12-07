@@ -39,6 +39,7 @@ export function useTrackBPrDetector() {
     let prevAllSessions = useAppStore.getState().computed.allSessions;
     let prevHydrated = useAppStore.getState().hydrated;
     let prevTeamEnabled = useAppStore.getState().settings.team?.enabled ?? false;
+    const prevSessionByAddr = new Map<string, (typeof prevAllSessions)[number]>();
 
     const scanSessions = () => {
       const app = useAppStore.getState();
@@ -48,15 +49,22 @@ export function useTrackBPrDetector() {
 
       if (allSessions.length === 0) {
         lastCheckedSigRef.current.clear();
+        prevSessionByAddr.clear();
         return;
       }
 
-      const activeAddrs = new Set<string>();
+      const needsPrune = lastCheckedSigRef.current.size > allSessions.length;
+      const activeAddrs = needsPrune ? new Set<string>() : null;
 
       for (const session of allSessions) {
         if (!session.projectId || !session.worktreePath) continue;
         if (session.terminal.state !== "live") continue;
-        activeAddrs.add(session.address);
+        if (activeAddrs) activeAddrs.add(session.address);
+
+        if (prevSessionByAddr.get(session.address) === session) {
+          continue;
+        }
+        prevSessionByAddr.set(session.address, session);
 
         const tail = session.previewLines[session.previewLines.length - 1] ?? "";
         const sig = `${session.terminal.turn}|${session.terminal.status?.msg ?? ""}|${session.previewLines.length}|${tail}`;
@@ -112,10 +120,11 @@ export function useTrackBPrDetector() {
           });
       }
 
-      if (lastCheckedSigRef.current.size > activeAddrs.size) {
+      if (activeAddrs && lastCheckedSigRef.current.size > activeAddrs.size) {
         for (const addr of lastCheckedSigRef.current.keys()) {
           if (!activeAddrs.has(addr)) {
             lastCheckedSigRef.current.delete(addr);
+            prevSessionByAddr.delete(addr);
           }
         }
       }

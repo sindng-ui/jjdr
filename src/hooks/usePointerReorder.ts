@@ -202,7 +202,6 @@ export function usePointerReorder({
         }
       };
 
-      const containerEl = containerRef.current;
       const cleanup = () => {
         if (moveRafId !== null) {
           cancelAnimationFrame(moveRafId);
@@ -214,7 +213,7 @@ export function usePointerReorder({
         window.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("blur", onCancel);
         window.removeEventListener("resize", invalidateRects);
-        containerEl?.removeEventListener("scroll", invalidateRects);
+        window.removeEventListener("scroll", invalidateRects, true);
         document.body.style.userSelect = "";
         document.body.style.cursor = "";
         if (cleanupRef.current === cleanup) {
@@ -258,7 +257,10 @@ export function usePointerReorder({
       window.addEventListener("pointercancel", onCancel);
       window.addEventListener("blur", onCancel);
       window.addEventListener("resize", invalidateRects);
-      containerEl?.addEventListener("scroll", invalidateRects, { passive: true });
+      window.addEventListener("scroll", invalidateRects, {
+        capture: true,
+        passive: true,
+      });
     },
     [containerRef, disabled, itemAttribute, allowSelfButton]
   );

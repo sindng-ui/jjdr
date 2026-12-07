@@ -239,20 +239,41 @@ export function useAutoRerequestWatcher() {
       }
     };
 
+    let hasPending =
+      Object.keys(useUiStore.getState().pendingAutoRerequests).length > 0;
+    const prevTermObjects = new Map<string, TerminalInfo>();
+
     // Seed terminal baseline if reservations already exist at mount
-    syncTerminalTransitions(useAppStore.getState().terminals);
-    checkAuthoredReviews();
+    if (hasPending) {
+      syncTerminalTransitions(useAppStore.getState().terminals);
+      checkAuthoredReviews();
+    }
 
     const unsubApp = useAppStore.subscribe((state, prevState) => {
-      if (Object.keys(useUiStore.getState().pendingAutoRerequests).length === 0) {
-        if (prevTermStates.size > 0) prevTermStates.clear();
+      if (!hasPending) {
         return;
       }
       if (state.authoredReviews !== prevState.authoredReviews) {
         checkAuthoredReviews();
       }
       if (state.terminals !== prevState.terminals) {
-        syncTerminalTransitions(state.terminals);
+        const changedOnly: Record<string, TerminalInfo> = {};
+        let anyChanged = false;
+        for (const [addr, term] of Object.entries(state.terminals)) {
+          if (prevTermObjects.get(addr) !== term) {
+            prevTermObjects.set(addr, term);
+            changedOnly[addr] = term;
+            anyChanged = true;
+          }
+        }
+        if (prevTermObjects.size > 300) {
+          for (const key of prevTermObjects.keys()) {
+            if (!(key in state.terminals)) prevTermObjects.delete(key);
+          }
+        }
+        if (anyChanged) {
+          syncTerminalTransitions(changedOnly);
+        }
       }
     });
 
@@ -261,13 +282,16 @@ export function useAutoRerequestWatcher() {
         return;
       }
       const items = Object.values(state.pendingAutoRerequests);
-      if (items.length === 0) {
+      hasPending = items.length > 0;
+      if (!hasPending) {
         prevTermStates.clear();
+        prevTermObjects.clear();
         return;
       }
       // Snapshot current terminal states immediately so future working->done transitions are detected
       const terms = useAppStore.getState().terminals;
       for (const [addr, term] of Object.entries(terms)) {
+        prevTermObjects.set(addr, term);
         if (!prevTermStates.has(addr)) {
           prevTermStates.set(
             addr,

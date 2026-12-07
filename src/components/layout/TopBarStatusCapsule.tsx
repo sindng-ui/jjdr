@@ -87,11 +87,12 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
         <div className="space-y-1.5 max-h-72 overflow-y-auto">
           {runningSessions.slice(0, 12).map((session) => {
             const digest =
-              session.liveDigest ??
-              extractLiveActivityDigest(
-                session.previewLines,
-                session.terminal.status?.msg
-              );
+              session.liveDigest !== undefined
+                ? session.liveDigest
+                : extractLiveActivityDigest(
+                    session.previewLines,
+                    session.terminal.status?.msg
+                  );
             return (
               <button
                 key={session.address}

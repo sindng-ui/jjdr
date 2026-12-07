@@ -353,4 +353,29 @@ describe("dashboardIncremental", () => {
       first.result.allSessions.find((s) => s.address === "t2")
     );
   });
+
+  it("handles tick_elapsed with noop when unchanged and elapsed_delta only for changed sessions", () => {
+    const baseInput = makeBaseInput();
+    const dispatch = createDashboardWorkerDispatcher();
+    const first = dispatch({ id: 1, kind: "full", payload: baseInput });
+    expect(first?.kind).toBe("full");
+
+    // 200ms later: still in the same formatted second bucket ("10s"), so noop
+    const noopResp = dispatch({
+      id: 2,
+      kind: "tick_elapsed",
+      nowMs: baseInput.nowMs + 200,
+    });
+    expect(noopResp).toEqual({ id: 2, kind: "noop" });
+
+    // 2 minutes later: formatted elapsed changes -> elapsed_delta emitted
+    const deltaResp = dispatch({
+      id: 3,
+      kind: "tick_elapsed",
+      nowMs: baseInput.nowMs + 120_000,
+    });
+    expect(deltaResp?.kind).toBe("elapsed_delta");
+    if (!deltaResp || deltaResp.kind !== "elapsed_delta") return;
+    expect(deltaResp.updates.t1?.elapsedMs).toBeGreaterThanOrEqual(130_000);
+  });
 });

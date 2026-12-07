@@ -25,7 +25,7 @@ export const SplitShellPane = React.memo(function SplitShellPane({
   direction,
   isFocused,
   label = "Shell",
-  ratioKey,
+  ratioKey: _ratioKey,
   onFocusSlot,
   onHideSplit,
   onCloseShell,
@@ -45,7 +45,7 @@ export const SplitShellPane = React.memo(function SplitShellPane({
   useEffect(() => {
     const timer = setTimeout(() => fitNow(), 60);
     return () => clearTimeout(timer);
-  }, [ratioKey, direction, shellAddress, fitNow]);
+  }, [direction, shellAddress, fitNow]);
 
   return (
     <div

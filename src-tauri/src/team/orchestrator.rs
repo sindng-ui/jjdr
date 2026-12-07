@@ -64,6 +64,8 @@ pub struct AutoReviewOrchestrator {
     pub(crate) dismissed: Mutex<DismissedReviewStore>,
     pub(crate) trust_attempts: Mutex<HashMap<String, (u8, Instant)>>,
     pub(crate) missing_terminal_since: Mutex<HashMap<String, Instant>>,
+    /// Per-job backoff `(next_allowed_at, attempt_count)` for `idle_with_report` GitHub checks.
+    pub(crate) idle_gh_check_backoff: Mutex<HashMap<String, (Instant, u32)>>,
     pub(crate) poll_wakeup: Arc<Notify>,
     event_tx: mpsc::UnboundedSender<PollerOrchestratorEvent>,
     event_rx: Mutex<Option<mpsc::UnboundedReceiver<PollerOrchestratorEvent>>>,
@@ -95,6 +97,7 @@ impl AutoReviewOrchestrator {
             dismissed: Mutex::new(dismissed_store),
             trust_attempts: Mutex::new(HashMap::new()),
             missing_terminal_since: Mutex::new(HashMap::new()),
+            idle_gh_check_backoff: Mutex::new(HashMap::new()),
             poll_wakeup: Arc::new(Notify::new()),
             event_tx,
             event_rx: Mutex::new(Some(event_rx)),

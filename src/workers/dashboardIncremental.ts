@@ -5,6 +5,7 @@ import type {
   MatrixWorktreeCell,
   TerminalPreview,
 } from "../types/domain";
+import { formatElapsed } from "../utils/format";
 import { extractLiveActivityDigest } from "../utils/liveDigest";
 import {
   classifyBucket,
@@ -16,6 +17,12 @@ import {
 export interface PreviewDeltaEntry {
   previewLines: string[];
   liveDigest: string | null;
+}
+
+export interface ElapsedDeltaEntry {
+  elapsedMs: number;
+  isStuck: boolean;
+  stuckMinutes: number;
 }
 
 export type DashboardWorkerMessage =
@@ -34,6 +41,11 @@ export type DashboardWorkerMessage =
       changedPreviews: Record<string, TerminalPreview>;
       removedAddresses?: string[];
       nowMs: number;
+    }
+  | {
+      id: number;
+      kind: "tick_elapsed";
+      nowMs: number;
     };
 
 export type DashboardWorkerResponse =
@@ -42,7 +54,13 @@ export type DashboardWorkerResponse =
       id: number;
       kind: "preview_delta";
       updates: Record<string, PreviewDeltaEntry>;
-    };
+    }
+  | {
+      id: number;
+      kind: "elapsed_delta";
+      updates: Record<string, ElapsedDeltaEntry>;
+    }
+  | { id: number; kind: "noop" };
 
 interface PreviewPatchOutcome {
   result: DashboardWorkerResult;
@@ -280,6 +298,97 @@ export function createDashboardWorkerDispatcher() {
       }
       lastResult = computeDashboard(cachedInput);
       return { id: msg.id, kind: "full", result: lastResult };
+    }
+
+    if (msg.kind === "tick_elapsed") {
+      if (!cachedInput || !lastResult) {
+        return null;
+      }
+      const updates: Record<string, ElapsedDeltaEntry> = {};
+      let anyUpdate = false;
+      const threshold = cachedInput.stuckMinutesThreshold;
+      for (const s of lastResult.allSessions) {
+        const t = s.terminal;
+        const baseMs = t.status_ms || t.created_ms;
+        const nextElapsedMs = Math.max(0, msg.nowMs - baseMs);
+        const nextStuckMinutes = Math.floor(nextElapsedMs / 60_000);
+        const nextIsStuck =
+          t.state === "live" &&
+          t.status?.state === "working" &&
+          nextStuckMinutes >= threshold;
+        if (
+          formatElapsed(s.elapsedMs) !== formatElapsed(nextElapsedMs) ||
+          s.isStuck !== nextIsStuck
+        ) {
+          updates[s.address] = {
+            elapsedMs: nextElapsedMs,
+            isStuck: nextIsStuck,
+            stuckMinutes: nextStuckMinutes,
+          };
+          anyUpdate = true;
+        }
+      }
+      if (!anyUpdate) {
+        return { id: msg.id, kind: "noop" };
+      }
+      const patchedByAddr = new Map<string, EnrichedSession>();
+      const patchSession = (s: EnrichedSession): EnrichedSession => {
+        const u = updates[s.address];
+        if (!u) return s;
+        let next = patchedByAddr.get(s.address);
+        if (!next) {
+          next = {
+            ...s,
+            elapsedMs: u.elapsedMs,
+            isStuck: u.isStuck,
+            stuckMinutes: u.stuckMinutes,
+          };
+          patchedByAddr.set(s.address, next);
+        }
+        return next;
+      };
+      const mapList = (list: EnrichedSession[]): EnrichedSession[] => {
+        let changed = false;
+        const out = list.map((s) => {
+          const next = patchSession(s);
+          if (next !== s) changed = true;
+          return next;
+        });
+        return changed ? out : list;
+      };
+      const allSessions = mapList(lastResult.allSessions);
+      const sessions = mapList(lastResult.sessions);
+      const byBucket = {
+        needs_you: mapList(lastResult.byBucket.needs_you),
+        ready: mapList(lastResult.byBucket.ready),
+        running: mapList(lastResult.byBucket.running),
+        idle: mapList(lastResult.byBucket.idle),
+      };
+      const unassignedSessions = mapList(lastResult.unassignedSessions);
+      let lanesChanged = false;
+      const matrixLanes: MatrixProjectLane[] = lastResult.matrixLanes.map(
+        (lane) => {
+          let cellsChanged = false;
+          const nextCells: MatrixWorktreeCell[] = lane.cells.map((cell) => {
+            const nextSessions = mapList(cell.sessions);
+            if (nextSessions === cell.sessions) return cell;
+            cellsChanged = true;
+            return { ...cell, sessions: nextSessions };
+          });
+          if (!cellsChanged) return lane;
+          lanesChanged = true;
+          return { ...lane, cells: nextCells };
+        }
+      );
+      lastResult = {
+        ...lastResult,
+        allSessions,
+        sessions,
+        byBucket,
+        unassignedSessions,
+        matrixLanes: lanesChanged ? matrixLanes : lastResult.matrixLanes,
+      };
+      return { id: msg.id, kind: "elapsed_delta", updates };
     }
 
     return null;

@@ -65,16 +65,22 @@ export function applyFindHighlights(
   const trimmed = query;
   if (!trimmed) return [];
 
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
-      const parent = node.parentElement;
-      if (!parent || parent.closest(SKIP_SELECTOR)) {
-        return NodeFilter.FILTER_REJECT;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
+  const walker = document.createTreeWalker(
+    container,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          if ((node as Element).matches(SKIP_SELECTOR)) {
+            return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_SKIP;
+        }
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    }
+  );
 
   const textNodes: Text[] = [];
   let cur: Node | null = walker.nextNode();
@@ -123,14 +129,18 @@ export function setActiveFindMark(
   activeIndex: number,
   scrollIntoView = true
 ): void {
-  marks.forEach((m, idx) => {
-    if (idx === activeIndex) {
-      m.classList.add(FIND_ACTIVE_CLASS);
-      if (scrollIntoView) {
-        m.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
-    } else {
-      m.classList.remove(FIND_ACTIVE_CLASS);
+  const root = marks[0]?.ownerDocument;
+  if (root) {
+    const prev = root.querySelector(`.${FIND_ACTIVE_CLASS}`);
+    if (prev && prev !== marks[activeIndex]) {
+      prev.classList.remove(FIND_ACTIVE_CLASS);
     }
-  });
+  }
+  const target = marks[activeIndex];
+  if (target) {
+    target.classList.add(FIND_ACTIVE_CLASS);
+    if (scrollIntoView) {
+      target.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
 }

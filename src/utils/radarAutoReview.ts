@@ -41,6 +41,8 @@ function bucketPriority(cell: MatrixWorktreeCell): number {
   return best;
 }
 
+const EMPTY_AUTO_REVIEW_ITEMS: RadarAutoReviewItem[] = [];
+
 /**
  * Separates incoming PR auto-review worktrees out of user project lanes so Radar can render
  * them in a dedicated top-level group above user projects (hidden when 0 items exist).
@@ -107,5 +109,9 @@ export function partitionRadarLanesForAutoReview(
     return tb - ta;
   });
 
-  return { autoReviewItems, userLanes };
+  return {
+    autoReviewItems:
+      autoReviewItems.length === 0 ? EMPTY_AUTO_REVIEW_ITEMS : autoReviewItems,
+    userLanes,
+  };
 }

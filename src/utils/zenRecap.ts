@@ -178,15 +178,27 @@ export function recordZenRecapEvent(
         lastAtMs: nowMs,
       };
 
+  const nextEntries: Record<string, DailyWorkerRecapEntry> = {
+    ...day.entries,
+    [input.cardKey]: updatedEntry,
+  };
+  const entryKeys = Object.keys(nextEntries);
+  if (entryKeys.length > 200) {
+    entryKeys.sort(
+      (a, b) => (nextEntries[a]?.lastAtMs ?? 0) - (nextEntries[b]?.lastAtMs ?? 0)
+    );
+    const excess = entryKeys.length - 200;
+    for (let i = 0; i < excess; i++) {
+      delete nextEntries[entryKeys[i]];
+    }
+  }
+
   const nextDay: DailyRecapLog = {
     ...day,
     totalCleared: day.totalCleared + (input.kind === "cleared" ? 1 : 0),
     totalDispatched:
       day.totalDispatched + (input.kind === "dispatched" ? 1 : 0),
-    entries: {
-      ...day.entries,
-      [input.cardKey]: updatedEntry,
-    },
+    entries: nextEntries,
   };
 
   all[dateKey] = nextDay;

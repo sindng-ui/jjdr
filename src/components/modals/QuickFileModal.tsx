@@ -154,6 +154,8 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
       ) ?? defaultScope
     );
   }, [scopeKey, scopes, defaultScope]);
+  const activeProjectId = activeScope?.projectId ?? "";
+  const activeWorktreePath = activeScope?.worktreePath ?? "";
 
   // Reset modal state only on open transition (never wipe query on background git poll updates)
   useEffect(() => {
@@ -179,15 +181,15 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
 
   // Run native Rust search with race-safe generation token (zero UI-thread file scanning)
   useEffect(() => {
-    if (!open || !activeScope) return;
+    if (!open || !activeProjectId) return;
     const gen = ++reqGenRef.current;
     const delayMs = query.trim().length === 0 ? 0 : 35;
 
     const timer = setTimeout(() => {
       setLoading(true);
       void searchProjectFiles(
-        activeScope.projectId,
-        activeScope.worktreePath,
+        activeProjectId,
+        activeWorktreePath,
         query,
         80,
         useRegex
@@ -212,16 +214,16 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     }, delayMs);
 
     return () => clearTimeout(timer);
-  }, [open, activeScope, query, useRegex, showToast]);
+  }, [open, activeProjectId, activeWorktreePath, query, useRegex, showToast]);
 
   // 1) Subscribe to symbol index status & progress events (no churn when typing query)
   useEffect(() => {
-    if (!open || !activeScope || !symbolIndexEnabled) {
+    if (!open || !activeProjectId || !symbolIndexEnabled) {
       setSymbolStatus(null);
       return;
     }
     let cancelled = false;
-    const pid = activeScope.projectId;
+    const pid = activeProjectId;
 
     void getSymbolIndexStatus(pid)
       .then((st) => {
@@ -245,16 +247,16 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
       cancelled = true;
       unlisten?.();
     };
-  }, [open, activeScope, symbolIndexEnabled]);
+  }, [open, activeProjectId, symbolIndexEnabled]);
 
   // 2) Lazy per-project symbol warm trigger: 800ms debounce on initial open/scope switch,
   //    or immediate once user starts typing a query.
   const hasTypedQuery = query.trim().length > 0;
   useEffect(() => {
-    if (!open || !activeScope || !symbolIndexEnabled) return;
+    if (!open || !activeProjectId || !symbolIndexEnabled) return;
     let cancelled = false;
-    const pid = activeScope.projectId;
-    const wtPath = activeScope.worktreePath;
+    const pid = activeProjectId;
+    const wtPath = activeWorktreePath;
     const delayMs = hasTypedQuery ? 0 : 800;
 
     const warmTimer = setTimeout(() => {
@@ -270,7 +272,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
       cancelled = true;
       clearTimeout(warmTimer);
     };
-  }, [open, activeScope, symbolIndexEnabled, hasTypedQuery]);
+  }, [open, activeProjectId, activeWorktreePath, symbolIndexEnabled, hasTypedQuery]);
 
   // Keep active row scrolled into view
   useEffect(() => {

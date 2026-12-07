@@ -18,15 +18,29 @@ let mermaidModulePromise: Promise<typeof import("mermaid")> | null = null;
 let mermaidInitKey: string | null = null;
 let mermaidRenderSeq = 0;
 
-const MAX_SVG_CACHE = 120;
+const MAX_SVG_CACHE = 32;
+const MAX_SVG_CACHE_BYTES = 4 * 1024 * 1024;
 const svgCache = new Map<string, string>();
+let svgCacheBytes = 0;
 
 function setCachedSvg(key: string, svg: string) {
-  if (svgCache.size >= MAX_SVG_CACHE) {
+  const existing = svgCache.get(key);
+  if (existing !== undefined) {
+    svgCacheBytes -= existing.length;
+    svgCache.delete(key);
+  }
+  while (
+    svgCache.size >= MAX_SVG_CACHE ||
+    (svgCache.size > 0 && svgCacheBytes + svg.length > MAX_SVG_CACHE_BYTES)
+  ) {
     const firstKey = svgCache.keys().next().value;
-    if (firstKey !== undefined) svgCache.delete(firstKey);
+    if (firstKey === undefined) break;
+    const evicted = svgCache.get(firstKey);
+    if (evicted) svgCacheBytes -= evicted.length;
+    svgCache.delete(firstKey);
   }
   svgCache.set(key, svg);
+  svgCacheBytes += svg.length;
 }
 
 async function renderMermaidSvg(code: string, isLight: boolean): Promise<string> {

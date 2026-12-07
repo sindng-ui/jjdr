@@ -246,6 +246,53 @@ export type BakeStaticLayerFn = (
  * Uses 2-layer static cache (`canvas` = sky, `foreCanvas` = islands + ocean + beach)
  * so the sunset sun & halo naturally occlude behind the distant mountain ridge.
  */
+let palmCacheMood: ResolvedChillMood | null = null;
+const palmLayerCache = new Map<number, HTMLCanvasElement>();
+
+function getOrBakeResortPalmLayer(
+  mood: ResolvedChillMood,
+  sway: number,
+  W: number,
+  H: number,
+  p: CoastPalette
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (palmCacheMood !== mood) {
+    for (const c of palmLayerCache.values()) {
+      c.width = 0;
+      c.height = 0;
+    }
+    palmLayerCache.clear();
+    palmCacheMood = mood;
+  }
+  const existing = palmLayerCache.get(sway);
+  if (existing) return existing;
+  const off = document.createElement("canvas");
+  off.width = W;
+  off.height = H;
+  const octx = off.getContext("2d");
+  if (!octx) return null;
+  drawLushCoastPalm(octx, 4, H, -1, Math.round(sway * 0.7), p, 0.68);
+  drawLushCoastPalm(octx, W - 4, H, 1, -Math.round(sway * 0.7), p, 0.68);
+  drawLushCoastPalm(octx, 18, H, -1, sway, p, 1.0);
+  drawLushCoastPalm(octx, W - 16, H, 1, -sway, p, 1.0);
+  drawCornerCoastalBush(octx, 0, H, 14, p);
+  drawCornerCoastalBush(octx, W - 14, H, 14, p);
+  if (palmLayerCache.size >= 5) {
+    const oldest = palmLayerCache.keys().next().value;
+    if (oldest !== undefined) {
+      const old = palmLayerCache.get(oldest);
+      if (old) {
+        old.width = 0;
+        old.height = 0;
+      }
+      palmLayerCache.delete(oldest);
+    }
+  }
+  palmLayerCache.set(sway, off);
+  return off;
+}
+
 export function drawResortBeachScene(
   ctx: CanvasRenderingContext2D,
   mood: ResolvedChillMood,
@@ -413,14 +460,19 @@ export function drawResortBeachScene(
     }
   }
 
-  // 9. Lush layered tropical palm silhouettes & coastal foliage (clear of worker slots x=24..214)
+  // 9. Lush layered tropical palm silhouettes & coastal foliage (cached per (mood, sway) -> 1 drawImage instead of ~1,800 fillRects/frame)
   const sway = Math.round(Math.sin(t * 1.3) * 1.6);
-  drawLushCoastPalm(ctx, 4, H, -1, Math.round(sway * 0.7), p, 0.68);
-  drawLushCoastPalm(ctx, W - 4, H, 1, -Math.round(sway * 0.7), p, 0.68);
-  drawLushCoastPalm(ctx, 18, H, -1, sway, p, 1.0);
-  drawLushCoastPalm(ctx, W - 16, H, 1, -sway, p, 1.0);
-  drawCornerCoastalBush(ctx, 0, H, 14, p);
-  drawCornerCoastalBush(ctx, W - 14, H, 14, p);
+  const palmCanvas = getOrBakeResortPalmLayer(mood, sway, W, H, p);
+  if (palmCanvas) {
+    ctx.drawImage(palmCanvas, 0, 0);
+  } else {
+    drawLushCoastPalm(ctx, 4, H, -1, Math.round(sway * 0.7), p, 0.68);
+    drawLushCoastPalm(ctx, W - 4, H, 1, -Math.round(sway * 0.7), p, 0.68);
+    drawLushCoastPalm(ctx, 18, H, -1, sway, p, 1.0);
+    drawLushCoastPalm(ctx, W - 16, H, 1, -sway, p, 1.0);
+    drawCornerCoastalBush(ctx, 0, H, 14, p);
+    drawCornerCoastalBush(ctx, W - 14, H, 14, p);
+  }
 
   // Warm beach lantern pixel glow at sunset/night
   if (mood === "night" || mood === "sunset") {

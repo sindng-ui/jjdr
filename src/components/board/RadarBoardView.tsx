@@ -42,6 +42,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
   const showToast = useUiStore((s) => s.showToast);
 
   const [resizingNav, setResizingNav] = useState(false);
+  const navPaneRef = useRef<HTMLDivElement>(null);
   const activeNavDragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -197,11 +198,16 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
       let latest = startWidth;
 
       const onPointerMove = (moveEv: PointerEvent) => {
-        latest = Math.round(startWidth + (moveEv.clientX - startX));
+        latest = Math.max(
+          280,
+          Math.min(560, Math.round(startWidth + (moveEv.clientX - startX)))
+        );
         if (rafId === null) {
           rafId = requestAnimationFrame(() => {
             rafId = null;
-            setRadarNavWidthPx(latest);
+            if (navPaneRef.current) {
+              navPaneRef.current.style.width = `${latest}px`;
+            }
           });
         }
       };
@@ -280,6 +286,8 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
     >
       {/* Left Integrated Navigator: Project + Worktree Nests (single vertical scroll) */}
       <div
+        ref={navPaneRef}
+        data-jjdr-radar-nav="true"
         style={{ width: `${radarNavWidthPx}px` }}
         className="shrink-0 h-full min-h-0 flex flex-col overflow-hidden"
       >

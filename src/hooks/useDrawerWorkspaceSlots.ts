@@ -1,20 +1,28 @@
 import { useMemo } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { normalizePath } from "../workers/dashboardLogic";
 import {
   buildWorkspaceTabSlots,
-  resolvePrimaryAddressForTab,
   type SplitDirection,
 } from "../utils/terminalSplit";
 import {
   countWorktreeLiveShells,
   getWorktreeLiveSessions,
 } from "../utils/worktreeSessions";
+import type { ProjectConfig, WorktreeInfo } from "../types/domain";
 
-type ComputedSnapshot = ReturnType<typeof useAppStore.getState>["computed"];
-const drawerTabsSigCache = new WeakMap<ComputedSnapshot, Map<string, string>>();
+interface SelectedWorktreeLookup {
+  project: ProjectConfig;
+  worktree: WorktreeInfo;
+  key: string;
+}
+
+const drawerTabsSigCache = new WeakMap<object, Map<string, string>>();
+const selectedWorktreeMapCache = new WeakMap<
+  object,
+  Map<string, SelectedWorktreeLookup>
+>();
 
 /**
  * Narrowly subscribes ONLY to the sessions & metadata belonging to the currently
@@ -26,14 +34,14 @@ export function useDrawerWorkspaceSlots() {
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
 
-  // Subscribe via a compact primitive signature with WeakMap cache on `computed`
-  // so 30ms applyBatch ticks hit O(1) cache and 280ms preview ticks never re-render the drawer.
+  // Subscribe via a compact primitive signature with WeakMap cache on
+  // `computedStructureToken` so 30ms applyBatch & 280ms preview ticks hit 100% O(1) cache.
   const worktreeTabsSig = useAppStore((s) => {
     if (!attachedAddress) return "";
-    let perComputed = drawerTabsSigCache.get(s.computed);
+    let perComputed = drawerTabsSigCache.get(s.computedStructureToken);
     if (!perComputed) {
       perComputed = new Map<string, string>();
-      drawerTabsSigCache.set(s.computed, perComputed);
+      drawerTabsSigCache.set(s.computedStructureToken, perComputed);
     }
     const cached = perComputed.get(attachedAddress);
     if (cached !== undefined) return cached;
@@ -68,37 +76,37 @@ export function useDrawerWorkspaceSlots() {
     [worktreeTabs, attachedAddress]
   );
 
-  const selectedWorktreeInfo = useAppStore(
-    useShallow((s) => {
-      if (rawSession || !selectedCardKey || !selectedCardKey.startsWith("wt::")) {
-        return null;
-      }
+  const selectedWorktreeInfo = useAppStore((s) => {
+    if (rawSession || !selectedCardKey || !selectedCardKey.startsWith("wt::")) {
+      return null;
+    }
+    let lookup = selectedWorktreeMapCache.get(s.computedStructureToken);
+    if (!lookup) {
+      lookup = new Map<string, SelectedWorktreeLookup>();
       for (const lane of s.computed.matrixLanes) {
         for (const cell of lane.cells) {
           const key = `wt::${lane.project.id}::${normalizePath(cell.worktree.path)}`;
-          if (key === selectedCardKey) {
-            return { project: lane.project, worktree: cell.worktree, key };
-          }
+          lookup.set(key, { project: lane.project, worktree: cell.worktree, key });
         }
       }
-      return null;
-    })
-  );
+      selectedWorktreeMapCache.set(s.computedStructureToken, lookup);
+    }
+    return lookup.get(selectedCardKey) ?? null;
+  });
 
   const workspaceSlots = useMemo(
     () => buildWorkspaceTabSlots(worktreeTabs, tabSplitsByPrimary),
     [worktreeTabs, tabSplitsByPrimary]
   );
 
-  const activePrimaryAddress = useMemo(
-    () =>
-      resolvePrimaryAddressForTab(
-        worktreeTabs,
-        tabSplitsByPrimary,
-        attachedAddress
-      ),
-    [worktreeTabs, tabSplitsByPrimary, attachedAddress]
-  );
+  const activePrimaryAddress = useMemo(() => {
+    if (!attachedAddress) return null;
+    for (const slot of workspaceSlots) {
+      if (slot.primary.address === attachedAddress) return slot.primary.address;
+      if (slot.splitShell?.address === attachedAddress) return slot.primary.address;
+    }
+    return attachedAddress;
+  }, [workspaceSlots, attachedAddress]);
 
   const activeSlot = useMemo(
     () =>

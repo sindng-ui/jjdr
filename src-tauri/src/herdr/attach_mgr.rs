@@ -43,6 +43,10 @@ impl AttachManager {
         self.generation.load(Ordering::SeqCst)
     }
 
+    pub async fn active_stream_count(&self) -> usize {
+        self.active_channels.lock().await.len()
+    }
+
     /// Lazily connect the dedicated stream pipe (`hc connect`) so heavy terminal output
     /// never head-of-line blocks control RPCs (`events.subscribe`, `terminal.list`, `doc.set`).
     pub async fn ensure_stream_connected(

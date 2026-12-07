@@ -22,7 +22,7 @@ import {
   openAiLauncherForAttachedWorktree,
   openContextMenuForSelectedCard,
   openOrLaunchCard,
-  readBoardCards,
+  readBoardCardNodes,
   selectRadarProjectByIndex,
   spawnShellTabInAttachedWorktree,
   stepKeyboardCardGrab,
@@ -98,8 +98,31 @@ export function useGlobalShortcuts() {
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable);
+      if (
+        inInput &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key !== "Escape" &&
+        e.key !== "F11"
+      ) {
+        return;
+      }
       const inXterm = target?.closest(".xterm") !== null;
       const ui = useUiStore.getState();
+
+      // Dev / Performance HUD toggle: Ctrl+Shift+Alt+P
+      if (
+        e.ctrlKey &&
+        e.shiftKey &&
+        e.altKey &&
+        !e.metaKey &&
+        e.key.toLowerCase() === "p"
+      ) {
+        e.preventDefault();
+        ui.togglePerfHud();
+        return;
+      }
 
       // 0. While the top-most UpdateModal is open, block all app shortcuts (including Escape)
       // so the update prompt can never be dismissed or disrupted accidentally.
@@ -617,7 +640,7 @@ export function useGlobalShortcuts() {
             requestAnimationFrame(() => {
               const latestUi = useUiStore.getState();
               if (latestUi.viewMode === "radar") {
-                const cards = readBoardCards();
+                const cards = readBoardCardNodes();
                 const targetCard =
                   cards.find((c) => c.key === latestUi.selectedCardKey) ??
                   cards[0] ??
@@ -709,7 +732,7 @@ export function useGlobalShortcuts() {
         }
 
         if (e.key === "Enter") {
-          const cards = readBoardCards();
+          const cards = readBoardCardNodes();
           const current =
             cards.find((c) => c.key === ui.selectedCardKey) ?? cards[0] ?? null;
           if (!current) return;

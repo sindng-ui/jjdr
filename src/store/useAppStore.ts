@@ -21,26 +21,36 @@ import {
   parseMissionFromText,
 } from "../utils/missionDetector";
 import { applyThemeToDom } from "../utils/themes";
+import { recordApplyBatch } from "../utils/perfMetrics";
 import { normalizePath } from "../workers/dashboardLogic";
 import { reconcileDashboardResult } from "../utils/reconcileDashboard";
-import type { PreviewDeltaEntry } from "../workers/dashboardIncremental";
+import type {
+  ElapsedDeltaEntry,
+  PreviewDeltaEntry,
+} from "../workers/dashboardIncremental";
 import {
+  applyElapsedDeltaToComputed,
   applyPreviewDeltaToComputed,
   capRecordEntries,
   DEFAULT_PROMPT_PRESETS,
   DEFAULT_SETTINGS,
   EMPTY_COMPUTED,
   indexAuthoredReviews,
+  isSameAuthoredReviews,
+  isSameAutoReviewJobs,
   isSameHealth,
+  isSameTeamSnapshot,
   normalizeAppSettings,
   normalizeWorktreeMetaEntry,
 } from "./appStoreHelpers";
 
 export { DEFAULT_PROMPT_PRESETS };
 
-// Bounded per-address signature cache so 30ms applyBatch skips redundant 10-regex mission scans
+// Bounded per-address signature & throttle caches so 30ms applyBatch skips redundant 10-regex mission scans
 const lastMissionSampleByAddr = new Map<string, string>();
+const lastMissionScanAtByAddr = new Map<string, number>();
 const MAX_MISSION_SAMPLE_CACHE = 300;
+const MISSION_PREVIEW_SCAN_THROTTLE_MS = 1_500;
 
 interface AppStoreState {
   health: HerdrHealth;
@@ -59,6 +69,8 @@ interface AppStoreState {
   worktreeOrderByProject: Record<string, string[]>;
   removingWorktreePaths: Record<string, true>;
   computed: DashboardWorkerResult;
+  /** Rotates ONLY on structural `setComputed` changes; stays identical on `preview_delta` / `elapsed_delta` ticks so `WeakMap` caches hit 100% O(1). */
+  computedStructureToken: object;
   teamSnapshot: TeamStatusSnapshot | null;
   autoReviewJobs: AutoReviewJob[];
   autoReviewJobsByWorktree: Record<string, AutoReviewJob>;
@@ -118,6 +130,7 @@ interface AppStoreState {
   setProjectWorktreeOrder: (projectId: string, orderedNormPaths: string[]) => void;
   setComputed: (result: DashboardWorkerResult) => void;
   applyComputedPreviewDelta: (updates: Record<string, PreviewDeltaEntry>) => void;
+  applyComputedElapsedDelta: (updates: Record<string, ElapsedDeltaEntry>) => void;
 }
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
@@ -144,6 +157,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   worktreeOrderByProject: {},
   removingWorktreePaths: {},
   computed: EMPTY_COMPUTED,
+  computedStructureToken: {},
   teamSnapshot: null,
   autoReviewJobs: [],
   autoReviewJobsByWorktree: {},
@@ -156,6 +170,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   applyBatch: (batch) =>
     set((state) => {
+      recordApplyBatch();
       const hasTermMutations =
         batch.full_sync ||
         batch.terminals.length > 0 ||
@@ -227,6 +242,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             delete nextAckTurns[addr];
           }
           lastMissionSampleByAddr.delete(addr);
+          lastMissionScanAtByAddr.delete(addr);
+        }
+      }
+      if (batch.full_sync) {
+        for (const addr of lastMissionSampleByAddr.keys()) {
+          if (!(addr in nextTerminals)) {
+            lastMissionSampleByAddr.delete(addr);
+            lastMissionScanAtByAddr.delete(addr);
+          }
         }
       }
       if (ackTurnsChanged && Object.keys(nextAckTurns).length > 300) {
@@ -259,6 +283,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           ) {
             continue;
           }
+          const lastScanAt = lastMissionScanAtByAddr.get(addr) ?? 0;
+          if (
+            term.status?.state === "working" &&
+            lastScanAt > 0 &&
+            now - lastScanAt < MISSION_PREVIEW_SCAN_THROTTLE_MS
+          ) {
+            continue;
+          }
           const preview = nextPreviews[addr];
           const sample = [
             term.status?.msg ?? "",
@@ -272,9 +304,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           }
           if (lastMissionSampleByAddr.size >= MAX_MISSION_SAMPLE_CACHE) {
             const oldest = lastMissionSampleByAddr.keys().next().value;
-            if (oldest !== undefined) lastMissionSampleByAddr.delete(oldest);
+            if (oldest !== undefined) {
+              lastMissionSampleByAddr.delete(oldest);
+              lastMissionScanAtByAddr.delete(oldest);
+            }
           }
           lastMissionSampleByAddr.set(addr, sample);
+          lastMissionScanAtByAddr.set(addr, now);
           const signal = parseMissionFromText(sample);
           if (!signal.kind && signal.prNumber === null && !signal.prUrl) {
             continue;
@@ -301,6 +337,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const nextHealth = isSameHealth(state.health, batch.health)
         ? state.health
         : batch.health;
+
+      if (
+        !hasTermMutations &&
+        !hasPreviewMutations &&
+        !ackedChanged &&
+        !queuedChanged &&
+        !ackTurnsChanged &&
+        !autoChanged &&
+        nextHealth === state.health
+      ) {
+        return state;
+      }
 
       return {
         terminals: nextTerminals,
@@ -470,25 +518,39 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     }),
   setTemplates: (templates) => set({ templates }),
-  setTeamSnapshot: (teamSnapshot) => set({ teamSnapshot }),
-  setAutoReviewJobs: (jobs) => {
-    const byWt: Record<string, AutoReviewJob> = {};
-    for (const j of jobs) {
-      if (j.worktree_path) {
-        byWt[normalizePath(j.worktree_path)] = j;
+  setTeamSnapshot: (teamSnapshot) =>
+    set((state) =>
+      isSameTeamSnapshot(state.teamSnapshot, teamSnapshot)
+        ? state
+        : { teamSnapshot }
+    ),
+  setAutoReviewJobs: (jobs) =>
+    set((state) => {
+      if (isSameAutoReviewJobs(state.autoReviewJobs, jobs)) return state;
+      const byWt: Record<string, AutoReviewJob> = {};
+      for (const j of jobs) {
+        if (j.worktree_path) {
+          byWt[normalizePath(j.worktree_path)] = j;
+        }
       }
-    }
-    set({ autoReviewJobs: jobs, autoReviewJobsByWorktree: byWt });
-  },
-  setAuthoredReviews: (authoredReviews) => {
-    const { byPr, byBranch } = indexAuthoredReviews(authoredReviews);
-    set({
-      authoredReviews,
-      authoredReviewsByPr: byPr,
-      authoredReviewsByBranch: byBranch,
-      authoredReviewsLoaded: true,
-    });
-  },
+      return { autoReviewJobs: jobs, autoReviewJobsByWorktree: byWt };
+    }),
+  setAuthoredReviews: (authoredReviews) =>
+    set((state) => {
+      if (
+        state.authoredReviewsLoaded &&
+        isSameAuthoredReviews(state.authoredReviews, authoredReviews)
+      ) {
+        return state;
+      }
+      const { byPr, byBranch } = indexAuthoredReviews(authoredReviews);
+      return {
+        authoredReviews,
+        authoredReviewsByPr: byPr,
+        authoredReviewsByBranch: byBranch,
+        authoredReviewsLoaded: true,
+      };
+    }),
   upsertAuthoredReview: (item) =>
     set((state) => {
       const idx = state.authoredReviews.findIndex(
@@ -714,12 +776,20 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setComputed: (computed) =>
     set((state) => {
       const reconciled = reconcileDashboardResult(state.computed, computed);
-      return reconciled === state.computed ? state : { computed: reconciled };
+      return reconciled === state.computed
+        ? state
+        : { computed: reconciled, computedStructureToken: {} };
     }),
 
   applyComputedPreviewDelta: (updates) =>
     set((state) => {
       const next = applyPreviewDeltaToComputed(state.computed, updates);
+      return next === state.computed ? state : { computed: next };
+    }),
+
+  applyComputedElapsedDelta: (updates) =>
+    set((state) => {
+      const next = applyElapsedDeltaToComputed(state.computed, updates);
       return next === state.computed ? state : { computed: next };
     }),
 }));

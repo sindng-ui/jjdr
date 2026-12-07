@@ -43,6 +43,10 @@ impl<T: Clone> LruPrListCache<T> {
         }
     }
 
+    pub fn len_of(&self, key: &(String, u64)) -> Option<usize> {
+        self.entries.get(key).map(|(_, v)| v.len())
+    }
+
     pub fn get(&mut self, key: &(String, u64)) -> Option<Vec<T>> {
         self.seq = self.seq.wrapping_add(1);
         let next_seq = self.seq;
@@ -115,11 +119,10 @@ pub async fn fetch_pr_reviews_with_cache(
     pr_number: u64,
 ) -> Result<Vec<GhRestReview>, String> {
     let key = (repo_url.to_ascii_lowercase(), pr_number);
-    // Bypass page-1 ETag for large PRs (>= 100 cached reviews) so newly appended page 2+
-    // reviews are never hidden behind a permanent page-1 `304 Not Modified`.
+    // Bypass page-1 ETag for large PRs (>= 100 cached reviews) via read lock with 0-clone len_of()
     let bypass_etag = {
-        let mut guard = cache.write().await;
-        guard.get(&key).map(|v| v.len() >= 100).unwrap_or(false)
+        let guard = cache.read().await;
+        guard.len_of(&key).map(|n| n >= 100).unwrap_or(false)
     };
     match api
         .fetch_pr_reviews_with_etag(repo_url, pr_number, !bypass_etag)

@@ -410,6 +410,38 @@ pub async fn set_ui_zoom(app: AppHandle, factor: f64) -> Result<f64, String> {
     Ok(clamped)
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RuntimePerfStats {
+    pub terminal_count: usize,
+    pub preview_count: usize,
+    pub attached_streams: usize,
+    pub file_index_projects: usize,
+    pub file_index_files: usize,
+    pub symbol_index_projects: usize,
+    pub symbol_index_ram_bytes: u64,
+    pub auto_review_jobs: usize,
+}
+
+#[tauri::command]
+pub async fn get_runtime_perf_stats(
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<RuntimePerfStats, String> {
+    let (terminal_count, preview_count) = state.hub.counts().await;
+    let (file_index_projects, file_index_files) = state.file_index.stats().await;
+    let sym = state.symbol_index.cache_stats().await;
+    let auto_review_jobs = state.auto_review.list_jobs().len();
+    Ok(RuntimePerfStats {
+        terminal_count,
+        preview_count,
+        attached_streams: state.attach.active_stream_count().await,
+        file_index_projects,
+        file_index_files,
+        symbol_index_projects: sym.ram_projects,
+        symbol_index_ram_bytes: sym.ram_estimated_bytes,
+        auto_review_jobs,
+    })
+}
+
 #[tauri::command]
 pub async fn open_in_explorer(path: String) -> Result<(), String> {
     let trimmed = path.trim().to_string();

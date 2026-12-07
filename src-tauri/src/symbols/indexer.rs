@@ -473,8 +473,13 @@ pub(crate) fn build_worktree_delta_blocking(worktree_path: &str) -> WorktreeSymb
 
     let root = Path::new(worktree_path);
     let mut parser = ReusableSymbolParser::new();
+    const MAX_WORKTREE_DELTA_FILES: usize = 500;
+    let mut parsed_count = 0usize;
 
     for rel in &overridden {
+        if parsed_count >= MAX_WORKTREE_DELTA_FILES {
+            break;
+        }
         let Some(lang) = detect_symbol_lang(rel) else {
             continue;
         };
@@ -488,6 +493,7 @@ pub(crate) fn build_worktree_delta_blocking(worktree_path: &str) -> WorktreeSymb
         let Ok(bytes) = std::fs::read(&full) else {
             continue;
         };
+        parsed_count += 1;
         let parsed = parser.parse(lang, &bytes);
         for RawSymbol {
             name,

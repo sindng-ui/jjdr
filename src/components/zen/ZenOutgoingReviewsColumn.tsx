@@ -411,7 +411,12 @@ export const ZenOutgoingReviewsColumn = React.memo(
                         key={item.request.request_id}
                         item={item}
                         isCompleted={false}
-                        busyKey={busyKey}
+                        busyKey={
+                          busyKey &&
+                          busyKey.includes(item.request.request_id)
+                            ? busyKey
+                            : null
+                        }
                         pendingRerequests={
                           pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
                         }

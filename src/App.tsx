@@ -13,7 +13,6 @@ import { useLivingPillSync } from "./hooks/useLivingPillSync";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
 import { LeftNavRail } from "./components/layout/LeftNavRail";
-import { GlobalQuickDispatchPopover } from "./components/layout/GlobalQuickDispatchPopover";
 import { HerdrHealthBanner } from "./components/shared/HerdrHealthBanner";
 import { AppErrorBoundary } from "./components/shared/AppErrorBoundary";
 import { StartupSplash } from "./components/shared/StartupSplash";
@@ -21,26 +20,80 @@ import { AttentionBoard } from "./components/attention/AttentionBoard";
 import { RadarBoardView } from "./components/board/RadarBoardView";
 import { RadarProjectDock } from "./components/board/RadarProjectDock";
 import { ZenModeView } from "./components/zen/ZenModeView";
-import { ZenReviewsView } from "./components/zen/ZenReviewsView";
-import { ZenRecapModal } from "./components/zen/ZenRecapModal";
-import { CompanionRailView } from "./components/rail/CompanionRailView";
 import { WorktreeContextMenu } from "./components/board/WorktreeContextMenu";
 import { CommandPalette } from "./components/modals/CommandPalette";
-import { QuickFileModal } from "./components/modals/QuickFileModal";
-import { WorkspaceSearchModal } from "./components/modals/WorkspaceSearchModal";
-import { ProjectModal } from "./components/modals/ProjectModal";
-import { CreateWorktreeModal } from "./components/modals/CreateWorktreeModal";
 import { EditWorktreeModal } from "./components/modals/EditWorktreeModal";
 import { LaunchSessionModal } from "./components/modals/LaunchSessionModal";
 import { TeardownModal } from "./components/modals/TeardownModal";
-import { BatchTeardownModal } from "./components/modals/BatchTeardownModal";
-import { SettingsModal } from "./components/modals/SettingsModal";
 import { PrReviewPromptBar } from "./components/team/PrReviewPromptBar";
-import { ReviewerPickerModal } from "./components/team/ReviewerPickerModal";
-import { ManualPrReviewModal } from "./components/team/ManualPrReviewModal";
-import { StandaloneShellFavoriteModal } from "./components/modals/StandaloneShellFavoriteModal";
 import { ReviewCommentAlertModal } from "./components/team/ReviewCommentAlertModal";
 import { AutoReviewTimeoutAlertModal } from "./components/team/AutoReviewTimeoutAlertModal";
+
+const ZenReviewsView = lazy(() =>
+  import("./components/zen/ZenReviewsView").then((m) => ({
+    default: m.ZenReviewsView,
+  }))
+);
+const ZenRecapModal = lazy(() =>
+  import("./components/zen/ZenRecapModal").then((m) => ({
+    default: m.ZenRecapModal,
+  }))
+);
+const CompanionRailView = lazy(() =>
+  import("./components/rail/CompanionRailView").then((m) => ({
+    default: m.CompanionRailView,
+  }))
+);
+const SettingsModal = lazy(() =>
+  import("./components/modals/SettingsModal").then((m) => ({
+    default: m.SettingsModal,
+  }))
+);
+const QuickFileModal = lazy(() =>
+  import("./components/modals/QuickFileModal").then((m) => ({
+    default: m.QuickFileModal,
+  }))
+);
+const WorkspaceSearchModal = lazy(() =>
+  import("./components/modals/WorkspaceSearchModal").then((m) => ({
+    default: m.WorkspaceSearchModal,
+  }))
+);
+const ProjectModal = lazy(() =>
+  import("./components/modals/ProjectModal").then((m) => ({
+    default: m.ProjectModal,
+  }))
+);
+const CreateWorktreeModal = lazy(() =>
+  import("./components/modals/CreateWorktreeModal").then((m) => ({
+    default: m.CreateWorktreeModal,
+  }))
+);
+const BatchTeardownModal = lazy(() =>
+  import("./components/modals/BatchTeardownModal").then((m) => ({
+    default: m.BatchTeardownModal,
+  }))
+);
+const StandaloneShellFavoriteModal = lazy(() =>
+  import("./components/modals/StandaloneShellFavoriteModal").then((m) => ({
+    default: m.StandaloneShellFavoriteModal,
+  }))
+);
+const ReviewerPickerModal = lazy(() =>
+  import("./components/team/ReviewerPickerModal").then((m) => ({
+    default: m.ReviewerPickerModal,
+  }))
+);
+const ManualPrReviewModal = lazy(() =>
+  import("./components/team/ManualPrReviewModal").then((m) => ({
+    default: m.ManualPrReviewModal,
+  }))
+);
+const GlobalQuickDispatchPopover = lazy(() =>
+  import("./components/layout/GlobalQuickDispatchPopover").then((m) => ({
+    default: m.GlobalQuickDispatchPopover,
+  }))
+);
 
 const DiffPreviewModal = lazy(() =>
   import("./components/modals/DiffPreviewModal").then((m) => ({
@@ -71,6 +124,11 @@ const UpdateModal = lazy(() =>
     default: m.UpdateModal,
   }))
 );
+const PerfProfilerHud = lazy(() =>
+  import("./components/shared/PerfProfilerHud").then((m) => ({
+    default: m.PerfProfilerHud,
+  }))
+);
 
 /** Hosts global synchronization, shortcut, index warmup, update, and PR detection hooks without re-rendering App. */
 const AppSyncControllers = React.memo(function AppSyncControllers() {
@@ -85,52 +143,95 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useCompanionWindowMode();
   useLivingPillSync();
 
-  const mainInBackground = useUiStore((s) => s.mainInBackground);
-  const bgPowerSave = useAppStore((s) => s.settings.bg_power_save_enabled ?? true);
-  const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
-  const [afkIdle, setAfkIdle] = useState(false);
-
-  // Secondary 5-minute AFK idle safety net so CSS animations pause even if a hardware
-  // monitor power button or non-Windows compositor does not emit OS focus/display events.
+  // Imperative idle/AFK controller: 0 React state, 0 re-renders for AppSyncControllers.
   useEffect(() => {
-    if (!bgPowerSave) {
-      setAfkIdle(false);
-      return;
-    }
     const AFK_IDLE_MS = 5 * 60 * 1000;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const arm = () => {
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        setAfkIdle(true);
+    const ACTIVITY_THROTTLE_MS = 5_000;
+    let afkIdle = false;
+    let lastActivityArmMs = 0;
+    let afkTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const syncIdleAttr = () => {
+      const appSettings = useAppStore.getState().settings;
+      const bgPowerSave = appSettings.bg_power_save_enabled ?? true;
+      const lowPowerAnims = appSettings.low_power_animations ?? false;
+      const mainInBackground = useUiStore.getState().mainInBackground;
+      const shouldPause =
+        lowPowerAnims || (bgPowerSave && (mainInBackground || afkIdle));
+      if (shouldPause) {
+        if (document.documentElement.dataset.jjdrIdle !== "true") {
+          document.documentElement.dataset.jjdrIdle = "true";
+        }
+      } else if (document.documentElement.dataset.jjdrIdle !== undefined) {
+        delete document.documentElement.dataset.jjdrIdle;
+      }
+    };
+
+    const armAfk = () => {
+      if (afkTimer !== null) {
+        clearTimeout(afkTimer);
+        afkTimer = null;
+      }
+      if (!(useAppStore.getState().settings.bg_power_save_enabled ?? true)) {
+        if (afkIdle) {
+          afkIdle = false;
+          syncIdleAttr();
+        }
+        return;
+      }
+      lastActivityArmMs = Date.now();
+      afkTimer = setTimeout(() => {
+        afkTimer = null;
+        afkIdle = true;
+        syncIdleAttr();
       }, AFK_IDLE_MS);
     };
+
     const onActivity = () => {
-      setAfkIdle((prev) => (prev ? false : prev));
-      arm();
+      const now = Date.now();
+      if (afkIdle) {
+        afkIdle = false;
+        syncIdleAttr();
+        armAfk();
+        return;
+      }
+      if (now - lastActivityArmMs >= ACTIVITY_THROTTLE_MS) {
+        armAfk();
+      }
     };
-    arm();
+
+    syncIdleAttr();
+    armAfk();
+
+    const unsubApp = useAppStore.subscribe((s, prev) => {
+      if (
+        (s.settings.bg_power_save_enabled ?? true) !==
+          (prev.settings.bg_power_save_enabled ?? true) ||
+        (s.settings.low_power_animations ?? false) !==
+          (prev.settings.low_power_animations ?? false)
+      ) {
+        syncIdleAttr();
+        armAfk();
+      }
+    });
+    const unsubUi = useUiStore.subscribe((s, prev) => {
+      if (s.mainInBackground !== prev.mainInBackground) {
+        syncIdleAttr();
+      }
+    });
+
     window.addEventListener("pointerdown", onActivity, { passive: true, capture: true });
     window.addEventListener("keydown", onActivity, { passive: true, capture: true });
     window.addEventListener("wheel", onActivity, { passive: true, capture: true });
     return () => {
-      if (timer !== null) clearTimeout(timer);
+      if (afkTimer !== null) clearTimeout(afkTimer);
+      unsubApp();
+      unsubUi();
       window.removeEventListener("pointerdown", onActivity, true);
       window.removeEventListener("keydown", onActivity, true);
       window.removeEventListener("wheel", onActivity, true);
     };
-  }, [bgPowerSave]);
-
-  useEffect(() => {
-    const shouldPauseIdleAnims =
-      lowPowerAnims || (bgPowerSave && (mainInBackground || afkIdle));
-    if (shouldPauseIdleAnims) {
-      document.documentElement.dataset.jjdrIdle = "true";
-    } else {
-      delete document.documentElement.dataset.jjdrIdle;
-    }
-  }, [bgPowerSave, lowPowerAnims, mainInBackground, afkIdle]);
+  }, []);
 
   return null;
 });
@@ -164,6 +265,7 @@ const AppModals = React.memo(function AppModals() {
   const recapModalOpen = useUiStore((s) => s.recapModalOpen);
   const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
   const updateModalOpen = useUiStore((s) => s.updateModalOpen);
+  const perfHudOpen = useUiStore((s) => s.perfHudOpen);
   const handleCloseManualReviewModal = React.useCallback(
     () => setManualReviewModalOpen(false),
     [setManualReviewModalOpen]
@@ -177,8 +279,16 @@ const AppModals = React.memo(function AppModals() {
     <>
       {contextMenu && <WorktreeContextMenu />}
       {commandPaletteOpen && <CommandPalette />}
-      {quickFileOpen && <QuickFileModal />}
-      {workspaceSearchOpen && <WorkspaceSearchModal />}
+      {quickFileOpen && (
+        <Suspense fallback={null}>
+          <QuickFileModal />
+        </Suspense>
+      )}
+      {workspaceSearchOpen && (
+        <Suspense fallback={null}>
+          <WorkspaceSearchModal />
+        </Suspense>
+      )}
       {markdownViewerTarget && (
         <Suspense fallback={null}>
           <MarkdownViewerModal />
@@ -189,33 +299,28 @@ const AppModals = React.memo(function AppModals() {
           <CodeViewerModal />
         </Suspense>
       )}
-      {projectModalProject !== null && <ProjectModal />}
-      {createWorktreeProjectId !== null && <CreateWorktreeModal />}
       {editWorktreeTarget && <EditWorktreeModal />}
       {launchTarget && <LaunchSessionModal />}
       {teardownTarget && <TeardownModal />}
-      {batchTeardownTargets && <BatchTeardownModal />}
-      {diffTarget && (
-        <Suspense fallback={null}>
-          <DiffPreviewModal />
-        </Suspense>
-      )}
-      {settingsOpen && <SettingsModal />}
       {pendingPrReviewPrompt && <PrReviewPromptBar />}
-      {reviewPickerTarget && <ReviewerPickerModal />}
-      {manualReviewModalOpen && (
-        <ManualPrReviewModal onClose={handleCloseManualReviewModal} />
-      )}
-      {standaloneShellModalMode && <StandaloneShellFavoriteModal />}
-      {quickDispatchTarget && <GlobalQuickDispatchPopover />}
-      {recapModalOpen && (
-        <ZenRecapModal open={recapModalOpen} onClose={handleCloseRecapModal} />
-      )}
-      {updateModalOpen && (
-        <Suspense fallback={null}>
-          <UpdateModal />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        {projectModalProject !== null && <ProjectModal />}
+        {createWorktreeProjectId !== null && <CreateWorktreeModal />}
+        {batchTeardownTargets && <BatchTeardownModal />}
+        {diffTarget && <DiffPreviewModal />}
+        {settingsOpen && <SettingsModal />}
+        {reviewPickerTarget && <ReviewerPickerModal />}
+        {manualReviewModalOpen && (
+          <ManualPrReviewModal onClose={handleCloseManualReviewModal} />
+        )}
+        {standaloneShellModalMode && <StandaloneShellFavoriteModal />}
+        {quickDispatchTarget && <GlobalQuickDispatchPopover />}
+        {recapModalOpen && (
+          <ZenRecapModal open={recapModalOpen} onClose={handleCloseRecapModal} />
+        )}
+        {updateModalOpen && <UpdateModal />}
+        {perfHudOpen && <PerfProfilerHud />}
+      </Suspense>
     </>
   );
 });
@@ -251,6 +356,20 @@ const AppToast = React.memo(function AppToast() {
     >
       {toast.message}
     </div>
+  );
+});
+
+/** Mounts always-on-top alert popups only when queued so 0-alert steady state holds zero alert hooks. */
+const AppAlerts = React.memo(function AppAlerts() {
+  const hasCommentAlerts = useUiStore((s) => s.reviewCommentAlerts.length > 0);
+  const hasTimeoutAlerts = useUiStore(
+    (s) => s.autoReviewTimeoutAlerts.length > 0
+  );
+  return (
+    <>
+      {hasCommentAlerts && <ReviewCommentAlertModal />}
+      {hasTimeoutAlerts && <AutoReviewTimeoutAlertModal />}
+    </>
   );
 });
 
@@ -305,14 +424,18 @@ export function App() {
             {!startupReady ? (
               <StartupSplash />
             ) : companionMode ? (
-              <CompanionRailView />
+              <Suspense fallback={null}>
+                <CompanionRailView />
+              </Suspense>
             ) : viewMode === "radar" ? (
               <RadarBoardView />
             ) : viewMode === "queue" ? (
               <AttentionBoard />
             ) : viewMode === "reviews" ? (
               <div className="flex-1 h-full min-h-0 overflow-hidden flex flex-col px-6 py-4 min-w-0">
-                <ZenReviewsView />
+                <Suspense fallback={null}>
+                  <ZenReviewsView />
+                </Suspense>
               </div>
             ) : (
               <ZenModeView />
@@ -363,8 +486,7 @@ export function App() {
       <AppToast />
 
       {/* Always-on-top Review Comment Alert Popup (z-[100]) & 1-Hour Timeout Alert (z-[105]) */}
-      <ReviewCommentAlertModal />
-      <AutoReviewTimeoutAlertModal />
+      <AppAlerts />
     </div>
   );
 }

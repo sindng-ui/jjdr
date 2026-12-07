@@ -137,12 +137,27 @@ impl PromptedPrStore {
     }
 
     fn persist(&self) {
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let vec: Vec<&String> = self.keys.iter().collect();
-        if let Ok(text) = serde_json::to_string_pretty(&vec) {
-            let _ = std::fs::write(&self.path, text);
+        let path = self.path.clone();
+        let vec: Vec<String> = self.keys.iter().cloned().collect();
+        let Ok(text) = serde_json::to_string_pretty(&vec) else {
+            return;
+        };
+        let write_atomic = move || {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let tmp_path = path.with_extension("json.tmp");
+            if std::fs::write(&tmp_path, &text).is_ok() {
+                if std::fs::rename(&tmp_path, &path).is_err() {
+                    let _ = std::fs::write(&path, &text);
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+            }
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(write_atomic);
+        } else {
+            write_atomic();
         }
     }
 }

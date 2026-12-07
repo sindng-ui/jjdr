@@ -121,7 +121,6 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
   it("ratchets modal/team whole-collection subscriptions to known lazy modals only", () => {
     const allowedFiles = new Set([
       "src/components/modals/CommandPalette.tsx",
-      "src/components/modals/LaunchSessionModal.tsx",
       "src/components/modals/WorkspaceSearchModal.tsx",
     ]);
     const unexpected: string[] = [];

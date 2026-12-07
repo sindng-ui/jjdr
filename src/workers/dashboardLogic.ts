@@ -487,11 +487,12 @@ export function computeDashboard(
 
     // Priority score: blocked/error highest, then stuck, then ready, then running, then idle.
     // Within the same bucket, AI sessions rank ahead of plain PowerShell tabs.
+    const isPlainShell = isPlainShellTerminal(t);
     let priorityScore = BUCKET_RANK[bucket] * 1_000_000;
     if (bucket === "needs_you" && t.status?.state === "blocked") priorityScore -= 200_000;
     else if (bucket === "needs_you" && t.status?.state === "error") priorityScore -= 150_000;
     else if (isStuck) priorityScore -= 100_000;
-    if (!isPlainShellTerminal(t)) priorityScore -= 10_000;
+    if (!isPlainShell) priorityScore -= 10_000;
     // Prefer more recently updated sessions within the same bucket without modulo wrap-around
     priorityScore += Math.min(9_999, Math.floor(elapsedMs / 1000));
 
@@ -525,11 +526,14 @@ export function computeDashboard(
     if (selectedProjectId && session.projectId !== selectedProjectId) {
       continue;
     }
-    const normWtPath = normalizePath(worktree?.path || t.cwd);
-    const meta = worktreeMeta[normWtPath];
-    const searchBlob = `${t.address} ${t.name ?? ""} ${t.title} ${projectName} ${branch} ${meta?.display_name ?? ""} ${meta?.note ?? ""} ${agentLabel} ${t.cwd} ${t.status?.msg ?? ""}`;
-    if (!fuzzyMatches(searchBlob, searchQuery)) {
-      continue;
+    const trimmedSearch = searchQuery.trim();
+    if (trimmedSearch) {
+      const normWtPath = normalizePath(worktree?.path || t.cwd);
+      const meta = worktreeMeta[normWtPath];
+      const searchBlob = `${t.address} ${t.name ?? ""} ${t.title} ${projectName} ${branch} ${meta?.display_name ?? ""} ${meta?.note ?? ""} ${agentLabel} ${t.cwd} ${t.status?.msg ?? ""}`;
+      if (!fuzzyMatches(searchBlob, trimmedSearch)) {
+        continue;
+      }
     }
 
     enrichedFiltered.push(session);
@@ -639,9 +643,13 @@ export function computeDashboard(
       for (let i = 0; i < customOrder.length; i++) {
         orderIndexMap.set(customOrder[i], i);
       }
+      const normByWt = new Map<WorktreeInfo, number>();
+      for (const wt of baseWts) {
+        normByWt.set(wt, orderIndexMap.get(normalizePath(wt.path)) ?? -1);
+      }
       wts = [...baseWts].sort((a, b) => {
-        const ia = orderIndexMap.get(normalizePath(a.path)) ?? -1;
-        const ib = orderIndexMap.get(normalizePath(b.path)) ?? -1;
+        const ia = normByWt.get(a) ?? -1;
+        const ib = normByWt.get(b) ?? -1;
         if (ia === -1 && ib === -1) return 0;
         if (ia === -1) return 1;
         if (ib === -1) return -1;
