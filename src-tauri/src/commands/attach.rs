@@ -37,12 +37,17 @@ pub async fn attach_terminal(
     cols: u16,
     rows: u16,
     keep_existing: Option<bool>,
+    reset_stream: Option<bool>,
     on_data: Channel<InvokeResponseBody>,
 ) -> Result<AttachResult, String> {
     let my_gen = state.attach.next_generation();
     let stream_client = state.stream_herdr.clone();
+    let should_reset_stream = reset_stream.unwrap_or(false);
 
-    if !keep_existing.unwrap_or(false) {
+    if should_reset_stream {
+        state.attach.detach_all(&stream_client).await;
+        stream_client.disconnect().await;
+    } else if !keep_existing.unwrap_or(false) {
         state.attach.detach_all_background(&stream_client).await;
     }
 
@@ -139,9 +144,30 @@ pub async fn attach_terminal(
         .await
         .insert(channel, (norm_cols, norm_rows));
 
-    let client = stream_client;
+    let client = stream_client.clone();
     let attach_mgr = state.attach.clone();
     let addr_clone = address.clone();
+    if should_reset_stream {
+        let nudge_client = stream_client.clone();
+        let nudge_mgr = state.attach.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            if nudge_mgr.address_for_channel(channel).await.is_none() {
+                return;
+            }
+            let nudge_cols = norm_cols.saturating_sub(1).max(20);
+            let _ = nudge_client
+                .send_frame(Frame::resize(channel, nudge_cols, norm_rows))
+                .await;
+            tokio::time::sleep(Duration::from_millis(70)).await;
+            if nudge_mgr.address_for_channel(channel).await.is_none() {
+                return;
+            }
+            let _ = nudge_client
+                .send_frame(Frame::resize(channel, norm_cols, norm_rows))
+                .await;
+        });
+    }
     tokio::spawn(async move {
         let mut buf = Vec::<u8>::with_capacity(16384);
         let mut pending_credit: u32 = 0;

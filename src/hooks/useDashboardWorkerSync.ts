@@ -76,6 +76,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     let prevBgForPreviewDefer = useUiStore.getState().mainInBackground;
     let prevOverlayForPreviewDefer =
       useAppStore.getState().settings.bg_overlay_enabled ?? false;
+    let prevCompanionForPreviewDefer = useUiStore.getState().companionMode;
     let deferredPreviewsWhileBg = false;
 
     const diffPreviews = (
@@ -294,11 +295,12 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       }
 
       if (prev && prev.previews !== app.previews) {
-        // Skip preview-only worker ticks while hidden in background with Living Pill OFF;
+        // Skip preview-only worker ticks while hidden in background with Living Pill OFF
+        // (except when Companion Rail is visible so its inline previews stay live alongside IDEs);
         // flushed automatically in a single catch-up pass upon returning to foreground.
         const overlayEnabled = app.settings.bg_overlay_enabled ?? false;
         const bgPowerSave = app.settings.bg_power_save_enabled ?? true;
-        if (bgPowerSave && ui.mainInBackground && !overlayEnabled) {
+        if (bgPowerSave && ui.mainInBackground && !overlayEnabled && !ui.companionMode) {
           deferredPreviewsWhileBg = true;
           if (previewTimer) {
             clearTimeout(previewTimer);
@@ -449,6 +451,13 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     });
 
     const unsubUi = useUiStore.subscribe((ui) => {
+      if (ui.companionMode !== prevCompanionForPreviewDefer) {
+        prevCompanionForPreviewDefer = ui.companionMode;
+        if (ui.companionMode && deferredPreviewsWhileBg) {
+          deferredPreviewsWhileBg = false;
+          dispatchPreviewsPatch();
+        }
+      }
       if (ui.mainInBackground !== prevBgForPreviewDefer) {
         prevBgForPreviewDefer = ui.mainInBackground;
         if (!ui.mainInBackground && deferredPreviewsWhileBg) {

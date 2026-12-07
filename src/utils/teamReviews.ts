@@ -447,3 +447,19 @@ export function formatAssignmentChip(a: ReviewAssignmentView): AssignmentChipInf
       };
   }
 }
+
+/**
+ * Resolves the final per-reviewer tier map sent to the backend.
+ * Reviewers without an explicit per-row override inherit `defaultTier`.
+ */
+export function resolveReviewerTiersPayload(
+  selectedIds: string[],
+  tierOverrides: Record<string, ReviewModelTier>,
+  defaultTier: ReviewModelTier
+): Record<string, ReviewModelTier> {
+  const payload: Record<string, ReviewModelTier> = {};
+  for (const id of selectedIds) {
+    payload[id] = tierOverrides[id] ?? defaultTier;
+  }
+  return payload;
+}

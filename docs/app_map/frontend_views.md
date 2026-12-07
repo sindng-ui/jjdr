@@ -14,7 +14,7 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 | `src/components/board/RadarBoardView.tsx` | Radar v2 2-Pane 오케스트레이터(`Ctrl+1`): 고정·드래그 리사이즈 가능한 좌측 통합 네비게이터(`radarNavWidthPx`, 단일 세로 스크롤, 프로젝트 헤더 더블클릭 Solo 포커스) + 터미널 닫힘 시 우측 0ms `<RadarGlanceStage />` 호스팅(터미널 오픈 시 동일 경계선으로 무-덜컹거림 전환) | `RadarBoardView` |
 | `src/components/board/RadarProjectNest.tsx` | 프로젝트-Worktree 통합 둥지 컨테이너: 프로젝트 컬러 링 도트 + 15px 굵은 프로젝트 헤더·상태 펄스 요약·호버 수정/삭제·`ROOT` 칩·`+ Worktree`, 마지막 행에서 `└─`로 끝나는 아웃라이너 인덴트 커넥터, Quiet Standby 자동 접힘, 마우스 1:1 자리 교환(`usePointerReorder` swap) | `RadarProjectNest` |
 | `src/components/board/RadarAutoReviewNest.tsx` | Radar 최상단 전용 PR 자동 리뷰 Worktree 그룹 컨테이너 (활성 0개 시 완전 숨김, 1개+ 시 최상단 표시 및 소속 프로젝트 배지 표시) | `RadarAutoReviewNest` |
-| `src/components/board/RadarWorktreeRow.tsx` | 고시인성 컴팩트 1줄 Worktree 행: Atomic Boolean Selector 단일 포커스/그랩 링, 14px 굵은 작업명 + 상태 링 도트 + Running 상태 회전 스피너(`jjdr-run-spinner`, 모든 상태 1줄 높이 통일), `permission` 전용 원클릭 `승인` 버튼, 미니멀 `⋯` 메뉴/우클릭 컨텍스트 메뉴 | `RadarWorktreeRow` |
+| `src/components/board/RadarWorktreeRow.tsx` | 고시인성 컴팩트 1줄 Worktree 행: Atomic Boolean Selector 단일 포커스/그랩 링, 14px 굵은 작업명 + 상태 링 도트 + Running 스피너(`jjdr-run-spinner`), `permission` 원클릭 `승인` 버튼, 카드명 가림 없는 미니멀 `⋯` 단일 메뉴/우클릭 컨텍스트 메뉴 | `RadarWorktreeRow` |
 | `src/components/board/RadarGlanceStage.tsx` | 우측 0ms 경량 글랜스 브리핑 스테이지(`xterm.js` 0개, 선택된 Worktree/외부 세션/원시 시그니처 `mergedWorktreeSigs`·단건 메타/미션/리뷰 조회로 타 카드 변화 시 무-리렌더 격리): 큰 작업명·상태 배지, 원클릭 CTA, 최근 출력 8줄 프리뷰, 머지 완료 Worktree 정리 배너, 조건부 메모/Overlap/PR 리뷰/열린 세션 표시 | `RadarGlanceStage` |
 | `src/components/board/RadarFleetGlance.tsx` | `RadarGlanceStage` 분리 보조 뷰: 독립 Shell 글랜스(`RadarExternalGlance`) 및 미선택 시 전체 함대 상태·머지 완료 정리 브리핑(`RadarFleetOverview`) | `RadarExternalGlance`, `RadarFleetOverview`, `MergedWorktreeCandidate` |
 | `src/components/board/ExternalShellTray.tsx` | 외부 `hc` / 독립 PowerShell 세션 통합 둥지 (`ExternalShellRow` Atomic Boolean Selector 분리) | `ExternalShellTray` |
@@ -37,7 +37,7 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 | :--- | :--- | :--- |
 | `src/hooks/useDrawerWorkspaceSlots.ts` | 현재 활성 Worktree의 탭/분할 슬롯·쉘 개수·표시 이름만 `previewLines` 제외 원시 시그니처로 좁혀 구독하는 드로어 전용 훅 (활성/타 AI 세션 프리뷰 스트리밍 시 드로어 리렌더 차단) | `useDrawerWorkspaceSlots` |
 | `src/components/terminal/TerminalSessionTabs.tsx` | 워크스페이스 탭 바(`WorkspaceTabSlot`: 페어 탭 `AI sh` 통합 칩) + 세로(`Ctrl+Shift+S`)·가로(`Ctrl+Shift+H`) 배타적 Shell 분할 세그먼트 토글 + 탐색기 폴더 열기 / `+ AI 탭` / 개별 종료(`×`) UI | `TerminalSessionTabs` |
-| `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(14px 굵은 프로젝트/작업명, 비상 `화면 복구(Force Refresh)` 버튼, Diff, Popout, Radar `← Glance` 복귀) | `TerminalDrawerHeader` |
+| `src/components/terminal/TerminalDrawerHeader.tsx` | 우측 터미널 드로어 헤더(14px 굵은 프로젝트/작업명, 비상 `화면 복구(Force Refresh)` 버튼 + 현재 렌더러(`WebGL`/`DOM 안전모드`) 툴팁 표시, Diff, Popout, Radar `← Glance` 복귀) | `TerminalDrawerHeader` |
 | `src/components/terminal/TerminalPresetBar.tsx` | 터미널 드로어 상단 사용자 정의 프롬프트 원클릭 프리셋 바(활성 PTY 채널 직접 전송 + 90ms 지연 `\r` 제출 & `force: true` 폴백, 설정 바로가기 `Edit`) | `TerminalPresetBar` |
 | `src/components/terminal/TerminalEmptyState.tsx` | 빈 Worktree 카드 포커스 시 0ms로 표시되는 경량 대기 화면 (원클릭 기본 AI / PowerShell / 세션 선택) | `TerminalEmptyState` |
 | `src/components/terminal/SplitShellPane.tsx` | 활성 탭의 세로(하단) 또는 가로(우측) 분할이 열렸을 때만 마운트되는 짝궁 PowerShell XTerm 호스트 (`keepExisting: true`, `direction`별 포커스선/`Alt+↑↓`·`Alt+←→` 힌트/접기 아이콘) | `SplitShellPane` |
@@ -50,7 +50,7 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
 | `src/components/rail/CompanionRailView.tsx` | 창 폭 `<= 560px` 자동 모핑 세로 1열 컴패니언 오케스트레이터(`NOW → ACTIVE → REVIEWS → Quick Dispatch`, 터미널 열기 시 Full 폭 자동 확장) | `CompanionRailView` |
-| `src/components/rail/CompanionNowCard.tsx` | Companion Rail 최상단 1장 결재 카드(액션/리뷰 코멘트 우선 노출 + `<QuickReplyBar compact />` + 0건 시 `All Clear` 1줄 축소) | `CompanionNowCard` |
-| `src/components/rail/CompanionActiveList.tsx` | Companion Rail 중단 `Working` 워커 리스트(몬스터·진행률·Live 1-Line Activity Digest + 클릭 인라인 아코디언 프리뷰) | `CompanionActiveList` |
-| `src/components/rail/CompanionReviewsStrip.tsx` | Companion Rail 하단 Outgoing PR + Incoming 자동 리뷰 상시 콤팩트 스트립 | `CompanionReviewsStrip` |
+| `src/components/rail/CompanionNowCard.tsx` | Companion Rail 최상단 1장 결재 카드(액션/리뷰 코멘트 우선 노출 + 리뷰 알림 `[AI 코멘트 반영]` 프리필 버튼 + 온디맨드 프리뷰 갱신·자동 하단 스크롤 + `<QuickReplyBar compact />` + 0건 시 `All Clear` 1줄 축소) | `CompanionNowCard` |
+| `src/components/rail/CompanionActiveList.tsx` | Companion Rail 중단 `Working` 워커 리스트(몬스터·진행률·Live 1-Line Activity Digest + 클릭 인라인 아코디언 펼침 시 즉시·2.5s 라이브 프리뷰 리프레시 및 자동 하단 스크롤) | `CompanionActiveList` |
+| `src/components/rail/CompanionReviewsStrip.tsx` | Companion Rail 하단 Reviews 스트립(헤더 우측 큰 앱 `Reviews(전체)` 탭 확장 진입 버튼 + `보낸 요청`(Outgoing) vs `받은 리뷰`(Incoming) 구분선·마이크로 라벨·좌측 강조 바 분리) | `CompanionReviewsStrip` |
 | `src/components/rail/CompanionQuickDispatchBar.tsx` | Companion Rail 하단 1줄 `[+ AI에게 새 일 시키기]` 인라인 팝오버 출동 바 (프로젝트 및 새 워크트리 / 기존 워크트리·root 선택 후 `createWorktreeAndLaunch` 또는 `launchSession` 실행) | `CompanionQuickDispatchBar` |

@@ -159,6 +159,7 @@ export interface TeamOrchestrationSettings {
   ack_teardown_mode: "on_ack" | "immediate" | string;
   review_prompt_template: string;
   rereview_prompt_template: string;
+  comment_fix_prompt_template?: string;
   reject_excluded_labels: string[];
   reject_excluded_branches: string[];
   reject_disabled_project_ids: string[];

@@ -212,10 +212,22 @@ export const ZenOutgoingReviewsColumn = React.memo(
         const project = match?.projectId
           ? projects.find((p) => p.id === match.projectId) ?? null
           : findProjectForReview(item, projects);
+        const commentFixTemplate =
+          useAppStore.getState().settings.team?.comment_fix_prompt_template;
+        const repoName =
+          project?.name ??
+          (item.request.repo_url.split("/").pop() || item.request.repo_url);
         const prompt = buildReviewCommentFixPrompt(
           item.request.pr_number,
           item.request.pr_url,
-          reviewer.reviewer_id
+          reviewer.reviewer_id,
+          {
+            template: commentFixTemplate,
+            prTitle: item.request.pr_title,
+            headBranch: item.request.head_branch,
+            baseBranch: item.request.base_branch,
+            repoName,
+          }
         );
         useUiStore.getState().openQuickDispatch({
           projectId: project?.id ?? undefined,

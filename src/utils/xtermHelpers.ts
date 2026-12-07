@@ -179,6 +179,8 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
         ev.code === "Digit2" ||
         k === "3" ||
         ev.code === "Digit3" ||
+        k === "4" ||
+        ev.code === "Digit4" ||
         (ev.key === "Enter" && useUiStore.getState().viewMode === "zen") ||
         ev.key === "\\" ||
         ev.code === "Backslash")) ||
@@ -221,7 +223,8 @@ export function attachWebglWithRecovery(
   term: XTerm,
   webglRef: { current: WebglAddon | null },
   isCurrentTerm: () => boolean,
-  onRecovered: () => void
+  onRecovered: () => void,
+  onContextLost?: () => void
 ): void {
   if (webglRef.current) {
     try {
@@ -242,6 +245,7 @@ export function attachWebglWithRecovery(
       if (webglRef.current === webgl) {
         webglRef.current = null;
       }
+      onContextLost?.();
       requestAnimationFrame(() => {
         if (!isCurrentTerm()) return;
         try {

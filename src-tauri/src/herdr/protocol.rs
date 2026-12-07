@@ -280,6 +280,20 @@ auto · Gemini 3.8 Flash · medium
         assert!(!lines.iter().any(|l| l.contains("? for shortcuts")));
         assert!(!lines.iter().any(|l| l.contains("auto · Gemini")));
     }
+
+    #[test]
+    fn smart_preview_filters_modern_cli_footers() {
+        let sample = "\
+형님, 작업 완료했습니다!
+──────────────────────────────────────────────
+› Ask Codex anything
+  gpt-5-codex · 84% context left · no sandbox · ? for help
+  esc to cancel · press enter to send · ctrl+o to expand
+  accept edits on (shift+tab to cycle)
+";
+        let lines = extract_smart_preview_lines(sample, 4);
+        assert_eq!(lines, vec!["형님, 작업 완료했습니다!", "› Ask Codex anything"]);
+    }
 }
 
 /// Extract meaningful conversation/output lines from interactive AI CLI TUIs
@@ -336,13 +350,21 @@ fn is_tui_chrome_line(line: &str) -> bool {
     let lower = line.to_lowercase();
     if lower.contains("? for shortcuts")
         || lower.contains("for shortcuts")
+        || lower.contains("? for help")
         || lower.contains("shift+tab")
         || lower.contains("esc to interrupt")
         || lower.contains("esc to dismiss")
+        || lower.contains("esc to cancel")
         || lower.contains("ctrl+c to exit")
+        || lower.contains("ctrl+o to expand")
+        || lower.contains("press enter to send")
         || lower.contains("type your message")
         || lower.contains("bypass permissions on")
+        || lower.contains("accept edits on")
         || lower.contains("yolo mode")
+        || lower.contains("% context left")
+        || lower.contains("context left")
+        || lower.contains("no sandbox")
         || lower.starts_with("auto · ")
         || lower.starts_with("plan · ")
         || lower.starts_with("accept-edits · ")

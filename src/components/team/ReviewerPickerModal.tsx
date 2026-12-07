@@ -29,6 +29,7 @@ import {
   readFavoriteReviewers,
   readRecentReviewers,
   recordRecentReviewers,
+  resolveReviewerTiersPayload,
   REVIEW_MODEL_TIER_META,
   toggleFavoriteReviewer,
 } from "../../utils/teamReviews";
@@ -218,27 +219,30 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     (login: string) => {
       setSelectedIds((prev) => {
         if (prev.includes(login)) {
+          setTierByReviewer((t) => {
+            if (!(login in t)) return t;
+            const next = { ...t };
+            delete next[login];
+            return next;
+          });
           return prev.filter((id) => id !== login);
         }
         if (prev.length >= maxReviewers) {
           if (maxReviewers === 1) {
-            setTierByReviewer((t) => ({
-              ...t,
-              [login]: t[login] ?? defaultTier,
-            }));
             return [login];
           }
           return prev;
         }
-        setTierByReviewer((t) => ({
-          ...t,
-          [login]: t[login] ?? defaultTier,
-        }));
         return [...prev, login];
       });
     },
-    [maxReviewers, defaultTier]
+    [maxReviewers]
   );
+
+  const handleChangeDefaultTier = useCallback((nextTier: ReviewModelTier) => {
+    setDefaultTier(nextTier);
+    setTierByReviewer({});
+  }, []);
 
   const handleChangeReviewerTier = useCallback(
     (login: string, tier: ReviewModelTier) => {
@@ -262,10 +266,11 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         ).catch(() => {});
       }
 
-      const reviewerTiersPayload: Record<string, ReviewModelTier> = {};
-      for (const id of selectedIds) {
-        reviewerTiersPayload[id] = tierByReviewer[id] ?? defaultTier;
-      }
+      const reviewerTiersPayload = resolveReviewerTiersPayload(
+        selectedIds,
+        tierByReviewer,
+        defaultTier
+      );
 
       const res = await submitTeamReviewRequest({
         project_id: candidate.project_id,
@@ -478,7 +483,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
 
           <SelectedReviewersTierPanel
             defaultTier={defaultTier}
-            onChangeDefaultTier={setDefaultTier}
+            onChangeDefaultTier={handleChangeDefaultTier}
             selectedIds={selectedIds}
             tierByReviewer={tierByReviewer}
             onChangeReviewerTier={handleChangeReviewerTier}

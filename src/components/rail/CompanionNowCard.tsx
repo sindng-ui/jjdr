@@ -1,9 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
   FileDiff,
   MessageSquareText,
+  Send,
   SkipForward,
   Sparkles,
   Terminal,
@@ -14,7 +15,11 @@ import { useUiStore } from "../../store/useUiStore";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import { cardKeyForSession } from "../../utils/worktreeSessions";
 import { normalizePath } from "../../workers/dashboardLogic";
-import { openExternalUrl } from "../../services/tauriBridge";
+import { openExternalUrl, requestPreviewRefresh } from "../../services/tauriBridge";
+import {
+  buildReviewCommentFixPrompt,
+  findWorktreeMatchForPr,
+} from "../../utils/prWorktreeActions";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { StatusBadge } from "../shared/StatusBadge";
@@ -66,11 +71,78 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const topSession = actionableList[safeIndex] ?? null;
   const topCardKey = topSession ? cardKeyForSession(topSession) : "";
   const topAddress = topSession?.address ?? "";
+  const previewBoxRef = useRef<HTMLDivElement>(null);
+
+  const previewTail = useMemo(
+    () =>
+      topSession
+        ? topSession.previewLines
+            .map((l) => l.trimEnd())
+            .filter((l) => l.trim().length > 0)
+            .slice(-3)
+            .join("\n")
+        : "",
+    [topSession]
+  );
+
+  useEffect(() => {
+    if (!topAddress) return;
+    void requestPreviewRefresh(topAddress).catch(() => {});
+  }, [topAddress]);
+
+  useEffect(() => {
+    const el = previewBoxRef.current;
+    if (el && previewTail) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [previewTail]);
 
   const handleOpenTopTerminal = useCallback(() => {
     if (!topAddress) return;
     onOpenTerminal(topCardKey, topAddress);
   }, [onOpenTerminal, topCardKey, topAddress]);
+
+  const handleRequestCommentFix = useCallback(() => {
+    if (!topReviewAlert) return;
+    const { computed } = useAppStore.getState();
+    const match = findWorktreeMatchForPr(
+      topReviewAlert.repoUrl,
+      topReviewAlert.headBranch,
+      computed.matrixLanes,
+      computed.allSessions
+    );
+    const ui = useUiStore.getState();
+    if (!match) {
+      ui.showToast(
+        `브랜치 '${topReviewAlert.headBranch}'의 로컬 Worktree를 찾지 못했습니다.`,
+        "info",
+        3000
+      );
+      return;
+    }
+    const commentFixTemplate =
+      useAppStore.getState().settings.team?.comment_fix_prompt_template;
+    const repoName =
+      topReviewAlert.repoUrl.split("/").pop() || topReviewAlert.repoUrl;
+    const prompt = buildReviewCommentFixPrompt(
+      topReviewAlert.prNumber,
+      topReviewAlert.prUrl,
+      topReviewAlert.reviewerId,
+      {
+        template: commentFixTemplate,
+        prTitle: topReviewAlert.prTitle,
+        headBranch: topReviewAlert.headBranch,
+        repoName,
+      }
+    );
+    ui.openQuickDispatch({
+      projectId: match.projectId ?? undefined,
+      worktreePath: match.worktreePath,
+      initialPrompt: prompt,
+      heading: `PR #${topReviewAlert.prNumber} 리뷰 코멘트 반영 (@${topReviewAlert.reviewerId})`,
+    });
+    dismissReviewAlert(topReviewAlert.id);
+  }, [topReviewAlert, dismissReviewAlert]);
 
   if (topReviewAlert) {
     return (
@@ -119,7 +191,16 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 pt-0.5">
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <button
+            type="button"
+            onClick={handleRequestCommentFix}
+            className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+            title="미리 설정한 코멘트 반영 프롬프트로 AI에게 수정 지시 전달"
+          >
+            <Send className="w-3 h-3" />
+            <span>AI 코멘트 반영</span>
+          </button>
           <button
             type="button"
             onClick={() => void openExternalUrl(topReviewAlert.prUrl)}
@@ -190,11 +271,6 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const title = customName || topSession.branch || topSession.projectName;
   const persona = getWorkerPersona(normPath || topSession.address);
   const isAction = topSession.bucket === "needs_you";
-  const previewTail = topSession.previewLines
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim().length > 0)
-    .slice(-3)
-    .join("\n");
 
   return (
     <section
@@ -259,6 +335,7 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
       {/* 3-line Preview Snippet */}
       {previewTail && (
         <div
+          ref={previewBoxRef}
           className="rounded-xl px-2.5 py-2 text-[11px] leading-snug font-mono-code whitespace-pre-wrap break-words max-h-20 overflow-y-auto"
           style={{
             background: "var(--input-bg)",

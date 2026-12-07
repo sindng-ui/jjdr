@@ -1,8 +1,6 @@
 import React from "react";
 import {
   Check,
-  FileDiff,
-  GitPullRequest,
   Home,
   MoreHorizontal,
   Terminal,
@@ -23,7 +21,6 @@ import { pickPreferredWorktreeSession } from "../../utils/worktreeSessions";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
 import {
   launchSession,
-  openExternalUrl,
   sendTerminalKeys,
 } from "../../services/tauriBridge";
 
@@ -85,7 +82,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   );
 
   const cardMeta = useAppStore((s) => s.worktreeMeta[normWtPath]);
-  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
 
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
@@ -93,10 +89,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
   const rememberCardSession = useUiStore((s) => s.rememberCardSession);
   const setContextMenu = useUiStore((s) => s.setContextMenu);
-  const setDiffTarget = useUiStore((s) => s.setDiffTarget);
-  const setManualReviewModalOpen = useUiStore(
-    (s) => s.setManualReviewModalOpen
-  );
   const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -473,65 +465,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               className="w-3.5 h-3.5 shrink-0"
               style={{ color: "var(--accent)" }}
             />
-          )}
-
-          {!bulkSelectMode && (
-            <div
-              className={`flex items-center gap-0.5 transition-opacity ${
-                isSelected
-                  ? "opacity-75 hover:opacity-100"
-                  : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => void openOrLaunch()}
-                title="터미널 열기 / AI 시작"
-                className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <Terminal className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setDiffTarget({
-                    projectId: project.id,
-                    worktreePath: worktree.path,
-                    branch: worktree.branch,
-                  })
-                }
-                title="Git Diff 보기"
-                className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <FileDiff className="w-3.5 h-3.5" />
-              </button>
-              {teamEnabled && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const prUrl =
-                      cardMeta?.pr_url ||
-                      useAppStore
-                        .getState()
-                        .authoredReviewsByBranch[
-                          worktree.branch.trim().toLowerCase()
-                        ]?.[0]?.request.pr_url;
-                    if (prUrl) {
-                      void openExternalUrl(prUrl);
-                    } else {
-                      setManualReviewModalOpen(true);
-                    }
-                  }}
-                  title="PR 열기 / 리뷰 요청"
-                  className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <GitPullRequest className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
           )}
 
           <button

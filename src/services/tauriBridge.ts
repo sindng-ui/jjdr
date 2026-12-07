@@ -446,7 +446,8 @@ export async function attachTerminal(
   cols: number,
   rows: number,
   keepExisting = false,
-  onBytes?: (bytes: Uint8Array) => void
+  onBytes?: (bytes: Uint8Array) => void,
+  resetStream = false
 ): Promise<AttachResult> {
   const onData = new Channel<ArrayBuffer>();
   onData.onmessage = (buf) => {
@@ -463,6 +464,7 @@ export async function attachTerminal(
     cols,
     rows,
     keepExisting,
+    resetStream,
     onData,
   });
 }

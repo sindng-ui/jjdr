@@ -13,6 +13,7 @@ import { useUiStore } from "../../../store/useUiStore";
 import { saveSettings } from "../../../services/tauriBridge";
 import {
   analyzeModelTierWarnings,
+  DEFAULT_REVIEW_COMMENT_FIX_PROMPT,
   normalizeTeamSettings,
 } from "../../../utils/teamSettings";
 import type {
@@ -47,6 +48,7 @@ function extractDetailFields(team: TeamOrchestrationSettings) {
     ack_teardown_mode: team.ack_teardown_mode,
     review_prompt_template: team.review_prompt_template,
     rereview_prompt_template: team.rereview_prompt_template,
+    comment_fix_prompt_template: team.comment_fix_prompt_template,
     reject_excluded_labels: team.reject_excluded_labels,
     reject_excluded_branches: team.reject_excluded_branches,
     reject_disabled_project_ids: team.reject_disabled_project_ids,
@@ -262,6 +264,10 @@ export const ZenReviewSettingsWorkspace = React.memo(
             <ZenReviewPromptsPanel
               reviewPromptTemplate={draft.review_prompt_template}
               rereviewPromptTemplate={draft.rereview_prompt_template}
+              commentFixPromptTemplate={
+                draft.comment_fix_prompt_template ??
+                DEFAULT_REVIEW_COMMENT_FIX_PROMPT
+              }
               onPatchTeam={patchTeam}
             />
           )}

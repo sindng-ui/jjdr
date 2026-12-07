@@ -78,4 +78,23 @@ describe("prWorktreeActions", () => {
     expect(prompt).toContain("@kim");
     expect(prompt).toContain("gh pr view 418 --comments");
   });
+
+  it("renders a custom pre-defined comment fix prompt template with metadata variables", () => {
+    const prompt = buildReviewCommentFixPrompt(
+      418,
+      "https://github.com/org/jjdr/pull/418",
+      "@kim",
+      {
+        template:
+          "[{{repo_name}}] PR #{{pr_number}} ({{pr_title}}) by @{{reviewer}} on {{head_branch}}->{{base_branch}}: {{pr_url}}",
+        prTitle: "fix: ime shift enter",
+        headBranch: "fix/ime",
+        baseBranch: "main",
+        repoName: "jjdr",
+      }
+    );
+    expect(prompt).toBe(
+      "[jjdr] PR #418 (fix: ime shift enter) by @kim on fix/ime->main: https://github.com/org/jjdr/pull/418"
+    );
+  });
 });

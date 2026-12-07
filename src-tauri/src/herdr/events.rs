@@ -178,6 +178,7 @@ impl TerminalStateHub {
         self.notify_dirty();
         if should_preview {
             self.request_preview_urgent(addr.clone());
+            self.schedule_delayed_preview(addr.clone(), 700);
         }
         Some(addr)
     }
@@ -328,6 +329,18 @@ impl TerminalStateHub {
             }
         }
         let _ = self.urgent_preview_tx.send(address);
+    }
+
+    /// Schedule a one-shot follow-up urgent preview after a short settle delay so final
+    /// TUI output painted right after a status/turn event is always captured.
+    pub fn schedule_delayed_preview(&self, address: String, delay_ms: u64) {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let tx = self.urgent_preview_tx.clone();
+            handle.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                let _ = tx.send(address);
+            });
+        }
     }
 
     pub fn mark_preview_dequeued(&self, address: &str, is_urgent: bool) {
@@ -548,7 +561,10 @@ impl TerminalStateHub {
                     self.notify_dirty();
                 }
                 if trigger_preview {
-                    self.request_preview_urgent(addr);
+                    self.request_preview_urgent(addr.clone());
+                    if matches!(kind, "status" | "turn" | "finished") {
+                        self.schedule_delayed_preview(addr, 700);
+                    }
                 }
                 return;
             }
@@ -639,7 +655,10 @@ impl TerminalStateHub {
                     self.dirty_terminals.write().await.insert(addr.clone());
                     self.notify_dirty();
                     if trigger_preview {
-                        self.request_preview_urgent(addr);
+                        self.request_preview_urgent(addr.clone());
+                        if matches!(kind, "status" | "turn" | "finished") {
+                            self.schedule_delayed_preview(addr, 700);
+                        }
                     }
                 }
             }

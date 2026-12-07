@@ -5,6 +5,8 @@ import {
   setUiZoom,
   windowToggleMaximize,
 } from "../services/tauriBridge";
+import { windowToggleCompanionSize } from "../services/tauriCompanionBridge";
+import { readSavedFullWindowSize } from "../utils/companionLayout";
 import {
   DEFAULT_UI_ZOOM,
   formatUiZoomPercent,
@@ -441,28 +443,39 @@ export function useGlobalShortcuts() {
           ui.toggleViewMode();
           return;
         }
+        const expandIfCompanion = () => {
+          if (!ui.companionMode) return;
+          const saved = readSavedFullWindowSize();
+          void windowToggleCompanionSize(false, saved.width, saved.height).catch(
+            () => {}
+          );
+        };
         if (k === "1" || e.code === "Digit1") {
           e.preventDefault();
           e.stopPropagation();
           ui.setViewMode("radar");
+          expandIfCompanion();
           return;
         }
         if (k === "2" || e.code === "Digit2") {
           e.preventDefault();
           e.stopPropagation();
           ui.setViewMode("queue");
+          expandIfCompanion();
           return;
         }
         if (k === "3" || e.code === "Digit3") {
           e.preventDefault();
           e.stopPropagation();
           ui.setViewMode("zen");
+          expandIfCompanion();
           return;
         }
         if (k === "4" || e.code === "Digit4") {
           e.preventDefault();
           e.stopPropagation();
           ui.openZenReviews();
+          expandIfCompanion();
           return;
         }
       }

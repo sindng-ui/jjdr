@@ -20,6 +20,8 @@ Instructions:
 1. 내가 이전에 남긴 리뷰 코멘트가 이번 커밋({{head_sha}})에서 제대로 반영되었는지 확인하고, 새로 변경된 코드 위주로 PR #{{pr_number}} ({{pr_url}})를 재-리뷰해줘.
 2. 이전 지적사항 반영 여부와 신규 이슈를 정리한 전체 마크다운 리뷰 리포트를 \`{{review_report_path}}\` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).`;
 
+export const DEFAULT_REVIEW_COMMENT_FIX_PROMPT = `PR #{{pr_number}} ({{pr_url}})에 @{{reviewer}}님이 리뷰 코멘트를 등록했습니다. GitHub PR 리뷰 코멘트(gh pr view {{pr_number}} --comments / gh api)를 확인하고 지적된 항목을 검토해 코드 수정 및 테스트를 진행해줘.`;
+
 export const DEFAULT_POLL_INTERVAL_SECS = 60;
 export const DEFAULT_REVIEW_MODEL_TIER: ReviewModelTier = "medium";
 
@@ -43,6 +45,16 @@ export const REREVIEW_PROMPT_VARIABLES = [
     desc: "직전 리뷰 커밋 SHA",
     rereviewOnly: true,
   },
+] as const;
+
+export const COMMENT_FIX_PROMPT_VARIABLES = [
+  { token: "{{pr_number}}", desc: "PR #" },
+  { token: "{{pr_url}}", desc: "PR URL" },
+  { token: "{{reviewer}}", desc: "Reviewer ID" },
+  { token: "{{pr_title}}", desc: "PR Title" },
+  { token: "{{head_branch}}", desc: "Head" },
+  { token: "{{base_branch}}", desc: "Base" },
+  { token: "{{repo_name}}", desc: "Repo" },
 ] as const;
 
 export function createEmptyTierConfig(): ReviewModelTierConfig {
@@ -85,6 +97,7 @@ export function createDefaultTeamSettings(): TeamOrchestrationSettings {
     ack_teardown_mode: "on_ack",
     review_prompt_template: DEFAULT_AUTO_REVIEW_PROMPT,
     rereview_prompt_template: DEFAULT_AUTO_REREVIEW_PROMPT,
+    comment_fix_prompt_template: DEFAULT_REVIEW_COMMENT_FIX_PROMPT,
     reject_excluded_labels: ["wip", "no-ai-review"],
     reject_excluded_branches: [],
     reject_disabled_project_ids: [],
@@ -180,6 +193,11 @@ export function normalizeTeamSettings(
       typeof raw.rereview_prompt_template === "string"
         ? raw.rereview_prompt_template
         : def.rereview_prompt_template,
+    comment_fix_prompt_template:
+      typeof raw.comment_fix_prompt_template === "string" &&
+      raw.comment_fix_prompt_template.trim().length > 0
+        ? raw.comment_fix_prompt_template
+        : def.comment_fix_prompt_template,
     reject_excluded_labels: Array.isArray(raw.reject_excluded_labels)
       ? raw.reject_excluded_labels
       : def.reject_excluded_labels,

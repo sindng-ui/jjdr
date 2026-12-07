@@ -18,6 +18,9 @@ Instructions:
 1. 내가 이전에 남긴 리뷰 코멘트가 이번 커밋({{head_sha}})에서 제대로 반영되었는지 확인하고, 새로 변경된 코드 위주로 PR #{{pr_number}} ({{pr_url}})를 재-리뷰해줘.
 2. 이전 지적사항 반영 여부와 신규 이슈를 정리한 전체 마크다운 리뷰 리포트를 `{{review_report_path}}` 경로에도 저장해줘 (jjdr 내장 Markdown Viewer 확인용).";
 
+pub const DEFAULT_REVIEW_COMMENT_FIX_PROMPT: &str =
+    "PR #{{pr_number}} ({{pr_url}})에 @{{reviewer}}님이 리뷰 코멘트를 등록했습니다. GitHub PR 리뷰 코멘트(gh pr view {{pr_number}} --comments / gh api)를 확인하고 지적된 항목을 검토해 코드 수정 및 테스트를 진행해줘.";
+
 pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
 pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
 pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
@@ -122,6 +125,9 @@ pub struct TeamOrchestrationSettings {
     /// When explicitly cleared (empty/whitespace), falls back to `review_prompt_template`.
     #[serde(default = "default_rereview_prompt")]
     pub rereview_prompt_template: String,
+    /// Pre-defined prompt template used by `[AI 코멘트 반영]` when addressing incoming review comments on my PR.
+    #[serde(default = "default_comment_fix_prompt")]
+    pub comment_fix_prompt_template: String,
 
     // Layer-2 local reject rules
     #[serde(default = "default_excluded_labels")]
@@ -183,6 +189,8 @@ struct TeamOrchestrationSettingsRaw {
     review_prompt_template: String,
     #[serde(default = "default_rereview_prompt")]
     rereview_prompt_template: String,
+    #[serde(default = "default_comment_fix_prompt")]
+    comment_fix_prompt_template: String,
 
     #[serde(default = "default_excluded_labels")]
     reject_excluded_labels: Vec<String>,
@@ -252,6 +260,7 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             ack_teardown_mode: raw.ack_teardown_mode,
             review_prompt_template: raw.review_prompt_template,
             rereview_prompt_template: raw.rereview_prompt_template,
+            comment_fix_prompt_template: raw.comment_fix_prompt_template,
             reject_excluded_labels: raw.reject_excluded_labels,
             reject_excluded_branches: raw.reject_excluded_branches,
             reject_disabled_project_ids: raw.reject_disabled_project_ids,
@@ -280,6 +289,9 @@ fn default_review_prompt() -> String {
 fn default_rereview_prompt() -> String {
     DEFAULT_AUTO_REREVIEW_PROMPT.to_string()
 }
+fn default_comment_fix_prompt() -> String {
+    DEFAULT_REVIEW_COMMENT_FIX_PROMPT.to_string()
+}
 fn default_excluded_labels() -> Vec<String> {
     vec!["wip".to_string(), "no-ai-review".to_string()]
 }
@@ -304,6 +316,7 @@ impl Default for TeamOrchestrationSettings {
             ack_teardown_mode: default_ack_teardown_mode(),
             review_prompt_template: default_review_prompt(),
             rereview_prompt_template: default_rereview_prompt(),
+            comment_fix_prompt_template: default_comment_fix_prompt(),
             reject_excluded_labels: default_excluded_labels(),
             reject_excluded_branches: Vec::new(),
             reject_disabled_project_ids: Vec::new(),
@@ -417,6 +430,24 @@ mod tests {
             serde_json::from_str(json).expect("parse empty rereview prompt");
         assert_eq!(parsed.rereview_prompt_template, "");
         assert!(!parsed.review_prompt_template.is_empty());
+        assert_eq!(
+            parsed.comment_fix_prompt_template,
+            DEFAULT_REVIEW_COMMENT_FIX_PROMPT
+        );
+    }
+
+    #[test]
+    fn deserializes_custom_comment_fix_prompt_template() {
+        let json = r#"{
+            "enabled": true,
+            "comment_fix_prompt_template": "PR #{{pr_number}} @{{reviewer}} 코멘트 수정해줘"
+        }"#;
+        let parsed: TeamOrchestrationSettings =
+            serde_json::from_str(json).expect("parse custom comment fix prompt");
+        assert_eq!(
+            parsed.comment_fix_prompt_template,
+            "PR #{{pr_number}} @{{reviewer}} 코멘트 수정해줘"
+        );
     }
 
     #[test]

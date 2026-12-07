@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileDiff, Terminal } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
+import { requestPreviewRefresh } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import { formatElapsed } from "../../utils/format";
@@ -54,7 +55,20 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
     s.elapsedMs,
     s.terminal.status?.progress
   );
-  const previewTail = isExpanded ? s.previewLines.slice(-8) : [];
+  const previewTail = useMemo(
+    () => (isExpanded ? s.previewLines.slice(-8) : []),
+    [isExpanded, s.previewLines]
+  );
+  const previewTailKey = useMemo(() => previewTail.join("\n"), [previewTail]);
+  const previewBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const el = previewBoxRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [isExpanded, previewTailKey]);
 
   return (
     <div
@@ -136,6 +150,7 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
           style={{ borderTop: "1px solid var(--divider)" }}
         >
           <div
+            ref={previewBoxRef}
             className="rounded-xl p-2 font-mono-code text-[11px] leading-snug max-h-36 overflow-y-auto space-y-0.5"
             style={{
               background: "var(--term-bg)",
@@ -191,6 +206,16 @@ export const CompanionActiveList = React.memo(function CompanionActiveList({
 }: CompanionActiveListProps) {
   const running = useAppStore((s) => s.computed.byBucket.running);
   const [expandedAddr, setExpandedAddr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!expandedAddr) return;
+    void requestPreviewRefresh(expandedAddr).catch(() => {});
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void requestPreviewRefresh(expandedAddr).catch(() => {});
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [expandedAddr]);
 
   const handleToggleExpand = useCallback((address: string) => {
     setExpandedAddr((cur) => (cur === address ? null : address));

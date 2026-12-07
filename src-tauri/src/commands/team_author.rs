@@ -192,34 +192,6 @@ pub async fn submit_team_review_request(
         None => resolve_project_repo_url(&project.repo_path).await?,
     };
 
-    // Primary: GitHub REST API (`POST /repos/{o}/{r}/pulls/{n}/requested_reviewers`)
-    // Fallback: `gh pr edit --add-reviewer`
-    let assign_res = match state
-        .team_poller
-        .api()
-        .request_pr_reviewers(&norm_repo, input.pr_number, &reviewers)
-        .await
-    {
-        Ok(()) => Ok(()),
-        Err(api_err) => {
-            match assign_pr_reviewers_via_gh(
-                &project.repo_path,
-                &norm_repo,
-                input.pr_number,
-                &reviewers,
-            )
-            .await
-            {
-                Ok(()) => Ok(()),
-                Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
-            }
-        }
-    };
-
-    if let Err(err) = assign_res {
-        return Err(format!("GitHub reviewer assignment failed: {}", err));
-    }
-
     // Normalize per-reviewer tiers (default to Medium for any selected reviewer without an explicit tier)
     let mut normalized_tiers: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
     for (k, &tier) in &input.reviewer_tiers {
@@ -236,8 +208,8 @@ pub async fn submit_team_review_request(
         selected_tiers.insert(r.clone(), tier);
     }
 
-    // Fetch latest PR detail in 1 API call so we embed both the latest `body` and the fresh
-    // `head.sha` (preventing stale cached modal SHAs from corrupting the hidden marker).
+    // 1. Fetch latest PR detail and embed the hidden v2 marker (`reviewer_tiers`) FIRST so
+    //    reviewer PCs never observe `requested_reviewers` before the requested tier is recorded.
     let now_ms = Utc::now().timestamp_millis();
     let mut effective_sha = input.head_sha.clone();
     let mut updated_pr_for_cache = None;
@@ -290,9 +262,38 @@ pub async fn submit_team_review_request(
     };
     if let Err(err) = body_res {
         return Err(format!(
-            "Reviewers were assigned on GitHub, but failed to tag PR for jjdr auto-review: {}",
+            "Failed to tag PR with jjdr auto-review marker before requesting reviewers: {}",
             err
         ));
+    }
+
+    // 2. Assign reviewers on GitHub AFTER the marker v2 tier metadata is persisted.
+    // Primary: GitHub REST API (`POST /repos/{o}/{r}/pulls/{n}/requested_reviewers`)
+    // Fallback: `gh pr edit --add-reviewer`
+    let assign_res = match state
+        .team_poller
+        .api()
+        .request_pr_reviewers(&norm_repo, input.pr_number, &reviewers)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(api_err) => {
+            match assign_pr_reviewers_via_gh(
+                &project.repo_path,
+                &norm_repo,
+                input.pr_number,
+                &reviewers,
+            )
+            .await
+            {
+                Ok(()) => Ok(()),
+                Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
+            }
+        }
+    };
+
+    if let Err(err) = assign_res {
+        return Err(format!("GitHub reviewer assignment failed: {}", err));
     }
 
     // Guarantee this repo is watched & clear stale ETag before optimistic upsert + delayed re-poll
@@ -381,13 +382,6 @@ pub async fn rerequest_authored_team_review(
         .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
 
     let reviewers = vec![reviewer.clone()];
-    state
-        .team_poller
-        .api()
-        .request_pr_reviewers(&norm_repo, pr_number, &reviewers)
-        .await
-        .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
-
     let mut pr_detail = state
         .team_poller
         .api()
@@ -416,6 +410,13 @@ pub async fn rerequest_authored_team_review(
         .update_pr_body(&norm_repo, pr_number, &next_body)
         .await
         .map_err(|e| format!("PR 마커 갱신 실패: {}", e))?;
+
+    state
+        .team_poller
+        .api()
+        .request_pr_reviewers(&norm_repo, pr_number, &reviewers)
+        .await
+        .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
 
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
     state.team_poller.api().clear_etags_for_repo(&norm_repo);

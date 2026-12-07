@@ -5,6 +5,7 @@ import type {
 } from "../types/domain";
 import { cardKeyForSession, isPlainShellSession } from "./worktreeSessions";
 import { normalizePath } from "../workers/dashboardLogic";
+import { DEFAULT_REVIEW_COMMENT_FIX_PROMPT } from "./teamSettings";
 
 export interface PrWorktreeMatch {
   projectId: string | null;
@@ -102,11 +103,30 @@ export function findLatestActionableCommentReviewer(
   })[0];
 }
 
+export interface ReviewCommentFixPromptOptions {
+  template?: string | null;
+  prTitle?: string;
+  headBranch?: string;
+  baseBranch?: string;
+  repoName?: string;
+}
+
 /** Builds a ready-to-send prompt asking an AI worker to address PR review comments. */
 export function buildReviewCommentFixPrompt(
   prNumber: number,
   prUrl: string,
-  reviewerId: string
+  reviewerId: string,
+  options?: ReviewCommentFixPromptOptions
 ): string {
-  return `PR #${prNumber} (${prUrl})에 @${reviewerId}님이 리뷰 코멘트를 등록했습니다. GitHub PR 리뷰 코멘트(gh pr view ${prNumber} --comments / gh api)를 확인하고 지적된 항목을 검토해 코드 수정 및 테스트를 진행해줘.`;
+  const rawTemplate = options?.template?.trim();
+  const template = rawTemplate ? rawTemplate : DEFAULT_REVIEW_COMMENT_FIX_PROMPT;
+  const cleanReviewer = reviewerId.trim().replace(/^@/, "");
+  return template
+    .replace(/\{\{pr_number\}\}/g, String(prNumber))
+    .replace(/\{\{pr_url\}\}/g, prUrl)
+    .replace(/\{\{reviewer\}\}/g, cleanReviewer)
+    .replace(/\{\{pr_title\}\}/g, options?.prTitle ?? "")
+    .replace(/\{\{head_branch\}\}/g, options?.headBranch ?? "")
+    .replace(/\{\{base_branch\}\}/g, options?.baseBranch ?? "")
+    .replace(/\{\{repo_name\}\}/g, options?.repoName ?? "");
 }

@@ -96,8 +96,14 @@ export const AttachedTerminalDrawer = React.memo(
       setFocusedTerminalSlot("split");
     }, [setFocusedTerminalSlot]);
 
-    const { statusText, fitNow, focusNow, forceRefresh, getActiveChannel } =
-      useXtermSession(primaryContainerRef, primaryStreamAddr, {
+    const {
+      statusText,
+      rendererMode,
+      fitNow,
+      focusNow,
+      forceRefresh,
+      getActiveChannel,
+    } = useXtermSession(primaryContainerRef, primaryStreamAddr, {
         keepExisting: true,
         slot: "primary",
         autoFocusOnAttach: focusedTerminalSlot !== "split",
@@ -708,6 +714,7 @@ export const AttachedTerminalDrawer = React.memo(
             fallbackTitle={selectedWorktreeInfo?.project.name}
             fallbackBranch={selectedWorktreeInfo?.worktree.branch}
             statusText={statusText}
+            rendererMode={rendererMode}
             isRadarMode={isRadarMode}
             onForceRefresh={primaryStreamAddr ? forceRefresh : undefined}
             onOpenDiff={handleOpenDiff}

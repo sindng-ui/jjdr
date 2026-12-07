@@ -60,15 +60,21 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
 
             hub.mark_preview_dequeued(&addr, is_urgent);
 
-            let now = now_ms();
+            let mut now = now_ms();
             let cooldown = if is_urgent {
                 URGENT_COOLDOWN_MS
             } else {
                 NORMAL_COOLDOWN_MS
             };
             if let Some(&prev) = last_fetched.get(&addr) {
-                if now.saturating_sub(prev) < cooldown {
-                    continue;
+                let elapsed = now.saturating_sub(prev);
+                if elapsed < cooldown {
+                    if is_urgent {
+                        tokio::time::sleep(Duration::from_millis(cooldown - elapsed)).await;
+                        now = now_ms();
+                    } else {
+                        continue;
+                    }
                 }
             }
             if last_fetched.len() > MAX_HASH_CACHE_ENTRIES {

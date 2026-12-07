@@ -55,7 +55,7 @@ describe("createXtermRevealGate", () => {
     expect(events).toEqual(["hide", "beforeReveal", "show"]);
   });
 
-  it("caps reveal latency for continuously streaming sessions once current write parses", () => {
+  it("caps reveal latency for continuously streaming sessions even if writes are still pending", () => {
     const { gate, events } = setup();
     gate.beginSwitch(2);
     gate.onBytesQueued(2);
@@ -67,9 +67,21 @@ describe("createXtermRevealGate", () => {
     }
     expect(events).toEqual(["hide"]);
 
-    // Cap fires at 260ms; reveal triggers immediately when pending writes drain
-    vi.advanceTimersByTime(30);
-    gate.onWriteParsed(2, false);
+    // Cap fires at 260ms and unconditionally reveals without sticking at opacity 0
+    vi.advanceTimersByTime(20);
+    expect(events).toEqual(["hide", "beforeReveal"]);
+    vi.advanceTimersByTime(16);
+    expect(events).toEqual(["hide", "beforeReveal", "show"]);
+  });
+
+  it("forces reveal via hardTimeoutMs even if attach never resolves or stalls", () => {
+    const { gate, events } = setup({ hardTimeoutMs: 1200 });
+    gate.beginSwitch(3);
+    expect(events).toEqual(["hide"]);
+
+    vi.advanceTimersByTime(1199);
+    expect(events).toEqual(["hide"]);
+    vi.advanceTimersByTime(1);
     expect(events).toEqual(["hide", "beforeReveal"]);
     vi.advanceTimersByTime(16);
     expect(events).toEqual(["hide", "beforeReveal", "show"]);

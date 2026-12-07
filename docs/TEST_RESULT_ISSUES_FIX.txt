@@ -1,0 +1,37 @@
+[JJDR 이슈/개선사항 Phase 1~5 수정 검증 결과]
+실행 일시: 2026-12-07
+
+1. APP_MAP 무결성 검증 (npm run check:map)
+- 결과: PASS
+- 세부: Mapped entries 291 | Checked in 69ms | 모든 링크·경로·커버리지·용량 기준 충족
+
+2. 성능 계약 테스트 (npm run check:perf)
+- 결과: PASS (Test Files 6/6 passed, Tests 34/34 passed)
+- 포함 항목: Zero-Blur 계약, 900줄 상한, store 바운드/원자적 구독, 성능 상수 동기화
+
+3. 프론트엔드 단위 테스트 (npm run test)
+- 결과: 50/51 Test Files passed (229 tests passed)
+- 신규/수정 테스트 스위트:
+  * src/utils/xtermImeShiftEnter.test.ts (4/4 passed)
+  * src/utils/xtermRevealGate.test.ts (4/4 passed)
+  * src/utils/prWorktreeActions.test.ts (4/4 passed)
+  * src/utils/teamSettings.test.ts (8/8 passed)
+  * src/utils/teamReviews.test.ts (6/6 passed)
+- 환경상 실패 1건:
+  * src/utils/markdownRenderer.test.ts — node_modules 내 'dompurify' 패키지 미설치 (이번 변경과 무관한 기존 환경 상태)
+
+4. TypeScript 타입 체크 (npx tsc --noEmit)
+- 결과: 수정 및 기존 앱 소스(src/**) 타입 오류 0건
+- 환경상 오류: node_modules 내 d3/dompurify/geojson/trusted-types @types 미설치로 인한 TS2688 오류만 존재
+
+5. Rust 백엔드 테스트 (cargo test --manifest-path src-tauri/Cargo.toml)
+- 결과: 181 passed / 7 failed (jjdr_lib 컴파일 경고 0건)
+- 수정/신규 모듈 포함 테스트:
+  * herdr::protocol::tests (smart_preview_filters_modern_cli_footers 포함 6/6 passed)
+  * store::team_settings::tests (deserializes_custom_comment_fix_prompt_template 포함 6/6 passed)
+- 환경상 실패 7건 (샌드박스 네트워크/로컬 루프백 소켓 제한 os error 10013 / UDP 10060):
+  * gemini::installer::tests (2건)
+  * team::github_api::tests (1건)
+  * team::reviewers::tests (1건)
+  * update::github::tests (2건)
+  * update::installer::tests (1건)

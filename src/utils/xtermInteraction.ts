@@ -10,6 +10,7 @@ import {
   isShiftEnterInput,
   SHIFT_ENTER_SEQUENCE,
 } from "./xtermHelpers";
+import { createImeShiftEnterCoordinator } from "./xtermImeShiftEnter";
 import { buildTerminalPastePayload, isAiCliTerminal } from "./xtermPaste";
 
 export interface AttachXtermInteractionDeps {
@@ -39,6 +40,13 @@ export function attachXtermInteractionHandlers({
   let lastOsc52At = 0;
   let typedLineBuf = "";
   let typedLineAddr: string | null = null;
+  const imeShiftEnter = createImeShiftEnterCoordinator();
+
+  const onCompositionStart = () => imeShiftEnter.onCompositionStart();
+  const onCompositionEnd = () => imeShiftEnter.onCompositionEnd();
+  const imeTarget: EventTarget = term.textarea ?? hostEl;
+  imeTarget.addEventListener("compositionstart", onCompositionStart, true);
+  imeTarget.addEventListener("compositionend", onCompositionEnd, true);
 
   const rememberSelection = (raw: string) => {
     if (raw && raw.length > 0) {
@@ -97,12 +105,15 @@ export function attachXtermInteractionHandlers({
 
     // Forward Shift+Enter as Kitty CSI-u (\x1b[13;2u) across all key phases so xterm.js
     // does not emit a plain `\r` that immediately submits multi-line AI CLI prompts.
+    // Defer via imeShiftEnter when IME composition is flushing its final Hangul syllable.
     if (isShiftEnterInput(ev)) {
       if (ev.type === "keydown") {
         const ch = getActiveChannel();
         if (ch !== null) {
           ev.preventDefault();
-          void writeTerminalInput(ch, SHIFT_ENTER_SEQUENCE);
+          imeShiftEnter.handleShiftEnter(ch, (targetCh) => {
+            void writeTerminalInput(targetCh, SHIFT_ENTER_SEQUENCE);
+          });
         }
       }
       return false;
@@ -243,7 +254,14 @@ export function attachXtermInteractionHandlers({
   const dataSub = term.onData((data) => {
     const channel = getActiveChannel();
     if (channel !== null) {
-      void writeTerminalInput(channel, data);
+      const appendShiftEnter = imeShiftEnter.consumePendingAfterData(channel);
+      if (appendShiftEnter) {
+        void writeTerminalInput(channel, data).finally(() => {
+          void writeTerminalInput(channel, SHIFT_ENTER_SEQUENCE);
+        });
+      } else {
+        void writeTerminalInput(channel, data);
+      }
     }
     const addr = getActiveAddress();
     if (!addr || !data) return;
@@ -298,6 +316,9 @@ export function attachXtermInteractionHandlers({
   });
 
   return () => {
+    imeTarget.removeEventListener("compositionstart", onCompositionStart, true);
+    imeTarget.removeEventListener("compositionend", onCompositionEnd, true);
+    imeShiftEnter.dispose();
     hostEl.removeEventListener("paste", onPasteCapture, true);
     hostEl.removeEventListener("mousedown", onMouseDownCapture, true);
     hostEl.removeEventListener("mouseup", onMouseUpCapture, true);

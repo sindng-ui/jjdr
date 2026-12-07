@@ -29,6 +29,7 @@ describe("teamSettings utilities", () => {
     expect(def.reject_excluded_labels).toEqual(["wip", "no-ai-review"]);
     expect(def.rereview_prompt_template).toContain("{{review_round}}");
     expect(def.rereview_prompt_template).toContain("{{previous_reviewed_sha}}");
+    expect(def.comment_fix_prompt_template).toContain("{{reviewer}}");
 
     const clamped = normalizeTeamSettings({
       enabled: true,
@@ -39,6 +40,7 @@ describe("teamSettings utilities", () => {
       per_project_max_workers: 0,
       reject_max_queue_size: 100,
       rereview_prompt_template: "",
+      comment_fix_prompt_template: "PR #{{pr_number}} @{{reviewer}} 수정",
     });
     expect(clamped.github_host_override).toBe("github.sec.samsung.net");
     expect(clamped.poll_interval_secs).toBe(30);
@@ -47,6 +49,9 @@ describe("teamSettings utilities", () => {
     expect(clamped.per_project_max_workers).toBe(1);
     expect(clamped.reject_max_queue_size).toBe(20);
     expect(clamped.rereview_prompt_template).toBe("");
+    expect(clamped.comment_fix_prompt_template).toBe(
+      "PR #{{pr_number}} @{{reviewer}} 수정"
+    );
   });
 
   it("migrates legacy primary/fallback fields into 3-tier settings when new tier fields are absent", () => {

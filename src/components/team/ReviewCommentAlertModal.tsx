@@ -79,10 +79,20 @@ export const ReviewCommentAlertModal = React.memo(
       }
 
       const ui = useUiStore.getState();
+      const commentFixTemplate =
+        useAppStore.getState().settings.team?.comment_fix_prompt_template;
+      const repoName =
+        current.repoUrl.split("/").pop() || current.repoUrl;
       const prompt = buildReviewCommentFixPrompt(
         current.prNumber,
         current.prUrl,
-        current.reviewerId
+        current.reviewerId,
+        {
+          template: commentFixTemplate,
+          prTitle: current.prTitle,
+          headBranch: current.headBranch,
+          repoName,
+        }
       );
 
       // In Reviews view, never open the right terminal drawer — route through Quick Dispatch pre-fill

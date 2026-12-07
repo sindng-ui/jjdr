@@ -236,6 +236,25 @@ impl AutoReviewOrchestrator {
             argv,
             env_map.keys().collect::<Vec<_>>()
         );
+        self.diagnostics.record(
+            "launcher",
+            "launched",
+            &job.repo_url,
+            job.pr_number,
+            job.actual_tier.as_str(),
+            Some(format!(
+                "요청={} → 실행={} · {} {} · argv={:?}",
+                job.requested_tier.label_ko(),
+                job.actual_tier.label_ko(),
+                job.agent_id,
+                if clean_model.is_empty() {
+                    "(default)"
+                } else {
+                    clean_model.as_str()
+                },
+                argv
+            )),
+        );
 
         let mut params = json!({
             "argv": argv,

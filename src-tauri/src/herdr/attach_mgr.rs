@@ -77,19 +77,15 @@ impl AttachManager {
         }
     }
 
-    /// Non-blocking detach so switching cards rapidly never stalls on closing old channels.
+    /// Non-blocking detach so switching cards rapidly never stalls on closing old channels,
+    /// while executing Frame::close + unregister synchronously before returning so a subsequent
+    /// attach reusing the same channel ID can never race against a stale close task.
     pub async fn detach_all_background(&self, client: &Arc<HerdrClient>) {
         let channels = self.take_all_channels().await;
-        if channels.is_empty() {
-            return;
+        for ch in channels {
+            let _ = client.send_frame(Frame::close(ch)).await;
+            client.unregister_channel(ch).await;
         }
-        let client_bg = client.clone();
-        tokio::spawn(async move {
-            for ch in channels {
-                let _ = client_bg.send_frame(Frame::close(ch)).await;
-                client_bg.unregister_channel(ch).await;
-            }
-        });
     }
 
     async fn take_all_channels(&self) -> Vec<u32> {
@@ -106,11 +102,8 @@ impl AttachManager {
 
     pub async fn detach(&self, client: &Arc<HerdrClient>, channel: u32) {
         self.cleanup_channel_maps(channel).await;
-        let client_bg = client.clone();
-        tokio::spawn(async move {
-            let _ = client_bg.send_frame(Frame::close(channel)).await;
-            client_bg.unregister_channel(channel).await;
-        });
+        let _ = client.send_frame(Frame::close(channel)).await;
+        client.unregister_channel(channel).await;
     }
 
     pub async fn cleanup_channel_maps(&self, channel: u32) {

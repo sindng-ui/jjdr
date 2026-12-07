@@ -105,9 +105,13 @@ export function useXtermSession(
   const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoRetryCountRef = useRef(0);
   const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingResetStreamRef = useRef(false);
+  const useSafeDomRendererRef = useRef(false);
+  const pendingDetachRef = useRef<Promise<void>>(Promise.resolve());
 
   const [statusText, setStatusText] = useState<string>("Ready");
   const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [rendererMode, setRendererMode] = useState<"webgl" | "dom">("webgl");
 
   const flushPendingAck = useCallback(() => {
     if (ackTimerRef.current !== null) {
@@ -275,12 +279,18 @@ export function useXtermSession(
       // ignore mount race if container detached
     }
 
-    attachWebglWithRecovery(
-      term,
-      webglAddonRef,
-      () => termRef.current === term,
-      fitNow
-    );
+    if (!useSafeDomRendererRef.current) {
+      attachWebglWithRecovery(
+        term,
+        webglAddonRef,
+        () => termRef.current === term,
+        fitNow,
+        () => setRendererMode("dom")
+      );
+      setRendererMode(webglAddonRef.current ? "webgl" : "dom");
+    } else {
+      setRendererMode("dom");
+    }
 
     const disposeInteraction = attachXtermInteractionHandlers({
       term,
@@ -327,6 +337,7 @@ export function useXtermSession(
         requestAnimationFrame(() => {
           if (disposed || termRef.current !== term) return;
           try {
+            term.clearTextureAtlas();
             term.refresh(0, Math.max(0, term.rows - 1));
           } catch {
             // ignore
@@ -521,7 +532,7 @@ export function useXtermSession(
         detachedChannelsRef.current.clear();
       }
       detachedChannelsRef.current.add(prevCh);
-      void detachTerminal(prevCh);
+      pendingDetachRef.current = detachTerminal(prevCh).catch(() => {});
     }
 
     if (!attachedAddress) {
@@ -560,6 +571,7 @@ export function useXtermSession(
 
     const timer = setTimeout(() => {
       const connectStream = async () => {
+        await pendingDetachRef.current;
         if (cancelled || gen !== attachGenRef.current) return;
         const currentTerm = termRef.current;
         if (!currentTerm) return;
@@ -579,6 +591,8 @@ export function useXtermSession(
 
           const attachCols = Math.max(20, currentTerm.cols || 100);
           const attachRows = Math.max(5, currentTerm.rows || 30);
+          const resetStream = pendingResetStreamRef.current;
+          pendingResetStreamRef.current = false;
           const res = await attachTerminal(
             attachedAddress,
             attachCols,
@@ -590,7 +604,8 @@ export function useXtermSession(
               receivedAnyBytes = true;
               autoRetryCountRef.current = 0;
               enqueueBytes(bytes);
-            }
+            },
+            resetStream
           );
 
           if (cancelled || gen !== attachGenRef.current) {
@@ -682,19 +697,41 @@ export function useXtermSession(
     const term = termRef.current;
     const addr = activeAddressRef.current;
     if (!term || !addr) return;
-    attachWebglWithRecovery(
-      term,
-      webglAddonRef,
-      () => termRef.current === term,
-      fitNow
-    );
-    term.reset();
+    if (containerRef.current) {
+      containerRef.current.style.opacity = "1";
+    }
+    revealGateRef.current?.showImmediately();
+    useSafeDomRendererRef.current = true;
+    if (webglAddonRef.current) {
+      try {
+        webglAddonRef.current.dispose();
+      } catch {
+        // ignore already-disposed addon
+      }
+      webglAddonRef.current = null;
+    }
+    setRendererMode("dom");
+    try {
+      term.clearTextureAtlas();
+      term.reset();
+      term.refresh(0, Math.max(0, term.rows - 1));
+    } catch {
+      // ignore transient refresh error
+    }
+    pendingResetStreamRef.current = true;
     autoRetryCountRef.current = 0;
     setReconnectNonce((n) => n + 1);
-    showToast("터미널 화면을 복구하는 중...", "info", 1500);
-  }, [fitNow, showToast]);
+    showToast("안전 DOM 렌더러 전환 + 스트림 재연결로 복구 중...", "info", 1800);
+  }, [containerRef, showToast]);
 
   const getActiveChannel = useCallback(() => activeChannelRef.current, []);
 
-  return { statusText, fitNow, focusNow, forceRefresh, getActiveChannel };
+  return {
+    statusText,
+    rendererMode,
+    fitNow,
+    focusNow,
+    forceRefresh,
+    getActiveChannel,
+  };
 }

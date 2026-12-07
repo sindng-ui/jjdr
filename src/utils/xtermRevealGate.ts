@@ -5,6 +5,8 @@ export interface XtermRevealGateOptions {
   maxWaitMs?: number;
   /** Fallback reveal delay when attach resolves with zero initial bytes (ms). */
   emptyMs?: number;
+  /** Absolute maximum delay from beginSwitch before forcing reveal so opacity:0 can never stick (ms). */
+  hardTimeoutMs?: number;
   /** Schedule frame callback for final paint synchronization. */
   scheduleRaf?: (cb: () => void) => number;
   cancelRaf?: (id: number) => void;
@@ -25,6 +27,7 @@ export interface XtermRevealGate {
 const DEFAULT_SETTLE_MS = 60;
 const DEFAULT_MAX_WAIT_MS = 260;
 const DEFAULT_EMPTY_MS = 140;
+const DEFAULT_HARD_TIMEOUT_MS = 1200;
 
 /**
  * Hides the XTerm surface during stream/view switches until initial replay chunks
@@ -36,6 +39,7 @@ export function createXtermRevealGate(
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS;
   const maxWaitMs = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
   const emptyMs = options.emptyMs ?? DEFAULT_EMPTY_MS;
+  const hardTimeoutMs = options.hardTimeoutMs ?? DEFAULT_HARD_TIMEOUT_MS;
   const scheduleRaf =
     options.scheduleRaf ?? ((cb) => requestAnimationFrame(cb));
   const cancelRaf = options.cancelRaf ?? ((id) => cancelAnimationFrame(id));
@@ -49,6 +53,7 @@ export function createXtermRevealGate(
   let settleTimer: ReturnType<typeof setTimeout> | null = null;
   let capTimer: ReturnType<typeof setTimeout> | null = null;
   let emptyTimer: ReturnType<typeof setTimeout> | null = null;
+  let hardTimer: ReturnType<typeof setTimeout> | null = null;
   let rafId: number | null = null;
 
   const clearSettle = () => {
@@ -67,6 +72,10 @@ export function createXtermRevealGate(
     if (emptyTimer !== null) {
       clearTimeout(emptyTimer);
       emptyTimer = null;
+    }
+    if (hardTimer !== null) {
+      clearTimeout(hardTimer);
+      hardTimer = null;
     }
     if (rafId !== null) {
       cancelRaf(rafId);
@@ -96,6 +105,10 @@ export function createXtermRevealGate(
       hasPendingWrites = false;
       clearTimers();
       options.onHide();
+      hardTimer = setTimeout(() => {
+        hardTimer = null;
+        reveal(gen);
+      }, hardTimeoutMs);
     },
 
     showImmediately() {
@@ -122,9 +135,7 @@ export function createXtermRevealGate(
           capTimer = null;
           if (gen !== activeGen || revealed) return;
           capReached = true;
-          if (!hasPendingWrites) {
-            reveal(gen);
-          }
+          reveal(gen);
         }, maxWaitMs);
       }
     },

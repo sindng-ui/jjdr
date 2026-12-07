@@ -6,6 +6,7 @@ import {
   formatCompletionEvidenceBadge,
   mergeAndSortReviewerCandidates,
   normalizeRepoKey,
+  resolveReviewerTiersPayload,
 } from "./teamReviews";
 import type {
   GithubReviewerCandidate,
@@ -160,5 +161,19 @@ describe("teamReviews utilities", () => {
       findAuthoredReviewForCard(items, { prNumber: null, branch: "feat/etag" })?.request
         .request_id
     ).toBe("req-1");
+  });
+
+  it("resolves reviewer tiers using defaultTier unless explicitly overridden per reviewer", () => {
+    expect(
+      resolveReviewerTiersPayload(
+        ["alice", "bob", "carol"],
+        { bob: "low" },
+        "high"
+      )
+    ).toEqual({
+      alice: "high",
+      bob: "low",
+      carol: "high",
+    });
   });
 });
