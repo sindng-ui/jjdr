@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -17,6 +17,8 @@ import {
   inspectPrForReviewRequest,
   listAuthoredTeamReviews,
   rerequestAuthoredTeamReview,
+  sendTerminalKeys,
+  sendTerminalText,
 } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -29,7 +31,13 @@ import {
   findLatestActionableCommentReviewer,
   findWorktreeMatchForPr,
 } from "../../utils/prWorktreeActions";
+import {
+  buildManualPushFollowupPrompt,
+  type PendingAutoRerequest,
+} from "../../utils/autoRerequest";
 import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
+
+const EMPTY_PENDING_REREQUESTS: PendingAutoRerequest[] = [];
 
 interface ZenOutgoingReviewsColumnProps {
   activeReviews: ReviewRequestWithAssignments[];
@@ -71,8 +79,24 @@ export const ZenOutgoingReviewsColumn = React.memo(
     const showToast = useUiStore((s) => s.showToast);
     const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
     const dismissAuthoredReview = useUiStore((s) => s.dismissAuthoredReview);
+    const pendingAutoRerequests = useUiStore((s) => s.pendingAutoRerequests);
+    const removePendingAutoRerequest = useUiStore(
+      (s) => s.removePendingAutoRerequest
+    );
+    const updatePendingAutoRerequest = useUiStore(
+      (s) => s.updatePendingAutoRerequest
+    );
     const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
     const [busyKey, setBusyKey] = useState<string | null>(null);
+
+    const pendingByPrKey = useMemo(() => {
+      const grouped: Record<string, PendingAutoRerequest[]> = {};
+      for (const item of Object.values(pendingAutoRerequests)) {
+        const key = `${normalizeRepoKey(item.repoUrl)}#${item.prNumber}`;
+        (grouped[key] ??= []).push(item);
+      }
+      return grouped;
+    }, [pendingAutoRerequests]);
 
     const handleCancel = useCallback(
       async (item: ReviewRequestWithAssignments, reviewerId: string) => {
@@ -234,9 +258,77 @@ export const ZenOutgoingReviewsColumn = React.memo(
           worktreePath: match?.worktreePath ?? undefined,
           initialPrompt: prompt,
           heading: `PR #${item.request.pr_number} 리뷰 코멘트 반영 (@${reviewer.reviewer_id})`,
+          reviewFixContext: {
+            repoUrl: item.request.repo_url,
+            prNumber: item.request.pr_number,
+            prUrl: item.request.pr_url,
+            headBranch: item.request.head_branch,
+            baseHeadSha: item.request.head_sha,
+            reviewerId: reviewer.reviewer_id,
+            modelTier: reviewer.requested_tier ?? undefined,
+          },
         });
       },
       [projects]
+    );
+
+    const handleCancelAutoRerequest = useCallback(
+      (pendingId: string) => {
+        removePendingAutoRerequest(pendingId);
+        showToast("Push 후 자동 재리뷰 예약을 취소했습니다", "info", 1800);
+      },
+      [removePendingAutoRerequest, showToast]
+    );
+
+    const handleFollowupPush = useCallback(
+      async (
+        item: ReviewRequestWithAssignments,
+        pending: PendingAutoRerequest
+      ) => {
+        const followupPrompt = buildManualPushFollowupPrompt(
+          item.request.head_branch,
+          item.request.pr_number
+        );
+        const { computed } = useAppStore.getState();
+        const match = findWorktreeMatchForPr(
+          item.request.repo_url,
+          item.request.head_branch,
+          computed.matrixLanes,
+          computed.allSessions
+        );
+        if (match?.session) {
+          try {
+            await sendTerminalText(match.session.address, followupPrompt, true);
+            await new Promise<void>((resolve) => setTimeout(resolve, 90));
+            await sendTerminalKeys(match.session.address, ["enter"]);
+            useUiStore.getState().recordTerminalSubmit(match.session.address);
+            updatePendingAutoRerequest(pending.id, {
+              state: "waiting",
+              terminalAddress: match.session.address,
+              worktreePath: match.worktreePath,
+              statusDetail: null,
+            });
+            showToast(
+              `PR #${item.request.pr_number} · ${match.session.agentLabel || "AI"}에게 commit & push 재요청을 보냈습니다`,
+              "success",
+              2600
+            );
+            return;
+          } catch (err) {
+            showToast(`Push 재요청 실패: ${String(err)}`, "error", 3000);
+          }
+        }
+        const project = match?.projectId
+          ? projects.find((p) => p.id === match.projectId) ?? null
+          : findProjectForReview(item, projects);
+        useUiStore.getState().openQuickDispatch({
+          projectId: project?.id ?? undefined,
+          worktreePath: pending.worktreePath ?? match?.worktreePath ?? undefined,
+          initialPrompt: followupPrompt,
+          heading: `PR #${item.request.pr_number} Push 완료 요청 (@${pending.reviewerId})`,
+        });
+      },
+      [projects, showToast, updatePendingAutoRerequest]
     );
 
     const totalCount = activeReviews.length + completedReviews.length;
@@ -312,19 +404,27 @@ export const ZenOutgoingReviewsColumn = React.memo(
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {activeReviews.map((item) => (
-                    <ZenOutgoingReviewCard
-                      key={item.request.request_id}
-                      item={item}
-                      isCompleted={false}
-                      busyKey={busyKey}
-                      onReplaceOrAdd={handleReplaceOrAdd}
-                      onRerequest={handleRerequest}
-                      onCancel={handleCancel}
-                      onDismissCard={handleDismissCard}
-                      onRequestCommentFix={handleRequestCommentFix}
-                    />
-                  ))}
+                  {activeReviews.map((item) => {
+                    const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
+                    return (
+                      <ZenOutgoingReviewCard
+                        key={item.request.request_id}
+                        item={item}
+                        isCompleted={false}
+                        busyKey={busyKey}
+                        pendingRerequests={
+                          pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
+                        }
+                        onReplaceOrAdd={handleReplaceOrAdd}
+                        onRerequest={handleRerequest}
+                        onCancel={handleCancel}
+                        onDismissCard={handleDismissCard}
+                        onRequestCommentFix={handleRequestCommentFix}
+                        onFollowupPush={handleFollowupPush}
+                        onCancelAutoRerequest={handleCancelAutoRerequest}
+                      />
+                    );
+                  })}
                 </div>
               )}
 
@@ -371,19 +471,27 @@ export const ZenOutgoingReviewsColumn = React.memo(
 
                   {historyOpen && (
                     <div className="space-y-2 pt-2">
-                      {completedReviews.map((item) => (
-                        <ZenOutgoingReviewCard
-                          key={item.request.request_id}
-                          item={item}
-                          isCompleted={true}
-                          busyKey={busyKey}
-                          onReplaceOrAdd={handleReplaceOrAdd}
-                          onRerequest={handleRerequest}
-                          onCancel={handleCancel}
-                          onDismissCard={handleDismissCard}
-                          onRequestCommentFix={handleRequestCommentFix}
-                        />
-                      ))}
+                      {completedReviews.map((item) => {
+                        const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
+                        return (
+                          <ZenOutgoingReviewCard
+                            key={item.request.request_id}
+                            item={item}
+                            isCompleted={true}
+                            busyKey={busyKey}
+                            pendingRerequests={
+                              pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
+                            }
+                            onReplaceOrAdd={handleReplaceOrAdd}
+                            onRerequest={handleRerequest}
+                            onCancel={handleCancel}
+                            onDismissCard={handleDismissCard}
+                            onRequestCommentFix={handleRequestCommentFix}
+                            onFollowupPush={handleFollowupPush}
+                            onCancelAutoRerequest={handleCancelAutoRerequest}
+                          />
+                        );
+                      })}
                     </div>
                   )}
                 </div>

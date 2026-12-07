@@ -10,6 +10,11 @@ import {
 } from "../../services/tauriBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { isPlainShellSession } from "../../utils/worktreeSessions";
+import {
+  appendHiddenPushPrompt,
+  buildHiddenPushPromptSuffix,
+  makeAutoRerequestKey,
+} from "../../utils/autoRerequest";
 
 const NEW_WORKTREE_VALUE = "__new__";
 
@@ -49,6 +54,8 @@ export const GlobalQuickDispatchPopover = React.memo(
     const [prompt, setPrompt] = useState<string>(
       () => target?.initialPrompt || ""
     );
+    const [autoRerequestAfterPush, setAutoRerequestAfterPush] = useState(false);
+    const [showHiddenPushPreview, setShowHiddenPushPreview] = useState(false);
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
@@ -56,6 +63,8 @@ export const GlobalQuickDispatchPopover = React.memo(
       setProjectId(target.projectId || projects[0]?.id || "");
       setWorktreeTarget(target.worktreePath || NEW_WORKTREE_VALUE);
       setPrompt(target.initialPrompt || "");
+      setAutoRerequestAfterPush(false);
+      setShowHiddenPushPreview(false);
     }, [target, projects]);
 
     const effectiveProjectId = projects.some((p) => p.id === projectId)
@@ -97,13 +106,25 @@ export const GlobalQuickDispatchPopover = React.memo(
 
     if (!target) return null;
 
+    const reviewFixContext = target.reviewFixContext;
+    const shouldAttachAutoRerequest =
+      Boolean(reviewFixContext) && autoRerequestAfterPush;
+
     const handleDispatch = async () => {
       const clean = prompt.trim();
       const project = projects.find((p) => p.id === effectiveProjectId);
       if (!clean || !project || busy) return;
 
+      const finalPrompt =
+        shouldAttachAutoRerequest && reviewFixContext
+          ? appendHiddenPushPrompt(clean, reviewFixContext.headBranch)
+          : clean;
+
       setBusy(true);
       try {
+        let dispatchedWorktreePath: string | null = null;
+        let dispatchedTerminalAddress: string | null = null;
+
         if (effectiveWorktreeTarget === NEW_WORKTREE_VALUE) {
           const slug = clean
             .toLowerCase()
@@ -114,51 +135,88 @@ export const GlobalQuickDispatchPopover = React.memo(
             .toString(36)
             .slice(-4)}`;
 
-          await createWorktreeAndLaunch({
+          const created = await createWorktreeAndLaunch({
             project_id: project.id,
             branch_name: branchName,
             base_branch: project.default_branch,
             launch_argv: [project.default_agent || "claude"],
-            initial_prompt: clean,
+            initial_prompt: finalPrompt,
           });
+          dispatchedWorktreePath = created.worktree_path;
+          dispatchedTerminalAddress = created.terminal_address ?? null;
           showToast(
-            `${project.name} 새 Worktree AI 출동 시작 (백그라운드)`,
+            shouldAttachAutoRerequest && reviewFixContext
+              ? `${project.name} 새 Worktree AI 출동 · Push 후 @${reviewFixContext.reviewerId} 자동 재리뷰 예약`
+              : `${project.name} 새 Worktree AI 출동 시작 (백그라운드)`,
             "success",
-            2200
+            2600
           );
         } else if (liveAiSessionInTarget) {
-          await sendTerminalText(liveAiSessionInTarget.address, clean, true);
+          await sendTerminalText(
+            liveAiSessionInTarget.address,
+            finalPrompt,
+            true
+          );
           await new Promise<void>((resolve) => setTimeout(resolve, 90));
           await sendTerminalKeys(liveAiSessionInTarget.address, ["enter"]);
           recordTerminalSubmit(liveAiSessionInTarget.address);
+          dispatchedWorktreePath = effectiveWorktreeTarget;
+          dispatchedTerminalAddress = liveAiSessionInTarget.address;
           showToast(
-            `${project.name} · 실행 중인 ${
-              liveAiSessionInTarget.agentLabel || "AI"
-            } 세션에 지시를 전달했습니다`,
+            shouldAttachAutoRerequest && reviewFixContext
+              ? `${project.name} · ${liveAiSessionInTarget.agentLabel || "AI"} 전달 완료 · Push 후 @${reviewFixContext.reviewerId} 자동 재리뷰 예약`
+              : `${project.name} · 실행 중인 ${
+                  liveAiSessionInTarget.agentLabel || "AI"
+                } 세션에 지시를 전달했습니다`,
             "success",
-            2400
+            2600
           );
         } else {
           const wt = worktrees.find((w) => w.path === effectiveWorktreeTarget);
           if (!wt) return;
-          await launchSession({
+          const addr = await launchSession({
             project_id: project.id,
             cwd: wt.path,
             branch: wt.branch || undefined,
             argv: [project.default_agent || "claude"],
-            initial_prompt: clean,
+            initial_prompt: finalPrompt,
             autonomous: true,
           });
+          dispatchedWorktreePath = wt.path;
+          dispatchedTerminalAddress = addr || null;
           const label = formatWorktreeOptionLabel(
             wt.path,
             wt.branch,
             wt.is_main
           );
           showToast(
-            `${project.name} · ${label} AI 출동 시작 (백그라운드)`,
+            shouldAttachAutoRerequest && reviewFixContext
+              ? `${project.name} · ${label} AI 출동 · Push 후 @${reviewFixContext.reviewerId} 자동 재리뷰 예약`
+              : `${project.name} · ${label} AI 출동 시작 (백그라운드)`,
             "success",
-            2200
+            2600
           );
+        }
+
+        if (shouldAttachAutoRerequest && reviewFixContext) {
+          useUiStore.getState().upsertPendingAutoRerequest({
+            id: makeAutoRerequestKey(
+              reviewFixContext.repoUrl,
+              reviewFixContext.prNumber,
+              reviewFixContext.reviewerId
+            ),
+            repoUrl: reviewFixContext.repoUrl,
+            prNumber: reviewFixContext.prNumber,
+            prUrl: reviewFixContext.prUrl,
+            headBranch: reviewFixContext.headBranch,
+            baseHeadSha: reviewFixContext.baseHeadSha,
+            reviewerId: reviewFixContext.reviewerId,
+            modelTier: reviewFixContext.modelTier,
+            worktreePath: dispatchedWorktreePath,
+            terminalAddress: dispatchedTerminalAddress,
+            createdAtMs: Date.now(),
+            state: "waiting",
+          });
         }
         closeQuickDispatch();
       } catch (err) {
@@ -314,6 +372,86 @@ export const GlobalQuickDispatchPopover = React.memo(
                   }}
                 />
               </div>
+
+              {reviewFixContext && (
+                <div
+                  className="rounded-xl px-3 py-2.5 space-y-1.5"
+                  style={{
+                    background: autoRerequestAfterPush
+                      ? "var(--accent-soft)"
+                      : "var(--input-bg)",
+                    border: `1px solid ${
+                      autoRerequestAfterPush
+                        ? "var(--accent-border)"
+                        : "var(--input-border)"
+                    }`,
+                  }}
+                >
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoRerequestAfterPush}
+                      onChange={(e) =>
+                        setAutoRerequestAfterPush(e.target.checked)
+                      }
+                      className="w-3.5 h-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                    />
+                    <span
+                      className="text-xs font-semibold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      해당 수정 push 완료 후, 자동 리뷰 요청
+                    </span>
+                    <span
+                      className="text-[10.5px] font-mono-code ml-auto"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      @{reviewFixContext.reviewerId}
+                    </span>
+                  </label>
+
+                  {autoRerequestAfterPush && (
+                    <div className="space-y-1.5 pl-5">
+                      <p
+                        className="text-[11px] leading-snug"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        전송 시 프롬프트 끝에 <b>commit &amp; push</b> 지시문이
+                        자동 추가되며, 원격 PR에 새 커밋이 push되면{" "}
+                        <b>@{reviewFixContext.reviewerId}</b>에게 자동으로
+                        재리뷰를 요청합니다. (push가 안 되면 카드/알림으로
+                        안내하며 직접 push해도 자동 감지됩니다)
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowHiddenPushPreview((prev) => !prev)
+                        }
+                        className="text-[10.5px] font-semibold underline cursor-pointer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        {showHiddenPushPreview
+                          ? "추가 지시문 숨기기"
+                          : "끝에 추가될 숨겨진 지시문 보기"}
+                      </button>
+                      {showHiddenPushPreview && (
+                        <div
+                          className="rounded-lg px-2.5 py-1.5 text-[10.5px] font-mono-code leading-relaxed"
+                          style={{
+                            background: "var(--card-bg)",
+                            border: "1px solid var(--divider)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {buildHiddenPushPromptSuffix(
+                            reviewFixContext.headBranch
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <span

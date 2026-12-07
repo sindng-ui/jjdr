@@ -4,10 +4,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use serde::Serialize;
 use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
+use crate::git::inspect::run_git;
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
     assign_pr_reviewers_via_gh, evaluate_track_b_candidate, fetch_pr_for_author_review,
@@ -632,4 +634,73 @@ pub async fn cancel_authored_team_review(
         }
     });
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreePushStatus {
+    pub dirty_count: usize,
+    pub ahead_count: usize,
+    pub local_head_sha: String,
+    pub remote_pr_head_sha: String,
+    pub pushed: bool,
+}
+
+#[tauri::command]
+pub async fn inspect_worktree_push_status(
+    state: State<'_, AppState>,
+    worktree_path: Option<String>,
+    repo_url: String,
+    pr_number: u64,
+    base_head_sha: String,
+) -> Result<WorktreePushStatus, String> {
+    let norm_repo = normalize_repo_url(&repo_url)
+        .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
+
+    let wt_trimmed = worktree_path.unwrap_or_default().trim().to_string();
+    let (dirty_count, ahead_count, local_head_sha) = if !wt_trimmed.is_empty() {
+        let wt_path = Path::new(&wt_trimmed);
+        if wt_path.exists() {
+            let (status_res, rev_res, ahead_res) = tokio::join!(
+                run_git(wt_path, &["status", "--porcelain"]),
+                run_git(wt_path, &["rev-parse", "HEAD"]),
+                run_git(wt_path, &["rev-list", "--count", "@{u}..HEAD"]),
+            );
+            let dirty = status_res
+                .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+                .unwrap_or(0);
+            let sha = rev_res.map(|s| s.trim().to_string()).unwrap_or_default();
+            let ahead = ahead_res
+                .ok()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            (dirty, ahead, sha)
+        } else {
+            (0, 0, String::new())
+        }
+    } else {
+        (0, 0, String::new())
+    };
+
+    let remote_pr_head_sha = match state
+        .team_poller
+        .api()
+        .fetch_pr_detail(&norm_repo, pr_number)
+        .await
+    {
+        Ok(detail) => detail.head.sha.trim().to_string(),
+        Err(_) => String::new(),
+    };
+
+    let base_trimmed = base_head_sha.trim();
+    let pushed = !remote_pr_head_sha.is_empty()
+        && !base_trimmed.is_empty()
+        && !remote_pr_head_sha.eq_ignore_ascii_case(base_trimmed);
+
+    Ok(WorktreePushStatus {
+        dirty_count,
+        ahead_count,
+        local_head_sha,
+        remote_pr_head_sha,
+        pushed,
+    })
 }

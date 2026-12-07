@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
 
-use super::auto_approve::{AutoApproveState, AutoApproveStatus, AUTO_APPROVE_STATUS_EVENT};
+use super::auto_approve::{
+    is_terminal_permission_approval_pending, AutoApproveState, AutoApproveStatus,
+    AUTO_APPROVE_STATUS_EVENT,
+};
 use super::client::HerdrClient;
 use super::codex_screen::{is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
@@ -39,6 +42,7 @@ pub struct TerminalStateHub {
     normal_preview_tx: mpsc::UnboundedSender<String>,
     pending_urgent_previews: std::sync::Mutex<HashSet<String>>,
     pending_normal_previews: std::sync::Mutex<HashSet<String>>,
+    force_recheck_previews: std::sync::Mutex<HashSet<String>>,
     preview_rxs: tokio::sync::Mutex<
         Option<(
             mpsc::UnboundedReceiver<String>,
@@ -71,6 +75,7 @@ impl TerminalStateHub {
             normal_preview_tx,
             pending_urgent_previews: std::sync::Mutex::new(HashSet::new()),
             pending_normal_previews: std::sync::Mutex::new(HashSet::new()),
+            force_recheck_previews: std::sync::Mutex::new(HashSet::new()),
             preview_rxs: tokio::sync::Mutex::new(Some((urgent_preview_rx, normal_preview_rx))),
             dirty_notify: Notify::new(),
             reconnect_notify: Notify::new(),
@@ -88,6 +93,10 @@ impl TerminalStateHub {
         st
     }
 
+    pub fn release_auto_approve_on_exit(&self) {
+        self.auto_approve.release_on_exit();
+    }
+
     pub fn auto_approve_status(&self) -> AutoApproveStatus {
         self.auto_approve.status()
     }
@@ -96,35 +105,63 @@ impl TerminalStateHub {
         self.auto_approve.is_enabled()
     }
 
+    pub async fn has_pending_auto_approve_candidates(&self) -> bool {
+        let map = self.terminals.read().await;
+        map.values().any(is_terminal_permission_approval_pending)
+    }
+
+    pub fn mark_preview_force_recheck(&self, addr: &str) {
+        if let Ok(mut guard) = self.force_recheck_previews.lock() {
+            guard.insert(addr.to_string());
+        }
+    }
+
+    pub fn take_preview_force_recheck(&self, addr: &str) -> bool {
+        if let Ok(mut guard) = self.force_recheck_previews.lock() {
+            guard.remove(addr)
+        } else {
+            false
+        }
+    }
+
     pub async fn process_auto_approve_if_enabled(
         &self,
         app: &AppHandle,
         client: &HerdrClient,
-    ) {
+    ) -> Option<u64> {
         if !self.auto_approve.is_enabled() {
-            return;
+            return None;
         }
-        let due = {
+        let batch = {
             let map = self.terminals.read().await;
-            self.auto_approve.collect_due_addresses(&map, now_ms())
+            self.auto_approve.collect_due_batch(&map, now_ms())
         };
-        if due.is_empty() {
-            return;
+        let mut next_wakeup = batch.next_wakeup_ms;
+        if batch.targets.is_empty() {
+            return next_wakeup;
         }
-        for (addr, stamp) in due {
+        let mut failed_any = false;
+        for (addr, stamp) in batch.targets {
             let res = super::smart_approve::execute_smart_approve(client, &addr).await;
             match res {
                 Ok(_) => {
                     self.notify_gemini_user_approved(&addr).await;
                     self.notify_codex_user_input(&addr).await;
+                    self.mark_preview_force_recheck(&addr);
+                    self.schedule_delayed_preview(addr, 1200);
                     let st = self.auto_approve.record_success();
                     let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
                 }
                 Err(_) => {
                     self.auto_approve.rollback_failed_attempt(&addr, &stamp);
+                    failed_any = true;
                 }
             }
         }
+        if failed_any {
+            next_wakeup = Some(next_wakeup.map_or(2_500, |ms| ms.min(2_500)));
+        }
+        next_wakeup
     }
 
     pub fn set_main_in_background(&self, in_bg: bool) {

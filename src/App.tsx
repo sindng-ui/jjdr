@@ -7,6 +7,7 @@ import { useUpdateChecker } from "./hooks/useUpdateChecker";
 import { useTrackBPrDetector } from "./hooks/useTrackBPrDetector";
 import { useReviewCommentNotifier } from "./hooks/useReviewCommentNotifier";
 import { useAutoReviewTimeoutNotifier } from "./hooks/useAutoReviewTimeoutNotifier";
+import { useAutoRerequestWatcher } from "./hooks/useAutoRerequestWatcher";
 import { useCompanionWindowMode } from "./hooks/useCompanionWindowMode";
 import { useLivingPillSync } from "./hooks/useLivingPillSync";
 import { useUiStore } from "./store/useUiStore";
@@ -80,6 +81,7 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useTrackBPrDetector();
   useReviewCommentNotifier();
   useAutoReviewTimeoutNotifier();
+  useAutoRerequestWatcher();
   useCompanionWindowMode();
   useLivingPillSync();
 

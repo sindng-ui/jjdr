@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -8,8 +9,11 @@ use super::sleep_guard::SystemSleepGuard;
 use super::types::Terminal;
 
 pub const AUTO_APPROVE_COOLDOWN_MS: u64 = 2_500;
+pub const AUTO_APPROVE_RETRY_DELAY_MS: u64 = 5_000;
+pub const AUTO_APPROVE_MAX_ATTEMPTS_PER_STAMP: u8 = 2;
 pub const MAX_AUTO_APPROVE_RECORDS: usize = 200;
 pub const AUTO_APPROVE_STATUS_EVENT: &str = "jjdr:auto-approve-status";
+pub const AUTO_APPROVE_PERSIST_FILENAME: &str = "auto_approve.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AutoApproveStatus {
@@ -17,6 +21,40 @@ pub struct AutoApproveStatus {
     pub approved_count: u64,
     #[serde(default)]
     pub keep_awake: bool,
+    #[serde(default)]
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct PersistedAutoApprove {
+    #[serde(default)]
+    enabled: bool,
+}
+
+pub fn load_persisted_auto_approve_enabled(local_dir: &Path) -> bool {
+    let path = local_dir.join(AUTO_APPROVE_PERSIST_FILENAME);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    serde_json::from_str::<PersistedAutoApprove>(&text)
+        .map(|p| p.enabled)
+        .unwrap_or(false)
+}
+
+pub fn save_persisted_auto_approve_enabled(local_dir: &Path, enabled: bool) -> Result<(), String> {
+    std::fs::create_dir_all(local_dir).map_err(|e| format!("Failed to create config dir: {}", e))?;
+    let path = local_dir.join(AUTO_APPROVE_PERSIST_FILENAME);
+    let tmp = local_dir.join(format!("{}.tmp", AUTO_APPROVE_PERSIST_FILENAME));
+    let payload = serde_json::to_string_pretty(&PersistedAutoApprove { enabled })
+        .map_err(|e| format!("Failed to serialize auto_approve state: {}", e))?;
+    std::fs::write(&tmp, payload)
+        .map_err(|e| format!("Failed to write auto_approve temp file: {}", e))?;
+    if std::fs::rename(&tmp, &path).is_err() {
+        std::fs::copy(&tmp, &path)
+            .map_err(|e| format!("Failed to persist auto_approve file: {}", e))?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
 }
 
 /// Returns true strictly when a live terminal is blocked waiting for a
@@ -46,12 +84,26 @@ pub fn build_approval_stamp(t: &Terminal) -> String {
     format!("{}:{}:{}", t.turn, t.status_ms.unwrap_or(0), msg)
 }
 
+#[derive(Debug, Clone)]
+struct ApprovalRecord {
+    stamp: String,
+    last_ms: u64,
+    attempts: u8,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutoApproveDueBatch {
+    pub targets: Vec<(String, String)>,
+    pub next_wakeup_ms: Option<u64>,
+}
+
 /// Background auto-approve controller ("퇴근 자동승인 모드").
-/// Defaults to `false` on every app start for safety.
+/// Persists ON/OFF state to `%APPDATA%/jjdr/auto_approve.json` when toggled by user.
 pub struct AutoApproveState {
     enabled: AtomicBool,
     approved_count: AtomicU64,
-    records: Mutex<HashMap<String, (String, u64)>>,
+    revision: AtomicU64,
+    records: Mutex<HashMap<String, ApprovalRecord>>,
     sleep_guard: SystemSleepGuard,
 }
 
@@ -66,6 +118,7 @@ impl AutoApproveState {
         Self {
             enabled: AtomicBool::new(false),
             approved_count: AtomicU64::new(0),
+            revision: AtomicU64::new(0),
             records: Mutex::new(HashMap::new()),
             sleep_guard: SystemSleepGuard::new(),
         }
@@ -80,6 +133,7 @@ impl AutoApproveState {
             enabled: self.enabled.load(Ordering::Relaxed),
             approved_count: self.approved_count.load(Ordering::Relaxed),
             keep_awake: self.sleep_guard.is_preventing_sleep(),
+            revision: self.revision.load(Ordering::Relaxed),
         }
     }
 
@@ -89,28 +143,41 @@ impl AutoApproveState {
         if enabled {
             self.approved_count.store(0, Ordering::Relaxed);
         }
+        let rev = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
         if let Ok(mut guard) = self.records.lock() {
             guard.clear();
         }
-        self.status()
+        AutoApproveStatus {
+            enabled,
+            approved_count: self.approved_count.load(Ordering::Relaxed),
+            keep_awake: self.sleep_guard.is_preventing_sleep(),
+            revision: rev,
+        }
     }
 
-    /// Atomically collects and reserves due `(address, stamp)` targets to auto-approve.
-    /// Prevents duplicate Enter bursts via stamp deduplication and a 2.5s per-address cooldown.
-    pub fn collect_due_addresses(
+    /// Releases sleep-prevention guard and disables in-memory matching on app shutdown
+    /// without altering the persisted ON/OFF preference on disk.
+    pub fn release_on_exit(&self) {
+        self.enabled.store(false, Ordering::Relaxed);
+        self.sleep_guard.set_prevent_sleep(false);
+    }
+
+    /// Atomically collects due `(address, stamp)` targets and optionally computes the earliest
+    /// `next_wakeup_ms` needed to retry cooldown-deferred or single-retry targets.
+    pub fn collect_due_batch(
         &self,
         terminals: &HashMap<String, Terminal>,
         now_ms: u64,
-    ) -> Vec<(String, String)> {
+    ) -> AutoApproveDueBatch {
         if !self.is_enabled() {
-            return Vec::new();
+            return AutoApproveDueBatch::default();
         }
 
         let mut guard = self.records.lock().unwrap_or_else(|e| e.into_inner());
 
         // Clear stamps for terminals that left permission-blocked state once cooldown elapsed,
         // so subsequent genuine permission requests in the same session are approved promptly.
-        guard.retain(|addr, (_stamp, last_ms)| {
+        guard.retain(|addr, rec| {
             let still_pending = terminals
                 .get(addr)
                 .map(is_terminal_permission_approval_pending)
@@ -118,29 +185,58 @@ impl AutoApproveState {
             if still_pending {
                 true
             } else {
-                now_ms.saturating_sub(*last_ms) < AUTO_APPROVE_COOLDOWN_MS
+                now_ms.saturating_sub(rec.last_ms) < AUTO_APPROVE_COOLDOWN_MS
             }
         });
 
         let mut due = Vec::new();
+        let mut next_wakeup_ms: Option<u64> = None;
+        let mut record_wakeup = |delay_ms: u64| {
+            let clamped = delay_ms.max(100);
+            next_wakeup_ms = Some(match next_wakeup_ms {
+                Some(cur) => cur.min(clamped),
+                None => clamped,
+            });
+        };
+
         for (addr, term) in terminals {
             if !is_terminal_permission_approval_pending(term) {
                 continue;
             }
             let stamp = build_approval_stamp(term);
-            if let Some((prev_stamp, last_ms)) = guard.get(addr) {
-                if *prev_stamp == stamp || now_ms.saturating_sub(*last_ms) < AUTO_APPROVE_COOLDOWN_MS
-                {
+            if let Some(prev) = guard.get_mut(addr) {
+                let elapsed = now_ms.saturating_sub(prev.last_ms);
+                if prev.stamp == stamp {
+                    if prev.attempts < AUTO_APPROVE_MAX_ATTEMPTS_PER_STAMP {
+                        if elapsed >= AUTO_APPROVE_RETRY_DELAY_MS {
+                            prev.attempts = prev.attempts.saturating_add(1);
+                            prev.last_ms = now_ms;
+                            due.push((addr.clone(), stamp));
+                        } else {
+                            record_wakeup(AUTO_APPROVE_RETRY_DELAY_MS - elapsed + 50);
+                        }
+                    }
+                    continue;
+                }
+                if elapsed < AUTO_APPROVE_COOLDOWN_MS {
+                    record_wakeup(AUTO_APPROVE_COOLDOWN_MS - elapsed + 50);
                     continue;
                 }
             }
-            guard.insert(addr.clone(), (stamp.clone(), now_ms));
+            guard.insert(
+                addr.clone(),
+                ApprovalRecord {
+                    stamp: stamp.clone(),
+                    last_ms: now_ms,
+                    attempts: 1,
+                },
+            );
             due.push((addr.clone(), stamp));
         }
 
         if guard.len() > MAX_AUTO_APPROVE_RECORDS {
             let mut order: Vec<(u64, String)> =
-                guard.iter().map(|(k, (_, ts))| (*ts, k.clone())).collect();
+                guard.iter().map(|(k, rec)| (rec.last_ms, k.clone())).collect();
             order.sort_by_key(|(ts, _)| *ts);
             let drop_count = guard.len() - MAX_AUTO_APPROVE_RECORDS / 2;
             for (_, k) in order.into_iter().take(drop_count) {
@@ -148,27 +244,42 @@ impl AutoApproveState {
             }
         }
 
-        due
+        AutoApproveDueBatch {
+            targets: due,
+            next_wakeup_ms,
+        }
+    }
+
+    pub fn collect_due_addresses(
+        &self,
+        terminals: &HashMap<String, Terminal>,
+        now_ms: u64,
+    ) -> Vec<(String, String)> {
+        self.collect_due_batch(terminals, now_ms).targets
     }
 
     pub fn rollback_failed_attempt(&self, addr: &str, stamp: &str) {
         if let Ok(mut guard) = self.records.lock() {
-            if guard
-                .get(addr)
-                .map(|(s, _)| s == stamp)
-                .unwrap_or(false)
-            {
-                guard.remove(addr);
+            if let Some(rec) = guard.get_mut(addr) {
+                if rec.stamp == stamp {
+                    if rec.attempts <= 1 {
+                        guard.remove(addr);
+                    } else {
+                        rec.attempts -= 1;
+                    }
+                }
             }
         }
     }
 
     pub fn record_success(&self) -> AutoApproveStatus {
         let next_count = self.approved_count.fetch_add(1, Ordering::Relaxed) + 1;
+        let rev = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
         AutoApproveStatus {
             enabled: self.enabled.load(Ordering::Relaxed),
             approved_count: next_count,
             keep_awake: self.sleep_guard.is_preventing_sleep(),
+            revision: rev,
         }
     }
 }
@@ -318,9 +429,12 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].0, "t1");
 
-        // Same stamp on next tick -> blocked
+        // Same stamp within 5s retry delay -> blocked
         assert!(mgr.collect_due_addresses(&map, 10_050).is_empty());
-        assert!(mgr.collect_due_addresses(&map, 20_000).is_empty());
+        assert!(mgr.collect_due_addresses(&map, 14_500).is_empty());
+        // Single safety retry after 5s elapses, then permanently blocked for the same stamp
+        assert_eq!(mgr.collect_due_addresses(&map, 20_000).len(), 1);
+        assert!(mgr.collect_due_addresses(&map, 26_000).is_empty());
 
         // New stamp within 2.5s cooldown -> blocked by cooldown
         map.insert(
@@ -335,18 +449,18 @@ mod tests {
                 Some("Allow bash?"),
             ),
         );
-        assert!(mgr.collect_due_addresses(&map, 11_000).is_empty());
+        assert!(mgr.collect_due_addresses(&map, 21_000).is_empty());
 
         // After cooldown elapses -> new permission prompt approved
-        let second = mgr.collect_due_addresses(&map, 13_000);
+        let second = mgr.collect_due_addresses(&map, 23_000);
         assert_eq!(second.len(), 1);
 
         // Transition to working then back to blocked after cooldown -> approved again
         map.insert(
             "t1".to_string(),
-            mk_term("t1", "live", Some("working"), None, 3, Some(15_000), None),
+            mk_term("t1", "live", Some("working"), None, 3, Some(25_000), None),
         );
-        assert!(mgr.collect_due_addresses(&map, 16_000).is_empty());
+        assert!(mgr.collect_due_addresses(&map, 26_000).is_empty());
         map.insert(
             "t1".to_string(),
             mk_term(
@@ -355,11 +469,11 @@ mod tests {
                 Some("blocked"),
                 Some("permission"),
                 3,
-                Some(16_500),
+                Some(26_500),
                 Some("Allow test?"),
             ),
         );
-        let third = mgr.collect_due_addresses(&map, 16_600);
+        let third = mgr.collect_due_addresses(&map, 26_600);
         assert_eq!(third.len(), 1);
     }
 
@@ -400,5 +514,99 @@ mod tests {
         let disabled = mgr.set_enabled(false);
         assert!(!disabled.enabled);
         assert!(!disabled.keep_awake);
+    }
+
+    #[test]
+    fn persists_and_loads_enabled_state_safely() {
+        let dir = std::env::temp_dir().join(format!(
+            "jjdr-auto-approve-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        assert!(!load_persisted_auto_approve_enabled(&dir));
+
+        save_persisted_auto_approve_enabled(&dir, true).expect("save true");
+        assert!(load_persisted_auto_approve_enabled(&dir));
+
+        save_persisted_auto_approve_enabled(&dir, false).expect("save false");
+        assert!(!load_persisted_auto_approve_enabled(&dir));
+
+        std::fs::write(dir.join(AUTO_APPROVE_PERSIST_FILENAME), "{corrupt").unwrap();
+        assert!(!load_persisted_auto_approve_enabled(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn revision_increases_monotonically_and_release_preserves_zero_disk_mutation() {
+        let mgr = AutoApproveState::new();
+        assert_eq!(mgr.status().revision, 0);
+        let s1 = mgr.set_enabled(true);
+        assert_eq!(s1.revision, 1);
+        let s2 = mgr.record_success();
+        assert_eq!(s2.revision, 2);
+        let s3 = mgr.set_enabled(false);
+        assert_eq!(s3.revision, 3);
+        let s4 = mgr.set_enabled(true);
+        assert_eq!(s4.revision, 4);
+        mgr.release_on_exit();
+        assert!(!mgr.is_enabled());
+        assert!(!mgr.status().keep_awake);
+    }
+
+    #[test]
+    fn retries_same_stamp_once_after_retry_delay_and_reports_cooldown_wakeup() {
+        let mgr = AutoApproveState::new();
+        mgr.set_enabled(true);
+
+        let mut map = HashMap::new();
+        map.insert(
+            "t1".to_string(),
+            mk_term(
+                "t1",
+                "live",
+                Some("blocked"),
+                Some("permission"),
+                1,
+                Some(100),
+                Some("Security Warning"),
+            ),
+        );
+
+        let b1 = mgr.collect_due_batch(&map, 10_000);
+        assert_eq!(b1.targets.len(), 1);
+        assert_eq!(b1.next_wakeup_ms, None);
+
+        // Before 5s retry delay -> skipped, but schedules wakeup
+        let b2 = mgr.collect_due_batch(&map, 12_000);
+        assert!(b2.targets.is_empty());
+        assert!(b2.next_wakeup_ms.is_some());
+
+        // After 5s retry delay -> retries once (attempt 2)
+        let b3 = mgr.collect_due_batch(&map, 15_500);
+        assert_eq!(b3.targets.len(), 1);
+
+        // Attempt 3 with identical stamp is blocked permanently (no infinite loop)
+        let b4 = mgr.collect_due_batch(&map, 25_000);
+        assert!(b4.targets.is_empty());
+        assert_eq!(b4.next_wakeup_ms, None);
+
+        // New stamp during 2.5s cooldown schedules cooldown wakeup, then fires
+        map.insert(
+            "t1".to_string(),
+            mk_term(
+                "t1",
+                "live",
+                Some("blocked"),
+                Some("permission"),
+                1,
+                Some(16_000),
+                Some("Allow write?"),
+            ),
+        );
+        let b5 = mgr.collect_due_batch(&map, 16_200);
+        assert!(b5.targets.is_empty());
+        assert!(b5.next_wakeup_ms.is_some());
+        let b6 = mgr.collect_due_batch(&map, 18_500);
+        assert_eq!(b6.targets.len(), 1);
     }
 }

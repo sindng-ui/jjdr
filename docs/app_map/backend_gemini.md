@@ -17,7 +17,7 @@
 | `src-tauri/src/gemini/state_native.rs` | `GeminiStateEngine` 네이티브 `herdr-core` 관측/오버레이 모듈: `user_acked`/`user_interrupted` 잠금 중 유령 native `working→done (turn++)` 완전 차단 및 `turn` 핀(`overlay_terminal`), 사용자 프롬프트 제출 후 진짜 native `working` 감지 시 잠금 자동 해제·중복 제거 진단 기록(`observe_native_terminal`) | `GeminiStateEngine::{overlay_terminal, observe_native_terminal}` |
 | `src-tauri/src/gemini/bridge.rs` | 로컬 루프백(`127.0.0.1:0`) 초경량 비동기 UDP 리스너, 랜덤 UUID 토큰 검증, `endpoint.json` 자동 관리, `hooks_disabled.flag` 옵트아웃 준수, 비대화형 `Notification` 필터링 및 이벤트→`Status` 매핑(`BeforeAgent`→`working`, `Notification(ToolPermission)`→`blocked(permission)`, `AfterAgent`→`done`+턴 증가), 세션별 진단 포함 | `GeminiBridgeRuntime::{new, start, handle_packet, status, install_hooks, uninstall_hooks}`, `verify_packet_token`, `map_hook_packet_to_status`, `build_override` |
 | `src-tauri/src/gemini/installer.rs` | `~/.gemini/settings.json` 비파괴 3-이벤트 초경량 훅(`BeforeAgent`, `Notification`, `AfterAgent`, `timeout: 5000ms`) 자동 병합/복구/제거 (Windows: `pwsh`/`powershell 5.1` 공용 UTF-8 `StreamReader` + 이모지 서로게이트 안전 절단 + 인라인 `.NET UdpClient` fire-and-forget, stdout `{}` 고정) | `GEMINI_BRIDGE_EVENTS`, `build_hook_command`, `install_hooks_at`, `uninstall_hooks_at`, `check_hooks_installed` |
-| `src-tauri/src/gemini/screen.rs` | Zero-Config Layer-2 Gemini CLI TUI 화면 파서 (하단 6줄 + 박스 테두리 `│ > │` 활성 입력창 정밀 인식, 입력창 위치 vs 확인 대화상자 상대 위치 판정, 유휴 화면 백그라운드 MCP/정적 Braille/장문 산문 `esc to cancel` 오탐 차단, `working→done` 완료 전환 감지) | `GeminiScreenAnalysis`, `analyze_gemini_screen_detailed`, `analyze_gemini_screen` |
+| `src-tauri/src/gemini/screen.rs` | Zero-Config Layer-2 Gemini CLI TUI 화면 파서 (하단 6줄 활성 입력창 정밀 인식, 36줄/30줄 보안 경고·확인 대화상자 인식, 유휴 화면 백그라운드 MCP/정적 Braille/장문 산문 `esc to cancel` 오탐 차단, `working→done` 완료 전환 감지) | `GeminiScreenAnalysis`, `analyze_gemini_screen_detailed`, `analyze_gemini_screen` |
 
 ---
 
@@ -29,4 +29,4 @@
 | `src-tauri/src/gemini/state_tests.rs` | `GeminiStateEngine` 핵심 라이프사이클·Hook 권한·적대적·절망 테스트 Suite (15 TC) | `#[cfg(test)]` module |
 | `src-tauri/src/gemini/state_loop_tests.rs` | 도장 후 우측 pane 닫힘 리드로우·4초 Re-anchor·단일 틱 스피너 오탐·외부 터미널 2-Tick 작업·jjdr 프롬프트 즉시 해제·전이 Ring Buffer·네이티브 `done` 경합 회귀 테스트 Suite (6 TC) | `#[cfg(test)]` module |
 | `src-tauri/src/gemini/bridge_tests.rs` | `bridge.rs` 분리 단위 테스트 Suite (4 TC) | `#[cfg(test)]` module |
-| `src-tauri/src/gemini/screen_tests.rs` | `screen.rs` 분리 단위·적대적 테스트 Suite (16 TC) | `#[cfg(test)]` module |
+| `src-tauri/src/gemini/screen_tests.rs` | `screen.rs` 분리 단위·적대적·긴 박스형 Critical Security Warning 테스트 Suite (17 TC) | `#[cfg(test)]` module |

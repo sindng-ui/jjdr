@@ -97,11 +97,32 @@ export const ReviewCommentAlertModal = React.memo(
 
       // In Reviews view, never open the right terminal drawer — route through Quick Dispatch pre-fill
       if (ui.viewMode === "reviews") {
+        const authoredList =
+          useAppStore.getState().authoredReviewsByPr[current.prNumber] ?? [];
+        const matchedPr =
+          authoredList.find(
+            (entry) =>
+              entry.request.pr_url === current.prUrl ||
+              entry.request.head_branch === current.headBranch
+          ) ?? authoredList[0];
+        const matchedAssignment = matchedPr?.assignments.find(
+          (a) =>
+            a.reviewer_id.toLowerCase() === current.reviewerId.toLowerCase()
+        );
         ui.openQuickDispatch({
           projectId: target.projectId ?? undefined,
           worktreePath: target.worktreePath,
           initialPrompt: prompt,
           heading: `PR #${current.prNumber} 리뷰 코멘트 반영 (@${current.reviewerId})`,
+          reviewFixContext: {
+            repoUrl: matchedPr?.request.repo_url || current.repoUrl,
+            prNumber: current.prNumber,
+            prUrl: current.prUrl,
+            headBranch: current.headBranch,
+            baseHeadSha: matchedPr?.request.head_sha ?? "",
+            reviewerId: current.reviewerId,
+            modelTier: matchedAssignment?.requested_tier ?? undefined,
+          },
         });
         dismissAlert(current.id);
         return;

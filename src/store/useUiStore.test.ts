@@ -242,4 +242,27 @@ describe("useUiStore Zen view transitions", () => {
     expect(after.zenDismissedStamps["addr-new"]).toBe("stamp-new");
     expect(after.lastSessionByCardKey["card-new"]).toBe("sess-new");
   });
+
+  it("ignores stale autoApproveStatus snapshots with older revision", () => {
+    useUiStore.setState({
+      autoApproveEnabled: false,
+      autoApproveCount: 0,
+      autoApproveRevision: 0,
+    });
+    const store = useUiStore.getState();
+    store.setAutoApproveStatus({ enabled: true, approved_count: 0, revision: 3 });
+    expect(useUiStore.getState().autoApproveEnabled).toBe(true);
+    expect(useUiStore.getState().autoApproveRevision).toBe(3);
+
+    // Stale boot snapshot (revision 1 < 3) must NOT turn off auto-approve
+    store.setAutoApproveStatus({ enabled: false, approved_count: 0, revision: 1 });
+    expect(useUiStore.getState().autoApproveEnabled).toBe(true);
+    expect(useUiStore.getState().autoApproveRevision).toBe(3);
+
+    // Newer revision applies cleanly
+    store.setAutoApproveStatus({ enabled: false, approved_count: 2, revision: 4 });
+    expect(useUiStore.getState().autoApproveEnabled).toBe(false);
+    expect(useUiStore.getState().autoApproveCount).toBe(2);
+    expect(useUiStore.getState().autoApproveRevision).toBe(4);
+  });
 });

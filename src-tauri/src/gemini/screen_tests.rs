@@ -229,3 +229,23 @@ In this modal component, users can press Esc to cancel editing or click the clos
 ";
     assert!(analyze_gemini_screen(screen, Some("idle")).is_none());
 }
+
+#[test]
+fn detects_tall_boxed_critical_security_warning_prompt_as_blocked_permission() {
+    let mut screen = String::from(
+        "╭────────────────────────────────────────────────────────────────────────╮\n\
+         │ ⚠ Critical Security Warning: Potentially Dangerous Command             │\n",
+    );
+    for i in 0..16 {
+        screen.push_str(&format!("│   arg line {}: --flag=value                                           │\n", i));
+    }
+    screen.push_str(
+        "│ ● 1. No, cancel (esc)                                                  │\n\
+         │ ○ 2. Yes, proceed anyway                                               │\n\
+         ╰────────────────────────────────────────────────────────────────────────╯\n",
+    );
+    let (status, bump_turn) = analyze_gemini_screen(&screen, Some("working")).unwrap();
+    assert_eq!(status.state, "blocked");
+    assert_eq!(status.kind.as_deref(), Some("permission"));
+    assert!(!bump_turn);
+}

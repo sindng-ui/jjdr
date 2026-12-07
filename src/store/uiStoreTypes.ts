@@ -7,6 +7,10 @@ import type {
 } from "../types/domain";
 import type { TabSplitEntry, TerminalSlot } from "../utils/terminalSplit";
 import type { AutoReviewTimeoutAlert } from "../utils/autoReviewTimeout";
+import type {
+  PendingAutoRerequest,
+  ReviewFixDispatchContext,
+} from "../utils/autoRerequest";
 
 export type ViewMode = "radar" | "queue" | "zen" | "reviews";
 export type ZenModeTab = "inbox" | "dispatch";
@@ -18,6 +22,7 @@ export interface QuickDispatchTarget {
   worktreePath?: string;
   initialPrompt?: string;
   heading?: string;
+  reviewFixContext?: ReviewFixDispatchContext;
 }
 
 export interface ZenHiredSoloState {
@@ -308,5 +313,17 @@ export interface UiStoreState {
   clearAutoReviewTimeoutAlerts: () => void;
   autoApproveEnabled: boolean;
   autoApproveCount: number;
-  setAutoApproveStatus: (status: { enabled: boolean; approved_count: number }) => void;
+  autoApproveRevision: number;
+  setAutoApproveStatus: (status: {
+    enabled: boolean;
+    approved_count: number;
+    revision?: number;
+  }) => void;
+  pendingAutoRerequests: Record<string, PendingAutoRerequest>;
+  upsertPendingAutoRerequest: (item: PendingAutoRerequest) => void;
+  updatePendingAutoRerequest: (
+    id: string,
+    patch: Partial<PendingAutoRerequest>
+  ) => void;
+  removePendingAutoRerequest: (id: string) => void;
 }

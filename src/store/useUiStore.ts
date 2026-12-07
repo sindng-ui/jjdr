@@ -23,6 +23,7 @@ import {
   readSavedAlwaysOnTop,
   writeSavedAlwaysOnTop,
 } from "../utils/companionLayout";
+import { capPendingAutoRerequests } from "../utils/autoRerequest";
 import type { BoardFocusSnapshot, UiStoreState, ViewMode } from "./uiStoreTypes";
 
 export type {
@@ -705,9 +706,48 @@ export const useUiStore = create<UiStoreState>((set) => ({
   clearAutoReviewTimeoutAlerts: () => set({ autoReviewTimeoutAlerts: [] }),
   autoApproveEnabled: false,
   autoApproveCount: 0,
+  autoApproveRevision: 0,
   setAutoApproveStatus: (status) =>
-    set({
-      autoApproveEnabled: Boolean(status.enabled),
-      autoApproveCount: status.approved_count ?? 0,
+    set((s) => {
+      if (
+        typeof status.revision === "number" &&
+        status.revision < s.autoApproveRevision
+      ) {
+        return s;
+      }
+      return {
+        autoApproveEnabled: Boolean(status.enabled),
+        autoApproveCount: status.approved_count ?? 0,
+        autoApproveRevision:
+          typeof status.revision === "number"
+            ? status.revision
+            : s.autoApproveRevision,
+      };
+    }),
+  pendingAutoRerequests: {},
+  upsertPendingAutoRerequest: (item) =>
+    set((s) => ({
+      pendingAutoRerequests: capPendingAutoRerequests({
+        ...s.pendingAutoRerequests,
+        [item.id]: item,
+      }),
+    })),
+  updatePendingAutoRerequest: (id, patch) =>
+    set((s) => {
+      const existing = s.pendingAutoRerequests[id];
+      if (!existing) return s;
+      return {
+        pendingAutoRerequests: {
+          ...s.pendingAutoRerequests,
+          [id]: { ...existing, ...patch },
+        },
+      };
+    }),
+  removePendingAutoRerequest: (id) =>
+    set((s) => {
+      if (!s.pendingAutoRerequests[id]) return s;
+      const next = { ...s.pendingAutoRerequests };
+      delete next[id];
+      return { pendingAutoRerequests: next };
     }),
 }));

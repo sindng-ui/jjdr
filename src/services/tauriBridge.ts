@@ -37,6 +37,7 @@ import type {
   UpdateProgressEvent,
   WorkspaceTextSearchResult,
   WorktreeInfo,
+  WorktreePushStatus,
 } from "../types/domain";
 
 export const isTauriRuntime = (): boolean =>
@@ -871,6 +872,20 @@ export async function rerequestAuthoredTeamReview(
     prNumber,
     reviewerId,
     modelTier: modelTier ?? null,
+  });
+}
+
+export async function inspectWorktreePushStatus(params: {
+  worktreePath?: string | null;
+  repoUrl: string;
+  prNumber: number;
+  baseHeadSha: string;
+}): Promise<WorktreePushStatus> {
+  return invoke<WorktreePushStatus>("inspect_worktree_push_status", {
+    worktreePath: params.worktreePath ?? null,
+    repoUrl: params.repoUrl,
+    prNumber: params.prNumber,
+    baseHeadSha: params.baseHeadSha,
   });
 }
 

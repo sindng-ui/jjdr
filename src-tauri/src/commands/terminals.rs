@@ -411,6 +411,15 @@ pub async fn set_auto_approve_mode(
 ) -> Result<AutoApproveStatus, String> {
     let st = state.hub.set_auto_approve_enabled(enabled);
     let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
+    let local_dir = state.store.local_dir().clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Err(err) =
+            crate::herdr::auto_approve::save_persisted_auto_approve_enabled(&local_dir, enabled)
+        {
+            tracing::warn!("Failed to persist auto_approve state: {}", err);
+        }
+    })
+    .await;
     Ok(st)
 }
 

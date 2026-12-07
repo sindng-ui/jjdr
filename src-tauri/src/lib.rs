@@ -81,6 +81,9 @@ pub fn run() {
     let hub = TerminalStateHub::new();
     let gemini_bridge = GeminiBridgeRuntime::new();
     let store = Arc::new(PersistenceStore::new());
+    if herdr::auto_approve::load_persisted_auto_approve_enabled(store.local_dir()) {
+        hub.set_auto_approve_enabled(true);
+    }
     let github_api = Arc::new(GithubApiClient::new());
     let team_diagnostics = Arc::new(TeamDiagnosticLog::new());
     let team_poller = GithubReviewPoller::new(
@@ -283,6 +286,7 @@ pub fn run() {
             commands::team_author::list_authored_team_reviews,
             commands::team_author::cancel_authored_team_review,
             commands::team_author::rerequest_authored_team_review,
+            commands::team_author::inspect_worktree_push_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building jjdr tauri application");
@@ -294,7 +298,7 @@ pub fn run() {
 
     app.run(move |app_handle, event| {
         if let RunEvent::Exit = event {
-            hub_exit.set_auto_approve_enabled(false);
+            hub_exit.release_auto_approve_on_exit();
             commands::overlay::destroy_overlay_window(app_handle);
             // Gracefully close only our hc connect bridges; herdr-core & all AI sessions remain alive!
             tauri::async_runtime::block_on(async {

@@ -15,9 +15,13 @@ fn is_confirmation_option_line(low: &str) -> bool {
         || low.contains("allow for this session")
         || low.contains("allow for all future")
         || low.contains("yes, allow")
+        || low.contains("yes, proceed")
+        || low.contains("yes, run")
+        || low.contains("proceed anyway")
         || low.contains("suggest changes")
         || low.contains("modify with external editor")
         || low.contains("no (esc)")
+        || low.contains("no, cancel")
 }
 
 /// Strictly matches an active Gemini CLI input bar (including box-bordered variants
@@ -91,8 +95,8 @@ pub fn analyze_gemini_screen_detailed(
         };
     }
 
-    // Inspect the bottom ~28 visible lines where Gemini CLI renders prompts, spinners, security warnings, and confirmations
-    let tail_start = non_empty.len().saturating_sub(28);
+    // Inspect the bottom ~36 visible lines where Gemini CLI renders prompts, spinners, security warnings, and confirmations
+    let tail_start = non_empty.len().saturating_sub(36);
     let tail = &non_empty[tail_start..];
     let tail_lower: Vec<String> = tail.iter().map(|l| l.to_lowercase()).collect();
 
@@ -106,24 +110,28 @@ pub fn analyze_gemini_screen_detailed(
         .map(|(offset, _)| bottom_input_start + offset);
     let bottom_has_active_input = last_input_idx.is_some();
 
-    // 1. Permission / Approval / Security Warning confirmation prompt (bottom 22 lines, ONLY if not superseded by an input bar below it)
-    let perm_start = tail_lower.len().saturating_sub(22);
+    // 1. Permission / Approval / Security Warning confirmation prompt (bottom 30 lines, ONLY if not superseded by an input bar below it)
+    let perm_start = tail_lower.len().saturating_sub(30);
     let perm_window = &tail_lower[perm_start..];
     let has_allow_once = perm_window.iter().any(|l| l.contains("allow once"));
     let has_confirm_companion = perm_window.iter().any(|l| {
         l.contains("allow for this session")
             || l.contains("allow for all future")
             || l.contains("suggest changes")
-            || l.contains("no, suggest changes")
             || l.contains("modify with external editor")
             || l.contains("don't trust")
             || l.contains("ignore (use default policies)")
             || l.contains("(esc)")
+            || l.contains("no, cancel")
             || l.contains("cancel")
     });
     let has_explicit_permission_prompt = perm_window.iter().any(|l| {
         l.contains("yes, allow once")
             || l.contains("yes, allow always")
+            || l.contains("yes, proceed")
+            || l.contains("yes, run")
+            || l.contains("proceed anyway")
+            || l.contains("confirm execution")
             || l.contains("allow execution of")
             || l.contains("do you want to proceed")
             || l.contains("apply this change?")
@@ -132,6 +140,9 @@ pub fn analyze_gemini_screen_detailed(
             || l.contains("critical security warning")
             || l.contains("security warning")
             || l.contains("untrusted command flags")
+            || l.contains("potentially dangerous")
+            || l.contains("potentially unsafe")
+            || l.contains("high risk")
             || l.contains("build file modification")
             || l.contains("caution: build configuration")
             || l.contains("deceptive url")
@@ -161,6 +172,10 @@ pub fn analyze_gemini_screen_detailed(
                 || l.contains("critical security warning")
                 || l.contains("security warning")
                 || l.contains("untrusted command flags")
+                || l.contains("potentially dangerous")
+                || l.contains("potentially unsafe")
+                || l.contains("high risk")
+                || l.contains("confirm execution")
                 || l.contains("build file modification")
                 || l.contains("caution: build configuration")
                 || l.contains("deceptive url")
@@ -212,6 +227,10 @@ pub fn analyze_gemini_screen_detailed(
                 let low = l.to_lowercase();
                 low.contains("critical security warning")
                     || low.contains("security warning")
+                    || low.contains("potentially dangerous")
+                    || low.contains("potentially unsafe")
+                    || low.contains("high risk")
+                    || low.contains("confirm execution")
                     || low.contains("caution: build configuration")
                     || low.contains("deceptive url")
                     || low.contains("policies detected")

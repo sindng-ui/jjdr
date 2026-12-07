@@ -1,0 +1,27 @@
+[jjdr 테스트 및 검증 결과 보고서 — 2026-12-07]
+
+1. Rust 컴파일 & 타겟 검증
+- 명령: cargo check --manifest-path src-tauri/Cargo.toml --all-targets (VS2022 vcvars64 환경)
+- 결과: PASS (exit code 0, jjdr 크레이트 경고 0건)
+
+2. Rust 단위 테스트 (비-루프백 전체 스위트)
+- 명령: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --skip conditional_etag_returns_200_then_304_and_tracks_rate_limit --skip falls_back_from_403_collaborators_to_assignees --skip mock_http_check_detects_newer_release_and_notes --skip mock_http_check_reports_up_to_date_and_handles_http_errors --skip mock_http_downloads_installer_and_tracks_progress --skip windows_inline_powershell_hook_sends_valid_udp_and_clean_stdout --skip despair_windows_hook_survives_corrupt_stdin_100kb_payload_broken_endpoint_and_closed_port
+- 결과: PASS — 200 passed, 0 failed, 7 filtered out
+- 비고: 제외된 7건은 기존 루프백 TCP/UDP 소켓 테스트로, 샌드박스 소켓 차단(os error 10013 / 10060)으로 인해 샌드박스 내에서만 제외.
+- 신규/수정 모듈 집중 검증:
+  - herdr::*: 35 passed, 0 failed (auto_approve 로컬 영속화/리비전/5초 1회 재시도/쿨다운 웨이크업, smart_approve 박스형 Gemini 보안 경고/Neutral 커서 테스트 포함)
+  - gemini::screen::*: 18 passed, 0 failed (긴 박스형 Critical Security Warning 포함)
+
+3. Frontend 성능 계약 & 단위 테스트
+- npm run check:perf -> PASS (6 files, 35 tests passed)
+  - Zero-Blur, 전 파일 900줄 이하, Whole-Collection 구독 금지, FE/BE 상수 일치, BG 애니메이션 일시정지 가드레일 통과
+- 수정/신규 모듈 Vitest 검증 -> PASS (6 files, 35 tests passed)
+  - autoRerequest.test.ts (5 tests), useUiStore.test.ts (10 tests: autoApproveRevision 역전 차단 포함), teamReviews.test.ts (6 tests), prWorktreeActions.test.ts (4 tests), useReviewCommentNotifier.test.ts (3 tests), performanceContracts.test.ts (7 tests)
+- 전체 Vitest (markdownRenderer.test.ts 제외) -> 53 files, 242 tests passed
+- 기존 환경 이슈 (이번 수정과 무관):
+  - `npm run test` 실행 시 `src/utils/markdownRenderer.test.ts` 1건 실패 (`node_modules/dompurify` 폴더가 비어 있음)
+  - `npm run build` (`tsc`) 실행 시 `node_modules/{dompurify,marked,mermaid,@types/*}` 누락으로 TS2688/TS2307 실패 (우리가 수정/추가한 모든 파일에는 TypeScript 오류 0건)
+
+4. APP_MAP 정합성 검증
+- 명령: npm run check:map
+- 결과: PASS (300 mapped entries, 모든 링크·경로·커버리지·150줄/30KB 상한 충족)

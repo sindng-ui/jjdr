@@ -293,14 +293,23 @@ export function useHerdrSync() {
           }, 800);
         }
 
-        const [wts, templates, teamSnap, reviewJobs, authoredList, autoApproveStatus] =
+        // Sync Auto-Approve status immediately in its own fast path so slow Git worktree scans
+        // can never overwrite a user's early header toggle click with a stale boot snapshot.
+        void getAutoApproveStatus()
+          .then((st) => {
+            if (active && st) {
+              useUiStore.getState().setAutoApproveStatus(st);
+            }
+          })
+          .catch(() => {});
+
+        const [wts, templates, teamSnap, reviewJobs, authoredList] =
           await Promise.all([
             listAllWorktrees().catch(() => ({})),
             listTemplates().catch(() => []),
             getTeamStatus().catch(() => null),
             listAutoReviewJobs().catch(() => []),
             listAuthoredTeamReviews().catch(() => []),
-            getAutoApproveStatus().catch(() => null),
           ]);
         if (!active) return;
         worktreesLoadedRef.current = true;
@@ -313,9 +322,6 @@ export function useHerdrSync() {
         }
         useAppStore.getState().setAutoReviewJobs(reviewJobs);
         useAppStore.getState().setAuthoredReviews(authoredList);
-        if (autoApproveStatus) {
-          useUiStore.getState().setAutoApproveStatus(autoApproveStatus);
-        }
       } catch (err) {
         console.error("Failed to bootstrap jjdr state:", err);
       }

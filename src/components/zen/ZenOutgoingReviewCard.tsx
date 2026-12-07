@@ -18,6 +18,7 @@ import {
   REVIEW_MODEL_TIER_ORDER,
 } from "../../utils/teamReviews";
 import { findLatestActionableCommentReviewer } from "../../utils/prWorktreeActions";
+import type { PendingAutoRerequest } from "../../utils/autoRerequest";
 import { formatElapsed } from "../../utils/format";
 
 const TONE_STYLE: Record<
@@ -51,6 +52,7 @@ interface ZenOutgoingReviewCardProps {
   item: ReviewRequestWithAssignments;
   isCompleted: boolean;
   busyKey: string | null;
+  pendingRerequests?: PendingAutoRerequest[];
   onReplaceOrAdd: (
     item: ReviewRequestWithAssignments,
     replaceReviewerId?: string,
@@ -64,17 +66,25 @@ interface ZenOutgoingReviewCardProps {
   onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
   onDismissCard: (item: ReviewRequestWithAssignments) => void;
   onRequestCommentFix: (item: ReviewRequestWithAssignments) => void;
+  onFollowupPush?: (
+    item: ReviewRequestWithAssignments,
+    pending: PendingAutoRerequest
+  ) => void;
+  onCancelAutoRerequest?: (pendingId: string) => void;
 }
 
 export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
   item,
   isCompleted,
   busyKey,
+  pendingRerequests,
   onReplaceOrAdd,
   onRerequest,
   onCancel,
   onDismissCard,
   onRequestCommentFix,
+  onFollowupPush,
+  onCancelAutoRerequest,
 }: ZenOutgoingReviewCardProps) {
   const [tierPickerReviewer, setTierPickerReviewer] = useState<string | null>(
     null
@@ -345,6 +355,66 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                     <X className="w-2.5 h-2.5" />
                   </button>
                 )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {pendingRerequests && pendingRerequests.length > 0 && (
+        <div className="flex flex-col gap-1 pt-0.5">
+          {pendingRerequests.map((p) => {
+            const isNotPushed = p.state === "not_pushed";
+            const isRequesting = p.state === "requesting";
+            return (
+              <div
+                key={p.id}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px]"
+                style={{
+                  background: isNotPushed
+                    ? "var(--warn-soft)"
+                    : "var(--accent-soft)",
+                  border: `1px solid ${
+                    isNotPushed
+                      ? "var(--warn-border)"
+                      : "var(--accent-border)"
+                  }`,
+                  color: isNotPushed ? "var(--warn-fg)" : "var(--accent)",
+                }}
+              >
+                <span className="truncate font-semibold">
+                  {isRequesting
+                    ? `🔄 @${p.reviewerId} 자동 재리뷰 요청 중...`
+                    : isNotPushed
+                    ? `⚠️ Push 미완료 (${p.statusDetail || "원격 미반영"}) · @${p.reviewerId} 자동 재요청 대기`
+                    : `⏳ Push 완료 후 @${p.reviewerId} 자동 재요청 대기`}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {isNotPushed && onFollowupPush && (
+                    <button
+                      type="button"
+                      onClick={() => onFollowupPush(item, p)}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer hover:opacity-85"
+                      style={{
+                        background: "var(--card-bg)",
+                        border: "1px solid var(--warn-border)",
+                        color: "var(--warn-fg)",
+                      }}
+                    >
+                      Push 재요청
+                    </button>
+                  )}
+                  {!isRequesting && onCancelAutoRerequest && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelAutoRerequest(p.id)}
+                      title="자동 재리뷰 예약 취소"
+                      className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}

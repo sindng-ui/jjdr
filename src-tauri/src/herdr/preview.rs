@@ -90,7 +90,10 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                 Ok(Ok(val)) => {
                     if let Ok(read_res) = serde_json::from_value::<ReadResult>(val) {
                         let sig = (read_res.text.len(), fnv1a_64(read_res.text.as_bytes()));
-                        if should_skip_unchanged_screen(last_raw_sig.get(&addr).copied(), sig) {
+                        let force_recheck = hub.take_preview_force_recheck(&addr);
+                        if !force_recheck
+                            && should_skip_unchanged_screen(last_raw_sig.get(&addr).copied(), sig)
+                        {
                             continue;
                         }
                         if last_raw_sig.len() > MAX_HASH_CACHE_ENTRIES {

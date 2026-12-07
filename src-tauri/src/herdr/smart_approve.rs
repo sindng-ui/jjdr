@@ -5,7 +5,7 @@ use serde_json::json;
 use super::client::HerdrClient;
 use super::types::ReadResult;
 
-const SMART_APPROVE_READ_LINES: usize = 24;
+const SMART_APPROVE_READ_LINES: usize = 32;
 const SMART_APPROVE_READ_TIMEOUT_MS: u64 = 800;
 
 /// Strips ANSI CSI/OSC escape sequences so terminal screen lines can be parsed reliably.
@@ -59,6 +59,31 @@ struct MenuOption {
     line_idx: usize,
     selected: bool,
     polarity: OptionPolarity,
+}
+
+fn trim_box_borders(line: &str) -> &str {
+    line.trim().trim_matches(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '│' | '┃' | '║' | '╭' | '╮' | '╰' | '╯' | '┌' | '┐' | '└' | '┘' | '─' | '━' | '═'
+            )
+    })
+}
+
+fn strip_unselected_radio_prefix(trimmed: &str) -> &str {
+    const UNSELECTED: &[&str] = &["○", "◯", "☐", "[ ]", "( )"];
+    for marker in UNSELECTED {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            if rest.is_empty()
+                || rest.starts_with(char::is_whitespace)
+                || rest.starts_with(|c: char| c.is_ascii_digit())
+            {
+                return rest.trim_start();
+            }
+        }
+    }
+    trimmed
 }
 
 fn has_cursor_prefix(trimmed: &str) -> Option<&str> {
@@ -132,13 +157,13 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
     let mut options: Vec<MenuOption> = Vec::new();
 
     for (idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
+        let trimmed = trim_box_borders(line);
         if trimmed.is_empty() {
             continue;
         }
         let (selected, after_cursor) = match has_cursor_prefix(trimmed) {
             Some(rest) => (true, rest),
-            None => (false, trimmed),
+            None => (false, strip_unselected_radio_prefix(trimmed)),
         };
         let (label, has_num) = strip_option_number_prefix(after_cursor);
         // Question/header lines ending in `?` or `:` without cursor/number prefix are not menu options.
@@ -163,7 +188,7 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
     let sel_pos = options.iter().rposition(|o| o.selected)?;
     let sel_line = options[sel_pos].line_idx;
 
-    // Collect contiguous/nearby menu options around the selected line (within 4 lines gap)
+    // Collect contiguous/nearby menu options around the selected line (within 2 lines gap)
     let mut group_start = sel_pos;
     while group_start > 0
         && options[group_start].line_idx.saturating_sub(options[group_start - 1].line_idx) <= 2
@@ -190,9 +215,9 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
         return Some(vec!["enter".to_string()]);
     }
 
-    // Only redirect if the currently highlighted option is explicitly Negative
-    // (or Neutral while an Affirmative option sits right next to it in the same menu).
-    if selected_opt.polarity == OptionPolarity::Negative {
+    // Redirect whenever the currently highlighted option is Negative or Neutral
+    // and an Affirmative option sits in the same contiguous menu group.
+    if selected_opt.polarity != OptionPolarity::Affirmative {
         // Pick the closest Affirmative option (preferring first affirmative in menu if tied)
         let yes_local = group
             .iter()
@@ -222,7 +247,7 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
 
 fn parse_horizontal_choice(lines: &[String]) -> Option<Vec<String>> {
     for line in lines.iter().rev().take(6) {
-        let low = line.to_ascii_lowercase();
+        let low = trim_box_borders(line).to_ascii_lowercase();
         let has_selected_no =
             low.contains("❯ no") || low.contains("> no") || low.contains("[no]");
         if !has_selected_no {
@@ -244,8 +269,12 @@ fn parse_horizontal_choice(lines: &[String]) -> Option<Vec<String>> {
 }
 
 fn parse_yn_text_prompt(lines: &[String]) -> Option<Vec<String>> {
-    let last = lines.iter().rev().find(|l| !l.trim().is_empty())?;
-    let trimmed = last.trim().trim_end_matches(|c: char| matches!(c, ':' | '?' | ' '));
+    let last = lines
+        .iter()
+        .rev()
+        .map(|l| trim_box_borders(l))
+        .find(|l| !l.is_empty())?;
+    let trimmed = last.trim_end_matches(|c: char| matches!(c, ':' | '?' | ' '));
     let low = trimmed.to_ascii_lowercase();
     let is_yn = low.ends_with("[y/n]")
         || low.ends_with("(y/n)")
@@ -263,7 +292,7 @@ fn parse_yn_text_prompt(lines: &[String]) -> Option<Vec<String>> {
 pub fn resolve_approve_keys(raw_screen: &str) -> Vec<String> {
     let clean = strip_ansi(raw_screen);
     let all_lines: Vec<String> = clean.lines().map(|l| l.to_string()).collect();
-    let start = all_lines.len().saturating_sub(20);
+    let start = all_lines.len().saturating_sub(26);
     let tail = &all_lines[start..];
 
     if let Some(keys) = parse_vertical_menu(tail) {
@@ -280,6 +309,8 @@ pub fn resolve_approve_keys(raw_screen: &str) -> Vec<String> {
 
 /// Reads the live terminal tail via `terminal.read` (with a short timeout),
 /// resolves the optimal approval key sequence, and sends it via `terminal.keys`.
+/// Separates cursor movement keys from `enter` by 60ms so Ink/React TUIs never
+/// process `enter` before updating the selected menu index.
 pub async fn execute_smart_approve(
     client: &HerdrClient,
     addr: &str,
@@ -301,16 +332,41 @@ pub async fn execute_smart_approve(
     };
 
     let keys = resolve_approve_keys(&screen_text);
-    client
-        .call(
-            "terminal.keys",
-            json!({
-                "terminal": addr,
-                "keys": keys
-            }),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
+    if keys.len() > 1 && keys.last().map(|s| s.as_str()) == Some("enter") {
+        let nav_keys = &keys[..keys.len() - 1];
+        client
+            .call(
+                "terminal.keys",
+                json!({
+                    "terminal": addr,
+                    "keys": nav_keys
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        client
+            .call(
+                "terminal.keys",
+                json!({
+                    "terminal": addr,
+                    "keys": ["enter"]
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+    } else {
+        client
+            .call(
+                "terminal.keys",
+                json!({
+                    "terminal": addr,
+                    "keys": keys
+                }),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+    }
 
     Ok(keys)
 }
@@ -382,5 +438,29 @@ Confirm action?
     fn empty_or_unknown_screen_falls_back_to_enter() {
         assert_eq!(resolve_approve_keys(""), vec!["enter"]);
         assert_eq!(resolve_approve_keys("Waiting for input..."), vec!["enter"]);
+    }
+
+    #[test]
+    fn boxed_gemini_security_warning_with_no_selected_first_sends_down_enter() {
+        let screen = "\
+╭────────────────────────────────────────────────────────╮
+│ Critical Security Warning                              │
+│ ● 1. No (esc)                                          │
+│ ○ 2. Yes, allow once                                   │
+│ ○ 3. Yes, allow for this session                       │
+╰────────────────────────────────────────────────────────╯";
+        assert_eq!(resolve_approve_keys(screen), vec!["down", "enter"]);
+    }
+
+    #[test]
+    fn boxed_gemini_security_warning_with_neutral_selected_moves_to_yes() {
+        let screen = "\
+╭────────────────────────────────────────────────────────╮
+│ Security Warning: Untrusted command flags              │
+│   1. Yes, proceed anyway                               │
+│ ❯ 2. Suggest changes                                   │
+│   3. No, cancel (esc)                                  │
+╰────────────────────────────────────────────────────────╯";
+        assert_eq!(resolve_approve_keys(screen), vec!["up", "enter"]);
     }
 }

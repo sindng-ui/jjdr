@@ -1,0 +1,291 @@
+import { useEffect } from "react";
+import {
+  inspectWorktreePushStatus,
+  isTauriRuntime,
+  listAuthoredTeamReviews,
+  rerequestAuthoredTeamReview,
+} from "../services/tauriBridge";
+import { useAppStore } from "../store/useAppStore";
+import { useUiStore } from "../store/useUiStore";
+import type { ReviewRequestWithAssignments, TerminalInfo } from "../types/domain";
+import {
+  AUTO_REREQUEST_TTL_MS,
+  formatNotPushedDetail,
+  hasNewPushedCommit,
+  type PendingAutoRerequest,
+} from "../utils/autoRerequest";
+import { normalizeRepoKey } from "../utils/teamReviews";
+import { normalizePath } from "../workers/dashboardLogic";
+
+function isPlainShellTerm(t: TerminalInfo): boolean {
+  const agent = (t.labels?.["jjdr.agent"] || t.argv?.[0] || "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .pop()
+    ?.toLowerCase()
+    .replace(/\.(exe|cmd|bat)$/i, "");
+  return (
+    !agent ||
+    agent === "shell" ||
+    agent === "pwsh" ||
+    agent === "powershell" ||
+    agent === "cmd" ||
+    agent === "bash" ||
+    agent === "zsh" ||
+    agent === "sh" ||
+    agent === "fish"
+  );
+}
+
+function findMatchingAuthoredPr(
+  item: PendingAutoRerequest,
+  byPr: Record<number, ReviewRequestWithAssignments[]>
+): ReviewRequestWithAssignments | null {
+  const list = byPr[item.prNumber];
+  if (!list || list.length === 0) return null;
+  const targetRepo = normalizeRepoKey(item.repoUrl);
+  return (
+    list.find(
+      (entry) =>
+        normalizeRepoKey(entry.request.repo_url) === targetRepo ||
+        (item.prUrl && entry.request.pr_url === item.prUrl)
+    ) ?? null
+  );
+}
+
+function doesTerminalMatchPending(
+  addr: string,
+  t: TerminalInfo,
+  item: PendingAutoRerequest
+): boolean {
+  if (item.terminalAddress && addr === item.terminalAddress) {
+    return true;
+  }
+  if (!item.worktreePath || isPlainShellTerm(t)) {
+    return false;
+  }
+  const termWt = normalizePath(t.labels?.["jjdr.worktree"] || t.cwd || "");
+  return Boolean(termWt && termWt === normalizePath(item.worktreePath));
+}
+
+/**
+ * Zero-rerender background watcher that completes queued "auto re-request review after push"
+ * reservations via two tracks:
+ * 1) Fast Path: inspects git/PR push status when the target AI session finishes (`working -> done`/`finished`)
+ * 2) Poller Path: reacts immediately whenever GitHub ETag polling detects a new `head_sha`
+ *    (so manual `git push` by the user also triggers auto re-request seamlessly).
+ */
+export function useAutoRerequestWatcher() {
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    const inFlightIds = new Set<string>();
+    const prevTermStates = new Map<string, string>();
+    const scheduledCheckTimers = new Set<ReturnType<typeof setTimeout>>();
+
+    const executeAutoRerequest = async (item: PendingAutoRerequest) => {
+      if (!active || inFlightIds.has(item.id)) return;
+      inFlightIds.add(item.id);
+      const ui = useUiStore.getState();
+      ui.updatePendingAutoRerequest(item.id, {
+        state: "requesting",
+        statusDetail: null,
+      });
+
+      try {
+        await rerequestAuthoredTeamReview(
+          item.repoUrl,
+          item.prNumber,
+          item.reviewerId,
+          item.modelTier ?? null
+        );
+        if (!active) return;
+        const latestUi = useUiStore.getState();
+        latestUi.undismissAuthoredReviewByPr(item.repoUrl, item.prNumber);
+        latestUi.removePendingAutoRerequest(item.id);
+        latestUi.showToast(
+          `PR #${item.prNumber} Push 확인 완료 · @${item.reviewerId}에게 자동 재리뷰 요청을 보냈습니다`,
+          "success",
+          3400
+        );
+        const refreshed = await listAuthoredTeamReviews().catch(() => null);
+        if (active && refreshed) {
+          useAppStore.getState().setAuthoredReviews(refreshed);
+        }
+      } catch (err) {
+        if (!active) return;
+        useUiStore.getState().updatePendingAutoRerequest(item.id, {
+          state: "not_pushed",
+          statusDetail: `재요청 실패: ${String(err)}`,
+        });
+        useUiStore
+          .getState()
+          .showToast(
+            `PR #${item.prNumber} 자동 재리뷰 요청 실패: ${String(err)}`,
+            "error",
+            3600
+          );
+      } finally {
+        inFlightIds.delete(item.id);
+      }
+    };
+
+    const inspectAfterAiDone = async (itemId: string) => {
+      if (!active) return;
+      const item = useUiStore.getState().pendingAutoRerequests[itemId];
+      if (!item || item.state !== "waiting" || inFlightIds.has(item.id)) {
+        return;
+      }
+      try {
+        const res = await inspectWorktreePushStatus({
+          worktreePath: item.worktreePath,
+          repoUrl: item.repoUrl,
+          prNumber: item.prNumber,
+          baseHeadSha: item.baseHeadSha,
+        });
+        if (!active) return;
+        const latestItem = useUiStore.getState().pendingAutoRerequests[item.id];
+        if (!latestItem || latestItem.state !== "waiting") return;
+
+        if (res.pushed) {
+          void executeAutoRerequest(latestItem);
+          return;
+        }
+
+        const detail = formatNotPushedDetail(res);
+        useUiStore.getState().updatePendingAutoRerequest(latestItem.id, {
+          state: "not_pushed",
+          dirtyCount: res.dirty_count,
+          aheadCount: res.ahead_count,
+          statusDetail: detail,
+        });
+        useUiStore
+          .getState()
+          .showToast(
+            `PR #${latestItem.prNumber} 작업이 종료됐지만 아직 push되지 않았습니다 (${detail}). 직접 push하거나 Reviews 카드에서 [Push 재요청]을 눌러주세요.`,
+            "info",
+            4800
+          );
+      } catch {
+        // Keep waiting silently; Poller Path or retry will catch push if network recovers
+      }
+    };
+
+    const pruneExpired = () => {
+      const ui = useUiStore.getState();
+      const now = Date.now();
+      for (const item of Object.values(ui.pendingAutoRerequests)) {
+        if (now - item.createdAtMs > AUTO_REREQUEST_TTL_MS) {
+          ui.removePendingAutoRerequest(item.id);
+        }
+      }
+    };
+
+    const checkAuthoredReviews = () => {
+      const pendingMap = useUiStore.getState().pendingAutoRerequests;
+      const items = Object.values(pendingMap);
+      if (items.length === 0) return;
+      pruneExpired();
+
+      const { authoredReviewsByPr } = useAppStore.getState();
+      for (const item of items) {
+        if (item.state === "requesting" || inFlightIds.has(item.id)) continue;
+        const match = findMatchingAuthoredPr(item, authoredReviewsByPr);
+        if (!match) continue;
+        if (hasNewPushedCommit(item.baseHeadSha, match.request.head_sha)) {
+          void executeAutoRerequest(item);
+        }
+      }
+    };
+
+    const syncTerminalTransitions = (terminals: Record<string, TerminalInfo>) => {
+      const pendingMap = useUiStore.getState().pendingAutoRerequests;
+      const items = Object.values(pendingMap);
+      if (items.length === 0) {
+        if (prevTermStates.size > 0) prevTermStates.clear();
+        return;
+      }
+
+      const waitingItems = items.filter((it) => it.state === "waiting");
+      for (const [addr, term] of Object.entries(terminals)) {
+        const curState =
+          term.state === "finished" ? "finished" : term.status?.state ?? "idle";
+        const prevState = prevTermStates.get(addr);
+        prevTermStates.set(addr, curState);
+
+        const finishedTurn =
+          prevState === "working" &&
+          (curState === "done" || curState === "finished");
+        if (!finishedTurn || waitingItems.length === 0) continue;
+
+        for (const item of waitingItems) {
+          if (doesTerminalMatchPending(addr, term, item)) {
+            const timer = setTimeout(() => {
+              scheduledCheckTimers.delete(timer);
+              void inspectAfterAiDone(item.id);
+            }, 700);
+            scheduledCheckTimers.add(timer);
+          }
+        }
+      }
+
+      // Keep prevTermStates bounded to live/recent terminals
+      if (prevTermStates.size > 300) {
+        for (const key of prevTermStates.keys()) {
+          if (!terminals[key]) {
+            prevTermStates.delete(key);
+          }
+        }
+      }
+    };
+
+    // Seed terminal baseline if reservations already exist at mount
+    syncTerminalTransitions(useAppStore.getState().terminals);
+    checkAuthoredReviews();
+
+    const unsubApp = useAppStore.subscribe((state, prevState) => {
+      if (Object.keys(useUiStore.getState().pendingAutoRerequests).length === 0) {
+        if (prevTermStates.size > 0) prevTermStates.clear();
+        return;
+      }
+      if (state.authoredReviews !== prevState.authoredReviews) {
+        checkAuthoredReviews();
+      }
+      if (state.terminals !== prevState.terminals) {
+        syncTerminalTransitions(state.terminals);
+      }
+    });
+
+    const unsubUi = useUiStore.subscribe((state, prevState) => {
+      if (state.pendingAutoRerequests === prevState.pendingAutoRerequests) {
+        return;
+      }
+      const items = Object.values(state.pendingAutoRerequests);
+      if (items.length === 0) {
+        prevTermStates.clear();
+        return;
+      }
+      // Snapshot current terminal states immediately so future working->done transitions are detected
+      const terms = useAppStore.getState().terminals;
+      for (const [addr, term] of Object.entries(terms)) {
+        if (!prevTermStates.has(addr)) {
+          prevTermStates.set(
+            addr,
+            term.state === "finished" ? "finished" : term.status?.state ?? "idle"
+          );
+        }
+      }
+      checkAuthoredReviews();
+    });
+
+    return () => {
+      active = false;
+      unsubApp();
+      unsubUi();
+      for (const timer of scheduledCheckTimers) {
+        clearTimeout(timer);
+      }
+      scheduledCheckTimers.clear();
+    };
+  }, []);
+}

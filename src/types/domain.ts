@@ -277,6 +277,7 @@ export interface AutoApproveStatus {
   enabled: boolean;
   approved_count: number;
   keep_awake?: boolean;
+  revision?: number;
 }
 
 export interface AppSettings {
@@ -588,6 +589,14 @@ export interface ReviewAssignmentView {
   detail?: string | null;
   updated_ms: number;
   requested_tier?: ReviewModelTier | null;
+}
+
+export interface WorktreePushStatus {
+  dirty_count: number;
+  ahead_count: number;
+  local_head_sha: string;
+  remote_pr_head_sha: string;
+  pushed: boolean;
 }
 
 export interface ReviewRequestWithAssignments {

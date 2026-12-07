@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ pub fn spawn_herdr_supervisor(
     let app_emit = app.clone();
     let client_emit = client.clone();
     let hub_emit = hub.clone();
+    let wakeup_scheduled = Arc::new(AtomicBool::new(false));
     tauri::async_runtime::spawn(async move {
         let mut last_connected: Option<bool> = None;
         // Perform one immediate initial flush, then sleep silently until state changes.
@@ -34,9 +36,21 @@ pub fn spawn_herdr_supervisor(
             hub_emit
                 .flush_batch(&app_emit, &client_emit, &mut last_connected)
                 .await;
-            hub_emit
+            if let Some(delay_ms) = hub_emit
                 .process_auto_approve_if_enabled(&app_emit, &client_emit)
-                .await;
+                .await
+            {
+                if !wakeup_scheduled.swap(true, Ordering::AcqRel) {
+                    let hub_w = hub_emit.clone();
+                    let flag = wakeup_scheduled.clone();
+                    let clamped = delay_ms.clamp(200, 10_000);
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(clamped)).await;
+                        flag.store(false, Ordering::Release);
+                        hub_w.notify_dirty();
+                    });
+                }
+            }
         }
     });
 
@@ -68,6 +82,11 @@ pub fn spawn_herdr_supervisor(
             }
             last_sync_ms = now_ms();
             hub_prev.sync_terminals_now(&client_prev).await;
+            if hub_prev.is_auto_approve_enabled()
+                && hub_prev.has_pending_auto_approve_candidates().await
+            {
+                hub_prev.notify_dirty();
+            }
         }
     });
 
