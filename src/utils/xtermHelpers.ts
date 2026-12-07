@@ -7,6 +7,8 @@ import { cardKeyForSession } from "./worktreeSessions";
 // DEC Mode 2026 (Synchronized Output): lets xterm.js paint an entire screen swap in one atomic frame
 export const SYNC_START = new TextEncoder().encode("\x1b[?2026h");
 export const SYNC_END = new TextEncoder().encode("\x1b[?2026l");
+// Kitty Keyboard Protocol CSI-u sequence for Shift+Enter (Enter=13, Shift=2)
+export const SHIFT_ENTER_SEQUENCE = "\x1b[13;2u";
 
 export function decodeBase64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -182,6 +184,21 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
         ev.code === "Backslash")) ||
     (ev.altKey && (ev.key === "Escape" || ev.key === "Enter"))
   );
+}
+
+export function isShiftEnterInput(
+  ev: Pick<
+    KeyboardEvent,
+    "key" | "code" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey" | "isComposing" | "keyCode"
+  >
+): boolean {
+  if (!ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey) {
+    return false;
+  }
+  if (ev.isComposing || ev.keyCode === 229) {
+    return false;
+  }
+  return ev.key === "Enter" || ev.code === "Enter" || ev.code === "NumpadEnter";
 }
 
 export function isSameWorktreeSwitch(

@@ -7,6 +7,8 @@ import {
   decodeOsc52Payload,
   isRealPromptSubmission,
   isReservedGlobalShortcut,
+  isShiftEnterInput,
+  SHIFT_ENTER_SEQUENCE,
 } from "./xtermHelpers";
 import { buildTerminalPastePayload, isAiCliTerminal } from "./xtermPaste";
 
@@ -92,6 +94,19 @@ export function attachXtermInteractionHandlers({
 
   term.attachCustomKeyEventHandler((ev) => {
     if (isReservedGlobalShortcut(ev)) return false;
+
+    // Forward Shift+Enter as Kitty CSI-u (\x1b[13;2u) across all key phases so xterm.js
+    // does not emit a plain `\r` that immediately submits multi-line AI CLI prompts.
+    if (isShiftEnterInput(ev)) {
+      if (ev.type === "keydown") {
+        const ch = getActiveChannel();
+        if (ch !== null) {
+          ev.preventDefault();
+          void writeTerminalInput(ch, SHIFT_ENTER_SEQUENCE);
+        }
+      }
+      return false;
+    }
 
     const hasCtrl = ev.ctrlKey || ev.metaKey;
     const k = ev.key.toLowerCase();
