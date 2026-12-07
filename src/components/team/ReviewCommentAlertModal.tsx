@@ -37,6 +37,7 @@ function findMatchingWorktreeTarget(alert: ReviewCommentAlert) {
 export const ReviewCommentAlertModal = React.memo(
   function ReviewCommentAlertModal() {
     const alerts = useUiStore((s) => s.reviewCommentAlerts);
+    const companionMode = useUiStore((s) => s.companionMode);
     const dismissAlert = useUiStore((s) => s.dismissReviewCommentAlert);
     const clearAlerts = useUiStore((s) => s.clearReviewCommentAlerts);
     const openZenReviews = useUiStore((s) => s.openZenReviews);
@@ -47,7 +48,7 @@ export const ReviewCommentAlertModal = React.memo(
     const current = alerts[0] ?? null;
 
     useEffect(() => {
-      if (!current) return;
+      if (!current || companionMode) return;
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -57,7 +58,7 @@ export const ReviewCommentAlertModal = React.memo(
       };
       window.addEventListener("keydown", onKeyDown, true);
       return () => window.removeEventListener("keydown", onKeyDown, true);
-    }, [current, dismissAlert]);
+    }, [current, companionMode, dismissAlert]);
 
     const handleOpenPr = useCallback(() => {
       if (!current?.prUrl) return;
@@ -134,12 +135,16 @@ export const ReviewCommentAlertModal = React.memo(
           await sendTerminalText(target.session.address, prompt, true);
           await new Promise<void>((resolve) => setTimeout(resolve, 90));
           await sendTerminalKeys(target.session.address, ["enter"]);
-          ui.recordTerminalSubmit(target.session.address);
-          ui.setSelectedCardKey(target.cardKey);
-          ui.setSelectedAddress(target.session.address);
-          ui.setAttachedAddress(target.session.address);
-          ui.setTerminalDrawerOpen(true);
-          ui.requestTerminalFocus();
+          const curUi = useUiStore.getState();
+          curUi.recordTerminalSubmit(target.session.address);
+          if (curUi.viewMode === "reviews") {
+            curUi.setViewMode("radar");
+          }
+          curUi.setSelectedCardKey(target.cardKey);
+          curUi.setSelectedAddress(target.session.address);
+          curUi.setAttachedAddress(target.session.address);
+          curUi.setTerminalDrawerOpen(true);
+          curUi.requestTerminalFocus();
           showToast(
             `@${current.reviewerId} 리뷰 반영 지시를 ${target.session.agentLabel || "AI"}에 전달했습니다`,
             "success",
@@ -164,7 +169,7 @@ export const ReviewCommentAlertModal = React.memo(
       }
     }, [current, sendingFix, dismissAlert, showToast]);
 
-    if (!current) return null;
+    if (!current || companionMode) return null;
 
     const isApproved = current.status === "approved";
     const isChanges = current.status === "changes_requested";

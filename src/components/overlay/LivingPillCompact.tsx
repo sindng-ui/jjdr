@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { ChevronDown, Sparkles, X } from "lucide-react";
 import type { BgOverlayPayload } from "../../types/domain";
 import { focusMainFromOverlay } from "../../services/tauriBridge";
@@ -26,12 +26,31 @@ export const LivingPillCompact = React.memo(function LivingPillCompact({
   const inRev = payload.incoming_review_count ?? 0;
   const hasPr = outPr > 0 || inRev > 0;
 
-  const handleToggleExpand = () => {
-    onExpand();
-    void resizeOverlayWindow("expanded", payload.position).catch(() => {});
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current !== null) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleClick = () => {
+    if (clickTimerRef.current !== null) return;
+    clickTimerRef.current = setTimeout(() => {
+      clickTimerRef.current = null;
+      onExpand();
+      void resizeOverlayWindow("expanded", payload.position).catch(() => {});
+    }, 190);
   };
 
   const handleDoubleClick = () => {
+    if (clickTimerRef.current !== null) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
     void focusMainFromOverlay(payload.card_key || "", payload.address || "").catch(
       () => {}
     );
@@ -47,7 +66,7 @@ export const LivingPillCompact = React.memo(function LivingPillCompact({
       <div
         role="button"
         tabIndex={0}
-        onClick={handleToggleExpand}
+        onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         className="w-full h-full rounded-full px-3 flex items-center justify-between gap-2 cursor-pointer shadow-lg"
         style={{

@@ -648,10 +648,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setMainInBackground: (mainInBackground) => set({ mainInBackground }),
   setCompanionMode: (companionMode) =>
     set((s) => (s.companionMode === companionMode ? s : { companionMode })),
-  setAlwaysOnTop: (alwaysOnTop) => {
-    writeSavedAlwaysOnTop(alwaysOnTop);
-    set((s) => (s.alwaysOnTop === alwaysOnTop ? s : { alwaysOnTop }));
-  },
+  setAlwaysOnTop: (alwaysOnTop) =>
+    set((s) => {
+      writeSavedAlwaysOnTop(alwaysOnTop, s.companionMode);
+      return s.alwaysOnTop === alwaysOnTop ? s : { alwaysOnTop };
+    }),
   clearAllTabSplits: () => {
     writeStoredTabSplits({});
     set({ tabSplitsByPrimary: {} });

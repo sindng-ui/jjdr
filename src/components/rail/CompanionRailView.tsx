@@ -1,8 +1,7 @@
 import React, { useCallback } from "react";
 import type { EnrichedSession } from "../../types/domain";
 import { useUiStore } from "../../store/useUiStore";
-import { readSavedFullWindowSize } from "../../utils/companionLayout";
-import { windowToggleCompanionSize } from "../../services/tauriCompanionBridge";
+import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 import { CompanionNowCard } from "./CompanionNowCard";
 import { CompanionActiveList } from "./CompanionActiveList";
 import { CompanionReviewsStrip } from "./CompanionReviewsStrip";
@@ -16,15 +15,15 @@ import { CompanionQuickDispatchBar } from "./CompanionQuickDispatchBar";
 export const CompanionRailView = React.memo(function CompanionRailView() {
   const handleOpenTerminal = useCallback((cardKey: string, address: string) => {
     const ui = useUiStore.getState();
+    if (ui.viewMode !== "radar") {
+      ui.setViewMode("radar");
+    }
     ui.setSelectedCardKey(cardKey);
     ui.setSelectedAddress(address);
     ui.setAttachedAddress(address);
     ui.setTerminalDrawerOpen(true);
 
-    const saved = readSavedFullWindowSize();
-    void windowToggleCompanionSize(false, saved.width, saved.height).catch(
-      () => {}
-    );
+    void toggleCompanionWindowMode(false).catch(() => {});
   }, []);
 
   const handleOpenDiff = useCallback((session: EnrichedSession) => {
@@ -34,6 +33,7 @@ export const CompanionRailView = React.memo(function CompanionRailView() {
       worktreePath: session.worktreePath,
       branch: session.branch,
     });
+    void toggleCompanionWindowMode(false).catch(() => {});
   }, []);
 
   return (

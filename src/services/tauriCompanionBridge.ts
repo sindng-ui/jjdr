@@ -5,12 +5,22 @@ import type {
   LivingPillMode,
   OverlayActionSentEvent,
 } from "../types/domain";
+import {
+  COMPANION_EXIT_WIDTH_PX,
+  readSavedCompanionWindowBounds,
+  readSavedFullWindowBounds,
+  writeSavedCompanionWindowBounds,
+  writeSavedFullWindowBounds,
+  type SavedWindowBounds,
+} from "../utils/companionLayout";
 import { isTauriRuntime } from "./tauriBridge";
 
 export interface WindowSizeSnapshot {
   width: number;
   height: number;
 }
+
+export type WindowBoundsSnapshot = SavedWindowBounds;
 
 export async function windowSetAlwaysOnTop(pinned: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return pinned;
@@ -26,20 +36,47 @@ export async function windowGetLogicalSize(): Promise<WindowSizeSnapshot> {
 
 export async function windowToggleCompanionSize(
   targetCompanion: boolean,
-  savedFullWidth?: number | null,
-  savedFullHeight?: number | null
-): Promise<WindowSizeSnapshot> {
+  savedBounds?: WindowBoundsSnapshot | null
+): Promise<WindowBoundsSnapshot> {
   if (!isTauriRuntime()) {
     return {
-      width: targetCompanion ? 420 : savedFullWidth ?? 1380,
-      height: savedFullHeight ?? 860,
+      x: savedBounds?.x ?? null,
+      y: savedBounds?.y ?? null,
+      width: targetCompanion ? 1380 : 420,
+      height: savedBounds?.height ?? 860,
+      maximized: false,
     };
   }
-  return invoke<WindowSizeSnapshot>("window_toggle_companion_size", {
+  return invoke<WindowBoundsSnapshot>("window_toggle_companion_size", {
     targetCompanion,
-    savedFullWidth: savedFullWidth ?? null,
-    savedFullHeight: savedFullHeight ?? null,
+    savedBounds: savedBounds ?? null,
   });
+}
+
+/**
+ * Bidirectional Companion Rail <-> Full App switcher:
+ * - Restores the target mode's last saved position/size (and maximized state for Full),
+ *   or smart-docks/centers on the active monitor if no prior snapshot exists.
+ * - Persists the departing mode's live bounds returned by Rust.
+ */
+export async function toggleCompanionWindowMode(
+  targetCompanion: boolean
+): Promise<WindowBoundsSnapshot> {
+  const savedTarget = targetCompanion
+    ? readSavedCompanionWindowBounds()
+    : readSavedFullWindowBounds();
+
+  const prev = await windowToggleCompanionSize(targetCompanion, savedTarget);
+
+  if (targetCompanion) {
+    if (prev.maximized || (prev.width >= 960 && prev.height >= 620)) {
+      writeSavedFullWindowBounds(prev);
+    }
+  } else if (prev.width <= COMPANION_EXIT_WIDTH_PX && prev.height >= 400) {
+    writeSavedCompanionWindowBounds(prev);
+  }
+
+  return prev;
 }
 
 export async function resizeOverlayWindow(

@@ -7,8 +7,7 @@ import type {
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { openExternalUrl } from "../../services/tauriBridge";
-import { readSavedFullWindowSize } from "../../utils/companionLayout";
-import { windowToggleCompanionSize } from "../../services/tauriCompanionBridge";
+import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 
 const EMPTY_AUTHORED_REVIEWS: ReviewRequestWithAssignments[] = [];
 const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
@@ -32,10 +31,7 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip()
 
   const handleOpenFullReviews = useCallback(() => {
     useUiStore.getState().openZenReviews();
-    const saved = readSavedFullWindowSize();
-    void windowToggleCompanionSize(false, saved.width, saved.height).catch(
-      () => {}
-    );
+    void toggleCompanionWindowMode(false).catch(() => {});
   }, []);
 
   const activeOutgoing = useMemo(
@@ -204,14 +200,15 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip()
                   {job.report_path ? (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
                         setMarkdownViewerTarget({
                           absolutePath: job.report_path!,
                           relativePath: `PR-${job.pr_number}-review.md`,
                           projectName: job.project_name || "Review",
                           rootPath: job.worktree_path || "",
-                        })
-                      }
+                        });
+                        void toggleCompanionWindowMode(false).catch(() => {});
+                      }}
                       className="inline-flex items-center gap-0.5 font-bold cursor-pointer shrink-0"
                       style={{ color: "var(--accent)" }}
                     >

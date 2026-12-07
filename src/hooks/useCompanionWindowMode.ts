@@ -17,6 +17,17 @@ export function useCompanionWindowMode(): void {
     let rafId = 0;
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const syncPinForMode = (isCompanion: boolean) => {
+      const desired = readSavedAlwaysOnTop(isCompanion);
+      void windowSetAlwaysOnTop(desired)
+        .then((applied) => {
+          useUiStore.getState().setAlwaysOnTop(applied);
+        })
+        .catch(() => {
+          useUiStore.getState().setAlwaysOnTop(false);
+        });
+    };
+
     const applyWidth = () => {
       rafId = 0;
       const w = window.innerWidth;
@@ -25,6 +36,7 @@ export function useCompanionWindowMode(): void {
       const next = resolveCompanionMode(w, prev);
       if (next !== prev) {
         useUiStore.getState().setCompanionMode(next);
+        syncPinForMode(next);
       }
 
       if (w >= 960 && h >= 620) {
@@ -43,16 +55,8 @@ export function useCompanionWindowMode(): void {
     applyWidth();
     window.addEventListener("resize", onResize, { passive: true });
 
-    // Restore persisted always-on-top window pin state on app boot
-    if (readSavedAlwaysOnTop()) {
-      void windowSetAlwaysOnTop(true)
-        .then((applied) => {
-          useUiStore.getState().setAlwaysOnTop(applied);
-        })
-        .catch(() => {
-          useUiStore.getState().setAlwaysOnTop(false);
-        });
-    }
+    // Restore persisted always-on-top window pin state for the initial mode on app boot
+    syncPinForMode(useUiStore.getState().companionMode);
 
     return () => {
       window.removeEventListener("resize", onResize);

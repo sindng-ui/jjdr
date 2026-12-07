@@ -6,6 +6,9 @@ import {
   GitBranchPlus,
   Inbox,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
+  Pin,
   Play,
   Search,
   Settings,
@@ -18,6 +21,10 @@ import { useUiStore } from "../../store/useUiStore";
 import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import { runManualUpdateCheck } from "../../hooks/useUpdateChecker";
 import { buildMockUpdateResult } from "../../utils/updatePolicy";
+import {
+  toggleCompanionWindowMode,
+  windowSetAlwaysOnTop,
+} from "../../services/tauriCompanionBridge";
 
 interface PaletteItem {
   id: string;
@@ -47,13 +54,62 @@ export const CommandPalette = React.memo(function CommandPalette() {
 
   const items = useMemo<PaletteItem[]>(() => {
     const ui = useUiStore.getState();
+    const expandIfCompanion = () => {
+      if (useUiStore.getState().companionMode) {
+        void toggleCompanionWindowMode(false).catch(() => {});
+      }
+    };
     const list: PaletteItem[] = [
+      {
+        id: "toggle-companion",
+        label: ui.companionMode
+          ? "Expand to Full App"
+          : "Switch to Companion Rail (420px)",
+        detail: "Ctrl+Shift+M · 창 위치·크기 자동 기억",
+        icon: ui.companionMode ? (
+          <Maximize2 className="w-4 h-4" style={{ color: "var(--accent)" }} />
+        ) : (
+          <Minimize2 className="w-4 h-4" style={{ color: "var(--accent)" }} />
+        ),
+        run: () => {
+          void toggleCompanionWindowMode(
+            !useUiStore.getState().companionMode
+          ).catch(() => {});
+        },
+      },
+      {
+        id: "toggle-always-on-top",
+        label: ui.alwaysOnTop
+          ? "Unpin Window (항상 위 해제)"
+          : "Pin Window Always on Top (항상 위 고정)",
+        detail: "현재 모드(Companion/Full)별 독립 저장",
+        icon: (
+          <Pin
+            className="w-4 h-4"
+            style={{
+              color: ui.alwaysOnTop ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          />
+        ),
+        run: () => {
+          const next = !useUiStore.getState().alwaysOnTop;
+          void windowSetAlwaysOnTop(next)
+            .then((applied) => useUiStore.getState().setAlwaysOnTop(applied))
+            .catch(() => {});
+        },
+      },
       {
         id: "next-action",
         label: "Jump to Next Actionable Session",
         detail: "Ctrl+N · Needs You → Ready",
         icon: <Zap className="w-4 h-4" style={{ color: "var(--action-fg)" }} />,
-        run: () => jumpToNextActionable(),
+        run: () => {
+          if (useUiStore.getState().companionMode) {
+            useUiStore.getState().setViewMode("radar");
+          }
+          jumpToNextActionable();
+          expandIfCompanion();
+        },
       },
       {
         id: "add-project",
@@ -77,7 +133,10 @@ export const CommandPalette = React.memo(function CommandPalette() {
           ) : (
             <Inbox className="w-4 h-4" style={{ color: "var(--accent)" }} />
           ),
-        run: () => ui.toggleViewMode(),
+        run: () => {
+          ui.toggleViewMode();
+          expandIfCompanion();
+        },
       },
       {
         id: "settings",
@@ -89,14 +148,20 @@ export const CommandPalette = React.memo(function CommandPalette() {
             style={{ color: "var(--text-secondary)" }}
           />
         ),
-        run: () => ui.setSettingsOpen(true),
+        run: () => {
+          ui.setSettingsOpen(true);
+          expandIfCompanion();
+        },
       },
       {
         id: "workspace-search",
         label: "Workspace Text / Regex Search",
         detail: "Ctrl+Shift+F · 프로젝트 전체 단어/정규식 검색",
         icon: <Search className="w-4 h-4" style={{ color: "var(--accent)" }} />,
-        run: () => ui.setWorkspaceSearchOpen(true),
+        run: () => {
+          ui.setWorkspaceSearchOpen(true);
+          expandIfCompanion();
+        },
       },
       {
         id: "check-updates",
@@ -163,10 +228,17 @@ export const CommandPalette = React.memo(function CommandPalette() {
           <Terminal className="w-4 h-4" style={{ color: "var(--run-fg)" }} />
         ),
         run: () => {
-          ui.setSelectedAddress(s.address);
-          if (s.terminal.state === "live") {
-            ui.setAttachedAddress(s.address);
+          const curUi = useUiStore.getState();
+          if (curUi.viewMode === "reviews" || curUi.companionMode) {
+            if (curUi.viewMode !== "radar") curUi.setViewMode("radar");
           }
+          curUi.setSelectedAddress(s.address);
+          if (s.terminal.state === "live") {
+            curUi.setAttachedAddress(s.address);
+            curUi.setTerminalDrawerOpen(true);
+            curUi.requestTerminalFocus();
+          }
+          expandIfCompanion();
         },
       });
     }
@@ -177,7 +249,7 @@ export const CommandPalette = React.memo(function CommandPalette() {
       (i) =>
         i.label.toLowerCase().includes(q) || i.detail.toLowerCase().includes(q)
     );
-  }, [projects, sessions, query]);
+  }, [open, projects, sessions, query]);
 
   if (!open) return null;
 

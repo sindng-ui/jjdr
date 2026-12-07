@@ -64,6 +64,8 @@ export const CompanionQuickDispatchBar = React.memo(
 
       setBusy(true);
       try {
+        const defaultCmd = project.default_agent || "agy";
+        const launchArgv = defaultCmd.split(/\s+/).filter(Boolean);
         if (effectiveWorktreeTarget === NEW_WORKTREE_VALUE) {
           const slug = clean
             .toLowerCase()
@@ -78,7 +80,7 @@ export const CompanionQuickDispatchBar = React.memo(
             project_id: project.id,
             branch_name: branchName,
             base_branch: project.default_branch,
-            launch_argv: [project.default_agent || "claude"],
+            launch_argv: launchArgv,
             initial_prompt: clean,
           });
           showToast(`${project.name} 새 워크트리 AI 출동 시작`, "success", 1600);
@@ -89,7 +91,7 @@ export const CompanionQuickDispatchBar = React.memo(
             project_id: project.id,
             cwd: wt.path,
             branch: wt.branch || undefined,
-            argv: [project.default_agent || "claude"],
+            argv: launchArgv,
             initial_prompt: clean,
             autonomous: true,
           });

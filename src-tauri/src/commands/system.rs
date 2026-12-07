@@ -177,87 +177,202 @@ pub async fn window_get_logical_size(app: AppHandle) -> Result<WindowSizeSnapsho
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowBoundsSnapshot {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct MonitorWorkRect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    scale: f64,
+}
+
+fn find_monitor_for_point(
+    monitors: &[MonitorWorkRect],
+    px: i32,
+    py: i32,
+) -> Option<MonitorWorkRect> {
+    monitors
+        .iter()
+        .copied()
+        .find(|m| px >= m.x && px < m.x + m.w && py >= m.y && py < m.y + m.h)
+}
+
+fn compute_target_window_placement(
+    target_companion: bool,
+    saved: Option<&WindowBoundsSnapshot>,
+    work: MonitorWorkRect,
+    saved_matched_monitor: bool,
+) -> (f64, f64, i32, i32, bool) {
+    let scale = work.scale.max(0.5);
+    let work_w_log = (work.w as f64 / scale).max(640.0);
+    let work_h_log = (work.h as f64 / scale).max(480.0);
+
+    let (next_w, next_h, should_maximize) = if target_companion {
+        if let Some(sb) = saved {
+            let max_comp_w = 560.0_f64.min(work_w_log);
+            let w = sb.width.clamp(340.0_f64.min(max_comp_w), max_comp_w);
+            let h = sb.height.clamp(480.0_f64.min(work_h_log), work_h_log);
+            (w, h, false)
+        } else {
+            // First switch to Companion: smart right-edge dock spanning work area height
+            (420.0_f64.min(work_w_log), work_h_log.clamp(560.0_f64.min(work_h_log), work_h_log), false)
+        }
+    } else if let Some(sb) = saved {
+        let w = sb.width.clamp(960.0_f64.min(work_w_log), work_w_log);
+        let h = sb.height.clamp(620.0_f64.min(work_h_log), work_h_log);
+        (w, h, sb.maximized)
+    } else {
+        let w = 1380.0_f64.clamp(960.0_f64.min(work_w_log), work_w_log);
+        let h = 860.0_f64.clamp(620.0_f64.min(work_h_log), work_h_log);
+        (w, h, false)
+    };
+
+    let new_w_phys = (next_w * scale).round() as i32;
+    let new_h_phys = (next_h * scale).round() as i32;
+    let max_x = work.x + (work.w - new_w_phys).max(0);
+    let max_y = work.y + (work.h - new_h_phys).max(0);
+
+    let (target_x, target_y) = if let (Some(sb), true) = (saved, saved_matched_monitor) {
+        if let (Some(sx), Some(sy)) = (sb.x, sb.y) {
+            (sx.clamp(work.x, max_x), sy.clamp(work.y, max_y))
+        } else if target_companion {
+            (max_x, work.y)
+        } else {
+            (
+                work.x + ((work.w - new_w_phys).max(0) / 2),
+                work.y + ((work.h - new_h_phys).max(0) / 2),
+            )
+        }
+    } else if target_companion {
+        // Smart right-edge dock on active monitor
+        (max_x, work.y)
+    } else {
+        // Smart center on active monitor
+        (
+            work.x + ((work.w - new_w_phys).max(0) / 2),
+            work.y + ((work.h - new_h_phys).max(0) / 2),
+        )
+    };
+
+    (next_w, next_h, target_x, target_y, should_maximize)
+}
+
 #[tauri::command]
 pub async fn window_toggle_companion_size(
     app: AppHandle,
     target_companion: bool,
-    saved_full_width: Option<f64>,
-    saved_full_height: Option<f64>,
-) -> Result<WindowSizeSnapshot, String> {
+    saved_bounds: Option<WindowBoundsSnapshot>,
+) -> Result<WindowBoundsSnapshot, String> {
     let Some(win) = app.get_webview_window("main") else {
-        return Ok(WindowSizeSnapshot {
-            width: if target_companion { 420.0 } else { 1380.0 },
+        return Ok(WindowBoundsSnapshot {
+            x: None,
+            y: None,
+            width: if target_companion { 1380.0 } else { 420.0 },
             height: 860.0,
+            maximized: false,
         });
+    };
+
+    let was_maximized = win.is_maximized().unwrap_or(false);
+    let cur_scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let cur_inner = win.inner_size().map_err(|e| e.to_string())?;
+    let cur_w = (cur_inner.width as f64 / cur_scale).round();
+    let cur_h = (cur_inner.height as f64 / cur_scale).round();
+    let cur_pos = win.outer_position().ok();
+
+    let prev_snapshot = WindowBoundsSnapshot {
+        x: cur_pos.map(|p| p.x),
+        y: cur_pos.map(|p| p.y),
+        width: cur_w,
+        height: cur_h,
+        maximized: was_maximized,
     };
 
     crate::commands::window_bounds::release_stuck_mouse_capture();
     if win.is_fullscreen().unwrap_or(false) {
         let _ = win.set_fullscreen(false);
     }
-    if win.is_maximized().unwrap_or(false) {
+    if was_maximized {
         let _ = win.unmaximize();
     }
 
-    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
-    let cur_inner = win.inner_size().map_err(|e| e.to_string())?;
-    let cur_w = (cur_inner.width as f64 / scale).round();
-    let cur_h = (cur_inner.height as f64 / scale).round();
+    let available: Vec<MonitorWorkRect> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            let a = m.work_area();
+            MonitorWorkRect {
+                x: a.position.x,
+                y: a.position.y,
+                w: a.size.width as i32,
+                h: a.size.height as i32,
+                scale: m.scale_factor().max(0.5),
+            }
+        })
+        .collect();
 
-    let monitor = win
+    let fallback_monitor = win
         .current_monitor()
         .ok()
         .flatten()
-        .or_else(|| app.primary_monitor().ok().flatten());
-    let (work_x, work_y, work_w_phys, work_h_phys) = monitor
+        .or_else(|| app.primary_monitor().ok().flatten())
         .map(|m| {
             let a = m.work_area();
-            (
-                a.position.x,
-                a.position.y,
-                a.size.width as i32,
-                a.size.height as i32,
-            )
+            MonitorWorkRect {
+                x: a.position.x,
+                y: a.position.y,
+                w: a.size.width as i32,
+                h: a.size.height as i32,
+                scale: m.scale_factor().max(0.5),
+            }
         })
-        .unwrap_or((0, 0, (1920.0 * scale) as i32, (1040.0 * scale) as i32));
+        .unwrap_or(MonitorWorkRect {
+            x: 0,
+            y: 0,
+            w: (1920.0 * cur_scale) as i32,
+            h: (1040.0 * cur_scale) as i32,
+            scale: cur_scale,
+        });
 
-    let work_w_log = (work_w_phys as f64 / scale).max(640.0);
-    let work_h_log = (work_h_phys as f64 / scale).max(480.0);
+    let matched_monitor = saved_bounds.as_ref().and_then(|sb| {
+        let (sx, sy) = (sb.x?, sb.y?);
+        // Probe slightly inside the saved top-left so edge-snapped windows match reliably
+        find_monitor_for_point(&available, sx + 32, sy + 32)
+            .or_else(|| find_monitor_for_point(&available, sx, sy))
+    });
 
-    let (next_w, next_h) = if target_companion {
-        (420.0_f64.min(work_w_log), cur_h.clamp(560.0, work_h_log))
-    } else {
-        let fw = saved_full_width.unwrap_or(1380.0);
-        let fh = saved_full_height.unwrap_or(860.0);
-        (fw.clamp(960.0, work_w_log), fh.clamp(620.0, work_h_log))
+    let (target_work, saved_matched) = match matched_monitor {
+        Some(m) => (m, true),
+        None => (fallback_monitor, false),
     };
+
+    let (next_w, next_h, target_x, target_y, should_maximize) = compute_target_window_placement(
+        target_companion,
+        saved_bounds.as_ref(),
+        target_work,
+        saved_matched,
+    );
 
     win.set_size(LogicalSize::new(next_w, next_h))
         .map_err(|e| e.to_string())?;
+    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
 
-    if let Ok(pos) = win.outer_position() {
-        let new_w_phys = (next_w * scale).round() as i32;
-        let new_h_phys = (next_h * scale).round() as i32;
-        let max_x = work_x + (work_w_phys - new_w_phys).max(0);
-        let max_y = work_y + (work_h_phys - new_h_phys).max(0);
-        let clamped_x = pos.x.clamp(work_x, max_x);
-        let clamped_y = pos.y.clamp(work_y, max_y);
-        if clamped_x != pos.x || clamped_y != pos.y {
-            let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
-        }
+    if should_maximize {
+        let _ = win.maximize();
     }
 
-    if target_companion {
-        Ok(WindowSizeSnapshot {
-            width: cur_w,
-            height: cur_h,
-        })
-    } else {
-        Ok(WindowSizeSnapshot {
-            width: next_w,
-            height: next_h,
-        })
-    }
+    Ok(prev_snapshot)
 }
 
 #[tauri::command]
@@ -307,4 +422,86 @@ pub async fn open_in_explorer(path: String) -> Result<(), String> {
     })
     .await
     .map_err(|e| format!("Explorer launcher task failed: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn primary_1080p() -> MonitorWorkRect {
+        MonitorWorkRect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1040,
+            scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn first_companion_switch_docks_right_edge() {
+        let (w, h, x, y, max) =
+            compute_target_window_placement(true, None, primary_1080p(), false);
+        assert_eq!(w, 420.0);
+        assert_eq!(h, 1040.0);
+        assert_eq!(x, 1500);
+        assert_eq!(y, 0);
+        assert!(!max);
+    }
+
+    #[test]
+    fn saved_companion_position_is_restored() {
+        let saved = WindowBoundsSnapshot {
+            x: Some(120),
+            y: Some(60),
+            width: 440.0,
+            height: 820.0,
+            maximized: false,
+        };
+        let (w, h, x, y, max) =
+            compute_target_window_placement(true, Some(&saved), primary_1080p(), true);
+        assert_eq!((w, h, x, y, max), (440.0, 820.0, 120, 60, false));
+    }
+
+    #[test]
+    fn saved_full_maximized_is_restored() {
+        let saved = WindowBoundsSnapshot {
+            x: Some(100),
+            y: Some(80),
+            width: 1400.0,
+            height: 900.0,
+            maximized: true,
+        };
+        let (w, h, x, y, max) =
+            compute_target_window_placement(false, Some(&saved), primary_1080p(), true);
+        assert_eq!((w, h, x, y, max), (1400.0, 900.0, 100, 80, true));
+    }
+
+    #[test]
+    fn disconnected_monitor_falls_back_safely_inside_active_monitor() {
+        let secondary = MonitorWorkRect {
+            x: 1920,
+            y: 0,
+            w: 1920,
+            h: 1040,
+            scale: 1.0,
+        };
+        assert!(find_monitor_for_point(&[primary_1080p()], 2200, 100).is_none());
+        assert!(find_monitor_for_point(&[primary_1080p(), secondary], 2200, 100).is_some());
+
+        let saved_on_disconnected = WindowBoundsSnapshot {
+            x: Some(2500),
+            y: Some(100),
+            width: 420.0,
+            height: 900.0,
+            maximized: false,
+        };
+        let (w, h, x, y, max) = compute_target_window_placement(
+            true,
+            Some(&saved_on_disconnected),
+            primary_1080p(),
+            false,
+        );
+        assert_eq!((w, h, x, y, max), (420.0, 900.0, 1500, 0, false));
+    }
 }

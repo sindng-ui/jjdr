@@ -39,12 +39,8 @@ import {
   formatUiZoomPercent,
 } from "../../utils/uiZoom";
 import {
-  readSavedFullWindowSize,
-  writeSavedFullWindowSize,
-} from "../../utils/companionLayout";
-import {
+  toggleCompanionWindowMode,
   windowSetAlwaysOnTop,
-  windowToggleCompanionSize,
 } from "../../services/tauriCompanionBridge";
 import { TopBarStatusCapsule } from "./TopBarStatusCapsule";
 import { AutoApproveTogglePill } from "./AutoApproveTogglePill";
@@ -99,15 +95,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const handleToggleCompanion = async () => {
     const targetCompanion = !companionMode;
     try {
-      if (targetCompanion) {
-        const prev = await windowToggleCompanionSize(true);
-        if (prev.width >= 960 && prev.height >= 620) {
-          writeSavedFullWindowSize(prev);
-        }
-      } else {
-        const saved = readSavedFullWindowSize();
-        await windowToggleCompanionSize(false, saved.width, saved.height);
-      }
+      await toggleCompanionWindowMode(targetCompanion);
     } catch {
       showToast("창 크기 전환 실패", "error");
     }
@@ -208,7 +196,10 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
     return (
       <header
         onPointerDown={handleHeaderPointerDown}
-        onDoubleClick={() => void handleToggleCompanion()}
+        onDoubleClick={(e) => {
+          if (e.button !== 0 || isInteractiveHeaderChild(e.target)) return;
+          void handleToggleCompanion();
+        }}
         className="h-11 px-3 flex items-center justify-between gap-2 shrink-0 select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -248,7 +239,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           <button
             type="button"
             onClick={() => void handleToggleCompanion()}
-            title="원래 크기로 확장"
+            title="원래 크기로 확장 (Ctrl+Shift+M)"
             className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-black/15 cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
@@ -595,8 +586,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           onClick={() => void handleToggleCompanion()}
           title={
             companionMode
-              ? "원래 크기로 확장"
-              : "슬림 컴패니언 레일로 축소 (420px)"
+              ? "원래 크기로 확장 (Ctrl+Shift+M)"
+              : "슬림 컴패니언 레일로 축소 (Ctrl+Shift+M)"
           }
           className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
           style={{ color: "var(--text-secondary)" }}

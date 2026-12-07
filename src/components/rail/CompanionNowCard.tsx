@@ -17,6 +17,7 @@ import { getWorkerPersona } from "../../utils/workerPersona";
 import { cardKeyForSession } from "../../utils/worktreeSessions";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { openExternalUrl, requestPreviewRefresh } from "../../services/tauriBridge";
+import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 import {
   buildReviewCommentFixPrompt,
   findWorktreeMatchForPr,
@@ -136,11 +137,38 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
         repoName,
       }
     );
+    const authoredList = useAppStore.getState().authoredReviews;
+    const matchedPr =
+      authoredList.find(
+        (entry) =>
+          entry.request.pr_number === topReviewAlert.prNumber &&
+          (entry.request.repo_url === topReviewAlert.repoUrl ||
+            entry.request.pr_url === topReviewAlert.prUrl ||
+            entry.request.head_branch === topReviewAlert.headBranch)
+      ) ??
+      authoredList.find(
+        (entry) =>
+          entry.request.pr_url === topReviewAlert.prUrl ||
+          entry.request.head_branch === topReviewAlert.headBranch
+      );
+    const matchedAssignment = matchedPr?.assignments.find(
+      (a) =>
+        a.reviewer_id.toLowerCase() === topReviewAlert.reviewerId.toLowerCase()
+    );
     ui.openQuickDispatch({
       projectId: match.projectId ?? undefined,
       worktreePath: match.worktreePath,
       initialPrompt: prompt,
       heading: `PR #${topReviewAlert.prNumber} 리뷰 코멘트 반영 (@${topReviewAlert.reviewerId})`,
+      reviewFixContext: {
+        repoUrl: matchedPr?.request.repo_url || topReviewAlert.repoUrl,
+        prNumber: topReviewAlert.prNumber,
+        prUrl: topReviewAlert.prUrl,
+        headBranch: topReviewAlert.headBranch,
+        baseHeadSha: matchedPr?.request.head_sha ?? "",
+        reviewerId: topReviewAlert.reviewerId,
+        modelTier: matchedAssignment?.requested_tier ?? undefined,
+      },
     });
     dismissReviewAlert(topReviewAlert.id);
   }, [topReviewAlert, dismissReviewAlert]);
@@ -274,6 +302,7 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
             onClick={() => {
               dismissReviewAlert(topReviewAlert.id);
               openZenReviews();
+              void toggleCompanionWindowMode(false).catch(() => {});
             }}
             className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
             style={{ color: "var(--text-secondary)" }}

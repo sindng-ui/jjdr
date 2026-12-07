@@ -27,6 +27,7 @@ import {
   updateTraySummary,
 } from "../services/tauriBridge";
 import { listenWorktreeBatchTeardownResult } from "../services/tauriMaintenanceBridge";
+import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import type { StateBatchPayload } from "../types/domain";
@@ -534,32 +535,53 @@ export function useHerdrSync() {
       }),
       listenOverlayOpenCard(({ card_key, address }) => {
         const ui = useUiStore.getState();
+        const expandIfCompanion = () => {
+          if (ui.companionMode) {
+            void toggleCompanionWindowMode(false).catch(() => {});
+          }
+        };
         if (card_key?.startsWith("__auto_review_timeout__:")) {
           if (ui.autoReviewTimeoutAlerts.length === 0) {
             if (address) {
-              ui.setViewMode("radar");
+              if (ui.viewMode !== "radar") ui.setViewMode("radar");
               ui.setSelectedAddress(address);
               ui.setAttachedAddress(address);
+              ui.setTerminalDrawerOpen(true);
               ui.requestTerminalFocus();
             } else {
               ui.openZenReviews();
             }
           }
+          expandIfCompanion();
           return;
         }
         if (card_key?.startsWith("__review_comment__:")) {
           if (ui.reviewCommentAlerts.length === 0) {
             ui.openZenReviews();
+            expandIfCompanion();
           }
           return;
         }
-        if (card_key && card_key !== "__preview__") {
-          ui.setSelectedCardKey(card_key);
-        }
         if (address) {
+          if (ui.viewMode === "reviews" || ui.companionMode) {
+            if (ui.viewMode !== "radar") ui.setViewMode("radar");
+          }
+          if (card_key && card_key !== "__preview__") {
+            ui.setSelectedCardKey(card_key);
+          }
           ui.setSelectedAddress(address);
           ui.setAttachedAddress(address);
+          ui.setTerminalDrawerOpen(true);
           ui.requestTerminalFocus();
+          expandIfCompanion();
+          return;
+        }
+        if (card_key && card_key !== "__preview__") {
+          if (ui.viewMode === "reviews") {
+            ui.setViewMode("radar");
+          }
+          ui.setSelectedCardKey(card_key);
+          expandIfCompanion();
         }
       }),
       listenWorktreeTeardownResult((ev) => {

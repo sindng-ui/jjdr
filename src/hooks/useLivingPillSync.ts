@@ -116,6 +116,17 @@ export function useLivingPillSync(): void {
         return;
       }
 
+      if (ui.companionMode && ui.alwaysOnTop) {
+        clearThrottle();
+        const wasShown = lastSigRef.current !== null;
+        lastSigRef.current = null;
+        lastPreSigRef.current = null;
+        if (wasShown) {
+          void hideBgOverlay(false).catch(() => {});
+        }
+        return;
+      }
+
       if (sessionHiddenRef.current) {
         return;
       }
@@ -244,8 +255,11 @@ export function useLivingPillSync(): void {
       theme: initApp.settings.theme,
       lowPower: initApp.settings.low_power_animations ?? false,
     };
-    let prevBg = useUiStore.getState().mainInBackground;
-    let prevTimeouts = useUiStore.getState().autoReviewTimeoutAlerts;
+    const initUi = useUiStore.getState();
+    let prevBg = initUi.mainInBackground;
+    let prevTimeouts = initUi.autoReviewTimeoutAlerts;
+    let prevCompanion = initUi.companionMode;
+    let prevAlwaysOnTop = initUi.alwaysOnTop;
 
     syncNow(false);
 
@@ -283,12 +297,16 @@ export function useLivingPillSync(): void {
     const unsubUi = useUiStore.subscribe((ui) => {
       if (
         ui.mainInBackground === prevBg &&
-        ui.autoReviewTimeoutAlerts === prevTimeouts
+        ui.autoReviewTimeoutAlerts === prevTimeouts &&
+        ui.companionMode === prevCompanion &&
+        ui.alwaysOnTop === prevAlwaysOnTop
       ) {
         return;
       }
       prevBg = ui.mainInBackground;
       prevTimeouts = ui.autoReviewTimeoutAlerts;
+      prevCompanion = ui.companionMode;
+      prevAlwaysOnTop = ui.alwaysOnTop;
       if (!(useAppStore.getState().settings.bg_overlay_enabled ?? false)) {
         return;
       }

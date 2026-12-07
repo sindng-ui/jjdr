@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useUiStore } from "../../store/useUiStore";
 import { openExternalUrl } from "../../services/tauriBridge";
+import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 
 function formatElapsedKorean(elapsedMs: number): string {
@@ -56,7 +57,11 @@ export const AutoReviewTimeoutAlertModal = React.memo(
       if (current.terminalAddress) {
         ui.setSelectedAddress(current.terminalAddress);
         ui.setAttachedAddress(current.terminalAddress);
+        ui.setTerminalDrawerOpen(true);
         ui.requestTerminalFocus();
+      }
+      if (ui.companionMode) {
+        void toggleCompanionWindowMode(false).catch(() => {});
       }
       dismissAlert(current.id);
     }, [current, dismissAlert]);
@@ -71,6 +76,9 @@ export const AutoReviewTimeoutAlertModal = React.memo(
     const handleOpenReviews = useCallback(() => {
       if (!current) return;
       openZenReviews();
+      if (useUiStore.getState().companionMode) {
+        void toggleCompanionWindowMode(false).catch(() => {});
+      }
       dismissAlert(current.id);
     }, [current, openZenReviews, dismissAlert]);
 

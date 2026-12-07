@@ -5,8 +5,7 @@ import {
   setUiZoom,
   windowToggleMaximize,
 } from "../services/tauriBridge";
-import { windowToggleCompanionSize } from "../services/tauriCompanionBridge";
-import { readSavedFullWindowSize } from "../utils/companionLayout";
+import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import {
   DEFAULT_UI_ZOOM,
   formatUiZoomPercent,
@@ -341,9 +340,21 @@ export function useGlobalShortcuts() {
         }
       }
 
-      // 3d. Ctrl+Shift+D (Zen Inbox <-> Dispatch) & Ctrl+Shift+F (Top-level Workspace Text/Regex Search)
+      const expandIfCompanion = () => {
+        if (!ui.companionMode) return;
+        void toggleCompanionWindowMode(false).catch(() => {});
+      };
+
+      // 3d. Ctrl+Shift+M (Companion <-> Full), Ctrl+Shift+D (Zen Inbox <-> Dispatch) & Ctrl+Shift+F (Top-level Workspace Text/Regex Search)
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey) {
         const k = e.key.toLowerCase();
+        if (k === "m" || e.code === "KeyM") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.repeat) return;
+          void toggleCompanionWindowMode(!ui.companionMode).catch(() => {});
+          return;
+        }
         if (k === "f" || e.code === "KeyF") {
           e.preventDefault();
           e.stopPropagation();
@@ -358,7 +369,9 @@ export function useGlobalShortcuts() {
               return;
             }
           }
-          ui.setWorkspaceSearchOpen(!ui.workspaceSearchOpen);
+          const opening = !ui.workspaceSearchOpen;
+          ui.setWorkspaceSearchOpen(opening);
+          if (opening) expandIfCompanion();
           return;
         }
         if (k === "r" || e.code === "KeyR") {
@@ -369,6 +382,7 @@ export function useGlobalShortcuts() {
           } else {
             ui.openZenReviews();
           }
+          expandIfCompanion();
           return;
         }
         if (k === "d" || e.code === "KeyD") {
@@ -382,6 +396,7 @@ export function useGlobalShortcuts() {
           } else {
             ui.openZenDispatch();
           }
+          expandIfCompanion();
           return;
         }
       }
@@ -392,6 +407,12 @@ export function useGlobalShortcuts() {
         if (k === "n" || e.code === "KeyN") {
           e.preventDefault();
           e.stopPropagation();
+          if (ui.companionMode) {
+            if (ui.viewMode !== "radar") ui.setViewMode("radar");
+            jumpToNextActionable();
+            expandIfCompanion();
+            return;
+          }
           if (ui.viewMode === "zen") {
             ui.requestZenSkip();
           } else {
@@ -445,22 +466,18 @@ export function useGlobalShortcuts() {
         if (k === "p" || e.code === "KeyP") {
           e.preventDefault();
           e.stopPropagation();
-          ui.setQuickFileOpen(!ui.quickFileOpen);
+          const opening = !ui.quickFileOpen;
+          ui.setQuickFileOpen(opening);
+          if (opening) expandIfCompanion();
           return;
         }
         if (k === "m" || e.code === "KeyM") {
           e.preventDefault();
           e.stopPropagation();
           ui.toggleViewMode();
+          expandIfCompanion();
           return;
         }
-        const expandIfCompanion = () => {
-          if (!ui.companionMode) return;
-          const saved = readSavedFullWindowSize();
-          void windowToggleCompanionSize(false, saved.width, saved.height).catch(
-            () => {}
-          );
-        };
         if (k === "1" || e.code === "Digit1") {
           e.preventDefault();
           e.stopPropagation();
