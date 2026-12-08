@@ -1,5 +1,6 @@
 pub mod author;
 pub mod baseline;
+pub mod comment_footer;
 pub mod completion;
 pub mod diagnostics;
 pub mod disk_io;

@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  Code2,
-  ExternalLink,
   FileSearch,
   FolderGit2,
   Loader2,
@@ -18,6 +16,11 @@ import {
 } from "../../services/tauriBridge";
 import type { WorkspaceTextMatch } from "../../types/domain";
 import { normalizePath } from "../../workers/dashboardLogic";
+import {
+  joinFsPath,
+  type WorkspaceSearchHighlightOptions,
+} from "../../utils/workspaceSearch";
+import { WorkspaceSearchRow } from "./workspaceSearch/WorkspaceSearchRow";
 
 interface SearchScope {
   projectId: string;
@@ -25,13 +28,6 @@ interface SearchScope {
   repoPath: string;
   worktreePath: string;
   branch: string;
-}
-
-function joinFsPath(root: string, rel: string): string {
-  const cleanRoot = root.replace(/[\\/]+$/, "");
-  const cleanRel = rel.replace(/^[/\\]+/, "");
-  const sep = cleanRoot.includes("\\") ? "\\" : "/";
-  return `${cleanRoot}${sep}${cleanRel.replace(/\//g, sep)}`;
 }
 
 export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
@@ -210,6 +206,7 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
           setElapsedMs(res.elapsed_ms);
           setRegexError(res.regex_error ?? null);
           setActiveIdx(0);
+          listRef.current?.scrollTo({ top: 0 });
         })
         .catch((err) => {
           if (gen !== reqGenRef.current) return;
@@ -230,6 +227,10 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     estimateSize: () => 52,
     overscan: 8,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [matches, rowVirtualizer]);
 
   useEffect(() => {
     if (matches.length === 0) return;
@@ -277,6 +278,11 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     [activeScope, setOpen, showToast]
   );
 
+  const searchOpts = useMemo<WorkspaceSearchHighlightOptions>(
+    () => ({ useRegex, caseSensitive, wholeWord }),
+    [useRegex, caseSensitive, wholeWord]
+  );
+
   if (!open) return null;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -314,12 +320,12 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
       className="fixed inset-0 z-[60] flex items-start justify-center pt-16 px-4"
       style={{ background: "var(--modal-overlay)" }}
     >
+      {/* Explicit height (`h-[min(76vh,680px)]`) guarantees non-zero viewport height for @tanstack/react-virtual */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="jjdr-modal w-full max-w-3xl rounded-[22px] overflow-hidden flex flex-col"
-        style={{ maxHeight: "76vh" }}
+        className="jjdr-modal w-full max-w-3xl h-[min(76vh,680px)] rounded-[22px] overflow-hidden flex flex-col"
       >
-        {/* Top Scope Strip (same UX grammar as Ctrl+P QuickFileModal) */}
+        {/* Top Scope Strip */}
         <div
           className="px-4 py-2 flex items-center justify-between gap-2 text-[11px] shrink-0"
           style={{
@@ -494,6 +500,13 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
             >
               선택된 프로젝트/워크트리 전체에서 텍스트 또는 정규식을 검색합니다.
             </div>
+          ) : loading && matches.length === 0 ? (
+            <div
+              className="py-12 text-center text-xs"
+              style={{ color: "var(--text-muted)" }}
+            >
+              워크스페이스에서 검색 중...
+            </div>
           ) : matches.length === 0 && !loading && !regexError ? (
             <div
               className="py-12 text-center text-xs"
@@ -513,71 +526,20 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
                 const idx = vRow.index;
                 const m = matches[idx];
                 if (!m) return null;
-                const active = idx === activeIdx;
                 return (
-                  <div
+                  <WorkspaceSearchRow
                     key={`${m.relative_path}:${m.line}:${m.col}:${idx}`}
-                    data-ws-idx={idx}
-                    onMouseEnter={() => setActiveIdx(idx)}
-                    onClick={() => void openMatch(m, false)}
-                    className="px-4 py-2 flex items-center justify-between gap-3 cursor-pointer"
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      height: `${vRow.size}px`,
-                      transform: `translateY(${vRow.start}px)`,
-                      background: active ? "var(--accent-soft)" : "transparent",
-                      borderBottom: "1px solid rgba(255, 255, 255, 0.05)",
-                    }}
-                  >
-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="text-xs font-mono-code font-semibold truncate"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          {m.relative_path}
-                        </span>
-                        <span
-                          className="text-[11px] font-mono-code tabular-nums shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          :{m.line}
-                        </span>
-                      </div>
-                      <div
-                        className="text-[11.5px] font-mono-code truncate"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {m.line_text}
-                      </div>
-                    </div>
-                    <div
-                      className="flex items-center gap-1 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void openMatchInVsCode(m)}
-                        title={`VS Code에서 열기 (${m.line}번 줄)`}
-                        className="jjdr-pill p-1.5 rounded-full cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        <Code2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void openMatch(m, true)}
-                        title="기본 앱으로 열기 (Shift+Enter)"
-                        className="jjdr-pill p-1.5 rounded-full cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                    match={m}
+                    index={idx}
+                    isActive={idx === activeIdx}
+                    size={vRow.size}
+                    start={vRow.start}
+                    query={query}
+                    searchOpts={searchOpts}
+                    onHover={setActiveIdx}
+                    onOpen={openMatch}
+                    onOpenVsCode={openMatchInVsCode}
+                  />
                 );
               })}
             </div>

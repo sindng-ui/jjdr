@@ -19,13 +19,17 @@ use crate::git::inspect::run_git;
 #[cfg(not(test))]
 use crate::store::team_settings::ReviewModelTier;
 #[cfg(not(test))]
+use crate::team::comment_footer::{
+    append_footer_to_local_report_file, append_review_meta_footer, build_review_duration_footer,
+};
+#[cfg(not(test))]
 use crate::team::completion::{
-    classify_terminal_outcome, compute_idle_gh_backoff_secs, has_gh_issue_comment_evidence,
-    has_gh_review_evidence, TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS,
+    classify_terminal_outcome, compute_idle_gh_backoff_secs, find_latest_gh_issue_comment_evidence,
+    find_latest_gh_review_evidence, TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS,
     ZOMBIE_MISSING_TERMINAL_SECS,
 };
 #[cfg(not(test))]
-use crate::team::github_api::EtagFetch;
+use crate::team::github_api::{parse_rfc3339_ms, EtagFetch};
 #[cfg(not(test))]
 use crate::team::jobs::{count_queued_jobs, AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
@@ -38,6 +42,31 @@ use crate::team::reject::{
 };
 #[cfg(not(test))]
 use crate::team::report_archive::report_file_is_substantive_async;
+
+#[cfg(not(test))]
+enum MatchedGhEvidence {
+    Review {
+        id: u64,
+        body: String,
+        timestamp_ms: Option<i64>,
+    },
+    IssueComment {
+        id: u64,
+        body: String,
+        timestamp_ms: Option<i64>,
+    },
+}
+
+#[cfg(not(test))]
+impl MatchedGhEvidence {
+    fn timestamp_ms(&self) -> Option<i64> {
+        match self {
+            Self::Review { timestamp_ms, .. } | Self::IssueComment { timestamp_ms, .. } => {
+                *timestamp_ms
+            }
+        }
+    }
+}
 
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
@@ -81,7 +110,8 @@ impl AutoReviewOrchestrator {
                     }
                     let report_ok =
                         report_file_is_substantive_async(job.report_path.as_deref()).await;
-                    let gh_ok = self.check_github_review_evidence(&job, &team).await;
+                    let matched_gh = self.check_github_review_evidence(&job, &team).await;
+                    let gh_ok = matched_gh.is_some();
                     if report_ok || gh_ok {
                         let evidence = match (gh_ok, report_ok) {
                             (true, true) => "gh_and_md",
@@ -101,8 +131,16 @@ impl AutoReviewOrchestrator {
                             evidence,
                             Some("터미널 연결 유실 후 리뷰 산출물 확인되어 완료 복구".to_string()),
                         );
-                        self.mark_job_verified_complete(app, &job, evidence, false, None, &team)
-                            .await;
+                        self.mark_job_verified_complete(
+                            app,
+                            &job,
+                            evidence,
+                            false,
+                            None,
+                            matched_gh,
+                            &team,
+                        )
+                        .await;
                     } else {
                         let msg =
                             "리뷰 터미널 세션 연결이 유실되었습니다 (산출물 없음).".to_string();
@@ -226,7 +264,8 @@ impl AutoReviewOrchestrator {
             }
 
             // One-shot GitHub verification ONLY at completion transition (zero cost while running)
-            let gh_ok = self.check_github_review_evidence(&job, &team).await;
+            let matched_gh = self.check_github_review_evidence(&job, &team).await;
+            let gh_ok = matched_gh.is_some();
             if is_idle_report_probe {
                 if gh_ok {
                     if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
@@ -246,6 +285,7 @@ impl AutoReviewOrchestrator {
                         "gh_and_md",
                         true,
                         None,
+                        matched_gh,
                         &team,
                     )
                     .await;
@@ -297,6 +337,7 @@ impl AutoReviewOrchestrator {
                         evidence,
                         allow_immediate_ack,
                         warning,
+                        matched_gh,
                         &team,
                     )
                     .await;
@@ -349,10 +390,8 @@ impl AutoReviewOrchestrator {
         &self,
         job: &AutoReviewJob,
         team: &crate::store::team_settings::TeamOrchestrationSettings,
-    ) -> bool {
-        let Some(my_id) = self.resolve_effective_github_id(team).await else {
-            return false;
-        };
+    ) -> Option<MatchedGhEvidence> {
+        let my_id = self.resolve_effective_github_id(team).await?;
         let since_ms = job.created_ms;
 
         if let Ok(EtagFetch::Modified(reviews)) = self
@@ -360,8 +399,14 @@ impl AutoReviewOrchestrator {
             .fetch_pr_reviews_with_etag(&job.repo_url, job.pr_number, false)
             .await
         {
-            if has_gh_review_evidence(&reviews, &my_id, &job.head_sha, since_ms) {
-                return true;
+            if let Some(rev) =
+                find_latest_gh_review_evidence(&reviews, &my_id, &job.head_sha, since_ms)
+            {
+                return Some(MatchedGhEvidence::Review {
+                    id: rev.id,
+                    body: rev.body.clone().unwrap_or_default(),
+                    timestamp_ms: rev.submitted_at.as_deref().and_then(parse_rfc3339_ms),
+                });
             }
         }
 
@@ -370,14 +415,71 @@ impl AutoReviewOrchestrator {
             .fetch_pr_issue_comments(&job.repo_url, job.pr_number)
             .await
         {
-            if has_gh_issue_comment_evidence(&comments, &my_id, since_ms) {
-                return true;
+            if let Some(cmt) = find_latest_gh_issue_comment_evidence(&comments, &my_id, since_ms) {
+                return Some(MatchedGhEvidence::IssueComment {
+                    id: cmt.id,
+                    body: cmt.body.clone().unwrap_or_default(),
+                    timestamp_ms: parse_rfc3339_ms(&cmt.updated_at)
+                        .or_else(|| parse_rfc3339_ms(&cmt.created_at)),
+                });
             }
         }
 
-        false
+        None
     }
 
+    async fn attach_duration_footer_best_effort(
+        &self,
+        job: &AutoReviewJob,
+        duration_ms: i64,
+        matched_gh: Option<MatchedGhEvidence>,
+    ) {
+        let footer = build_review_duration_footer(job, duration_ms);
+        if let Some(report_path) = job.report_path.clone() {
+            let footer_local = footer.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                append_footer_to_local_report_file(Some(&report_path), &footer_local);
+            })
+            .await;
+        }
+
+        let Some(gh) = matched_gh else {
+            return;
+        };
+        match gh {
+            MatchedGhEvidence::Review { id, body, .. } if id > 0 => {
+                if let Some(next_body) = append_review_meta_footer(&body, &footer) {
+                    if let Err(err) = self
+                        .api
+                        .update_pr_review_body(&job.repo_url, job.pr_number, id, &next_body)
+                        .await
+                    {
+                        warn!(
+                            "Failed to append review duration footer to PR #{} review {}: {}",
+                            job.pr_number, id, err
+                        );
+                    }
+                }
+            }
+            MatchedGhEvidence::IssueComment { id, body, .. } if id > 0 => {
+                if let Some(next_body) = append_review_meta_footer(&body, &footer) {
+                    if let Err(err) = self
+                        .api
+                        .update_issue_comment_body(&job.repo_url, id, &next_body)
+                        .await
+                    {
+                        warn!(
+                            "Failed to append review duration footer to PR #{} issue comment {}: {}",
+                            job.pr_number, id, err
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn mark_job_verified_complete(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -385,18 +487,32 @@ impl AutoReviewOrchestrator {
         evidence: &str,
         allow_immediate_ack: bool,
         warning: Option<String>,
+        matched_gh: Option<MatchedGhEvidence>,
         team: &crate::store::team_settings::TeamOrchestrationSettings,
     ) {
+        let now_ms = Utc::now().timestamp_millis();
+        let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
+        let end_ms = matched_gh
+            .as_ref()
+            .and_then(MatchedGhEvidence::timestamp_ms)
+            .filter(|&ts| ts >= start_ms)
+            .unwrap_or(now_ms);
+        let duration_ms = (end_ms - start_ms).max(1_000);
+
         let mut updated = job.clone();
         updated.phase = AutoReviewJobPhase::ReadyForAck;
         updated.review_verified = Some(true);
         updated.completion_evidence = Some(evidence.to_string());
         updated.last_error = warning;
-        updated.updated_ms = Utc::now().timestamp_millis();
+        updated.review_duration_ms = Some(duration_ms);
+        updated.updated_ms = now_ms;
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(updated.clone());
         }
         self.emit_jobs(app);
+
+        self.attach_duration_footer_best_effort(&updated, duration_ms, matched_gh)
+            .await;
 
         if allow_immediate_ack && team.ack_teardown_mode == "immediate" {
             self.ack_job(app, &updated.request_id).await;

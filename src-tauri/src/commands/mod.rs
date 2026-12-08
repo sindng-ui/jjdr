@@ -10,4 +10,5 @@ pub mod team_author;
 pub mod terminals;
 pub mod update;
 pub mod window_bounds;
+pub mod workspace_search;
 pub mod worktrees;

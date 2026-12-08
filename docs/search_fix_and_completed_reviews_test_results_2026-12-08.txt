@@ -1,0 +1,46 @@
+JJDR 검증 결과 리포트 (2026-12-08)
+====================================
+대상 작업:
+1) Ctrl+Shift+F 워크스페이스 검색 버그 근본 수정 & 500줄 초과 파일 분리
+2) 자동 리뷰 완료 시 소요시간 GitHub PR 코멘트 / 로컬 MD 자동 첨부
+3) Reviews 탭 Incoming Auto-Reviews Completed 고도화 (추가 아이디어 1~4 포함)
+
+1. Rust 백엔드 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+- 결과: PASS — 214 passed, 0 failed, 0 ignored (4.99s)
+- 신규 포함 테스트:
+  * `commands::workspace_search::tests::parses_git_grep_lines_with_colons_and_quotes`
+  * `commands::workspace_search::tests::detects_pcre_and_cleans_windows_prefix`
+  * `commands::workspace_search::tests::search_workspace_text_finds_plain_word_and_pcre_matches_in_temp_dir`
+  * `team::comment_footer::tests::formats_korean_duration_across_units`
+  * `team::comment_footer::tests::builds_footer_and_appends_idempotently`
+
+2. 성능 계약 가드레일 (`npm run check:perf`)
+- 결과: PASS — 6 files / 38 passed (1.39s)
+- 검증 항목: Zero-Blur, 전 파일 900줄 이하 상한, store 전체 맵 구독 금지, FE/BE 상수 일치, idle 애니메이션 정지
+
+3. APP_MAP 무결성 검증 (`npm run check:map`)
+- 결과: PASS — 310 mapped entries verified (150줄 / 30KB 상한 모두 충족)
+
+4. 프론트엔드 단위 테스트 (`Vitest`)
+- 신규/연관 스위트 (`npx vitest run src/utils/workspaceSearch.test.ts src/utils/incomingCompletedFilter.test.ts src/utils/zenReviews.test.ts src/utils/teamReviews.test.ts`):
+  PASS — 4 files / 17 passed (784ms)
+- 전체 스위트 (`npm run test`):
+  57 files / 263 passed, 1 failed (`src/utils/markdownRenderer.test.ts` — 기존 워크스페이스 `node_modules` 내 `dompurify` 미설치/빈 폴더로 인한 환경 이슈, 작업 전 기준선과 동일)
+
+5. TypeScript / Vite 빌드 점검
+- `npx tsc --noEmit --types node,react,react-dom`: 신규·수정 파일 에러 0건 (기존 `markdownRenderer.ts` / `MermaidBlock.tsx`의 `dompurify` / `marked` / `mermaid` 미설치 에러만 존재)
+- `npx vite build`: 1,748 modules transformed 후 `dompurify` import 미해석으로 실패 (로컬 `npm install` 복구 필요)
+
+6. 주요 파일 줄 수 점검 (900줄 상한 전 파일 준수)
+- `src-tauri/src/commands/files.rs`: 875줄 -> 359줄 (리팩토링 완료)
+- `src-tauri/src/commands/workspace_search.rs`: 652줄
+- `src-tauri/src/team/comment_footer.rs`: 157줄
+- `src-tauri/src/team/monitor.rs`: 623줄
+- `src/components/modals/WorkspaceSearchModal.tsx`: 606줄 -> 568줄
+- `src/components/modals/workspaceSearch/WorkspaceSearchRow.tsx`: 118줄
+- `src/utils/workspaceSearch.ts`: 79줄
+- `src/utils/incomingCompletedFilter.ts`: 508줄
+- `src/components/zen/ZenIncomingCompletedToolbar.tsx`: 384줄
+- `src/components/zen/ZenIncomingCompletedGroups.tsx`: 393줄
+- `src/components/zen/ZenIncomingReviewsColumn.tsx`: 444줄
+- `src/components/zen/ZenIncomingReviewCard.tsx`: 356줄

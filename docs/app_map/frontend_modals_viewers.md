@@ -12,7 +12,9 @@
 | :--- | :--- | :--- |
 | `src/components/modals/CommandPalette.tsx` | `Ctrl+K` 통합 커맨드 팔레트 (`Workspace Text / Regex Search` 진입 포함) | `CommandPalette` |
 | `src/components/modals/QuickFileModal.tsx` | `Ctrl+P` 빠른 파일 검색 전용 모달 (Rust Shared Base+Delta + Fuzzy/Glob(`*.cpp`)/Regex(`.*`, `Alt+R`), Settings `symbol_index_enabled` ON 시 현재 활성 프로젝트 1개만 백그라운드 심볼 인덱싱 Lazy 시동 및 진행 배지 표시, `Enter`: 내장 MD/코드 뷰어 / `Shift+Enter`: 기본 앱) | `QuickFileModal` |
-| `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`Ctrl+P`와 동일 레벨 스코프 드랍다운, 원시 `activeRootPath` 의존성 격리, `@tanstack/react-virtual` 결과 가상 스크롤, `git grep` + PCRE 폴백 검색, 결과 클릭 시 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
+| `src/utils/workspaceSearch.ts` | `WorkspaceSearchModal` 공용 경로 결합 및 안전 매치 세그먼트 하이라이트 분할 유틸 (+ `workspaceSearch.test.ts`) | `joinFsPath`, `splitHighlightSegments`, `WorkspaceHighlightSegment`, `WorkspaceSearchHighlightOptions` |
+| `src/components/modals/workspaceSearch/WorkspaceSearchRow.tsx` | `WorkspaceSearchModal` 분리 가상 스크롤 결과 행 컴포넌트 (매치 키워드 하이라이트, CodeViewer/VS Code/기본 앱 점프, `React.memo`, Zero-Blur) | `WorkspaceSearchRow` |
+| `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`h-[min(76vh,680px)]` 확정 뷰포트 높이, `Ctrl+P`와 동일 레벨 스코프 드랍다운, 원시 `activeRootPath` 의존성 격리, `@tanstack/react-virtual` 결과 가상 스크롤, `workspace_search.rs` 연동, 결과 클릭 시 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
 | `src/components/modals/ProjectDefaultsSection.tsx` | 프로젝트 모달 기본 AI CLI·그룹 선택 섹션 | `ProjectDefaultsSection` |
 | `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드) 섹션 | `ProjectAdvancedSection` |
 | `src/components/modals/ProjectModal.tsx` | Git 프로젝트 등록/수정 모달 (폴더 자동 분석 + **Git 브랜치 드랍다운 선택** + 기본 AI + 그룹) | `ProjectModal` |

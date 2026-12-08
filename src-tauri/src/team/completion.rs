@@ -52,6 +52,52 @@ pub fn extract_error_snippet(status_msg: Option<&str>, preview_lines: &[String])
         .map(|l| l.trim().chars().take(180).collect())
 }
 
+/// Returns the latest GitHub PR review submitted by `my_github_id` on `head_sha` at/after `since_ms`
+/// (or any substantive review on `head_sha` when `since_ms <= 0`).
+pub fn find_latest_gh_review_evidence<'a>(
+    reviews: &'a [GhRestReview],
+    my_github_id: &str,
+    head_sha: &str,
+    since_ms: i64,
+) -> Option<&'a GhRestReview> {
+    let my_norm = normalize_github_id(my_github_id)?;
+    let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
+    reviews
+        .iter()
+        .filter_map(|r| {
+            let same_user = r
+                .user
+                .as_ref()
+                .and_then(|u| normalize_github_id(&u.login))
+                .as_deref()
+                == Some(my_norm.as_str());
+            let substantive = matches!(
+                r.state.trim().to_ascii_uppercase().as_str(),
+                "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"
+            );
+            if !same_user || !substantive {
+                return None;
+            }
+            let same_sha = r
+                .commit_id
+                .as_deref()
+                .map(|c| c.eq_ignore_ascii_case(head_sha))
+                .unwrap_or(false);
+            let ts = r
+                .submitted_at
+                .as_deref()
+                .and_then(parse_rfc3339_ms)
+                .unwrap_or(0);
+            if same_sha && (since_ms <= 0 || ts >= floor_ms) {
+                Some((ts, r))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(ts, _)| *ts)
+        .map(|(_, r)| r)
+}
+
 /// Returns true if `my_github_id` submitted a GitHub PR review on `head_sha` at/after `since_ms`
 /// (or any substantive review on `head_sha` when `since_ms <= 0`).
 pub fn has_gh_review_evidence(
@@ -60,37 +106,40 @@ pub fn has_gh_review_evidence(
     head_sha: &str,
     since_ms: i64,
 ) -> bool {
-    let Some(my_norm) = normalize_github_id(my_github_id) else {
-        return false;
-    };
+    find_latest_gh_review_evidence(reviews, my_github_id, head_sha, since_ms).is_some()
+}
+
+/// Returns the latest PR issue comment (`gh pr comment`) posted by `my_github_id` at/after `since_ms`.
+pub fn find_latest_gh_issue_comment_evidence<'a>(
+    comments: &'a [GhRestIssueComment],
+    my_github_id: &str,
+    since_ms: i64,
+) -> Option<&'a GhRestIssueComment> {
+    let my_norm = normalize_github_id(my_github_id)?;
     let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
-    reviews.iter().any(|r| {
-        let same_user = r
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .as_deref()
-            == Some(my_norm.as_str());
-        let substantive = matches!(
-            r.state.trim().to_ascii_uppercase().as_str(),
-            "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"
-        );
-        if !same_user || !substantive {
-            return false;
-        }
-        let same_sha = r
-            .commit_id
-            .as_deref()
-            .map(|c| c.eq_ignore_ascii_case(head_sha))
-            .unwrap_or(false);
-        let recent = r
-            .submitted_at
-            .as_deref()
-            .and_then(parse_rfc3339_ms)
-            .map(|ts| ts >= floor_ms)
-            .unwrap_or(false);
-        same_sha && (since_ms <= 0 || recent)
-    })
+    comments
+        .iter()
+        .filter_map(|c| {
+            let same_user = c
+                .user
+                .as_ref()
+                .and_then(|u| normalize_github_id(&u.login))
+                .as_deref()
+                == Some(my_norm.as_str());
+            if !same_user {
+                return None;
+            }
+            let ts = parse_rfc3339_ms(&c.updated_at)
+                .or_else(|| parse_rfc3339_ms(&c.created_at))
+                .unwrap_or(0);
+            if ts >= floor_ms {
+                Some((ts, c))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(ts, _)| *ts)
+        .map(|(_, c)| c)
 }
 
 /// Returns true if `my_github_id` posted a PR issue comment (`gh pr comment`) at/after `since_ms`.
@@ -99,25 +148,7 @@ pub fn has_gh_issue_comment_evidence(
     my_github_id: &str,
     since_ms: i64,
 ) -> bool {
-    let Some(my_norm) = normalize_github_id(my_github_id) else {
-        return false;
-    };
-    let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
-    comments.iter().any(|c| {
-        let same_user = c
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .as_deref()
-            == Some(my_norm.as_str());
-        if !same_user {
-            return false;
-        }
-        let ts = parse_rfc3339_ms(&c.updated_at)
-            .or_else(|| parse_rfc3339_ms(&c.created_at))
-            .unwrap_or(0);
-        ts >= floor_ms
-    })
+    find_latest_gh_issue_comment_evidence(comments, my_github_id, since_ms).is_some()
 }
 
 /// Pure verifier preventing "ghost completions" where an AI CLI exits or goes idle without
@@ -328,12 +359,14 @@ mod tests {
     fn matches_github_review_and_issue_comment_evidence_by_timestamp() {
         let base_ms = parse_rfc3339_ms("2026-12-02T10:00:00Z").unwrap();
         let reviews = vec![GhRestReview {
+            id: 1,
             user: Some(GhRestUser {
                 login: "bob".into(),
                 name: None,
                 avatar_url: None,
             }),
             state: "COMMENTED".into(),
+            body: None,
             commit_id: Some("sha_v1".into()),
             submitted_at: Some("2026-12-02T10:02:00Z".into()),
         }];
@@ -346,11 +379,13 @@ mod tests {
         ));
 
         let comments = vec![GhRestIssueComment {
+            id: 2,
             user: Some(GhRestUser {
                 login: "bob".into(),
                 name: None,
                 avatar_url: None,
             }),
+            body: None,
             created_at: "2026-12-02T10:03:00Z".into(),
             updated_at: "2026-12-02T10:03:00Z".into(),
         }];

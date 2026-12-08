@@ -157,6 +157,85 @@ impl GithubApiClient {
         Ok(())
     }
 
+    pub async fn update_pr_review_body(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+        review_id: u64,
+        body: &str,
+    ) -> Result<(), String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let url = format!(
+            "{}/repos/{}/{}/pulls/{}/reviews/{}",
+            base, owner, repo, pr_number, review_id
+        );
+        let token = self.resolve_token(&host).await?;
+        let resp = self
+            .http_client()
+            .put(&url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "body": body }))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to update PR review body: {}", e))?;
+
+        self.update_rate_limit_headers(resp.headers());
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "GitHub HTTP {} updating PR review {}: {}",
+                code,
+                review_id,
+                text.chars().take(180).collect::<String>()
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn update_issue_comment_body(
+        &self,
+        norm_repo: &str,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<(), String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let url = format!(
+            "{}/repos/{}/{}/issues/comments/{}",
+            base, owner, repo, comment_id
+        );
+        let token = self.resolve_token(&host).await?;
+        let resp = self
+            .http_client()
+            .patch(&url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "body": body }))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to update PR issue comment body: {}", e))?;
+
+        self.update_rate_limit_headers(resp.headers());
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "GitHub HTTP {} updating issue comment {}: {}",
+                code,
+                comment_id,
+                text.chars().take(180).collect::<String>()
+            ));
+        }
+        Ok(())
+    }
+
     /// 1-click connection diagnostic from Settings modal: checks token + `/user` + rate limit.
     pub async fn test_connection(
         &self,

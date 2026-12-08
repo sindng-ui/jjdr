@@ -217,12 +217,14 @@ mod tests {
         submitted_at: Option<&str>,
     ) -> GhRestReview {
         GhRestReview {
+            id: 0,
             user: Some(GhRestUser {
                 login: login.into(),
                 name: None,
                 avatar_url: None,
             }),
             state: state.into(),
+            body: None,
             commit_id: commit_id.map(str::to_string),
             submitted_at: submitted_at.map(str::to_string),
         }
@@ -268,6 +270,8 @@ mod tests {
             completion_evidence: None,
             requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
             actual_tier: crate::store::team_settings::ReviewModelTier::Medium,
+            review_started_ms: None,
+            review_duration_ms: None,
         }
     }
 

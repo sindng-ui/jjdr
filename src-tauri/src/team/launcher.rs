@@ -289,12 +289,16 @@ impl AutoReviewOrchestrator {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
+        let now_ms = Utc::now().timestamp_millis();
         job.model = clean_model;
         job.worktree_path = Some(wt_path);
         job.report_path = Some(report_abs);
         job.terminal_address = term_addr;
         job.phase = AutoReviewJobPhase::Reviewing;
-        job.updated_ms = Utc::now().timestamp_millis();
+        if job.review_started_ms.is_none() {
+            job.review_started_ms = Some(now_ms);
+        }
+        job.updated_ms = now_ms;
         job.last_error = None;
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(job.clone());

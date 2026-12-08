@@ -13,6 +13,20 @@ import {
   rerunAutoReviewAsRereview,
 } from "../../services/tauriBridge";
 import { useUiStore } from "../../store/useUiStore";
+import {
+  createDefaultCompletedFilter,
+  filterCompletedJobs,
+  formatCompletedReviewsMarkdown,
+  hasActiveCompletedFilter,
+  readCompletedViewPrefs,
+  summarizeCompletedJobs,
+  writeCompletedViewPrefs,
+  type CompletedFilterState,
+  type CompletedGroupBy,
+  type CompletedPrSort,
+} from "../../utils/incomingCompletedFilter";
+import { ZenIncomingCompletedGroups } from "./ZenIncomingCompletedGroups";
+import { ZenIncomingCompletedToolbar } from "./ZenIncomingCompletedToolbar";
 import { ZenIncomingReviewCard } from "./ZenIncomingReviewCard";
 
 interface ZenIncomingReviewsColumnProps {
@@ -42,6 +56,49 @@ export const ZenIncomingReviewsColumn = React.memo(
     const [busyId, setBusyId] = useState<string | null>(null);
     const [rerunningId, setRerunningId] = useState<string | null>(null);
     const [clearingHistory, setClearingHistory] = useState(false);
+    const [completedFilter, setCompletedFilter] = useState<CompletedFilterState>(
+      () => createDefaultCompletedFilter()
+    );
+    const [viewPrefs, setViewPrefs] = useState(() => readCompletedViewPrefs());
+
+    const handleResetCompletedFilter = useCallback(() => {
+      setCompletedFilter(createDefaultCompletedFilter());
+    }, []);
+
+    const handleChangeGroupBy = useCallback((groupBy: CompletedGroupBy) => {
+      setViewPrefs((prev) => {
+        const next = { ...prev, groupBy };
+        writeCompletedViewPrefs(next);
+        return next;
+      });
+    }, []);
+
+    const handleChangePrSort = useCallback((prSort: CompletedPrSort) => {
+      setViewPrefs((prev) => {
+        const next = { ...prev, prSort };
+        writeCompletedViewPrefs(next);
+        return next;
+      });
+    }, []);
+
+    // 0-cost skip when Completed section is collapsed
+    const completedSummary = useMemo(
+      () => (historyOpen ? summarizeCompletedJobs(completedJobs) : null),
+      [historyOpen, completedJobs]
+    );
+    const filteredCompletedJobs = useMemo(() => {
+      if (!historyOpen || !completedSummary) return completedJobs;
+      return filterCompletedJobs(
+        completedJobs,
+        completedFilter,
+        completedSummary.prCountsByKey
+      );
+    }, [historyOpen, completedJobs, completedFilter, completedSummary]);
+
+    const completedIsFiltered = useMemo(
+      () => hasActiveCompletedFilter(completedFilter),
+      [completedFilter]
+    );
 
     const inFlightPrKeys = useMemo(() => {
       const set = new Set<string>();
@@ -126,10 +183,11 @@ export const ZenIncomingReviewsColumn = React.memo(
 
     const handleClearCompleted = async (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (completedJobs.length === 0 || clearingHistory) return;
+      const targets = completedIsFiltered ? filteredCompletedJobs : completedJobs;
+      if (targets.length === 0 || clearingHistory) return;
       setClearingHistory(true);
       try {
-        const ids = completedJobs.map((j) => j.request_id);
+        const ids = targets.map((j) => j.request_id);
         const results = await Promise.allSettled(
           ids.map((id) => cancelAutoReviewJob(id))
         );
@@ -143,7 +201,9 @@ export const ZenIncomingReviewsColumn = React.memo(
           );
         } else {
           showToast(
-            `완료된 자동 리뷰 이력 ${succeeded}건을 삭제했습니다`,
+            completedIsFiltered
+              ? `필터된 완료 이력 ${succeeded}건을 삭제했습니다`
+              : `완료된 자동 리뷰 이력 ${succeeded}건을 삭제했습니다`,
             "info",
             1800
           );
@@ -152,6 +212,31 @@ export const ZenIncomingReviewsColumn = React.memo(
         setClearingHistory(false);
       }
     };
+
+    const handleCopyCompletedMarkdown = useCallback(() => {
+      const periodLabel =
+        completedFilter.period === "today"
+          ? "오늘"
+          : completedFilter.period === "week"
+          ? "최근 7일"
+          : "전체";
+      const md = formatCompletedReviewsMarkdown(
+        filteredCompletedJobs,
+        periodLabel
+      );
+      void navigator.clipboard
+        .writeText(md)
+        .then(() => {
+          showToast(
+            "완료된 리뷰 요약 마크다운을 클립보드에 복사했습니다",
+            "success",
+            2000
+          );
+        })
+        .catch((err) => {
+          showToast(`클립보드 복사 실패: ${String(err)}`, "error");
+        });
+    }, [completedFilter.period, filteredCompletedJobs, showToast]);
 
     const handleOpenReport = useCallback(
       (job: AutoReviewJob) => {
@@ -296,34 +381,56 @@ export const ZenIncomingReviewsColumn = React.memo(
 
                     <button
                       type="button"
-                      disabled={clearingHistory || busyId !== null}
+                      disabled={
+                        clearingHistory ||
+                        busyId !== null ||
+                        (completedIsFiltered && filteredCompletedJobs.length === 0)
+                      }
                       onClick={(e) => void handleClearCompleted(e)}
-                      title="완료된 자동 리뷰 이력만 모두 삭제"
+                      title={
+                        completedIsFiltered
+                          ? `필터된 완료 이력 ${filteredCompletedJobs.length}건만 삭제`
+                          : "완료된 자동 리뷰 이력 모두 삭제"
+                      }
                       className="jjdr-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40 shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     >
                       <Trash2 className="w-2.5 h-2.5" />
-                      <span>Clear</span>
+                      <span>
+                        {completedIsFiltered
+                          ? `Clear (${filteredCompletedJobs.length})`
+                          : "Clear"}
+                      </span>
                     </button>
                   </div>
 
-                  {historyOpen && (
-                    <div className="space-y-2 pt-2">
-                      {completedJobs.map((job) => (
-                        <ZenIncomingReviewCard
-                          key={job.request_id}
-                          job={job}
-                          isBusy={busyId === job.request_id || clearingHistory}
-                          isRerunning={rerunningId === job.request_id}
-                          hasInFlightForSamePr={inFlightPrKeys.has(
-                            prKeyForJob(job)
-                          )}
-                          onOpenReport={handleOpenReport}
-                          onAck={handleAck}
-                          onRerunAsRereview={handleRerunAsRereview}
-                          onCancel={handleCancel}
-                        />
-                      ))}
+                  {historyOpen && completedSummary && (
+                    <div className="space-y-2.5 pt-2">
+                      <ZenIncomingCompletedToolbar
+                        summary={completedSummary}
+                        filteredCount={filteredCompletedJobs.length}
+                        filter={completedFilter}
+                        groupBy={viewPrefs.groupBy}
+                        prSort={viewPrefs.prSort}
+                        onChangeFilter={setCompletedFilter}
+                        onResetFilter={handleResetCompletedFilter}
+                        onChangeGroupBy={handleChangeGroupBy}
+                        onChangePrSort={handleChangePrSort}
+                        onCopyMarkdown={handleCopyCompletedMarkdown}
+                      />
+                      <ZenIncomingCompletedGroups
+                        jobs={filteredCompletedJobs}
+                        groupBy={viewPrefs.groupBy}
+                        prSort={viewPrefs.prSort}
+                        busyId={busyId}
+                        rerunningId={rerunningId}
+                        clearingHistory={clearingHistory}
+                        inFlightPrKeys={inFlightPrKeys}
+                        onOpenReport={handleOpenReport}
+                        onAck={handleAck}
+                        onRerunAsRereview={handleRerunAsRereview}
+                        onCancel={handleCancel}
+                      />
                     </div>
                   )}
                 </div>
