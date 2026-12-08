@@ -78,31 +78,31 @@ export const THEME_STORAGE_KEY = "jjdr-theme";
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: "aurora",
-    name: "Aurora Dusk",
-    tagline: "기본 · 청량 다크",
-    description: "맑고 깊은 미드나잇 인디고와 은은한 오로라 빛",
+    name: "Midnight Slate",
+    tagline: "기본 · 딥 슬레이트",
+    description: "채도를 정제한 딥 잉크 슬레이트와 페리윙클 액센트",
     isLight: false,
     swatches: {
-      shell: "#101526",
-      stage: "#161d34",
-      card: "#1e2745",
-      accent: "#6366f1",
-      ready: "#34d399",
-      action: "#fb7185",
+      shell: "#0e1017",
+      stage: "#141720",
+      card: "#1b1f2b",
+      accent: "#7c8cf8",
+      ready: "#4dc49c",
+      action: "#e87488",
     },
     xterm: {
-      background: "#0e1322",
-      foreground: "#eef2ff",
-      cursor: "#818cf8",
-      selectionBackground: "#2c3863",
-      black: "#0e1322",
-      red: "#fb7185",
-      green: "#34d399",
-      yellow: "#fbbf24",
-      blue: "#60a5fa",
-      magenta: "#c084fc",
-      cyan: "#38bdf8",
-      white: "#eef2ff",
+      background: "#0b0d13",
+      foreground: "#e8edf7",
+      cursor: "#7c8cf8",
+      selectionBackground: "#29304a",
+      black: "#0b0d13",
+      red: "#e87488",
+      green: "#4dc49c",
+      yellow: "#e2b86c",
+      blue: "#63a8e8",
+      magenta: "#b896e8",
+      cyan: "#62bfd4",
+      white: "#e8edf7",
     },
   },
   {
@@ -192,6 +192,93 @@ export const THEME_PRESETS: ThemePreset[] = [
       white: "#eaf1f0",
     },
   },
+  {
+    id: "velvet_plum",
+    name: "Velvet Plum",
+    tagline: "Charcoal Plum · Lavender",
+    description: "Deep charcoal plum canvas with muted lavender accents",
+    isLight: false,
+    swatches: {
+      shell: "#121017",
+      stage: "#1a1722",
+      card: "#231f2e",
+      accent: "#b996d4",
+      ready: "#6ec4a4",
+      action: "#e48096",
+    },
+    xterm: {
+      background: "#0e0c13",
+      foreground: "#eee8f5",
+      cursor: "#b996d4",
+      selectionBackground: "#342a46",
+      black: "#0e0c13",
+      red: "#e48096",
+      green: "#6ec4a4",
+      yellow: "#e2bc76",
+      blue: "#8eb2e8",
+      magenta: "#b996d4",
+      cyan: "#7cc2cc",
+      white: "#eee8f5",
+    },
+  },
+  {
+    id: "espresso_noir",
+    name: "Espresso Noir",
+    tagline: "Roast Brown · Amber",
+    description: "Warm low-blue-light espresso canvas with amber cream highlights",
+    isLight: false,
+    swatches: {
+      shell: "#12100e",
+      stage: "#1c1916",
+      card: "#25211d",
+      accent: "#cfa56e",
+      ready: "#7ab88e",
+      action: "#d97a72",
+    },
+    xterm: {
+      background: "#0f0d0b",
+      foreground: "#efe9e0",
+      cursor: "#cfa56e",
+      selectionBackground: "#3a3228",
+      black: "#0f0d0b",
+      red: "#d97a72",
+      green: "#7ab88e",
+      yellow: "#d4b06a",
+      blue: "#8aa8c8",
+      magenta: "#c496b8",
+      cyan: "#7eb3ad",
+      white: "#efe9e0",
+    },
+  },
+  {
+    id: "kyoto_paper",
+    name: "Kyoto Paper",
+    tagline: "Warm Paper · Light",
+    description: "Glare-free warm Japanese paper light theme with ink typography",
+    isLight: true,
+    swatches: {
+      shell: "#eae6de",
+      stage: "#f7f4ee",
+      card: "#ffffff",
+      accent: "#4857a8",
+      ready: "#1f8a65",
+      action: "#c94a5e",
+    },
+    xterm: {
+      background: "#f2efe9",
+      foreground: "#242830",
+      cursor: "#4857a8",
+      selectionBackground: "#d5dcf2",
+      black: "#1f2228",
+      red: "#c94a5e",
+      green: "#1f8a65",
+      yellow: "#a46b14",
+      blue: "#2b6cb0",
+      magenta: "#7e57a8",
+      cyan: "#1e7e8c",
+      white: "#f7f4ee",
+    },
+  },
 ];
 
 export function normalizeThemeId(value?: string | null): ThemeId {
@@ -199,7 +286,10 @@ export function normalizeThemeId(value?: string | null): ThemeId {
     value === "aurora" ||
     value === "lounge" ||
     value === "nordic" ||
-    value === "botanical"
+    value === "botanical" ||
+    value === "velvet_plum" ||
+    value === "espresso_noir" ||
+    value === "kyoto_paper"
   ) {
     return value;
   }

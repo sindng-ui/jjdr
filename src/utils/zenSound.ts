@@ -178,6 +178,38 @@ export function playZenLeverSfx(enabled: boolean): void {
   });
 }
 
+/** Heavy executive wooden/rubber Desk Stamp double-thud + metallic latch click */
+export function playZenDeskStampSfx(enabled: boolean): void {
+  if (!enabled) return;
+  const ctx = getLazyAudioContext();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  playTone(ctx, {
+    type: "triangle",
+    startFreq: 155,
+    endFreq: 48,
+    startAt: t,
+    duration: 0.13,
+    gain: 0.24,
+  });
+  playTone(ctx, {
+    type: "sine",
+    startFreq: 760,
+    endFreq: 340,
+    startAt: t + 0.025,
+    duration: 0.045,
+    gain: 0.09,
+  });
+  playTone(ctx, {
+    type: "sine",
+    startFreq: 210,
+    endFreq: 92,
+    startAt: t + 0.055,
+    duration: 0.08,
+    gain: 0.07,
+  });
+}
+
 /** Upbeat two-note deploy chime for DISPATCHED! / HIRED! */
 export function playZenDeploySfx(enabled: boolean): void {
   if (!enabled) return;

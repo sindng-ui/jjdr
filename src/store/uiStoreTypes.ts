@@ -332,4 +332,9 @@ export interface UiStoreState {
     patch: Partial<PendingAutoRerequest>
   ) => void;
   removePendingAutoRerequest: (id: string) => void;
+  exitingWorktreePaths: Record<string, true>;
+  markWorktreesExiting: (normPaths: string[]) => void;
+  clearWorktreesExiting: (normPaths: string[]) => void;
+  recentlyAddedWorktrees: Record<string, number>;
+  markWorktreesRecentlyAdded: (normPaths: string[], durationMs?: number) => void;
 }

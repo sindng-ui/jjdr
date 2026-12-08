@@ -153,8 +153,34 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
   const viewMode = useUiStore((s) => s.viewMode);
 
   const [runOpen, setRunOpen] = useState(false);
+  const [allClearFlash, setAllClearFlash] = useState(false);
   const handleCloseRun = useCallback(() => setRunOpen(false), []);
   const containerRef = useRef<HTMLDivElement>(null);
+  const prevActionableRef = useRef(counts.needsYou + counts.ready);
+  const allClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const actionable = counts.needsYou + counts.ready;
+    if (prevActionableRef.current > 0 && actionable === 0) {
+      setAllClearFlash(true);
+      if (allClearTimerRef.current !== null) {
+        clearTimeout(allClearTimerRef.current);
+      }
+      allClearTimerRef.current = setTimeout(() => {
+        allClearTimerRef.current = null;
+        setAllClearFlash(false);
+      }, 1500);
+    }
+    prevActionableRef.current = actionable;
+  }, [counts.needsYou, counts.ready]);
+
+  useEffect(() => {
+    return () => {
+      if (allClearTimerRef.current !== null) {
+        clearTimeout(allClearTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!runOpen) return;
@@ -174,7 +200,9 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
     <div
       ref={containerRef}
       data-no-drag="true"
-      className="relative jjdr-pill flex items-center rounded-full p-0.5 text-xs tabular-nums"
+      className={`relative jjdr-pill flex items-center rounded-full p-0.5 text-xs tabular-nums ${
+        allClearFlash ? "jjdr-all-clear-breath" : ""
+      }`}
     >
       <button
         type="button"

@@ -1,9 +1,13 @@
-import React from "react";
+import React, { useCallback, useMemo } from "react";
 import { Inbox, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
 import type { ZenModeTab } from "../../store/useUiStore";
 import type { ZenCardStyle } from "../../utils/zenQueue";
 import type { ChillBackdropConfig } from "../../utils/zenChillBackdrop";
 import { ZenChillBackdropPicker } from "./ZenChillBackdropPicker";
+import {
+  SlidingPillTabs,
+  type SlidingPillOption,
+} from "../shared/SlidingPillTabs";
 
 interface ZenModeTopBarProps {
   zenModeTab: ZenModeTab;
@@ -46,22 +50,13 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   onToggleSfx,
   onOpenRecap,
 }: ZenModeTopBarProps) {
-  const isInbox = zenModeTab === "inbox";
-  const isDispatch = zenModeTab === "dispatch";
-
-  return (
-    <div className="relative z-20 flex items-center justify-between gap-2 flex-wrap shrink-0 select-none">
-      <div className="flex items-center gap-2.5 flex-wrap">
-        <div className="jjdr-pill inline-flex items-center rounded-full p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={onSelectInbox}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full cursor-pointer transition-colors ${
-              isInbox ? "jjdr-pill-active font-bold" : ""
-            }`}
-            style={isInbox ? undefined : { color: "var(--text-muted)" }}
-            title="Focus on actionable review cards"
-          >
+  const tabOptions = useMemo<ReadonlyArray<SlidingPillOption<ZenModeTab>>>(
+    () => [
+      {
+        value: "inbox",
+        title: "Focus on actionable review cards",
+        label: (
+          <>
             <Inbox className="w-3.5 h-3.5" />
             <span>Inbox</span>
             {actionableCount > 0 && (
@@ -75,17 +70,14 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
                 {actionableCount}
               </span>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onSelectDispatch}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full cursor-pointer transition-colors ${
-              isDispatch ? "jjdr-pill-active font-bold" : ""
-            }`}
-            style={isDispatch ? undefined : { color: "var(--text-muted)" }}
-            title="Hire or assign a standby worker (Ctrl+Shift+D)"
-          >
+          </>
+        ),
+      },
+      {
+        value: "dispatch",
+        title: "Hire or assign a standby worker (Ctrl+Shift+D)",
+        label: (
+          <>
             <Send className="w-3.5 h-3.5" />
             <span>Dispatch</span>
             {totalDispatchAvailable > 0 && (
@@ -99,39 +91,44 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
                 {totalDispatchAvailable}
               </span>
             )}
-          </button>
-        </div>
+          </>
+        ),
+      },
+    ],
+    [actionableCount, totalDispatchAvailable]
+  );
 
-        <div className="jjdr-pill inline-flex items-center rounded-full p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => onChangeStyle("holo_stamp")}
-            className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
-              styleMode === "holo_stamp" ? "jjdr-pill-active font-semibold" : ""
-            }`}
-            style={
-              styleMode === "holo_stamp"
-                ? undefined
-                : { color: "var(--text-muted)" }
-            }
-          >
-            Holo + Lever
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeStyle("gacha_dial")}
-            className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
-              styleMode === "gacha_dial" ? "jjdr-pill-active font-semibold" : ""
-            }`}
-            style={
-              styleMode === "gacha_dial"
-                ? undefined
-                : { color: "var(--text-muted)" }
-            }
-          >
-            Gacha Dial
-          </button>
-        </div>
+  const styleOptions = useMemo<ReadonlyArray<SlidingPillOption<ZenCardStyle>>>(
+    () => [
+      { value: "holo_stamp", label: "Holo + Lever" },
+      { value: "desk_stamp" as ZenCardStyle, label: "Desk Stamp" },
+    ],
+    []
+  );
+
+  const handleSelectZenTab = useCallback(
+    (next: ZenModeTab) => {
+      if (next === "inbox") onSelectInbox();
+      else onSelectDispatch();
+    },
+    [onSelectInbox, onSelectDispatch]
+  );
+
+  return (
+    <div className="relative z-20 flex items-center justify-between gap-2 flex-wrap shrink-0 select-none">
+      <div className="flex items-center gap-2.5 flex-wrap">
+        <SlidingPillTabs
+          options={tabOptions}
+          value={zenModeTab}
+          onChange={handleSelectZenTab}
+        />
+
+        <SlidingPillTabs
+          options={styleOptions}
+          value={styleMode}
+          onChange={onChangeStyle}
+          size="xs"
+        />
       </div>
 
       <div className="flex items-center gap-2">

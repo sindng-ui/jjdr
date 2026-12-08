@@ -4,6 +4,15 @@ import type { EnrichedSession } from "../../types/domain";
 import type { ZenCardStyle } from "../../utils/zenQueue";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import { StatusBadge } from "../shared/StatusBadge";
+
+const INK_SPARK_VECTORS: ReadonlyArray<readonly [number, number]> = [
+  [-52, -32],
+  [54, -28],
+  [-64, 14],
+  [60, 18],
+  [-20, -44],
+  [24, 42],
+];
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { formatElapsed } from "../../utils/format";
 import {
@@ -252,7 +261,7 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
         style={{
           background: cardBg,
           border:
-            styleMode === "gacha_dial"
+            styleMode === "desk_stamp"
               ? `2px solid ${accentBorder}`
               : `1.5px solid ${accentBorder}`,
           boxShadow: "var(--card-selected-shadow), var(--stage-shadow)",
@@ -261,19 +270,34 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
         {/* Zero-Blur 3D Hologram Sheen Layer */}
         <div ref={sheenRef} className="zen-holo-sheen" />
 
-        {/* Boss Approval Stamp Slam Overlay */}
+        {/* Boss Approval Stamp Slam Overlay + 6-dot Micro Ink Burst */}
         {stampLabel && (
-          <div
-            className="zen-stamp-mark pointer-events-none absolute left-1/2 top-1/2 z-30 px-5 py-2.5 rounded-2xl font-black text-2xl tracking-widest whitespace-nowrap"
-            style={{
-              color: "#fb7185",
-              border: "4px solid #fb7185",
-              background: "var(--modal-bg)",
-              boxShadow: "0 0 0 2px rgba(251, 113, 133, 0.28) inset",
-            }}
-          >
-            {stampLabel}
-          </div>
+          <>
+            <div
+              className="zen-stamp-mark pointer-events-none absolute left-1/2 top-1/2 z-30 px-5 py-2.5 rounded-2xl font-black text-2xl tracking-widest whitespace-nowrap"
+              style={{
+                color: "#fb7185",
+                border: "4px solid #fb7185",
+                background: "var(--modal-bg)",
+                boxShadow: "0 0 0 2px rgba(251, 113, 133, 0.28) inset",
+              }}
+            >
+              {stampLabel}
+            </div>
+            {INK_SPARK_VECTORS.map(([sx, sy], idx) => (
+              <span
+                key={`ink-${idx}`}
+                className="zen-ink-spark pointer-events-none absolute left-1/2 top-1/2 z-30 w-1.5 h-1.5 rounded-full"
+                style={
+                  {
+                    background: "#fb7185",
+                    "--sx": `${sx}px`,
+                    "--sy": `${sy}px`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+          </>
         )}
 
         {/* Row 1: Status Badge + Agent & Elapsed */}

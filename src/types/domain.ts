@@ -131,7 +131,14 @@ export interface RepoInspectInfo {
   suggested_setup_commands: string[];
 }
 
-export type ThemeId = "aurora" | "lounge" | "nordic" | "botanical";
+export type ThemeId =
+  | "aurora"
+  | "lounge"
+  | "nordic"
+  | "botanical"
+  | "velvet_plum"
+  | "espresso_noir"
+  | "kyoto_paper";
 export type RadarDensity = "comfortable" | "balanced" | "compact";
 export type RootCardMode = "header_chip" | "card" | "hidden";
 export type BgOverlayPosition = "top_center" | "bottom_center" | "bottom_right";

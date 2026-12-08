@@ -29,7 +29,8 @@ export type PixelAudioProfile =
   | "resort_beach"
   | "coastal_train"
   | "alpine_chalet"
-  | "glacier_express";
+  | "glacier_express"
+  | "rainy_cafe";
 
 const SOUND_BASE = `${import.meta.env?.BASE_URL ?? "/"}sounds/`;
 
@@ -39,6 +40,7 @@ export const CHILL_AUDIO_ASSETS = {
   train: `${SOUND_BASE}train.ogg`,
   stream: `${SOUND_BASE}stream.ogg`,
   snowWalk: `${SOUND_BASE}walk-in-snow.mp3`,
+  rainWindow: `${SOUND_BASE}rain-on-window.mp3`,
 } as const;
 
 /**
@@ -494,6 +496,9 @@ export class ChillSoundscapeEngine {
         this.primaryTrack = this.createStreamingTrack(CHILL_AUDIO_ASSETS.stream, false);
         this.secondaryTrack = this.createStreamingTrack(CHILL_AUDIO_ASSETS.train, true);
         break;
+      case "rainy_cafe":
+        this.primaryTrack = this.createStreamingTrack(CHILL_AUDIO_ASSETS.rainWindow, false);
+        break;
     }
 
     return true;
@@ -593,6 +598,12 @@ export class ChillSoundscapeEngine {
         } else {
           this.setTrackVolume(this.secondaryTrack, 0);
         }
+        break;
+      }
+
+      case "rainy_cafe": {
+        // Real Rain on Window field recording (Moodist CC0)
+        this.setTrackVolume(this.primaryTrack, 0.88 * scale);
         break;
       }
     }

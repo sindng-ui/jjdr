@@ -51,7 +51,21 @@ const SCENE_WORKER_SLOTS: Record<PixelBackdropScene, WorkerSlotCoord[]> = {
     { x: 18, y: 150 },
     { x: 298, y: 148 },
   ],
+  rainy_cafe: [
+    { x: 34, y: 138 },
+    { x: 282, y: 138 },
+    { x: 58, y: 142 },
+    { x: 256, y: 142 },
+    { x: 20, y: 148 },
+    { x: 298, y: 148 },
+  ],
 };
+
+export function getSceneWorkerSlots(
+  scene: PixelBackdropScene
+): ReadonlyArray<WorkerSlotCoord> {
+  return SCENE_WORKER_SLOTS[scene] ?? [];
+}
 
 /**
  * Renders a crisp pixel-art representation of a task's assigned `WorkerPersona`

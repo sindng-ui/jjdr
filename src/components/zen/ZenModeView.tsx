@@ -26,6 +26,7 @@ import {
 import {
   formatZenComboLabel,
   playZenAllClearSfx,
+  playZenDeskStampSfx,
   playZenLeverSfx,
   playZenStampSfx,
   readStoredZenSfxEnabled,
@@ -371,7 +372,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
       } else {
         playZenStampSfx(sfxEnabled);
       }
-      setEnterKind(styleMode === "gacha_dial" ? "drop" : "rise");
+      setEnterKind(styleMode === "desk_stamp" ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
       setLockedCardKey(activeKey);
       return;
@@ -383,7 +384,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
     if (!lockedCardKey && activeKey) {
       setLockedCardKey(activeKey);
-      setEnterKind(styleMode === "gacha_dial" ? "drop" : "rise");
+      setEnterKind(styleMode === "desk_stamp" ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
     }
   }, [
@@ -485,7 +486,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const handleChangeStyle = useCallback((next: ZenCardStyle) => {
     setStyleMode(next);
     writeStoredZenStyle(next);
-    setEnterKind(next === "gacha_dial" ? "drop" : "rise");
+    setEnterKind(next === "desk_stamp" ? "drop" : "rise");
     setEnterNonce((n) => n + 1);
   }, []);
 
@@ -493,7 +494,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const handleManualNext = useCallback(() => {
     if (animatingRef.current || !activeCard || !activeKey) return;
     if (actionablePool.length <= 1) {
-      if (styleMode === "gacha_dial") {
+      if (styleMode === "desk_stamp") {
         setDialAngle((a) => a + 180);
       }
       setThumpActive(true);
@@ -504,10 +505,10 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
     animatingRef.current = true;
     playZenLeverSfx(sfxEnabled);
-    const isGacha = styleMode === "gacha_dial";
-    if (isGacha) {
+    const isDeskStamp = styleMode === "desk_stamp";
+    if (isDeskStamp) {
       setDialAngle((a) => a + 180);
-      triggerFloat("Next capsule!", "var(--warn-fg)");
+      triggerFloat("Next document!", "var(--warn-fg)");
       setExitAnimClass("zen-exit-roll");
     } else {
       triggerFloat("Next priority!", "var(--accent)");
@@ -524,7 +525,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
       setExitAnimClass("");
       setSkippedKeys(nextSkippedKeys);
       setLockedCardKey(nextKey);
-      setEnterKind(isGacha ? "drop" : "rise");
+      setEnterKind(isDeskStamp ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
       animatingRef.current = false;
     }, 260);
@@ -548,7 +549,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     const cardSnapshot = activeCard;
     const isApproval = isPermissionApprovalPending(cardSnapshot.terminal);
     const stamp = isApproval ? "APPROVED" : "CLEARED";
-    const isGacha = styleMode === "gacha_dial";
+    const isDeskStamp = styleMode === "desk_stamp";
     const stampKey = computeSessionReadyStamp(cardSnapshot);
 
     // Freeze the exiting card visually for the 560ms stamp + fly-out animation,
@@ -556,9 +557,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
     setExitingCard(cardSnapshot);
     setStampLabel(stamp);
     setThumpActive(true);
-    playZenStampSfx(sfxEnabled);
-    if (isGacha) {
+    if (isDeskStamp) {
+      playZenDeskStampSfx(sfxEnabled);
       setDialAngle((a) => a + 180);
+    } else {
+      playZenStampSfx(sfxEnabled);
     }
     const comboText = nextComboStep(isApproval);
     triggerFloat(
@@ -584,7 +587,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
     setTimeout(() => {
       setThumpActive(false);
-      setExitAnimClass(isGacha ? "zen-exit-roll" : "zen-exit-fly-right");
+      setExitAnimClass(isDeskStamp ? "zen-exit-roll" : "zen-exit-fly-right");
 
       setTimeout(() => {
         const nextCount = incrementTodayClearedCount();
@@ -610,7 +613,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
           playZenAllClearSfx(sfxEnabled);
           setCelebrateNonce((n) => n + 1);
         }
-        setEnterKind(isGacha ? "drop" : "rise");
+        setEnterKind(isDeskStamp ? "drop" : "rise");
         setEnterNonce((n) => n + 1);
         animatingRef.current = false;
       }, 260);

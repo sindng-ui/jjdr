@@ -39,10 +39,20 @@ export const TeardownModal = React.memo(function TeardownModal() {
       },
     ]);
 
-    // 2. Optimistically hide the worktree card & close modal IMMEDIATELY (0ms UI block)
-    useAppStore.getState().markWorktreeRemoving(snap.projectId, normWt);
+    // 2. Optimistically animate exit (260ms shrink-collapse) or remove immediately in low-power mode
+    const lowPower = useAppStore.getState().settings.low_power_animations ?? false;
     setTarget(null);
     showToast(`'${snap.branch}' 백그라운드에서 삭제 중...`, "info", 2800);
+    if (lowPower) {
+      useAppStore.getState().markWorktreeRemoving(snap.projectId, normWt);
+    } else {
+      useUiStore.getState().markWorktreesExiting([normWt]);
+      setTimeout(() => {
+        if (!useUiStore.getState().exitingWorktreePaths[normWt]) return;
+        useAppStore.getState().markWorktreeRemoving(snap.projectId, normWt);
+        useUiStore.getState().clearWorktreesExiting([normWt]);
+      }, 260);
+    }
 
     // 3. Dispatch background Rust teardown (result arrives via `jjdr:worktree-teardown-result`)
     void teardownWorktree({

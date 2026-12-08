@@ -11,7 +11,14 @@ import {
   type ChillStaticLayerCache,
   type PixelBackdropScene,
 } from "../../utils/zenPixelScenes";
-import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
+import {
+  getSceneWorkerSlots,
+  type WorkingBackdropMonster,
+} from "../../utils/zenPixelWorkers";
+import {
+  spawnPixelEasterEgg,
+  type PixelEasterEgg,
+} from "../../utils/zenPixelEasterEggs";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { loadChillPhoto } from "../../utils/zenPhotoStore";
 import { useAppStore } from "../../store/useAppStore";
@@ -44,6 +51,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elapsedRef = useRef(0);
   const staticCacheRef = useRef<ChillStaticLayerCache | null>(null);
+  const easterEggsRef = useRef<PixelEasterEgg[]>([]);
   const audioEngineRef = useRef<ChillSoundscapeEngine | null>(null);
   const workingMonstersRef = useRef<WorkingBackdropMonster[]>(workingMonsters);
   workingMonstersRef.current = workingMonsters;
@@ -257,6 +265,7 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
         {
           snow: config.snow,
           workingMonsters: workingMonstersRef.current,
+          easterEggs: easterEggsRef.current,
         },
         staticCacheRef
       );
@@ -315,7 +324,46 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
       }
     };
 
+    const onBackdropPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || document.hidden || bgPowerPausedRef.current) return;
+      const targetEl = e.target as Element | null;
+      if (
+        targetEl?.closest(
+          "button, input, a, select, textarea, [role='button'], [data-no-drag='true']"
+        )
+      ) {
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      if (
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        return;
+      }
+      const pxX = Math.round(((e.clientX - rect.left) / rect.width) * canvas.width);
+      const pxY = Math.round(((e.clientY - rect.top) / rect.height) * canvas.height);
+      const slots = getSceneWorkerSlots(pixelScene).slice(
+        0,
+        workingMonstersRef.current.length
+      );
+      spawnPixelEasterEgg(
+        easterEggsRef.current,
+        pixelScene,
+        resolvedMood,
+        pxX,
+        pxY,
+        elapsedRef.current,
+        slots
+      );
+    };
+
     document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pointerdown", onBackdropPointerDown);
     if (!document.hidden) {
       scheduleNext();
     }
@@ -323,7 +371,9 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
     return () => {
       stopped = true;
       cancelPending();
+      easterEggsRef.current = [];
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pointerdown", onBackdropPointerDown);
     };
   }, [pixelScene, resolvedMood, config.snow, config.motion, motionPausedByPowerSave]);
 

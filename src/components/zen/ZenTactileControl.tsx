@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { ZenCardStyle } from "../../utils/zenQueue";
+import { ZenDeskStampControl } from "./ZenDeskStampControl";
 
 interface ZenTactileControlProps {
   styleMode: ZenCardStyle;
@@ -22,7 +23,7 @@ const PULL_THRESHOLD_PX = 62;
 export const ZenTactileControl = React.memo(function ZenTactileControl({
   styleMode,
   remainingCount,
-  dialAngle,
+  dialAngle: _dialAngle,
   onPullProgress,
   onTriggerNext,
   label,
@@ -40,45 +41,15 @@ export const ZenTactileControl = React.memo(function ZenTactileControl({
     };
   }, []);
 
-  if (styleMode === "gacha_dial") {
+  if (styleMode === "desk_stamp") {
     return (
-      <div className="flex flex-col items-center gap-2 shrink-0 select-none">
-        <button
-          type="button"
-          onClick={onTriggerNext}
-          title={
-            titleOverride ??
-            (remainingCount > 0
-              ? `Turn dial to clear & load next card (${remainingCount} queued · Ctrl+N to skip)`
-              : "Turn dial to clear the last card (All Clear)")
-          }
-          className="relative w-16 h-16 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-          style={{
-            background:
-              "radial-gradient(circle at 35% 30%, var(--card-hover-bg), var(--term-bg))",
-            border: "2px solid var(--accent-border)",
-            boxShadow: "0 12px 26px -8px rgba(0, 0, 0, 0.55)",
-          }}
-        >
-          <div
-            className="w-12 h-3.5 rounded-full flex items-center justify-between px-1.5"
-            style={{
-              background: "var(--brand-bg)",
-              transform: `rotate(${dialAngle}deg)`,
-              transition: "transform 360ms cubic-bezier(0.22, 1.2, 0.36, 1)",
-            }}
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-            <span className="w-1.5 h-1.5 rounded-full bg-white/55" />
-          </div>
-        </button>
-        <span
-          className="text-[10px] font-mono-code font-bold tracking-wider"
-          style={{ color: "var(--text-faint)" }}
-        >
-          {label ?? "TURN ↻"}
-        </span>
-      </div>
+      <ZenDeskStampControl
+        remainingCount={remainingCount}
+        onPressProgress={onPullProgress}
+        onTrigger={onTriggerNext}
+        label={label}
+        titleOverride={titleOverride}
+      />
     );
   }
 

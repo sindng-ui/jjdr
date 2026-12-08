@@ -4,6 +4,7 @@ export type ChillBackdropScene =
   | "coastal_train"
   | "alpine_chalet"
   | "glacier_express"
+  | "rainy_cafe"
   | "custom_photo";
 
 export type ChillBackdropMood = "auto" | "day" | "golden" | "sunset" | "night";
@@ -29,7 +30,7 @@ export interface ChillBackdropPresetMeta {
   id: ChillBackdropScene;
   label: string;
   shortLabel: string;
-  category: "classic" | "summer" | "winter" | "photo";
+  category: "classic" | "summer" | "winter" | "cozy" | "photo";
   description: string;
   swatch: string;
 }
@@ -92,6 +93,14 @@ export const CHILL_BACKDROP_PRESETS: ReadonlyArray<ChillBackdropPresetMeta> = [
     swatch: "linear-gradient(180deg, #3b8fd6 0%, #b8e3fc 52%, #2391c2 100%)",
   },
   {
+    id: "rainy_cafe",
+    label: "Rainy Lo-fi Cafe",
+    shortLabel: "Rainy Cafe",
+    category: "cozy",
+    description: "2D pixel rainy night cafe window, warm lamp & skyline",
+    swatch: "linear-gradient(180deg, #131c34 0%, #3a2d4c 56%, #2a1e18 100%)",
+  },
+  {
     id: "custom_photo",
     label: "Custom Photo",
     shortLabel: "My Photo",
@@ -136,6 +145,7 @@ const VALID_SCENES = new Set<ChillBackdropScene>([
   "coastal_train",
   "alpine_chalet",
   "glacier_express",
+  "rainy_cafe",
   "custom_photo",
 ]);
 

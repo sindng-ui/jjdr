@@ -1,7 +1,7 @@
 import type { EnrichedSession } from "../types/domain";
 import { cardKeyForSession } from "./worktreeSessions";
 
-export type ZenCardStyle = "holo_stamp" | "gacha_dial";
+export type ZenCardStyle = "holo_stamp" | "desk_stamp";
 
 const STYLE_STORAGE_KEY = "jjdr.zen_card_style";
 const CLEARED_STORAGE_KEY = "jjdr.zen_cleared_today";
@@ -9,7 +9,8 @@ const CLEARED_STORAGE_KEY = "jjdr.zen_cleared_today";
 export function readStoredZenStyle(): ZenCardStyle {
   try {
     const raw = window.localStorage.getItem(STYLE_STORAGE_KEY);
-    if (raw === "gacha_dial" || raw === "holo_stamp") return raw;
+    if (raw === "desk_stamp" || raw === "gacha_dial") return "desk_stamp";
+    if (raw === "holo_stamp") return raw;
   } catch {
     // ignore storage errors
   }

@@ -285,7 +285,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       setTimeout(() => {
         setThumpActive(false);
         setExitAnimClass(
-          styleMode === "gacha_dial" ? "zen-exit-roll" : "zen-exit-fly-right"
+          styleMode === "desk_stamp" ? "zen-exit-roll" : "zen-exit-fly-right"
         );
         setTimeout(() => {
           setStampLabel(null);
@@ -419,7 +419,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
 
       animatingRef.current = true;
       playZenLeverSfx(sfxEnabled);
-      const isGacha = styleMode === "gacha_dial";
+      const isGacha = styleMode === "desk_stamp";
       setExitAnimClass(isGacha ? "zen-exit-roll" : "zen-exit-fly-up");
 
       const nextIdx = stepDispatchIndex(activeIndex, deck.length, delta);
@@ -444,7 +444,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       const nextWorker = deck[idx];
       resetTracking(nextWorker);
       setActiveCardKey(nextWorker.cardKey);
-      setEnterKind(styleMode === "gacha_dial" ? "drop" : "rise");
+      setEnterKind(styleMode === "desk_stamp" ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
     },
     [deck, activeIndex, styleMode, resetTracking]
@@ -508,7 +508,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
 
   const handleEnterBrowse = useCallback(() => {
     setActiveCardKey(null);
-    setEnterKind(styleMode === "gacha_dial" ? "drop" : "rise");
+    setEnterKind(styleMode === "desk_stamp" ? "drop" : "rise");
     setEnterNonce((n) => n + 1);
     setZenDispatchStep("browse_worker");
   }, [styleMode, setZenDispatchStep]);

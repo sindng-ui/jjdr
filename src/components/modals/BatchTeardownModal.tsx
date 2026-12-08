@@ -89,13 +89,13 @@ export const BatchTeardownModal = React.memo(function BatchTeardownModal() {
       }
     }
 
-    // 3. Optimistically hide all selected worktrees in a single Zustand set()
-    app.markWorktreesRemovingBatch(
-      snap.map((it) => ({
-        projectId: it.projectId,
-        normWorktreePath: normalizePath(it.worktreePath),
-      }))
-    );
+    // 3. Optimistically animate exit (260ms shrink-collapse) or hide immediately in low-power mode
+    const batchItems = snap.map((it) => ({
+      projectId: it.projectId,
+      normWorktreePath: normalizePath(it.worktreePath),
+    }));
+    const normPaths = batchItems.map((b) => b.normWorktreePath);
+    const lowPower = app.settings.low_power_animations ?? false;
 
     closeModal();
     clearBulkSelection();
@@ -104,6 +104,23 @@ export const BatchTeardownModal = React.memo(function BatchTeardownModal() {
       "info",
       3000
     );
+
+    if (lowPower) {
+      app.markWorktreesRemovingBatch(batchItems);
+    } else {
+      useUiStore.getState().markWorktreesExiting(normPaths);
+      setTimeout(() => {
+        const exiting = useUiStore.getState().exitingWorktreePaths;
+        const stillExiting = batchItems.filter(
+          (b) => exiting[b.normWorktreePath]
+        );
+        if (stillExiting.length === 0) return;
+        useAppStore.getState().markWorktreesRemovingBatch(stillExiting);
+        useUiStore
+          .getState()
+          .clearWorktreesExiting(stillExiting.map((b) => b.normWorktreePath));
+      }, 260);
+    }
 
     // 4. Dispatch batch Rust teardown (same-repo sequential, cross-repo parallel)
     const payload = snap.map((it) => ({

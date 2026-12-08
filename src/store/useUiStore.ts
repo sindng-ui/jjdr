@@ -791,4 +791,77 @@ export const useUiStore = create<UiStoreState>((set) => ({
       delete next[id];
       return { pendingAutoRerequests: next };
     }),
+  exitingWorktreePaths: {},
+  markWorktreesExiting: (normPaths) =>
+    set((s) => {
+      if (normPaths.length === 0) return s;
+      const next = { ...s.exitingWorktreePaths };
+      for (const p of normPaths) next[p] = true;
+      const keys = Object.keys(next);
+      if (keys.length > 60) {
+        for (const old of keys.slice(0, keys.length - 60)) delete next[old];
+      }
+      return { exitingWorktreePaths: next };
+    }),
+  clearWorktreesExiting: (normPaths) =>
+    set((s) => {
+      if (normPaths.length === 0) return s;
+      let changed = false;
+      const next = { ...s.exitingWorktreePaths };
+      for (const p of normPaths) {
+        if (p in next) {
+          delete next[p];
+          changed = true;
+        }
+      }
+      return changed ? { exitingWorktreePaths: next } : s;
+    }),
+  recentlyAddedWorktrees: {},
+  markWorktreesRecentlyAdded: (normPaths, durationMs = 5000) => {
+    if (normPaths.length === 0) return;
+    const expireAt = Date.now() + durationMs;
+    set((s) => {
+      const next = { ...s.recentlyAddedWorktrees };
+      for (const p of normPaths) next[p] = expireAt;
+      const entries = Object.entries(next);
+      if (entries.length > 40) {
+        entries.sort((a, b) => a[1] - b[1]);
+        for (const [oldKey] of entries.slice(0, entries.length - 40)) {
+          delete next[oldKey];
+        }
+      }
+      return { recentlyAddedWorktrees: next };
+    });
+    scheduleRecentWorktreePrune();
+  },
 }));
+
+let recentWorktreePruneTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleRecentWorktreePrune(): void {
+  if (recentWorktreePruneTimer !== null) {
+    clearTimeout(recentWorktreePruneTimer);
+    recentWorktreePruneTimer = null;
+  }
+  const map = useUiStore.getState().recentlyAddedWorktrees;
+  const values = Object.values(map);
+  if (values.length === 0) return;
+  const earliest = Math.min(...values);
+  const delay = Math.max(40, earliest - Date.now() + 20);
+  recentWorktreePruneTimer = setTimeout(() => {
+    recentWorktreePruneTimer = null;
+    const now = Date.now();
+    useUiStore.setState((s) => {
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const [k, exp] of Object.entries(s.recentlyAddedWorktrees)) {
+        if (exp > now) {
+          next[k] = exp;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? { recentlyAddedWorktrees: next } : s;
+    });
+    scheduleRecentWorktreePrune();
+  }, delay);
+}

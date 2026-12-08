@@ -4,6 +4,11 @@ import {
   type WorkingBackdropMonster,
 } from "./zenPixelWorkers";
 import { drawResortBeachScene } from "./zenPixelResortCoast";
+import { drawRainyCafeScene } from "./zenPixelNewScenes";
+import {
+  pruneAndDrawPixelEasterEggs,
+  type PixelEasterEgg,
+} from "./zenPixelEasterEggs";
 import {
   drawAuroraCurtains,
   drawFluffyCloud,
@@ -36,6 +41,8 @@ export interface PixelSceneRenderOptions {
   snow: boolean;
   /** Currently working tasks' assigned monsters drawn in addition to ambient monsters. */
   workingMonsters?: WorkingBackdropMonster[];
+  /** Optional bounded click-triggered pixel easter eggs rendered on top of the scene. */
+  easterEggs?: PixelEasterEgg[];
 }
 
 /**
@@ -541,5 +548,18 @@ export function drawChillPixelScene(
     case "glacier_express":
       drawGlacierExpressScene(ctx, mood, elapsedSec, opts, cacheHolder);
       break;
+    case "rainy_cafe":
+      drawRainyCafeScene(
+        ctx,
+        mood,
+        elapsedSec,
+        opts,
+        cacheHolder,
+        getOrBakeStaticLayer
+      );
+      break;
+  }
+  if (opts.easterEggs && opts.easterEggs.length > 0) {
+    pruneAndDrawPixelEasterEggs(ctx, opts.easterEggs, elapsedSec);
   }
 }

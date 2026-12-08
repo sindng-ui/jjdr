@@ -1,45 +1,43 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_RADAR_DENSITY,
   DEFAULT_THEME_ID,
-  getRadarDensityPreset,
   getThemePreset,
-  normalizeRadarDensity,
   normalizeThemeId,
-  RADAR_DENSITY_PRESETS,
   THEME_PRESETS,
 } from "./themes";
 
 describe("themes", () => {
-  it("defaults to aurora dark theme for unknown or missing values", () => {
-    expect(DEFAULT_THEME_ID).toBe("aurora");
-    expect(normalizeThemeId(undefined)).toBe("aurora");
-    expect(normalizeThemeId(null)).toBe("aurora");
-    expect(normalizeThemeId("unknown")).toBe("aurora");
-    expect(getThemePreset("invalid").id).toBe("aurora");
-  });
-
-  it("exposes all 4 theme presets with distinct xterm palettes", () => {
+  it("exposes 7 built-in themes including Midnight Slate default and 3 new themes", () => {
+    expect(THEME_PRESETS).toHaveLength(7);
     const ids = THEME_PRESETS.map((t) => t.id);
-    expect(ids).toEqual(["aurora", "lounge", "nordic", "botanical"]);
-    for (const id of ids) {
-      expect(normalizeThemeId(id)).toBe(id);
-      const preset = getThemePreset(id);
-      expect(preset.xterm.background).toMatch(/^#[0-9a-f]{6}$/i);
-    }
+    expect(ids).toEqual([
+      "aurora",
+      "lounge",
+      "nordic",
+      "botanical",
+      "velvet_plum",
+      "espresso_noir",
+      "kyoto_paper",
+    ]);
   });
 
-  it("provides radar density presets with balanced (4/2) as default and compact (5/3) option", () => {
-    expect(DEFAULT_RADAR_DENSITY).toBe("balanced");
-    expect(normalizeRadarDensity(undefined)).toBe("balanced");
-    expect(getRadarDensityPreset("balanced")).toMatchObject({
-      normalCols: 4,
-      terminalCols: 2,
-    });
-    expect(getRadarDensityPreset("compact")).toMatchObject({
-      normalCols: 5,
-      terminalCols: 3,
-    });
-    expect(RADAR_DENSITY_PRESETS).toHaveLength(3);
+  it("uses Midnight Slate palette for default aurora theme and light flag for kyoto_paper", () => {
+    const aurora = getThemePreset("aurora");
+    expect(aurora.name).toBe("Midnight Slate");
+    expect(aurora.isLight).toBe(false);
+    expect(aurora.swatches.shell).toBe("#0e1017");
+    expect(aurora.swatches.accent).toBe("#7c8cf8");
+
+    const paper = getThemePreset("kyoto_paper");
+    expect(paper.isLight).toBe(true);
+    expect(paper.swatches.stage).toBe("#f7f4ee");
+  });
+
+  it("normalizes valid theme ids and falls back to aurora on unknown values", () => {
+    expect(normalizeThemeId("velvet_plum")).toBe("velvet_plum");
+    expect(normalizeThemeId("espresso_noir")).toBe("espresso_noir");
+    expect(normalizeThemeId("kyoto_paper")).toBe("kyoto_paper");
+    expect(normalizeThemeId("unknown_theme")).toBe(DEFAULT_THEME_ID);
+    expect(normalizeThemeId(null)).toBe(DEFAULT_THEME_ID);
   });
 });

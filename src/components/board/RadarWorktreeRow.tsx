@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   Home,
@@ -81,6 +81,20 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const rememberedAddr = useUiStore(
     (s) => s.lastSessionByCardKey[cardKey] ?? null
   );
+  const isExiting = useUiStore((s) =>
+    Boolean(s.exitingWorktreePaths[normWtPath])
+  );
+  const isRecentlyAdded = useUiStore((s) =>
+    Boolean(s.recentlyAddedWorktrees[normWtPath])
+  );
+  const [ackFlash, setAckFlash] = useState(false);
+  const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (ackTimerRef.current !== null) clearTimeout(ackTimerRef.current);
+    };
+  }, []);
 
   const cardMeta = useAppStore((s) => s.worktreeMeta[normWtPath]);
 
@@ -220,6 +234,11 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
 
   return (
     <div
+      className="jjdr-wt-exit-wrap min-w-0"
+      data-exiting={isExiting ? "true" : undefined}
+    >
+      <div className="jjdr-wt-exit-inner min-w-0">
+    <div
       data-jjdr-card={cardKey}
       data-reorder-id={normWtPath}
       data-jjdr-unreorderable={worktree.is_main || unreorderable ? "true" : undefined}
@@ -264,7 +283,11 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         void openOrLaunch();
       }}
       style={rowStyle}
-      className="group relative rounded-[12px] px-3 py-2 cursor-pointer select-none transition-colors min-w-0"
+      className={`group relative rounded-[12px] px-3 py-2 cursor-pointer select-none transition-colors min-w-0 ${
+        isExiting ? "jjdr-wt-exit" : ""
+      } ${isRecentlyAdded ? "jjdr-wt-new-enter" : ""} ${
+        ackFlash ? "jjdr-ack-sweep" : ""
+      }`}
     >
       {(isGrabSource || showSwapTargetHighlight) && (
         <span
@@ -351,6 +374,20 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           >
             {titleText}
           </span>
+
+          {isRecentlyAdded && (
+            <span
+              className="px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-extrabold tracking-wider shrink-0"
+              style={{
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
+                color: "var(--accent)",
+              }}
+              title="방금 생성된 Worktree"
+            >
+              NEW
+            </span>
+          )}
 
           {isRunning && (
             <span
@@ -440,6 +477,12 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                setAckFlash(true);
+                if (ackTimerRef.current !== null) clearTimeout(ackTimerRef.current);
+                ackTimerRef.current = setTimeout(() => {
+                  ackTimerRef.current = null;
+                  setAckFlash(false);
+                }, 280);
                 acknowledgeReadySession(session, {
                   showFeedbackToast: true,
                   toastLabel: titleText,
@@ -493,6 +536,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             <MoreHorizontal className="w-4 h-4" />
           </button>
         </div>
+      </div>
+    </div>
       </div>
     </div>
   );

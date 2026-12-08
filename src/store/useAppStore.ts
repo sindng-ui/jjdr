@@ -22,6 +22,7 @@ import {
 } from "../utils/missionDetector";
 import { applyThemeToDom } from "../utils/themes";
 import { recordApplyBatch } from "../utils/perfMetrics";
+import { useUiStore } from "./useUiStore";
 import { normalizePath } from "../workers/dashboardLogic";
 import { reconcileDashboardResult } from "../utils/reconcileDashboard";
 import type {
@@ -365,29 +366,63 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setHealth: (health) =>
     set((state) => (isSameHealth(state.health, health) ? state : { health })),
   setProjects: (projects) => set({ projects }),
-  setWorktreesByProject: (worktreesByProject) =>
+  setWorktreesByProject: (worktreesByProject) => {
+    const prev = get().worktreesByProject;
+    const removing = get().removingWorktreePaths;
+    const added: string[] = [];
+    if (Object.keys(prev).length > 0) {
+      for (const [pid, list] of Object.entries(worktreesByProject)) {
+        const prevList = prev[pid];
+        if (!prevList) continue;
+        const prevSet = new Set(prevList.map((w) => normalizePath(w.path)));
+        for (const w of list) {
+          if (w.is_main) continue;
+          const norm = normalizePath(w.path);
+          if (!prevSet.has(norm) && !removing[norm]) added.push(norm);
+        }
+      }
+    }
     set((state) => {
-      const removing = state.removingWorktreePaths;
-      if (Object.keys(removing).length === 0) {
+      const rem = state.removingWorktreePaths;
+      if (Object.keys(rem).length === 0) {
         return { worktreesByProject };
       }
       const filtered: Record<string, WorktreeInfo[]> = {};
       for (const [pid, list] of Object.entries(worktreesByProject)) {
-        filtered[pid] = list.filter((w) => !removing[normalizePath(w.path)]);
+        filtered[pid] = list.filter((w) => !rem[normalizePath(w.path)]);
       }
       return { worktreesByProject: filtered };
-    }),
-  setProjectWorktrees: (projectId, list) =>
+    });
+    if (added.length > 0) {
+      useUiStore.getState().markWorktreesRecentlyAdded(added);
+    }
+  },
+  setProjectWorktrees: (projectId, list) => {
+    const prevList = get().worktreesByProject[projectId];
+    const removing = get().removingWorktreePaths;
+    const added: string[] = [];
+    if (prevList) {
+      const prevSet = new Set(prevList.map((w) => normalizePath(w.path)));
+      for (const w of list) {
+        if (w.is_main) continue;
+        const norm = normalizePath(w.path);
+        if (!prevSet.has(norm) && !removing[norm]) added.push(norm);
+      }
+    }
     set((state) => {
-      const removing = state.removingWorktreePaths;
+      const rem = state.removingWorktreePaths;
       const nextList =
-        Object.keys(removing).length === 0
+        Object.keys(rem).length === 0
           ? list
-          : list.filter((w) => !removing[normalizePath(w.path)]);
+          : list.filter((w) => !rem[normalizePath(w.path)]);
       return {
         worktreesByProject: { ...state.worktreesByProject, [projectId]: nextList },
       };
-    }),
+    });
+    if (added.length > 0) {
+      useUiStore.getState().markWorktreesRecentlyAdded(added);
+    }
+  },
   markWorktreeRemoving: (projectId, normWorktreePath) =>
     set((state) => {
       const curList = state.worktreesByProject[projectId] ?? [];
@@ -431,7 +466,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         worktreesByProject: nextWtByProj,
       };
     }),
-  finishWorktreesRemovingBatch: (normPaths, updatedByProj) =>
+  finishWorktreesRemovingBatch: (normPaths, updatedByProj) => {
+    useUiStore.getState().clearWorktreesExiting(normPaths);
     set((state) => {
       const nextRemoving = { ...state.removingWorktreePaths };
       let nextAutoMission = state.autoMissionByWorktree;
@@ -471,8 +507,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         worktreeMeta: nextWorktreeMeta,
         worktreesByProject: nextWtByProj,
       };
-    }),
-  finishWorktreeRemoving: (projectId, normWorktreePath, latestWorktrees) =>
+    });
+  },
+  finishWorktreeRemoving: (projectId, normWorktreePath, latestWorktrees) => {
+    useUiStore.getState().clearWorktreesExiting([normWorktreePath]);
     set((state) => {
       const nextRemoving = { ...state.removingWorktreePaths };
       delete nextRemoving[normWorktreePath];
@@ -516,7 +554,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           [projectId]: filtered,
         },
       };
-    }),
+    });
+  },
   setTemplates: (templates) => set({ templates }),
   setTeamSnapshot: (teamSnapshot) =>
     set((state) =>

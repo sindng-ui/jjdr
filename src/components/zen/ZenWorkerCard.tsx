@@ -238,7 +238,7 @@ export const ZenWorkerCard = React.memo(function ZenWorkerCard({
           style={{
             background: badgeConfig.cardBg,
             border:
-              styleMode === "gacha_dial"
+              styleMode === "desk_stamp"
                 ? `2px solid ${badgeConfig.accentBorder}`
                 : `1.5px solid ${badgeConfig.accentBorder}`,
             boxShadow: "var(--card-selected-shadow), var(--stage-shadow)",

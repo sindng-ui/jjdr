@@ -22,6 +22,7 @@ describe("zenChillBackdrop", () => {
       "coastal_train",
       "alpine_chalet",
       "glacier_express",
+      "rainy_cafe",
       "custom_photo",
     ]);
   });

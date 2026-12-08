@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback } from "react";
 import {
   ClipboardList,
   Command,
@@ -44,6 +44,54 @@ import {
 } from "../../services/tauriCompanionBridge";
 import { TopBarStatusCapsule } from "./TopBarStatusCapsule";
 import { AutoApproveTogglePill } from "./AutoApproveTogglePill";
+import {
+  SlidingPillTabs,
+  type SlidingPillOption,
+} from "../shared/SlidingPillTabs";
+import type { ViewMode } from "../../store/uiStoreTypes";
+
+const TOP_VIEW_OPTIONS: ReadonlyArray<SlidingPillOption<ViewMode>> = [
+  {
+    value: "radar",
+    label: (
+      <>
+        <Radar className="w-3.5 h-3.5" />
+        <span>Radar</span>
+      </>
+    ),
+    title: "전체 프로젝트·Worktree 레이더 (Ctrl+1)",
+  },
+  {
+    value: "queue",
+    label: (
+      <>
+        <Inbox className="w-3.5 h-3.5" />
+        <span>Queue</span>
+      </>
+    ),
+    title: "할 일 우선순위 인박스 (Ctrl+2)",
+  },
+  {
+    value: "zen",
+    label: (
+      <>
+        <Sparkles className="w-3.5 h-3.5" />
+        <span>Zen</span>
+      </>
+    ),
+    title: "Zen 모드 · 최상단 1장만 집중 (Ctrl+3)",
+  },
+  {
+    value: "reviews",
+    label: (
+      <>
+        <GitPullRequest className="w-3.5 h-3.5" />
+        <span>Reviews</span>
+      </>
+    ),
+    title: "PR Reviews 대시보드 (Ctrl+4)",
+  },
+];
 
 export const TopStatusBar = React.memo(function TopStatusBar() {
   const counts = useAppStore((s) => s.computed.globalCounts);
@@ -76,6 +124,17 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const uiZoomFactor = useUiStore((s) => s.uiZoomFactor);
   const setUiZoomFactor = useUiStore((s) => s.setUiZoomFactor);
   const showToast = useUiStore((s) => s.showToast);
+
+  const handleSelectViewMode = useCallback(
+    (next: ViewMode) => {
+      if (next === "reviews") {
+        openZenReviews();
+      } else {
+        setViewMode(next);
+      }
+    },
+    [openZenReviews, setViewMode]
+  );
 
   const handleToggleAlwaysOnTop = async () => {
     const next = !alwaysOnTop;
@@ -434,64 +493,11 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
       <div data-no-drag="true" className="flex items-center gap-1.5">
         {!leftNavRailOpen && (
           <>
-            <div className="jjdr-pill flex items-center rounded-full p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode("radar")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-                  viewMode === "radar" ? "jjdr-pill-active font-semibold" : ""
-                }`}
-                style={
-                  viewMode === "radar" ? undefined : { color: "var(--text-muted)" }
-                }
-                title="전체 프로젝트·Worktree 레이더 (Ctrl+1)"
-              >
-                <Radar className="w-3.5 h-3.5" />
-                Radar
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("queue")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-                  viewMode === "queue" ? "jjdr-pill-active font-semibold" : ""
-                }`}
-                style={
-                  viewMode === "queue" ? undefined : { color: "var(--text-muted)" }
-                }
-                title="할 일 우선순위 인박스 (Ctrl+2)"
-              >
-                <Inbox className="w-3.5 h-3.5" />
-                Queue
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("zen")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-                  viewMode === "zen" ? "jjdr-pill-active font-semibold" : ""
-                }`}
-                style={
-                  viewMode === "zen" ? undefined : { color: "var(--text-muted)" }
-                }
-                title="Zen 모드 · 최상단 1장만 집중 (Ctrl+3)"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Zen
-              </button>
-              <button
-                type="button"
-                onClick={() => openZenReviews()}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
-                  viewMode === "reviews" ? "jjdr-pill-active font-semibold" : ""
-                }`}
-                style={
-                  viewMode === "reviews" ? undefined : { color: "var(--text-muted)" }
-                }
-                title="PR Reviews 대시보드 (Ctrl+4)"
-              >
-                <GitPullRequest className="w-3.5 h-3.5" />
-                Reviews
-              </button>
-            </div>
+            <SlidingPillTabs
+              options={TOP_VIEW_OPTIONS}
+              value={viewMode}
+              onChange={handleSelectViewMode}
+            />
 
             <button
               type="button"
