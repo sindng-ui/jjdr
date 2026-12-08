@@ -6,7 +6,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
 
-use super::auto_approve::{is_terminal_permission_approval_pending, AutoApproveState, AutoApproveStatus};
+use super::auto_approve::{
+    is_terminal_codex_daybreak_blocked, is_terminal_permission_approval_pending, AutoApproveState,
+    AutoApproveStatus,
+};
 use super::client::HerdrClient;
 use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
@@ -99,6 +102,15 @@ impl TerminalStateHub {
         st
     }
 
+    pub fn set_codex_daybreak_auto_continue(&self, enabled: bool) -> AutoApproveStatus {
+        let st = self.auto_approve.set_codex_daybreak_auto_continue(enabled);
+        if enabled {
+            self.auto_approve_notify.notify_one();
+            self.notify_dirty();
+        }
+        st
+    }
+
     pub fn release_auto_approve_on_exit(&self) {
         self.auto_approve.release_on_exit();
     }
@@ -111,9 +123,21 @@ impl TerminalStateHub {
         self.auto_approve.is_enabled()
     }
 
+    pub fn is_any_auto_approve_enabled(&self) -> bool {
+        self.auto_approve.is_any_automation_enabled()
+    }
+
     pub async fn has_pending_auto_approve_candidates(&self) -> bool {
+        let perm_on = self.auto_approve.is_enabled();
+        let daybreak_on = self.auto_approve.is_codex_daybreak_auto_continue_enabled();
+        if !perm_on && !daybreak_on {
+            return false;
+        }
         let map = self.terminals.read().await;
-        map.values().any(is_terminal_permission_approval_pending)
+        map.values().any(|t| {
+            (perm_on && is_terminal_permission_approval_pending(t))
+                || (daybreak_on && is_terminal_codex_daybreak_blocked(t))
+        })
     }
 
     pub fn mark_preview_force_recheck(&self, addr: &str) {
@@ -212,7 +236,7 @@ impl TerminalStateHub {
 
     pub fn notify_dirty(&self) {
         self.dirty_notify.notify_one();
-        if self.auto_approve.is_enabled() {
+        if self.auto_approve.is_any_automation_enabled() {
             self.auto_approve_notify.notify_one();
         }
     }

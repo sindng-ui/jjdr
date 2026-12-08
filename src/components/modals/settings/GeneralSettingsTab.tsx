@@ -1,5 +1,7 @@
-import React from "react";
-import { BellRing, Check, Clock, Play, Plus, Sparkles, Trash2 } from "lucide-react";
+import React, { useCallback, useState } from "react";
+import { BellRing, Check, Clock, Play, Plus, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import { useUiStore } from "../../../store/useUiStore";
+import { setCodexDaybreakAutoContinue } from "../../../services/tauriBridge";
 import {
   BG_OVERLAY_DURATION_QUICK_PRESETS,
   BG_OVERLAY_POSITION_PRESETS,
@@ -40,6 +42,25 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
   onUpdatePerformance,
   onSymbolCacheCleared,
 }: GeneralSettingsTabProps) {
+  const codexDaybreakAutoContinue = useUiStore(
+    (s) => s.codexDaybreakAutoContinue
+  );
+  const setAutoApproveStatus = useUiStore((s) => s.setAutoApproveStatus);
+  const [daybreakBusy, setDaybreakBusy] = useState(false);
+
+  const handleToggleCodexDaybreak = useCallback(async () => {
+    if (daybreakBusy) return;
+    setDaybreakBusy(true);
+    try {
+      const next = await setCodexDaybreakAutoContinue(
+        !codexDaybreakAutoContinue
+      );
+      setAutoApproveStatus(next);
+    } finally {
+      setDaybreakBusy(false);
+    }
+  }, [daybreakBusy, codexDaybreakAutoContinue, setAutoApproveStatus]);
+
   const durationSecs = normalizeBgOverlayDurationSecs(
     draft.bg_overlay_duration_secs
   );
@@ -419,6 +440,54 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
             ))}
           </div>
         )}
+      </div>
+
+      {/* Codex Cybersecurity Filter (Daybreak) Auto-Continue */}
+      <div
+        className="space-y-2 pt-3 border-t"
+        style={{ borderColor: "var(--pill-border)" }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <ShieldAlert
+              className="w-3.5 h-3.5"
+              style={{ color: "var(--accent)" }}
+            />
+            <span
+              className="font-bold text-xs"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Codex 보안 필터(Daybreak) 자동 계속 진행
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={codexDaybreakAutoContinue}
+            disabled={daybreakBusy}
+            onClick={() => void handleToggleCodexDaybreak()}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-60"
+            style={{
+              background: codexDaybreakAutoContinue
+                ? "var(--accent)"
+                : "var(--pill-bg)",
+              color: codexDaybreakAutoContinue
+                ? "#ffffff"
+                : "var(--text-muted)",
+              border: "1px solid var(--pill-border)",
+            }}
+          >
+            {codexDaybreakAutoContinue ? "ON" : "OFF"}
+          </button>
+        </div>
+        <p
+          className="text-[11px] leading-relaxed"
+          style={{ color: "var(--text-muted)" }}
+        >
+          Codex CLI가 OpenAI 사이버보안 필터(&quot;apply for Daybreak&quot;)로
+          중단되면 일반 개발·디버깅 맥락임을 알리는 후속 프롬프트를 자동 전송합니다.
+          무한 루프 방지를 위해 세션당 최대 2회까지만 재시도합니다.
+        </p>
       </div>
 
       <SessionMaintenanceSection />

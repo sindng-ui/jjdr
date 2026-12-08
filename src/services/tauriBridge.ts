@@ -437,23 +437,14 @@ export async function approveTerminal(address: string): Promise<string[]> {
   return invoke<string[]>("approve_terminal", { address });
 }
 
-export async function getAutoApproveStatus(): Promise<AutoApproveStatus> {
-  return invoke<AutoApproveStatus>("get_auto_approve_status");
-}
-
-export async function setAutoApproveMode(
-  enabled: boolean
-): Promise<AutoApproveStatus> {
-  return invoke<AutoApproveStatus>("set_auto_approve_mode", { enabled });
-}
-
-export async function listenAutoApproveStatus(
-  cb: (payload: AutoApproveStatus) => void
-): Promise<UnlistenFn> {
-  return listen<AutoApproveStatus>("jjdr:auto-approve-status", (e) =>
-    cb(e.payload)
-  );
-}
+export const getAutoApproveStatus = (): Promise<AutoApproveStatus> =>
+  invoke<AutoApproveStatus>("get_auto_approve_status");
+export const setAutoApproveMode = (enabled: boolean): Promise<AutoApproveStatus> =>
+  invoke<AutoApproveStatus>("set_auto_approve_mode", { enabled });
+export const setCodexDaybreakAutoContinue = (enabled: boolean): Promise<AutoApproveStatus> =>
+  invoke<AutoApproveStatus>("set_codex_daybreak_auto_continue", { enabled });
+export const listenAutoApproveStatus = (cb: (payload: AutoApproveStatus) => void): Promise<UnlistenFn> =>
+  listen<AutoApproveStatus>("jjdr:auto-approve-status", (e) => cb(e.payload));
 
 export async function interruptTerminal(address: string): Promise<void> {
   return invoke<void>("interrupt_terminal", { address });

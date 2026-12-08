@@ -318,10 +318,12 @@ export interface UiStoreState {
   autoApproveEnabled: boolean;
   autoApproveCount: number;
   autoApproveRevision: number;
+  codexDaybreakAutoContinue: boolean;
   setAutoApproveStatus: (status: {
     enabled: boolean;
     approved_count: number;
     revision?: number;
+    codex_daybreak_auto_continue?: boolean;
   }) => void;
   pendingAutoRerequests: Record<string, PendingAutoRerequest>;
   upsertPendingAutoRerequest: (item: PendingAutoRerequest) => void;

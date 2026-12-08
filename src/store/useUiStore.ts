@@ -743,6 +743,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   autoApproveEnabled: false,
   autoApproveCount: 0,
   autoApproveRevision: 0,
+  codexDaybreakAutoContinue: false,
   setAutoApproveStatus: (status) =>
     set((s) => {
       if (
@@ -758,6 +759,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
           typeof status.revision === "number"
             ? status.revision
             : s.autoApproveRevision,
+        codexDaybreakAutoContinue:
+          typeof status.codex_daybreak_auto_continue === "boolean"
+            ? status.codex_daybreak_auto_continue
+            : s.codexDaybreakAutoContinue,
       };
     }),
   pendingAutoRerequests: {},

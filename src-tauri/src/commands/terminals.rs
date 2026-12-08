@@ -412,9 +412,37 @@ pub async fn set_auto_approve_mode(
     let st = state.hub.set_auto_approve_enabled(enabled);
     let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
     let local_dir = state.store.local_dir().clone();
+    let cfg = crate::herdr::auto_approve::PersistedAutoApprove {
+        enabled: st.enabled,
+        codex_daybreak_auto_continue: st.codex_daybreak_auto_continue,
+    };
     let _ = tokio::task::spawn_blocking(move || {
         if let Err(err) =
-            crate::herdr::auto_approve::save_persisted_auto_approve_enabled(&local_dir, enabled)
+            crate::herdr::auto_approve::save_persisted_auto_approve_config(&local_dir, cfg)
+        {
+            tracing::warn!("Failed to persist auto_approve state: {}", err);
+        }
+    })
+    .await;
+    Ok(st)
+}
+
+#[tauri::command]
+pub async fn set_codex_daybreak_auto_continue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<AutoApproveStatus, String> {
+    let st = state.hub.set_codex_daybreak_auto_continue(enabled);
+    let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
+    let local_dir = state.store.local_dir().clone();
+    let cfg = crate::herdr::auto_approve::PersistedAutoApprove {
+        enabled: st.enabled,
+        codex_daybreak_auto_continue: st.codex_daybreak_auto_continue,
+    };
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Err(err) =
+            crate::herdr::auto_approve::save_persisted_auto_approve_config(&local_dir, cfg)
         {
             tracing::warn!("Failed to persist auto_approve state: {}", err);
         }

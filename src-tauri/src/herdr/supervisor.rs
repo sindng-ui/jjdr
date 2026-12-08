@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
-use super::auto_approve::AUTO_APPROVE_STATUS_EVENT;
+use super::auto_approve::{AutoApproveAction, AUTO_APPROVE_STATUS_EVENT};
 use super::client::{HerdrClient, HerdrError};
 use super::events::{now_ms, TerminalStateHub, STATE_BATCH_EVENT};
 use super::protocol::{Frame, FrameKind};
@@ -82,7 +82,7 @@ async fn process_auto_approve_batch(
     app: &AppHandle,
     client: &Arc<HerdrClient>,
 ) -> Option<u64> {
-    if !hub.auto_approve.is_enabled() || !client.is_connected().await {
+    if !hub.auto_approve.is_any_automation_enabled() || !client.is_connected().await {
         return None;
     }
     let batch = {
@@ -95,18 +95,29 @@ async fn process_auto_approve_batch(
     }
     let sem = Arc::new(tokio::sync::Semaphore::new(4));
     let mut join_set = tokio::task::JoinSet::new();
-    for (addr, stamp) in batch.targets {
+    for target in batch.targets {
         let c = client.clone();
         let s = sem.clone();
         join_set.spawn(async move {
             let _permit = s.acquire_owned().await.ok();
-            let res = super::smart_approve::execute_smart_approve(&c, &addr).await;
-            (addr, stamp, res.is_ok())
+            let ok = match target.action {
+                AutoApproveAction::PermissionApprove => {
+                    super::smart_approve::execute_smart_approve(&c, &target.addr)
+                        .await
+                        .is_ok()
+                }
+                AutoApproveAction::CodexDaybreakContinue => {
+                    super::smart_approve::execute_codex_daybreak_continue(&c, &target.addr)
+                        .await
+                        .is_ok()
+                }
+            };
+            (target.addr, target.stamp, target.action, ok)
         });
     }
     let mut failed_any = false;
     while let Some(joined) = join_set.join_next().await {
-        let Ok((addr, stamp, ok)) = joined else {
+        let Ok((addr, stamp, action, ok)) = joined else {
             continue;
         };
         if ok {
@@ -117,7 +128,8 @@ async fn process_auto_approve_batch(
             let st = hub.auto_approve.record_success();
             let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
         } else {
-            hub.auto_approve.rollback_failed_attempt(&addr, &stamp);
+            hub.auto_approve
+                .rollback_failed_attempt(&addr, &stamp, action);
             failed_any = true;
         }
     }
@@ -187,7 +199,7 @@ pub fn spawn_herdr_supervisor(
             let bg_power_save = store_prev.is_bg_power_save_enabled().await;
             let interval_secs = if bg_power_save
                 && hub_prev.is_main_in_background()
-                && !hub_prev.is_auto_approve_enabled()
+                && !hub_prev.is_any_auto_approve_enabled()
             {
                 BG_SYNC_INTERVAL_SECS
             } else {
@@ -205,7 +217,7 @@ pub fn spawn_herdr_supervisor(
             }
             last_sync_ms = now_ms();
             hub_prev.sync_terminals_now(&client_prev).await;
-            if hub_prev.is_auto_approve_enabled()
+            if hub_prev.is_any_auto_approve_enabled()
                 && hub_prev.has_pending_auto_approve_candidates().await
             {
                 hub_prev.auto_approve_notify.notify_one();

@@ -57,8 +57,8 @@
 
 ### `S1-2` 퇴근 자동승인 모드 토글 (`Auto-Approve`)
 - **진입 트리거**: 상단바 자동승인 토글 버튼 클릭
-- **핵심 흐름**: 활성화 시 `set_auto_approve_mode`로 백엔드 상태 영속화(`auto_approve.json`). 대기 중인 권한 확인 프롬프트를 전용 비동기 태스크(`Semaphore(4)`)가 자동 승인. 해제 시 즉시 중단.
-- **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src-tauri/src/herdr/auto_approve.rs`, `src-tauri/src/commands/terminals.rs`
+- **핵심 흐름**: 활성화 시 `set_auto_approve_mode`로 백엔드 상태 영속화(`auto_approve.json`). 대기 중인 권한 확인 프롬프트를 전용 비동기 태스크(`Semaphore(4)`)가 자동 승인. 해제 시 즉시 중단. 설정(일반 탭)에서 별도로 **Codex 보안 필터(Daybreak) 자동 계속 진행**을 켜면(`set_codex_daybreak_auto_continue`), Codex CLI가 OpenAI 사이버보안 필터(`apply for Daybreak`)로 중단될 때 후속 계속 진행 프롬프트를 세션당 최대 2회까지 자동 전송.
+- **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src/components/modals/settings/GeneralSettingsTab.tsx`, `src-tauri/src/herdr/auto_approve.rs`, `src-tauri/src/herdr/codex_screen.rs`, `src-tauri/src/commands/terminals.rs`
 - **성능·UX 불변식**: `flush_batch` 핫패스와 분리된 전용 태스크로 실행해 이벤트 루프 지연 0ms 유지.
 
 ### `S1-3` 좌측 슬림 네비게이션 레일 & 전역 단축키

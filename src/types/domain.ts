@@ -289,6 +289,7 @@ export interface AutoApproveStatus {
   approved_count: number;
   keep_awake?: boolean;
   revision?: number;
+  codex_daybreak_auto_continue?: boolean;
 }
 
 export interface AppSettings {

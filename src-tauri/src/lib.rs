@@ -83,8 +83,13 @@ pub fn run() {
     let hub = TerminalStateHub::new();
     let gemini_bridge = GeminiBridgeRuntime::new();
     let store = Arc::new(PersistenceStore::new());
-    if herdr::auto_approve::load_persisted_auto_approve_enabled(store.local_dir()) {
+    let persisted_aa =
+        herdr::auto_approve::load_persisted_auto_approve_config(store.local_dir());
+    if persisted_aa.enabled {
         hub.set_auto_approve_enabled(true);
+    }
+    if persisted_aa.codex_daybreak_auto_continue {
+        hub.set_codex_daybreak_auto_continue(true);
     }
     let github_api = Arc::new(GithubApiClient::new());
     let team_diagnostics = Arc::new(TeamDiagnosticLog::new());
@@ -263,6 +268,7 @@ pub fn run() {
             commands::terminals::approve_terminal,
             commands::terminals::get_auto_approve_status,
             commands::terminals::set_auto_approve_mode,
+            commands::terminals::set_codex_daybreak_auto_continue,
             commands::terminals::interrupt_terminal,
             commands::terminals::kill_terminal,
             commands::terminals::kill_all_terminals,

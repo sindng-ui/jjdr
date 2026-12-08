@@ -177,6 +177,57 @@ pub fn analyze_codex_screen_clean(clean: &str) -> Option<CodexScreenAnalysis> {
         });
     }
 
+    // OpenAI server-side cybersecurity filter ("Daybreak"):
+    // Codex finishes the turn and returns to the idle composer right below the notice.
+    let is_daybreak_line = |l: &str| -> bool {
+        l.contains("apply for daybreak")
+            || (l.contains("cybersecurity requests")
+                && (l.contains("extra care") || l.contains("authorized security")))
+    };
+
+    if let Some(idx) = tail_lower
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, l)| is_daybreak_line(l))
+        .map(|(i, _)| i)
+    {
+        // Only treat as active when nothing except the notice continuation, idle composer,
+        // or short TUI chrome/hints appears below the Daybreak line.
+        let superseded = tail[idx + 1..].iter().any(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || is_codex_idle_composer_line(trimmed) {
+                return false;
+            }
+            let low = trimmed.to_ascii_lowercase();
+            let is_notice_tail = low.contains("daybreak")
+                || low.contains("broader access")
+                || low.contains("cybersecurity")
+                || low.contains("authorized security")
+                || low.starts_with("http://")
+                || low.starts_with("https://")
+                || low.contains("gpt-")
+                || low.contains("esc to")
+                || low.contains("ctrl+")
+                || low.chars().all(|c| !c.is_alphanumeric());
+            !is_notice_tail
+        });
+        if !superseded {
+            let msg = "Codex cybersecurity filter (Daybreak) — continue prompt needed".to_string();
+            return Some(CodexScreenAnalysis {
+                status: Status {
+                    state: "blocked".to_string(),
+                    app: Some("codex".to_string()),
+                    kind: Some("codex_daybreak".to_string()),
+                    msg: Some(msg.clone()),
+                    progress: None,
+                    title: None,
+                },
+                summary: msg,
+            });
+        }
+    }
+
     None
 }
 
@@ -294,6 +345,20 @@ mod tests {
     #[test]
     fn ignores_stale_scrollback_above_idle_composer() {
         let screen = "Would you like to run the following command?\nYes, proceed (y)\nDone!\n› Ask Codex anything\n? for shortcuts · 92% context left";
+        assert!(analyze_codex_screen(screen).is_none());
+    }
+
+    #[test]
+    fn detects_codex_daybreak_cybersecurity_block_above_idle_composer() {
+        let screen = "Working on patch...\nThis content can't be shown\nWe take extra care with some cybersecurity requests. If you're doing authorized security work, apply for Daybreak to get broader access.\n› Ask Codex anything\n? for shortcuts · 88% context left";
+        let res = analyze_codex_screen(screen).expect("should detect daybreak block");
+        assert_eq!(res.status.state, "blocked");
+        assert_eq!(res.status.kind.as_deref(), Some("codex_daybreak"));
+    }
+
+    #[test]
+    fn ignores_stale_codex_daybreak_when_newer_response_follows() {
+        let screen = "This content can't be shown\nWe take extra care with some cybersecurity requests. Apply for Daybreak to get broader access.\n› Please continue with the unit test fix.\nSure, I updated src/main.rs and all tests pass.\n› Ask Codex anything";
         assert!(analyze_codex_screen(screen).is_none());
     }
 
