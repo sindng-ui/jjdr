@@ -94,6 +94,12 @@ pub struct AutoReviewJob {
     /// Actual model tier running/completed on this reviewer PC (`low` if fallback triggered).
     #[serde(default)]
     pub actual_tier: ReviewModelTier,
+    /// Epoch ms when the AI worker actually started reviewing (preserved across fallback retries).
+    #[serde(default)]
+    pub review_started_ms: Option<i64>,
+    /// Verified elapsed review duration in ms (recorded on completion).
+    #[serde(default)]
+    pub review_duration_ms: Option<i64>,
 }
 
 /// Deterministic decision when an incoming GitHub review request arrives for `(repo, pr, head_sha)`.

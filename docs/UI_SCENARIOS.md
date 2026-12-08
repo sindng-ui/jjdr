@@ -209,9 +209,9 @@
 
 ### `S6-1` Zen Reviews 대시보드
 - **진입 트리거**: `Ctrl+4` / `Ctrl+Shift+R` 또는 좌측 레일 Reviews 아이콘
-- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침.
-- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/utils/zenReviews.ts`, `src-tauri/src/team/poller.rs`
-- **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화.
+- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침. Incoming `Completed` 섹션은 PR `#번호`/텍스트 다중 토큰 검색, 묶어보기(`시간순`/`PR별`/`등급별`/`작성자별`/`프로젝트별`, PR별 `최신순`/`많이 온 순` 및 `Hot ×3+`·평균 소요시간 표시), 기간(`전체`/`오늘`/`7일`)·속성(`Fallback 동작` 패턴 분석·`재리뷰 2회+`·`로컬 MD만`) 퀵 필터, `[Copy MD]` 마크다운 요약 복사, `[Clear Filtered]`를 지원.
+- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,incomingCompletedFilter}.ts`, `src-tauri/src/team/poller.rs`
+- **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화, `Completed` 접힘 시 필터/그룹 연산 0-cost 스킵.
 
 ### `S6-2` Outgoing PR & Push 후 자동 재리뷰
 - **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / 새 커밋 Push 감지(`useAutoRerequestWatcher`)
@@ -221,8 +221,8 @@
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션
 - **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
-- **핵심 흐름**: 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → 리포트 아카이브 및 GitHub 코멘트 등록 → 완료/실패 모니터링.
-- **연관 핵심 파일**: `src-tauri/src/team/{orchestrator,monitor,reject,report_archive,completion}.rs`
+- **핵심 흐름**: 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → 리포트 아카이브 및 GitHub 코멘트 등록 → 완료 시 소요시간(`review_duration_ms`) 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->`) 멱등 자동 첨부 → 완료/실패 모니터링.
+- **연관 핵심 파일**: `src-tauri/src/team/{orchestrator,monitor,reject,report_archive,completion,comment_footer}.rs`
 - **성능·UX 불변식**: `idle_with_report` 미캐시 체크 지수 백오프(`15s→30s→60s`), `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한.
 
 ### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
@@ -267,9 +267,9 @@
 
 ### `S7-3` Workspace 전체 텍스트/정규식 검색 (`Ctrl+Shift+F`)
 - **진입 트리거**: `Ctrl+Shift+F`
-- **핵심 흐름**: Rust 비동기 `git grep --threads=4 --column`(+ PCRE 폴백, `kill_on_drop`)으로 초고속 검색 후 `@tanstack/react-virtual` 가상 리스트 표시 → 클릭 시 해당 파일·줄로 Code Viewer 점프.
-- **연관 핵심 파일**: `src/components/modals/WorkspaceSearchModal.tsx`, `src-tauri/src/commands/files.rs`
-- **성능·UX 불변식**: `React.lazy`, `z-[60]`, 가상 스크롤로 수천 건 결과도 60fps 유지.
+- **핵심 흐름**: Rust 비동기 `git grep --threads=4 --column`(`-c grep.heading=false -c grep.break=false` + 비-ASCII/PCRE 폴백, 단조 세대 가드, `kill_on_drop`)으로 초고속 검색 후 확정 높이(`h-[min(76vh,680px)]`) `@tanstack/react-virtual` 가상 리스트 + 매치 키워드 하이라이트 표시 → 클릭 시 해당 파일·줄로 Code Viewer 점프.
+- **연관 핵심 파일**: `src/components/modals/WorkspaceSearchModal.tsx`, `src/components/modals/workspaceSearch/WorkspaceSearchRow.tsx`, `src/utils/workspaceSearch.ts`, `src-tauri/src/commands/workspace_search.rs`
+- **성능·UX 불변식**: `React.lazy`, `z-[60]`, 가상 스크롤로 수천 건 결과도 60fps 유지, 0px 뷰포트 붕괴 차단.
 
 ### `S7-4` Code Viewer & AST 심볼 점프
 - **진입 트리거**: Quick File / Workspace Search / Diff에서 코드 파일 선택

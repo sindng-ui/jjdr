@@ -275,6 +275,8 @@ impl AutoReviewOrchestrator {
             completion_evidence: None,
             requested_tier: base_job.requested_tier,
             actual_tier: worker_spec.tier,
+            review_started_ms: None,
+            review_duration_ms: None,
         };
 
         let claimed_job = {
@@ -363,6 +365,8 @@ mod tests {
             completion_evidence: None,
             requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
             actual_tier: crate::store::team_settings::ReviewModelTier::Medium,
+            review_started_ms: None,
+            review_duration_ms: None,
         }
     }
 
@@ -394,20 +398,26 @@ mod tests {
         // If GitHub already has 3 submitted reviews by me, advances to round 4
         let gh_reviews = vec![
             GhRestReview {
+                id: 1,
                 user: Some(GhRestUser { login: "bob".into(), name: None, avatar_url: None }),
                 state: "COMMENTED".into(),
+                body: None,
                 commit_id: Some("sha_v1".into()),
                 submitted_at: Some("2026-12-01T10:00:00Z".into()),
             },
             GhRestReview {
+                id: 2,
                 user: Some(GhRestUser { login: "bob".into(), name: None, avatar_url: None }),
                 state: "COMMENTED".into(),
+                body: None,
                 commit_id: Some("sha_v2".into()),
                 submitted_at: Some("2026-12-01T11:00:00Z".into()),
             },
             GhRestReview {
+                id: 3,
                 user: Some(GhRestUser { login: "bob".into(), name: None, avatar_url: None }),
                 state: "CHANGES_REQUESTED".into(),
+                body: None,
                 commit_id: Some("sha_v3".into()),
                 submitted_at: Some("2026-12-01T12:00:00Z".into()),
             },

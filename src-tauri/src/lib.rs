@@ -242,7 +242,7 @@ pub fn run() {
             commands::files::read_local_image_data_url,
             commands::files::open_with_default_app,
             commands::files::open_in_vscode,
-            commands::files::search_workspace_text,
+            commands::workspace_search::search_workspace_text,
             commands::symbols::warm_project_symbol_index,
             commands::symbols::get_symbol_index_status,
             commands::symbols::get_symbol_cache_stats,

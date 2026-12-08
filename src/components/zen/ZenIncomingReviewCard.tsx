@@ -14,6 +14,10 @@ import {
   normalizeReviewModelTier,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
+import {
+  formatReviewDurationShort,
+  getJobDurationMs,
+} from "../../utils/incomingCompletedFilter";
 
 const PHASE_META: Record<
   string,
@@ -104,6 +108,10 @@ export const ZenIncomingReviewCard = React.memo(
     );
     const tierMeta = REVIEW_MODEL_TIER_META[actualTier];
     const requestedMeta = REVIEW_MODEL_TIER_META[requestedTier];
+    const durationMs =
+      job.phase === "ready_for_ack" || job.phase === "acked"
+        ? getJobDurationMs(job)
+        : null;
 
     return (
       <div
@@ -229,6 +237,9 @@ export const ZenIncomingReviewCard = React.memo(
                 {job.agent_id}
                 {job.model ? ` (${job.model})` : ""}
               </span>
+              {durationMs !== null && (
+                <span>· ⏱ {formatReviewDurationShort(durationMs)}</span>
+              )}
               <span>· {formatElapsed(Date.now() - job.created_ms)}</span>
             </div>
 

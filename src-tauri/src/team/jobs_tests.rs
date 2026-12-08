@@ -45,6 +45,8 @@ fn mk_job(
         completion_evidence: None,
         requested_tier: ReviewModelTier::Medium,
         actual_tier: ReviewModelTier::Medium,
+        review_started_ms: None,
+        review_duration_ms: None,
     }
 }
 

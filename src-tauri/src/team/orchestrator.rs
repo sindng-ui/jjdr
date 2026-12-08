@@ -421,6 +421,8 @@ impl AutoReviewOrchestrator {
             completion_evidence: None,
             requested_tier: request.requested_tier,
             actual_tier: worker_spec.tier,
+            review_started_ms: None,
+            review_duration_ms: None,
         };
 
         let claimed_for_launch = {

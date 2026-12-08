@@ -270,6 +270,8 @@ export interface AutoReviewJob {
   completion_evidence?: "gh_and_md" | "gh_only" | "md_only" | string | null;
   requested_tier?: ReviewModelTier;
   actual_tier?: ReviewModelTier;
+  review_started_ms?: number | null;
+  review_duration_ms?: number | null;
 }
 
 export interface PromptPreset {

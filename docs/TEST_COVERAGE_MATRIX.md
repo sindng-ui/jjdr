@@ -3,10 +3,10 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-08)**:
-> - `npm run test` (Vitest): **56 files / 262 passed**
+> - `npm run test` (Vitest): **58 files** (57 files / 263 passed; `markdownRenderer.test.ts`는 로컬 `node_modules` 내 `dompurify` 미설치 환경 이슈)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 38 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **303 entries PASS**
-> - `cargo test` (Rust 백엔드): **209 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **310 entries PASS**
+> - `cargo test` (Rust 백엔드): **214 passed**
 
 ---
 
@@ -40,16 +40,16 @@
 | `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지 & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
-| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts` | `team::{poller_classifier,remotes,types}::tests` | — | **Full** | Outgoing/Incoming 목록 & ETag 갱신 |
+| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,remotes,types}::tests` | — | **Full** | Outgoing/Incoming 목록 & Completed 검색·그룹핑·필터 |
 | `S6-2` | Outgoing PR & 자동 재리뷰 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts` | `team::rereview::tests` | — | **Full** | Push 후 자동 재리뷰 트리거 |
-| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed}::tests` | — | **Full** | 3-Tier 폴백 및 리포트 아카이브 |
+| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | 3-Tier 폴백, 소요시간 코멘트 자동 첨부 및 리포트 아카이브 |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
 | `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |
 | `S6-7` | 최상위 리뷰/타임아웃 알림 모달 | `useReviewCommentNotifier.test.ts`, `autoReviewTimeout.test.ts` | — | — | **Full** | `z-[100]`/`z-[105]` 노출 & 워크트리 수정 전송 |
 | `S7-1` | Command Palette | `modalGuard.test.ts` | — | — | **Partial** | `Ctrl+K` 열기/실행/ESC |
 | `S7-2` | Quick File Search (`Ctrl+P`) | — | `store::file_index` | — | **Partial** | 대형 레포 Fuzzy/Glob 검색 속도 |
-| `S7-3` | Workspace 전체 텍스트 검색 | — | `commands::files` | — | **Partial** | `Ctrl+Shift+F` 가상 스크롤 & 줄 점프 |
+| `S7-3` | Workspace 전체 텍스트 검색 | `workspaceSearch.test.ts` | `commands::workspace_search::tests` | — | **Partial** | `Ctrl+Shift+F` 가상 스크롤, 하이라이트 & 줄 점프 |
 | `S7-4` | Code Viewer & AST 심볼 점프 | `codeHighlighter.test.ts`, `symbolClickTarget.test.ts`, `useCodeNavigationHistory.test.ts` | `symbols::tests` (20k C#/10k C++ 스트레스 포함) | — | **Full** | `Ctrl+Click` 정의 점프 & 뒤로/앞으로 |
 | `S7-5` | Markdown Viewer & Mermaid | `markdownRenderer.test.ts`, `markdownFind.test.ts` | `commands::files` | — | **Full** | 로컬 이미지, KaTeX, Mermaid 줌, `Ctrl+F` |
 | `S7-6` | 관리 모달군 (Diff/Project/WT 등) | `agents.test.ts`, `shellFavorites.test.ts` | `commands::{projects,worktrees}` | `performanceContracts.test.ts` | **Partial** | 프로젝트/워크트리 생성·수정·삭제 |

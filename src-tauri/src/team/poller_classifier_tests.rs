@@ -226,12 +226,14 @@ fn adding_or_cancelling_another_teammate_never_retriggers_pre_enable_baseline_re
 fn explicit_same_sha_rerequest_bypasses_already_reviewed_when_newer_than_submission() {
     let submitted_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
     let reviews = vec![GhRestReview {
+        id: 1,
         user: Some(GhRestUser {
             login: "bob".into(),
             name: None,
             avatar_url: None,
         }),
         state: "COMMENTED".into(),
+        body: None,
         commit_id: Some("sha_v1".into()),
         submitted_at: Some("2026-12-01T12:00:00Z".into()),
     }];
@@ -254,32 +256,38 @@ fn builds_authored_review_statuses_only_for_jjdr_requested_reviewers() {
     );
     let reviews = vec![
         GhRestReview {
+            id: 1,
             user: Some(GhRestUser {
                 login: "bob".into(),
                 name: None,
                 avatar_url: None,
             }),
             state: "APPROVED".into(),
+            body: None,
             commit_id: Some("head999".into()),
             submitted_at: Some("2026-12-01T11:40:00Z".into()),
         },
         GhRestReview {
+            id: 2,
             user: Some(GhRestUser {
                 login: "charlie".into(),
                 name: None,
                 avatar_url: None,
             }),
             state: "CHANGES_REQUESTED".into(),
+            body: None,
             commit_id: Some("oldsha".into()),
             submitted_at: Some("2026-12-01T11:00:00Z".into()),
         },
         GhRestReview {
+            id: 3,
             user: Some(GhRestUser {
                 login: "formal_approver".into(),
                 name: None,
                 avatar_url: None,
             }),
             state: "APPROVED".into(),
+            body: None,
             commit_id: Some("head999".into()),
             submitted_at: Some("2026-12-01T11:45:00Z".into()),
         },
@@ -339,12 +347,14 @@ fn omits_jjdr_marked_reviewer_who_was_unrequested_without_submitting_review() {
 fn does_not_cancel_in_flight_job_when_reviewer_just_submitted_review_comment() {
     let open_pr = sample_pull("alice", &[], "2026-12-01T12:10:00Z", "sha_v2", None);
     let submitted_v2 = vec![GhRestReview {
+        id: 1,
         user: Some(GhRestUser {
             login: "bob".into(),
             name: None,
             avatar_url: None,
         }),
         state: "COMMENTED".into(),
+        body: None,
         commit_id: Some("sha_v2".into()),
         submitted_at: Some("2026-12-01T12:09:50Z".into()),
     }];
@@ -451,11 +461,13 @@ fn issue_comment_keeps_commented_status_and_uses_created_at_until_explicit_rereq
         Some(body),
     );
     let comments = vec![GhRestIssueComment {
+        id: 10,
         user: Some(GhRestUser {
             login: "bob".into(),
             name: None,
             avatar_url: None,
         }),
+        body: None,
         created_at: "2026-12-01T12:05:00Z".into(),
         updated_at: "2026-12-01T12:08:00Z".into(),
     }];

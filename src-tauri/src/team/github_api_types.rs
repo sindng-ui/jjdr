@@ -73,9 +73,13 @@ pub struct GhRestPull {
 #[derive(Debug, Clone, Deserialize)]
 pub struct GhRestReview {
     #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
     pub user: Option<GhRestUser>,
     #[serde(default)]
     pub state: String,
+    #[serde(default)]
+    pub body: Option<String>,
     #[serde(default)]
     pub commit_id: Option<String>,
     #[serde(default)]
@@ -85,7 +89,11 @@ pub struct GhRestReview {
 #[derive(Debug, Clone, Deserialize)]
 pub struct GhRestIssueComment {
     #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
     pub user: Option<GhRestUser>,
+    #[serde(default)]
+    pub body: Option<String>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
