@@ -156,15 +156,20 @@ export const AttachedTerminalDrawer = React.memo(
         e.preventDefault();
         activeDragCleanupRef.current?.();
         const sectionEl = drawerRef.current;
-        const parentEl = sectionEl?.parentElement;
-        if (!sectionEl || !parentEl) return;
+        if (!sectionEl) return;
+        // Skip display:contents wrappers (e.g. App's grace keep-alive container) whose clientWidth is 0
+        let containerEl: HTMLElement | null = sectionEl.parentElement;
+        while (containerEl && containerEl.clientWidth === 0) {
+          containerEl = containerEl.parentElement;
+        }
+        if (!containerEl) return;
 
         const startX = e.clientX;
         const startNavWidth = radarNavWidthPx;
         const startDrawerWidth = sectionEl.getBoundingClientRect().width;
         const maxDrawerWidth = Math.max(
           MIN_DRAWER_WIDTH_PX,
-          Math.floor(parentEl.clientWidth * MAX_DRAWER_RATIO)
+          Math.floor(containerEl.clientWidth * MAX_DRAWER_RATIO)
         );
 
         setResizingWidth(true);
