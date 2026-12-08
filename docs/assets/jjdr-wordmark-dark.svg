@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="72" viewBox="0 0 320 72" fill="none">
+  <defs>
+    <linearGradient id="jjdr-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+  </defs>
+  <!-- Official jjdr Squircle Icon -->
+  <g transform="translate(36, 10)">
+    <rect x="0" y="0" width="52" height="52" rx="13" fill="url(#jjdr-bg)" />
+    <g transform="translate(8, 8) scale(0.9)">
+      <path d="M14 10 L11 5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" />
+      <circle cx="10.5" cy="4.5" r="2.2" fill="#6ee7b7" />
+      <path d="M26 10 L29 5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" />
+      <circle cx="29.5" cy="4.5" r="2.2" fill="#6ee7b7" />
+      <path d="M8 24 C8 14 13 10 20 10 C27 10 32 14 32 24 C32 31 27 34 20 34 C13 34 8 31 8 24 Z" fill="#ffffff" />
+      <circle cx="15.5" cy="21" r="2.6" fill="#0f172a" />
+      <circle cx="24.5" cy="21" r="2.6" fill="#0f172a" />
+      <circle cx="16.3" cy="20" r="0.9" fill="#ffffff" />
+      <circle cx="25.3" cy="20" r="0.9" fill="#ffffff" />
+      <path d="M16.5 26.5 Q20 29.8 23.5 26.5" fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round" />
+    </g>
+  </g>
+  <!-- Wordmark -->
+  <text x="104" y="45" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" font-size="38" font-weight="700" letter-spacing="-1.2" fill="#f8fafc">jjdr</text>
+  <rect x="184" y="25" width="94" height="22" rx="11" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="231" y="40" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, monospace" font-size="11" font-weight="600" letter-spacing="0.6" fill="#94a3b8">MISSION CTRL</text>
+</svg>
