@@ -13,6 +13,7 @@ import {
   listAllWorktrees,
   listAuthoredTeamReviews,
   listAutoReviewJobs,
+  listMyAuthoredOpenPrs,
   listTemplates,
   listenAutoApproveStatus,
   listenAutoReviewJobsChanged,
@@ -20,6 +21,7 @@ import {
   listenOverlayOpenCard,
   listenStateBatch,
   listenTeamAuthoredChanged,
+  listenTeamMyOpenPrsChanged,
   listenTeamStateChanged,
   listenTeamWorktreesDirty,
   listenWorktreeTeardownResult,
@@ -332,13 +334,14 @@ export function useHerdrSync() {
           })
           .catch(() => {});
 
-        const [wts, templates, teamSnap, reviewJobs, authoredList] =
+        const [wts, templates, teamSnap, reviewJobs, authoredList, myOpenPrList] =
           await Promise.all([
             listAllWorktrees().catch(() => ({})),
             listTemplates().catch(() => []),
             getTeamStatus().catch(() => null),
             listAutoReviewJobs().catch(() => []),
             listAuthoredTeamReviews().catch(() => []),
+            listMyAuthoredOpenPrs().catch(() => []),
           ]);
         if (!active) return;
         worktreesLoadedRef.current = true;
@@ -351,6 +354,7 @@ export function useHerdrSync() {
         }
         useAppStore.getState().setAutoReviewJobs(reviewJobs);
         useAppStore.getState().setAuthoredReviews(authoredList);
+        useAppStore.getState().setMyOpenPrs(myOpenPrList);
       } catch (err) {
         console.error("Failed to bootstrap jjdr state:", err);
       }
@@ -403,6 +407,7 @@ export function useHerdrSync() {
     let active = true;
     let unlistenTeam: (() => void) | null = null;
     let unlistenAuthored: (() => void) | null = null;
+    let unlistenMyOpenPrs: (() => void) | null = null;
     let unlistenJobs: (() => void) | null = null;
     let unlistenDirty: (() => void) | null = null;
 
@@ -419,6 +424,14 @@ export function useHerdrSync() {
       useAppStore.getState().setAuthoredReviews(list);
     }).then((fn) => {
       if (active) unlistenAuthored = fn;
+      else fn();
+    });
+
+    void listenTeamMyOpenPrsChanged((list) => {
+      if (!active) return;
+      useAppStore.getState().setMyOpenPrs(list);
+    }).then((fn) => {
+      if (active) unlistenMyOpenPrs = fn;
       else fn();
     });
 
@@ -455,6 +468,7 @@ export function useHerdrSync() {
       active = false;
       if (unlistenTeam) unlistenTeam();
       if (unlistenAuthored) unlistenAuthored();
+      if (unlistenMyOpenPrs) unlistenMyOpenPrs();
       if (unlistenJobs) unlistenJobs();
       if (unlistenDirty) unlistenDirty();
     };

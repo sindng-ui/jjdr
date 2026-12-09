@@ -125,6 +125,7 @@ impl AutoReviewOrchestrator {
         let team = self.store.get_settings().await.team;
         if team.enabled || !jobs_snapshot.is_empty() {
             self.cleanup_true_orphan_review_worktrees(app).await;
+            self.enforce_auto_review_worktree_cap(app, 0, None).await;
         }
         let referenced_reports: Vec<String> = self
             .list_jobs()

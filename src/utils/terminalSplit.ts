@@ -18,7 +18,8 @@ export interface WorkspaceTabSlot {
 
 export const DEFAULT_RADAR_NAV_WIDTH_PX = 390;
 export const MIN_RADAR_NAV_WIDTH_PX = 280;
-export const MAX_RADAR_NAV_WIDTH_PX = 560;
+export const MAX_RADAR_NAV_WIDTH_PX = 840;
+export const MIN_RADAR_RIGHT_STAGE_PX = 380;
 
 export const DEFAULT_SPLIT_PANE_RATIO = 0.62;
 export const MIN_SPLIT_PANE_RATIO = 0.25;
@@ -46,6 +47,25 @@ export function clampRadarNavWidthPx(widthPx: number): number {
   if (!Number.isFinite(widthPx)) return DEFAULT_RADAR_NAV_WIDTH_PX;
   return Math.round(
     Math.min(MAX_RADAR_NAV_WIDTH_PX, Math.max(MIN_RADAR_NAV_WIDTH_PX, widthPx))
+  );
+}
+
+export function computeEffectiveMaxRadarNavWidthPx(
+  containerWidthPx?: number | null
+): number {
+  if (
+    typeof containerWidthPx !== "number" ||
+    !Number.isFinite(containerWidthPx) ||
+    containerWidthPx <= 0
+  ) {
+    return MAX_RADAR_NAV_WIDTH_PX;
+  }
+  return Math.max(
+    MIN_RADAR_NAV_WIDTH_PX,
+    Math.min(
+      MAX_RADAR_NAV_WIDTH_PX,
+      Math.floor(containerWidthPx - MIN_RADAR_RIGHT_STAGE_PX)
+    )
   );
 }
 

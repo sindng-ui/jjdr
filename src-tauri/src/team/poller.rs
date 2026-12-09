@@ -43,7 +43,7 @@ use crate::team::rereview::assess_github_rereview;
 #[cfg(not(test))]
 use crate::team::types::normalize_github_id;
 use crate::team::types::{
-    ReviewRequestPayload, ReviewRequestWithAssignments, TeamStatusSnapshot,
+    MyAuthoredOpenPr, ReviewRequestPayload, ReviewRequestWithAssignments, TeamStatusSnapshot,
 };
 
 #[cfg(not(test))]
@@ -83,6 +83,8 @@ pub struct GithubReviewPoller {
     extra_watched_repos: RwLock<HashSet<String>>,
     /// Latest authored PRs with reviewer statuses exposed to frontend.
     authored_reviews: RwLock<Vec<ReviewRequestWithAssignments>>,
+    /// Latest open PRs authored by the current GitHub user (regardless of jjdr review requests).
+    my_open_prs: RwLock<Vec<MyAuthoredOpenPr>>,
     /// Serializes concurrent `run_poll_cycle` calls (supervisor + manual Refresh + post-request).
     #[cfg(not(test))]
     poll_mutex: tokio::sync::Mutex<()>,
@@ -126,6 +128,7 @@ impl GithubReviewPoller {
             issue_comments_cache: RwLock::new(PrIssueCommentCache::with_capacity(128)),
             extra_watched_repos: RwLock::new(HashSet::new()),
             authored_reviews: RwLock::new(Vec::new()),
+            my_open_prs: RwLock::new(Vec::new()),
             #[cfg(not(test))]
             poll_mutex: tokio::sync::Mutex::new(()),
             #[cfg(not(test))]
@@ -172,6 +175,10 @@ impl GithubReviewPoller {
 
     pub async fn list_authored_reviews(&self) -> Vec<ReviewRequestWithAssignments> {
         self.authored_reviews.read().await.clone()
+    }
+
+    pub async fn list_my_authored_open_prs(&self) -> Vec<MyAuthoredOpenPr> {
+        self.my_open_prs.read().await.clone()
     }
 
     pub async fn add_extra_watched_repo(&self, norm_repo: &str) {
@@ -323,7 +330,26 @@ impl GithubReviewPoller {
         let mut last_error: Option<String> = None;
         let mut current_requested_prs: HashMap<(String, u64), String> = HashMap::new();
         let mut next_authored: Vec<ReviewRequestWithAssignments> = Vec::new();
+        let mut next_my_open_prs: Vec<MyAuthoredOpenPr> = Vec::new();
         let mut seen_authored_prs: HashSet<(String, u64)> = HashSet::new();
+        let mut repo_to_project_ids: HashMap<String, Vec<String>> = HashMap::new();
+        for item in &scanned {
+            let item_path = item.repo_path.to_string_lossy();
+            let matched_pids: Vec<String> = projects
+                .iter()
+                .filter(|p| p.repo_path.eq_ignore_ascii_case(item_path.as_ref()))
+                .map(|p| p.id.clone())
+                .collect();
+            for r in &item.remotes {
+                let key = r.normalized_url.to_ascii_lowercase();
+                let list = repo_to_project_ids.entry(key).or_default();
+                for pid in &matched_pids {
+                    if !list.contains(pid) {
+                        list.push(pid.clone());
+                    }
+                }
+            }
+        }
         let now_ms = Utc::now().timestamp_millis();
         let cutoff_ms = {
             let mut bl = self.baseline.lock().unwrap_or_else(|e| e.into_inner());
@@ -381,8 +407,29 @@ impl GithubReviewPoller {
                     .and_then(|u| normalize_github_id(&u.login))
                     .unwrap_or_default();
 
-                // A) Outgoing PRs authored by me — ONLY PRs with jjdr-requested reviewers
+                // A) Outgoing PRs authored by me — collect all open PRs for card `#PR` badges,
+                //    then filter to jjdr-requested PRs for Outgoing Reviews dashboard
                 if author_id == github_id {
+                    let head_branch = pr.head.ref_name.trim();
+                    if pr.state.eq_ignore_ascii_case("open")
+                        && pr.number > 0
+                        && !head_branch.is_empty()
+                    {
+                        let project_ids = repo_to_project_ids
+                            .get(&repo_url.to_ascii_lowercase())
+                            .cloned()
+                            .unwrap_or_default();
+                        next_my_open_prs.push(MyAuthoredOpenPr {
+                            repo_url: repo_url.clone(),
+                            project_ids,
+                            pr_number: pr.number,
+                            pr_url: pr.html_url.clone(),
+                            pr_title: pr.title.clone(),
+                            head_branch: head_branch.to_string(),
+                            author_id: author_id.clone(),
+                            updated_ms: parse_rfc3339_ms(&pr.updated_at).unwrap_or(now_ms),
+                        });
+                    }
                     if !has_jjdr_requested_reviewers(pr) {
                         continue;
                     }
@@ -597,6 +644,20 @@ impl GithubReviewPoller {
         };
         if authored_changed {
             let _ = app.emit_to("main", "jjdr:team-authored-changed", &next_authored);
+        }
+
+        next_my_open_prs.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+        let my_open_prs_changed = {
+            let mut guard = self.my_open_prs.write().await;
+            if *guard != next_my_open_prs {
+                *guard = next_my_open_prs.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if my_open_prs_changed {
+            let _ = app.emit_to("main", "jjdr:team-my-open-prs-changed", &next_my_open_prs);
         }
 
         let state_str = if last_error.is_some() {

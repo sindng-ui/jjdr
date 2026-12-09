@@ -620,6 +620,17 @@ export interface WorktreePushStatus {
   pushed: boolean;
 }
 
+export interface MyAuthoredOpenPr {
+  repo_url: string;
+  project_ids: string[];
+  pr_number: number;
+  pr_url: string;
+  pr_title: string;
+  head_branch: string;
+  author_id: string;
+  updated_ms: number;
+}
+
 export interface ReviewRequestWithAssignments {
   request: ReviewRequestPayload;
   assignments: ReviewAssignmentView[];

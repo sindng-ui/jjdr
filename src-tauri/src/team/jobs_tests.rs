@@ -256,3 +256,52 @@ fn atomic_claim_prevents_double_launch_and_enforces_worker_caps() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn worktree_cap_evicts_oldest_non_active_jobs_and_never_evicts_running_jobs() {
+    let mut jobs: Vec<AutoReviewJob> = Vec::new();
+    for i in 1..=2 {
+        let mut j = mk_job(
+            &format!("run-{i}"),
+            "p1",
+            i as u64,
+            "sha",
+            AutoReviewJobPhase::Reviewing,
+            i as i64 * 10,
+        );
+        j.worktree_path = Some(format!("K:/repo-rev-pr{i}-run"));
+        jobs.push(j);
+    }
+    for i in 3..=10 {
+        let phase = if i == 4 {
+            AutoReviewJobPhase::Failed
+        } else {
+            AutoReviewJobPhase::ReadyForAck
+        };
+        let mut j = mk_job(
+            &format!("done-{i}"),
+            "p1",
+            i as u64,
+            "sha",
+            phase,
+            i as i64 * 100,
+        );
+        j.worktree_path = Some(format!("K:/repo-rev-pr{i}-done"));
+        jobs.push(j);
+    }
+
+    assert!(select_worktree_eviction_targets(&jobs, MAX_AUTO_REVIEW_WORKTREES, 0, None).is_empty());
+
+    let targets = select_worktree_eviction_targets(&jobs, MAX_AUTO_REVIEW_WORKTREES, 1, None);
+    assert_eq!(targets, vec![("done-3".to_string(), AutoReviewJobPhase::ReadyForAck)]);
+
+    let targets3 = select_worktree_eviction_targets(&jobs, MAX_AUTO_REVIEW_WORKTREES, 3, None);
+    assert_eq!(
+        targets3,
+        vec![
+            ("done-3".to_string(), AutoReviewJobPhase::ReadyForAck),
+            ("done-4".to_string(), AutoReviewJobPhase::Failed),
+            ("done-5".to_string(), AutoReviewJobPhase::ReadyForAck),
+        ]
+    );
+}

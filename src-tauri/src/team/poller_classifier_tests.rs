@@ -501,3 +501,41 @@ fn issue_comment_keeps_commented_status_and_uses_created_at_until_explicit_rereq
     );
     assert_eq!(rereq_entry.assignments[0].status, ReviewAssignmentStatus::Requested);
 }
+
+#[test]
+fn recent_rerequest_promotes_previously_commented_reviewer_during_github_replica_lag() {
+    let now_ms = Utc::now().timestamp_millis();
+    let comment_ms = now_ms - 60_000;
+    let rereq_ms = now_ms - 2_000;
+    let comment_iso = chrono::DateTime::from_timestamp_millis(comment_ms)
+        .unwrap()
+        .to_rfc3339();
+    let rereq_iso = chrono::DateTime::from_timestamp_millis(rereq_ms)
+        .unwrap()
+        .to_rfc3339();
+
+    // Marker has fresh re-request timestamp, but GitHub's `/pulls` read-replica has NOT yet
+    // propagated `bob` into `requested_reviewers`!
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", rereq_ms);
+    let pr = sample_pull("alice", &[], &rereq_iso, "head999", Some(body));
+    let reviews = vec![GhRestReview {
+        id: 77,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "COMMENTED".into(),
+        body: None,
+        commit_id: Some("head999".into()),
+        submitted_at: Some(comment_iso),
+    }];
+
+    let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &reviews);
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(
+        entry.assignments[0].status,
+        ReviewAssignmentStatus::Requested,
+        "Fresh re-request within 90s lag window must override older Commented verdict"
+    );
+}

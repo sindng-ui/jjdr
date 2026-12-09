@@ -139,10 +139,10 @@ describe("Gemini CLI Bridge Virtual E2E Scenarios", () => {
     expect(isPermissionApprovalPending(t1)).toBe(false);
     expect(selectTopBgOverlayCandidate(d1.allSessions).top).toBeNull();
 
-    // Verify Zen Chill timed progress visual advances for 3m elapsed Gemini task
+    // Verify Zen Chill timed progress visual advances for 3m elapsed Gemini task (30m scale -> fresh)
     const prog = computeRunningProgressVisual(d1.byBucket.running[0].elapsedMs);
-    expect(prog.percent).toBeGreaterThan(25);
-    expect(prog.stage).toBe("steady");
+    expect(prog.percent).toBeGreaterThan(20);
+    expect(prog.stage).toBe("fresh");
 
     // Phase 2: Notification(ToolPermission) -> blocked(permission)
     // Must appear in Needs You, enable Approve button, top Zen Inbox, AND trigger BG Overlay HUD!

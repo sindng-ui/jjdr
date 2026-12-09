@@ -141,6 +141,7 @@ export interface UiStoreState {
   companionMode: boolean;
   alwaysOnTop: boolean;
   uiZoomFactor: number;
+  terminalFontSize: number;
   viewMode: ViewMode;
   leftNavRailOpen: boolean;
   quickDispatchTarget: QuickDispatchTarget | null;
@@ -206,6 +207,7 @@ export interface UiStoreState {
   toast: { message: string; kind: "info" | "error" | "success" } | null;
 
   setUiZoomFactor: (factor: number) => void;
+  setTerminalFontSize: (size: number) => void;
   setViewMode: (mode: ViewMode) => void;
   setLeftNavRailOpen: (open: boolean) => void;
   toggleLeftNavRail: () => void;

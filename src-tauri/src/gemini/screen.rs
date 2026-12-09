@@ -42,6 +42,7 @@ fn is_strict_input_bar_line(raw_trimmed: &str) -> bool {
         || low == ">"
         || low == "❯"
         || low == "›"
+        || low == "*"
 }
 
 /// Returns true when a trimmed line begins with a Unicode Braille spinner character
@@ -108,8 +109,8 @@ pub fn analyze_gemini_screen_detailed_clean(
     let tail = &non_empty[tail_start..];
     let tail_lower: Vec<String> = tail.iter().map(|l| l.to_lowercase()).collect();
 
-    // Active input bar in the bottom 6 lines (covers box border `╰──╯` + cwd/model/context footer + shortcuts/tip)
-    let bottom_input_start = tail.len().saturating_sub(6);
+    // Active input bar in the bottom 10 lines (covers wrapped box borders + cwd/model/context footer + shortcuts/tip)
+    let bottom_input_start = tail.len().saturating_sub(10);
     let last_input_idx = tail[bottom_input_start..]
         .iter()
         .enumerate()

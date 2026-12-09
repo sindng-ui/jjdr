@@ -34,7 +34,10 @@ import {
 } from "../../utils/zenSound";
 import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
-import { getWorkerPersona } from "../../utils/workerPersona";
+import {
+  assignDistinctWorkerPersonas,
+  getWorkerPersona,
+} from "../../utils/workerPersona";
 import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
 import { summarizeTeamReviews } from "../../utils/zenReviews";
 import { useZenInboxShortcuts } from "../../hooks/useZenInboxShortcuts";
@@ -643,9 +646,16 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
   const runningWorktreeSig = useMemo(() => {
     if (!showChillBackdrop || runningSessions.length === 0) return "";
+    const sorted = [...runningSessions].sort(
+      (a, b) =>
+        (a.terminal.created_ms ?? 0) - (b.terminal.created_ms ?? 0) ||
+        (normalizePath(a.worktreePath) || a.address).localeCompare(
+          normalizePath(b.worktreePath) || b.address
+        )
+    );
     const seen = new Set<string>();
     const keys: string[] = [];
-    for (const s of runningSessions) {
+    for (const s of sorted) {
       const norm = normalizePath(s.worktreePath) || s.address;
       if (seen.has(norm)) continue;
       seen.add(norm);
@@ -688,9 +698,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
   const workingBackdropMonsters = useMemo<WorkingBackdropMonster[]>(() => {
     if (!runningWorktreeSig) return EMPTY_BACKDROP_MONSTERS;
-    return runningWorktreeSig.split("\0").map((norm) => ({
+    const keys = runningWorktreeSig.split("\0");
+    const personaMap = assignDistinctWorkerPersonas(keys);
+    return keys.map((norm) => ({
       key: norm,
-      persona: getWorkerPersona(norm),
+      persona: personaMap.get(norm) ?? getWorkerPersona(norm),
     }));
   }, [runningWorktreeSig]);
 

@@ -28,6 +28,7 @@ import {
   killTerminal,
   popoutExternalTerminal,
 } from "../../services/tauriBridge";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 
 interface SessionCardProps {
   session: EnrichedSession;
@@ -67,6 +68,12 @@ export const SessionCard = React.memo(function SessionCard({
   );
   const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
   const cardMeta = useAppStore((s) => s.worktreeMeta[cardWt]);
+  const myOpenPr = useAppStore((s) => {
+    if (!session.projectId || !session.branch || session.worktree?.is_main) {
+      return undefined;
+    }
+    return s.myOpenPrByProjectBranch[`${session.projectId}::${session.branch}`];
+  });
 
   // Atomic boolean selectors so moving focus or attaching only re-renders the 2 affected cards
   const selected = useUiStore(
@@ -196,6 +203,22 @@ export const SessionCard = React.memo(function SessionCard({
               ROOT
             </span>
           )}
+          {myOpenPr &&
+            !isAutoReviewWorktreePath(session.worktreePath) &&
+            !(displayName || session.branch).startsWith(`#${myOpenPr.pr_number}`) &&
+            !/^PR\s*#?\d+/i.test(displayName || session.branch) && (
+              <span
+                className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold"
+                style={{
+                  background: "var(--accent-soft)",
+                  border: "1px solid var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+                title={`내 PR #${myOpenPr.pr_number}${myOpenPr.pr_title ? ` · ${myOpenPr.pr_title}` : ""}`}
+              >
+                #{myOpenPr.pr_number}
+              </span>
+            )}
           <span
             className="text-[13px] font-mono-code font-bold"
             style={{ color: "var(--text-primary)" }}

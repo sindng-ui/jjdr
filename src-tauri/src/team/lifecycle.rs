@@ -12,7 +12,9 @@ use tracing::{info, warn};
 #[cfg(not(test))]
 use crate::git::worktree::{normalize_path, remove_worktree};
 #[cfg(not(test))]
-use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
+use crate::team::jobs::{
+    select_worktree_eviction_targets, AutoReviewJob, AutoReviewJobPhase, MAX_AUTO_REVIEW_WORKTREES,
+};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
@@ -114,6 +116,71 @@ impl AutoReviewOrchestrator {
             }
         }
         self.trigger_dispatch_next_queued(app);
+    }
+
+    /// Enforce the global auto-review worktree disk cap (`MAX_AUTO_REVIEW_WORKTREES = 10`).
+    /// Evicts oldest non-active (`ReadyForAck` / `Failed`) worktrees first, archiving any
+    /// substantive review report before deleting the worktree so no review content is lost.
+    pub(crate) async fn enforce_auto_review_worktree_cap(
+        &self,
+        app: &AppHandle,
+        reserve_slots: usize,
+        exclude_request_id: Option<&str>,
+    ) {
+        let targets = {
+            let jobs_snapshot = self.list_jobs();
+            select_worktree_eviction_targets(
+                &jobs_snapshot,
+                MAX_AUTO_REVIEW_WORKTREES,
+                reserve_slots,
+                exclude_request_id,
+            )
+        };
+        if targets.is_empty() {
+            return;
+        }
+        for (req_id, phase) in targets {
+            let meta = self
+                .jobs
+                .lock()
+                .ok()
+                .and_then(|g| g.find(&req_id).map(|j| (j.repo_url.clone(), j.pr_number)));
+            if let Some((repo_url, pr_number)) = meta {
+                info!(
+                    "Auto-review worktree cap ({}) reached; auto-cleaning oldest {:?} job {} (PR #{})",
+                    MAX_AUTO_REVIEW_WORKTREES, phase, req_id, pr_number
+                );
+                self.diagnostics.record(
+                    "lifecycle",
+                    "evicted",
+                    &repo_url,
+                    pr_number,
+                    "worktree_cap_10",
+                    Some(format!(
+                        "자동 리뷰 워크트리 상한({}개) 초과로 가장 오래된 워크트리 자동 정리",
+                        MAX_AUTO_REVIEW_WORKTREES
+                    )),
+                );
+            }
+            match phase {
+                AutoReviewJobPhase::ReadyForAck => {
+                    self.cleanup_job_with_mode(app, &req_id, false, true).await;
+                }
+                AutoReviewJobPhase::Failed => {
+                    self.cleanup_job_with_mode(app, &req_id, true, false).await;
+                    if let Ok(mut guard) = self.jobs.lock() {
+                        if let Some(mut failed_job) = guard.find(&req_id).cloned() {
+                            failed_job.worktree_path = None;
+                            failed_job.terminal_address = None;
+                            failed_job.updated_ms = Utc::now().timestamp_millis();
+                            guard.upsert(failed_job);
+                        }
+                    }
+                    self.emit_jobs(app);
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(crate) async fn abort_and_cleanup_job(

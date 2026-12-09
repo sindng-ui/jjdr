@@ -11,6 +11,10 @@ import {
   formatUiZoomPercent,
   stepUiZoom,
 } from "../utils/uiZoom";
+import {
+  DEFAULT_TERMINAL_FONT_SIZE,
+  stepTerminalFontSize,
+} from "../utils/terminalFont";
 import type { NavDirection } from "../utils/spatialNav";
 import {
   cancelKeyboardCardGrab,
@@ -56,39 +60,88 @@ export function useGlobalShortcuts() {
       );
     };
 
+    const applyTerminalFontSize = (nextSize: number, resetLabel?: boolean) => {
+      const ui = useUiStore.getState();
+      if (nextSize === ui.terminalFontSize && !resetLabel) return;
+      ui.setTerminalFontSize(nextSize);
+      ui.showToast(
+        resetLabel
+          ? `터미널 폰트 ${DEFAULT_TERMINAL_FONT_SIZE}px 초기화`
+          : `터미널 폰트 ${nextSize}px`,
+        "info",
+        1100
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      // 0a. Global UI zoom shortcuts: Ctrl+= / Ctrl++ (zoom in), Ctrl+- (zoom out), Ctrl+0 (reset 100%)
+      // 0a. Global UI zoom (Ctrl+=/- /0 WITHOUT Shift) vs Terminal font size (Ctrl+Shift+ / - / 0)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-        if (
-          e.key === "+" ||
-          e.key === "=" ||
-          e.code === "Equal" ||
-          e.code === "NumpadAdd"
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          applyZoom(stepUiZoom(useUiStore.getState().uiZoomFactor, 1));
-          return;
-        }
-        if (
-          e.key === "-" ||
-          e.key === "_" ||
-          e.code === "Minus" ||
-          e.code === "NumpadSubtract"
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          applyZoom(stepUiZoom(useUiStore.getState().uiZoomFactor, -1));
-          return;
-        }
-        if (
-          !e.shiftKey &&
-          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0")
-        ) {
-          e.preventDefault();
-          e.stopPropagation();
-          applyZoom(DEFAULT_UI_ZOOM, true);
-          return;
+        if (e.shiftKey) {
+          const ui = useUiStore.getState();
+          if (ui.terminalDrawerOpen || Boolean(ui.attachedAddress)) {
+            if (
+              e.key === "+" ||
+              e.key === "=" ||
+              e.code === "Equal" ||
+              e.code === "NumpadAdd"
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              applyTerminalFontSize(stepTerminalFontSize(ui.terminalFontSize, 1));
+              return;
+            }
+            if (
+              e.key === "-" ||
+              e.key === "_" ||
+              e.code === "Minus" ||
+              e.code === "NumpadSubtract"
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              applyTerminalFontSize(stepTerminalFontSize(ui.terminalFontSize, -1));
+              return;
+            }
+            if (
+              e.key === "0" ||
+              e.key === ")" ||
+              e.code === "Digit0" ||
+              e.code === "Numpad0"
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              applyTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE, true);
+              return;
+            }
+          }
+        } else {
+          if (
+            e.key === "+" ||
+            e.key === "=" ||
+            e.code === "Equal" ||
+            e.code === "NumpadAdd"
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            applyZoom(stepUiZoom(useUiStore.getState().uiZoomFactor, 1));
+            return;
+          }
+          if (
+            e.key === "-" ||
+            e.key === "_" ||
+            e.code === "Minus" ||
+            e.code === "NumpadSubtract"
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            applyZoom(stepUiZoom(useUiStore.getState().uiZoomFactor, -1));
+            return;
+          }
+          if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") {
+            e.preventDefault();
+            e.stopPropagation();
+            applyZoom(DEFAULT_UI_ZOOM, true);
+            return;
+          }
         }
       }
       const target = e.target as HTMLElement | null;

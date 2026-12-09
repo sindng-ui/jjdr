@@ -96,11 +96,12 @@ describe("zenQueue", () => {
     expect(res.lockedCardResolved).toBe(true);
   });
 
-  it("grows running progress bar smoothly and shifts color stages by elapsed duration", () => {
-    const fresh = computeRunningProgressVisual(30_000, null);
-    const steady = computeRunningProgressVisual(3 * 60_000, null);
-    const deep = computeRunningProgressVisual(7 * 60_000, null);
-    const long = computeRunningProgressVisual(15 * 60_000, null);
+  it("grows running progress bar smoothly over 30 minutes and shifts color stages by elapsed duration", () => {
+    const fresh = computeRunningProgressVisual(60_000, null);
+    const steady = computeRunningProgressVisual(7 * 60_000, null);
+    const deep = computeRunningProgressVisual(16 * 60_000, null);
+    const long = computeRunningProgressVisual(25 * 60_000, null);
+    const full30 = computeRunningProgressVisual(30 * 60_000, null);
 
     expect(fresh.stage).toBe("fresh");
     expect(steady.stage).toBe("steady");
@@ -114,9 +115,10 @@ describe("zenQueue", () => {
     expect(fresh.percent).toBeLessThan(steady.percent);
     expect(steady.percent).toBeLessThan(deep.percent);
     expect(deep.percent).toBeLessThan(long.percent);
-    expect(long.percent).toBeLessThanOrEqual(92);
+    expect(long.percent).toBeLessThan(92);
+    expect(full30.percent).toBe(92);
 
-    // Explicit progress takes priority over asymptotic estimate
+    // Explicit progress takes priority over 30-minute curve
     const explicit = computeRunningProgressVisual(30_000, 77);
     expect(explicit.percent).toBe(77);
   });

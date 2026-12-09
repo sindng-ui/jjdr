@@ -211,17 +211,27 @@ pub fn build_authored_review_entry_with_comments(
 
         // 3. Fallback: keep recently-requested reviewers (within 90s of marker timestamp) even if
         //    GitHub's `requested_reviewers` or `/reviews` briefly lagged behind `PATCH /pulls/{n}`,
-        //    while still omitting older reviewers who were manually unrequested on GitHub.
+        //    including re-requests after an older `Commented`/`Approved`/`ChangesRequested` verdict
+        //    when `marker_ts > prev_ts`, while still omitting older manually unrequested reviewers.
         let now_ms = Utc::now().timestamp_millis();
         for raw_rev in &marker.reviewers {
             let Some(login) = normalize_github_id(raw_rev) else {
                 continue;
             };
-            if login == author_id || latest_by_reviewer.contains_key(&login) {
+            if login == author_id {
                 continue;
             }
             let marker_ts = marker.effective_ts_for(&login);
-            if marker_ts > 0 && now_ms.saturating_sub(marker_ts) <= 90_000 {
+            if marker_ts <= 0 || now_ms.saturating_sub(marker_ts) > 90_000 {
+                continue;
+            }
+            let should_promote = match latest_by_reviewer.get(&login) {
+                None => true,
+                Some((prev_status, prev_ts, _, _)) => {
+                    *prev_status != ReviewAssignmentStatus::Requested && marker_ts > *prev_ts
+                }
+            };
+            if should_promote {
                 latest_by_reviewer.insert(
                     login,
                     (ReviewAssignmentStatus::Requested, marker_ts, None, false),

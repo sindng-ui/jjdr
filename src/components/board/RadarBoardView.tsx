@@ -8,7 +8,11 @@ import { ExternalShellTray } from "./ExternalShellTray";
 import { RadarGlanceStage } from "./RadarGlanceStage";
 import { partitionRadarLanesForAutoReview } from "../../utils/radarAutoReview";
 import { normalizePath } from "../../workers/dashboardLogic";
-import { DEFAULT_RADAR_NAV_WIDTH_PX } from "../../utils/terminalSplit";
+import {
+  computeEffectiveMaxRadarNavWidthPx,
+  DEFAULT_RADAR_NAV_WIDTH_PX,
+  MIN_RADAR_NAV_WIDTH_PX,
+} from "../../utils/terminalSplit";
 import { usePointerReorder } from "../../hooks/usePointerReorder";
 import { reorderProjects } from "../../services/tauriBridge";
 
@@ -197,10 +201,13 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
       let rafId: number | null = null;
       let latest = startWidth;
 
+      const maxNavWidth = computeEffectiveMaxRadarNavWidthPx(
+        navPaneRef.current?.parentElement?.clientWidth
+      );
       const onPointerMove = (moveEv: PointerEvent) => {
         latest = Math.max(
-          280,
-          Math.min(560, Math.round(startWidth + (moveEv.clientX - startX)))
+          MIN_RADAR_NAV_WIDTH_PX,
+          Math.min(maxNavWidth, Math.round(startWidth + (moveEv.clientX - startX)))
         );
         if (rafId === null) {
           rafId = requestAnimationFrame(() => {

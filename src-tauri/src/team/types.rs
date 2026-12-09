@@ -144,6 +144,20 @@ fn default_review_round() -> u32 {
     1
 }
 
+/// Lightweight summary of an open PR authored by the current GitHub user,
+/// used to display `#PR` prefixes on matching local Radar/Queue worktree cards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MyAuthoredOpenPr {
+    pub repo_url: String,
+    pub project_ids: Vec<String>,
+    pub pr_number: u64,
+    pub pr_url: String,
+    pub pr_title: String,
+    pub head_branch: String,
+    pub author_id: String,
+    pub updated_ms: i64,
+}
+
 /// Immutable PR metadata attached to a GitHub review request (incoming or outgoing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewRequestPayload {

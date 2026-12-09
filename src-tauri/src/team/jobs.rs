@@ -12,6 +12,10 @@ pub const MAX_AUTO_RESUME_ATTEMPTS: u32 = 2;
 pub const MAX_REBOOT_RESUME_AGE_MS: i64 = 60 * 60 * 1000;
 /// Bounded cap for completed (`Acked`) review history records retained on disk.
 pub const MAX_ACKED_HISTORY: usize = 100;
+/// Maximum number of ephemeral auto-review worktrees allowed on disk simultaneously.
+/// When exceeded, oldest non-active (`ReadyForAck` / `Failed`) worktrees are auto-cleaned
+/// (with review reports archived first) to prevent unbounded disk usage during absences.
+pub const MAX_AUTO_REVIEW_WORKTREES: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -400,6 +404,61 @@ pub fn find_superseded_request_ids(
                 && j.phase.is_in_flight()
         })
         .map(|j| j.request_id.clone())
+        .collect()
+}
+
+/// Select oldest non-active (`ReadyForAck` / `Failed`) jobs holding a worktree on disk
+/// so that after reserving `reserve_slots` for upcoming worktree creation, at most
+/// `max_worktrees` auto-review worktrees exist simultaneously.
+/// Never evicts in-flight (`CreatingWt` / `Reviewing` / `CleaningUp` / `Queued`) jobs.
+pub fn select_worktree_eviction_targets(
+    jobs: &[AutoReviewJob],
+    max_worktrees: usize,
+    reserve_slots: usize,
+    exclude_request_id: Option<&str>,
+) -> Vec<(String, AutoReviewJobPhase)> {
+    let existing_count = jobs
+        .iter()
+        .filter(|j| {
+            exclude_request_id != Some(j.request_id.as_str())
+                && j.worktree_path
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty())
+                    .unwrap_or(false)
+        })
+        .count();
+    let allowed_existing = max_worktrees.saturating_sub(reserve_slots);
+    if existing_count <= allowed_existing {
+        return Vec::new();
+    }
+    let need_evict = existing_count - allowed_existing;
+    let mut candidates: Vec<(i64, i64, String, AutoReviewJobPhase)> = jobs
+        .iter()
+        .filter(|j| {
+            exclude_request_id != Some(j.request_id.as_str())
+                && matches!(
+                    j.phase,
+                    AutoReviewJobPhase::ReadyForAck | AutoReviewJobPhase::Failed
+                )
+                && j.worktree_path
+                    .as_deref()
+                    .map(|p| !p.trim().is_empty())
+                    .unwrap_or(false)
+        })
+        .map(|j| {
+            (
+                j.updated_ms.max(j.created_ms),
+                j.created_ms,
+                j.request_id.clone(),
+                j.phase,
+            )
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    candidates
+        .into_iter()
+        .take(need_evict)
+        .map(|(_, _, id, phase)| (id, phase))
         .collect()
 }
 

@@ -5,6 +5,7 @@ import {
   clampRadarNavWidthPx,
   clampSplitHorizontalRatio,
   clampSplitPaneRatio,
+  computeEffectiveMaxRadarNavWidthPx,
   DEFAULT_RADAR_NAV_WIDTH_PX,
   DEFAULT_SPLIT_HORIZONTAL_RATIO,
   DEFAULT_SPLIT_PANE_RATIO,
@@ -56,7 +57,11 @@ describe("terminalSplit", () => {
   it("clamps radar nav width and split pane ratio safely", () => {
     expect(clampRadarNavWidthPx(120)).toBe(MIN_RADAR_NAV_WIDTH_PX);
     expect(clampRadarNavWidthPx(999)).toBe(MAX_RADAR_NAV_WIDTH_PX);
+    expect(MAX_RADAR_NAV_WIDTH_PX).toBe(840);
     expect(clampRadarNavWidthPx(Number.NaN)).toBe(DEFAULT_RADAR_NAV_WIDTH_PX);
+    expect(computeEffectiveMaxRadarNavWidthPx(1400)).toBe(840);
+    expect(computeEffectiveMaxRadarNavWidthPx(1000)).toBe(620);
+    expect(computeEffectiveMaxRadarNavWidthPx(500)).toBe(MIN_RADAR_NAV_WIDTH_PX);
 
     expect(clampSplitPaneRatio(0.05)).toBe(MIN_SPLIT_PANE_RATIO);
     expect(clampSplitPaneRatio(0.95)).toBe(MAX_SPLIT_PANE_RATIO);

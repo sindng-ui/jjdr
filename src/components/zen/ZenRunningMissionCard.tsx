@@ -8,7 +8,10 @@ import type {
   WorktreeCardMeta,
 } from "../../types/domain";
 import type { ChillWorkingCategory } from "../../utils/zenChillOverview";
-import { getWorkerPersona } from "../../utils/workerPersona";
+import {
+  getWorkerPersona,
+  type WorkerPersona,
+} from "../../utils/workerPersona";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { formatElapsed } from "../../utils/format";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
@@ -41,6 +44,7 @@ interface ZenRunningMissionCardProps {
   missionOverride?: EffectiveMission | null;
   prNumberOverride?: number | null;
   prUrlOverride?: string | null;
+  personaOverride?: WorkerPersona;
   onPeek: (session: EnrichedSession) => void;
   onEdit?: (session: EnrichedSession) => void;
 }
@@ -78,6 +82,7 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
   missionOverride = null,
   prNumberOverride = null,
   prUrlOverride = null,
+  personaOverride,
   onPeek,
   onEdit,
 }: ZenRunningMissionCardProps) {
@@ -102,7 +107,8 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
   const autoReviewJob =
     autoReviewJobProp !== undefined ? autoReviewJobProp : storeAutoReviewJob ?? null;
 
-  const persona = useMemo(() => getWorkerPersona(normPath), [normPath]);
+  const fallbackPersona = useMemo(() => getWorkerPersona(normPath), [normPath]);
+  const persona = personaOverride ?? fallbackPersona;
   const cardDisplayName = cardMeta?.display_name?.trim() || "";
   const cardNote = cardMeta?.note?.trim() || "";
   const branchText = s.branch || "(detached)";

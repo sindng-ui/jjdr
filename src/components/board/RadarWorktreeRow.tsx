@@ -24,6 +24,7 @@ import {
   launchSession,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 
 interface RadarWorktreeRowProps {
   project: ProjectConfig;
@@ -97,6 +98,10 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   }, []);
 
   const cardMeta = useAppStore((s) => s.worktreeMeta[normWtPath]);
+  const myOpenPr = useAppStore((s) => {
+    if (worktree.is_main || !worktree.branch) return undefined;
+    return s.myOpenPrByProjectBranch[`${project.id}::${worktree.branch}`];
+  });
 
   const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
   const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
@@ -123,6 +128,13 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const displayName = cardMeta?.display_name?.trim() || "";
   const branchText = worktree.branch || "(detached)";
   const titleText = displayName || branchText;
+  const showMyPrPrefix = Boolean(
+    myOpenPr &&
+      !showProjectBadge &&
+      !isAutoReviewWorktreePath(worktree.path) &&
+      !titleText.startsWith(`#${myOpenPr.pr_number}`) &&
+      !/^PR\s*#?\d+/i.test(titleText)
+  );
 
   const openOrLaunch = async () => {
     setSelectedCardKey(cardKey);
@@ -357,6 +369,20 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
                 style={{ backgroundColor: project.color }}
               />
               <span className="truncate">{project.name}</span>
+            </span>
+          )}
+
+          {showMyPrPrefix && myOpenPr && (
+            <span
+              className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold"
+              style={{
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
+                color: "var(--accent)",
+              }}
+              title={`내 PR #${myOpenPr.pr_number}${myOpenPr.pr_title ? ` · ${myOpenPr.pr_title}` : ""}`}
+            >
+              #{myOpenPr.pr_number}
             </span>
           )}
 

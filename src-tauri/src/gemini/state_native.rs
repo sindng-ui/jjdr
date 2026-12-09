@@ -17,7 +17,8 @@ impl GeminiStateEngine {
         }
         let is_user_ack_locked =
             matches!(ov.last_event_name.as_str(), "user_acked" | "user_interrupted");
-        let has_user_input = self.user_input_since_ack.contains(&term.address);
+        let is_unacked_done = !is_user_ack_locked && ov.status.state == "done";
+        let has_user_input = self.user_input_since_ack.contains_key(&term.address);
 
         if let Some(native_ms) = term.status_ms {
             if native_ms > ov.status_ms && term.status.is_some() {
@@ -26,9 +27,24 @@ impl GeminiStateEngine {
                     let allow_after_prompt =
                         has_user_input && matches!(native_state, "working" | "blocked" | "error");
                     if allow_after_prompt {
+                        if ov.synthetic_turn > term.turn {
+                            term.turn = ov.synthetic_turn;
+                        }
+                        return;
+                    }
+                } else if is_unacked_done {
+                    // Never allow a newer native `idle`/empty status from herdr-core to wipe out
+                    // an unacknowledged `done` completion or drop `synthetic_turn` back to 0.
+                    if matches!(native_state, "working" | "blocked" | "error" | "done") {
+                        if ov.synthetic_turn > term.turn {
+                            term.turn = ov.synthetic_turn;
+                        }
                         return;
                     }
                 } else {
+                    if ov.synthetic_turn > term.turn {
+                        term.turn = ov.synthetic_turn;
+                    }
                     return;
                 }
             }
@@ -60,6 +76,38 @@ impl GeminiStateEngine {
         let is_user_ack_locked =
             matches!(ov.last_event_name.as_str(), "user_acked" | "user_interrupted");
         if !is_user_ack_locked {
+            if ov.status.state == "done" {
+                let native_state = term
+                    .status
+                    .as_ref()
+                    .map(|s| s.state.as_str())
+                    .unwrap_or("");
+                let native_is_newer = term
+                    .status_ms
+                    .map(|ms| ms > ov.status_ms)
+                    .unwrap_or(false)
+                    && term.status.is_some();
+                if native_is_newer && matches!(native_state, "working" | "blocked" | "error") {
+                    let native_ms = term.status_ms.unwrap_or(ts);
+                    let next_turn = term.turn.max(ov.synthetic_turn);
+                    if native_state == "working" {
+                        self.worked_since_done.insert(addr.clone());
+                    }
+                    self.pending_hook_done.remove(&addr);
+                    if let Some(st) = term.status.clone() {
+                        let next_ov = build_override(
+                            st,
+                            native_ms,
+                            next_turn,
+                            ov.source,
+                            "native_resumed",
+                        );
+                        self.overrides.insert(addr.clone(), next_ov);
+                    }
+                    term.turn = next_turn;
+                    return;
+                }
+            }
             self.overlay_terminal(term);
             return;
         }
@@ -74,7 +122,7 @@ impl GeminiStateEngine {
             .map(|ms| ms > ov.status_ms)
             .unwrap_or(false)
             && term.status.is_some();
-        let has_user_input = self.user_input_since_ack.contains(&addr);
+        let has_user_input = self.user_input_since_ack.contains_key(&addr);
 
         if native_is_newer
             && has_user_input

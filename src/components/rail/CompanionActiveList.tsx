@@ -4,7 +4,11 @@ import type { EnrichedSession } from "../../types/domain";
 import { requestPreviewRefresh } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { getWorkerPersona } from "../../utils/workerPersona";
+import {
+  assignDistinctWorkerPersonas,
+  getWorkerPersona,
+  type WorkerPersona,
+} from "../../utils/workerPersona";
 import { formatElapsed } from "../../utils/format";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
@@ -19,6 +23,7 @@ interface CompanionActiveListProps {
 
 interface CompanionActiveRowProps {
   session: EnrichedSession;
+  personaOverride?: WorkerPersona;
   isExpanded: boolean;
   onToggleExpand: (address: string) => void;
   onOpenTerminal: (cardKey: string, address: string) => void;
@@ -27,6 +32,7 @@ interface CompanionActiveRowProps {
 
 const CompanionActiveRow = React.memo(function CompanionActiveRow({
   session: s,
+  personaOverride,
   isExpanded,
   onToggleExpand,
   onOpenTerminal,
@@ -39,10 +45,11 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
   const cardKey = cardKeyForSession(s);
   const title = customName || s.branch || s.projectName;
 
-  const persona = useMemo(
+  const fallbackPersona = useMemo(
     () => getWorkerPersona(normPath || s.address),
     [normPath, s.address]
   );
+  const persona = personaOverride ?? fallbackPersona;
 
   const digest = useMemo(
     () =>
@@ -233,6 +240,19 @@ export const CompanionActiveList = React.memo(function CompanionActiveList({
     setExpandedAddr((cur) => (cur === address ? null : address));
   }, []);
 
+  const personaBySeed = useMemo(() => {
+    const sorted = [...running].sort(
+      (a, b) =>
+        (a.terminal.created_ms ?? 0) - (b.terminal.created_ms ?? 0) ||
+        (normalizePath(a.worktreePath) || a.address).localeCompare(
+          normalizePath(b.worktreePath) || b.address
+        )
+    );
+    return assignDistinctWorkerPersonas(
+      sorted.map((s) => normalizePath(s.worktreePath) || s.address)
+    );
+  }, [running]);
+
   return (
     <section className="flex-1 min-h-0 flex flex-col overflow-hidden">
       <div className="flex items-center justify-between px-1 pb-1.5 shrink-0">
@@ -257,16 +277,20 @@ export const CompanionActiveList = React.memo(function CompanionActiveList({
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
-          {running.map((s) => (
-            <CompanionActiveRow
-              key={s.address}
-              session={s}
-              isExpanded={expandedAddr === s.address}
-              onToggleExpand={handleToggleExpand}
-              onOpenTerminal={onOpenTerminal}
-              onOpenDiff={onOpenDiff}
-            />
-          ))}
+          {running.map((s) => {
+            const seed = normalizePath(s.worktreePath) || s.address;
+            return (
+              <CompanionActiveRow
+                key={s.address}
+                session={s}
+                personaOverride={personaBySeed.get(seed)}
+                isExpanded={expandedAddr === s.address}
+                onToggleExpand={handleToggleExpand}
+                onOpenTerminal={onOpenTerminal}
+                onOpenDiff={onOpenDiff}
+              />
+            );
+          })}
         </div>
       )}
     </section>

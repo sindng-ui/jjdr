@@ -351,9 +351,14 @@ impl TerminalStateHub {
     /// lifting any post-ack re-anchor cooldown for genuine new work detection.
     pub async fn notify_gemini_user_prompt_submitted(&self, addr: &str) {
         let ts = now_ms();
-        let map = self.terminals.read().await;
-        let mut engine = self.gemini_state.write().await;
-        engine.apply_user_prompt_submitted(&map, addr, ts);
+        let matched = {
+            let map = self.terminals.read().await;
+            let mut engine = self.gemini_state.write().await;
+            engine.apply_user_prompt_submitted(&map, addr, ts)
+        };
+        if matched {
+            self.schedule_delayed_preview(addr.to_string(), 1500);
+        }
     }
 
     /// Return diagnostic status entries for all live Gemini terminals.

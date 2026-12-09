@@ -7,6 +7,8 @@ import {
   X,
 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
+import { useUiStore } from "../../store/useUiStore";
+import { DEFAULT_TERMINAL_FONT_SIZE } from "../../utils/terminalFont";
 import { StatusBadge } from "../shared/StatusBadge";
 
 interface TerminalDrawerHeaderProps {
@@ -42,6 +44,8 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   const branchLabel = session?.branch || fallbackBranch || "";
   const primaryTitle = displayName || branchLabel || projectLabel;
   const showProjectPrefix = primaryTitle !== projectLabel;
+  const terminalFontSize = useUiStore((s) => s.terminalFontSize);
+  const setTerminalFontSize = useUiStore((s) => s.setTerminalFontSize);
 
   return (
     <div
@@ -85,6 +89,16 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {attachedAddress && terminalFontSize !== DEFAULT_TERMINAL_FONT_SIZE && (
+          <button
+            type="button"
+            onClick={() => setTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE)}
+            title={`터미널 폰트 크기 기본값(${DEFAULT_TERMINAL_FONT_SIZE}px) 복원 (Ctrl+Shift+0)`}
+            className="px-2 py-0.5 rounded-full text-[11px] font-mono-code font-semibold bg-white/10 hover:bg-white/18 text-slate-200 transition-colors cursor-pointer"
+          >
+            {terminalFontSize}px
+          </button>
+        )}
         {attachedAddress && onForceRefresh && (
           <button
             type="button"

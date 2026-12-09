@@ -420,3 +420,189 @@ fn despair_t10f_ghost_native_working_done_turn_churn_after_ack_is_completely_sup
     assert_eq!(real_done.status.as_ref().unwrap().state, "done");
     assert_eq!(real_done.turn, 37);
 }
+
+#[test]
+fn native_idle_cannot_overwrite_unacked_done_or_reset_synthetic_turn() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert("t-gem".into(), make_gemini_term("t-gem", "K:\\proj\\wt"));
+
+    // Hook reports BeforeAgent -> AfterAgent (turn=1, done)
+    engine.apply_event(
+        &mut map,
+        "t-gem",
+        "",
+        "",
+        Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Thinking...".into()),
+            progress: None,
+            title: None,
+        },
+        false,
+        1_000,
+        GeminiStatusSource::Hook,
+        "BeforeAgent",
+    );
+    engine.apply_event(
+        &mut map,
+        "t-gem",
+        "",
+        "",
+        Status {
+            state: "done".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Completed".into()),
+            progress: None,
+            title: None,
+        },
+        true,
+        5_000,
+        GeminiStatusSource::Hook,
+        "AfterAgent",
+    );
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
+    assert_eq!(map["t-gem"].turn, 1);
+
+    // 1s later herdr-core emits native `idle` with turn=0 -> MUST NOT erase `done` or turn=1!
+    let mut native_idle = make_gemini_term("t-gem", "K:\\proj\\wt");
+    native_idle.status = Some(Status {
+        state: "idle".into(),
+        app: Some("gemini".into()),
+        kind: None,
+        msg: None,
+        progress: None,
+        title: None,
+    });
+    native_idle.status_ms = Some(6_000);
+    native_idle.turn = 0;
+    engine.observe_native_terminal(&mut native_idle, 6_000);
+    assert_eq!(native_idle.status.as_ref().unwrap().state, "done");
+    assert_eq!(native_idle.turn, 1);
+}
+
+#[test]
+fn hook_authorized_session_recovers_to_done_when_after_agent_hook_drops() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert("t-gem".into(), make_gemini_term("t-gem", "K:\\proj\\wt"));
+
+    // BeforeAgent hook puts session into working + hook_authority
+    engine.apply_event(
+        &mut map,
+        "t-gem",
+        "",
+        "",
+        Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Thinking...".into()),
+            progress: None,
+            title: None,
+        },
+        false,
+        1_000,
+        GeminiStatusSource::Hook,
+        "BeforeAgent",
+    );
+    assert!(engine.has_hook_authority("t-gem"));
+
+    let idle_screen = "All done!\n> Type your message or @path/to/file\n~/wt (main)";
+    // Too soon (< 4s silence since hook) -> stays working
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem", idle_screen, 3_500)
+        .is_none());
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "working");
+
+    // 1st observation after >= 4s silence -> arms 2-tick confirmation
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem", idle_screen, 6_000)
+        .is_none());
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "working");
+
+    // 2nd observation >= 3s later -> promotes cleanly to `done` (turn=1)
+    let res = engine.apply_screen_fallback(&mut map, "t-gem", idle_screen, 9_500);
+    assert!(res.is_some());
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
+    assert_eq!(map["t-gem"].turn, 1);
+}
+
+#[test]
+fn after_agent_without_before_agent_after_user_prompt_completes_and_bumps_turn() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert("t-gem".into(), make_gemini_term("t-gem", "K:\\proj\\wt"));
+
+    // Turn 1 done & acked
+    engine.apply_event(
+        &mut map,
+        "t-gem",
+        "",
+        "",
+        Status {
+            state: "done".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Turn 1".into()),
+            progress: None,
+            title: None,
+        },
+        true,
+        1_000,
+        GeminiStatusSource::Hook,
+        "AfterAgent",
+    );
+    engine.apply_user_ack(&mut map, "t-gem", 2_000);
+    assert_eq!(map["t-gem"].turn, 1);
+
+    // User submits prompt, BeforeAgent missed, AfterAgent arrives directly
+    assert!(engine.apply_user_prompt_submitted(&map, "t-gem", 3_000));
+    let res = engine.apply_event(
+        &mut map,
+        "t-gem",
+        "",
+        "",
+        Status {
+            state: "done".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Turn 2".into()),
+            progress: None,
+            title: None,
+        },
+        true,
+        5_000,
+        GeminiStatusSource::Hook,
+        "AfterAgent",
+    );
+    assert!(res.is_some());
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
+    assert_eq!(map["t-gem"].turn, 2);
+}
+
+#[test]
+fn fast_screen_only_turn_after_user_prompt_with_changed_screen_completes() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert("t-gem".into(), make_gemini_term("t-gem", "K:\\proj\\wt"));
+
+    let screen_v1 = "Answer 1\n> Type your message\n~/wt";
+    let screen_v2 = "Answer 2 completed!\n> Type your message\n~/wt";
+
+    // Seed turn 1 via screen + ack
+    engine.apply_screen_fallback(&mut map, "t-gem", "⠋ Thinking... (esc to cancel, 1s)", 1_000);
+    engine.apply_screen_fallback(&mut map, "t-gem", screen_v1, 2_000);
+    assert_eq!(map["t-gem"].turn, 1);
+    engine.apply_user_ack(&mut map, "t-gem", 3_000);
+
+    // User submits a prompt and Gemini finishes before any poll sees the spinner
+    assert!(engine.apply_user_prompt_submitted(&map, "t-gem", 10_000));
+    let res = engine.apply_screen_fallback(&mut map, "t-gem", screen_v2, 12_000);
+    assert!(res.is_some());
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
+    assert_eq!(map["t-gem"].turn, 2);
+}

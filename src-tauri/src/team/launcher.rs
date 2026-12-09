@@ -320,6 +320,9 @@ impl AutoReviewOrchestrator {
         app: &AppHandle,
         job: &mut AutoReviewJob,
     ) -> Result<String, String> {
+        self.enforce_auto_review_worktree_cap(app, 1, Some(&job.request_id))
+            .await;
+
         job.phase = AutoReviewJobPhase::CreatingWt;
         job.updated_ms = Utc::now().timestamp_millis();
         if let Ok(mut guard) = self.jobs.lock() {

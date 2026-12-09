@@ -15,6 +15,7 @@ import type {
   HerdrHealth,
   MatrixProjectLane,
   MatrixWorktreeCell,
+  MyAuthoredOpenPr,
   PromptPreset,
   ReviewRequestWithAssignments,
   TeamStatusSnapshot,
@@ -187,6 +188,45 @@ export function indexAuthoredReviews(list: ReviewRequestWithAssignments[]): {
     }
   }
   return { byPr, byBranch };
+}
+
+export function indexMyOpenPrs(
+  list: MyAuthoredOpenPr[]
+): Record<string, MyAuthoredOpenPr> {
+  const map: Record<string, MyAuthoredOpenPr> = {};
+  for (const item of list) {
+    if (!item.head_branch) continue;
+    for (const pid of item.project_ids) {
+      const key = `${pid}::${item.head_branch}`;
+      const prev = map[key];
+      if (!prev || item.updated_ms > prev.updated_ms) {
+        map[key] = item;
+      }
+    }
+  }
+  return map;
+}
+
+export function isSameMyOpenPrs(
+  a: MyAuthoredOpenPr[],
+  b: MyAuthoredOpenPr[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.repo_url !== y.repo_url ||
+      x.pr_number !== y.pr_number ||
+      x.head_branch !== y.head_branch ||
+      x.updated_ms !== y.updated_ms ||
+      x.project_ids.length !== y.project_ids.length
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const INITIAL_THEME = readStoredTheme();

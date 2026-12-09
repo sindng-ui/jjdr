@@ -152,8 +152,10 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
         ev.code === "Minus" ||
         ev.code === "NumpadAdd" ||
         ev.code === "NumpadSubtract" ||
-        (!ev.shiftKey &&
-          (ev.key === "0" || ev.code === "Digit0" || ev.code === "Numpad0")))) ||
+        ev.key === "0" ||
+        ev.key === ")" ||
+        ev.code === "Digit0" ||
+        ev.code === "Numpad0")) ||
     (isPlainCtrl &&
       (ev.code === "Backquote" ||
         ev.key === "`" ||

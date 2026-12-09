@@ -249,3 +249,22 @@ fn detects_tall_boxed_critical_security_warning_prompt_as_blocked_permission() {
     assert_eq!(status.kind.as_deref(), Some("permission"));
     assert!(!bump_turn);
 }
+
+#[test]
+fn detects_active_input_bar_above_wrapped_narrow_footer() {
+    let screen = "\
+Done implementing the feature.
+╭────────────────────────────────────╮
+│ > Type your message or @path       │
+╰────────────────────────────────────╯
+~/very/long/project/worktree/path
+(feat/my-branch*)  no sandbox
+gemini-2.5-pro (92% context left)
+YOLO mode enabled
+Press Ctrl+C to exit
+Tip: use /help for commands
+";
+    let (status, bump_turn) = analyze_gemini_screen(screen, Some("working")).unwrap();
+    assert_eq!(status.state, "done");
+    assert!(bump_turn);
+}

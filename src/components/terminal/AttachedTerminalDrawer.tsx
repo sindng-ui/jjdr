@@ -21,9 +21,11 @@ import {
   MAX_SHELLS_PER_WORKTREE,
 } from "../../utils/worktreeSessions";
 import {
+  computeEffectiveMaxRadarNavWidthPx,
   DEFAULT_RADAR_NAV_WIDTH_PX,
   DEFAULT_SPLIT_HORIZONTAL_RATIO,
   DEFAULT_SPLIT_PANE_RATIO,
+  MIN_RADAR_NAV_WIDTH_PX,
   type SplitDirection,
 } from "../../utils/terminalSplit";
 import { normalizePath } from "../../workers/dashboardLogic";
@@ -182,7 +184,8 @@ export const AttachedTerminalDrawer = React.memo(
         const onPointerMove = (moveEv: PointerEvent) => {
           const deltaX = moveEv.clientX - startX;
           if (isRadarMode) {
-            latestValue = Math.round(startNavWidth + deltaX);
+            const maxNav = computeEffectiveMaxRadarNavWidthPx(containerEl.clientWidth);
+            latestValue = Math.max(MIN_RADAR_NAV_WIDTH_PX, Math.min(maxNav, Math.round(startNavWidth + deltaX)));
           } else {
             latestValue = Math.round(
               Math.max(

@@ -14,6 +14,7 @@ import type {
   GithubTestResult,
   HerdrHealth,
   IncludeResolveResult,
+  MyAuthoredOpenPr,
   MyOpenPrItem,
   OutlineSymbol,
   OverlayOpenCardEvent,
@@ -883,8 +884,8 @@ export async function inspectWorktreePushStatus(params: {
 export async function listenTeamAuthoredChanged(
   cb: (payload: ReviewRequestWithAssignments[]) => void
 ): Promise<UnlistenFn> {
-  return listen<ReviewRequestWithAssignments[]>(
-    "jjdr:team-authored-changed",
-    (e) => cb(e.payload)
-  );
+  return listen<ReviewRequestWithAssignments[]>("jjdr:team-authored-changed", (e) => cb(e.payload));
 }
+export const listMyAuthoredOpenPrs = (): Promise<MyAuthoredOpenPr[]> => invoke("list_my_authored_open_prs");
+export const listenTeamMyOpenPrsChanged = (cb: (p: MyAuthoredOpenPr[]) => void): Promise<UnlistenFn> =>
+  listen<MyAuthoredOpenPr[]>("jjdr:team-my-open-prs-changed", (e) => cb(e.payload));

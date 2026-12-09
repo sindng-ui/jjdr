@@ -19,6 +19,7 @@ import {
   type ClassifiedWorkingItem,
 } from "../../utils/zenChillOverview";
 import { openExternalUrl } from "../../services/tauriBridge";
+import { assignDistinctWorkerPersonas } from "../../utils/workerPersona";
 import { ZenRunningMissionCard } from "./ZenRunningMissionCard";
 
 interface ZenChillWorkingBoardProps {
@@ -57,8 +58,8 @@ const CATEGORY_META: Record<
   { label: string; shortLabel: string; accentScenic: string; accentClassic: string }
 > = {
   my_pr: {
-    label: "My PR",
-    shortLabel: "My PR",
+    label: "My PR Reviews",
+    shortLabel: "My PR Reviews",
     accentScenic: "#6ee7b7",
     accentClassic: "var(--ready-fg)",
   },
@@ -132,6 +133,17 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
     [countsByCategory, variant]
   );
 
+  const distinctPersonaByPath = useMemo(() => {
+    const all = [...buckets.myPr, ...buckets.autoReview, ...buckets.other];
+    all.sort(
+      (a, b) =>
+        (a.session.terminal.created_ms ?? 0) -
+          (b.session.terminal.created_ms ?? 0) ||
+        a.normWorktreePath.localeCompare(b.normWorktreePath)
+    );
+    return assignDistinctWorkerPersonas(all.map((i) => i.normWorktreePath));
+  }, [buckets.myPr, buckets.autoReview, buckets.other]);
+
   if (buckets.nonEmptyCategories.length === 0) return null;
 
   const getItemsForCategory = (
@@ -158,6 +170,7 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
       missionOverride={item.mission}
       prNumberOverride={item.prNumber}
       prUrlOverride={item.prUrl}
+      personaOverride={distinctPersonaByPath.get(item.normWorktreePath)}
       onPeek={onPeekSession}
       onEdit={onEditSession}
     />

@@ -181,8 +181,11 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
             {hasOutgoing && outgoingSummary.attentionCount > 0 && (
               <>
                 <span className="text-white/30">·</span>
-                <span className="font-mono-code text-[11px] font-bold text-amber-300">
-                  {outgoingSummary.attentionCount} review attn
+                <span
+                  className="font-mono-code text-[11px] font-bold text-amber-300"
+                  title={`수정요청/해제 등 확인이 필요한 내 PR ${outgoingSummary.attentionCount}건`}
+                >
+                  {outgoingSummary.attentionCount} PR changes req
                 </span>
               </>
             )}
@@ -232,7 +235,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
                     {ambientTray === "outgoing"
                       ? "요청한 리뷰 상태"
                       : ambientTray === "my_pr"
-                      ? "My PR Working"
+                      ? "My PR Reviews"
                       : ambientTray === "auto_review"
                       ? "Auto-Reviewing"
                       : "Other Working"}
@@ -286,7 +289,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
                   }}
                 >
                   <GitPullRequest className="w-3 h-3" />
-                  <span>My PR</span>
+                  <span>My PR Reviews</span>
                   <span className="font-mono-code font-bold">
                     {workingBuckets.myPr.length}
                   </span>

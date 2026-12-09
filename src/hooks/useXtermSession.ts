@@ -73,6 +73,7 @@ export function useXtermSession(
   const lowPowerAnims = useAppStore((s) => s.settings.low_power_animations ?? false);
   const mainInBackground = useUiStore((s) => s.mainInBackground);
   const companionMode = useUiStore((s) => s.companionMode);
+  const terminalFontSize = useUiStore((s) => s.terminalFontSize);
   const bgPaused = (bgPowerSave && mainInBackground) || companionMode;
   const bgPausedRef = useRef(bgPaused);
   bgPausedRef.current = bgPaused;
@@ -340,7 +341,7 @@ export function useXtermSession(
 
     const term = new XTerm({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: useUiStore.getState().terminalFontSize,
       lineHeight: 1.25,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       scrollback: scrollbackRef.current,
@@ -577,6 +578,13 @@ export function useXtermSession(
       termRef.current.options.scrollback = scrollbackLines;
     }
   }, [scrollbackLines]);
+
+  useEffect(() => {
+    if (termRef.current && termRef.current.options.fontSize !== terminalFontSize) {
+      termRef.current.options.fontSize = terminalFontSize;
+      fitNow();
+    }
+  }, [terminalFontSize, fitNow]);
 
   // Pause 530ms cursorBlink interval & switch write queue to low-power cadence in background/low-power mode
   useEffect(() => {

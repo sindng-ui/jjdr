@@ -6,6 +6,7 @@ import type {
   AutoReviewJob,
   DashboardWorkerResult,
   HerdrHealth,
+  MyAuthoredOpenPr,
   ProjectConfig,
   ReviewRequestWithAssignments,
   StateBatchPayload,
@@ -37,9 +38,11 @@ import {
   DEFAULT_SETTINGS,
   EMPTY_COMPUTED,
   indexAuthoredReviews,
+  indexMyOpenPrs,
   isSameAuthoredReviews,
   isSameAutoReviewJobs,
   isSameHealth,
+  isSameMyOpenPrs,
   isSameTeamSnapshot,
   normalizeAppSettings,
   normalizeWorktreeMetaEntry,
@@ -79,6 +82,8 @@ interface AppStoreState {
   authoredReviewsByPr: Record<number, ReviewRequestWithAssignments[]>;
   authoredReviewsByBranch: Record<string, ReviewRequestWithAssignments[]>;
   authoredReviewsLoaded: boolean;
+  myOpenPrs: MyAuthoredOpenPr[];
+  myOpenPrByProjectBranch: Record<string, MyAuthoredOpenPr>;
   hydrated: boolean;
   seq: number;
 
@@ -87,6 +92,7 @@ interface AppStoreState {
   setTeamSnapshot: (snapshot: TeamStatusSnapshot | null) => void;
   setAutoReviewJobs: (jobs: AutoReviewJob[]) => void;
   setAuthoredReviews: (list: ReviewRequestWithAssignments[]) => void;
+  setMyOpenPrs: (list: MyAuthoredOpenPr[]) => void;
   upsertAuthoredReview: (item: ReviewRequestWithAssignments) => void;
   setProjects: (projects: ProjectConfig[]) => void;
   setWorktreesByProject: (map: Record<string, WorktreeInfo[]>) => void;
@@ -166,6 +172,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   authoredReviewsByPr: {},
   authoredReviewsByBranch: {},
   authoredReviewsLoaded: false,
+  myOpenPrs: [],
+  myOpenPrByProjectBranch: {},
   hydrated: false,
   seq: 0,
 
@@ -365,6 +373,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setHealth: (health) =>
     set((state) => (isSameHealth(state.health, health) ? state : { health })),
+  setMyOpenPrs: (list) =>
+    set((state) =>
+      isSameMyOpenPrs(state.myOpenPrs, list)
+        ? state
+        : { myOpenPrs: list, myOpenPrByProjectBranch: indexMyOpenPrs(list) }
+    ),
   setProjects: (projects) => set({ projects }),
   setWorktreesByProject: (worktreesByProject) => {
     const prev = get().worktreesByProject;

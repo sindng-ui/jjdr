@@ -20,6 +20,11 @@ import {
   writeStoredUiZoom,
 } from "../utils/uiZoom";
 import {
+  clampTerminalFontSize,
+  readStoredTerminalFontSize,
+  writeStoredTerminalFontSize,
+} from "../utils/terminalFont";
+import {
   readSavedAlwaysOnTop,
   writeSavedAlwaysOnTop,
 } from "../utils/companionLayout";
@@ -128,6 +133,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   companionMode: false,
   alwaysOnTop: readSavedAlwaysOnTop(),
   uiZoomFactor: readStoredUiZoom(),
+  terminalFontSize: readStoredTerminalFontSize(),
   viewMode: "zen",
   leftNavRailOpen: true,
   quickDispatchTarget: null,
@@ -242,6 +248,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
     const clamped = clampUiZoom(factor);
     writeStoredUiZoom(clamped);
     set({ uiZoomFactor: clamped });
+  },
+  setTerminalFontSize: (size) => {
+    const clamped = clampTerminalFontSize(size);
+    writeStoredTerminalFontSize(clamped);
+    set({ terminalFontSize: clamped });
   },
   setRadarQuietStandby: (radarQuietStandby) => {
     writeStoredRadarQuietStandby(radarQuietStandby);
