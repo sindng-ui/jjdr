@@ -539,3 +539,180 @@ fn recent_rerequest_promotes_previously_commented_reviewer_during_github_replica
         "Fresh re-request within 90s lag window must override older Commented verdict"
     );
 }
+
+#[test]
+fn changes_requested_then_rerequest_then_commented_review_transitions_to_commented() {
+    let t1_changes = "2026-12-01T12:00:00Z";
+    let t2_rereq = parse_rfc3339_ms("2026-12-01T12:10:00Z").unwrap();
+    let t3_comment = "2026-12-01T12:15:00Z";
+    let t3_comment_ms = parse_rfc3339_ms(t3_comment).unwrap();
+
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", t2_rereq);
+    let pr = sample_pull("alice", &[], t3_comment, "head999", Some(body));
+    let reviews = vec![
+        GhRestReview {
+            id: 1,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "CHANGES_REQUESTED".into(),
+            body: None,
+            commit_id: Some("head999".into()),
+            submitted_at: Some(t1_changes.into()),
+        },
+        GhRestReview {
+            id: 2,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "COMMENTED".into(),
+            body: None,
+            commit_id: Some("head999".into()),
+            submitted_at: Some(t3_comment.into()),
+        },
+    ];
+
+    let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &reviews);
+    assert_eq!(entry.request.requested_at_ms, t2_rereq);
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Commented);
+    assert_eq!(entry.assignments[0].updated_ms, t3_comment_ms);
+    assert_eq!(entry.assignments[0].requested_at_ms, t2_rereq);
+}
+
+#[test]
+fn changes_requested_then_rerequest_then_issue_comment_transitions_to_commented() {
+    use crate::team::github_api::GhRestIssueComment;
+
+    let t1_changes = "2026-12-01T12:00:00Z";
+    let t2_rereq = parse_rfc3339_ms("2026-12-01T12:10:00Z").unwrap();
+    let t3_comment = "2026-12-01T12:15:00Z";
+    let t3_comment_ms = parse_rfc3339_ms(t3_comment).unwrap();
+
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", t2_rereq);
+    // Reviewer stays in requested_reviewers when posting via `gh pr comment`
+    let pr = sample_pull("alice", &["bob"], t3_comment, "head999", Some(body));
+    let reviews = vec![GhRestReview {
+        id: 1,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "CHANGES_REQUESTED".into(),
+        body: None,
+        commit_id: Some("head999".into()),
+        submitted_at: Some(t1_changes.into()),
+    }];
+    let comments = vec![GhRestIssueComment {
+        id: 99,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        body: Some("LGTM after fixes".into()),
+        created_at: t3_comment.into(),
+        updated_at: t3_comment.into(),
+    }];
+
+    let entry = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr,
+        &reviews,
+        &comments,
+    );
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Commented);
+    assert_eq!(entry.assignments[0].updated_ms, t3_comment_ms);
+    assert_eq!(entry.assignments[0].requested_at_ms, t2_rereq);
+}
+
+#[test]
+fn changes_requested_on_older_commit_then_commented_on_head_transitions_to_commented() {
+    let t0_req = parse_rfc3339_ms("2026-12-01T11:50:00Z").unwrap();
+    let t1_changes = "2026-12-01T12:00:00Z";
+    let t3_comment = "2026-12-01T12:20:00Z";
+    let t3_comment_ms = parse_rfc3339_ms(t3_comment).unwrap();
+
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "old_sha", t0_req);
+    let pr = sample_pull("alice", &[], t3_comment, "new_head_sha", Some(body));
+    let reviews = vec![
+        GhRestReview {
+            id: 1,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "CHANGES_REQUESTED".into(),
+            body: None,
+            commit_id: Some("old_sha".into()),
+            submitted_at: Some(t1_changes.into()),
+        },
+        GhRestReview {
+            id: 2,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "COMMENTED".into(),
+            body: None,
+            commit_id: Some("new_head_sha".into()),
+            submitted_at: Some(t3_comment.into()),
+        },
+    ];
+
+    let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &reviews);
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Commented);
+    assert_eq!(entry.assignments[0].updated_ms, t3_comment_ms);
+}
+
+#[test]
+fn same_round_inline_comment_after_changes_requested_without_rerequest_keeps_changes_requested() {
+    let t0_req = parse_rfc3339_ms("2026-12-01T11:50:00Z").unwrap();
+    let t1_changes = "2026-12-01T12:00:00Z";
+    let t1_reply = "2026-12-01T12:00:05Z";
+
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", t0_req);
+    let pr = sample_pull("alice", &[], t1_reply, "head999", Some(body));
+    let reviews = vec![
+        GhRestReview {
+            id: 1,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "CHANGES_REQUESTED".into(),
+            body: None,
+            commit_id: Some("head999".into()),
+            submitted_at: Some(t1_changes.into()),
+        },
+        GhRestReview {
+            id: 2,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            state: "COMMENTED".into(),
+            body: None,
+            commit_id: Some("head999".into()),
+            submitted_at: Some(t1_reply.into()),
+        },
+    ];
+
+    let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &reviews);
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(
+        entry.assignments[0].status,
+        ReviewAssignmentStatus::ChangesRequested
+    );
+}

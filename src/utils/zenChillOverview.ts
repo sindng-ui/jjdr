@@ -15,9 +15,11 @@ import {
 import {
   findAuthoredReviewForCard,
   formatAssignmentChip,
+  resolveAssignmentRequestedMs,
+  resolvePrLatestRequestedMs,
   type AssignmentChipInfo,
 } from "./teamReviews";
-import { partitionOutgoingReviews } from "./zenReviews";
+import { partitionOutgoingReviews, sortOutgoingReviews } from "./zenReviews";
 
 export type ChillWorkingCategory = "my_pr" | "auto_review" | "other";
 export type ChillHudDensity = "compact" | "ambient";
@@ -83,6 +85,8 @@ export interface ChillOutgoingReviewerChip {
   tone: AssignmentChipInfo["tone"];
   requestedTier: ReviewModelTier | null;
   canRerequest: boolean;
+  requestedAtMs: number;
+  updatedMs: number;
   tooltip: string;
 }
 
@@ -93,13 +97,16 @@ export interface ChillOutgoingSummaryItem {
   prUrl: string;
   repoShort: string;
   hasAttention: boolean;
+  hasActionableComment: boolean;
   isCompleted: boolean;
   pendingCount: number;
+  requestedAtMs: number;
   reviewers: ChillOutgoingReviewerChip[];
   linkedWorkingSession: EnrichedSession | null;
 }
 
 export interface ChillOutgoingSummary {
+  items: ChillOutgoingSummaryItem[];
   active: ChillOutgoingSummaryItem[];
   completed: ChillOutgoingSummaryItem[];
   completedTodayCount: number;
@@ -495,6 +502,8 @@ function toOutgoingItem(
 ): ChillOutgoingSummaryItem {
   const { request, assignments } = review;
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
+  const prFallbackMs = request.updated_ms ?? request.created_ms;
+  const requestedAtMs = resolvePrLatestRequestedMs(review);
   const reviewers: ChillOutgoingReviewerChip[] = assignments.map((a) => {
     const chip = formatAssignmentChip(a);
     return {
@@ -505,12 +514,17 @@ function toOutgoingItem(
       tone: chip.tone,
       requestedTier: chip.requestedTier,
       canRerequest: chip.canRerequest,
+      requestedAtMs: resolveAssignmentRequestedMs(a, prFallbackMs),
+      updatedMs: a.updated_ms,
       tooltip: chip.tooltip,
     };
   });
 
   const hasAttention = assignments.some(
     (a) => a.status === "changes_requested" || a.status === "dismissed"
+  );
+  const hasActionableComment = assignments.some(
+    (a) => a.status === "changes_requested" || a.status === "commented"
   );
   const pendingCount = assignments.filter((a) => a.status === "requested").length;
 
@@ -530,16 +544,19 @@ function toOutgoingItem(
     prUrl: request.pr_url,
     repoShort,
     hasAttention,
+    hasActionableComment,
     isCompleted,
     pendingCount,
+    requestedAtMs,
     reviewers,
     linkedWorkingSession: linked,
   };
 }
 
 /**
- * Builds concise outgoing review summary items partitioned into active vs completed,
- * cross-linked to any matching local My PR working session.
+ * Builds concise outgoing review summary items for all open authored PRs
+ * (sorted by priority: attention -> waiting -> completed), cross-linked to
+ * any matching local My PR working session.
  */
 export function buildChillOutgoingSummary(
   visibleAuthoredReviews: readonly ReviewRequestWithAssignments[],
@@ -547,19 +564,26 @@ export function buildChillOutgoingSummary(
   nowMs = Date.now()
 ): ChillOutgoingSummary {
   const partitioned = partitionOutgoingReviews(visibleAuthoredReviews, nowMs);
+  const completedIds = new Set(
+    partitioned.completed.map((r) => r.request.request_id)
+  );
+  const items = sortOutgoingReviews(visibleAuthoredReviews).map((r) =>
+    toOutgoingItem(r, completedIds.has(r.request.request_id), myPrWorkingItems)
+  );
   const active = partitioned.active.map((r) =>
     toOutgoingItem(r, false, myPrWorkingItems)
   );
   const completed = partitioned.completed.map((r) =>
     toOutgoingItem(r, true, myPrWorkingItems)
   );
-  const attentionCount = active.filter((item) => item.hasAttention).length;
+  const attentionCount = items.filter((item) => item.hasAttention).length;
 
   return {
+    items,
     active,
     completed,
     completedTodayCount: partitioned.completedTodayCount,
     attentionCount,
-    totalCount: active.length + completed.length,
+    totalCount: items.length,
   };
 }

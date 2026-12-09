@@ -195,6 +195,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
         {!isAmbient && hasOutgoing && (
           <ZenChillOutgoingStrip
             summary={outgoingSummary}
+            nowMs={nowMs}
             variant="scenic"
             popoverDirection="down"
             onPeekSession={onPeekSession}
@@ -252,6 +253,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
                 {ambientTray === "outgoing" ? (
                   <ZenChillOutgoingStrip
                     summary={outgoingSummary}
+                    nowMs={nowMs}
                     variant="scenic"
                     popoverDirection="up"
                     onPeekSession={onPeekSession}
@@ -355,7 +357,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
                   }}
                 >
                   <GitPullRequest className="w-3 h-3" />
-                  <span>요청한 리뷰 {outgoingSummary.active.length}</span>
+                  <span>요청한 리뷰 {outgoingSummary.totalCount}</span>
                   {outgoingSummary.attentionCount > 0 && (
                     <span className="font-mono-code text-[10px] text-amber-300">
                       · {outgoingSummary.attentionCount}!

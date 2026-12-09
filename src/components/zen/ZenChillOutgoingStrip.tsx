@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   GitPullRequest,
+  MessageSquareText,
   Plus,
   RefreshCw,
   Terminal,
   X,
 } from "lucide-react";
-import type { EnrichedSession } from "../../types/domain";
+import type { EnrichedSession, ReviewModelTier } from "../../types/domain";
 import type {
   ChillOutgoingSummary,
   ChillOutgoingSummaryItem,
@@ -20,14 +19,15 @@ import {
   openExternalUrl,
   rerequestAuthoredTeamReview,
 } from "../../services/tauriBridge";
+import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { formatElapsed } from "../../utils/format";
-
-const MAX_VISIBLE_COMPLETED_PILLS = 12;
+import { formatCompactElapsed } from "../../utils/format";
+import { buildReviewFixQuickDispatchTargetFromPr } from "../../utils/prWorktreeActions";
 
 interface ZenChillOutgoingStripProps {
   summary: ChillOutgoingSummary;
+  nowMs?: number;
   variant: "scenic" | "classic";
   popoverDirection?: "down" | "up";
   onPeekSession: (session: EnrichedSession) => void;
@@ -114,6 +114,7 @@ function getToneColors(
  */
 export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   summary,
+  nowMs,
   variant,
   popoverDirection = "down",
   onPeekSession,
@@ -124,9 +125,9 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   const showToast = useUiStore((s) => s.showToast);
 
   const [openRequestId, setOpenRequestId] = useState<string | null>(null);
-  const [showCompleted, setShowCompleted] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const effectiveNowMs = nowMs ?? Date.now();
 
   useEffect(() => {
     if (!openRequestId) return;
@@ -179,18 +180,62 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
     [setAuthoredReviews, showToast]
   );
 
+  const handleRerequestAll = useCallback(
+    async (item: ChillOutgoingSummaryItem) => {
+      if (item.reviewers.length === 0) return;
+      const key = `${item.review.request.request_id}:__all__`;
+      setBusyKey(key);
+      try {
+        const reviewerIds = item.reviewers.map((r) => r.reviewerId);
+        const tiers: Record<string, ReviewModelTier> = {};
+        for (const r of item.reviewers) {
+          if (r.requestedTier) tiers[r.reviewerId] = r.requestedTier;
+        }
+        await rerequestAuthoredTeamReviews(
+          item.review.request.repo_url,
+          item.prNumber,
+          reviewerIds,
+          Object.keys(tiers).length > 0 ? tiers : null
+        );
+        useUiStore
+          .getState()
+          .undismissAuthoredReviewByPr(
+            item.review.request.repo_url,
+            item.prNumber
+          );
+        const refreshed = await listAuthoredTeamReviews();
+        setAuthoredReviews(refreshed);
+        showToast(
+          `PR #${item.prNumber} · ${reviewerIds.map((id) => `@${id}`).join(", ")} 전원 재요청 완료`,
+          "success",
+          2200
+        );
+      } catch (err) {
+        showToast(`전원 재요청 실패: ${String(err)}`, "error", 3000);
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [setAuthoredReviews, showToast]
+  );
+
+  const handleRequestCommentFix = useCallback((item: ChillOutgoingSummaryItem) => {
+    const app = useAppStore.getState();
+    const { target } = buildReviewFixQuickDispatchTargetFromPr(
+      item.review,
+      app.projects,
+      app.computed.matrixLanes,
+      app.computed.allSessions,
+      app.settings.team?.comment_fix_prompt_template
+    );
+    useUiStore.getState().openQuickDispatch(target);
+    setOpenRequestId(null);
+  }, []);
+
   if (summary.totalCount === 0) return null;
 
   const isScenic = variant === "scenic";
-  const visibleCompleted = showCompleted
-    ? summary.completed.slice(0, MAX_VISIBLE_COMPLETED_PILLS)
-    : [];
-  const hiddenCompletedCount = showCompleted
-    ? Math.max(0, summary.completed.length - visibleCompleted.length)
-    : 0;
-  const visibleItems = showCompleted
-    ? [...summary.active, ...visibleCompleted]
-    : summary.active;
+  const visibleItems = summary.items;
 
   return (
     <div
@@ -223,27 +268,15 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
         >
           <GitPullRequest className="w-3 h-3" />
           <span>요청한 리뷰</span>
-          <span className="font-mono-code opacity-80">{summary.active.length}</span>
+          <span className="font-mono-code opacity-80">{summary.totalCount}</span>
         </span>
-
-        {visibleItems.length === 0 && (
-          <span
-            className="text-[11px] font-mono-code px-2 py-0.5 rounded-full"
-            style={
-              isScenic
-                ? {
-                    background: "rgba(10, 16, 30, 0.56)",
-                    color: "#a7f3d0",
-                  }
-                : { color: "var(--ready-fg)" }
-            }
-          >
-            진행 중 없음 · 모두 완료됨
-          </span>
-        )}
 
         {visibleItems.map((item) => {
           const isOpen = openRequestId === item.review.request.request_id;
+          const reqElapsed =
+            item.requestedAtMs > 0
+              ? formatCompactElapsed(effectiveNowMs - item.requestedAtMs)
+              : "";
           const borderCol = item.hasAttention
             ? isScenic
               ? "rgba(248, 113, 113, 0.72)"
@@ -267,10 +300,10 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                       : item.review.request.request_id
                   )
                 }
-                title={`${item.repoShort} · ${item.prTitle} (클릭하여 상세/재요청)`}
+                title={`${item.repoShort} · ${item.prTitle}${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-colors ${
                   isScenic ? "zen-chill-glass-card text-slate-100" : ""
-                } ${item.isCompleted ? "opacity-75" : ""}`}
+                }`}
                 style={{
                   background: isScenic ? undefined : "var(--input-bg)",
                   border: `1px solid ${borderCol}`,
@@ -306,6 +339,16 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                     </span>
                   );
                 })}
+                {reqElapsed && (
+                  <span
+                    className="text-[10px] font-mono-code opacity-75 shrink-0"
+                    style={{
+                      color: isScenic ? "#cbd5e1" : "var(--text-faint)",
+                    }}
+                  >
+                    {reqElapsed}
+                  </span>
+                )}
               </button>
 
               {isOpen && (
@@ -332,14 +375,11 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                         <span style={{ color: "var(--text-muted)" }}>
                           {item.repoShort}
                         </span>
-                        <span style={{ color: "var(--text-faint)" }}>
-                          ·{" "}
-                          {formatElapsed(
-                            Date.now() -
-                              (item.review.request.updated_ms ??
-                                item.review.request.created_ms)
-                          )}
-                        </span>
+                        {reqElapsed && (
+                          <span style={{ color: "var(--text-faint)" }}>
+                            · {reqElapsed}
+                          </span>
+                        )}
                       </div>
                       <div
                         className="text-xs font-bold mt-0.5 truncate"
@@ -412,6 +452,16 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                             >
                               {r.koLabel}
                             </span>
+                            {r.requestedAtMs > 0 && (
+                              <span
+                                className="text-[10px] font-mono-code shrink-0"
+                                style={{ color: "var(--text-faint)" }}
+                              >
+                                {formatCompactElapsed(
+                                  effectiveNowMs - r.requestedAtMs
+                                )}
+                              </span>
+                            )}
                           </div>
                           {r.canRerequest && (
                             <button
@@ -436,6 +486,35 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                   </div>
 
                   <div className="flex items-center justify-end gap-1.5 pt-0.5 flex-wrap">
+                    {item.hasActionableComment && (
+                      <button
+                        type="button"
+                        onClick={() => handleRequestCommentFix(item)}
+                        className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold cursor-pointer"
+                      >
+                        <MessageSquareText className="w-3 h-3" />
+                        <span>AI 코멘트 반영</span>
+                      </button>
+                    )}
+                    {item.reviewers.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={busyKey !== null}
+                        onClick={() => void handleRerequestAll(item)}
+                        title="이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
+                        className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${
+                            busyKey === `${item.review.request.request_id}:__all__`
+                              ? "animate-spin"
+                              : ""
+                          }`}
+                        />
+                        <span>전원 재요청</span>
+                      </button>
+                    )}
                     {item.linkedWorkingSession && (
                       <button
                         type="button"
@@ -480,59 +559,6 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
             </div>
           );
         })}
-
-        {summary.completed.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setShowCompleted((v) => !v)}
-            className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10.5px] font-mono-code cursor-pointer transition-opacity hover:opacity-90"
-            style={
-              isScenic
-                ? {
-                    background: "rgba(10, 16, 30, 0.56)",
-                    border: "1px solid rgba(52, 211, 153, 0.38)",
-                    color: "#a7f3d0",
-                  }
-                : {
-                    background: "var(--ready-soft)",
-                    border: "1px solid var(--ready-border)",
-                    color: "var(--ready-fg)",
-                  }
-            }
-          >
-            <span>+{summary.completed.length} 완료</span>
-            {showCompleted ? (
-              <ChevronUp className="w-3 h-3" />
-            ) : (
-              <ChevronDown className="w-3 h-3" />
-            )}
-          </button>
-        )}
-
-        {hiddenCompletedCount > 0 && (
-          <button
-            type="button"
-            onClick={onOpenReviews}
-            disabled={!onOpenReviews}
-            title="전체 완료 리뷰 이력은 Reviews 탭에서 확인하세요"
-            className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono-code cursor-pointer disabled:cursor-default opacity-80 hover:opacity-100"
-            style={
-              isScenic
-                ? {
-                    background: "rgba(10, 16, 30, 0.56)",
-                    border: "1px solid rgba(255, 255, 255, 0.16)",
-                    color: "#cbd5e1",
-                  }
-                : {
-                    background: "var(--input-bg)",
-                    border: "1px solid var(--divider)",
-                    color: "var(--text-muted)",
-                  }
-            }
-          >
-            +{hiddenCompletedCount}건 더 · Reviews
-          </button>
-        )}
 
         {onOpenManualReview && (
           <button

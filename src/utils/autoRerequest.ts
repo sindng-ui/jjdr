@@ -1,7 +1,17 @@
-import type { ReviewModelTier, WorktreePushStatus } from "../types/domain";
+import type {
+  ReviewAssignmentStatus,
+  ReviewModelTier,
+  WorktreePushStatus,
+} from "../types/domain";
 
 export const MAX_PENDING_AUTO_REREQUESTS = 30;
 export const AUTO_REREQUEST_TTL_MS = 2 * 60 * 60 * 1000;
+
+export interface ReviewFixRerequestCandidate {
+  reviewerId: string;
+  status: ReviewAssignmentStatus;
+  modelTier?: ReviewModelTier;
+}
 
 export interface ReviewFixDispatchContext {
   repoUrl: string;
@@ -11,6 +21,63 @@ export interface ReviewFixDispatchContext {
   baseHeadSha: string;
   reviewerId: string;
   modelTier?: ReviewModelTier;
+  candidates?: ReviewFixRerequestCandidate[];
+}
+
+export function normalizeReviewFixCandidates(
+  ctx: ReviewFixDispatchContext
+): ReviewFixRerequestCandidate[] {
+  const rawList: ReviewFixRerequestCandidate[] =
+    ctx.candidates && ctx.candidates.length > 0
+      ? ctx.candidates
+      : ctx.reviewerId.trim()
+      ? [
+          {
+            reviewerId: ctx.reviewerId,
+            status: "commented",
+            modelTier: ctx.modelTier,
+          },
+        ]
+      : [];
+
+  const seen = new Set<string>();
+  const out: ReviewFixRerequestCandidate[] = [];
+  for (const item of rawList) {
+    const clean = item.reviewerId.trim().replace(/^@/, "");
+    const key = clean.toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      reviewerId: clean,
+      status: item.status,
+      modelTier: item.modelTier,
+    });
+  }
+  return out;
+}
+
+export function makeAutoRerequestPrKey(
+  repoUrl: string,
+  prNumber: number
+): string {
+  const normRepo = repoUrl.trim().toLowerCase().replace(/\/+$/, "");
+  return `${normRepo}#${prNumber}`;
+}
+
+export function groupPendingAutoRerequestsByPr(
+  items: readonly PendingAutoRerequest[]
+): PendingAutoRerequest[][] {
+  const groups = new Map<string, PendingAutoRerequest[]>();
+  for (const item of items) {
+    const key = makeAutoRerequestPrKey(item.repoUrl, item.prNumber);
+    const list = groups.get(key);
+    if (list) {
+      list.push(item);
+    } else {
+      groups.set(key, [item]);
+    }
+  }
+  return Array.from(groups.values());
 }
 
 export type PendingAutoRerequestState = "waiting" | "not_pushed" | "requesting";

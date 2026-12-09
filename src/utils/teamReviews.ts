@@ -463,3 +463,112 @@ export function resolveReviewerTiersPayload(
   }
   return payload;
 }
+
+/** Resolve when a specific reviewer was last requested via jjdr (epoch ms). */
+export function resolveAssignmentRequestedMs(
+  a: ReviewAssignmentView,
+  fallbackMs?: number
+): number {
+  if (a.requested_at_ms && a.requested_at_ms > 0) return a.requested_at_ms;
+  if (a.updated_ms > 0) return a.updated_ms;
+  return fallbackMs ?? 0;
+}
+
+/** Resolve the latest jjdr review request timestamp (epoch ms) for an authored PR. */
+export function resolvePrLatestRequestedMs(
+  item: ReviewRequestWithAssignments
+): number {
+  if (item.request.requested_at_ms && item.request.requested_at_ms > 0) {
+    return item.request.requested_at_ms;
+  }
+  let maxAssignmentReq = 0;
+  for (const a of item.assignments) {
+    if (a.requested_at_ms && a.requested_at_ms > maxAssignmentReq) {
+      maxAssignmentReq = a.requested_at_ms;
+    }
+  }
+  if (maxAssignmentReq > 0) return maxAssignmentReq;
+  return item.request.updated_ms ?? item.request.created_ms;
+}
+
+export interface OutgoingPrStatusSummary {
+  shortLabel: string;
+  tone: "action" | "run" | "ready" | "muted";
+  pendingCount: number;
+  totalCount: number;
+  hasChangesRequested: boolean;
+  hasActionableComment: boolean;
+}
+
+/**
+ * Computes a single traffic-light status summary for an authored open PR
+ * used consistently across Companion Rail and Living Pill.
+ */
+export function summarizeOutgoingPrStatus(
+  assignments: readonly ReviewAssignmentView[]
+): OutgoingPrStatusSummary {
+  const totalCount = assignments.length;
+  let pendingCount = 0;
+  let changesCount = 0;
+  let approvedCount = 0;
+  let commentedCount = 0;
+
+  for (const a of assignments) {
+    if (a.status === "requested") pendingCount += 1;
+    else if (a.status === "changes_requested") changesCount += 1;
+    else if (a.status === "approved") approvedCount += 1;
+    else if (a.status === "commented") commentedCount += 1;
+  }
+
+  const hasChangesRequested = changesCount > 0;
+  const hasActionableComment = changesCount > 0 || commentedCount > 0;
+
+  if (hasChangesRequested) {
+    return {
+      shortLabel: "수정요청",
+      tone: "action",
+      pendingCount,
+      totalCount,
+      hasChangesRequested,
+      hasActionableComment,
+    };
+  }
+  if (pendingCount > 0) {
+    return {
+      shortLabel: totalCount > 1 ? `대기 ${pendingCount}/${totalCount}` : "대기중",
+      tone: "run",
+      pendingCount,
+      totalCount,
+      hasChangesRequested,
+      hasActionableComment,
+    };
+  }
+  if (totalCount > 0 && approvedCount === totalCount) {
+    return {
+      shortLabel: "승인",
+      tone: "ready",
+      pendingCount,
+      totalCount,
+      hasChangesRequested,
+      hasActionableComment,
+    };
+  }
+  if (totalCount > 0 && (commentedCount > 0 || approvedCount > 0)) {
+    return {
+      shortLabel: "완료",
+      tone: "ready",
+      pendingCount,
+      totalCount,
+      hasChangesRequested,
+      hasActionableComment,
+    };
+  }
+  return {
+    shortLabel: "미지정",
+    tone: "muted",
+    pendingCount,
+    totalCount,
+    hasChangesRequested,
+    hasActionableComment,
+  };
+}

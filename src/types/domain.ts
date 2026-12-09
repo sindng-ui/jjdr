@@ -409,6 +409,7 @@ export interface PillMiniReview {
   title: string;
   direction: "outgoing" | "incoming" | string;
   status_label: string;
+  elapsed_label?: string;
   url: string;
   worktree_path?: string | null;
   tone: string;
@@ -609,6 +610,7 @@ export interface ReviewAssignmentView {
   status: ReviewAssignmentStatus;
   detail?: string | null;
   updated_ms: number;
+  requested_at_ms?: number;
   requested_tier?: ReviewModelTier | null;
 }
 

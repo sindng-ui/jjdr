@@ -22,10 +22,11 @@ import {
 } from "../../utils/teamSettings";
 import {
   partitionIncomingAutoReviews,
-  partitionOutgoingReviews,
   readReviewsHistoryOpen,
+  sortOutgoingReviews,
   writeReviewsHistoryOpen,
 } from "../../utils/zenReviews";
+import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
 import { formatElapsed } from "../../utils/format";
 import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
 import { ZenIncomingReviewsColumn } from "./ZenIncomingReviewsColumn";
@@ -63,14 +64,6 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const [historyOpen, setHistoryOpen] = useState(() => readReviewsHistoryOpen());
   const [dismissedBannerCount, setDismissedBannerCount] = useState<number>(0);
 
-  const handleToggleOutgoingHistory = useCallback(() => {
-    setHistoryOpen((prev) => {
-      const next = { ...prev, outgoing: !prev.outgoing };
-      writeReviewsHistoryOpen(next);
-      return next;
-    });
-  }, []);
-
   const handleToggleIncomingHistory = useCallback(() => {
     setHistoryOpen((prev) => {
       const next = { ...prev, incoming: !prev.incoming };
@@ -94,13 +87,16 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     [authoredReviews, dismissedAuthoredReviewIds]
   );
 
-  const outgoingPartition = useMemo(
-    () => partitionOutgoingReviews(visibleAuthored),
+  const sortedOutgoing = useMemo(
+    () => sortOutgoingReviews(visibleAuthored),
     [visibleAuthored]
   );
   const incomingPartition = useMemo(
     () => partitionIncomingAutoReviews(autoReviewJobs),
     [autoReviewJobs]
+  );
+  const nowMs = useRelativeTimeTick(
+    teamEnabled && (sortedOutgoing.length > 0 || autoReviewJobs.length > 0)
   );
 
   const handleRefresh = useCallback(
@@ -417,11 +413,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       {/* 2-Column Reviews Board: Left Outgoing | Right Incoming */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
         <ZenOutgoingReviewsColumn
-          activeReviews={outgoingPartition.active}
-          completedReviews={outgoingPartition.completed}
-          completedTodayCount={outgoingPartition.completedTodayCount}
-          historyOpen={historyOpen.outgoing}
-          onToggleHistory={handleToggleOutgoingHistory}
+          reviews={sortedOutgoing}
+          nowMs={nowMs}
           projects={projects}
           onOpenManualModal={handleOpenManualModal}
         />

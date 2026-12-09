@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect } from "react";
 import {
   CheckCircle2,
   ExternalLink,
@@ -9,26 +9,9 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
-import { useUiStore, type ReviewCommentAlert } from "../../store/useUiStore";
-import {
-  openExternalUrl,
-  sendTerminalKeys,
-  sendTerminalText,
-} from "../../services/tauriBridge";
-import {
-  buildReviewCommentFixPrompt,
-  findWorktreeMatchForPr,
-} from "../../utils/prWorktreeActions";
-
-function findMatchingWorktreeTarget(alert: ReviewCommentAlert) {
-  const { computed } = useAppStore.getState();
-  return findWorktreeMatchForPr(
-    alert.repoUrl,
-    alert.headBranch,
-    computed.matrixLanes,
-    computed.allSessions
-  );
-}
+import { useUiStore } from "../../store/useUiStore";
+import { openExternalUrl } from "../../services/tauriBridge";
+import { buildReviewFixQuickDispatchTarget } from "../../utils/prWorktreeActions";
 
 /**
  * Always-on-top (`z-[100]`) modal announcing newly posted PR review comments from teammates,
@@ -42,8 +25,6 @@ export const ReviewCommentAlertModal = React.memo(
     const clearAlerts = useUiStore((s) => s.clearReviewCommentAlerts);
     const openZenReviews = useUiStore((s) => s.openZenReviews);
     const showToast = useUiStore((s) => s.showToast);
-
-    const [sendingFix, setSendingFix] = useState(false);
 
     const current = alerts[0] ?? null;
 
@@ -67,10 +48,35 @@ export const ReviewCommentAlertModal = React.memo(
       );
     }, [current, showToast]);
 
-    const handleSendToAi = useCallback(async () => {
-      if (!current || sendingFix) return;
-      const target = findMatchingWorktreeTarget(current);
-      if (!target) {
+    const handleSendToAi = useCallback(() => {
+      if (!current) return;
+      const app = useAppStore.getState();
+      const ui = useUiStore.getState();
+      const authoredList = app.authoredReviewsByPr[current.prNumber] ?? [];
+      const matchedPr =
+        authoredList.find(
+          (entry) =>
+            entry.request.pr_url === current.prUrl ||
+            entry.request.head_branch === current.headBranch
+        ) ?? authoredList[0];
+
+      const { target, match } = buildReviewFixQuickDispatchTarget({
+        repoUrl: matchedPr?.request.repo_url || current.repoUrl,
+        prNumber: current.prNumber,
+        prUrl: current.prUrl,
+        prTitle: current.prTitle,
+        headBranch: current.headBranch,
+        baseBranch: matchedPr?.request.base_branch,
+        headSha: matchedPr?.request.head_sha ?? "",
+        assignments: matchedPr?.assignments ?? [],
+        primaryReviewerId: current.reviewerId,
+        projects: app.projects,
+        matrixLanes: app.computed.matrixLanes,
+        allSessions: app.computed.allSessions,
+        commentFixTemplate: app.settings.team?.comment_fix_prompt_template,
+      });
+
+      if (!match) {
         showToast(
           `브랜치 '${current.headBranch}'에 해당하는 로컬 Worktree를 찾지 못했습니다. PR을 열어 확인해 주세요.`,
           "info",
@@ -79,95 +85,9 @@ export const ReviewCommentAlertModal = React.memo(
         return;
       }
 
-      const ui = useUiStore.getState();
-      const commentFixTemplate =
-        useAppStore.getState().settings.team?.comment_fix_prompt_template;
-      const repoName =
-        current.repoUrl.split("/").pop() || current.repoUrl;
-      const prompt = buildReviewCommentFixPrompt(
-        current.prNumber,
-        current.prUrl,
-        current.reviewerId,
-        {
-          template: commentFixTemplate,
-          prTitle: current.prTitle,
-          headBranch: current.headBranch,
-          repoName,
-        }
-      );
-
-      // In Reviews view, never open the right terminal drawer — route through Quick Dispatch pre-fill
-      if (ui.viewMode === "reviews") {
-        const authoredList =
-          useAppStore.getState().authoredReviewsByPr[current.prNumber] ?? [];
-        const matchedPr =
-          authoredList.find(
-            (entry) =>
-              entry.request.pr_url === current.prUrl ||
-              entry.request.head_branch === current.headBranch
-          ) ?? authoredList[0];
-        const matchedAssignment = matchedPr?.assignments.find(
-          (a) =>
-            a.reviewer_id.toLowerCase() === current.reviewerId.toLowerCase()
-        );
-        ui.openQuickDispatch({
-          projectId: target.projectId ?? undefined,
-          worktreePath: target.worktreePath,
-          initialPrompt: prompt,
-          heading: `PR #${current.prNumber} 리뷰 코멘트 반영 (@${current.reviewerId})`,
-          reviewFixContext: {
-            repoUrl: matchedPr?.request.repo_url || current.repoUrl,
-            prNumber: current.prNumber,
-            prUrl: current.prUrl,
-            headBranch: current.headBranch,
-            baseHeadSha: matchedPr?.request.head_sha ?? "",
-            reviewerId: current.reviewerId,
-            modelTier: matchedAssignment?.requested_tier ?? undefined,
-          },
-        });
-        dismissAlert(current.id);
-        return;
-      }
-
-      if (target.session) {
-        setSendingFix(true);
-        try {
-          await sendTerminalText(target.session.address, prompt, true);
-          await new Promise<void>((resolve) => setTimeout(resolve, 90));
-          await sendTerminalKeys(target.session.address, ["enter"]);
-          const curUi = useUiStore.getState();
-          curUi.recordTerminalSubmit(target.session.address);
-          if (curUi.viewMode === "reviews") {
-            curUi.setViewMode("radar");
-          }
-          curUi.setSelectedCardKey(target.cardKey);
-          curUi.setSelectedAddress(target.session.address);
-          curUi.setAttachedAddress(target.session.address);
-          curUi.setTerminalDrawerOpen(true);
-          curUi.requestTerminalFocus();
-          showToast(
-            `@${current.reviewerId} 리뷰 반영 지시를 ${target.session.agentLabel || "AI"}에 전달했습니다`,
-            "success",
-            2600
-          );
-          dismissAlert(current.id);
-        } catch (err) {
-          showToast(`AI 전달 실패: ${String(err)}`, "error", 3500);
-        } finally {
-          setSendingFix(false);
-        }
-      } else {
-        ui.setViewMode("radar");
-        ui.setSelectedCardKey(target.cardKey);
-        ui.setTerminalDrawerOpen(true);
-        showToast(
-          `브랜치 '${current.headBranch}'에 실행 중인 AI가 없어 해당 카드로 이동했습니다`,
-          "info",
-          3000
-        );
-        dismissAlert(current.id);
-      }
-    }, [current, sendingFix, dismissAlert, showToast]);
+      ui.openQuickDispatch(target);
+      dismissAlert(current.id);
+    }, [current, dismissAlert, showToast]);
 
     if (!current || companionMode) return null;
 
@@ -344,12 +264,11 @@ export const ReviewCommentAlertModal = React.memo(
               </button>
               <button
                 type="button"
-                disabled={sendingFix}
-                onClick={() => void handleSendToAi()}
+                onClick={handleSendToAi}
                 className={
                   isApproved
-                    ? "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                    ? "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                    : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
                 }
                 style={
                   isApproved
@@ -359,9 +278,7 @@ export const ReviewCommentAlertModal = React.memo(
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>
-                  {sendingFix
-                    ? "전달 중..."
-                    : isApproved
+                  {isApproved
                     ? "AI에게 코멘트 전달"
                     : "AI에게 수정 지시 전달"}
                 </span>

@@ -14,7 +14,25 @@ import {
   appendHiddenPushPrompt,
   buildHiddenPushPromptSuffix,
   makeAutoRerequestKey,
+  normalizeReviewFixCandidates,
 } from "../../utils/autoRerequest";
+import { REVIEW_MODEL_TIER_META } from "../../utils/teamReviews";
+import type { ReviewAssignmentStatus } from "../../types/domain";
+
+function candidateStatusKo(status: ReviewAssignmentStatus): string {
+  switch (status) {
+    case "changes_requested":
+      return "수정요청";
+    case "commented":
+      return "코멘트";
+    case "requested":
+      return "대기";
+    case "approved":
+      return "승인";
+    default:
+      return "해제";
+  }
+}
 
 const NEW_WORKTREE_VALUE = "__new__";
 
@@ -54,7 +72,8 @@ export const GlobalQuickDispatchPopover = React.memo(
     const [prompt, setPrompt] = useState<string>(
       () => target?.initialPrompt || ""
     );
-    const [autoRerequestAfterPush, setAutoRerequestAfterPush] = useState(false);
+    const [selectedRerequestReviewers, setSelectedRerequestReviewers] =
+      useState<string[]>([]);
     const [showHiddenPushPreview, setShowHiddenPushPreview] = useState(false);
     const [busy, setBusy] = useState(false);
 
@@ -64,9 +83,21 @@ export const GlobalQuickDispatchPopover = React.memo(
       setProjectId(target.projectId || curProjects[0]?.id || "");
       setWorktreeTarget(target.worktreePath || NEW_WORKTREE_VALUE);
       setPrompt(target.initialPrompt || "");
-      setAutoRerequestAfterPush(false);
+      setSelectedRerequestReviewers([]);
       setShowHiddenPushPreview(false);
     }, [target]);
+
+    const rerequestCandidates = useMemo(
+      () =>
+        target?.reviewFixContext
+          ? normalizeReviewFixCandidates(target.reviewFixContext)
+          : [],
+      [target]
+    );
+    const selectedReviewerSet = useMemo(
+      () => new Set(selectedRerequestReviewers),
+      [selectedRerequestReviewers]
+    );
 
     const effectiveProjectId = projects.some((p) => p.id === projectId)
       ? projectId
@@ -108,8 +139,32 @@ export const GlobalQuickDispatchPopover = React.memo(
     if (!target) return null;
 
     const reviewFixContext = target.reviewFixContext;
+    const selectedCandidates = rerequestCandidates.filter((c) =>
+      selectedReviewerSet.has(c.reviewerId)
+    );
     const shouldAttachAutoRerequest =
-      Boolean(reviewFixContext) && autoRerequestAfterPush;
+      Boolean(reviewFixContext) && selectedCandidates.length > 0;
+    const selectedHandlesLabel = selectedCandidates
+      .map((c) => `@${c.reviewerId}`)
+      .join(", ");
+
+    const toggleRerequestReviewer = (reviewerId: string) => {
+      setSelectedRerequestReviewers((prev) =>
+        prev.includes(reviewerId)
+          ? prev.filter((id) => id !== reviewerId)
+          : [...prev, reviewerId]
+      );
+    };
+
+    const toggleAllRerequestReviewers = () => {
+      if (selectedCandidates.length === rerequestCandidates.length) {
+        setSelectedRerequestReviewers([]);
+      } else {
+        setSelectedRerequestReviewers(
+          rerequestCandidates.map((c) => c.reviewerId)
+        );
+      }
+    };
 
     const handleDispatch = async () => {
       const clean = prompt.trim();
@@ -147,7 +202,7 @@ export const GlobalQuickDispatchPopover = React.memo(
           dispatchedTerminalAddress = created.terminal_address ?? null;
           showToast(
             shouldAttachAutoRerequest && reviewFixContext
-              ? `${project.name} 새 Worktree AI 출동 · Push 후 @${reviewFixContext.reviewerId} 자동 재리뷰 예약`
+              ? `${project.name} 새 Worktree AI 출동 · Push 후 ${selectedHandlesLabel} 자동 재리뷰 예약`
               : `${project.name} 새 Worktree AI 출동 시작 (백그라운드)`,
             "success",
             2600
@@ -165,7 +220,7 @@ export const GlobalQuickDispatchPopover = React.memo(
           dispatchedTerminalAddress = liveAiSessionInTarget.address;
           showToast(
             shouldAttachAutoRerequest && reviewFixContext
-              ? `${project.name} · ${liveAiSessionInTarget.agentLabel || "AI"} 전달 완료 · Push 후 @${reviewFixContext.reviewerId} 자동 재리뷰 예약`
+              ? `${project.name} · ${liveAiSessionInTarget.agentLabel || "AI"} 전달 완료 · Push 후 ${selectedHandlesLabel} 자동 재리뷰 예약`
               : `${project.name} · 실행 중인 ${
                   liveAiSessionInTarget.agentLabel || "AI"
                 } 세션에 지시를 전달했습니다`,
@@ -192,7 +247,7 @@ export const GlobalQuickDispatchPopover = React.memo(
           );
           showToast(
             shouldAttachAutoRerequest && reviewFixContext
-              ? `${project.name} · ${label} AI 출동 · Push 후 @${reviewFixContext.reviewerId} 자동 재리뷰 예약`
+              ? `${project.name} · ${label} AI 출동 · Push 후 ${selectedHandlesLabel} 자동 재리뷰 예약`
               : `${project.name} · ${label} AI 출동 시작 (백그라운드)`,
             "success",
             2600
@@ -200,24 +255,28 @@ export const GlobalQuickDispatchPopover = React.memo(
         }
 
         if (shouldAttachAutoRerequest && reviewFixContext) {
-          useUiStore.getState().upsertPendingAutoRerequest({
-            id: makeAutoRerequestKey(
-              reviewFixContext.repoUrl,
-              reviewFixContext.prNumber,
-              reviewFixContext.reviewerId
-            ),
-            repoUrl: reviewFixContext.repoUrl,
-            prNumber: reviewFixContext.prNumber,
-            prUrl: reviewFixContext.prUrl,
-            headBranch: reviewFixContext.headBranch,
-            baseHeadSha: reviewFixContext.baseHeadSha,
-            reviewerId: reviewFixContext.reviewerId,
-            modelTier: reviewFixContext.modelTier,
-            worktreePath: dispatchedWorktreePath,
-            terminalAddress: dispatchedTerminalAddress,
-            createdAtMs: Date.now(),
-            state: "waiting",
-          });
+          const uiState = useUiStore.getState();
+          const nowMs = Date.now();
+          for (const cand of selectedCandidates) {
+            uiState.upsertPendingAutoRerequest({
+              id: makeAutoRerequestKey(
+                reviewFixContext.repoUrl,
+                reviewFixContext.prNumber,
+                cand.reviewerId
+              ),
+              repoUrl: reviewFixContext.repoUrl,
+              prNumber: reviewFixContext.prNumber,
+              prUrl: reviewFixContext.prUrl,
+              headBranch: reviewFixContext.headBranch,
+              baseHeadSha: reviewFixContext.baseHeadSha,
+              reviewerId: cand.reviewerId,
+              modelTier: cand.modelTier,
+              worktreePath: dispatchedWorktreePath,
+              terminalAddress: dispatchedTerminalAddress,
+              createdAtMs: nowMs,
+              state: "waiting",
+            });
+          }
         }
         closeQuickDispatch();
       } catch (err) {
@@ -374,54 +433,173 @@ export const GlobalQuickDispatchPopover = React.memo(
                 />
               </div>
 
-              {reviewFixContext && (
+              {reviewFixContext && rerequestCandidates.length > 0 && (
                 <div
-                  className="rounded-xl px-3 py-2.5 space-y-1.5"
+                  className="rounded-xl px-3 py-2.5 space-y-2"
                   style={{
-                    background: autoRerequestAfterPush
+                    background: shouldAttachAutoRerequest
                       ? "var(--accent-soft)"
                       : "var(--input-bg)",
                     border: `1px solid ${
-                      autoRerequestAfterPush
+                      shouldAttachAutoRerequest
                         ? "var(--accent-border)"
                         : "var(--input-border)"
                     }`,
                   }}
                 >
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={autoRerequestAfterPush}
-                      onChange={(e) =>
-                        setAutoRerequestAfterPush(e.target.checked)
-                      }
-                      className="w-3.5 h-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
-                    />
-                    <span
-                      className="text-xs font-semibold"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      해당 수정 push 완료 후, 자동 리뷰 요청
-                    </span>
-                    <span
-                      className="text-[10.5px] font-mono-code ml-auto"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      @{reviewFixContext.reviewerId}
-                    </span>
-                  </label>
+                  {rerequestCandidates.length === 1 ? (
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={selectedReviewerSet.has(
+                          rerequestCandidates[0].reviewerId
+                        )}
+                        onChange={() =>
+                          toggleRerequestReviewer(
+                            rerequestCandidates[0].reviewerId
+                          )
+                        }
+                        className="w-3.5 h-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                      />
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        해당 수정 push 완료 후, 자동 재리뷰 요청
+                      </span>
+                      <span
+                        className="text-[10.5px] font-mono-code ml-auto inline-flex items-center gap-1"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        <span>@{rerequestCandidates[0].reviewerId}</span>
+                        {rerequestCandidates[0].modelTier && (
+                          <span
+                            className="px-1 py-0.2 rounded text-[9.5px] font-sans font-bold"
+                            style={{
+                              background:
+                                REVIEW_MODEL_TIER_META[
+                                  rerequestCandidates[0].modelTier
+                                ].bg,
+                              color:
+                                REVIEW_MODEL_TIER_META[
+                                  rerequestCandidates[0].modelTier
+                                ].fg,
+                            }}
+                          >
+                            {
+                              REVIEW_MODEL_TIER_META[
+                                rerequestCandidates[0].modelTier
+                              ].shortLabel
+                            }
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="text-xs font-semibold"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            해당 수정 push 완료 후, 자동 재리뷰 요청
+                          </span>
+                          {selectedCandidates.length > 0 && (
+                            <span
+                              className="text-[10px] font-mono-code font-bold px-1.5 py-0.2 rounded-full"
+                              style={{
+                                background: "var(--card-bg)",
+                                color: "var(--accent)",
+                              }}
+                            >
+                              {selectedCandidates.length}명 선택
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={toggleAllRerequestReviewers}
+                          className="text-[10.5px] font-semibold cursor-pointer hover:underline shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          {selectedCandidates.length ===
+                          rerequestCandidates.length
+                            ? "전체 해제"
+                            : "전체 선택"}
+                        </button>
+                      </div>
 
-                  {autoRerequestAfterPush && (
-                    <div className="space-y-1.5 pl-5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {rerequestCandidates.map((cand) => {
+                          const checked = selectedReviewerSet.has(
+                            cand.reviewerId
+                          );
+                          const tierMeta = cand.modelTier
+                            ? REVIEW_MODEL_TIER_META[cand.modelTier]
+                            : null;
+                          return (
+                            <label
+                              key={cand.reviewerId}
+                              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] cursor-pointer select-none transition-colors"
+                              style={{
+                                background: checked
+                                  ? "var(--card-bg)"
+                                  : "var(--pill-bg)",
+                                border: `1px solid ${
+                                  checked
+                                    ? "var(--accent-border)"
+                                    : "var(--pill-border)"
+                                }`,
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  toggleRerequestReviewer(cand.reviewerId)
+                                }
+                                className="w-3.5 h-3.5 accent-[var(--accent)] cursor-pointer shrink-0"
+                              />
+                              <span className="font-mono-code font-semibold">
+                                @{cand.reviewerId}
+                              </span>
+                              {tierMeta && (
+                                <span
+                                  className="px-1 py-0.2 rounded text-[9.5px] font-bold"
+                                  style={{
+                                    background: tierMeta.bg,
+                                    color: tierMeta.fg,
+                                  }}
+                                >
+                                  {tierMeta.shortLabel}
+                                </span>
+                              )}
+                              <span
+                                className="text-[10px]"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {candidateStatusKo(cand.status)}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {shouldAttachAutoRerequest && (
+                    <div className="space-y-1.5 pl-1">
                       <p
                         className="text-[11px] leading-snug"
                         style={{ color: "var(--text-secondary)" }}
                       >
                         전송 시 프롬프트 끝에 <b>commit &amp; push</b> 지시문이
                         자동 추가되며, 원격 PR에 새 커밋이 push되면{" "}
-                        <b>@{reviewFixContext.reviewerId}</b>에게 자동으로
-                        재리뷰를 요청합니다. (push가 안 되면 카드/알림으로
-                        안내하며 직접 push해도 자동 감지됩니다)
+                        <b>{selectedHandlesLabel}</b>에게 자동으로 재리뷰를
+                        요청합니다. (push가 안 되면 카드/알림으로 안내하며 직접
+                        push해도 자동 감지됩니다)
                       </p>
                       <button
                         type="button"

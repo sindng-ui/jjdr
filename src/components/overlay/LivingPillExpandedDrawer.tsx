@@ -165,12 +165,45 @@ export const LivingPillExpandedDrawer = React.memo(
                       {rev.direction === "outgoing" ? "📤" : "📥"} #
                       {rev.pr_number}
                     </span>
+                    {rev.status_label && (
+                      <span
+                        className="text-[10px] font-bold px-1.5 py-0.2 rounded-full shrink-0"
+                        style={{
+                          background:
+                            rev.tone === "action"
+                              ? "var(--action-soft)"
+                              : rev.tone === "ready"
+                              ? "var(--ready-soft)"
+                              : rev.tone === "run"
+                              ? "var(--run-soft)"
+                              : "var(--pill-bg)",
+                          color:
+                            rev.tone === "action"
+                              ? "var(--action-fg)"
+                              : rev.tone === "ready"
+                              ? "var(--ready-fg)"
+                              : rev.tone === "run"
+                              ? "var(--run-fg)"
+                              : "var(--text-muted)",
+                        }}
+                      >
+                        {rev.status_label}
+                      </span>
+                    )}
                     <span
                       className="truncate flex-1"
                       style={{ color: "var(--text-primary)" }}
                     >
                       {rev.title}
                     </span>
+                    {rev.elapsed_label && (
+                      <span
+                        className="text-[10px] font-mono-code shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {rev.elapsed_label}
+                      </span>
+                    )}
                     <ExternalLink
                       className="w-3 h-3 shrink-0"
                       style={{ color: "var(--text-muted)" }}

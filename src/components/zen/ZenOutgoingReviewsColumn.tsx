@@ -1,12 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Plus,
-  Send,
-  Trash2,
-} from "lucide-react";
+import { Plus, Send } from "lucide-react";
 import type {
   ProjectConfig,
   ReviewModelTier,
@@ -20,6 +13,7 @@ import {
   sendTerminalKeys,
   sendTerminalText,
 } from "../../services/tauriBridge";
+import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
@@ -27,8 +21,8 @@ import {
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
 import {
-  buildReviewCommentFixPrompt,
-  findLatestActionableCommentReviewer,
+  buildReviewFixQuickDispatchTargetFromPr,
+  findActionableCommentReviewers,
   findWorktreeMatchForPr,
 } from "../../utils/prWorktreeActions";
 import {
@@ -40,11 +34,8 @@ import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
 const EMPTY_PENDING_REREQUESTS: PendingAutoRerequest[] = [];
 
 interface ZenOutgoingReviewsColumnProps {
-  activeReviews: ReviewRequestWithAssignments[];
-  completedReviews: ReviewRequestWithAssignments[];
-  completedTodayCount: number;
-  historyOpen: boolean;
-  onToggleHistory: () => void;
+  reviews: ReviewRequestWithAssignments[];
+  nowMs?: number;
   projects: ProjectConfig[];
   onOpenManualModal: () => void;
 }
@@ -68,11 +59,8 @@ function findProjectForReview(
 
 export const ZenOutgoingReviewsColumn = React.memo(
   function ZenOutgoingReviewsColumn({
-    activeReviews,
-    completedReviews,
-    completedTodayCount,
-    historyOpen,
-    onToggleHistory,
+    reviews,
+    nowMs,
     projects,
     onOpenManualModal,
   }: ZenOutgoingReviewsColumnProps) {
@@ -164,6 +152,45 @@ export const ZenOutgoingReviewsColumn = React.memo(
       [setAuthoredReviews, showToast]
     );
 
+    const handleRerequestAll = useCallback(
+      async (item: ReviewRequestWithAssignments) => {
+        if (item.assignments.length === 0) return;
+        const key = `rereq-all:${item.request.request_id}`;
+        setBusyKey(key);
+        try {
+          const reviewerIds = item.assignments.map((a) => a.reviewer_id);
+          const tiers: Record<string, ReviewModelTier> = {};
+          for (const a of item.assignments) {
+            if (a.requested_tier) tiers[a.reviewer_id] = a.requested_tier;
+          }
+          await rerequestAuthoredTeamReviews(
+            item.request.repo_url,
+            item.request.pr_number,
+            reviewerIds,
+            Object.keys(tiers).length > 0 ? tiers : null
+          );
+          useUiStore
+            .getState()
+            .undismissAuthoredReviewByPr(
+              item.request.repo_url,
+              item.request.pr_number
+            );
+          const refreshed = await listAuthoredTeamReviews();
+          setAuthoredReviews(refreshed);
+          showToast(
+            `PR #${item.request.pr_number} · ${reviewerIds.map((id) => `@${id}`).join(", ")} 전원 재요청 완료`,
+            "success",
+            2200
+          );
+        } catch (err) {
+          showToast(`전원 재요청 실패: ${String(err)}`, "error", 3200);
+        } finally {
+          setBusyKey(null);
+        }
+      },
+      [setAuthoredReviews, showToast]
+    );
+
     const handleDismissCard = useCallback(
       (item: ReviewRequestWithAssignments) => {
         dismissAuthoredReview(item.request.request_id);
@@ -175,18 +202,6 @@ export const ZenOutgoingReviewsColumn = React.memo(
       },
       [dismissAuthoredReview, showToast]
     );
-
-    const handleClearCompleted = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (completedReviews.length === 0) return;
-      const ids = completedReviews.map((item) => item.request.request_id);
-      dismissAuthoredReview(ids);
-      showToast(
-        `완료된 PR 리뷰 카드 ${ids.length}건을 숨겼습니다`,
-        "info",
-        1800
-      );
-    };
 
     const handleReplaceOrAdd = useCallback(
       async (
@@ -224,50 +239,16 @@ export const ZenOutgoingReviewsColumn = React.memo(
 
     const handleRequestCommentFix = useCallback(
       (item: ReviewRequestWithAssignments) => {
-        const reviewer = findLatestActionableCommentReviewer(item.assignments);
-        if (!reviewer) return;
-        const { computed } = useAppStore.getState();
-        const match = findWorktreeMatchForPr(
-          item.request.repo_url,
-          item.request.head_branch,
+        if (findActionableCommentReviewers(item.assignments).length === 0) return;
+        const { computed, settings } = useAppStore.getState();
+        const { target } = buildReviewFixQuickDispatchTargetFromPr(
+          item,
+          projects,
           computed.matrixLanes,
-          computed.allSessions
+          computed.allSessions,
+          settings.team?.comment_fix_prompt_template
         );
-        const project = match?.projectId
-          ? projects.find((p) => p.id === match.projectId) ?? null
-          : findProjectForReview(item, projects);
-        const commentFixTemplate =
-          useAppStore.getState().settings.team?.comment_fix_prompt_template;
-        const repoName =
-          project?.name ??
-          (item.request.repo_url.split("/").pop() || item.request.repo_url);
-        const prompt = buildReviewCommentFixPrompt(
-          item.request.pr_number,
-          item.request.pr_url,
-          reviewer.reviewer_id,
-          {
-            template: commentFixTemplate,
-            prTitle: item.request.pr_title,
-            headBranch: item.request.head_branch,
-            baseBranch: item.request.base_branch,
-            repoName,
-          }
-        );
-        useUiStore.getState().openQuickDispatch({
-          projectId: project?.id ?? undefined,
-          worktreePath: match?.worktreePath ?? undefined,
-          initialPrompt: prompt,
-          heading: `PR #${item.request.pr_number} 리뷰 코멘트 반영 (@${reviewer.reviewer_id})`,
-          reviewFixContext: {
-            repoUrl: item.request.repo_url,
-            prNumber: item.request.pr_number,
-            prUrl: item.request.pr_url,
-            headBranch: item.request.head_branch,
-            baseHeadSha: item.request.head_sha,
-            reviewerId: reviewer.reviewer_id,
-            modelTier: reviewer.requested_tier ?? undefined,
-          },
-        });
+        useUiStore.getState().openQuickDispatch(target);
       },
       [projects]
     );
@@ -331,8 +312,6 @@ export const ZenOutgoingReviewsColumn = React.memo(
       [projects, showToast, updatePendingAutoRerequest]
     );
 
-    const totalCount = activeReviews.length + completedReviews.length;
-
     return (
       <section className="flex flex-col min-h-0 rounded-2xl overflow-hidden jjdr-tray">
         <div
@@ -357,7 +336,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                 color: "var(--text-muted)",
               }}
             >
-              {activeReviews.length}
+              {reviews.length}
             </span>
           </div>
           <button
@@ -372,7 +351,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
-          {totalCount === 0 ? (
+          {reviews.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-2.5">
               <p
                 className="text-xs font-semibold"
@@ -386,122 +365,34 @@ export const ZenOutgoingReviewsColumn = React.memo(
               </p>
             </div>
           ) : (
-            <>
-              {activeReviews.length === 0 ? (
-                <div
-                  className="rounded-xl px-3.5 py-3 flex items-center gap-2 text-xs"
-                  style={{
-                    background: "var(--card-bg)",
-                    border: "1px solid var(--card-border)",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  <CheckCircle2
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--ready-fg)" }}
+            <div className="space-y-2.5">
+              {reviews.map((item) => {
+                const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
+                return (
+                  <ZenOutgoingReviewCard
+                    key={item.request.request_id}
+                    item={item}
+                    nowMs={nowMs}
+                    busyKey={
+                      busyKey && busyKey.includes(item.request.request_id)
+                        ? busyKey
+                        : null
+                    }
+                    pendingRerequests={
+                      pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
+                    }
+                    onReplaceOrAdd={handleReplaceOrAdd}
+                    onRerequest={handleRerequest}
+                    onRerequestAll={handleRerequestAll}
+                    onCancel={handleCancel}
+                    onDismissCard={handleDismissCard}
+                    onRequestCommentFix={handleRequestCommentFix}
+                    onFollowupPush={handleFollowupPush}
+                    onCancelAutoRerequest={handleCancelAutoRerequest}
                   />
-                  <span>대기 중인 내 PR 리뷰가 없습니다</span>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {activeReviews.map((item) => {
-                    const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
-                    return (
-                      <ZenOutgoingReviewCard
-                        key={item.request.request_id}
-                        item={item}
-                        isCompleted={false}
-                        busyKey={
-                          busyKey &&
-                          busyKey.includes(item.request.request_id)
-                            ? busyKey
-                            : null
-                        }
-                        pendingRerequests={
-                          pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
-                        }
-                        onReplaceOrAdd={handleReplaceOrAdd}
-                        onRerequest={handleRerequest}
-                        onCancel={handleCancel}
-                        onDismissCard={handleDismissCard}
-                        onRequestCommentFix={handleRequestCommentFix}
-                        onFollowupPush={handleFollowupPush}
-                        onCancelAutoRerequest={handleCancelAutoRerequest}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-
-              {completedReviews.length > 0 && (
-                <div
-                  className="pt-2.5 mt-1"
-                  style={{ borderTop: "1px solid var(--divider)" }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={onToggleHistory}
-                      aria-expanded={historyOpen}
-                      className="flex-1 min-w-0 inline-flex items-center gap-1.5 py-1 px-2 rounded-lg text-left cursor-pointer hover:bg-white/5 transition-colors"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {historyOpen ? (
-                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span className="text-[11px] font-bold">Reviewed</span>
-                      <span
-                        className="text-[10.5px] font-mono-code truncate"
-                        style={{ color: "var(--text-faint)" }}
-                      >
-                        Today {completedTodayCount} · Total{" "}
-                        {completedReviews.length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={busyKey !== null}
-                      onClick={handleClearCompleted}
-                      title="완료된 리뷰 카드 숨기기"
-                      className="jjdr-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40 shrink-0"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <Trash2 className="w-2.5 h-2.5" />
-                      <span>Clear</span>
-                    </button>
-                  </div>
-
-                  {historyOpen && (
-                    <div className="space-y-2 pt-2">
-                      {completedReviews.map((item) => {
-                        const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
-                        return (
-                          <ZenOutgoingReviewCard
-                            key={item.request.request_id}
-                            item={item}
-                            isCompleted={true}
-                            busyKey={busyKey}
-                            pendingRerequests={
-                              pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
-                            }
-                            onReplaceOrAdd={handleReplaceOrAdd}
-                            onRerequest={handleRerequest}
-                            onCancel={handleCancel}
-                            onDismissCard={handleDismissCard}
-                            onRequestCommentFix={handleRequestCommentFix}
-                            onFollowupPush={handleFollowupPush}
-                            onCancelAutoRerequest={handleCancelAutoRerequest}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
+                );
+              })}
+            </div>
           )}
         </div>
       </section>

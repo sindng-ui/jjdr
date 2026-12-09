@@ -6,7 +6,9 @@ import {
   formatCompletionEvidenceBadge,
   mergeAndSortReviewerCandidates,
   normalizeRepoKey,
+  resolveAssignmentRequestedMs,
   resolveReviewerTiersPayload,
+  summarizeOutgoingPrStatus,
 } from "./teamReviews";
 import type {
   GithubReviewerCandidate,
@@ -175,5 +177,40 @@ describe("teamReviews utilities", () => {
       bob: "low",
       carol: "high",
     });
+  });
+
+  it("summarizes outgoing PR status and resolves assignment request timestamps", () => {
+    expect(
+      summarizeOutgoingPrStatus([
+        { request_id: "r", reviewer_id: "a", status: "requested", updated_ms: 10 },
+        { request_id: "r", reviewer_id: "b", status: "commented", updated_ms: 20 },
+      ])
+    ).toMatchObject({ shortLabel: "대기 1/2", tone: "run", hasActionableComment: true });
+
+    expect(
+      summarizeOutgoingPrStatus([
+        { request_id: "r", reviewer_id: "a", status: "changes_requested", updated_ms: 10 },
+        { request_id: "r", reviewer_id: "b", status: "requested", updated_ms: 20 },
+      ])
+    ).toMatchObject({ shortLabel: "수정요청", tone: "action", hasChangesRequested: true });
+
+    expect(
+      summarizeOutgoingPrStatus([
+        { request_id: "r", reviewer_id: "a", status: "commented", updated_ms: 10 },
+      ])
+    ).toMatchObject({ shortLabel: "완료", tone: "ready", hasActionableComment: true });
+
+    expect(
+      resolveAssignmentRequestedMs(
+        {
+          request_id: "r",
+          reviewer_id: "a",
+          status: "commented",
+          updated_ms: 500,
+          requested_at_ms: 300,
+        },
+        100
+      )
+    ).toBe(300);
   });
 });

@@ -14,12 +14,14 @@ import type {
 import { openExternalUrl } from "../../services/tauriBridge";
 import {
   formatAssignmentChip,
+  resolveAssignmentRequestedMs,
+  resolvePrLatestRequestedMs,
   REVIEW_MODEL_TIER_META,
   REVIEW_MODEL_TIER_ORDER,
 } from "../../utils/teamReviews";
-import { findLatestActionableCommentReviewer } from "../../utils/prWorktreeActions";
+import { findActionableCommentReviewers } from "../../utils/prWorktreeActions";
 import type { PendingAutoRerequest } from "../../utils/autoRerequest";
-import { formatElapsed } from "../../utils/format";
+import { formatCompactElapsed } from "../../utils/format";
 
 const TONE_STYLE: Record<
   "run" | "ready" | "warn" | "action" | "muted",
@@ -50,7 +52,7 @@ const TONE_STYLE: Record<
 
 interface ZenOutgoingReviewCardProps {
   item: ReviewRequestWithAssignments;
-  isCompleted: boolean;
+  nowMs?: number;
   busyKey: string | null;
   pendingRerequests?: PendingAutoRerequest[];
   onReplaceOrAdd: (
@@ -63,6 +65,7 @@ interface ZenOutgoingReviewCardProps {
     reviewerId: string,
     modelTier?: ReviewModelTier
   ) => void;
+  onRerequestAll?: (item: ReviewRequestWithAssignments) => void;
   onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
   onDismissCard: (item: ReviewRequestWithAssignments) => void;
   onRequestCommentFix: (item: ReviewRequestWithAssignments) => void;
@@ -75,11 +78,12 @@ interface ZenOutgoingReviewCardProps {
 
 export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
   item,
-  isCompleted,
+  nowMs,
   busyKey,
   pendingRerequests,
   onReplaceOrAdd,
   onRerequest,
+  onRerequestAll,
   onCancel,
   onDismissCard,
   onRequestCommentFix,
@@ -90,13 +94,20 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
     null
   );
   const { request, assignments } = item;
+  const effectiveNowMs = nowMs ?? Date.now();
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
-  const actionableCommentReviewer =
-    findLatestActionableCommentReviewer(assignments);
+  const actionableCommentReviewers =
+    findActionableCommentReviewers(assignments);
+  const prRequestedMs = resolvePrLatestRequestedMs(item);
+  const prReqElapsed =
+    prRequestedMs > 0
+      ? formatCompactElapsed(effectiveNowMs - prRequestedMs)
+      : "";
+  const isRerequestingAll = busyKey === `rereq-all:${request.request_id}`;
 
   return (
     <div
-      className={`rounded-2xl p-3 space-y-2 ${isCompleted ? "opacity-80" : ""}`}
+      className="rounded-2xl p-3 space-y-2"
       style={{
         background: "var(--card-bg)",
         border: "1px solid var(--card-border)",
@@ -121,15 +132,15 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
             >
               {repoShort}
             </span>
-            <span
-              className="text-[10px] font-mono-code"
-              style={{ color: "var(--text-faint)" }}
-            >
-              ·{" "}
-              {formatElapsed(
-                Date.now() - (request.updated_ms ?? request.created_ms)
-              )}
-            </span>
+            {prReqElapsed && (
+              <span
+                className="text-[10px] font-mono-code"
+                style={{ color: "var(--text-faint)" }}
+                title={`리뷰 요청 ${prReqElapsed} 전`}
+              >
+                · {prReqElapsed}
+              </span>
+            )}
           </div>
           <div
             className="text-xs font-bold mt-1 truncate"
@@ -147,16 +158,31 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {actionableCommentReviewer && (
+          {actionableCommentReviewers.length > 0 && (
             <button
               type="button"
               disabled={busyKey !== null}
               onClick={() => onRequestCommentFix(item)}
-              title={`@${actionableCommentReviewer.reviewer_id} 리뷰 코멘트를 Quick Dispatch로 AI에게 전달 (터미널 미오픈)`}
+              title={`${actionableCommentReviewers.map((r) => `@${r.reviewer_id}`).join(", ")} 리뷰 코멘트를 Quick Dispatch로 AI에게 전달 (터미널 미오픈)`}
               className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold cursor-pointer disabled:opacity-40"
             >
               <MessageSquareText className="w-3 h-3" />
               <span>AI 코멘트 반영</span>
+            </button>
+          )}
+          {assignments.length > 1 && onRerequestAll && (
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={() => onRerequestAll(item)}
+              title="이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
+              className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
+              style={{ color: "var(--accent)" }}
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${isRerequestingAll ? "animate-spin" : ""}`}
+              />
+              <span>전원 재요청</span>
             </button>
           )}
           <button
@@ -268,6 +294,17 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                 )}
 
                 <span>{chip.shortLabel}</span>
+                {(() => {
+                  const reqMs = resolveAssignmentRequestedMs(
+                    a,
+                    request.updated_ms ?? request.created_ms
+                  );
+                  return reqMs > 0 ? (
+                    <span className="opacity-70 text-[10px]">
+                      · {formatCompactElapsed(effectiveNowMs - reqMs)}
+                    </span>
+                  ) : null;
+                })()}
 
                 {isTierMenuOpen && (
                   <span

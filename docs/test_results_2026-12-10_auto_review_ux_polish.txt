@@ -1,0 +1,22 @@
+=== Auto-Review UX & Status Accuracy Polish Verification (2026-12-10) ===
+
+1. Rust Unit Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (225 passed, 0 failed, 0 ignored)
+   - New poller_classifier tests:
+     * changes_requested_then_rerequest_then_commented_review_transitions_to_commented
+     * changes_requested_then_rerequest_then_issue_comment_transitions_to_commented
+     * changes_requested_on_older_commit_then_commented_on_head_transitions_to_commented
+     * same_round_inline_comment_after_changes_requested_without_rerequest_keeps_changes_requested
+
+2. Frontend Unit Tests & Performance Contracts (`npm run test` incl. `performanceContracts.test.ts`)
+   - Result: PASS (61 test files, 280 passed, 0 failed)
+   - Zero-Blur, 900-line file ceiling, and store subscription isolation contracts: PASS
+
+3. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS (319 mapped entries, all size/line limits satisfied)
+
+4. TypeScript & Vite Production Build (`npm run build`)
+   - Result: PASS (`tsc` 0 errors, `vite build` built in 24.66s)
+
+5. Plan Archive (`npm run docs:archive`)
+   - Result: PASS (7 plan docs from 2026-12-02 moved to docs/history/)

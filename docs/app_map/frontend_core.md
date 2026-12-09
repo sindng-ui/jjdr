@@ -18,6 +18,7 @@
 | `src/services/tauriBridge.ts` | Tauri `invoke` / `Channel<ArrayBuffer>` / `listen` 타입 안전 래퍼 | 모든 백엔드 커맨드 |
 | `src/services/tauriMaintenanceBridge.ts` | 전체 세션 일괄 종료(`killAllTerminals`) 및 Radar 다중 Worktree 배치 삭제(`teardownWorktreesBatch`, `listenWorktreeBatchTeardownResult`) IPC 브릿지 | `killAllTerminals`, `teardownWorktreesBatch`, `listenWorktreeBatchTeardownResult`, `WorktreeBatchTeardownItemResult`, `WorktreeBatchTeardownResultEvent` |
 | `src/services/tauriCompanionBridge.ts` | Companion Rail ↔ Full App 양방향 위치·크기·최대화 복원 전환, 항상 위 제어 및 Living Pill 오버레이 IPC 브릿지 | `WindowBoundsSnapshot`, `windowSetAlwaysOnTop`, `windowGetLogicalSize`, `windowToggleCompanionSize`, `toggleCompanionWindowMode`, `resizeOverlayWindow`, `setOverlayInteractiveFocus`, `overlayQuickReply`, `dismissLivingPillSession`, `listenOverlayActionSent`, `listenLivingPillHidden` |
+| `src/services/tauriTeamBridge.ts` | 동일 PR 다중 리뷰어 원자적 일괄 재요청(`rerequestAuthoredTeamReviews`) 팀 전용 IPC 브릿지 (`tauriBridge.ts` 900줄 상한 분리) | `rerequestAuthoredTeamReviews` |
 
 ---
 
@@ -52,6 +53,7 @@
 | `src/hooks/useUpdateChecker.ts` | 초기 Hydration + 시작 라우팅(`startupReady`) 완료 2.5초 후 비동기 GitHub 릴리즈 체크, 수동 업데이트 확인 및 Skip 버전 영속화/초기화 훅 | `useUpdateChecker`, `runManualUpdateCheck`, `skipUpdateVersion`, `clearSkippedUpdateVersion` |
 | `src/hooks/useCompanionWindowMode.ts` | 창 폭 rAF 감시 기반 Full↔Companion Rail 히스테리시스 자동 모핑 및 Full 창 크기 영속화 훅 | `useCompanionWindowMode` |
 | `src/hooks/useLivingPillSync.ts` | 명령형 `subscribe` 기반 0-리렌더 백그라운드 Living Pill 동기화 및 오버레이 직접 답장 턴 동기화 훅 | `useLivingPillSync` |
+| `src/hooks/useRelativeTimeTick.ts` | 포그라운드 전용 60초 상대 경과시간(`7m`) 틱 훅 (비활성 시 타이머 0개, 숨김/BG 시 즉시 스킵) | `useRelativeTimeTick` |
 
 ---
 
@@ -75,7 +77,7 @@
 | `src/utils/updatePolicy.ts` | 업데이트 팝업 표시 정책(`Skip` 반영), 바이트/날짜 포맷, What's New 폴백 및 DEV Mock 빌더 순수 함수 | `normalizeVersion`, `shouldShowUpdatePopup`, `formatBytes`, `formatReleaseDate`, `resolveReleaseNotesMarkdown`, `buildMockUpdateResult` |
 | `src/utils/htmlEscape.ts` | 0-dependency HTML 엔티티 이스케이프 공용 유틸 (`codeHighlighter`·`markdownRenderer` 번들 순환 참조 분리) | `escapeHtml` |
 | `src/utils/fileTypes.ts` | 0-dependency 파일 확장자 판별 유틸 (`QuickFileModal` 초기 번들 경량화 분리) | `isMarkdownFile` |
-| `src/utils/format.ts` | 경과 시간/경로 포맷터, 프로젝트 컬러 팔레트 | `formatElapsed`, `shortPath`, `PROJECT_COLORS` |
+| `src/utils/format.ts` | 경과 시간(`formatElapsed`·초간략 `formatCompactElapsed` 음수 클램핑 + `format.test.ts`)/경로 포맷터, 프로젝트 컬러 팔레트 | `formatElapsed`, `formatCompactElapsed`, `shortPath`, `PROJECT_COLORS` |
 | `src/utils/themes.ts` | 4종 내장 테마(`aurora`: Aurora Dusk / `lounge`: Obsidian Copper / `nordic`: Titanium Studio / `botanical`: Celadon Ink) 및 레이더 한 줄 카드 밀도 프리셋, xterm 팔레트 동기화 | `THEME_PRESETS`, `RADAR_DENSITY_PRESETS`, `getThemePreset`, `getRadarDensityPreset`, `applyThemeToDom`, `readStoredTheme` |
 | `src/utils/terminalSplit.ts` | Radar v2 좌측 네비게이터 폭(`280~840px` + 우측 최소 `380px` 동적 상한)·Quiet Standby·우측 터미널 세로(`0.25~0.80`)/가로(`0.25~0.75`) 분할 비율·탭별 짝궁 Shell(`direction`: `vertical`/`horizontal`) `localStorage` 영속화 및 워크스페이스 탭 그룹화 (+ `terminalSplit.test.ts`) | `TerminalSlot`, `SplitDirection`, `TabSplitEntry`, `WorkspaceTabSlot`, `DEFAULT_RADAR_NAV_WIDTH_PX`, `MIN_RADAR_NAV_WIDTH_PX`, `MAX_RADAR_NAV_WIDTH_PX`, `MIN_RADAR_RIGHT_STAGE_PX`, `DEFAULT_SPLIT_PANE_RATIO`, `DEFAULT_SPLIT_HORIZONTAL_RATIO`, `normalizeSplitDirection`, `clampRadarNavWidthPx`, `computeEffectiveMaxRadarNavWidthPx`, `clampSplitPaneRatio`, `clampSplitHorizontalRatio`, `readStoredSplitRatio`, `writeStoredSplitRatioDebounced`, `readStoredSplitHorizontalRatio`, `writeStoredSplitHorizontalRatioDebounced`, `readStoredTabSplits`, `writeStoredTabSplits`, `buildWorkspaceTabSlots`, `resolvePrimaryAddressForTab`, `getCycledWorkspaceTab` |
 | `src/utils/spatialNav.ts` | Board 뷰 2D 화면 좌표 기반 상/하/좌/우 카드 탐색 로직 | `findNextCardInDirection`, `CardRect`, `NavDirection` |
@@ -104,7 +106,7 @@
 | `src/components/layout/LeftNavRail.tsx` | Full 모드 좌측 `48px` 초슬림 아이콘 전용 네비게이션 레일(Zero-Blur, `React.memo`, `Ctrl+1~4` 순서의 `Radar`/`Queue`/`Zen`/`PR Reviews`(팀 OFF 시에도 항상 표시) 1클릭 전환 + `+` Quick Dispatch + `일지` Daily Recap + `Settings` + 메모리 전용 접기 토글) | `LeftNavRail` |
 | `src/components/layout/TopBarStatusCapsule.tsx` | `TopStatusBar` 좌측 3분할 인터랙티브 상태 캡슐(`Action`/`Ready` 버킷별 즉시 점프 + `Run ▾` 지연 마운트 라이브 워커 다이제스트 팝오버, `React.memo`, Zero-Blur) | `TopBarStatusCapsule` |
 | `src/components/layout/AutoApproveTogglePill.tsx` | `TopBarStatusCapsule` 우측 백그라운드 퇴근 자동승인 ON/OFF 토글 알약(기본 OFF, 누적 승인 건수 & PC 자동 절전 방지 상태 안내, `React.memo`, Zero-Blur) | `AutoApproveTogglePill` |
-| `src/components/layout/GlobalQuickDispatchPopover.tsx` | 전역 Zero-Blur Quick Dispatch 모달/팝오버(프로젝트·Worktree 신규/기존 선택 + live AI 세션 직접 전달 + Outgoing PR `[AI 코멘트 반영]` Pre-fill 및 `해당 수정 push 완료 후, 자동 리뷰 요청` 체크박스(기본 unchecked·숨겨진 commit/push 지시문 추가) 지원, 터미널 미오픈) | `GlobalQuickDispatchPopover` |
+| `src/components/layout/GlobalQuickDispatchPopover.tsx` | 전역 Zero-Blur Quick Dispatch 모달/팝오버(프로젝트·Worktree 신규/기존 선택 + live AI 세션 직접 전달 + Outgoing PR `[AI 코멘트 반영]` Pre-fill 및 **전체 요청 리뷰어 다중 체크박스·전체 선택/해제** 기반 Push 후 자동 재리뷰 예약 지원, 터미널 미오픈) | `GlobalQuickDispatchPopover` |
 | `src/components/shared/MissionBadges.tsx` | 초슬림 미션 배지(`MissionBadges`: 작업 유형 + PR# 원클릭 브라우저 열기), 1줄 공용 태그 피커(`MissionTagPicker`), Hire 모달용 접이식 1줄 바(`MissionOptionalTagBar`) | `MissionBadges`, `MissionTagPicker`, `MissionOptionalTagBar` |
 | `src/components/shared/StatusBadge.tsx` | 상태 알약 뱃지 (`React.memo`) | `StatusBadge` |
 | `src/components/shared/HerdrHealthBanner.tsx` | `herdr-core` 연결 장애 안내 & 재연결 배너 | `HerdrHealthBanner` |

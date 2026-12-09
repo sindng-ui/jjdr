@@ -236,6 +236,9 @@ pub struct ReviewAssignmentView {
     #[serde(default)]
     pub detail: Option<String>,
     pub updated_ms: i64,
+    /// Explicit `jjdr` request timestamp (epoch ms) for this reviewer from the hidden PR marker.
+    #[serde(default)]
+    pub requested_at_ms: i64,
     /// Explicitly assigned model tier for this reviewer from the hidden PR marker.
     #[serde(default)]
     pub requested_tier: Option<ReviewModelTier>,

@@ -97,4 +97,14 @@ describe("prWorktreeActions", () => {
       "[jjdr] PR #418 (fix: ime shift enter) by @kim on fix/ime->main: https://github.com/org/jjdr/pull/418"
     );
   });
+
+  it("formats multiple reviewers cleanly in @{{reviewer}} templates without double @", () => {
+    const prompt = buildReviewCommentFixPrompt(
+      420,
+      "https://github.com/org/jjdr/pull/420",
+      ["@alice", "bob", "alice"],
+      { template: "PR #{{pr_number}} review by @{{reviewer}} ({{reviewer}})" }
+    );
+    expect(prompt).toBe("PR #420 review by @alice, @bob (alice, bob)");
+  });
 });

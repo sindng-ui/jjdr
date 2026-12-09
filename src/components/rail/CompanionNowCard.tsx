@@ -18,10 +18,7 @@ import { cardKeyForSession } from "../../utils/worktreeSessions";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { openExternalUrl, requestPreviewRefresh } from "../../services/tauriBridge";
 import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
-import {
-  buildReviewCommentFixPrompt,
-  findWorktreeMatchForPr,
-} from "../../utils/prWorktreeActions";
+import { buildReviewFixQuickDispatchTarget } from "../../utils/prWorktreeActions";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { StatusBadge } from "../shared/StatusBadge";
@@ -109,38 +106,9 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
 
   const handleRequestCommentFix = useCallback(() => {
     if (!topReviewAlert) return;
-    const { computed } = useAppStore.getState();
-    const match = findWorktreeMatchForPr(
-      topReviewAlert.repoUrl,
-      topReviewAlert.headBranch,
-      computed.matrixLanes,
-      computed.allSessions
-    );
+    const app = useAppStore.getState();
     const ui = useUiStore.getState();
-    if (!match) {
-      ui.showToast(
-        `브랜치 '${topReviewAlert.headBranch}'의 로컬 Worktree를 찾지 못했습니다.`,
-        "info",
-        3000
-      );
-      return;
-    }
-    const commentFixTemplate =
-      useAppStore.getState().settings.team?.comment_fix_prompt_template;
-    const repoName =
-      topReviewAlert.repoUrl.split("/").pop() || topReviewAlert.repoUrl;
-    const prompt = buildReviewCommentFixPrompt(
-      topReviewAlert.prNumber,
-      topReviewAlert.prUrl,
-      topReviewAlert.reviewerId,
-      {
-        template: commentFixTemplate,
-        prTitle: topReviewAlert.prTitle,
-        headBranch: topReviewAlert.headBranch,
-        repoName,
-      }
-    );
-    const authoredList = useAppStore.getState().authoredReviews;
+    const authoredList = app.authoredReviews;
     const matchedPr =
       authoredList.find(
         (entry) =>
@@ -154,25 +122,30 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
           entry.request.pr_url === topReviewAlert.prUrl ||
           entry.request.head_branch === topReviewAlert.headBranch
       );
-    const matchedAssignment = matchedPr?.assignments.find(
-      (a) =>
-        a.reviewer_id.toLowerCase() === topReviewAlert.reviewerId.toLowerCase()
-    );
-    ui.openQuickDispatch({
-      projectId: match.projectId ?? undefined,
-      worktreePath: match.worktreePath,
-      initialPrompt: prompt,
-      heading: `PR #${topReviewAlert.prNumber} 리뷰 코멘트 반영 (@${topReviewAlert.reviewerId})`,
-      reviewFixContext: {
-        repoUrl: matchedPr?.request.repo_url || topReviewAlert.repoUrl,
-        prNumber: topReviewAlert.prNumber,
-        prUrl: topReviewAlert.prUrl,
-        headBranch: topReviewAlert.headBranch,
-        baseHeadSha: matchedPr?.request.head_sha ?? "",
-        reviewerId: topReviewAlert.reviewerId,
-        modelTier: matchedAssignment?.requested_tier ?? undefined,
-      },
+    const { target, match } = buildReviewFixQuickDispatchTarget({
+      repoUrl: matchedPr?.request.repo_url || topReviewAlert.repoUrl,
+      prNumber: topReviewAlert.prNumber,
+      prUrl: topReviewAlert.prUrl,
+      prTitle: topReviewAlert.prTitle,
+      headBranch: topReviewAlert.headBranch,
+      baseBranch: matchedPr?.request.base_branch,
+      headSha: matchedPr?.request.head_sha ?? "",
+      assignments: matchedPr?.assignments ?? [],
+      primaryReviewerId: topReviewAlert.reviewerId,
+      projects: app.projects,
+      matrixLanes: app.computed.matrixLanes,
+      allSessions: app.computed.allSessions,
+      commentFixTemplate: app.settings.team?.comment_fix_prompt_template,
     });
+    if (!match) {
+      ui.showToast(
+        `브랜치 '${topReviewAlert.headBranch}'의 로컬 Worktree를 찾지 못했습니다.`,
+        "info",
+        3000
+      );
+      return;
+    }
+    ui.openQuickDispatch(target);
     dismissReviewAlert(topReviewAlert.id);
   }, [topReviewAlert, dismissReviewAlert]);
 

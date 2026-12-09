@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import type { AutoReviewJob } from "../../types/domain";
 import { openExternalUrl } from "../../services/tauriBridge";
-import { formatElapsed } from "../../utils/format";
+import { formatCompactElapsed } from "../../utils/format";
 import {
   formatCompletionEvidenceBadge,
   normalizeReviewModelTier,
@@ -240,7 +240,15 @@ export const ZenIncomingReviewCard = React.memo(
               {durationMs !== null && (
                 <span>· ⏱ {formatReviewDurationShort(durationMs)}</span>
               )}
-              <span>· {formatElapsed(Date.now() - job.created_ms)}</span>
+              <span>
+                ·{" "}
+                {formatCompactElapsed(
+                  Date.now() -
+                    (job.requested_at_ms && job.requested_at_ms > 0
+                      ? job.requested_at_ms
+                      : job.created_ms)
+                )}
+              </span>
             </div>
 
             {job.last_error && (

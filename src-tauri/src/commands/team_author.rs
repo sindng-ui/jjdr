@@ -408,24 +408,31 @@ pub async fn submit_team_review_request(
     })
 }
 
-/// 1-click author re-request for a specific reviewer chip on Outgoing Reviews.
-/// Re-assigns the reviewer on GitHub AND updates ONLY that reviewer's `reviewer_ts` (and optional
-/// `model_tier`) in the hidden v2 marker with the latest PR `head.sha`.
-#[tauri::command]
-pub async fn rerequest_authored_team_review(
+/// Shared atomic multi-reviewer re-request helper: performs a single `fetch_pr_detail`,
+/// single marker v2 `update_pr_body`, single `request_pr_reviewers`, and single optimistic
+/// cache update so concurrent per-reviewer re-requests can never race on the PR body marker.
+async fn rerequest_authored_team_reviewers_inner(
     app: AppHandle,
     state: State<'_, AppState>,
     repo_url: String,
     pr_number: u64,
-    reviewer_id: String,
-    model_tier: Option<ReviewModelTier>,
+    reviewer_ids: Vec<String>,
+    reviewer_tiers: Option<BTreeMap<String, ReviewModelTier>>,
 ) -> Result<(), String> {
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
-    let reviewer = normalize_github_id(&reviewer_id)
-        .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
+    let mut reviewers: Vec<String> = Vec::new();
+    for raw in reviewer_ids {
+        if let Some(norm) = normalize_github_id(&raw) {
+            if !reviewers.iter().any(|r| r == &norm) {
+                reviewers.push(norm);
+            }
+        }
+    }
+    if reviewers.is_empty() {
+        return Err("Invalid reviewer IDs".to_string());
+    }
 
-    let reviewers = vec![reviewer.clone()];
     let mut pr_detail = state
         .team_poller
         .api()
@@ -439,30 +446,22 @@ pub async fn rerequest_authored_team_review(
         .await;
     let mut latest_reviewer_activity_ms: i64 = 0;
     for rev in &cached_reviews {
-        if rev
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .as_deref()
-            == Some(reviewer.as_str())
-        {
-            if let Some(ts) = rev.submitted_at.as_deref().and_then(parse_rfc3339_ms) {
-                latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
+        if let Some(login) = rev.user.as_ref().and_then(|u| normalize_github_id(&u.login)) {
+            if reviewers.iter().any(|r| r == &login) {
+                if let Some(ts) = rev.submitted_at.as_deref().and_then(parse_rfc3339_ms) {
+                    latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
+                }
             }
         }
     }
     for cmt in &cached_comments {
-        if cmt
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .as_deref()
-            == Some(reviewer.as_str())
-        {
-            if let Some(ts) = parse_rfc3339_ms(&cmt.created_at)
-                .or_else(|| parse_rfc3339_ms(&cmt.updated_at))
-            {
-                latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
+        if let Some(login) = cmt.user.as_ref().and_then(|u| normalize_github_id(&u.login)) {
+            if reviewers.iter().any(|r| r == &login) {
+                if let Some(ts) = parse_rfc3339_ms(&cmt.created_at)
+                    .or_else(|| parse_rfc3339_ms(&cmt.updated_at))
+                {
+                    latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
+                }
             }
         }
     }
@@ -473,13 +472,19 @@ pub async fn rerequest_authored_team_review(
     let effective_req_ts = now_ms
         .max(pr_updated_ms.saturating_add(1_000))
         .max(latest_reviewer_activity_ms.saturating_add(1_000));
-    let next_body = if let Some(tier) = model_tier {
-        let mut tier_map = BTreeMap::new();
-        tier_map.insert(reviewer.clone(), tier);
+    let normalized_tiers: Option<BTreeMap<String, ReviewModelTier>> = reviewer_tiers
+        .map(|raw_map| {
+            raw_map
+                .into_iter()
+                .filter_map(|(k, v)| normalize_github_id(&k).map(|nk| (nk, v)))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .filter(|m| !m.is_empty());
+    let next_body = if let Some(ref tier_map) = normalized_tiers {
         upsert_jjdr_review_marker_with_tiers(
             &current_body,
             &reviewers,
-            Some(&tier_map),
+            Some(tier_map),
             &pr_detail.head.sha,
             effective_req_ts,
         )
@@ -506,18 +511,20 @@ pub async fn rerequest_authored_team_review(
     pr_detail.updated_at = chrono::DateTime::from_timestamp_millis(effective_req_ts)
         .map(|dt| dt.to_rfc3339())
         .unwrap_or_else(|| Utc::now().to_rfc3339());
-    if !pr_detail
-        .requested_reviewers
-        .iter()
-        .any(|u| normalize_github_id(&u.login).as_deref() == Some(reviewer.as_str()))
-    {
-        pr_detail
+    for reviewer in &reviewers {
+        if !pr_detail
             .requested_reviewers
-            .push(crate::team::github_api::GhRestUser {
-                login: reviewer.clone(),
-                name: None,
-                avatar_url: None,
-            });
+            .iter()
+            .any(|u| normalize_github_id(&u.login).as_deref() == Some(reviewer.as_str()))
+        {
+            pr_detail
+                .requested_reviewers
+                .push(crate::team::github_api::GhRestUser {
+                    login: reviewer.clone(),
+                    name: None,
+                    avatar_url: None,
+                });
+        }
     }
     let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
         &norm_repo,
@@ -532,16 +539,28 @@ pub async fn rerequest_authored_team_review(
             .await;
     }
 
-    let tier_note = model_tier
-        .map(|t| format!(" ({})", t.label_ko()))
-        .unwrap_or_default();
+    let targets_desc = reviewers
+        .iter()
+        .map(|r| {
+            if let Some(tier) = normalized_tiers.as_ref().and_then(|m| m.get(r)) {
+                format!("@{}({})", r, tier.label_ko())
+            } else {
+                format!("@{}", r)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
     state.team_diagnostics.record(
         "author",
         "rerequested",
         &norm_repo,
         pr_number,
-        "one_click_rerequest",
-        Some(format!("@{}{} 원클릭 리뷰 재요청 완료", reviewer, tier_note)),
+        if reviewers.len() > 1 {
+            "batch_rerequest"
+        } else {
+            "one_click_rerequest"
+        },
+        Some(format!("{} 리뷰 재요청 완료", targets_desc)),
     );
 
     let poller = Arc::clone(&state.team_poller);
@@ -562,6 +581,57 @@ pub async fn rerequest_authored_team_review(
     });
 
     Ok(())
+}
+
+/// 1-click author re-request for a specific reviewer chip on Outgoing Reviews.
+/// Re-assigns the reviewer on GitHub AND updates ONLY that reviewer's `reviewer_ts` (and optional
+/// `model_tier`) in the hidden v2 marker with the latest PR `head.sha`.
+#[tauri::command]
+pub async fn rerequest_authored_team_review(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo_url: String,
+    pr_number: u64,
+    reviewer_id: String,
+    model_tier: Option<ReviewModelTier>,
+) -> Result<(), String> {
+    let reviewer = normalize_github_id(&reviewer_id)
+        .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
+    let reviewer_tiers = model_tier.map(|tier| {
+        let mut map = BTreeMap::new();
+        map.insert(reviewer.clone(), tier);
+        map
+    });
+    rerequest_authored_team_reviewers_inner(
+        app,
+        state,
+        repo_url,
+        pr_number,
+        vec![reviewer],
+        reviewer_tiers,
+    )
+    .await
+}
+
+/// Atomic batch author re-request for multiple reviewers on the same PR.
+#[tauri::command]
+pub async fn rerequest_authored_team_reviews(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo_url: String,
+    pr_number: u64,
+    reviewer_ids: Vec<String>,
+    reviewer_tiers: Option<BTreeMap<String, ReviewModelTier>>,
+) -> Result<(), String> {
+    rerequest_authored_team_reviewers_inner(
+        app,
+        state,
+        repo_url,
+        pr_number,
+        reviewer_ids,
+        reviewer_tiers,
+    )
+    .await
 }
 
 #[tauri::command]

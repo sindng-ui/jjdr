@@ -17,7 +17,11 @@ import {
   extractLiveActivityDigest,
   extractSmartReplyChips,
 } from "./quickReply";
-import { formatElapsed } from "./format";
+import { formatCompactElapsed, formatElapsed } from "./format";
+import {
+  resolvePrLatestRequestedMs,
+  summarizeOutgoingPrStatus,
+} from "./teamReviews";
 
 export interface BgOverlayPositionPreset {
   id: BgOverlayPosition;
@@ -356,31 +360,38 @@ export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload
       };
     });
 
+  const nowMs = Date.now();
   const reviewItems: PillMiniReview[] = [
-    ...ctx.authoredReviews.slice(0, 2).map((r) => ({
-      pr_number: r.request.pr_number,
-      title: r.request.pr_title,
-      direction: "outgoing" as const,
-      status_label: r.assignments.some((a) => a.status === "changes_requested")
-        ? "Changes"
-        : r.assignments.some((a) => a.status === "approved")
-        ? "Approved"
-        : "Reviewing",
-      url: r.request.pr_url,
-      worktree_path: null,
-      tone: r.assignments.some((a) => a.status === "changes_requested")
-        ? "action"
-        : "neutral",
-    })),
-    ...activeIncoming.slice(0, 2).map((j) => ({
-      pr_number: j.pr_number,
-      title: j.pr_title,
-      direction: "incoming" as const,
-      status_label: j.phase,
-      url: j.pr_url,
-      worktree_path: j.worktree_path ?? null,
-      tone: j.phase === "ready_for_ack" ? "ready" : "neutral",
-    })),
+    ...ctx.authoredReviews.slice(0, 2).map((r) => {
+      const statusSummary = summarizeOutgoingPrStatus(r.assignments);
+      const reqMs = resolvePrLatestRequestedMs(r);
+      return {
+        pr_number: r.request.pr_number,
+        title: r.request.pr_title,
+        direction: "outgoing" as const,
+        status_label: statusSummary.shortLabel,
+        elapsed_label: reqMs > 0 ? formatCompactElapsed(nowMs - reqMs) : "",
+        url: r.request.pr_url,
+        worktree_path: null,
+        tone: statusSummary.tone,
+      };
+    }),
+    ...activeIncoming.slice(0, 2).map((j) => {
+      const reqMs =
+        j.requested_at_ms && j.requested_at_ms > 0
+          ? j.requested_at_ms
+          : j.created_ms;
+      return {
+        pr_number: j.pr_number,
+        title: j.pr_title,
+        direction: "incoming" as const,
+        status_label: j.phase,
+        elapsed_label: reqMs > 0 ? formatCompactElapsed(nowMs - reqMs) : "",
+        url: j.pr_url,
+        worktree_path: j.worktree_path ?? null,
+        tone: j.phase === "ready_for_ack" ? "ready" : "neutral",
+      };
+    }),
   ].slice(0, 4);
 
   const sharedCounts = {

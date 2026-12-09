@@ -187,8 +187,8 @@
 
 ### `S5-4` All Clear / Time to Chill (Classic & Scenic)
 - **진입 트리거**: Zen Inbox 처리 대기 0건 도달
-- **핵심 흐름**: 실행 중 미션 요약 카드(`ZenRunningMissionCard`)와 함께 휴식 화면(`Classic` / `Scenic`) 표시.
-- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/utils/zenChillOverview.ts`
+- **핵심 흐름**: 실행 중 미션 요약 카드(`ZenRunningMissionCard`) 및 상단 Outgoing PR 리뷰 스트립(`ZenChillOutgoingStrip`, 머지 전 모든 오픈 PR 상시 표시·요청 경과 `7m`·팝오버 1클릭 `[AI 코멘트 반영]`/`[전원 재요청]`)과 함께 휴식 화면(`Classic` / `Scenic`) 표시.
+- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/components/zen/ZenChillOutgoingStrip.tsx`, `src/utils/zenChillOverview.ts`
 - **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트).
 
 ### `S5-5` 2D 픽셀/사진 배경 & Chill 사운드
@@ -214,10 +214,10 @@
 - **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화, `Completed` 접힘 시 필터/그룹 연산 0-cost 스킵.
 
 ### `S6-2` Outgoing PR & Push 후 자동 재리뷰
-- **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / 새 커밋 Push 감지(`useAutoRerequestWatcher`)
-- **핵심 흐름**: 팀원 리뷰 코멘트 상태 확인, Push 후 자동 재리뷰 요청 및 카드별 개별 busy 상태 표시.
-- **연관 핵심 파일**: `src/components/zen/ZenOutgoingReviewsColumn.tsx`, `src/hooks/useAutoRerequestWatcher.ts`, `src-tauri/src/team/rereview.rs`
-- **성능·UX 불변식**: 카드별 `cardBusyKey` 격리, 유휴 시 0-alloc 조기 리턴.
+- **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / `[AI 코멘트 반영]` 다중 리뷰어 선택 / 새 커밋 Push 감지(`useAutoRerequestWatcher`)
+- **핵심 흐름**: 머지 전 모든 오픈 PR을 접힘 없이 상시 표시하고 요청 경과 시간(`7m`)을 일관 노출. `CHANGES_REQUESTED` 이후 재요청된 새 `COMMENTED`/이슈 코멘트는 즉시 `Commented`로 전환. `[AI 코멘트 반영]` 모달에서 PR 전체 요청 리뷰어 다중 체크박스 선택 시 PR 단위 원자적 일괄 재요청(`rerequest_authored_team_reviews`) 및 `[전원 재요청]` 지원.
+- **연관 핵심 파일**: `src/components/zen/{ZenOutgoingReviewsColumn,ZenOutgoingReviewCard}.tsx`, `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/hooks/useAutoRerequestWatcher.ts`, `src-tauri/src/team/poller_classifier.rs`, `src-tauri/src/commands/team_author.rs`
+- **성능·UX 불변식**: 카드별 `cardBusyKey` 격리, PR 단위 Push 검사 1회·일괄 재요청으로 마커 레이스 0%, 유휴 시 0-alloc 조기 리턴.
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션
 - **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
@@ -245,7 +245,7 @@
 
 ### `S6-7` 최상위 리뷰 코멘트 / 1시간 타임아웃 알림 모달
 - **진입 트리거**: `useReviewCommentNotifier` / `useAutoReviewTimeoutNotifier` 이벤트 감지
-- **핵심 흐름**: 현재 뷰와 무관하게 최상위(`z-[100]` / `z-[105]`) 팝업 표시. 코멘트 알림에서 매칭 워크트리로 즉시 수정 프롬프트 전송 가능.
+- **핵심 흐름**: 현재 뷰와 무관하게 최상위(`z-[100]` / `z-[105]`) 팝업 표시. `[AI에게 수정 지시 전달]`은 어느 화면에서나 `GlobalQuickDispatchPopover`(전체 리뷰어 다중 자동 재리뷰 체크박스 포함, 터미널 미오픈)로 통일 실행.
 - **연관 핵심 파일**: `src/components/team/ReviewCommentAlertModal.tsx`, `src/components/team/AutoReviewTimeoutAlertModal.tsx`, `src/App.tsx` (`AppAlerts`)
 - **성능·UX 불변식**: 알림 0건 시 `AppAlerts` 조건부 언마운트(훅 0개).
 
@@ -307,9 +307,9 @@
 
 ### `S8-2` Companion NOW / ACTIVE / REVIEWS / Quick Dispatch
 - **진입 트리거**: Companion 모드 활성 시
-- **핵심 흐름**: 최우선 처리 카드(`NOW`), 실행 중 미니 리스트(`ACTIVE`), 리뷰 요약, 빠른 출동 바 제공. `Ctrl+N`이나 뷰 단축키 시 Full 모드로 자동 확장.
-- **연관 핵심 파일**: `src/components/rail/{CompanionRailView,CompanionNowCard,CompanionActiveList,CompanionQuickDispatchBar}.tsx`
-- **성능·UX 불변식**: `liveDigest !== undefined` 가드, 리스트 행 `React.memo`.
+- **핵심 흐름**: 최우선 처리 카드(`NOW`), 실행 중 미니 리스트(`ACTIVE`), 2줄 컴팩트 신호등 리뷰 카드(`REVIEWS`: `#PR` 오른쪽 상태 요약 + 요청 경과 `7m` + 1클릭 `[AI반영]` + 아래줄 `@리뷰어` 칩), 빠른 출동 바 제공. `Ctrl+N`이나 뷰 단축키 시 Full 모드로 자동 확장.
+- **연관 핵심 파일**: `src/components/rail/{CompanionRailView,CompanionNowCard,CompanionActiveList,CompanionReviewsStrip,CompanionQuickDispatchBar}.tsx`
+- **성능·UX 불변식**: `liveDigest !== undefined` 가드, 리스트 행 `React.memo`, BG 절전 60초 상대시간 틱(`useRelativeTimeTick`).
 
 ---
 

@@ -5,8 +5,10 @@ import {
   buildManualPushFollowupPrompt,
   capPendingAutoRerequests,
   formatNotPushedDetail,
+  groupPendingAutoRerequestsByPr,
   hasNewPushedCommit,
   makeAutoRerequestKey,
+  normalizeReviewFixCandidates,
   MAX_PENDING_AUTO_REREQUESTS,
   type PendingAutoRerequest,
 } from "./autoRerequest";
@@ -94,5 +96,60 @@ describe("autoRerequest utils", () => {
     expect(Object.keys(capped).length).toBe(MAX_PENDING_AUTO_REREQUESTS);
     expect(capped["item-0"]).toBeUndefined();
     expect(capped[`item-${MAX_PENDING_AUTO_REREQUESTS + 4}`]).toBeDefined();
+  });
+
+  it("normalizes multi-reviewer candidates and groups pending items by PR", () => {
+    const normalized = normalizeReviewFixCandidates({
+      repoUrl: "https://github.com/o/r",
+      prNumber: 42,
+      prUrl: "https://github.com/o/r/pull/42",
+      headBranch: "feat/x",
+      baseHeadSha: "sha1",
+      reviewerId: "alice",
+      candidates: [
+        { reviewerId: "@Alice", status: "changes_requested", modelTier: "high" },
+        { reviewerId: "bob", status: "commented", modelTier: "medium" },
+        { reviewerId: "alice", status: "requested" },
+      ],
+    });
+    expect(normalized.map((c) => c.reviewerId)).toEqual(["Alice", "bob"]);
+
+    const groups = groupPendingAutoRerequestsByPr([
+      {
+        id: "k1",
+        repoUrl: "https://github.com/O/R/",
+        prNumber: 42,
+        prUrl: "https://github.com/o/r/pull/42",
+        headBranch: "feat/x",
+        baseHeadSha: "sha1",
+        reviewerId: "alice",
+        createdAtMs: 1,
+        state: "waiting",
+      },
+      {
+        id: "k2",
+        repoUrl: "https://github.com/o/r",
+        prNumber: 42,
+        prUrl: "https://github.com/o/r/pull/42",
+        headBranch: "feat/x",
+        baseHeadSha: "sha1",
+        reviewerId: "bob",
+        createdAtMs: 2,
+        state: "waiting",
+      },
+      {
+        id: "k3",
+        repoUrl: "https://github.com/o/r",
+        prNumber: 99,
+        prUrl: "https://github.com/o/r/pull/99",
+        headBranch: "feat/y",
+        baseHeadSha: "sha2",
+        reviewerId: "carol",
+        createdAtMs: 3,
+        state: "waiting",
+      },
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].map((g) => g.reviewerId)).toEqual(["alice", "bob"]);
   });
 });

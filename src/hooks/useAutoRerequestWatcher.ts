@@ -3,15 +3,21 @@ import {
   inspectWorktreePushStatus,
   isTauriRuntime,
   listAuthoredTeamReviews,
-  rerequestAuthoredTeamReview,
 } from "../services/tauriBridge";
+import { rerequestAuthoredTeamReviews } from "../services/tauriTeamBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
-import type { ReviewRequestWithAssignments, TerminalInfo } from "../types/domain";
+import type {
+  ReviewModelTier,
+  ReviewRequestWithAssignments,
+  TerminalInfo,
+} from "../types/domain";
 import {
   AUTO_REREQUEST_TTL_MS,
   formatNotPushedDetail,
+  groupPendingAutoRerequestsByPr,
   hasNewPushedCommit,
+  makeAutoRerequestPrKey,
   type PendingAutoRerequest,
 } from "../utils/autoRerequest";
 import { normalizeRepoKey } from "../utils/teamReviews";
@@ -79,32 +85,49 @@ export function useAutoRerequestWatcher() {
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
-    const inFlightIds = new Set<string>();
+    const inFlightPrKeys = new Set<string>();
     const prevTermStates = new Map<string, string>();
     const scheduledCheckTimers = new Set<ReturnType<typeof setTimeout>>();
 
-    const executeAutoRerequest = async (item: PendingAutoRerequest) => {
-      if (!active || inFlightIds.has(item.id)) return;
-      inFlightIds.add(item.id);
+    const executeAutoRerequestBatch = async (
+      prKey: string,
+      prItems: PendingAutoRerequest[]
+    ) => {
+      if (!active || prItems.length === 0 || inFlightPrKeys.has(prKey)) return;
+      inFlightPrKeys.add(prKey);
+      const first = prItems[0];
       const ui = useUiStore.getState();
-      ui.updatePendingAutoRerequest(item.id, {
-        state: "requesting",
-        statusDetail: null,
-      });
+      for (const item of prItems) {
+        ui.updatePendingAutoRerequest(item.id, {
+          state: "requesting",
+          statusDetail: null,
+        });
+      }
+
+      const reviewerIds = prItems.map((it) => it.reviewerId);
+      const reviewerTiers: Record<string, ReviewModelTier> = {};
+      for (const it of prItems) {
+        if (it.modelTier) {
+          reviewerTiers[it.reviewerId] = it.modelTier;
+        }
+      }
+      const handlesText = reviewerIds.map((id) => `@${id}`).join(", ");
 
       try {
-        await rerequestAuthoredTeamReview(
-          item.repoUrl,
-          item.prNumber,
-          item.reviewerId,
-          item.modelTier ?? null
+        await rerequestAuthoredTeamReviews(
+          first.repoUrl,
+          first.prNumber,
+          reviewerIds,
+          Object.keys(reviewerTiers).length > 0 ? reviewerTiers : null
         );
         if (!active) return;
         const latestUi = useUiStore.getState();
-        latestUi.undismissAuthoredReviewByPr(item.repoUrl, item.prNumber);
-        latestUi.removePendingAutoRerequest(item.id);
+        latestUi.undismissAuthoredReviewByPr(first.repoUrl, first.prNumber);
+        for (const item of prItems) {
+          latestUi.removePendingAutoRerequest(item.id);
+        }
         latestUi.showToast(
-          `PR #${item.prNumber} Push 확인 완료 · @${item.reviewerId}에게 자동 재리뷰 요청을 보냈습니다`,
+          `PR #${first.prNumber} Push 확인 완료 · ${handlesText}에게 자동 재리뷰 요청을 보냈습니다`,
           "success",
           3400
         );
@@ -114,58 +137,72 @@ export function useAutoRerequestWatcher() {
         }
       } catch (err) {
         if (!active) return;
-        useUiStore.getState().updatePendingAutoRerequest(item.id, {
-          state: "not_pushed",
-          statusDetail: `재요청 실패: ${String(err)}`,
-        });
-        useUiStore
-          .getState()
-          .showToast(
-            `PR #${item.prNumber} 자동 재리뷰 요청 실패: ${String(err)}`,
-            "error",
-            3600
-          );
+        const latestUi = useUiStore.getState();
+        for (const item of prItems) {
+          latestUi.updatePendingAutoRerequest(item.id, {
+            state: "not_pushed",
+            statusDetail: `재요청 실패: ${String(err)}`,
+          });
+        }
+        latestUi.showToast(
+          `PR #${first.prNumber} 자동 재리뷰 요청 실패: ${String(err)}`,
+          "error",
+          3600
+        );
       } finally {
-        inFlightIds.delete(item.id);
+        inFlightPrKeys.delete(prKey);
       }
     };
 
-    const inspectAfterAiDone = async (itemId: string) => {
-      if (!active) return;
-      const item = useUiStore.getState().pendingAutoRerequests[itemId];
-      if (!item || item.state !== "waiting" || inFlightIds.has(item.id)) {
-        return;
-      }
+    const inspectPrAfterAiDone = async (prKey: string) => {
+      if (!active || inFlightPrKeys.has(prKey)) return;
+      const allPending = Object.values(
+        useUiStore.getState().pendingAutoRerequests
+      );
+      const waitingItems = allPending.filter(
+        (it) =>
+          it.state === "waiting" &&
+          makeAutoRerequestPrKey(it.repoUrl, it.prNumber) === prKey
+      );
+      if (waitingItems.length === 0) return;
+      const first = waitingItems[0];
       try {
         const res = await inspectWorktreePushStatus({
-          worktreePath: item.worktreePath,
-          repoUrl: item.repoUrl,
-          prNumber: item.prNumber,
-          baseHeadSha: item.baseHeadSha,
+          worktreePath: first.worktreePath,
+          repoUrl: first.repoUrl,
+          prNumber: first.prNumber,
+          baseHeadSha: first.baseHeadSha,
         });
         if (!active) return;
-        const latestItem = useUiStore.getState().pendingAutoRerequests[item.id];
-        if (!latestItem || latestItem.state !== "waiting") return;
+        const latestWaiting = Object.values(
+          useUiStore.getState().pendingAutoRerequests
+        ).filter(
+          (it) =>
+            it.state === "waiting" &&
+            makeAutoRerequestPrKey(it.repoUrl, it.prNumber) === prKey
+        );
+        if (latestWaiting.length === 0) return;
 
         if (res.pushed) {
-          void executeAutoRerequest(latestItem);
+          void executeAutoRerequestBatch(prKey, latestWaiting);
           return;
         }
 
         const detail = formatNotPushedDetail(res);
-        useUiStore.getState().updatePendingAutoRerequest(latestItem.id, {
-          state: "not_pushed",
-          dirtyCount: res.dirty_count,
-          aheadCount: res.ahead_count,
-          statusDetail: detail,
-        });
-        useUiStore
-          .getState()
-          .showToast(
-            `PR #${latestItem.prNumber} 작업이 종료됐지만 아직 push되지 않았습니다 (${detail}). 직접 push하거나 Reviews 카드에서 [Push 재요청]을 눌러주세요.`,
-            "info",
-            4800
-          );
+        const latestUi = useUiStore.getState();
+        for (const item of latestWaiting) {
+          latestUi.updatePendingAutoRerequest(item.id, {
+            state: "not_pushed",
+            dirtyCount: res.dirty_count,
+            aheadCount: res.ahead_count,
+            statusDetail: detail,
+          });
+        }
+        latestUi.showToast(
+          `PR #${first.prNumber} 작업이 종료됐지만 아직 push되지 않았습니다 (${detail}). 직접 push하거나 Reviews 카드에서 [Push 재요청]을 눌러주세요.`,
+          "info",
+          4800
+        );
       } catch {
         // Keep waiting silently; Poller Path or retry will catch push if network recovers
       }
@@ -188,12 +225,22 @@ export function useAutoRerequestWatcher() {
       pruneExpired();
 
       const { authoredReviewsByPr } = useAppStore.getState();
-      for (const item of items) {
-        if (item.state === "requesting" || inFlightIds.has(item.id)) continue;
-        const match = findMatchingAuthoredPr(item, authoredReviewsByPr);
+      const groups = groupPendingAutoRerequestsByPr(
+        Object.values(useUiStore.getState().pendingAutoRerequests)
+      );
+      for (const group of groups) {
+        const first = group[0];
+        const prKey = makeAutoRerequestPrKey(first.repoUrl, first.prNumber);
+        if (inFlightPrKeys.has(prKey)) continue;
+        const match = findMatchingAuthoredPr(first, authoredReviewsByPr);
         if (!match) continue;
-        if (hasNewPushedCommit(item.baseHeadSha, match.request.head_sha)) {
-          void executeAutoRerequest(item);
+        const readyItems = group.filter(
+          (item) =>
+            item.state !== "requesting" &&
+            hasNewPushedCommit(item.baseHeadSha, match.request.head_sha)
+        );
+        if (readyItems.length > 0) {
+          void executeAutoRerequestBatch(prKey, readyItems);
         }
       }
     };
@@ -207,6 +254,7 @@ export function useAutoRerequestWatcher() {
       }
 
       const waitingItems = items.filter((it) => it.state === "waiting");
+      const matchedPrKeys = new Set<string>();
       for (const [addr, term] of Object.entries(terminals)) {
         const curState =
           term.state === "finished" ? "finished" : term.status?.state ?? "idle";
@@ -220,13 +268,19 @@ export function useAutoRerequestWatcher() {
 
         for (const item of waitingItems) {
           if (doesTerminalMatchPending(addr, term, item)) {
-            const timer = setTimeout(() => {
-              scheduledCheckTimers.delete(timer);
-              void inspectAfterAiDone(item.id);
-            }, 700);
-            scheduledCheckTimers.add(timer);
+            matchedPrKeys.add(
+              makeAutoRerequestPrKey(item.repoUrl, item.prNumber)
+            );
           }
         }
+      }
+
+      for (const prKey of matchedPrKeys) {
+        const timer = setTimeout(() => {
+          scheduledCheckTimers.delete(timer);
+          void inspectPrAfterAiDone(prKey);
+        }, 700);
+        scheduledCheckTimers.add(timer);
       }
 
       // Keep prevTermStates bounded to live/recent terminals

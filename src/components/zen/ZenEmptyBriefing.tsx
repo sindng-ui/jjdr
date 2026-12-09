@@ -31,6 +31,7 @@ const EMPTY_AUTHORED_BY_BRANCH: Record<string, ReviewRequestWithAssignments[]> =
 const EMPTY_WORKTREE_META: Record<string, WorktreeCardMeta> = {};
 const EMPTY_AUTO_MISSION: Record<string, AutoMissionInfo> = {};
 const EMPTY_OUTGOING_SUMMARY: ChillOutgoingSummary = {
+  items: [],
   active: [],
   completed: [],
   completedTodayCount: 0,
@@ -197,7 +198,8 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   );
 
   const needsLiveClock =
-    hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen);
+    (hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen)) ||
+    (teamEnabled && outgoingSummary.totalCount > 0);
 
   useEffect(() => {
     if (!needsLiveClock) return;
@@ -458,6 +460,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         {teamEnabled && outgoingSummary.totalCount > 0 && (
           <ZenChillOutgoingStrip
             summary={outgoingSummary}
+            nowMs={nowMs}
             variant="classic"
             popoverDirection="down"
             onPeekSession={onPeekSession}

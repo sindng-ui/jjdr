@@ -318,6 +318,7 @@ pub fn run() {
             commands::team_author::list_my_authored_open_prs,
             commands::team_author::cancel_authored_team_review,
             commands::team_author::rerequest_authored_team_review,
+            commands::team_author::rerequest_authored_team_reviews,
             commands::team_author::inspect_worktree_push_status,
         ])
         .build(tauri::generate_context!())

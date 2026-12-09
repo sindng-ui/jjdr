@@ -9,8 +9,11 @@ import {
 } from "../../services/tauriBridge";
 import {
   formatAssignmentChip,
+  resolveAssignmentRequestedMs,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
+import { formatCompactElapsed } from "../../utils/format";
+import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
 
 interface AuthorReviewStatusBarProps {
   review: ReviewRequestWithAssignments;
@@ -72,6 +75,7 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
   const showToast = useUiStore((s) => s.showToast);
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
   const [busyReviewer, setBusyReviewer] = useState<string | null>(null);
+  const nowMs = useRelativeTimeTick(review.assignments.length > 0);
 
   if (!review.assignments.length) return null;
 
@@ -168,6 +172,17 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
             <span className="opacity-90">
               {compact ? chip.shortLabel : chip.label}
             </span>
+            {(() => {
+              const reqMs = resolveAssignmentRequestedMs(
+                assignment,
+                review.request.updated_ms ?? review.request.created_ms
+              );
+              return reqMs > 0 ? (
+                <span className="opacity-70">
+                  · {formatCompactElapsed(nowMs - reqMs)}
+                </span>
+              ) : null;
+            })()}
 
             {chip.canReplace && (
               <button
