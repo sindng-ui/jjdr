@@ -5,6 +5,7 @@ import {
   DownloadCloud,
   FileSearch,
   GitPullRequest,
+  HelpCircle,
   Inbox,
   Maximize2,
   Minimize2,
@@ -116,8 +117,9 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const searchQuery = useUiStore((s) => s.searchQuery);
   const setSearchQuery = useUiStore((s) => s.setSearchQuery);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
-  const setQuickFileOpen = useUiStore((s) => s.setQuickFileOpen);
+  const openQuickOpen = useUiStore((s) => s.openQuickOpen);
   const setWorkspaceSearchOpen = useUiStore((s) => s.setWorkspaceSearchOpen);
+  const openShortcutGuide = useUiStore((s) => s.openShortcutGuide);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const updateInfo = useUiStore((s) => s.updateInfo);
   const openUpdateModal = useUiStore((s) => s.openUpdateModal);
@@ -466,8 +468,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
 
         <button
           type="button"
-          onClick={() => setQuickFileOpen(true)}
-          title="Quick File Search (Ctrl+P)"
+          onClick={() => openQuickOpen("files")}
+          title="Quick File & Symbol Open (Ctrl+P · 심볼 검색 Ctrl+T)"
           className="jjdr-pill inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0"
           style={{ color: "var(--text-secondary)" }}
         >
@@ -606,15 +608,26 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
         </button>
 
         {!leftNavRailOpen && (
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            title="Settings, Themes & Prompt Presets"
-            className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <Settings className="w-3.5 h-3.5" />
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => openShortcutGuide("code")}
+              title="단축키 & 코드 탐색 가이드 (Ctrl+/)"
+              className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title="Settings, Themes & Prompt Presets"
+              className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          </>
         )}
 
         {/* Subtle divider + Soft Circular Frameless Window Controls */}

@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  ChevronDown,
+  ChevronRight,
   FileSearch,
   FolderGit2,
+  HelpCircle,
   Loader2,
+  PanelRight,
   Regex,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
@@ -12,15 +17,48 @@ import { useUiStore } from "../../store/useUiStore";
 import {
   openInVsCode,
   openWithDefaultApp,
-  searchWorkspaceText,
 } from "../../services/tauriBridge";
+import { searchWorkspaceTextV2 } from "../../services/tauriSymbolSearchBridge";
 import type { WorkspaceTextMatch } from "../../types/domain";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
   joinFsPath,
   type WorkspaceSearchHighlightOptions,
 } from "../../utils/workspaceSearch";
+import { setLastSearchSnapshot } from "../../utils/lastSearchResults";
 import { WorkspaceSearchRow } from "./workspaceSearch/WorkspaceSearchRow";
+import { WorkspaceSearchFilterBar } from "./workspaceSearch/WorkspaceSearchFilterBar";
+import { WorkspaceSearchPreviewPane } from "./workspaceSearch/WorkspaceSearchPreviewPane";
+
+const SEARCH_HISTORY_KEY = "jjdr.ws_search_history_v1";
+const MAX_SEARCH_HISTORY = 15;
+
+function readSearchHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string").slice(0, MAX_SEARCH_HISTORY) : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordSearchHistory(q: string): string[] {
+  const trimmed = q.trim();
+  if (trimmed.length < 2) return readSearchHistory();
+  const next = [trimmed, ...readSearchHistory().filter((x) => x !== trimmed)].slice(0, MAX_SEARCH_HISTORY);
+  try {
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+type VirtualTreeItem =
+  | { kind: "header"; relativePath: string; count: number; collapsed: boolean }
+  | { kind: "match"; match: WorkspaceTextMatch; matchIdx: number };
 
 interface SearchScope {
   projectId: string;
@@ -33,6 +71,7 @@ interface SearchScope {
 export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
   const open = useUiStore((s) => s.workspaceSearchOpen);
   const setOpen = useUiStore((s) => s.setWorkspaceSearchOpen);
+  const openShortcutGuide = useUiStore((s) => s.openShortcutGuide);
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
@@ -119,6 +158,14 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
   const [useRegex, setUseRegex] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
+  const [includeGlobs, setIncludeGlobs] = useState("");
+  const [excludeGlobs, setExcludeGlobs] = useState("");
+  const [scopeMode, setScopeMode] = useState<"all" | "git_diff">("all");
+  const [codeOnly, setCodeOnly] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
+  const [history, setHistory] = useState<string[]>(() => readSearchHistory());
+  const [collapsedFiles, setCollapsedFiles] = useState<Record<string, boolean>>({});
 
   const [matches, setMatches] = useState<WorkspaceTextMatch[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -191,22 +238,39 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     const delay = trimmed.length < 2 ? 320 : 160;
     const timer = setTimeout(() => {
       setLoading(true);
-      void searchWorkspaceText({
+      void searchWorkspaceTextV2({
         rootPath: activeRootPath,
         query: trimmed,
         useRegex,
         caseSensitive,
         wholeWord,
         maxResults: 400,
+        includeGlobs,
+        excludeGlobs,
+        scopeMode,
+        codeOnly,
       })
         .then((res) => {
           if (gen !== reqGenRef.current) return;
           setMatches(res.matches);
+          setCollapsedFiles({});
           setTruncated(res.truncated);
           setElapsedMs(res.elapsed_ms);
           setRegexError(res.regex_error ?? null);
           setActiveIdx(0);
           listRef.current?.scrollTo({ top: 0 });
+          if (res.matches.length > 0 && activeScope) {
+            setHistory(recordSearchHistory(trimmed));
+            setLastSearchSnapshot({
+              query: trimmed,
+              projectId: activeScope.projectId,
+              projectName: activeScope.projectName,
+              repoPath: activeScope.repoPath,
+              rootPath: activeScope.worktreePath,
+              branch: activeScope.branch,
+              matches: res.matches,
+            });
+          }
         })
         .catch((err) => {
           if (gen !== reqGenRef.current) return;
@@ -219,23 +283,62 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     }, delay);
 
     return () => clearTimeout(timer);
-  }, [open, activeRootPath, query, useRegex, caseSensitive, wholeWord]);
+  }, [
+    open,
+    activeRootPath,
+    activeScope,
+    query,
+    useRegex,
+    caseSensitive,
+    wholeWord,
+    includeGlobs,
+    excludeGlobs,
+    scopeMode,
+    codeOnly,
+  ]);
+
+  // Build collapsible file-grouped flat list for @tanstack/react-virtual
+  const flatItems = useMemo<VirtualTreeItem[]>(() => {
+    if (matches.length === 0) return [];
+    const grouped = new Map<string, Array<{ match: WorkspaceTextMatch; matchIdx: number }>>();
+    matches.forEach((m, idx) => {
+      const list = grouped.get(m.relative_path);
+      if (list) list.push({ match: m, matchIdx: idx });
+      else grouped.set(m.relative_path, [{ match: m, matchIdx: idx }]);
+    });
+    const out: VirtualTreeItem[] = [];
+    for (const [relPath, list] of grouped.entries()) {
+      const collapsed = Boolean(collapsedFiles[relPath]);
+      out.push({ kind: "header", relativePath: relPath, count: list.length, collapsed });
+      if (!collapsed) {
+        for (const entry of list) {
+          out.push({ kind: "match", match: entry.match, matchIdx: entry.matchIdx });
+        }
+      }
+    }
+    return out;
+  }, [matches, collapsedFiles]);
 
   const rowVirtualizer = useVirtualizer({
-    count: matches.length,
+    count: flatItems.length,
     getScrollElement: () => listRef.current,
-    estimateSize: () => 52,
+    estimateSize: (index) => (flatItems[index]?.kind === "header" ? 30 : 52),
     overscan: 8,
   });
 
   useEffect(() => {
     rowVirtualizer.measure();
-  }, [matches, rowVirtualizer]);
+  }, [flatItems, rowVirtualizer]);
 
   useEffect(() => {
     if (matches.length === 0) return;
-    rowVirtualizer.scrollToIndex(activeIdx, { align: "auto" });
-  }, [activeIdx, matches.length, rowVirtualizer]);
+    const flatIdx = flatItems.findIndex(
+      (it) => it.kind === "match" && it.matchIdx === activeIdx
+    );
+    if (flatIdx >= 0) {
+      rowVirtualizer.scrollToIndex(flatIdx, { align: "auto" });
+    }
+  }, [activeIdx, matches.length, flatItems, rowVirtualizer]);
 
   const openMatch = useCallback(
     async (match: WorkspaceTextMatch, isShift: boolean) => {
@@ -323,7 +426,9 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
       {/* Explicit height (`h-[min(76vh,680px)]`) guarantees non-zero viewport height for @tanstack/react-virtual */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="jjdr-modal w-full max-w-3xl h-[min(76vh,680px)] rounded-[22px] overflow-hidden flex flex-col"
+        className={`jjdr-modal w-full ${
+          showPreview ? "max-w-5xl" : "max-w-3xl"
+        } h-[min(80vh,720px)] rounded-[22px] overflow-hidden flex flex-col`}
       >
         {/* Top Scope Strip */}
         <div
@@ -382,6 +487,39 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
                 ? `${matches.length.toLocaleString()}건${truncated ? "+" : ""} · ${elapsedMs}ms`
                 : "Ctrl+Shift+F 전체 단어/정규식 찾기"}
             </span>
+            <button
+              type="button"
+              onClick={() => setShowFilters((v) => !v)}
+              title="포함/제외 Glob · Git Diff · 코드만 필터 토글"
+              className={`jjdr-pill p-1 rounded-full cursor-pointer ${
+                showFilters || includeGlobs || excludeGlobs || scopeMode === "git_diff" || codeOnly
+                  ? "jjdr-pill-active"
+                  : ""
+              }`}
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPreview((v) => !v)}
+              title="우측 코드 컨텍스트 프리뷰 토글"
+              className={`jjdr-pill p-1 rounded-full cursor-pointer ${
+                showPreview ? "jjdr-pill-active" : ""
+              }`}
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => openShortcutGuide("code")}
+              title="코드·심볼 탐색 단축키 가이드 (Ctrl+/)"
+              className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => setOpen(false)}
@@ -467,6 +605,22 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
           </button>
         </div>
 
+        {/* Collapsible Glob / Git Diff / Code-Only Filter Bar */}
+        {showFilters && (
+          <WorkspaceSearchFilterBar
+            includeGlobs={includeGlobs}
+            excludeGlobs={excludeGlobs}
+            scopeMode={scopeMode}
+            codeOnly={codeOnly}
+            history={history}
+            onChangeIncludeGlobs={setIncludeGlobs}
+            onChangeExcludeGlobs={setExcludeGlobs}
+            onChangeScopeMode={setScopeMode}
+            onToggleCodeOnly={() => setCodeOnly((v) => !v)}
+            onPickHistory={(q) => setQuery(q)}
+          />
+        )}
+
         {/* Regex Error */}
         {regexError && (
           <div
@@ -481,10 +635,11 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
           </div>
         )}
 
-        {/* Results */}
+        {/* Results + Optional Right Context Preview Pane */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
         <div
           ref={listRef}
-          className="flex-1 min-h-0 overflow-y-auto divide-y divide-white/5"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto divide-y divide-white/5"
         >
           {!activeScope ? (
             <div
@@ -523,15 +678,55 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
               }}
             >
               {rowVirtualizer.getVirtualItems().map((vRow) => {
-                const idx = vRow.index;
-                const m = matches[idx];
-                if (!m) return null;
+                const item = flatItems[vRow.index];
+                if (!item) return null;
+                if (item.kind === "header") {
+                  return (
+                    <button
+                      key={`hdr:${item.relativePath}`}
+                      type="button"
+                      onClick={() =>
+                        setCollapsedFiles((prev) => ({
+                          ...prev,
+                          [item.relativePath]: !prev[item.relativePath],
+                        }))
+                      }
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        height: `${vRow.size}px`,
+                        transform: `translateY(${vRow.start}px)`,
+                        background: "var(--modal-footer)",
+                        color: "var(--text-primary)",
+                      }}
+                      className="px-3 flex items-center justify-between gap-2 text-[11px] font-mono-code font-semibold cursor-pointer hover:opacity-90"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0 truncate">
+                        {item.collapsed ? (
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />
+                        )}
+                        <span className="truncate">{item.relativePath}</span>
+                      </span>
+                      <span
+                        className="text-[10px] px-1.5 py-0.5 rounded-full shrink-0 tabular-nums"
+                        style={{ background: "var(--pill-bg)", color: "var(--accent)" }}
+                      >
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                }
+                const m = item.match;
                 return (
                   <WorkspaceSearchRow
-                    key={`${m.relative_path}:${m.line}:${m.col}:${idx}`}
+                    key={`${m.relative_path}:${m.line}:${m.col}:${item.matchIdx}`}
                     match={m}
-                    index={idx}
-                    isActive={idx === activeIdx}
+                    index={item.matchIdx}
+                    isActive={item.matchIdx === activeIdx}
                     size={vRow.size}
                     start={vRow.start}
                     query={query}
@@ -544,6 +739,18 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
               })}
             </div>
           )}
+        </div>
+        {showPreview && (
+          <WorkspaceSearchPreviewPane
+            absPath={
+              activeScope && matches[activeIdx]
+                ? joinFsPath(activeScope.worktreePath, matches[activeIdx].relative_path)
+                : null
+            }
+            relativePath={matches[activeIdx]?.relative_path ?? null}
+            targetLine={matches[activeIdx]?.line ?? null}
+          />
+        )}
         </div>
 
         {/* Footer */}

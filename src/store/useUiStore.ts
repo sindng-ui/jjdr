@@ -173,7 +173,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
   idleCollapsed: false,
   commandPaletteOpen: false,
   quickFileOpen: false,
+  quickOpenInitialMode: "files",
   workspaceSearchOpen: false,
+  shortcutGuideOpen: false,
+  shortcutGuideTab: "code",
+  codeViewerDocked: false,
   markdownViewerTarget: null,
   codeViewerTarget: null,
   cardGrabState: null,
@@ -679,6 +683,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setPerfHudOpen: (perfHudOpen) =>
     set((s) => (s.perfHudOpen === perfHudOpen ? s : { perfHudOpen })),
   togglePerfHud: () => set((s) => ({ perfHudOpen: !s.perfHudOpen })),
+  openQuickOpen: (mode = "files") => set({ quickOpenInitialMode: mode, quickFileOpen: true }),
+  setShortcutGuideOpen: (shortcutGuideOpen) => set({ shortcutGuideOpen }),
+  openShortcutGuide: (tab = "code") => set({ shortcutGuideTab: tab, shortcutGuideOpen: true }),
+  setCodeViewerDocked: (codeViewerDocked) => set({ codeViewerDocked }),
+  toggleCodeViewerDocked: () => set((s) => ({ codeViewerDocked: !s.codeViewerDocked })),
   pruneTabSplits: (removedAddresses) =>
     set((s) => {
       if (removedAddresses.length === 0) return s;

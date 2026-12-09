@@ -10,6 +10,7 @@ pub struct RankingContext<'a> {
     pub qualifier: Option<&'a str>,
     pub current_includes: &'a [String],
     pub current_usings: &'a [String],
+    pub current_imports: &'a [String],
 }
 
 pub struct CandidateSymbol {
@@ -119,6 +120,34 @@ pub fn score_candidate(cand: &CandidateSymbol, ctx: &RankingContext<'_>) -> i32 
             }
             if !last_seg.is_empty() && cand_lower.contains(&last_seg.to_ascii_lowercase()) {
                 score += 24;
+                break;
+            }
+        }
+    }
+
+    // 3b. `import` / `use` / `from ... import` match (TS/JS, Rust, Python)
+    if !ctx.current_imports.is_empty() {
+        let cand_stem_lower = file_stem(&cand_lower);
+        for imp in ctx.current_imports {
+            let imp_norm = imp
+                .replace('\\', "/")
+                .replace("::", "/")
+                .trim_start_matches("./")
+                .trim_start_matches("../")
+                .trim_start_matches("crate/")
+                .trim_start_matches("super/")
+                .trim_start_matches("self/")
+                .to_ascii_lowercase();
+            let imp_path = imp_norm.replace('.', "/");
+            if !imp_path.is_empty()
+                && (cand_lower.contains(&imp_path)
+                    || (!cand_stem_lower.is_empty()
+                        && imp_path
+                            .rsplit('/')
+                            .next()
+                            .is_some_and(|seg| seg == cand_stem_lower)))
+            {
+                score += 58;
                 break;
             }
         }

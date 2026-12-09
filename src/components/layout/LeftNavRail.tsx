@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 import {
   ClipboardList,
   GitPullRequest,
+  HelpCircle,
   Inbox,
   PanelLeftClose,
   Plus,
@@ -31,6 +32,7 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
   const openZenReviews = useUiStore((s) => s.openZenReviews);
   const openQuickDispatch = useUiStore((s) => s.openQuickDispatch);
   const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
+  const openShortcutGuide = useUiStore((s) => s.openShortcutGuide);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const toggleLeftNavRail = useUiStore((s) => s.toggleLeftNavRail);
   const dismissedAuthoredReviewIds = useUiStore(
@@ -221,6 +223,17 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
           style={{ color: "var(--text-muted)" }}
         >
           <ClipboardList className="w-[17px] h-[17px]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openShortcutGuide("code")}
+          title="단축키 & 코드 탐색 가이드 (Ctrl+/)"
+          aria-label="Shortcuts & Code Guide"
+          className="w-9 h-9 rounded-xl inline-flex items-center justify-center hover:bg-white/[0.06] transition-colors cursor-pointer"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <HelpCircle className="w-[17px] h-[17px]" />
         </button>
 
         <button

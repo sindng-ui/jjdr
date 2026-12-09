@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
+import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
 import {
   setUiZoom,
   windowToggleMaximize,
@@ -543,9 +544,12 @@ export function useGlobalShortcuts() {
         if (k === "p" || e.code === "KeyP") {
           e.preventDefault();
           e.stopPropagation();
-          const opening = !ui.quickFileOpen;
-          ui.setQuickFileOpen(opening);
-          if (opening) expandIfCompanion();
+          if (ui.quickFileOpen) {
+            ui.setQuickFileOpen(false);
+          } else {
+            ui.openQuickOpen("files");
+            expandIfCompanion();
+          }
           return;
         }
         if (k === "m" || e.code === "KeyM") {
@@ -585,11 +589,20 @@ export function useGlobalShortcuts() {
         }
       }
 
+      // 4b. Code intelligence & shortcut guide shortcuts (Ctrl+T, Ctrl+/, ?, F4/Shift+F4)
+      if (handleCodeIntelligenceGlobalShortcut(e, Boolean(inInput), Boolean(inXterm), expandIfCompanion)) {
+        return;
+      }
+
       // 5. Escape: card grab -> context menu -> modals -> input blur -> close terminal -> clear search -> clear project filter (#9)
       if (e.key === "Escape") {
         if (ui.cardGrabState) {
           e.preventDefault();
           cancelKeyboardCardGrab();
+          return;
+        }
+        if (ui.shortcutGuideOpen) {
+          ui.setShortcutGuideOpen(false);
           return;
         }
         if (ui.contextMenu) {

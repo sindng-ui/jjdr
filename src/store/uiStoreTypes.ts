@@ -11,6 +11,7 @@ import type {
   PendingAutoRerequest,
   ReviewFixDispatchContext,
 } from "../utils/autoRerequest";
+import type { QuickOpenMode, ShortcutGuideTabId } from "../types/codeIntelligence";
 
 export type ViewMode = "radar" | "queue" | "zen" | "reviews";
 export type ZenModeTab = "inbox" | "dispatch";
@@ -181,7 +182,11 @@ export interface UiStoreState {
   idleCollapsed: boolean;
   commandPaletteOpen: boolean;
   quickFileOpen: boolean;
+  quickOpenInitialMode: QuickOpenMode;
   workspaceSearchOpen: boolean;
+  shortcutGuideOpen: boolean;
+  shortcutGuideTab: ShortcutGuideTabId;
+  codeViewerDocked: boolean;
   markdownViewerTarget: MarkdownViewerTarget | null;
   codeViewerTarget: CodeViewerTarget | null;
   cardGrabState: CardGrabState | null;
@@ -266,7 +271,12 @@ export interface UiStoreState {
   toggleIdleCollapsed: () => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setQuickFileOpen: (open: boolean) => void;
+  openQuickOpen: (mode?: QuickOpenMode) => void;
   setWorkspaceSearchOpen: (open: boolean) => void;
+  setShortcutGuideOpen: (open: boolean) => void;
+  openShortcutGuide: (tab?: ShortcutGuideTabId) => void;
+  setCodeViewerDocked: (docked: boolean) => void;
+  toggleCodeViewerDocked: () => void;
   setMarkdownViewerTarget: (t: MarkdownViewerTarget | null) => void;
   setCodeViewerTarget: (t: CodeViewerTarget | null) => void;
   setCardGrabState: (state: CardGrabState | null) => void;

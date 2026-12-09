@@ -23,11 +23,15 @@ export type BlockingModalState = Pick<
   quickDispatchTarget?: UiStoreState["quickDispatchTarget"];
   recapModalOpen?: UiStoreState["recapModalOpen"];
   standaloneShellModalMode?: UiStoreState["standaloneShellModalMode"];
+  shortcutGuideOpen?: UiStoreState["shortcutGuideOpen"];
+  codeViewerDocked?: UiStoreState["codeViewerDocked"];
 };
 
 /**
  * Pure predicate returning true whenever any blocking modal or context menu is open,
  * preventing background shortcuts or terminal auto-focus from stealing input.
+ * Note: When `codeViewerDocked` is true, the CodeViewer sits in the left pane beside
+ * the right terminal drawer without blocking terminal clicks/focus.
  */
 export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
   return Boolean(
@@ -37,6 +41,7 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.commandPaletteOpen ||
       ui.quickFileOpen ||
       ui.workspaceSearchOpen ||
+      ui.shortcutGuideOpen ||
       ui.projectModalProject ||
       ui.createWorktreeProjectId ||
       ui.editWorktreeTarget ||
@@ -44,7 +49,7 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.teardownTarget ||
       ui.diffTarget ||
       ui.markdownViewerTarget ||
-      ui.codeViewerTarget ||
+      (ui.codeViewerTarget && !ui.codeViewerDocked) ||
       ui.reviewPickerTarget ||
       ui.manualReviewModalOpen ||
       ui.standaloneShellModalMode ||

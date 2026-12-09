@@ -27,6 +27,8 @@ const KIND_BADGE: Record<SymbolKind, { label: string; color: string }> = {
   type_alias: { label: "ty", color: "#38bdf8" },
   macro: { label: "#", color: "#f472b6" },
   constant: { label: "K", color: "#fbbf24" },
+  field: { label: "F", color: "#7dd3fc" },
+  enum_member: { label: "e", color: "#fbbf24" },
 };
 
 export const SymbolPickerPopover = React.memo(function SymbolPickerPopover({

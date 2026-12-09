@@ -59,6 +59,11 @@ const WorkspaceSearchModal = lazy(() =>
     default: m.WorkspaceSearchModal,
   }))
 );
+const ShortcutGuideModal = lazy(() =>
+  import("./components/modals/ShortcutGuideModal").then((m) => ({
+    default: m.ShortcutGuideModal,
+  }))
+);
 const ProjectModal = lazy(() =>
   import("./components/modals/ProjectModal").then((m) => ({
     default: m.ProjectModal,
@@ -242,6 +247,7 @@ const AppModals = React.memo(function AppModals() {
   const commandPaletteOpen = useUiStore((s) => s.commandPaletteOpen);
   const quickFileOpen = useUiStore((s) => s.quickFileOpen);
   const workspaceSearchOpen = useUiStore((s) => s.workspaceSearchOpen);
+  const shortcutGuideOpen = useUiStore((s) => s.shortcutGuideOpen);
   const markdownViewerTarget = useUiStore((s) => s.markdownViewerTarget);
   const codeViewerTarget = useUiStore((s) => s.codeViewerTarget);
   const projectModalProject = useUiStore((s) => s.projectModalProject);
@@ -287,6 +293,11 @@ const AppModals = React.memo(function AppModals() {
       {workspaceSearchOpen && (
         <Suspense fallback={null}>
           <WorkspaceSearchModal />
+        </Suspense>
+      )}
+      {shortcutGuideOpen && (
+        <Suspense fallback={null}>
+          <ShortcutGuideModal />
         </Suspense>
       )}
       {markdownViewerTarget && (

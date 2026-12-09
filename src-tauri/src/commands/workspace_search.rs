@@ -3,6 +3,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 
 use crate::commands::files::looks_binary;
+use crate::commands::workspace_search_engine::{
+    collect_git_diff_files, compile_glob_filters, compute_file_diff_gutter_blocking,
+    is_line_match_code_only, parse_glob_list, path_passes_globs, read_file_context_lines_blocking,
+    run_parallel_rust_search, run_ripgrep_search, ContextLinesResult, FileDiffGutterResult,
+};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -42,7 +47,7 @@ fn workspace_search_cancel_tx() -> &'static tokio::sync::watch::Sender<u64> {
     })
 }
 
-fn truncate_preview_line(raw: &str) -> String {
+pub(crate) fn truncate_preview_line(raw: &str) -> String {
     let trimmed = raw.trim_end_matches(['\r', '\n']);
     if trimmed.chars().count() <= MAX_LINE_PREVIEW_CHARS {
         return trimmed.to_string();
@@ -429,9 +434,10 @@ fn run_fallback_text_search(
 }
 
 /// Fast workspace-wide text / regex search (Ctrl+Shift+F).
-/// Uses native `git grep` (multithreaded, .gitignore-aware) with safe fallback and hard caps
-/// so 20k+ file repos stay responsive without memory spikes.
+/// Uses ripgrep (`rg`) when available, native `git grep`, or bounded 4-thread parallel Rust fallback,
+/// with include/exclude globs, `git_diff` scope, `code_only` filter, and monotonic cancellation.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_workspace_text(
     root_path: String,
     query: String,
@@ -439,6 +445,10 @@ pub async fn search_workspace_text(
     case_sensitive: Option<bool>,
     whole_word: Option<bool>,
     max_results: Option<usize>,
+    include_globs: Option<String>,
+    exclude_globs: Option<String>,
+    scope_mode: Option<String>,
+    code_only: Option<bool>,
 ) -> Result<WorkspaceTextSearchResult, String> {
     let trimmed_root = clean_windows_root_path(&root_path);
     if trimmed_root.is_empty() {
@@ -458,6 +468,14 @@ pub async fn search_workspace_text(
     let is_regex = use_regex.unwrap_or(false);
     let is_case = case_sensitive.unwrap_or(false);
     let is_word = whole_word.unwrap_or(false);
+    let is_code_only = code_only.unwrap_or(false);
+    let is_git_diff_scope = scope_mode
+        .as_deref()
+        .is_some_and(|s| s.eq_ignore_ascii_case("git_diff"));
+    let inc_list = parse_glob_list(include_globs.as_deref());
+    let exc_list = parse_glob_list(exclude_globs.as_deref());
+    let (inc_regexes, exc_regexes) =
+        compile_glob_filters(include_globs.as_deref(), exclude_globs.as_deref());
     let limit = max_results
         .unwrap_or(MAX_WORKSPACE_SEARCH_MATCHES)
         .clamp(1, MAX_WORKSPACE_SEARCH_MATCHES);
@@ -506,33 +524,118 @@ pub async fn search_workspace_text(
     });
     let cancel_rx = cancel_tx.subscribe();
     let started = std::time::Instant::now();
-    let git_res = run_git_grep_search(
+
+    // 1. Git Diff scope: scan only modified/untracked files via bounded 4-thread Rust parallel scanner
+    if is_git_diff_scope {
+        let root_diff = trimmed_root.clone();
+        let (matches, truncated) = tokio::task::spawn_blocking(move || {
+            let files = collect_git_diff_files(&root_diff);
+            run_parallel_rust_search(
+                &root_diff,
+                files,
+                &compiled,
+                &inc_regexes,
+                &exc_regexes,
+                is_code_only,
+                limit,
+                &WORKSPACE_SEARCH_GEN,
+                my_gen,
+            )
+        })
+        .await
+        .map_err(|e| format!("Git diff scope search failed: {}", e))?;
+
+        return Ok(WorkspaceTextSearchResult {
+            root_path: trimmed_root,
+            matches,
+            truncated,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            regex_error: None,
+        });
+    }
+
+    // 2. Try ripgrep (`rg`) first when available (handles PCRE/Unicode/globs natively at max speed)
+    let rg_res = run_ripgrep_search(
         &trimmed_root,
         &q,
         is_regex,
         is_case,
         is_word,
+        &inc_list,
+        &exc_list,
+        is_code_only,
         limit,
-        &compiled,
+        &WORKSPACE_SEARCH_GEN,
         my_gen,
-        cancel_rx,
+        cancel_rx.clone(),
     )
     .await;
 
-    let (matches, truncated) = match git_res {
-        Some(res) => res,
-        None => {
-            let files = crate::store::file_matcher::scan_directory_files(&trimmed_root)
+    let (matches, truncated) = if let Some(res) = rg_res {
+        res
+    } else if inc_regexes.is_empty() && exc_regexes.is_empty() && !is_code_only {
+        // 3. Fallback to `git grep` when no custom glob/code-only filters are active
+        let git_res = run_git_grep_search(
+            &trimmed_root,
+            &q,
+            is_regex,
+            is_case,
+            is_word,
+            limit,
+            &compiled,
+            my_gen,
+            cancel_rx,
+        )
+        .await;
+        match git_res {
+            Some(res) => res,
+            None => {
+                let files = crate::store::file_matcher::scan_directory_files(&trimmed_root)
+                    .await
+                    .unwrap_or_default();
+                let root_fb = trimmed_root.clone();
+                tokio::task::spawn_blocking(move || {
+                    run_parallel_rust_search(
+                        &root_fb,
+                        files,
+                        &compiled,
+                        &inc_regexes,
+                        &exc_regexes,
+                        is_code_only,
+                        limit,
+                        &WORKSPACE_SEARCH_GEN,
+                        my_gen,
+                    )
+                })
                 .await
-                .unwrap_or_default();
-            let root_fb = trimmed_root.clone();
-            tokio::task::spawn_blocking(move || {
-                run_fallback_text_search(&root_fb, files, &compiled, limit, my_gen)
-            })
-            .await
-            .map_err(|e| format!("Workspace fallback search worker failed: {}", e))?
+                .map_err(|e| format!("Workspace parallel search worker failed: {}", e))?
+            }
         }
+    } else {
+        // 4. Custom globs or `code_only` without `rg`: run bounded 4-thread Rust parallel scanner
+        let files = crate::store::file_matcher::scan_directory_files(&trimmed_root)
+            .await
+            .unwrap_or_default();
+        let root_fb = trimmed_root.clone();
+        tokio::task::spawn_blocking(move || {
+            run_parallel_rust_search(
+                &root_fb,
+                files,
+                &compiled,
+                &inc_regexes,
+                &exc_regexes,
+                is_code_only,
+                limit,
+                &WORKSPACE_SEARCH_GEN,
+                my_gen,
+            )
+        })
+        .await
+        .map_err(|e| format!("Workspace parallel search worker failed: {}", e))?
     };
+
+    // Suppress unused helper warnings when git_grep path is skipped
+    let _ = (path_passes_globs, is_line_match_code_only, run_fallback_text_search);
 
     Ok(WorkspaceTextSearchResult {
         root_path: trimmed_root,
@@ -541,6 +644,40 @@ pub async fn search_workspace_text(
         elapsed_ms: started.elapsed().as_millis() as u64,
         regex_error: None,
     })
+}
+
+/// Read surrounding context lines (`center_line +/- radius`) for split preview pane.
+#[tauri::command]
+pub async fn read_file_context_lines(
+    abs_path: String,
+    center_line: u32,
+    radius: Option<u32>,
+) -> Result<ContextLinesResult, String> {
+    let rad = radius.unwrap_or(8);
+    tokio::task::spawn_blocking(move || read_file_context_lines_blocking(&abs_path, center_line, rad))
+        .await
+        .map_err(|e| format!("Context reader failed: {}", e))?
+}
+
+/// Lightweight Git Diff gutter ranges for CodeViewer (added/modified line numbers).
+#[tauri::command]
+pub async fn get_file_diff_gutter(
+    root_path: String,
+    relative_path: String,
+) -> Result<FileDiffGutterResult, String> {
+    let cleaned = clean_windows_root_path(&root_path);
+    tokio::task::spawn_blocking(move || compute_file_diff_gutter_blocking(&cleaned, &relative_path))
+        .await
+        .map_err(|e| format!("Diff gutter worker failed: {}", e))
+}
+
+/// List modified/untracked files in a worktree for Quick Open empty-state display.
+#[tauri::command]
+pub async fn list_dirty_worktree_files(root_path: String) -> Result<Vec<String>, String> {
+    let cleaned = clean_windows_root_path(&root_path);
+    tokio::task::spawn_blocking(move || collect_git_diff_files(&cleaned))
+        .await
+        .map_err(|e| format!("Dirty file list worker failed: {}", e))
 }
 
 #[cfg(test)]
@@ -602,6 +739,10 @@ mod tests {
             Some(false),
             Some(false),
             Some(50),
+            None,
+            None,
+            None,
+            None,
         )
         .await
         .unwrap();
@@ -616,6 +757,10 @@ mod tests {
             Some(false),
             Some(true),
             Some(50),
+            None,
+            None,
+            None,
+            None,
         )
         .await
         .unwrap();
@@ -628,6 +773,10 @@ mod tests {
             Some(false),
             Some(false),
             Some(50),
+            None,
+            None,
+            None,
+            None,
         )
         .await
         .unwrap();
@@ -641,6 +790,10 @@ mod tests {
             Some(false),
             Some(false),
             Some(50),
+            None,
+            None,
+            None,
+            None,
         )
         .await
         .unwrap();

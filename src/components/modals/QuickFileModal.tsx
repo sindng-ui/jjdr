@@ -6,6 +6,7 @@ import {
   FileJson,
   FileText,
   FolderGit2,
+  HelpCircle,
   Search,
   X,
 } from "lucide-react";
@@ -20,10 +21,25 @@ import {
   warmProjectSymbolIndex,
   type FileMatchItem,
 } from "../../services/tauriBridge";
+import {
+  listDirtyWorktreeFiles,
+  searchWorkspaceSymbols,
+} from "../../services/tauriSymbolSearchBridge";
 import type { SymbolIndexStatus } from "../../types/domain";
+import type {
+  SymbolKindFilterGroup,
+  WorkspaceSymbolMatch,
+} from "../../types/codeIntelligence";
 import { SymbolIndexBadge } from "./codeViewer/SymbolIndexBadge";
+import { QuickOpenSymbolList } from "./quickOpen/QuickOpenSymbolList";
+import { QuickOpenEmptyState } from "./quickOpen/QuickOpenEmptyState";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { isMarkdownFile } from "../../utils/fileTypes";
+import {
+  parseQuickOpenQuery,
+  readRecentFiles,
+  recordRecentFile,
+} from "../../utils/quickOpenMode";
 
 interface TargetScope {
   projectId: string;
@@ -51,10 +67,14 @@ function splitPathParts(relPath: string): { fileName: string; dirPath: string } 
 
 export const QuickFileModal = React.memo(function QuickFileModal() {
   const open = useUiStore((s) => s.quickFileOpen);
+  const quickOpenInitialMode = useUiStore((s) => s.quickOpenInitialMode);
   const setOpen = useUiStore((s) => s.setQuickFileOpen);
+  const openShortcutGuide = useUiStore((s) => s.openShortcutGuide);
+  const openSettingsAt = useUiStore((s) => s.openSettingsAt);
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
+  const codeViewerTarget = useUiStore((s) => s.codeViewerTarget);
   const setMarkdownViewerTarget = useUiStore((s) => s.setMarkdownViewerTarget);
   const setCodeViewerTarget = useUiStore((s) => s.setCodeViewerTarget);
   const showToast = useUiStore((s) => s.showToast);
@@ -138,12 +158,24 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
   const [matchMode, setMatchMode] = useState<string>("fuzzy");
   const [regexError, setRegexError] = useState<string | null>(null);
   const [matches, setMatches] = useState<FileMatchItem[]>([]);
+  const [symbolMatches, setSymbolMatches] = useState<WorkspaceSymbolMatch[]>([]);
+  const [symbolKindFilter, setSymbolKindFilter] = useState<SymbolKindFilterGroup>("all");
+  const [dirtyPaths, setDirtyPaths] = useState<string[]>([]);
+  const [recentPaths, setRecentPaths] = useState<string[]>([]);
   const [totalIndexed, setTotalIndexed] = useState(0);
   const [loading, setLoading] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const reqGenRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const didInitOpenRef = useRef(false);
+
+  const parsedQuery = useMemo(() => parseQuickOpenQuery(query), [query]);
+  const isSymbolMode = parsedQuery.mode === "symbol";
+  const isEmptyQuickState = !isSymbolMode && query.trim().length === 0 && (dirtyPaths.length > 0 || recentPaths.length > 0);
+  const emptyQuickPaths = useMemo(
+    () => [...dirtyPaths, ...recentPaths],
+    [dirtyPaths, recentPaths]
+  );
 
   const activeScope = useMemo<TargetScope | null>(() => {
     if (!scopeKey) return defaultScope;
@@ -162,11 +194,13 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     if (!open) {
       didInitOpenRef.current = false;
       setMatches([]);
+      setSymbolMatches([]);
       return;
     }
     if (didInitOpenRef.current) return;
     didInitOpenRef.current = true;
-    setQuery("");
+    setQuery(quickOpenInitialMode === "symbols" ? "#" : "");
+    setSymbolKindFilter("all");
     setRegexError(null);
     setMatchMode("fuzzy");
     setActiveIdx(0);
@@ -177,20 +211,86 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     } else {
       setScopeKey("");
     }
-  }, [open, defaultScope]);
+  }, [open, defaultScope, quickOpenInitialMode]);
 
-  // Run native Rust search with race-safe generation token (zero UI-thread file scanning)
+  // Load MRU recent files & worktree dirty files for empty-query quick state
+  useEffect(() => {
+    if (!open || !activeProjectId || !activeWorktreePath) {
+      setDirtyPaths([]);
+      setRecentPaths([]);
+      return;
+    }
+    let cancelled = false;
+    const normWt = normalizePath(activeWorktreePath);
+    const mru = readRecentFiles()
+      .filter(
+        (r) =>
+          r.projectId === activeProjectId && normalizePath(r.rootPath) === normWt
+      )
+      .map((r) => r.relativePath)
+      .slice(0, 10);
+    setRecentPaths(mru);
+    void listDirtyWorktreeFiles(activeWorktreePath)
+      .then((list) => {
+        if (!cancelled) setDirtyPaths(list.slice(0, 12));
+      })
+      .catch(() => {
+        if (!cancelled) setDirtyPaths([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeProjectId, activeWorktreePath]);
+
+  // Run native Rust search (files OR `#symbol` workspace symbols) with race-safe generation token
   useEffect(() => {
     if (!open || !activeProjectId) return;
     const gen = ++reqGenRef.current;
-    const delayMs = query.trim().length === 0 ? 0 : 35;
+
+    if (parsedQuery.mode === "symbol") {
+      if (!symbolIndexEnabled) {
+        setSymbolMatches([]);
+        setLoading(false);
+        return;
+      }
+      const timer = setTimeout(() => {
+        setLoading(true);
+        void searchWorkspaceSymbols({
+          projectId: activeProjectId,
+          worktreePath: activeWorktreePath,
+          query: parsedQuery.text,
+          kindFilter: symbolKindFilter,
+          limit: 60,
+        })
+          .then((res) => {
+            if (gen !== reqGenRef.current) return;
+            setSymbolMatches(res);
+            setActiveIdx(0);
+          })
+          .catch(() => {
+            if (gen === reqGenRef.current) setSymbolMatches([]);
+          })
+          .finally(() => {
+            if (gen === reqGenRef.current) setLoading(false);
+          });
+      }, 40);
+      return () => clearTimeout(timer);
+    }
+
+    if (parsedQuery.mode === "line" || parsedQuery.mode === "outline") {
+      setLoading(false);
+      return;
+    }
+
+    const fileQuery = parsedQuery.text;
+    const delayMs = fileQuery.trim().length === 0 ? 0 : 35;
 
     const timer = setTimeout(() => {
       setLoading(true);
       void searchProjectFiles(
         activeProjectId,
         activeWorktreePath,
-        query,
+        fileQuery,
         80,
         useRegex
       )
@@ -214,7 +314,17 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     }, delayMs);
 
     return () => clearTimeout(timer);
-  }, [open, activeProjectId, activeWorktreePath, query, useRegex, showToast]);
+  }, [
+    open,
+    activeProjectId,
+    activeWorktreePath,
+    parsedQuery.mode,
+    parsedQuery.text,
+    symbolKindFilter,
+    symbolIndexEnabled,
+    useRegex,
+    showToast,
+  ]);
 
   // 1) Subscribe to symbol index status & progress events (no churn when typing query)
   useEffect(() => {
@@ -283,10 +393,20 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
   }, [activeIdx]);
 
   const executeAction = useCallback(
-    async (relPath: string, isShift: boolean) => {
+    async (
+      relPath: string,
+      isShift: boolean,
+      initialLine?: number,
+      initialCol?: number
+    ) => {
       if (!activeScope) return;
       const absPath = joinFsPath(activeScope.worktreePath, relPath);
       const isMd = isMarkdownFile(relPath);
+      recordRecentFile({
+        projectId: activeScope.projectId,
+        rootPath: activeScope.worktreePath,
+        relativePath: relPath,
+      });
       setOpen(false);
 
       // Shift+Enter -> OS default app for all files
@@ -307,6 +427,8 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
         rootPath: activeScope.worktreePath,
         projectId: activeScope.projectId,
         repoPath: activeScope.repoPath,
+        initialLine: initialLine ?? parsedQuery.line,
+        initialCol: initialCol ?? parsedQuery.col,
       };
       if (isMd) {
         setMarkdownViewerTarget(viewerTarget);
@@ -322,12 +444,21 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     },
     [
       activeScope,
+      parsedQuery.line,
+      parsedQuery.col,
       symbolIndexEnabled,
       setOpen,
       setMarkdownViewerTarget,
       setCodeViewerTarget,
       showToast,
     ]
+  );
+
+  const handleSelectWorkspaceSymbol = useCallback(
+    (sym: WorkspaceSymbolMatch) => {
+      void executeAction(sym.relative_path, false, sym.line, sym.col);
+    },
+    [executeAction]
   );
 
   const openVsCodeDirect = useCallback(
@@ -441,6 +572,15 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
             </span>
             <button
               type="button"
+              onClick={() => openShortcutGuide("code")}
+              title="코드·심볼 탐색 단축키 가이드 (Ctrl+/)"
+              className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setOpen(false)}
               title="닫기 (Esc)"
               className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
@@ -471,24 +611,44 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
                 setUseRegex((v) => !v);
                 return;
               }
+              const activeCount = isSymbolMode
+                ? symbolMatches.length
+                : isEmptyQuickState
+                ? emptyQuickPaths.length
+                : matches.length;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setActiveIdx((i) =>
-                  matches.length > 0 ? (i + 1) % matches.length : 0
+                  activeCount > 0 ? (i + 1) % activeCount : 0
                 );
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setActiveIdx((i) =>
-                  matches.length > 0
-                    ? (i - 1 + matches.length) % matches.length
+                  activeCount > 0
+                    ? (i - 1 + activeCount) % activeCount
                     : 0
                 );
-              } else if (e.key === "Enter" && activeItem) {
+              } else if (e.key === "Enter") {
                 e.preventDefault();
-                void executeAction(activeItem.path, e.shiftKey);
+                if (parsedQuery.mode === "line" && parsedQuery.line && codeViewerTarget) {
+                  setOpen(false);
+                  setCodeViewerTarget({
+                    ...codeViewerTarget,
+                    initialLine: parsedQuery.line,
+                    initialCol: parsedQuery.col,
+                  });
+                } else if (isSymbolMode) {
+                  const picked = symbolMatches[activeIdx];
+                  if (picked) handleSelectWorkspaceSymbol(picked);
+                } else if (isEmptyQuickState) {
+                  const pickedPath = emptyQuickPaths[activeIdx];
+                  if (pickedPath) void executeAction(pickedPath, e.shiftKey);
+                } else if (activeItem) {
+                  void executeAction(activeItem.path, e.shiftKey);
+                }
               }
             }}
-            placeholder="파일 찾기 (예: readme, *.cpp, src/**/*.ts, /radar.*tile/)..."
+            placeholder="파일명, file:120, #심볼(Ctrl+T), :줄번호, *.py, /regex/..."
             className="flex-1 bg-transparent text-sm outline-none"
             style={{ color: "var(--text-primary)" }}
           />
@@ -553,6 +713,38 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
             >
               먼저 Git 프로젝트를 등록해주세요.
             </div>
+          ) : isSymbolMode ? (
+            <QuickOpenSymbolList
+              symbolIndexEnabled={symbolIndexEnabled}
+              loading={loading}
+              queryText={parsedQuery.text}
+              kindFilter={symbolKindFilter}
+              matches={symbolMatches}
+              activeIdx={activeIdx}
+              onChangeKindFilter={setSymbolKindFilter}
+              onHoverIdx={setActiveIdx}
+              onSelectSymbol={handleSelectWorkspaceSymbol}
+              onOpenSymbolSettings={() => {
+                setOpen(false);
+                openSettingsAt("general");
+              }}
+            />
+          ) : parsedQuery.mode === "line" ? (
+            <div className="py-10 text-center text-xs" style={{ color: "var(--text-secondary)" }}>
+              {codeViewerTarget
+                ? parsedQuery.line
+                  ? `Enter: ${codeViewerTarget.relativePath} 의 ${parsedQuery.line}번 줄로 이동`
+                  : "이동할 줄 번호를 입력하세요 (예: :120)"
+                : "열려 있는 코드뷰어가 없습니다."}
+            </div>
+          ) : isEmptyQuickState ? (
+            <QuickOpenEmptyState
+              recentPaths={recentPaths}
+              dirtyPaths={dirtyPaths}
+              activeIdx={activeIdx}
+              onHoverIdx={setActiveIdx}
+              onOpenPath={(rel, isShift) => void executeAction(rel, isShift)}
+            />
           ) : matches.length === 0 && !loading ? (
             <div
               className="py-10 text-center text-xs"

@@ -6,17 +6,21 @@ import {
   Copy,
   ExternalLink,
   FileCode2,
+  HelpCircle,
   ListTree,
+  PanelLeft,
+  PanelRight,
   RefreshCw,
   Search,
   WrapText,
   X,
 } from "lucide-react";
 import type { CodeViewerTarget } from "../../../store/useUiStore";
-import type { SymbolIndexStatus } from "../../../types/domain";
+import type { OutlineSymbol, SymbolIndexStatus } from "../../../types/domain";
 import type { TextFileContent } from "../../../services/tauriBridge";
 import { getLanguageLabel, type CodeLanguage } from "../../../utils/codeHighlighter";
 import { SymbolIndexBadge } from "./SymbolIndexBadge";
+import { SendToAiContextButton } from "./SendToAiContextButton";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -34,15 +38,22 @@ interface CodeViewerHeaderProps {
   canBack: boolean;
   canForward: boolean;
   outlineOpen: boolean;
+  outlineSidebarOpen: boolean;
   findOpen: boolean;
   wordWrap: boolean;
+  docked: boolean;
+  lines: string[];
+  outlineSymbols: OutlineSymbol[];
   symbolIndexEnabled: boolean;
   symbolStatus: SymbolIndexStatus | null;
   onBack: () => void;
   onForward: () => void;
   onOpenOutline: () => void;
+  onToggleOutlineSidebar: () => void;
   onToggleFind: () => void;
   onToggleWordWrap: () => void;
+  onToggleDocked: () => void;
+  onOpenShortcutGuide: () => void;
   onReload: () => void;
   onCopyAll: () => void;
   onOpenDefaultApp: () => void;
@@ -60,15 +71,22 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
   canBack,
   canForward,
   outlineOpen,
+  outlineSidebarOpen,
   findOpen,
   wordWrap,
+  docked,
+  lines,
+  outlineSymbols,
   symbolIndexEnabled,
   symbolStatus,
   onBack,
   onForward,
   onOpenOutline,
+  onToggleOutlineSidebar,
   onToggleFind,
   onToggleWordWrap,
+  onToggleDocked,
+  onOpenShortcutGuide,
   onReload,
   onCopyAll,
   onOpenDefaultApp,
@@ -150,7 +168,7 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
         <button
           type="button"
           onClick={onOpenOutline}
-          title="파일 내 심볼 검색 (Ctrl+Shift+O)"
+          title="파일 내 심볼 검색 팝오버 (Ctrl+Shift+O)"
           className={`jjdr-pill p-1.5 rounded-full cursor-pointer ${
             outlineOpen ? "jjdr-pill-active" : ""
           }`}
@@ -158,6 +176,40 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
         >
           <ListTree className="w-3.5 h-3.5" />
         </button>
+        <button
+          type="button"
+          onClick={onToggleOutlineSidebar}
+          title="아웃라인 사이드바 토글"
+          className={`jjdr-pill p-1.5 rounded-full cursor-pointer ${
+            outlineSidebarOpen ? "jjdr-pill-active" : ""
+          }`}
+          style={outlineSidebarOpen ? undefined : { color: "var(--text-secondary)" }}
+        >
+          <PanelRight className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleDocked}
+          title={
+            docked
+              ? "중앙 모달로 복귀 (Alt+D)"
+              : "좌측 도킹 · 우측 AI 터미널과 나란히 보기 (Alt+D)"
+          }
+          className={`jjdr-pill p-1.5 rounded-full cursor-pointer ${
+            docked ? "jjdr-pill-active" : ""
+          }`}
+          style={docked ? undefined : { color: "var(--text-secondary)" }}
+        >
+          <PanelLeft className="w-3.5 h-3.5" />
+        </button>
+        {fileData && !fileData.is_binary && (
+          <SendToAiContextButton
+            relativePath={target.relativePath}
+            activeLine={activeLine}
+            lines={lines}
+            outlineSymbols={outlineSymbols}
+          />
+        )}
         <button
           type="button"
           onClick={onToggleFind}
@@ -220,6 +272,15 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
         >
           <Code2 className="w-3 h-3" />
           <span>VS Code</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenShortcutGuide}
+          title="코드·심볼 탐색 단축키 가이드 (Ctrl+/)"
+          className="jjdr-pill p-1.5 rounded-full cursor-pointer"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"

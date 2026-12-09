@@ -42,7 +42,10 @@
 | `Ctrl+Enter` | Zen Inbox 현재 Hero Card 승인/답장 | `S5-2` | Zen 뷰 전용 |
 | `Ctrl+F` | 보드/Dispatch 검색창 포커스 | `S1-1`, `S5-3`, `S7-4`, `S7-5` | Code/Markdown 뷰어 오픈 시 문서 내 검색에 양보 |
 | `Ctrl+K` | Command Palette 토글 | `S7-1` | — |
-| `Ctrl+P` | Quick File Search 토글 | `S7-2` | Companion에서 자동 Full 확장 |
+| `Ctrl+P` | Quick File / Omni Open (`#심볼`, `:줄`, `file:line`) | `S7-2`, `S7-8` | Companion에서 자동 Full 확장 |
+| `Ctrl+T` | Workspace Symbol Search (`#` 모드 직행) | `S7-8` | Companion에서 자동 Full 확장 |
+| `Ctrl+/` / `?` | 단축키 & 코드 탐색 가이드 모달 (`ShortcutGuideModal`) | `S7-11` | `?`는 입력창/XTerm 외부 전용 |
+| `F4` / `Shift+F4` | 직전 `Ctrl+Shift+F` 검색 결과 다음/이전 순회 | `S7-9` | XTerm 외부 |
 | `Ctrl+M` | 뷰 모드 순환 토글 | `S1-3` | Companion에서 자동 Full 확장 |
 | `Ctrl+1` / `2` / `3` / `4` | Radar / Queue / Zen / Reviews 즉시 전환 | `S1-3` | Companion에서 자동 Full 확장 |
 
@@ -95,6 +98,7 @@
 | 최상위 리뷰 코멘트 알림 | `z-[100]` | `ReviewCommentAlertModal` (`S6-7`) |
 | 시스템 토스트 & 성능 HUD | `z-[90]` | `AppToast`, `PerfProfilerHud` (`S1-3`) |
 | 앱 업데이트 모달 | `z-[80]` | `UpdateModal` (`S0-3`) |
+| 최상위 검색/가이드 모달 | `z-[65]` | `ShortcutGuideModal` (`S7-11`) |
 | 상단 검색/수동 리뷰 모달 | `z-[60]` | `WorkspaceSearchModal` (`S7-3`), `ManualPrReviewModal` (`S6-4`) |
 | 일반 모달 · 뷰어 · 컨텍스트 메뉴 | `z-50` | `SettingsModal`, `QuickFileModal`, `CodeViewerModal`, `MarkdownViewerModal`, `ProjectModal` 등 |
 

@@ -1,6 +1,6 @@
 export interface SymbolClickTarget {
-  kind: "symbol" | "include";
-  /** Symbol identifier (e.g. `AddItem`) or raw include path (e.g. `core/Player.h`) */
+  kind: "symbol" | "include" | "import";
+  /** Symbol identifier (e.g. `AddItem`) or raw include/import path (e.g. `core/Player.h`, `./utils`) */
   token: string;
   /** Optional scope/receiver qualifier before cursor (e.g. `Inventory` in `Inventory::AddItem` or `inv.AddItem`) */
   qualifier: string | null;
@@ -11,6 +11,11 @@ export interface SymbolClickTarget {
 
 const IDENT_CHAR_RE = /[A-Za-z0-9_]/;
 const INCLUDE_RE = /^\s*#\s*include\s*(?:"([^"]+)"|<([^>]+)>)/;
+const TS_IMPORT_RE = /\b(?:from|import)\s+["']([^"']+)["']/;
+const RUST_MOD_RE = /^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/;
+const RUST_USE_RE = /^\s*(?:pub\s+)?use\s+((?:crate|super|self)::[A-Za-z0-9_:]+)/;
+const PY_FROM_IMPORT_RE = /^\s*from\s+(\.{1,3}[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\b/;
+const PY_IMPORT_RE = /^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)/;
 
 const NON_JUMPABLE_KEYWORDS = new Set([
   "if", "else", "for", "while", "do", "switch", "case", "default", "break",
@@ -48,6 +53,31 @@ export function extractSymbolClickTarget(
         return {
           kind: "include",
           token: rawPath,
+          qualifier: null,
+          startCol: pathIdx,
+          endCol: pathIdx + rawPath.length,
+        };
+      }
+    }
+  }
+
+  // 1b. Check TS/JS `import ... from "..."`, Rust `mod`/`use`, Python `from ... import` / `import`
+  const importChecks: Array<{ re: RegExp; prefix?: string }> = [
+    { re: TS_IMPORT_RE },
+    { re: RUST_MOD_RE, prefix: "mod::" },
+    { re: RUST_USE_RE },
+    { re: PY_FROM_IMPORT_RE },
+    { re: PY_IMPORT_RE },
+  ];
+  for (const { re, prefix } of importChecks) {
+    const m = re.exec(line);
+    if (m && m[1]) {
+      const rawPath = m[1];
+      const pathIdx = line.indexOf(rawPath, m.index);
+      if (pathIdx >= 0 && clamped >= pathIdx - 1 && clamped <= pathIdx + rawPath.length) {
+        return {
+          kind: "import",
+          token: prefix ? `${prefix}${rawPath}` : rawPath,
           qualifier: null,
           startCol: pathIdx,
           endCol: pathIdx + rawPath.length,

@@ -4,6 +4,8 @@ import {
   Eye,
   FolderPlus,
   GitBranchPlus,
+  Hash,
+  HelpCircle,
   Inbox,
   LayoutGrid,
   Maximize2,
@@ -150,6 +152,26 @@ export const CommandPalette = React.memo(function CommandPalette() {
         ),
         run: () => {
           ui.setSettingsOpen(true);
+          expandIfCompanion();
+        },
+      },
+      {
+        id: "shortcut-guide",
+        label: "단축키 & 코드 탐색 가이드 (Shortcuts & Guide)",
+        detail: "Ctrl+/ · ? · 코드/심볼/관제탑 단축키 요약",
+        icon: <HelpCircle className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        run: () => {
+          ui.openShortcutGuide("code");
+          expandIfCompanion();
+        },
+      },
+      {
+        id: "workspace-symbols",
+        label: "Workspace Symbol Search (전체 심볼 검색)",
+        detail: "Ctrl+T · C#/C++/TS/Rust/Python 클래스·함수 퍼지 검색",
+        icon: <Hash className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        run: () => {
+          ui.openQuickOpen("symbols");
           expandIfCompanion();
         },
       },

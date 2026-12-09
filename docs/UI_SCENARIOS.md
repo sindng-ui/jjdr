@@ -342,3 +342,12 @@
 | 폐기 ID | 기존 시나리오명 | 폐기일 | 사유 / 대체 ID |
 | :---: | :--- | :---: | :--- |
 | *(현재 없음)* | — | — | — |
+
+
+---
+
+### 추가 시나리오 (`S7-8` ~ `S7-11`: 코드·심볼 검색 및 분석 고도화 v2.0)
+- **`S7-8` 옴니 Quick Open (`Ctrl+P` / `Ctrl+T`)**: `Ctrl+T` 또는 `Ctrl+P` `#심볼` 입력으로 C#/C++/TS/Rust/Python 워크스페이스 전체 심볼 퍼지 검색(`Scope::Name`, 종류 필터), `file:line:col` / `:line` 이동, 빈 입력 시 Dirty + MRU 최근 파일 상단 표시.
+- **`S7-9` Workspace Search 2.0 (`Ctrl+Shift+F` & `F4`/`Shift+F4`)**: `rg` 자동 감지 + 4스레드 병렬 폴백, Include/Exclude Glob·`Git Diff만`·`코드만` 필터, 파일별 접이식 그룹 가상 트리, 우측 ±8줄 컨텍스트 프리뷰, 닫힌 뒤 `F4`/`Shift+F4` 연속 순회.
+- **`S7-10` 온디맨드 정밀 심볼 분석 (`Shift+F12` / `Alt+F12` / `Ctrl+F12` / `Ctrl+Hover`)**: 로컬 변수 타입 추론(`player.TakeDamage()` → `Player`), AST 검증 참조 찾기(주석/문자열 제외 + 역할 분류), Call Hierarchy(Incoming/Outgoing), 구현체 점프, `Ctrl+Hover` 시그니처/Doc 주석 프리뷰, 다국어 Import/Include 점프.
+- **`S7-11` CodeViewer 경량 IDE & 단축키 가이드 (`Alt+D` / `Alt+O` / `Ctrl+G` / `Ctrl+/`)**: 멀티 탭(최대 12탭 LRU), `Alt+D` 좌측 도킹(우측 AI 터미널 나란히 동시 조작), Breadcrumbs & 아웃라인 사이드바, `Ctrl+F`(`Aa`/`ab`/`.*` + 뷰포트 단어 하이라이트), Git Diff 거터, `[AI 전송]` 컨텍스트 주입, `Ctrl+/`·5곳 `?` 진입점 `ShortcutGuideModal`.

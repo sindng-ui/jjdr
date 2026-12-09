@@ -107,3 +107,23 @@
   text-decoration-color: var(--accent);
   text-underline-offset: 2px;
 }
+
+.jjdr-code-find-mark {
+  background: rgba(250, 204, 21, 0.34);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.jjdr-code-word-occ {
+  background: rgba(56, 189, 248, 0.22);
+  border-radius: 3px;
+}
+
+.jjdr-code-gutter-added {
+  border-left: 3px solid #22c55e;
+}
+
+.jjdr-code-gutter-modified {
+  border-left: 3px solid #f59e0b;
+}

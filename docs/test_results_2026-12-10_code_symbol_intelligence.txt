@@ -1,0 +1,27 @@
+=== jjdr Code & Symbol Search/Analysis Master Upgrade (Phase 1~3) Test Results ===
+Date: 2026-12-10
+Scope: Phase 1 (Parser split + Python + Worktree Delta + Workspace Symbols + Search 2.0 + Omni Quick Open + Shortcut Guide)
+     + Phase 2 (On-Demand Local Type Inference + AST References + Call Hierarchy + Implementations + Hover + Peek Drawer)
+     + Phase 3 (CodeViewer Dual-Mode Dock Alt+D + Multi-Tab LRU + Alt+O + Breadcrumbs + Outline Sidebar + Enhanced Ctrl+F/G + Diff Gutter + Send-to-AI)
+
+1. Rust Unit Tests (`cargo test --offline --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (227 passed, 0 failed, 0 ignored) in 11.92s
+   - Includes: Python AST parser & imports/bases, Workspace symbol CamelCase/fuzzy scoring,
+     C#/C++/TS/Rust parser, JJIDX v2 cache roundtrip, 20k C# + 10k C++ synthetic memory benchmark.
+
+2. Frontend Unit Tests (`npm run test`)
+   - Result: PASS (65 test files, 285 tests passed, 0 failed) in 4.94s
+   - New tests: quickOpenMode.test.ts, lastSearchResults.test.ts, codeLineHighlights.test.ts, useCodeViewerTabs.test.ts.
+
+3. Performance Contract Guardrails (`npm run check:perf`)
+   - Result: PASS (6 test files, 38 tests passed, 0 failed) in 1.47s
+   - Verified: Zero-Blur across all src/, <= 900-line ceiling on EVERY .ts/.tsx/.css/.rs file,
+     Zero whole-collection useAppStore subscriptions, bounded maps & idle animation pause.
+
+4. Architecture Map Integrity (`npm run check:map`)
+   - Result: PASS (all 351 mapped entries valid, 0 broken links, all files <= 30 KB).
+
+5. Production Build (`npm run build`: `tsc && vite build`)
+   - Result: PASS (0 TypeScript errors, 3421 modules transformed, built in 25.84s).
+   - Lazy chunks confirmed: ShortcutGuideModal (5.69 kB gz), WorkspaceSearchModal (6.13 kB gz),
+     QuickFileModal (6.70 kB gz), CodeViewerModal (17.82 kB gz).

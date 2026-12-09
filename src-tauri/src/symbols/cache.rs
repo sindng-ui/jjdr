@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::symbols::interner::StringInterner;
 use crate::symbols::types::{CompactSymbol, FileMetaEntry};
 
-const CACHE_MAGIC: &[u8; 6] = b"JJIDX\x01";
+const CACHE_MAGIC: &[u8; 6] = b"JJIDX\x02";
 
 pub struct LoadedDiskCache {
     pub interner: StringInterner,

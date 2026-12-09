@@ -218,6 +218,7 @@ fn ranking_prioritizes_qualifier_and_cpp_pair_definition() {
         qualifier: Some("Player"),
         current_includes: &includes,
         current_usings: &[],
+        current_imports: &[],
     };
     let ranked = rank_and_finalize(cands, &ctx, Path::new("."), 10);
     assert_eq!(ranked[0].relative_path, "src/Player.cpp");
@@ -383,4 +384,47 @@ namespace Engine {
         "C++ 10k RAM too high after freeze: {:.2} MB",
         cpp_ram_mb
     );
+}
+
+
+#[test]
+fn parses_python_symbols_and_imports_accurately() {
+    let mut parser = ReusableSymbolParser::new();
+    let py = br#"
+import os
+from core.player import Player
+
+MAX_HP = 100
+
+class Warrior(Player):
+    def __init__(self, name: str):
+        self.name = name
+
+    def attack(self, target: Player) -> int:
+        return 10
+
+def compute_damage(a: int, b: int) -> int:
+    return a + b
+"#;
+    assert_eq!(detect_symbol_lang("src/warrior.py"), Some(SymbolLang::Python));
+    assert_eq!(detect_symbol_lang("gen/msg_pb2.py"), None);
+    let parsed = parser.parse(SymbolLang::Python, py);
+    assert!(parsed.symbols.iter().any(|s| s.name == "Warrior" && s.kind == SymbolKind::Class));
+    assert!(parsed.symbols.iter().any(|s| s.name == "__init__" && s.kind == SymbolKind::Constructor && s.scope == "Warrior"));
+    assert!(parsed.symbols.iter().any(|s| s.name == "attack" && s.kind == SymbolKind::Method && s.scope == "Warrior"));
+    assert!(parsed.symbols.iter().any(|s| s.name == "compute_damage" && s.kind == SymbolKind::Function));
+    assert!(parsed.symbols.iter().any(|s| s.name == "MAX_HP" && s.kind == SymbolKind::Constant));
+    assert!(parsed.imports.iter().any(|i| i == "core.player"));
+    assert!(parsed.bases.iter().any(|(c, b)| c == "Warrior" && b.contains(&"Player".to_string())));
+}
+
+#[test]
+fn workspace_symbol_fuzzy_scoring_ranks_camelcase_and_prefix() {
+    use crate::symbols::workspace_symbols::score_symbol_fuzzy;
+    let exact = score_symbol_fuzzy("WorkspaceSearchModal", "WorkspaceSearchModal", "workspacesearchmodal").unwrap();
+    let camel = score_symbol_fuzzy("WorkspaceSearchModal", "WSM", "wsm").unwrap();
+    let miss = score_symbol_fuzzy("WorkspaceSearchModal", "xyz", "xyz");
+    assert!(exact > camel);
+    assert!(camel > 0);
+    assert!(miss.is_none());
 }

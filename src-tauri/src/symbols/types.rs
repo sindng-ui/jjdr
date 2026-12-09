@@ -24,6 +24,8 @@ pub enum SymbolKind {
     Trait = 15,
     Module = 16,
     Constant = 17,
+    Field = 18,
+    EnumMember = 19,
 }
 
 impl SymbolKind {
@@ -46,6 +48,8 @@ impl SymbolKind {
             15 => Self::Trait,
             16 => Self::Module,
             17 => Self::Constant,
+            18 => Self::Field,
+            19 => Self::EnumMember,
             _ => Self::Function,
         }
     }
@@ -80,6 +84,7 @@ pub struct RawSymbol {
     pub name: String,
     pub scope: String,
     pub line: u32,
+    pub end_line: u32,
     pub col: u16,
     pub kind: SymbolKind,
     pub is_definition: bool,
@@ -91,6 +96,8 @@ pub struct ParsedFile {
     pub symbols: Vec<RawSymbol>,
     pub includes: Vec<String>,
     pub usings: Vec<String>,
+    pub imports: Vec<String>,
+    pub bases: Vec<(String, Vec<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +127,7 @@ pub struct OutlineSymbol {
     pub scope: String,
     pub kind: SymbolKind,
     pub line: u32,
+    pub end_line: u32,
     pub col: u16,
     pub is_definition: bool,
 }
@@ -153,4 +161,71 @@ pub struct SymbolCacheStats {
 pub struct IncludeResolveResult {
     pub relative_path: String,
     pub absolute_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceSymbolMatch {
+    pub name: String,
+    pub scope: String,
+    pub kind: SymbolKind,
+    pub relative_path: String,
+    pub line: u32,
+    pub col: u16,
+    pub is_definition: bool,
+    pub is_partial: bool,
+    pub score: i32,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolReferenceMatch {
+    pub relative_path: String,
+    pub line: u32,
+    pub col: u16,
+    pub role: String,
+    pub line_text: String,
+    pub enclosing_name: Option<String>,
+    pub enclosing_scope: Option<String>,
+    pub enclosing_kind: Option<SymbolKind>,
+    pub enclosing_line: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolReferenceResult {
+    pub symbol_name: String,
+    pub references: Vec<SymbolReferenceMatch>,
+    pub truncated: bool,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallHierarchyItem {
+    pub name: String,
+    pub scope: String,
+    pub kind: SymbolKind,
+    pub relative_path: String,
+    pub line: u32,
+    pub call_line: u32,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CallHierarchyResult {
+    pub symbol_name: String,
+    pub direction: String,
+    pub items: Vec<CallHierarchyItem>,
+    pub truncated: bool,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SymbolHoverInfo {
+    pub name: String,
+    pub scope: String,
+    pub kind: SymbolKind,
+    pub relative_path: String,
+    pub line: u32,
+    pub signature: String,
+    pub doc_comment: Option<String>,
+    pub total_definitions: usize,
 }

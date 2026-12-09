@@ -706,7 +706,9 @@ export type SymbolKind =
   | "macro"
   | "trait"
   | "module"
-  | "constant";
+  | "constant"
+  | "field"
+  | "enum_member";
 
 export interface SymbolMatch {
   name: string;
@@ -726,6 +728,7 @@ export interface OutlineSymbol {
   scope: string;
   kind: SymbolKind;
   line: number;
+  end_line?: number;
   col: number;
   is_definition: boolean;
 }

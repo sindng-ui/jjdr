@@ -129,6 +129,179 @@ pub async fn resolve_include_file(
     None
 }
 
+/// Resolve an `#include`, TS/JS `import`, Rust `mod`/`use`, or Python `import`/`from` target to a workspace file.
+pub async fn resolve_import_or_include_file(
+    root_path: String,
+    current_rel_path: String,
+    target: String,
+) -> Option<IncludeResolveResult> {
+    if let Some(direct) =
+        resolve_include_file(root_path.clone(), current_rel_path.clone(), target.clone()).await
+    {
+        return Some(direct);
+    }
+
+    let root_clone = root_path.clone();
+    let cur_clone = current_rel_path.clone();
+    let target_clone = target.clone();
+    tokio::task::spawn_blocking(move || {
+        let root = Path::new(&root_clone);
+        let cur_dir = Path::new(&cur_clone).parent().unwrap_or(Path::new(""));
+        let trimmed = target_clone
+            .trim()
+            .trim_matches(['"', '\'', '<', '>'])
+            .replace('\\', "/");
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let mut bases: Vec<PathBuf> = Vec::new();
+        if trimmed.starts_with("./") || trimmed.starts_with("../") {
+            bases.push(root.join(cur_dir).join(&trimmed));
+        } else if let Some(rest) = trimmed.strip_prefix("@/") {
+            bases.push(root.join("src").join(rest));
+        } else if let Some(rest) = trimmed.strip_prefix("crate::") {
+            let rel = rest.replace("::", "/");
+            bases.push(root.join("src").join(&rel));
+            bases.push(root.join("src-tauri/src").join(&rel));
+        } else if let Some(rest) = trimmed.strip_prefix("mod::") {
+            bases.push(root.join(cur_dir).join(rest));
+        } else if trimmed.starts_with('.') {
+            // Python relative import like `.utils` or `..core.helpers`
+            let dots = trimmed.chars().take_while(|&c| c == '.').count();
+            let rest = trimmed[dots..].replace('.', "/");
+            let mut dir = cur_dir.to_path_buf();
+            for _ in 1..dots {
+                dir.pop();
+            }
+            bases.push(root.join(dir).join(&rest));
+        } else {
+            let dotted = trimmed.replace('.', "/").replace("::", "/");
+            bases.push(root.join(&dotted));
+            bases.push(root.join("src").join(&dotted));
+            bases.push(root.join(cur_dir).join(&dotted));
+        }
+
+        let exts = [
+            "",
+            ".ts",
+            ".tsx",
+            ".js",
+            ".jsx",
+            ".mts",
+            ".mjs",
+            ".rs",
+            ".py",
+            ".pyi",
+            "/index.ts",
+            "/index.tsx",
+            "/index.js",
+            "/mod.rs",
+            "/__init__.py",
+        ];
+
+        for base in bases {
+            let base_str = base.to_string_lossy().to_string();
+            for ext in exts {
+                let cand = PathBuf::from(format!("{}{}", base_str, ext));
+                if cand.is_file() {
+                    let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+                    let canon_cand = cand.canonicalize().unwrap_or_else(|_| cand.clone());
+                    let rel = canon_cand
+                        .strip_prefix(&canon_root)
+                        .or_else(|_| cand.strip_prefix(root))
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| trimmed.clone());
+                    return Some(IncludeResolveResult {
+                        relative_path: rel,
+                        absolute_path: cand.to_string_lossy().to_string(),
+                    });
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Resolve C/C++ header <-> source companion file (Alt+O).
+pub async fn resolve_companion_file(
+    root_path: String,
+    current_rel_path: String,
+) -> Option<IncludeResolveResult> {
+    let root_c = root_path.clone();
+    let rel_c = current_rel_path.replace('\\', "/");
+    let direct = tokio::task::spawn_blocking(move || {
+        let p = Path::new(&rel_c);
+        let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+        let stem = p.file_stem()?.to_str()?.to_string();
+        let parent = p.parent().unwrap_or(Path::new(""));
+        let target_exts: &[&str] = match ext.as_str() {
+            "h" | "hh" | "hpp" | "hxx" | "inl" => &["cpp", "cc", "cxx", "c"],
+            "c" | "cc" | "cpp" | "cxx" => &["h", "hpp", "hh", "hxx", "inl"],
+            _ => return None,
+        };
+        let root = Path::new(&root_c);
+        for te in target_exts {
+            let rel = if parent.as_os_str().is_empty() {
+                format!("{}.{}", stem, te)
+            } else {
+                format!("{}/{}.{}", parent.to_string_lossy().replace('\\', "/"), stem, te)
+            };
+            let abs = root.join(&rel);
+            if abs.is_file() {
+                return Some(IncludeResolveResult {
+                    relative_path: rel,
+                    absolute_path: abs.to_string_lossy().to_string(),
+                });
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+
+    if direct.is_some() {
+        return direct;
+    }
+
+    // Fallback: search project files for matching stem + partner extension (e.g. include/Foo.h <-> src/Foo.cpp)
+    let p = Path::new(&current_rel_path);
+    let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+    let stem_lower = p.file_stem()?.to_str()?.to_ascii_lowercase();
+    let target_exts: &[&str] = match ext.as_str() {
+        "h" | "hh" | "hpp" | "hxx" | "inl" => &["cpp", "cc", "cxx", "c"],
+        "c" | "cc" | "cpp" | "cxx" => &["h", "hpp", "hh", "hxx", "inl"],
+        _ => return None,
+    };
+    let all_files = scan_directory_files(&root_path).await.unwrap_or_default();
+    let root = Path::new(&root_path);
+    for rel in all_files {
+        let rp = Path::new(&rel);
+        let Some(r_stem) = rp.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(r_ext) = rp.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if r_stem.eq_ignore_ascii_case(&stem_lower)
+            && target_exts.iter().any(|te| r_ext.eq_ignore_ascii_case(te))
+        {
+            let abs = root.join(&rel);
+            if abs.is_file() {
+                return Some(IncludeResolveResult {
+                    relative_path: rel,
+                    absolute_path: abs.to_string_lossy().to_string(),
+                });
+            }
+        }
+    }
+    None
+}
+
 fn file_mtime_and_size(path: &Path) -> Option<(u64, u64)> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
@@ -442,7 +615,10 @@ fn run_git_lines(cwd: &str, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn build_worktree_delta_blocking(worktree_path: &str) -> WorktreeSymbolDelta {
+pub(crate) fn build_worktree_delta_blocking(
+    repo_path: &str,
+    worktree_path: &str,
+) -> WorktreeSymbolDelta {
     let mut overridden = HashSet::new();
     let mut deleted = HashSet::new();
     let mut symbols_by_name: HashMap<String, Vec<CandidateSymbol>> = HashMap::new();
@@ -463,11 +639,35 @@ pub(crate) fn build_worktree_delta_blocking(worktree_path: &str) -> WorktreeSymb
         }
     }
 
-    // 2. Also include files differing from previous commit in worktree
-    for line in run_git_lines(worktree_path, &["diff", "--name-only", "HEAD~1", "HEAD"]) {
-        let rel = line.trim().replace('\\', "/");
-        if !rel.is_empty() && !deleted.contains(&rel) {
-            overridden.insert(rel);
+    // 2. Include all files differing between base repo HEAD and this worktree's HEAD
+    //    (fixes multi-commit worktree branches that previously only checked HEAD~1..HEAD).
+    let base_head = run_git_lines(repo_path, &["rev-parse", "HEAD"])
+        .into_iter()
+        .next();
+    let diff_lines = if let Some(ref sha) = base_head {
+        let range = format!("{}..HEAD", sha);
+        let lines = run_git_lines(worktree_path, &["diff", "--name-status", &range]);
+        if lines.is_empty() {
+            run_git_lines(worktree_path, &["diff", "--name-status", "HEAD~1", "HEAD"])
+        } else {
+            lines
+        }
+    } else {
+        run_git_lines(worktree_path, &["diff", "--name-status", "HEAD~1", "HEAD"])
+    };
+    for line in diff_lines {
+        let mut parts = line.split('\t');
+        let status = parts.next().unwrap_or("");
+        let path = parts.next_back().unwrap_or("").trim().replace('\\', "/");
+        if path.is_empty() {
+            continue;
+        }
+        if status.starts_with('D') {
+            if !overridden.contains(&path) {
+                deleted.insert(path);
+            }
+        } else if !deleted.contains(&path) {
+            overridden.insert(path);
         }
     }
 
@@ -499,6 +699,7 @@ pub(crate) fn build_worktree_delta_blocking(worktree_path: &str) -> WorktreeSymb
             name,
             scope,
             line,
+            end_line: _,
             col,
             kind,
             is_definition,

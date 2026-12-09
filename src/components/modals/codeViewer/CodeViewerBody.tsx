@@ -2,7 +2,9 @@ import React, { useRef } from "react";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { ExternalLink } from "lucide-react";
 import type { TextFileContent } from "../../../services/tauriBridge";
+import type { FileDiffGutterResult } from "../../../types/codeIntelligence";
 import { highlightCodeLine, type CodeLanguage } from "../../../utils/codeHighlighter";
+import { applyViewportHtmlHighlight } from "../../../utils/codeLineHighlights";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -22,8 +24,16 @@ interface CodeViewerBodyProps {
   matchLineSet: Set<number>;
   activeMatchLine: number;
   landedLine: number | null;
+  findRegex: RegExp | null;
+  selectedWord: string | null;
+  diffGutter: FileDiffGutterResult | null;
   onCopyLineRef: (lineNo: number) => void;
   onLineClick: (
+    e: React.MouseEvent<HTMLSpanElement>,
+    idx: number,
+    rawLine: string
+  ) => void;
+  onLineMouseMove?: (
     e: React.MouseEvent<HTMLSpanElement>,
     idx: number,
     rawLine: string
@@ -43,8 +53,12 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
   matchLineSet,
   activeMatchLine,
   landedLine,
+  findRegex,
+  selectedWord,
+  diffGutter,
   onCopyLineRef,
   onLineClick,
+  onLineMouseMove,
   onOpenDefaultApp,
 }: CodeViewerBodyProps) {
   const lineDigits = Math.max(3, String(lines.length).length);
@@ -151,6 +165,20 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
               const isMatch = matchLineSet.has(idx);
               const isActiveMatch = idx === activeMatchLine;
               const isLanded = idx === landedLine;
+              const lineNo = idx + 1;
+              const gutterClass = diffGutter
+                ? diffGutter.is_untracked ||
+                  diffGutter.added.some(([s, e]) => lineNo >= s && lineNo <= e)
+                  ? "jjdr-code-gutter-added"
+                  : diffGutter.modified.some(([s, e]) => lineNo >= s && lineNo <= e)
+                  ? "jjdr-code-gutter-modified"
+                  : ""
+                : "";
+              const baseHtml = getHighlightedLine(idx, rawLine);
+              const finalHtml =
+                findRegex || selectedWord
+                  ? applyViewportHtmlHighlight(baseHtml, findRegex, selectedWord)
+                  : baseHtml;
               return (
                 <div
                   key={vRow.key}
@@ -168,7 +196,7 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
                   }}
                   className={`jjdr-code-row flex ${
                     wordWrap ? "items-start" : "items-center"
-                  } px-3 ${
+                  } px-3 ${gutterClass} ${
                     isActiveMatch
                       ? "jjdr-code-row-match-active"
                       : isMatch
@@ -180,7 +208,7 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
                 >
                   <button
                     type="button"
-                    onClick={() => onCopyLineRef(idx + 1)}
+                    onClick={() => onCopyLineRef(lineNo)}
                     title="클릭하여 파일경로:줄번호 복사"
                     style={{
                       width: `${lineDigits + 2}ch`,
@@ -188,10 +216,13 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
                     }}
                     className="shrink-0 pr-3 text-right select-none cursor-pointer hover:underline"
                   >
-                    {idx + 1}
+                    {lineNo}
                   </button>
                   <span
                     onClick={(e) => onLineClick(e, idx, rawLine)}
+                    onMouseMove={
+                      onLineMouseMove ? (e) => onLineMouseMove(e, idx, rawLine) : undefined
+                    }
                     className={
                       wordWrap
                         ? "jjdr-code-line-text flex-1 whitespace-pre-wrap break-all"
@@ -199,7 +230,7 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
                     }
                     style={{ color: "var(--text-primary)" }}
                     dangerouslySetInnerHTML={{
-                      __html: getHighlightedLine(idx, rawLine),
+                      __html: finalHtml,
                     }}
                   />
                 </div>

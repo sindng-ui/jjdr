@@ -18,14 +18,17 @@ use crate::symbols::types::{
     SymbolMatch,
 };
 
-pub use crate::symbols::indexer::{compute_file_outline, resolve_include_file};
+pub use crate::symbols::indexer::{
+    compute_file_outline, resolve_companion_file, resolve_import_or_include_file,
+    resolve_include_file,
+};
 
 /// Keep at most 2 large projects (e.g. C# 20k + C++ 10k) resident in RAM at once.
 const MAX_RAM_PROJECTS: usize = 2;
 /// Refresh worktree dirty delta if older than 25s.
 const WORKTREE_DELTA_TTL: Duration = Duration::from_secs(25);
 
-fn now_epoch_millis() -> u64 {
+pub(crate) fn now_epoch_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -96,11 +99,12 @@ struct CurrentFileContextCache {
     mtime_secs: u64,
     includes: Vec<String>,
     usings: Vec<String>,
+    imports: Vec<String>,
 }
 
 pub struct SymbolIndexStore {
     cache_dir: PathBuf,
-    entries: RwLock<HashMap<String, ProjectSymbolIndex>>,
+    pub(crate) entries: RwLock<HashMap<String, ProjectSymbolIndex>>,
     statuses: RwLock<HashMap<String, SymbolIndexStatus>>,
     active_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
     last_file_ctx: Mutex<Option<CurrentFileContextCache>>,
@@ -375,7 +379,7 @@ impl SymbolIndexStore {
         }
     }
 
-    async fn ensure_worktree_delta(
+    pub(crate) async fn ensure_worktree_delta(
         &self,
         project_id: &str,
         repo_path: &str,
@@ -400,10 +404,13 @@ impl SymbolIndexStore {
             }
         }
 
+        let repo_clone = repo_path.to_string();
         let wt_clone = worktree_path.to_string();
-        let delta = tokio::task::spawn_blocking(move || build_worktree_delta_blocking(&wt_clone))
-            .await
-            .map_err(|e| format!("Worktree delta worker failed: {}", e))?;
+        let delta = tokio::task::spawn_blocking(move || {
+            build_worktree_delta_blocking(&repo_clone, &wt_clone)
+        })
+        .await
+        .map_err(|e| format!("Worktree delta worker failed: {}", e))?;
 
         let mut entries = self.entries.write().await;
         if let Some(entry) = entries.get_mut(project_id) {
@@ -472,28 +479,28 @@ impl SymbolIndexStore {
             let guard = self.last_file_ctx.lock().await;
             guard.as_ref().and_then(|c| {
                 if c.abs_path == cur_abs_str && c.mtime_secs == cur_mtime {
-                    Some((c.includes.clone(), c.usings.clone()))
+                    Some((c.includes.clone(), c.usings.clone(), c.imports.clone()))
                 } else {
                     None
                 }
             })
         };
 
-        let (cur_includes, cur_usings) = match cached_ctx {
-            Some(pair) => pair,
+        let (cur_includes, cur_usings, cur_imports) = match cached_ctx {
+            Some(triple) => triple,
             None => {
                 let cur_rel_owned = current_rel_path.replace('\\', "/");
                 let cur_abs_parse = cur_abs.clone();
-                let parsed_pair = tokio::task::spawn_blocking(move || {
+                let parsed_triple = tokio::task::spawn_blocking(move || {
                     let Some(lang) = detect_symbol_lang(&cur_rel_owned) else {
-                        return (Vec::new(), Vec::new());
+                        return (Vec::new(), Vec::new(), Vec::new());
                     };
                     let Ok(bytes) = std::fs::read(&cur_abs_parse) else {
-                        return (Vec::new(), Vec::new());
+                        return (Vec::new(), Vec::new(), Vec::new());
                     };
                     let mut parser = ReusableSymbolParser::new();
                     let parsed = parser.parse(lang, &bytes);
-                    (parsed.includes, parsed.usings)
+                    (parsed.includes, parsed.usings, parsed.imports)
                 })
                 .await
                 .unwrap_or_default();
@@ -501,10 +508,11 @@ impl SymbolIndexStore {
                 *self.last_file_ctx.lock().await = Some(CurrentFileContextCache {
                     abs_path: cur_abs_str,
                     mtime_secs: cur_mtime,
-                    includes: parsed_pair.0.clone(),
-                    usings: parsed_pair.1.clone(),
+                    includes: parsed_triple.0.clone(),
+                    usings: parsed_triple.1.clone(),
+                    imports: parsed_triple.2.clone(),
                 });
-                parsed_pair
+                parsed_triple
             }
         };
 
@@ -583,12 +591,24 @@ impl SymbolIndexStore {
         let cap = limit.clamp(1, 50);
 
         tokio::task::spawn_blocking(move || {
+            // On-demand single-file local receiver type inference: e.g. `player.TakeDamage()` -> `Player`
+            let effective_qual = qual_owned.as_deref().map(|raw_q| {
+                let abs_cur = root_path.join(&cur_rel_for_rank);
+                crate::symbols::type_infer::infer_receiver_type_blocking(
+                    &abs_cur,
+                    &cur_rel_for_rank,
+                    current_line,
+                    raw_q,
+                )
+                .unwrap_or_else(|| raw_q.to_string())
+            });
             let ctx = RankingContext {
                 current_rel_path: &cur_rel_for_rank,
                 current_line,
-                qualifier: qual_owned.as_deref(),
+                qualifier: effective_qual.as_deref(),
                 current_includes: &cur_includes,
                 current_usings: &cur_usings,
+                current_imports: &cur_imports,
             };
             rank_and_finalize(candidates, &ctx, &root_path, cap)
         })
