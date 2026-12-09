@@ -1,4 +1,9 @@
-import type { WorkspaceTextMatch } from "../types/domain";
+/** Lightweight match location retained for F4 / Shift+F4 cycling (drops heavy `line_text`). */
+export interface LastSearchLocation {
+  relative_path: string;
+  line: number;
+  col: number;
+}
 
 export interface LastSearchSnapshot {
   query: string;
@@ -7,7 +12,7 @@ export interface LastSearchSnapshot {
   repoPath: string;
   rootPath: string;
   branch: string;
-  matches: WorkspaceTextMatch[];
+  matches: LastSearchLocation[];
   cursor: number;
 }
 
@@ -15,10 +20,18 @@ const MAX_STORED_MATCHES = 400;
 let snapshot: LastSearchSnapshot | null = null;
 
 export function setLastSearchSnapshot(
-  next: Omit<LastSearchSnapshot, "cursor">,
+  next: Omit<LastSearchSnapshot, "cursor" | "matches"> & {
+    matches: ReadonlyArray<LastSearchLocation>;
+  },
   initialCursor = 0
 ): void {
-  const capped = next.matches.slice(0, MAX_STORED_MATCHES);
+  const capped: LastSearchLocation[] = next.matches
+    .slice(0, MAX_STORED_MATCHES)
+    .map((m) => ({
+      relative_path: m.relative_path,
+      line: m.line,
+      col: m.col,
+    }));
   snapshot = {
     ...next,
     matches: capped,
@@ -35,7 +48,7 @@ export function clearLastSearchSnapshot(): void {
 }
 
 export function stepLastSearchResult(delta: 1 | -1): {
-  match: WorkspaceTextMatch;
+  match: LastSearchLocation;
   index: number;
   total: number;
   snapshot: LastSearchSnapshot;

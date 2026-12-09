@@ -111,6 +111,10 @@ impl TransitionRingLog {
         self.entries.remove(addr);
     }
 
+    pub fn retain_addresses(&mut self, keep: &HashSet<String>) {
+        self.entries.retain(|k, _| keep.contains(k));
+    }
+
     pub fn snapshot(&self, addr: &str) -> Vec<GeminiTransitionEntry> {
         self.entries
             .get(addr)

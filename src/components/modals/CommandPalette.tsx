@@ -40,21 +40,22 @@ export const CommandPalette = React.memo(function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const projects = useAppStore((s) => s.projects);
-  const sessions = useAppStore((s) => s.computed.allSessions);
+  const structureToken = useAppStore((s) => s.computedStructureToken);
 
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery("");
-      setIdx(0);
-      setTimeout(() => inputRef.current?.focus(), 10);
-    }
+    if (!open) return;
+    setQuery("");
+    setIdx(0);
+    const timer = setTimeout(() => inputRef.current?.focus(), 10);
+    return () => clearTimeout(timer);
   }, [open]);
 
   const items = useMemo<PaletteItem[]>(() => {
+    const sessions = useAppStore.getState().computed.allSessions;
     const ui = useUiStore.getState();
     const expandIfCompanion = () => {
       if (useUiStore.getState().companionMode) {
@@ -271,7 +272,7 @@ export const CommandPalette = React.memo(function CommandPalette() {
       (i) =>
         i.label.toLowerCase().includes(q) || i.detail.toLowerCase().includes(q)
     );
-  }, [open, projects, sessions, query]);
+  }, [open, projects, structureToken, query]);
 
   if (!open) return null;
 

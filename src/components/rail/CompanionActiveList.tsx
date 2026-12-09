@@ -240,18 +240,24 @@ export const CompanionActiveList = React.memo(function CompanionActiveList({
     setExpandedAddr((cur) => (cur === address ? null : address));
   }, []);
 
-  const personaBySeed = useMemo(() => {
-    const sorted = [...running].sort(
-      (a, b) =>
-        (a.terminal.created_ms ?? 0) - (b.terminal.created_ms ?? 0) ||
-        (normalizePath(a.worktreePath) || a.address).localeCompare(
-          normalizePath(b.worktreePath) || b.address
-        )
+  const runningSeedsSig = useMemo(() => {
+    const entries = running.map((s) => ({
+      createdMs: s.terminal.created_ms ?? 0,
+      seed: normalizePath(s.worktreePath) || s.address,
+    }));
+    entries.sort(
+      (a, b) => a.createdMs - b.createdMs || a.seed.localeCompare(b.seed)
     );
-    return assignDistinctWorkerPersonas(
-      sorted.map((s) => normalizePath(s.worktreePath) || s.address)
-    );
+    return entries.map((e) => e.seed).join("\0");
   }, [running]);
+
+  const personaBySeed = useMemo(
+    () =>
+      assignDistinctWorkerPersonas(
+        runningSeedsSig ? runningSeedsSig.split("\0") : []
+      ),
+    [runningSeedsSig]
+  );
 
   return (
     <section className="flex-1 min-h-0 flex flex-col overflow-hidden">

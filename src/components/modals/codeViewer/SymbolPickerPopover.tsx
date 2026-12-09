@@ -39,6 +39,9 @@ export const SymbolPickerPopover = React.memo(function SymbolPickerPopover({
 }: SymbolPickerPopoverProps) {
   const [activeIdx, setActiveIdx] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const navByKeyboardRef = useRef(false);
+  const stateRef = useRef({ matches, activeIdx, onSelect, onClose });
+  stateRef.current = { matches, activeIdx, onSelect, onClose };
 
   useEffect(() => {
     setActiveIdx(0);
@@ -46,30 +49,35 @@ export const SymbolPickerPopover = React.memo(function SymbolPickerPopover({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const cur = stateRef.current;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
-        setActiveIdx((i) => Math.min(i + 1, Math.max(0, matches.length - 1)));
+        navByKeyboardRef.current = true;
+        setActiveIdx((i) => Math.min(i + 1, Math.max(0, cur.matches.length - 1)));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
+        navByKeyboardRef.current = true;
         setActiveIdx((i) => Math.max(0, i - 1));
       } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        const picked = matches[activeIdx];
-        if (picked) onSelect(picked);
+        const picked = cur.matches[cur.activeIdx];
+        if (picked) cur.onSelect(picked);
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        cur.onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [matches, activeIdx, onSelect, onClose]);
+  }, []);
 
   useEffect(() => {
+    if (!navByKeyboardRef.current) return;
+    navByKeyboardRef.current = false;
     const el = listRef.current?.querySelector<HTMLElement>(
       `[data-sym-idx="${activeIdx}"]`
     );

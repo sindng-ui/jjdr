@@ -5,7 +5,9 @@ use std::time::UNIX_EPOCH;
 
 use tree_sitter::Node;
 
-use crate::symbols::parser::{detect_symbol_lang, ReusableSymbolParser, SymbolLang};
+use crate::symbols::parser::{
+    detect_symbol_lang, ReusableSymbolParser, SymbolLang, MAX_INDEXABLE_FILE_BYTES,
+};
 
 const MAX_TYPE_INFER_CACHE_FILES: usize = 16;
 
@@ -306,22 +308,28 @@ pub fn infer_receiver_type_blocking(
     }
     let lang = detect_symbol_lang(rel_path)?;
     let abs_str = abs_path.to_string_lossy().to_string();
-    let mtime_secs = std::fs::metadata(abs_path)
-        .ok()?
+    let meta = std::fs::metadata(abs_path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_INDEXABLE_FILE_BYTES * 4 {
+        return None;
+    }
+    let mtime_secs = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    // 1. Check 16-file LRU cache
+    // 1. Check 16-file true LRU cache (move hit to back)
     {
-        if let Ok(guard) = cache_mutex().lock() {
-            if let Some(entry) = guard
+        if let Ok(mut guard) = cache_mutex().lock() {
+            if let Some(pos) = guard
                 .iter()
-                .find(|e| e.abs_path == abs_str && e.mtime_secs == mtime_secs)
+                .position(|e| e.abs_path == abs_str && e.mtime_secs == mtime_secs)
             {
-                return pick_closest_type(&entry.bindings, receiver, line);
+                let entry = guard.remove(pos);
+                let hit = pick_closest_type(&entry.bindings, receiver, line);
+                guard.push(entry);
+                return hit;
             }
         }
     }
@@ -346,6 +354,13 @@ pub fn infer_receiver_type_blocking(
         });
     }
     result
+}
+
+/// Clear the 16-file local receiver type inference cache (called on cache clear / ADE idle eviction).
+pub fn clear_type_infer_cache() {
+    if let Ok(mut guard) = cache_mutex().lock() {
+        guard.clear();
+    }
 }
 
 fn pick_closest_type(

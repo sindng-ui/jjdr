@@ -21,11 +21,14 @@ pub enum SymbolLang {
     Python,
 }
 
-/// Detect whether a relative path is eligible for symbol indexing.
+/// Detect whether a relative path is eligible for symbol indexing (0-alloc filename slice).
 /// Skips generated/minified artifacts so 20k+ repos stay lean and accurate.
 pub fn detect_symbol_lang(rel_path: &str) -> Option<SymbolLang> {
-    let lower = rel_path.to_ascii_lowercase();
-    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
+    let raw_name = rel_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(rel_path);
+    let file_name = raw_name.to_ascii_lowercase();
 
     // Skip auto-generated / bundled artifacts
     if file_name.ends_with(".g.cs")
@@ -199,8 +202,12 @@ pub(crate) fn push_symbol(
 }
 
 pub(crate) fn has_child_text(node: Node, src: &[u8], expected: &str) -> bool {
+    let expected_len = expected.len();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
+        if child.byte_range().len() != expected_len {
+            continue;
+        }
         if node_text(child, src) == expected {
             return true;
         }

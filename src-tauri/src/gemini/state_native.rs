@@ -69,14 +69,20 @@ impl GeminiStateEngine {
             self.overlay_terminal(term);
             return;
         }
-        let addr = term.address.clone();
-        let Some(ov) = self.overrides.get(&addr).cloned() else {
-            return;
+        let (is_user_ack_locked, ov_is_done, ov_status_ms, ov_synthetic_turn, ov_source) = {
+            let Some(ov) = self.overrides.get(&term.address) else {
+                return;
+            };
+            (
+                matches!(ov.last_event_name.as_str(), "user_acked" | "user_interrupted"),
+                ov.status.state == "done",
+                ov.status_ms,
+                ov.synthetic_turn,
+                ov.source,
+            )
         };
-        let is_user_ack_locked =
-            matches!(ov.last_event_name.as_str(), "user_acked" | "user_interrupted");
         if !is_user_ack_locked {
-            if ov.status.state == "done" {
+            if ov_is_done {
                 let native_state = term
                     .status
                     .as_ref()
@@ -84,12 +90,13 @@ impl GeminiStateEngine {
                     .unwrap_or("");
                 let native_is_newer = term
                     .status_ms
-                    .map(|ms| ms > ov.status_ms)
+                    .map(|ms| ms > ov_status_ms)
                     .unwrap_or(false)
                     && term.status.is_some();
                 if native_is_newer && matches!(native_state, "working" | "blocked" | "error") {
+                    let addr = term.address.clone();
                     let native_ms = term.status_ms.unwrap_or(ts);
-                    let next_turn = term.turn.max(ov.synthetic_turn);
+                    let next_turn = term.turn.max(ov_synthetic_turn);
                     if native_state == "working" {
                         self.worked_since_done.insert(addr.clone());
                     }
@@ -99,10 +106,10 @@ impl GeminiStateEngine {
                             st,
                             native_ms,
                             next_turn,
-                            ov.source,
+                            ov_source,
                             "native_resumed",
                         );
-                        self.overrides.insert(addr.clone(), next_ov);
+                        self.overrides.insert(addr, next_ov);
                     }
                     term.turn = next_turn;
                     return;
@@ -119,15 +126,16 @@ impl GeminiStateEngine {
             .unwrap_or("");
         let native_is_newer = term
             .status_ms
-            .map(|ms| ms > ov.status_ms)
+            .map(|ms| ms > ov_status_ms)
             .unwrap_or(false)
             && term.status.is_some();
-        let has_user_input = self.user_input_since_ack.contains_key(&addr);
+        let has_user_input = self.user_input_since_ack.contains_key(&term.address);
 
         if native_is_newer
             && has_user_input
             && matches!(native_state, "working" | "blocked" | "error")
         {
+            let addr = term.address.clone();
             let next_state = native_state.to_string();
             let native_ms = term.status_ms.unwrap_or(ts);
             let native_turn = term.turn;
@@ -141,7 +149,7 @@ impl GeminiStateEngine {
             self.pending_screen_working.remove(&addr);
             if let Some(st) = term.status.clone() {
                 let next_ov =
-                    build_override(st, native_ms, native_turn, ov.source, "native_resumed");
+                    build_override(st, native_ms, native_turn, ov_source, "native_resumed");
                 self.overrides.insert(addr.clone(), next_ov);
             }
             self.transitions.record(
@@ -158,23 +166,23 @@ impl GeminiStateEngine {
         }
 
         let ghost_detected = (native_is_newer && matches!(native_state, "working" | "done"))
-            || term.turn > ov.synthetic_turn;
+            || term.turn > ov_synthetic_turn;
         if ghost_detected {
             let note = format!("ghost:{}/T{}", native_state, term.turn);
             let already_logged = self
                 .transitions
-                .last_note(&addr)
+                .last_note(&term.address)
                 .map(|last| last == note)
                 .unwrap_or(false);
             if !already_logged {
                 self.transitions.record(
-                    &addr,
+                    &term.address,
                     ts,
                     "native",
                     "native_suppressed",
                     "idle",
                     "idle",
-                    ov.synthetic_turn,
+                    ov_synthetic_turn,
                     &note,
                 );
             }

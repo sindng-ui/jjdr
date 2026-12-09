@@ -31,6 +31,14 @@ pub fn compute_screen_tail_hash(raw_text: &str) -> u64 {
     compute_stable_screen_fingerprint(raw_text)
 }
 
+/// Outcome of Layer-2 screen fallback arbitration, including an optional follow-up
+/// recheck delay when 2-tick hysteresis recorded its 1st confirmation observation.
+#[derive(Debug, Clone)]
+pub struct ScreenFallbackOutcome {
+    pub transition: Option<(String, bool)>,
+    pub recheck_after_ms: Option<u64>,
+}
+
 /// Pure, testable state engine for Gemini CLI status overrides, terminal matching,
 /// user-approval recovery, acknowledgement locking, and Layer-2 screen fallback arbitration.
 #[derive(Debug, Default)]
@@ -78,6 +86,7 @@ impl GeminiStateEngine {
         self.user_input_since_ack.retain(|k, _| keep.contains(k));
         self.pending_screen_working.retain(|k, _| keep.contains(k));
         self.pending_hook_done.retain(|k, _| keep.contains(k));
+        self.transitions.retain_addresses(keep);
     }
 
     pub fn has_hook_authority(&self, addr: &str) -> bool {
@@ -417,11 +426,29 @@ impl GeminiStateEngine {
         analysis: GeminiScreenAnalysis,
         ts: u64,
     ) -> Option<(String, bool)> {
+        self.apply_screen_fallback_preparsed_with_recheck(terminals, addr, tail_hash, analysis, ts)
+            .transition
+    }
+
+    /// Lock-friendly variant that also reports when 2-tick hysteresis requires a forced
+    /// follow-up preview recheck even if the raw terminal text hash does not change.
+    pub fn apply_screen_fallback_preparsed_with_recheck(
+        &mut self,
+        terminals: &mut HashMap<String, Terminal>,
+        addr: &str,
+        tail_hash: u64,
+        analysis: GeminiScreenAnalysis,
+        ts: u64,
+    ) -> ScreenFallbackOutcome {
+        let none = ScreenFallbackOutcome {
+            transition: None,
+            recheck_after_ms: None,
+        };
         let prev_state = match terminals.get(addr) {
             Some(t) if t.state == "live" && is_gemini_terminal(t) => {
                 t.status.as_ref().map(|s| s.state.clone())
             }
-            _ => return None,
+            _ => return none,
         };
 
         self.last_screen_hashes.insert(addr.to_string(), tail_hash);
@@ -444,14 +471,14 @@ impl GeminiStateEngine {
                 self.acked_screen_hashes.insert(addr.to_string(), tail_hash);
                 self.pending_screen_working.remove(addr);
                 self.pending_hook_done.remove(addr);
-                return None;
+                return none;
             }
         }
 
         if !has_user_input && self.acked_screen_hashes.get(addr) == Some(&tail_hash) {
             self.pending_screen_working.remove(addr);
             self.pending_hook_done.remove(addr);
-            return None;
+            return none;
         }
 
         // Fast-turn safety net (Screen-Only): if the user submitted a prompt after acking,
@@ -487,7 +514,7 @@ impl GeminiStateEngine {
         let Some((status, bump_turn)) = analysis.status.or(fast_turn_done) else {
             self.pending_screen_working.remove(addr);
             self.pending_hook_done.remove(addr);
-            return None;
+            return none;
         };
 
         let recovering_from_blocked =
@@ -511,19 +538,34 @@ impl GeminiStateEngine {
                 && !analysis.has_live_cancel_hint;
             if !can_try_hook_done {
                 self.pending_hook_done.remove(addr);
-                return None;
+                return none;
             }
             let last_hook_ms = self.overrides.get(addr).map(|o| o.status_ms).unwrap_or(0);
             if ts.saturating_sub(last_hook_ms) < HOOK_DONE_FALLBACK_MIN_SILENCE_MS {
-                return None;
+                let remaining = HOOK_DONE_FALLBACK_MIN_SILENCE_MS
+                    .saturating_sub(ts.saturating_sub(last_hook_ms))
+                    .saturating_add(200);
+                return ScreenFallbackOutcome {
+                    transition: None,
+                    recheck_after_ms: Some(remaining),
+                };
             }
             match self.pending_hook_done.get(addr).copied() {
                 None => {
                     self.pending_hook_done.insert(addr.to_string(), ts);
-                    return None;
+                    return ScreenFallbackOutcome {
+                        transition: None,
+                        recheck_after_ms: Some(HOOK_DONE_FALLBACK_CONFIRM_MS + 200),
+                    };
                 }
                 Some(first_ts) if ts.saturating_sub(first_ts) < HOOK_DONE_FALLBACK_CONFIRM_MS => {
-                    return None;
+                    let remaining = HOOK_DONE_FALLBACK_CONFIRM_MS
+                        .saturating_sub(ts.saturating_sub(first_ts))
+                        .saturating_add(200);
+                    return ScreenFallbackOutcome {
+                        transition: None,
+                        recheck_after_ms: Some(remaining),
+                    };
                 }
                 Some(_) => {
                     self.pending_hook_done.remove(addr);
@@ -536,12 +578,12 @@ impl GeminiStateEngine {
 
         if prev_is_user_acked {
             if matches!(status.state.as_str(), "done" | "error") && !has_user_input {
-                return None;
+                return none;
             }
             if status.state == "working" && !has_user_input {
                 if analysis.has_active_input && !analysis.has_live_cancel_hint {
                     self.pending_screen_working.remove(addr);
-                    return None;
+                    return none;
                 }
                 match self.pending_screen_working.get(addr).copied() {
                     None => {
@@ -557,10 +599,19 @@ impl GeminiStateEngine {
                             cur_turn,
                             "await-2nd-tick",
                         );
-                        return None;
+                        return ScreenFallbackOutcome {
+                            transition: None,
+                            recheck_after_ms: Some(SCREEN_WORKING_CONFIRM_MS + 200),
+                        };
                     }
                     Some(first_ts) if ts.saturating_sub(first_ts) < SCREEN_WORKING_CONFIRM_MS => {
-                        return None;
+                        let remaining = SCREEN_WORKING_CONFIRM_MS
+                            .saturating_sub(ts.saturating_sub(first_ts))
+                            .saturating_add(200);
+                        return ScreenFallbackOutcome {
+                            transition: None,
+                            recheck_after_ms: Some(remaining),
+                        };
                     }
                     Some(_) => {
                         self.pending_screen_working.remove(addr);
@@ -572,24 +623,27 @@ impl GeminiStateEngine {
         }
 
         if prev_state.as_deref() == Some(status.state.as_str()) && !bump_turn {
-            return None;
+            return none;
         }
 
-        self.apply_event(
-            terminals,
-            addr,
-            "",
-            "",
-            status,
-            bump_turn,
-            ts,
-            GeminiStatusSource::Screen,
-            if used_hook_done_fallback {
-                "screen_done_fallback"
-            } else {
-                "screen_fallback"
-            },
-        )
+        ScreenFallbackOutcome {
+            transition: self.apply_event(
+                terminals,
+                addr,
+                "",
+                "",
+                status,
+                bump_turn,
+                ts,
+                GeminiStatusSource::Screen,
+                if used_hook_done_fallback {
+                    "screen_done_fallback"
+                } else {
+                    "screen_fallback"
+                },
+            ),
+            recheck_after_ms: None,
+        }
     }
 
     /// Return diagnostic status entries for all live Gemini terminals (Hook vs Screen mode).

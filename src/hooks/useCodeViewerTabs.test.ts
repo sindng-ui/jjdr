@@ -30,4 +30,15 @@ describe("useCodeViewerTabs", () => {
     expect(closed.tabs.length).toBe(MAX_CODE_TABS - 1);
     expect(closed.nextActive).not.toBeNull();
   });
+
+  it("preserves exact array reference on no-op upsert to prevent infinite render loops", () => {
+    const t1 = makeTarget(1);
+    const tabs1 = upsertCodeTab([], t1, 100);
+    const tabs2 = upsertCodeTab(tabs1, { ...t1 }, 999);
+    expect(tabs2).toBe(tabs1);
+
+    const tabs3 = upsertCodeTab(tabs1, { ...t1, initialLine: 42 }, 1000);
+    expect(tabs3).not.toBe(tabs1);
+    expect(tabs3[0].activeLine).toBe(42);
+  });
 });

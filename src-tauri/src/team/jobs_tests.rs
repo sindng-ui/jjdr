@@ -305,3 +305,37 @@ fn worktree_cap_evicts_oldest_non_active_jobs_and_never_evicts_running_jobs() {
         ]
     );
 }
+
+#[test]
+fn worktree_cap_counts_creating_wt_jobs_toward_limit() {
+    let mut jobs = Vec::new();
+    // 9 ReadyForAck with worktrees + 1 CreatingWt (worktree_path still None) = 10 occupied slots
+    for i in 1..=9 {
+        let mut j = mk_job(
+            &format!("done-{i}"),
+            "p1",
+            i as u64,
+            "sha",
+            AutoReviewJobPhase::ReadyForAck,
+            i as i64 * 100,
+        );
+        j.worktree_path = Some(format!("K:/repo-rev-pr{i}-done"));
+        jobs.push(j);
+    }
+    let creating = mk_job(
+        "creating-10",
+        "p1",
+        10,
+        "sha",
+        AutoReviewJobPhase::CreatingWt,
+        1_000,
+    );
+    jobs.push(creating);
+
+    // Reserving 1 more slot must evict the oldest ReadyForAck (done-1)
+    let targets = select_worktree_eviction_targets(&jobs, MAX_AUTO_REVIEW_WORKTREES, 1, None);
+    assert_eq!(
+        targets,
+        vec![("done-1".to_string(), AutoReviewJobPhase::ReadyForAck)]
+    );
+}

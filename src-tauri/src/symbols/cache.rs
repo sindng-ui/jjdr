@@ -115,12 +115,56 @@ pub fn save_disk_cache(
         let _ = fs::remove_file(path);
     }
     fs::rename(&tmp_path, path)?;
+    if let Some(dir) = path.parent() {
+        prune_disk_cache_dir(dir, path);
+    }
     Ok(())
+}
+
+const MAX_DISK_CACHE_FILES: usize = 16;
+const MAX_DISK_CACHE_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
+fn prune_disk_cache_dir(cache_dir: &Path, keep_path: &Path) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut items: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) != Some("jjidx") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            let len = meta.len();
+            let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            total_bytes += len;
+            items.push((p, len, mtime));
+        }
+    }
+    if items.len() <= MAX_DISK_CACHE_FILES && total_bytes <= MAX_DISK_CACHE_TOTAL_BYTES {
+        return;
+    }
+    items.sort_by_key(|(_, _, mt)| *mt);
+    let mut remaining = items.len();
+    for (p, len, _) in items {
+        if remaining <= MAX_DISK_CACHE_FILES && total_bytes <= MAX_DISK_CACHE_TOTAL_BYTES {
+            break;
+        }
+        if p == keep_path {
+            continue;
+        }
+        if fs::remove_file(&p).is_ok() {
+            remaining = remaining.saturating_sub(1);
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
 }
 
 /// Load a previously saved binary symbol cache. Returns `None` on missing/corrupt/version mismatch.
 pub fn load_disk_cache(path: &Path) -> Option<LoadedDiskCache> {
     let file = File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
     let mut r = BufReader::with_capacity(256 * 1024, file);
 
     let mut magic = [0u8; 6];
@@ -129,12 +173,12 @@ pub fn load_disk_cache(path: &Path) -> Option<LoadedDiskCache> {
         return None;
     }
 
-    // 1. String table
+    // 1. String table (validate against actual file size to prevent corrupt-header OOM)
     let str_count = read_u32(&mut r).ok()? as usize;
-    if str_count > 5_000_000 {
+    if str_count > 5_000_000 || (str_count as u64).saturating_mul(4) > file_len {
         return None;
     }
-    let mut strings = Vec::with_capacity(str_count);
+    let mut strings = Vec::with_capacity(str_count.min(65_536));
     for _ in 0..str_count {
         let len = read_u32(&mut r).ok()? as usize;
         if len > 4096 {
@@ -145,14 +189,14 @@ pub fn load_disk_cache(path: &Path) -> Option<LoadedDiskCache> {
         let s = String::from_utf8(buf).ok()?;
         strings.push(s);
     }
-    let interner = StringInterner::from_strings(strings);
+    let interner = StringInterner::from_strings_lazy(strings);
 
     // 2. File metadata entries
     let file_count = read_u32(&mut r).ok()? as usize;
-    if file_count > 500_000 {
+    if file_count > 500_000 || (file_count as u64).saturating_mul(20) > file_len {
         return None;
     }
-    let mut files = HashMap::with_capacity(file_count);
+    let mut files = HashMap::with_capacity(file_count.min(65_536));
     for _ in 0..file_count {
         let file_id = read_u32(&mut r).ok()?;
         let mtime_secs = read_u64(&mut r).ok()?;
@@ -172,10 +216,10 @@ pub fn load_disk_cache(path: &Path) -> Option<LoadedDiskCache> {
 
     // 3. CompactSymbol array
     let sym_count = read_u32(&mut r).ok()? as usize;
-    if sym_count > 10_000_000 {
+    if sym_count > 10_000_000 || (sym_count as u64).saturating_mul(20) > file_len {
         return None;
     }
-    let mut symbols = Vec::with_capacity(sym_count);
+    let mut symbols = Vec::with_capacity(sym_count.min(65_536));
     for _ in 0..sym_count {
         let name_id = read_u32(&mut r).ok()?;
         let file_id = read_u32(&mut r).ok()?;

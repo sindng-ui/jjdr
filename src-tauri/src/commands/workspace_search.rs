@@ -4,10 +4,12 @@ use serde::Serialize;
 
 use crate::commands::files::looks_binary;
 use crate::commands::workspace_search_engine::{
-    collect_git_diff_files, compile_glob_filters, compute_file_diff_gutter_blocking,
-    is_line_match_code_only, parse_glob_list, path_passes_globs, read_file_context_lines_blocking,
+    collect_git_diff_files_async, compile_glob_filters, compute_file_diff_gutter_async,
+    parse_glob_list, read_file_context_lines_blocking, read_line_capped_async,
     run_parallel_rust_search, run_ripgrep_search, ContextLinesResult, FileDiffGutterResult,
+    MAX_SEARCH_LINE_BYTES,
 };
+use crate::git::inspect::run_git_with_semaphore;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -49,12 +51,15 @@ fn workspace_search_cancel_tx() -> &'static tokio::sync::watch::Sender<u64> {
 
 pub(crate) fn truncate_preview_line(raw: &str) -> String {
     let trimmed = raw.trim_end_matches(['\r', '\n']);
-    if trimmed.chars().count() <= MAX_LINE_PREVIEW_CHARS {
-        return trimmed.to_string();
+    match trimmed.char_indices().nth(MAX_LINE_PREVIEW_CHARS) {
+        None => trimmed.to_string(),
+        Some((byte_idx, _)) => {
+            let mut out = String::with_capacity(byte_idx + 4);
+            out.push_str(&trimmed[..byte_idx]);
+            out.push('…');
+            out
+        }
     }
-    let mut out: String = trimmed.chars().take(MAX_LINE_PREVIEW_CHARS).collect();
-    out.push('…');
-    out
 }
 
 fn unquote_git_path(raw: &str) -> String {
@@ -111,6 +116,7 @@ pub(crate) fn uses_pcre_syntax(query: &str) -> bool {
 
 fn scan_untracked_files_for_search(
     root: &str,
+    untracked_rel_paths: Vec<String>,
     re: &regex::Regex,
     matches: &mut Vec<WorkspaceTextMatch>,
     max_matches: usize,
@@ -125,33 +131,9 @@ fn scan_untracked_files_for_search(
         return matches.len() >= max_matches;
     }
 
-    let mut cmd = std::process::Command::new("git");
-    cmd.current_dir(root);
-    cmd.args([
-        "-c",
-        "core.quotepath=false",
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-    ]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let Ok(out) = cmd.output() else {
-        return false;
-    };
-    if !out.status.success() {
-        return false;
-    }
-
     let root_path = std::path::Path::new(root);
     let mut truncated = false;
-    for rel_raw in String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .take(MAX_UNTRACKED_SCAN_FILES)
-    {
+    for rel_raw in untracked_rel_paths.into_iter().take(MAX_UNTRACKED_SCAN_FILES) {
         if started.elapsed() > timeout
             || WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) != my_gen
         {
@@ -216,7 +198,7 @@ async fn run_git_grep_search(
     mut cancel_rx: tokio::sync::watch::Receiver<u64>,
 ) -> Option<(Vec<WorkspaceTextMatch>, bool)> {
     use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::io::BufReader;
 
     if WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) != my_gen {
         return Some((Vec::new(), false));
@@ -301,7 +283,7 @@ async fn run_git_grep_search(
                 let _ = child.kill().await;
                 break;
             }
-            read_res = reader.read_until(b'\n', &mut buf) => {
+            read_res = read_line_capped_async(&mut reader, &mut buf, MAX_SEARCH_LINE_BYTES) => {
                 match read_res {
                     Ok(0) => break,
                     Ok(_) => {
@@ -339,98 +321,53 @@ async fn run_git_grep_search(
     }
 
     // Fast supplemental scan of untracked files only when tracked results did not fill cap
-    if !truncated && matches.len() < max_matches {
-        let root_owned = root.to_string();
-        let re_clone = re.clone();
-        let mut untracked_matches = Vec::new();
-        let remaining = max_matches.saturating_sub(matches.len());
-        let untracked_trunc = tokio::task::spawn_blocking(move || {
-            scan_untracked_files_for_search(
-                &root_owned,
-                &re_clone,
-                &mut untracked_matches,
-                remaining,
-                my_gen,
-                started,
-                timeout,
-            );
-            let hit_cap = untracked_matches.len() >= remaining;
-            (untracked_matches, hit_cap)
-        })
+    if !truncated && matches.len() < max_matches && WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) == my_gen {
+        let untracked_paths: Vec<String> = run_git_with_semaphore(
+            std::path::Path::new(root),
+            &[
+                "-c",
+                "core.quotepath=false",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+            ],
+            std::time::Duration::from_secs(3),
+        )
         .await
-        .ok();
-        if let Some((extra, extra_trunc)) = untracked_trunc {
-            matches.extend(extra);
-            if extra_trunc {
-                truncated = true;
+        .map(|s| s.lines().map(|l| l.to_string()).collect())
+        .unwrap_or_default();
+
+        if !untracked_paths.is_empty() && WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) == my_gen {
+            let root_owned = root.to_string();
+            let re_clone = re.clone();
+            let mut untracked_matches = Vec::new();
+            let remaining = max_matches.saturating_sub(matches.len());
+            let untracked_trunc = tokio::task::spawn_blocking(move || {
+                scan_untracked_files_for_search(
+                    &root_owned,
+                    untracked_paths,
+                    &re_clone,
+                    &mut untracked_matches,
+                    remaining,
+                    my_gen,
+                    started,
+                    timeout,
+                );
+                let hit_cap = untracked_matches.len() >= remaining;
+                (untracked_matches, hit_cap)
+            })
+            .await
+            .ok();
+            if let Some((extra, extra_trunc)) = untracked_trunc {
+                matches.extend(extra);
+                if extra_trunc {
+                    truncated = true;
+                }
             }
         }
     }
 
     Some((matches, truncated))
-}
-
-fn run_fallback_text_search(
-    root: &str,
-    files: Vec<String>,
-    re: &regex::Regex,
-    max_matches: usize,
-    my_gen: u64,
-) -> (Vec<WorkspaceTextMatch>, bool) {
-    use std::path::Path;
-    use std::time::{Duration, Instant};
-
-    let root_path = Path::new(root);
-    let mut matches = Vec::with_capacity(max_matches.min(128));
-    let mut truncated = false;
-    let started = Instant::now();
-    let timeout = Duration::from_secs(6);
-
-    for rel in files {
-        if WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) != my_gen {
-            return (Vec::new(), false);
-        }
-        if started.elapsed() > timeout || matches.len() >= max_matches {
-            truncated = true;
-            break;
-        }
-        let full = root_path.join(&rel);
-        let Ok(meta) = std::fs::metadata(&full) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() > 512 * 1024 {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&full) else {
-            continue;
-        };
-        if looks_binary(&bytes) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        let mut per_file = 0usize;
-        for (idx, line) in text.lines().enumerate() {
-            if let Some(m) = re.find(line) {
-                let col = line[..m.start()].chars().count().min(u16::MAX as usize) as u16;
-                matches.push(WorkspaceTextMatch {
-                    relative_path: rel.clone(),
-                    line: (idx + 1) as u32,
-                    col,
-                    line_text: truncate_preview_line(line),
-                });
-                per_file += 1;
-                if matches.len() >= max_matches {
-                    truncated = true;
-                    break;
-                }
-                if per_file >= MAX_MATCHES_PER_FILE {
-                    break;
-                }
-            }
-        }
-    }
-
-    (matches, truncated)
 }
 
 /// Fast workspace-wide text / regex search (Ctrl+Shift+F).
@@ -474,8 +411,6 @@ pub async fn search_workspace_text(
         .is_some_and(|s| s.eq_ignore_ascii_case("git_diff"));
     let inc_list = parse_glob_list(include_globs.as_deref());
     let exc_list = parse_glob_list(exclude_globs.as_deref());
-    let (inc_regexes, exc_regexes) =
-        compile_glob_filters(include_globs.as_deref(), exclude_globs.as_deref());
     let limit = max_results
         .unwrap_or(MAX_WORKSPACE_SEARCH_MATCHES)
         .clamp(1, MAX_WORKSPACE_SEARCH_MATCHES);
@@ -527,9 +462,20 @@ pub async fn search_workspace_text(
 
     // 1. Git Diff scope: scan only modified/untracked files via bounded 4-thread Rust parallel scanner
     if is_git_diff_scope {
+        let files = collect_git_diff_files_async(&trimmed_root).await;
+        if WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) != my_gen {
+            return Ok(WorkspaceTextSearchResult {
+                root_path: trimmed_root,
+                matches: Vec::new(),
+                truncated: false,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                regex_error: None,
+            });
+        }
+        let (inc_regexes, exc_regexes) =
+            compile_glob_filters(include_globs.as_deref(), exclude_globs.as_deref());
         let root_diff = trimmed_root.clone();
         let (matches, truncated) = tokio::task::spawn_blocking(move || {
-            let files = collect_git_diff_files(&root_diff);
             run_parallel_rust_search(
                 &root_diff,
                 files,
@@ -573,7 +519,9 @@ pub async fn search_workspace_text(
 
     let (matches, truncated) = if let Some(res) = rg_res {
         res
-    } else if inc_regexes.is_empty() && exc_regexes.is_empty() && !is_code_only {
+    } else if WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) != my_gen {
+        (Vec::new(), false)
+    } else if inc_list.is_empty() && exc_list.is_empty() && !is_code_only {
         // 3. Fallback to `git grep` when no custom glob/code-only filters are active
         let git_res = run_git_grep_search(
             &trimmed_root,
@@ -590,25 +538,31 @@ pub async fn search_workspace_text(
         match git_res {
             Some(res) => res,
             None => {
-                let files = crate::store::file_matcher::scan_directory_files(&trimmed_root)
+                if WORKSPACE_SEARCH_GEN.load(Ordering::SeqCst) != my_gen {
+                    (Vec::new(), false)
+                } else {
+                    let files = crate::store::file_matcher::scan_directory_files(&trimmed_root)
+                        .await
+                        .unwrap_or_default();
+                    let (inc_regexes, exc_regexes) =
+                        compile_glob_filters(include_globs.as_deref(), exclude_globs.as_deref());
+                    let root_fb = trimmed_root.clone();
+                    tokio::task::spawn_blocking(move || {
+                        run_parallel_rust_search(
+                            &root_fb,
+                            files,
+                            &compiled,
+                            &inc_regexes,
+                            &exc_regexes,
+                            is_code_only,
+                            limit,
+                            &WORKSPACE_SEARCH_GEN,
+                            my_gen,
+                        )
+                    })
                     .await
-                    .unwrap_or_default();
-                let root_fb = trimmed_root.clone();
-                tokio::task::spawn_blocking(move || {
-                    run_parallel_rust_search(
-                        &root_fb,
-                        files,
-                        &compiled,
-                        &inc_regexes,
-                        &exc_regexes,
-                        is_code_only,
-                        limit,
-                        &WORKSPACE_SEARCH_GEN,
-                        my_gen,
-                    )
-                })
-                .await
-                .map_err(|e| format!("Workspace parallel search worker failed: {}", e))?
+                    .map_err(|e| format!("Workspace parallel search worker failed: {}", e))?
+                }
             }
         }
     } else {
@@ -616,6 +570,8 @@ pub async fn search_workspace_text(
         let files = crate::store::file_matcher::scan_directory_files(&trimmed_root)
             .await
             .unwrap_or_default();
+        let (inc_regexes, exc_regexes) =
+            compile_glob_filters(include_globs.as_deref(), exclude_globs.as_deref());
         let root_fb = trimmed_root.clone();
         tokio::task::spawn_blocking(move || {
             run_parallel_rust_search(
@@ -633,9 +589,6 @@ pub async fn search_workspace_text(
         .await
         .map_err(|e| format!("Workspace parallel search worker failed: {}", e))?
     };
-
-    // Suppress unused helper warnings when git_grep path is skipped
-    let _ = (path_passes_globs, is_line_match_code_only, run_fallback_text_search);
 
     Ok(WorkspaceTextSearchResult {
         root_path: trimmed_root,
@@ -666,18 +619,14 @@ pub async fn get_file_diff_gutter(
     relative_path: String,
 ) -> Result<FileDiffGutterResult, String> {
     let cleaned = clean_windows_root_path(&root_path);
-    tokio::task::spawn_blocking(move || compute_file_diff_gutter_blocking(&cleaned, &relative_path))
-        .await
-        .map_err(|e| format!("Diff gutter worker failed: {}", e))
+    Ok(compute_file_diff_gutter_async(&cleaned, &relative_path).await)
 }
 
 /// List modified/untracked files in a worktree for Quick Open empty-state display.
 #[tauri::command]
 pub async fn list_dirty_worktree_files(root_path: String) -> Result<Vec<String>, String> {
     let cleaned = clean_windows_root_path(&root_path);
-    tokio::task::spawn_blocking(move || collect_git_diff_files(&cleaned))
-        .await
-        .map_err(|e| format!("Dirty file list worker failed: {}", e))
+    Ok(collect_git_diff_files_async(&cleaned).await)
 }
 
 #[cfg(test)]

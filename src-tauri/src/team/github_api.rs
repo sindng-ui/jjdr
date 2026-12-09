@@ -88,6 +88,24 @@ impl GithubApiClient {
         }
     }
 
+    /// Clear cached ETags only for a specific PR (pulls list + that PR's detail/reviews/comments),
+    /// preserving ETags for all other PRs in the same repository.
+    pub fn clear_etags_for_pr(&self, norm_repo: &str, pr_number: u64) {
+        let Some((_, owner, repo)) = split_normalized_repo(norm_repo) else {
+            return;
+        };
+        let repo_prefix = format!("/repos/{}/{}/", owner.to_ascii_lowercase(), repo.to_ascii_lowercase());
+        let pulls_list = format!("{}pulls?", repo_prefix);
+        let pr_pull = format!("{}pulls/{}", repo_prefix, pr_number);
+        let pr_issue = format!("{}issues/{}/", repo_prefix, pr_number);
+        if let Ok(mut g) = self.etags.write() {
+            g.retain(|url, _| {
+                let low = url.to_ascii_lowercase();
+                !(low.contains(&pulls_list) || low.contains(&pr_pull) || low.contains(&pr_issue))
+            });
+        }
+    }
+
     #[cfg(test)]
     pub fn seed_test_token(&self, host: &str, token: &str) {
         if let Ok(mut g) = self.tokens.write() {

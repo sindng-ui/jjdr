@@ -86,8 +86,9 @@ export function useAutoRerequestWatcher() {
     if (!isTauriRuntime()) return;
     let active = true;
     const inFlightPrKeys = new Set<string>();
+    const inspectingPrKeys = new Set<string>();
     const prevTermStates = new Map<string, string>();
-    const scheduledCheckTimers = new Set<ReturnType<typeof setTimeout>>();
+    const scheduledTimerByPrKey = new Map<string, ReturnType<typeof setTimeout>>();
 
     const executeAutoRerequestBatch = async (
       prKey: string,
@@ -97,12 +98,13 @@ export function useAutoRerequestWatcher() {
       inFlightPrKeys.add(prKey);
       const first = prItems[0];
       const ui = useUiStore.getState();
-      for (const item of prItems) {
-        ui.updatePendingAutoRerequest(item.id, {
+      ui.updatePendingAutoRerequests(
+        prItems.map((item) => item.id),
+        {
           state: "requesting",
           statusDetail: null,
-        });
-      }
+        }
+      );
 
       const reviewerIds = prItems.map((it) => it.reviewerId);
       const reviewerTiers: Record<string, ReviewModelTier> = {};
@@ -123,9 +125,7 @@ export function useAutoRerequestWatcher() {
         if (!active) return;
         const latestUi = useUiStore.getState();
         latestUi.undismissAuthoredReviewByPr(first.repoUrl, first.prNumber);
-        for (const item of prItems) {
-          latestUi.removePendingAutoRerequest(item.id);
-        }
+        latestUi.removePendingAutoRerequests(prItems.map((item) => item.id));
         latestUi.showToast(
           `PR #${first.prNumber} Push 확인 완료 · ${handlesText}에게 자동 재리뷰 요청을 보냈습니다`,
           "success",
@@ -138,12 +138,13 @@ export function useAutoRerequestWatcher() {
       } catch (err) {
         if (!active) return;
         const latestUi = useUiStore.getState();
-        for (const item of prItems) {
-          latestUi.updatePendingAutoRerequest(item.id, {
+        latestUi.updatePendingAutoRerequests(
+          prItems.map((item) => item.id),
+          {
             state: "not_pushed",
             statusDetail: `재요청 실패: ${String(err)}`,
-          });
-        }
+          }
+        );
         latestUi.showToast(
           `PR #${first.prNumber} 자동 재리뷰 요청 실패: ${String(err)}`,
           "error",
@@ -155,7 +156,7 @@ export function useAutoRerequestWatcher() {
     };
 
     const inspectPrAfterAiDone = async (prKey: string) => {
-      if (!active || inFlightPrKeys.has(prKey)) return;
+      if (!active || inFlightPrKeys.has(prKey) || inspectingPrKeys.has(prKey)) return;
       const allPending = Object.values(
         useUiStore.getState().pendingAutoRerequests
       );
@@ -166,6 +167,7 @@ export function useAutoRerequestWatcher() {
       );
       if (waitingItems.length === 0) return;
       const first = waitingItems[0];
+      inspectingPrKeys.add(prKey);
       try {
         const res = await inspectWorktreePushStatus({
           worktreePath: first.worktreePath,
@@ -190,14 +192,15 @@ export function useAutoRerequestWatcher() {
 
         const detail = formatNotPushedDetail(res);
         const latestUi = useUiStore.getState();
-        for (const item of latestWaiting) {
-          latestUi.updatePendingAutoRerequest(item.id, {
+        latestUi.updatePendingAutoRerequests(
+          latestWaiting.map((item) => item.id),
+          {
             state: "not_pushed",
             dirtyCount: res.dirty_count,
             aheadCount: res.ahead_count,
             statusDetail: detail,
-          });
-        }
+          }
+        );
         latestUi.showToast(
           `PR #${first.prNumber} 작업이 종료됐지만 아직 push되지 않았습니다 (${detail}). 직접 push하거나 Reviews 카드에서 [Push 재요청]을 눌러주세요.`,
           "info",
@@ -205,16 +208,22 @@ export function useAutoRerequestWatcher() {
         );
       } catch {
         // Keep waiting silently; Poller Path or retry will catch push if network recovers
+      } finally {
+        inspectingPrKeys.delete(prKey);
       }
     };
 
     const pruneExpired = () => {
       const ui = useUiStore.getState();
       const now = Date.now();
+      const expiredIds: string[] = [];
       for (const item of Object.values(ui.pendingAutoRerequests)) {
         if (now - item.createdAtMs > AUTO_REREQUEST_TTL_MS) {
-          ui.removePendingAutoRerequest(item.id);
+          expiredIds.push(item.id);
         }
+      }
+      if (expiredIds.length > 0) {
+        ui.removePendingAutoRerequests(expiredIds);
       }
     };
 
@@ -245,7 +254,10 @@ export function useAutoRerequestWatcher() {
       }
     };
 
-    const syncTerminalTransitions = (terminals: Record<string, TerminalInfo>) => {
+    const syncTerminalTransitions = (
+      changedTerminals: Record<string, TerminalInfo>,
+      allTerminals: Record<string, TerminalInfo>
+    ) => {
       const pendingMap = useUiStore.getState().pendingAutoRerequests;
       const items = Object.values(pendingMap);
       if (items.length === 0) {
@@ -255,7 +267,7 @@ export function useAutoRerequestWatcher() {
 
       const waitingItems = items.filter((it) => it.state === "waiting");
       const matchedPrKeys = new Set<string>();
-      for (const [addr, term] of Object.entries(terminals)) {
+      for (const [addr, term] of Object.entries(changedTerminals)) {
         const curState =
           term.state === "finished" ? "finished" : term.status?.state ?? "idle";
         const prevState = prevTermStates.get(addr);
@@ -276,17 +288,19 @@ export function useAutoRerequestWatcher() {
       }
 
       for (const prKey of matchedPrKeys) {
+        const existingTimer = scheduledTimerByPrKey.get(prKey);
+        if (existingTimer) clearTimeout(existingTimer);
         const timer = setTimeout(() => {
-          scheduledCheckTimers.delete(timer);
+          scheduledTimerByPrKey.delete(prKey);
           void inspectPrAfterAiDone(prKey);
         }, 700);
-        scheduledCheckTimers.add(timer);
+        scheduledTimerByPrKey.set(prKey, timer);
       }
 
-      // Keep prevTermStates bounded to live/recent terminals
+      // Keep prevTermStates bounded to live/recent terminals (check against full map, not delta)
       if (prevTermStates.size > 300) {
         for (const key of prevTermStates.keys()) {
-          if (!terminals[key]) {
+          if (!(key in allTerminals)) {
             prevTermStates.delete(key);
           }
         }
@@ -299,7 +313,11 @@ export function useAutoRerequestWatcher() {
 
     // Seed terminal baseline if reservations already exist at mount
     if (hasPending) {
-      syncTerminalTransitions(useAppStore.getState().terminals);
+      const initialTerms = useAppStore.getState().terminals;
+      for (const [addr, term] of Object.entries(initialTerms)) {
+        prevTermObjects.set(addr, term);
+      }
+      syncTerminalTransitions(initialTerms, initialTerms);
       checkAuthoredReviews();
     }
 
@@ -326,7 +344,7 @@ export function useAutoRerequestWatcher() {
           }
         }
         if (anyChanged) {
-          syncTerminalTransitions(changedOnly);
+          syncTerminalTransitions(changedOnly, state.terminals);
         }
       }
     });
@@ -360,10 +378,10 @@ export function useAutoRerequestWatcher() {
       active = false;
       unsubApp();
       unsubUi();
-      for (const timer of scheduledCheckTimers) {
+      for (const timer of scheduledTimerByPrKey.values()) {
         clearTimeout(timer);
       }
-      scheduledCheckTimers.clear();
+      scheduledTimerByPrKey.clear();
     };
   }, []);
 }

@@ -1,12 +1,10 @@
 import React, {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
@@ -31,7 +29,7 @@ import type {
 } from "../../types/domain";
 import type { FileDiffGutterResult } from "../../types/codeIntelligence";
 import { detectCodeLanguage } from "../../utils/codeHighlighter";
-import { buildCodeFindRegex } from "../../utils/codeLineHighlights";
+import { useCodeViewerFind } from "../../hooks/useCodeViewerFind";
 import {
   extractSymbolClickTarget,
   resolveClickColumnInLineElement,
@@ -50,15 +48,13 @@ import { useCodeViewerAnalysis } from "../../hooks/useCodeViewerAnalysis";
 import { useResizableModalWidth } from "../../hooks/useResizableModalWidth";
 import { joinFsPath } from "../../utils/workspaceSearch";
 import { CodeViewerHeader } from "./codeViewer/CodeViewerHeader";
-import { CodeViewerBody } from "./codeViewer/CodeViewerBody";
+import { CodeViewerBody, type CodeViewerBodyHandle } from "./codeViewer/CodeViewerBody";
 import { CodeTabBar } from "./codeViewer/CodeTabBar";
 import { CodeBreadcrumbs } from "./codeViewer/CodeBreadcrumbs";
 import { CodeOutlineSidebar } from "./codeViewer/CodeOutlineSidebar";
 import { CodeFindBar } from "./codeViewer/CodeFindBar";
 import { CodeGotoLineBar } from "./codeViewer/CodeGotoLineBar";
-import { SymbolPickerPopover } from "./codeViewer/SymbolPickerPopover";
-import { CodeOutlinePopover } from "./codeViewer/CodeOutlinePopover";
-import { SymbolHoverCard } from "./codeViewer/SymbolHoverCard";
+import { CodeViewerOverlays } from "./codeViewer/CodeViewerOverlays";
 import { SymbolPeekDrawer } from "./codeViewer/SymbolPeekDrawer";
 import "../../styles/codeViewer.css";
 
@@ -82,7 +78,17 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
 
   const { widthPx, resizing, startResize, resetWidth } = useResizableModalWidth();
   const navHistory = useCodeNavigationHistory();
-  const tabMgr = useCodeViewerTabs();
+  const { reset: resetNavHistory } = navHistory;
+  const {
+    tabs,
+    setTabs,
+    openOrFocusTab,
+    updateTabLine,
+    getCachedContent,
+    putCachedContent,
+    invalidateCachedContent,
+    resetTabs,
+  } = useCodeViewerTabs();
 
   const [fileData, setFileData] = useState<TextFileContent | null>(null);
   const [loading, setLoading] = useState(false);
@@ -94,16 +100,21 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
   const [diffGutter, setDiffGutter] = useState<FileDiffGutterResult | null>(null);
 
   // In-file Find (Ctrl+F) & Goto Line (Ctrl+G)
-  const [findOpen, setFindOpen] = useState(false);
-  const [findQuery, setFindQuery] = useState("");
-  const [findCase, setFindCase] = useState(false);
-  const [findWord, setFindWord] = useState(false);
-  const [findRegexMode, setFindRegexMode] = useState(false);
-  const [findCursor, setFindCursor] = useState(0);
   const [gotoOpen, setGotoOpen] = useState(false);
   const findInputRef = useRef<HTMLInputElement>(null);
-  const scrollParentRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<CodeViewerBodyHandle>(null);
+  const scrollToRowIndex = useCallback((idx: number) => {
+    bodyRef.current?.scrollToIndex(idx, { align: "center" });
+  }, []);
   const modalContainerRef = useRef<HTMLDivElement>(null);
+  const fileReqGenRef = useRef(0);
+  const appliedInitialJumpRef = useRef<string | null>(null);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const activeLineRef = useRef(activeLine);
+  activeLineRef.current = activeLine;
+  const fileDataRef = useRef(fileData);
+  fileDataRef.current = fileData;
 
   // Symbol jump, Outline, Peek & Hover
   const [symbolStatus, setSymbolStatus] = useState<SymbolIndexStatus | null>(null);
@@ -117,7 +128,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     peekState,
     setPeekState,
     hoverState,
-    setHoverState,
+    cancelHover,
     openPeekTab,
     handleLineMouseMove,
     resetAnalysis,
@@ -125,45 +136,92 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
 
   const lastLoadedPathRef = useRef<string | null>(null);
 
+  const lang = useMemo(
+    () => (target ? detectCodeLanguage(target.relativePath) : "plain"),
+    [target]
+  );
+  const isCppFile = Boolean(target && CPP_EXT_RE.test(target.relativePath));
+
+  const lines = useMemo(() => {
+    if (!fileData || fileData.is_binary) return [];
+    return fileData.content.replace(/\r\n/g, "\n").split("\n");
+  }, [fileData]);
+
+  const {
+    findOpen,
+    setFindOpen,
+    findQuery,
+    setFindQuery,
+    findCase,
+    findWord,
+    findRegexMode,
+    findCursor,
+    findRegex,
+    findRegexError,
+    matchLineIndices,
+    matchLineSet,
+    activeMatchLine,
+    handleCloseFind,
+    handleToggleFindCase,
+    handleToggleFindWord,
+    handleToggleFindRegex,
+    handleFindJump,
+    resetFind,
+  } = useCodeViewerFind(lines, scrollToRowIndex);
+
   const loadFile = useCallback(
-    async (absPath: string, forceReload = false) => {
+    async (absPath: string, forceReload = false, reqGen?: number) => {
+      const gen = reqGen ?? ++fileReqGenRef.current;
       if (!forceReload) {
-        const cached = tabMgr.getCachedContent(absPath);
+        const cached = getCachedContent(absPath);
         if (cached) {
+          if (gen !== fileReqGenRef.current) return;
           setFileData(cached);
           setError(null);
+          setLoading(false);
           lastLoadedPathRef.current = absPath;
           return;
         }
       } else {
-        tabMgr.invalidateCachedContent(absPath);
+        invalidateCachedContent(absPath);
       }
       setLoading(true);
       setError(null);
       try {
         const data = await readTextFile(absPath);
-        tabMgr.putCachedContent(absPath, data);
+        if (gen !== fileReqGenRef.current) return;
+        putCachedContent(absPath, data);
         setFileData(data);
         lastLoadedPathRef.current = absPath;
       } catch (err) {
+        if (gen !== fileReqGenRef.current) return;
         setError(String(err));
         setFileData(null);
       } finally {
-        setLoading(false);
+        if (gen === fileReqGenRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [tabMgr]
+    [getCachedContent, invalidateCachedContent, putCachedContent]
   );
+
+  // Invalidate any in-flight file/outline/gutter requests on unmount
+  useEffect(() => {
+    return () => {
+      fileReqGenRef.current += 1;
+    };
+  }, []);
 
   // Sync target -> tabs, file content, outline, and git diff gutter
   useEffect(() => {
     if (!target) {
+      fileReqGenRef.current += 1;
+      appliedInitialJumpRef.current = null;
       setFileData(null);
       lastLoadedPathRef.current = null;
-      setFindOpen(false);
+      resetFind();
       setGotoOpen(false);
-      setFindQuery("");
-      setFindCursor(0);
       setPickerState(null);
       setOutlineOpen(false);
       resetAnalysis();
@@ -172,26 +230,48 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       setDiffGutter(null);
       setDocked(false);
       modalContainerRef.current?.classList.remove("ctrl-jump-ready");
-      navHistory.reset();
-      tabMgr.resetTabs();
+      resetNavHistory();
+      resetTabs();
       return;
     }
-    tabMgr.openOrFocusTab(target);
+    openOrFocusTab(target);
     if (lastLoadedPathRef.current !== target.absolutePath) {
+      const gen = ++fileReqGenRef.current;
+      appliedInitialJumpRef.current = null;
       setOutlineSymbols([]);
       setSelectedWord(null);
-      setHoverState(null);
-      void loadFile(target.absolutePath);
+      cancelHover();
+      void loadFile(target.absolutePath, false, gen);
       setOutlineLoading(true);
       void getFileSymbolOutline(target.absolutePath, target.relativePath)
-        .then((syms) => setOutlineSymbols(syms))
-        .catch(() => setOutlineSymbols([]))
-        .finally(() => setOutlineLoading(false));
+        .then((syms) => {
+          if (gen === fileReqGenRef.current) setOutlineSymbols(syms);
+        })
+        .catch(() => {
+          if (gen === fileReqGenRef.current) setOutlineSymbols([]);
+        })
+        .finally(() => {
+          if (gen === fileReqGenRef.current) setOutlineLoading(false);
+        });
       void getFileDiffGutter(target.rootPath, target.relativePath)
-        .then((g) => setDiffGutter(g))
-        .catch(() => setDiffGutter(null));
+        .then((g) => {
+          if (gen === fileReqGenRef.current) setDiffGutter(g);
+        })
+        .catch(() => {
+          if (gen === fileReqGenRef.current) setDiffGutter(null);
+        });
     }
-  }, [target, loadFile, navHistory, tabMgr, setDocked]);
+  }, [
+    target,
+    loadFile,
+    openOrFocusTab,
+    resetNavHistory,
+    resetTabs,
+    resetAnalysis,
+    resetFind,
+    cancelHover,
+    setDocked,
+  ]);
 
   // Subscribe to symbol index status
   useEffect(() => {
@@ -221,93 +301,47 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     };
   }, [target?.projectId, symbolIndexEnabled]);
 
-  const lang = useMemo(
-    () => (target ? detectCodeLanguage(target.relativePath) : "plain"),
-    [target]
-  );
-  const isCppFile = Boolean(target && CPP_EXT_RE.test(target.relativePath));
-
-  const lines = useMemo(() => {
-    if (!fileData || fileData.is_binary) return [];
-    return fileData.content.replace(/\r\n/g, "\n").split("\n");
-  }, [fileData]);
-
-  const deferredFindQuery = useDeferredValue(findQuery);
-  const { regex: findRegex, error: findRegexError } = useMemo(
-    () =>
-      buildCodeFindRegex(deferredFindQuery, {
-        useRegex: findRegexMode,
-        caseSensitive: findCase,
-        wholeWord: findWord,
-      }),
-    [deferredFindQuery, findRegexMode, findCase, findWord]
-  );
-
-  const matchLineIndices = useMemo(() => {
-    if (!findRegex || lines.length === 0) return [];
-    const out: number[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      findRegex.lastIndex = 0;
-      if (findRegex.test(lines[i])) out.push(i);
-    }
-    return out;
-  }, [lines, findRegex]);
-
-  const matchLineSet = useMemo(() => new Set(matchLineIndices), [matchLineIndices]);
-  const activeMatchLine =
-    matchLineIndices.length > 0
-      ? matchLineIndices[findCursor % matchLineIndices.length]
-      : -1;
-
-  const rowVirtualizer = useVirtualizer({
-    count: lines.length,
-    getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 22,
-    overscan: 20,
-  });
-
   const scrollToLineNumber = useCallback(
     (lineNo: number) => {
       if (lineNo < 1 || lines.length === 0) return;
       const idx = Math.min(Math.max(0, lineNo - 1), lines.length - 1);
       setActiveLine(idx + 1);
       setLandedLine(idx);
-      if (target) tabMgr.updateTabLine(target.absolutePath, idx + 1);
-      rowVirtualizer.scrollToIndex(idx, { align: "center" });
+      const curTarget = targetRef.current;
+      if (curTarget) updateTabLine(curTarget.absolutePath, idx + 1);
+      bodyRef.current?.scrollToIndex(idx, { align: "center" });
     },
-    [lines.length, rowVirtualizer, target, tabMgr]
+    [lines.length, updateTabLine]
   );
 
   useEffect(() => {
-    if (!resizing) rowVirtualizer.measure();
-  }, [wordWrap, resizing, rowVirtualizer]);
+    if (!resizing) bodyRef.current?.measure();
+  }, [wordWrap, resizing]);
 
   useEffect(() => {
     if (!target?.initialLine || loading || lines.length === 0) return;
     if (lastLoadedPathRef.current !== target.absolutePath) return;
-    const raf = requestAnimationFrame(() => scrollToLineNumber(target.initialLine!));
+    const jumpKey = `${target.absolutePath}:${target.initialLine}`;
+    if (appliedInitialJumpRef.current === jumpKey) return;
+    appliedInitialJumpRef.current = jumpKey;
+    const targetLine = target.initialLine;
+    const raf = requestAnimationFrame(() => scrollToLineNumber(targetLine));
     return () => cancelAnimationFrame(raf);
   }, [target?.absolutePath, target?.initialLine, loading, lines.length, scrollToLineNumber]);
 
-  useEffect(() => {
-    setFindCursor(0);
-    if (matchLineIndices.length > 0) {
-      rowVirtualizer.scrollToIndex(matchLineIndices[0], { align: "center" });
-    }
-  }, [deferredFindQuery, matchLineIndices, rowVirtualizer]);
-
   const makeCurrentNavLocation = useCallback((): CodeNavLocation | null => {
-    if (!target) return null;
+    const curTarget = targetRef.current;
+    if (!curTarget) return null;
     return {
-      absolutePath: target.absolutePath,
-      relativePath: target.relativePath,
-      projectName: target.projectName,
-      rootPath: target.rootPath,
-      projectId: target.projectId,
-      repoPath: target.repoPath,
-      line: activeLine,
+      absolutePath: curTarget.absolutePath,
+      relativePath: curTarget.relativePath,
+      projectName: curTarget.projectName,
+      rootPath: curTarget.rootPath,
+      projectId: curTarget.projectId,
+      repoPath: curTarget.repoPath,
+      line: activeLineRef.current,
     };
-  }, [target, activeLine]);
+  }, []);
 
   const navigateToLocation = useCallback(
     (next: CodeNavLocation, recordHistory: boolean) => {
@@ -348,26 +382,35 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     if (next) navigateToLocation(next, false);
   }, [makeCurrentNavLocation, navHistory, navigateToLocation]);
 
+  const buildTargetNav = useCallback(
+    (rel: string, line: number, col?: number): CodeNavLocation | null => {
+      const cur = targetRef.current;
+      if (!cur) return null;
+      return {
+        absolutePath: joinFsPath(cur.rootPath, rel),
+        relativePath: rel,
+        projectName: cur.projectName,
+        rootPath: cur.rootPath,
+        projectId: cur.projectId,
+        repoPath: cur.repoPath,
+        line,
+        col,
+      };
+    },
+    []
+  );
+
   const handleToggleCompanion = useCallback(async () => {
-    if (!target) return;
-    const partner = await resolveCompanionFile(target.rootPath, target.relativePath).catch(() => null);
+    const cur = targetRef.current;
+    if (!cur) return;
+    const partner = await resolveCompanionFile(cur.rootPath, cur.relativePath).catch(() => null);
     if (!partner) {
       showToast("짝꿍 헤더/소스 파일을 찾지 못했습니다.", "info", 1500);
       return;
     }
-    navigateToLocation(
-      {
-        absolutePath: partner.absolute_path,
-        relativePath: partner.relative_path,
-        projectName: target.projectName,
-        rootPath: target.rootPath,
-        projectId: target.projectId,
-        repoPath: target.repoPath,
-        line: 1,
-      },
-      true
-    );
-  }, [target, navigateToLocation, showToast]);
+    const nav = buildTargetNav(partner.relative_path, 1);
+    if (nav) navigateToLocation({ ...nav, absolutePath: partner.absolute_path }, true);
+  }, [buildTargetNav, navigateToLocation, showToast]);
 
   const triggerSymbolOrIncludeJump = useCallback(
     async (lineNo: number, rawLine: string, col: number) => {
@@ -467,12 +510,29 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     return m ? m[0] : null;
   }, [selectedWord, lines, activeLine]);
 
+  const clearPicker = useCallback(() => setPickerState(null), []);
+  const clearPeek = useCallback(() => setPeekState(null), [setPeekState]);
+  const handleToggleCompanionVoid = useCallback(
+    () => void handleToggleCompanion(),
+    [handleToggleCompanion]
+  );
+  const handleOpenPeekVoid = useCallback(
+    (tok: string, tab: "references" | "implementations" | "incoming" | "outgoing") =>
+      void openPeekTab(tok, tab),
+    [openPeekTab]
+  );
+  const handleJumpDefinitionVoid = useCallback(
+    (ln: number, raw: string, col: number) => void triggerSymbolOrIncludeJump(ln, raw, col),
+    [triggerSymbolOrIncludeJump]
+  );
+
   useCodeViewerShortcuts({
     target,
     modalContainerRef,
     findInputRef,
-    tabs: tabMgr.tabs,
-    setTabs: tabMgr.setTabs,
+    tabs,
+    setTabs,
+    invalidateCachedContent,
     setTarget,
     activeLine,
     hasHover: Boolean(hoverState),
@@ -481,19 +541,19 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     gotoOpen,
     hasPeek: Boolean(peekState),
     findOpen,
-    clearHover: () => setHoverState(null),
-    clearPicker: () => setPickerState(null),
+    clearHover: cancelHover,
+    clearPicker,
     setOutlineOpen,
     setGotoOpen,
-    clearPeek: () => setPeekState(null),
+    clearPeek,
     setFindOpen,
     toggleDocked,
-    onToggleCompanion: () => void handleToggleCompanion(),
+    onToggleCompanion: handleToggleCompanionVoid,
     onGoBack: handleGoBack,
     onGoForward: handleGoForward,
     getActiveSymbolToken,
-    onOpenPeek: (tok, tab) => void openPeekTab(tok, tab),
-    onJumpDefinition: (ln, raw, col) => void triggerSymbolOrIncludeJump(ln, raw, col),
+    onOpenPeek: handleOpenPeekVoid,
+    onJumpDefinition: handleJumpDefinitionVoid,
   });
 
   const handleLineClick = useCallback(
@@ -523,13 +583,73 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
-      if (!target) return;
-      const res = closeCodeTab(tabMgr.tabs, tabId, target.absolutePath);
-      tabMgr.setTabs(res.tabs);
+      const curTarget = targetRef.current;
+      if (!curTarget) return;
+      invalidateCachedContent(tabId);
+      const res = closeCodeTab(tabs, tabId, curTarget.absolutePath);
+      setTabs(res.tabs);
       setTarget(res.nextActive ? res.nextActive.target : null);
     },
-    [target, tabMgr, setTarget]
+    [tabs, invalidateCachedContent, setTabs, setTarget]
   );
+
+  const handleOpenOutline = useCallback(() => {
+    setPickerState(null);
+    setOutlineOpen(true);
+  }, []);
+  const handleToggleOutlineSidebar = useCallback(
+    () => setOutlineSidebarOpen((v) => !v),
+    []
+  );
+  const handleToggleFind = useCallback(() => {
+    setFindOpen((v) => !v);
+    requestAnimationFrame(() => findInputRef.current?.focus());
+  }, []);
+  const handleToggleWordWrap = useCallback(() => setWordWrap((w) => !w), []);
+  const handleOpenShortcutGuide = useCallback(
+    () => openShortcutGuide("code"),
+    [openShortcutGuide]
+  );
+  const handleReload = useCallback(() => {
+    const cur = targetRef.current;
+    if (cur) void loadFile(cur.absolutePath, true);
+  }, [loadFile]);
+  const handleCopyAll = useCallback(() => {
+    const fd = fileDataRef.current;
+    if (!fd) return;
+    void navigator.clipboard
+      .writeText(fd.content)
+      .then(() => showToast("코드 원문이 복사되었습니다.", "success", 1600));
+  }, [showToast]);
+  const handleOpenDefaultApp = useCallback(() => {
+    const cur = targetRef.current;
+    if (!cur) return;
+    void openWithDefaultApp(cur.absolutePath).catch((err) =>
+      showToast(String(err), "error")
+    );
+  }, [showToast]);
+  const handleOpenVsCode = useCallback(() => {
+    const cur = targetRef.current;
+    if (!cur) return;
+    void openInVsCode(cur.absolutePath, activeLineRef.current).catch((err) =>
+      showToast(String(err), "error")
+    );
+  }, [showToast]);
+  const handleCloseModal = useCallback(() => setTarget(null), [setTarget]);
+  const handleCopyLineRef = useCallback(
+    (ln: number) => {
+      const cur = targetRef.current;
+      if (!cur) return;
+      setActiveLine(ln);
+      const refStr = `${cur.relativePath}:${ln}`;
+      void navigator.clipboard
+        .writeText(refStr)
+        .then(() => showToast(`복사됨: ${refStr}`, "success", 1400));
+    },
+    [showToast]
+  );
+  const handleCloseOutlineSidebar = useCallback(() => setOutlineSidebarOpen(false), []);
+  const handleCloseGoto = useCallback(() => setGotoOpen(false), []);
 
   if (!target) return null;
 
@@ -602,45 +722,26 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
         symbolStatus={symbolStatus}
         onBack={handleGoBack}
         onForward={handleGoForward}
-        onOpenOutline={() => {
-          setPickerState(null);
-          setOutlineOpen(true);
-        }}
-        onToggleOutlineSidebar={() => setOutlineSidebarOpen((v) => !v)}
-        onToggleFind={() => {
-          setFindOpen((v) => !v);
-          requestAnimationFrame(() => findInputRef.current?.focus());
-        }}
-        onToggleWordWrap={() => setWordWrap((w) => !w)}
+        onOpenOutline={handleOpenOutline}
+        onToggleOutlineSidebar={handleToggleOutlineSidebar}
+        onToggleFind={handleToggleFind}
+        onToggleWordWrap={handleToggleWordWrap}
         onToggleDocked={toggleDocked}
-        onOpenShortcutGuide={() => openShortcutGuide("code")}
-        onReload={() => void loadFile(target.absolutePath, true)}
-        onCopyAll={() => {
-          if (!fileData) return;
-          void navigator.clipboard
-            .writeText(fileData.content)
-            .then(() => showToast("코드 원문이 복사되었습니다.", "success", 1600));
-        }}
-        onOpenDefaultApp={() =>
-          void openWithDefaultApp(target.absolutePath).catch((err) =>
-            showToast(String(err), "error")
-          )
-        }
-        onOpenVsCode={() =>
-          void openInVsCode(target.absolutePath, activeLine).catch((err) =>
-            showToast(String(err), "error")
-          )
-        }
-        onClose={() => setTarget(null)}
+        onOpenShortcutGuide={handleOpenShortcutGuide}
+        onReload={handleReload}
+        onCopyAll={handleCopyAll}
+        onOpenDefaultApp={handleOpenDefaultApp}
+        onOpenVsCode={handleOpenVsCode}
+        onClose={handleCloseModal}
       />
 
       <CodeTabBar
-        tabs={tabMgr.tabs}
+        tabs={tabs}
         activeTabId={target.absolutePath}
         isCppFile={isCppFile}
         onSelectTab={handleSelectTab}
         onCloseTab={handleCloseTab}
-        onToggleCompanion={() => void handleToggleCompanion()}
+        onToggleCompanion={handleToggleCompanionVoid}
       />
 
       <CodeBreadcrumbs
@@ -661,18 +762,11 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
           matchCount={matchLineIndices.length}
           findCursor={findCursor}
           onChangeQuery={setFindQuery}
-          onToggleCase={() => setFindCase((v) => !v)}
-          onToggleWord={() => setFindWord((v) => !v)}
-          onToggleRegex={() => setFindRegexMode((v) => !v)}
-          onJump={(delta) => {
-            if (matchLineIndices.length === 0) return;
-            setFindCursor((prev) => {
-              const next = (prev + delta + matchLineIndices.length) % matchLineIndices.length;
-              rowVirtualizer.scrollToIndex(matchLineIndices[next], { align: "center" });
-              return next;
-            });
-          }}
-          onClose={() => setFindOpen(false)}
+          onToggleCase={handleToggleFindCase}
+          onToggleWord={handleToggleFindWord}
+          onToggleRegex={handleToggleFindRegex}
+          onJump={handleFindJump}
+          onClose={handleCloseFind}
         />
       )}
 
@@ -681,14 +775,13 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
           maxLine={lines.length}
           currentLine={activeLine}
           onJumpLine={scrollToLineNumber}
-          onClose={() => setGotoOpen(false)}
+          onClose={handleCloseGoto}
         />
       )}
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <CodeViewerBody
-          scrollParentRef={scrollParentRef}
-          rowVirtualizer={rowVirtualizer}
+          ref={bodyRef}
           fileData={fileData}
           lines={lines}
           lang={lang}
@@ -701,20 +794,11 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
           findRegex={findOpen ? findRegex : null}
           selectedWord={selectedWord}
           diffGutter={diffGutter}
-          onCopyLineRef={(ln) => {
-            setActiveLine(ln);
-            const ref = `${target.relativePath}:${ln}`;
-            void navigator.clipboard
-              .writeText(ref)
-              .then(() => showToast(`복사됨: ${ref}`, "success", 1400));
-          }}
+          onCopyLineRef={handleCopyLineRef}
           onLineClick={handleLineClick}
           onLineMouseMove={handleLineMouseMove}
-          onOpenDefaultApp={() =>
-            void openWithDefaultApp(target.absolutePath).catch((err) =>
-              showToast(String(err), "error")
-            )
-          }
+          onMouseLeave={cancelHover}
+          onOpenDefaultApp={handleOpenDefaultApp}
         />
 
         {outlineSidebarOpen && (
@@ -723,7 +807,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
             loading={outlineLoading}
             activeLine={activeLine}
             onJumpLine={scrollToLineNumber}
-            onClose={() => setOutlineSidebarOpen(false)}
+            onClose={handleCloseOutlineSidebar}
           />
         )}
       </div>
@@ -738,22 +822,11 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
           callResult={peekState.calls}
           implMatches={peekState.impls}
           onChangeTab={(nextTab) => void openPeekTab(peekState.symbolName, nextTab)}
-          onJump={(rel, ln, col) =>
-            navigateToLocation(
-              {
-                absolutePath: joinFsPath(target.rootPath, rel),
-                relativePath: rel,
-                projectName: target.projectName,
-                rootPath: target.rootPath,
-                projectId: target.projectId,
-                repoPath: target.repoPath,
-                line: ln,
-                col,
-              },
-              true
-            )
-          }
-          onClose={() => setPeekState(null)}
+          onJump={(rel, ln, col) => {
+            const nav = buildTargetNav(rel, ln, col);
+            if (nav) navigateToLocation(nav, true);
+          }}
+          onClose={clearPeek}
         />
       )}
 
@@ -771,72 +844,39 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
         <span className="tabular-nums shrink-0">Ln {activeLine}</span>
       </div>
 
-      {pickerState && (
-        <SymbolPickerPopover
-          queryToken={pickerState.token}
-          matches={pickerState.matches}
-          onSelect={(m) => {
-            setPickerState(null);
-            navigateToLocation(
-              {
-                absolutePath: joinFsPath(target.rootPath, m.relative_path),
-                relativePath: m.relative_path,
-                projectName: target.projectName,
-                rootPath: target.rootPath,
-                projectId: target.projectId,
-                repoPath: target.repoPath,
-                line: m.line,
-                col: m.col,
-              },
-              true
-            );
-          }}
-          onClose={() => setPickerState(null)}
-        />
-      )}
-
-      {outlineOpen && (
-        <CodeOutlinePopover
-          fileName={target.relativePath.split("/").pop() ?? target.relativePath}
-          symbols={outlineSymbols}
-          loading={outlineLoading}
-          onJumpLine={(line) => {
-            const cur = makeCurrentNavLocation();
-            if (cur && cur.line !== line) navHistory.pushLocation(cur, { ...cur, line });
-            scrollToLineNumber(line);
-          }}
-          onClose={() => setOutlineOpen(false)}
-        />
-      )}
-
-      {hoverState && (
-        <SymbolHoverCard
-          info={hoverState.info}
-          x={hoverState.x}
-          y={hoverState.y}
-          onJumpDefinition={() => {
-            const info = hoverState.info;
-            setHoverState(null);
-            navigateToLocation(
-              {
-                absolutePath: joinFsPath(target.rootPath, info.relative_path),
-                relativePath: info.relative_path,
-                projectName: target.projectName,
-                rootPath: target.rootPath,
-                projectId: target.projectId,
-                repoPath: target.repoPath,
-                line: info.line,
-              },
-              true
-            );
-          }}
-          onFindReferences={() => {
-            const tok = hoverState.token;
-            setHoverState(null);
-            void openPeekTab(tok, "references");
-          }}
-        />
-      )}
+      <CodeViewerOverlays
+        fileName={target.relativePath.split("/").pop() ?? target.relativePath}
+        pickerState={pickerState}
+        outlineOpen={outlineOpen}
+        outlineSymbols={outlineSymbols}
+        outlineLoading={outlineLoading}
+        hoverState={hoverState}
+        onSelectPickerMatch={(m) => {
+          setPickerState(null);
+          const nav = buildTargetNav(m.relative_path, m.line, m.col);
+          if (nav) navigateToLocation(nav, true);
+        }}
+        onClosePicker={clearPicker}
+        onJumpOutlineLine={(line) => {
+          const cur = makeCurrentNavLocation();
+          if (cur && cur.line !== line) navHistory.pushLocation(cur, { ...cur, line });
+          scrollToLineNumber(line);
+        }}
+        onCloseOutline={() => setOutlineOpen(false)}
+        onJumpHoverDefinition={() => {
+          if (!hoverState) return;
+          const info = hoverState.info;
+          cancelHover();
+          const nav = buildTargetNav(info.relative_path, info.line);
+          if (nav) navigateToLocation(nav, true);
+        }}
+        onFindHoverReferences={() => {
+          if (!hoverState) return;
+          const tok = hoverState.token;
+          cancelHover();
+          void openPeekTab(tok, "references");
+        }}
+      />
     </div>
   );
 

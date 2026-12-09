@@ -71,6 +71,35 @@ pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+/// Run `git` under the shared global `git_inspect_semaphore()` (`Semaphore(4)`) with timeout + kill_on_drop.
+pub async fn run_git_with_semaphore(
+    cwd: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    let sem = crate::git::worktree::git_inspect_semaphore();
+    let _permit = sem
+        .acquire_owned()
+        .await
+        .map_err(|_| "git semaphore closed".to_string())?;
+    let mut cmd = build_git_command(cwd);
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(timeout, cmd.output())
+        .await
+        .map_err(|_| "git command timed out".to_string())?
+        .map_err(|e| format!("Failed to spawn git: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        return Err(if !stderr.is_empty() { stderr } else { stdout });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
 /// Normalize path separators for consistent Windows/Unix comparison.
 pub fn normalize_path(path: &str) -> String {
     let cleaned = path.replace('\\', "/");

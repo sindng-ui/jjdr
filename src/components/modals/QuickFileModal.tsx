@@ -1,10 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Code2,
-  ExternalLink,
-  FileCode2,
-  FileJson,
-  FileText,
   FolderGit2,
   HelpCircle,
   Search,
@@ -33,6 +28,7 @@ import type {
 import { SymbolIndexBadge } from "./codeViewer/SymbolIndexBadge";
 import { QuickOpenSymbolList } from "./quickOpen/QuickOpenSymbolList";
 import { QuickOpenEmptyState } from "./quickOpen/QuickOpenEmptyState";
+import { QuickOpenFileList } from "./quickOpen/QuickOpenFileList";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { isMarkdownFile } from "../../utils/fileTypes";
 import {
@@ -54,15 +50,6 @@ function joinFsPath(root: string, rel: string): string {
   const cleanRel = rel.replace(/^[/\\]+/, "");
   const sep = cleanRoot.includes("\\") ? "\\" : "/";
   return `${cleanRoot}${sep}${cleanRel.replace(/\//g, sep)}`;
-}
-
-function splitPathParts(relPath: string): { fileName: string; dirPath: string } {
-  const idx = relPath.lastIndexOf("/");
-  if (idx === -1) return { fileName: relPath, dirPath: "" };
-  return {
-    fileName: relPath.slice(idx + 1),
-    dirPath: relPath.slice(0, idx),
-  };
 }
 
 export const QuickFileModal = React.memo(function QuickFileModal() {
@@ -153,7 +140,9 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
   }, [scopes, attachedAddress, selectedCardKey, selectedProjectId]);
 
   const [scopeKey, setScopeKey] = useState<string>("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() =>
+    quickOpenInitialMode === "symbols" ? "#" : ""
+  );
   const [useRegex, setUseRegex] = useState(false);
   const [matchMode, setMatchMode] = useState<string>("fuzzy");
   const [regexError, setRegexError] = useState<string | null>(null);
@@ -168,6 +157,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
   const reqGenRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const didInitOpenRef = useRef(false);
+  const navByKeyboardRef = useRef(false);
 
   const parsedQuery = useMemo(() => parseQuickOpenQuery(query), [query]);
   const isSymbolMode = parsedQuery.mode === "symbol";
@@ -213,11 +203,13 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     }
   }, [open, defaultScope, quickOpenInitialMode]);
 
-  // Load MRU recent files & worktree dirty files for empty-query quick state
+  // Load MRU recent files & worktree dirty files for empty-query quick state (skip in `#symbol` mode)
   useEffect(() => {
-    if (!open || !activeProjectId || !activeWorktreePath) {
-      setDirtyPaths([]);
-      setRecentPaths([]);
+    if (!open || !activeProjectId || !activeWorktreePath || isSymbolMode) {
+      if (!open || !activeProjectId || !activeWorktreePath) {
+        setDirtyPaths([]);
+        setRecentPaths([]);
+      }
       return;
     }
     let cancelled = false;
@@ -240,7 +232,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     return () => {
       cancelled = true;
     };
-  }, [open, activeProjectId, activeWorktreePath]);
+  }, [open, activeProjectId, activeWorktreePath, isSymbolMode]);
 
   // Run native Rust search (files OR `#symbol` workspace symbols) with race-safe generation token
   useEffect(() => {
@@ -273,7 +265,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
           .finally(() => {
             if (gen === reqGenRef.current) setLoading(false);
           });
-      }, 40);
+      }, 80);
       return () => clearTimeout(timer);
     }
 
@@ -283,7 +275,11 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     }
 
     const fileQuery = parsedQuery.text;
-    const delayMs = fileQuery.trim().length === 0 ? 0 : 35;
+    if (fileQuery.trim().length === 0 && (dirtyPaths.length > 0 || recentPaths.length > 0)) {
+      setLoading(false);
+      return;
+    }
+    const delayMs = fileQuery.trim().length === 0 ? 0 : 80;
 
     const timer = setTimeout(() => {
       setLoading(true);
@@ -323,6 +319,8 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     symbolKindFilter,
     symbolIndexEnabled,
     useRegex,
+    dirtyPaths.length,
+    recentPaths.length,
     showToast,
   ]);
 
@@ -384,8 +382,10 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     };
   }, [open, activeProjectId, activeWorktreePath, symbolIndexEnabled, hasTypedQuery]);
 
-  // Keep active row scrolled into view
+  // Keep active row scrolled into view on keyboard navigation only (avoid layout reflow on hover)
   useEffect(() => {
+    if (!navByKeyboardRef.current) return;
+    navByKeyboardRef.current = false;
     const el = listRef.current?.querySelector<HTMLElement>(
       `[data-file-idx="${activeIdx}"]`
     );
@@ -461,6 +461,18 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     [executeAction]
   );
 
+  const handleOpenSymbolSettings = useCallback(() => {
+    setOpen(false);
+    openSettingsAt("general");
+  }, [setOpen, openSettingsAt]);
+
+  const handleOpenEmptyPath = useCallback(
+    (rel: string, isShift: boolean) => {
+      void executeAction(rel, isShift);
+    },
+    [executeAction]
+  );
+
   const openVsCodeDirect = useCallback(
     async (relPath: string) => {
       if (!activeScope) return;
@@ -475,36 +487,17 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     [activeScope, setOpen, showToast]
   );
 
+  const handleOpenVsCode = useCallback(
+    (rel: string) => {
+      void openVsCodeDirect(rel);
+    },
+    [openVsCodeDirect]
+  );
+
   if (!open) return null;
 
   const activeItem = matches[activeIdx] ?? null;
   const activeIsMd = activeItem ? isMarkdownFile(activeItem.path) : false;
-
-  const renderFileIcon = (relPath: string) => {
-    const lower = relPath.toLowerCase();
-    if (isMarkdownFile(lower)) {
-      return (
-        <FileText
-          className="w-4 h-4 shrink-0"
-          style={{ color: "var(--accent)" }}
-        />
-      );
-    }
-    if (lower.endsWith(".json") || lower.endsWith(".toml") || lower.endsWith(".yaml") || lower.endsWith(".yml")) {
-      return (
-        <FileJson
-          className="w-4 h-4 shrink-0"
-          style={{ color: "var(--warn-fg)" }}
-        />
-      );
-    }
-    return (
-      <FileCode2
-        className="w-4 h-4 shrink-0"
-        style={{ color: "var(--text-muted)" }}
-      />
-    );
-  };
 
   return (
     <div
@@ -618,11 +611,13 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
                 : matches.length;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
+                navByKeyboardRef.current = true;
                 setActiveIdx((i) =>
                   activeCount > 0 ? (i + 1) % activeCount : 0
                 );
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
+                navByKeyboardRef.current = true;
                 setActiveIdx((i) =>
                   activeCount > 0
                     ? (i - 1 + activeCount) % activeCount
@@ -724,10 +719,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
               onChangeKindFilter={setSymbolKindFilter}
               onHoverIdx={setActiveIdx}
               onSelectSymbol={handleSelectWorkspaceSymbol}
-              onOpenSymbolSettings={() => {
-                setOpen(false);
-                openSettingsAt("general");
-              }}
+              onOpenSymbolSettings={handleOpenSymbolSettings}
             />
           ) : parsedQuery.mode === "line" ? (
             <div className="py-10 text-center text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -743,7 +735,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
               dirtyPaths={dirtyPaths}
               activeIdx={activeIdx}
               onHoverIdx={setActiveIdx}
-              onOpenPath={(rel, isShift) => void executeAction(rel, isShift)}
+              onOpenPath={handleOpenEmptyPath}
             />
           ) : matches.length === 0 && !loading ? (
             <div
@@ -753,87 +745,13 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
               일치하는 파일이 없습니다.
             </div>
           ) : (
-            matches.map((item, idx) => {
-              const isActive = idx === activeIdx;
-              const isMd = isMarkdownFile(item.path);
-              const { fileName, dirPath } = splitPathParts(item.path);
-
-              return (
-                <div
-                  key={item.path}
-                  data-file-idx={idx}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={(e) => void executeAction(item.path, e.shiftKey)}
-                  className="group flex items-center justify-between gap-3 px-3 py-2 rounded-xl cursor-pointer transition-colors"
-                  style={
-                    isActive
-                      ? {
-                          background: "var(--accent-soft)",
-                          color: "var(--text-primary)",
-                        }
-                      : { color: "var(--text-secondary)" }
-                  }
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    {renderFileIcon(item.path)}
-                    <span
-                      className="text-xs font-mono-code font-semibold shrink-0"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {fileName}
-                    </span>
-                    {dirPath && (
-                      <span
-                        className="text-[11px] font-mono-code truncate"
-                        style={{ color: "var(--text-faint)" }}
-                      >
-                        {dirPath}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isMd && (
-                      <span
-                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
-                        style={{
-                          background: "var(--accent-soft)",
-                          color: "var(--accent)",
-                        }}
-                      >
-                        MD 뷰어
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void executeAction(item.path, true);
-                      }}
-                      title="기본 앱으로 열기 (Shift+Enter)"
-                      className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] hover:bg-black/15 transition-opacity cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>기본 앱</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void openVsCodeDirect(item.path);
-                      }}
-                      title="VS Code에서 열기"
-                      className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] hover:bg-black/15 transition-opacity cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <Code2 className="w-3 h-3" />
-                      <span>VS Code</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })
+            <QuickOpenFileList
+              matches={matches}
+              activeIdx={activeIdx}
+              onHoverIdx={setActiveIdx}
+              onOpenFile={handleOpenEmptyPath}
+              onOpenVsCode={handleOpenVsCode}
+            />
           )}
         </div>
 

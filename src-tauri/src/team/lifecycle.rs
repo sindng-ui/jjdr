@@ -19,7 +19,7 @@ use crate::team::jobs::{
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
 use crate::team::report_archive::{
-    archive_review_report_sync, remove_archived_report_sync, report_file_is_substantive,
+    archive_review_report_sync, remove_archived_report_sync, report_file_is_substantive_async,
 };
 
 #[cfg(not(test))]
@@ -85,7 +85,7 @@ impl AutoReviewOrchestrator {
             // 2nd-line safety net: if the AI already wrote a substantive review report before
             // the PR was closed/merged/unrequested, preserve it as `Acked` (Completed) with
             // archived MD instead of erasing the reviewer's history.
-            if report_file_is_substantive(report_path.as_deref()) {
+            if report_file_is_substantive_async(report_path.as_deref()).await {
                 info!(
                     "Remote cancel for PR #{} ({}), but review report already exists; archiving and preserving as Completed",
                     pr_number, id
@@ -127,6 +127,7 @@ impl AutoReviewOrchestrator {
         reserve_slots: usize,
         exclude_request_id: Option<&str>,
     ) {
+        let _cap_guard = self.worktree_cap_lock.lock().await;
         let targets = {
             let jobs_snapshot = self.list_jobs();
             select_worktree_eviction_targets(
@@ -168,15 +169,6 @@ impl AutoReviewOrchestrator {
                 }
                 AutoReviewJobPhase::Failed => {
                     self.cleanup_job_with_mode(app, &req_id, true, false).await;
-                    if let Ok(mut guard) = self.jobs.lock() {
-                        if let Some(mut failed_job) = guard.find(&req_id).cloned() {
-                            failed_job.worktree_path = None;
-                            failed_job.terminal_address = None;
-                            failed_job.updated_ms = Utc::now().timestamp_millis();
-                            guard.upsert(failed_job);
-                        }
-                    }
-                    self.emit_jobs(app);
                 }
                 _ => {}
             }
@@ -225,7 +217,7 @@ impl AutoReviewOrchestrator {
         // Before removing the ephemeral worktree, copy any finished review report into our
         // lightweight Cold Disk Archive (`%APPDATA%/jjdr/review_reports/`) off the async runtime
         // so Completed history cards can open `[Review MD]` on demand with zero RAM/CPU overhead.
-        let archived_report_path = if preserve_as_acked {
+        let archived_report_path = if preserve_as_acked || keep_failed {
             if let Some(src) = job.report_path.clone() {
                 let cfg_dir = self.config_dir.clone();
                 let req_id = job.request_id.clone();
@@ -255,6 +247,9 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.missing_terminal_since.lock() {
             guard.remove(request_id);
         }
+        if let Ok(mut guard) = self.idle_gh_check_backoff.lock() {
+            guard.remove(request_id);
+        }
 
         if preserve_as_acked {
             job.phase = AutoReviewJobPhase::Acked;
@@ -266,7 +261,15 @@ impl AutoReviewOrchestrator {
             if let Ok(mut guard) = self.jobs.lock() {
                 guard.upsert(job);
             }
-        } else if !keep_failed {
+        } else if keep_failed {
+            // Preserve original `updated_ms` so Failed FIFO eviction order stays intact
+            job.terminal_address = None;
+            job.worktree_path = None;
+            job.report_path = archived_report_path;
+            if let Ok(mut guard) = self.jobs.lock() {
+                guard.upsert(job);
+            }
+        } else {
             if let Some(old_report) = job.report_path.clone() {
                 let cfg_dir = self.config_dir.clone();
                 let _ = tokio::task::spawn_blocking(move || {
@@ -293,6 +296,9 @@ impl AutoReviewOrchestrator {
             guard.remove(&job.request_id);
         }
         if let Ok(mut guard) = self.trust_attempts.lock() {
+            guard.remove(&job.request_id);
+        }
+        if let Ok(mut guard) = self.idle_gh_check_backoff.lock() {
             guard.remove(&job.request_id);
         }
         let mut failed = job.clone();

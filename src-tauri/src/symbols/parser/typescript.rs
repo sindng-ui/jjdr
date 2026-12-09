@@ -205,10 +205,16 @@ pub(crate) fn walk_typescript(
             ) {
                 if name_node.kind() == "identifier" {
                     let vk = val_node.kind();
-                    if matches!(vk, "arrow_function" | "function_expression")
-                        || (vk == "call_expression"
-                            && node_text(val_node, src).starts_with("React.memo"))
-                    {
+                    let is_react_memo = vk == "call_expression"
+                        && val_node
+                            .child_by_field_name("function")
+                            .is_some_and(|fn_node| {
+                                matches!(
+                                    node_text(fn_node, src),
+                                    "React.memo" | "memo" | "React.forwardRef" | "forwardRef"
+                                )
+                            });
+                    if matches!(vk, "arrow_function" | "function_expression") || is_react_memo {
                         push_symbol(
                             out,
                             node_text(name_node, src),
@@ -239,6 +245,10 @@ pub(crate) fn walk_typescript(
                             );
                             return;
                         }
+                    }
+                    // Do not recurse into call_expression arguments (prevents local closures polluting global index)
+                    if vk == "call_expression" {
+                        return;
                     }
                 }
             }

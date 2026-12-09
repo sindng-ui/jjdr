@@ -257,8 +257,8 @@ export const GlobalQuickDispatchPopover = React.memo(
         if (shouldAttachAutoRerequest && reviewFixContext) {
           const uiState = useUiStore.getState();
           const nowMs = Date.now();
-          for (const cand of selectedCandidates) {
-            uiState.upsertPendingAutoRerequest({
+          uiState.upsertPendingAutoRerequests(
+            selectedCandidates.map((cand) => ({
               id: makeAutoRerequestKey(
                 reviewFixContext.repoUrl,
                 reviewFixContext.prNumber,
@@ -274,9 +274,9 @@ export const GlobalQuickDispatchPopover = React.memo(
               worktreePath: dispatchedWorktreePath,
               terminalAddress: dispatchedTerminalAddress,
               createdAtMs: nowMs,
-              state: "waiting",
-            });
-          }
+              state: "waiting" as const,
+            }))
+          );
         }
         closeQuickDispatch();
       } catch (err) {

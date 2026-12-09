@@ -28,7 +28,11 @@ import {
   readSavedAlwaysOnTop,
   writeSavedAlwaysOnTop,
 } from "../utils/companionLayout";
-import { capPendingAutoRerequests } from "../utils/autoRerequest";
+import {
+  removePendingAutoRerequestsMap,
+  updatePendingAutoRerequestsMap,
+  upsertPendingAutoRerequestsMap,
+} from "../utils/autoRerequest";
 import type { BoardFocusSnapshot, UiStoreState, ViewMode } from "./uiStoreTypes";
 
 export type {
@@ -543,7 +547,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
     })),
   setMarkdownViewerTarget: (markdownViewerTarget) =>
     set({ markdownViewerTarget }),
-  setCodeViewerTarget: (codeViewerTarget) => set({ codeViewerTarget }),
+  setCodeViewerTarget: (codeViewerTarget) =>
+    set((s) => ({
+      codeViewerTarget,
+      codeViewerDocked: codeViewerTarget ? s.codeViewerDocked : false,
+    })),
   setCardGrabState: (cardGrabState) => set({ cardGrabState }),
   setProjectModalProject: (projectModalProject) => set({ projectModalProject }),
   setCreateWorktreeProjectId: (createWorktreeProjectId) =>
@@ -683,7 +691,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
   setPerfHudOpen: (perfHudOpen) =>
     set((s) => (s.perfHudOpen === perfHudOpen ? s : { perfHudOpen })),
   togglePerfHud: () => set((s) => ({ perfHudOpen: !s.perfHudOpen })),
-  openQuickOpen: (mode = "files") => set({ quickOpenInitialMode: mode, quickFileOpen: true }),
+  openQuickOpen: (mode = "files") =>
+    set({ quickOpenInitialMode: mode, quickFileOpen: true, workspaceSearchOpen: false }),
   setShortcutGuideOpen: (shortcutGuideOpen) => set({ shortcutGuideOpen }),
   openShortcutGuide: (tab = "code") => set({ shortcutGuideTab: tab, shortcutGuideOpen: true }),
   setCodeViewerDocked: (codeViewerDocked) => set({ codeViewerDocked }),
@@ -787,29 +796,28 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   pendingAutoRerequests: {},
   upsertPendingAutoRerequest: (item) =>
-    set((s) => ({
-      pendingAutoRerequests: capPendingAutoRerequests({
-        ...s.pendingAutoRerequests,
-        [item.id]: item,
-      }),
-    })),
+    set((s) => ({ pendingAutoRerequests: upsertPendingAutoRerequestsMap(s.pendingAutoRerequests, [item]) })),
+  upsertPendingAutoRerequests: (items) =>
+    set((s) => ({ pendingAutoRerequests: upsertPendingAutoRerequestsMap(s.pendingAutoRerequests, items) })),
   updatePendingAutoRerequest: (id, patch) =>
     set((s) => {
-      const existing = s.pendingAutoRerequests[id];
-      if (!existing) return s;
-      return {
-        pendingAutoRerequests: {
-          ...s.pendingAutoRerequests,
-          [id]: { ...existing, ...patch },
-        },
-      };
+      const next = updatePendingAutoRerequestsMap(s.pendingAutoRerequests, [id], patch);
+      return next === s.pendingAutoRerequests ? s : { pendingAutoRerequests: next };
+    }),
+  updatePendingAutoRerequests: (ids, patch) =>
+    set((s) => {
+      const next = updatePendingAutoRerequestsMap(s.pendingAutoRerequests, ids, patch);
+      return next === s.pendingAutoRerequests ? s : { pendingAutoRerequests: next };
     }),
   removePendingAutoRerequest: (id) =>
     set((s) => {
-      if (!s.pendingAutoRerequests[id]) return s;
-      const next = { ...s.pendingAutoRerequests };
-      delete next[id];
-      return { pendingAutoRerequests: next };
+      const next = removePendingAutoRerequestsMap(s.pendingAutoRerequests, [id]);
+      return next === s.pendingAutoRerequests ? s : { pendingAutoRerequests: next };
+    }),
+  removePendingAutoRerequests: (ids) =>
+    set((s) => {
+      const next = removePendingAutoRerequestsMap(s.pendingAutoRerequests, ids);
+      return next === s.pendingAutoRerequests ? s : { pendingAutoRerequests: next };
     }),
   exitingWorktreePaths: {},
   markWorktreesExiting: (normPaths) =>

@@ -23,3 +23,14 @@
    - BG/모니터 OFF 절전(`window_bounds.rs` Win32 `GUID_CONSOLE_DISPLAY_STATE` + `WTS_SESSION_LOCK` 감지 + 5분 AFK 안전망 + 백엔드 폴링 `8s → 30s` + 포커스 복귀 쿨다운 `3s` + `scheduleWorktreesRefresh` 백그라운드 지연 + `useXtermSession` `bgPaused` 시 `cursorBlink` 정지/300ms 저빈도 플러시/`rAF` 200ms 워치독 + `ChillSoundscapeEngine` `paused` 선행 가드 + `:root[data-jjdr-idle="true"]` CSS/Tailwind 무한 애니메이션 일시정지 및 `will-change: auto`)을 유지하세요.
    - `backdrop-blur`, `backdrop-filter`/`backdropFilter`, `filter: blur()`/`drop-shadow()`, Tailwind `blur-*`/`drop-shadow*` 사용을 전면 금지하며 모든 소스 파일은 `900`줄 이하로 유지하세요.
    - 코드·심볼 고도화 엔진은 **2-Tier Hybrid 원칙**을 유지하세요: 상주 RAM(`CompactSymbol` 20B, 최대 2프로젝트 LRU)에 참조/호출 그래프를 절대 적재하지 말고, 참조·호출계층·로컬 타입추론(16파일 mtime LRU)·Hover·프리뷰(16건 LRU)·Diff 거터는 요청 시점 `spawn_blocking` + 단조 세대 취소 토큰 + 최대 4스레드로만 실행하며, CodeViewer 멀티 탭(12탭/6파일·3MB 캐시)과 `ShortcutGuideModal`은 `React.lazy`·닫힘 시 즉시 해제를 유지하세요.
+
+
+---
+
+## ADE-Zero-Impact & Code-Intel/Team 가드레일 (2026-12-10 추가)
+
+1. **ADE-Zero-Impact 격리**: `zen`/`radar`/`queue`/`rail`/`terminal` 상시 뷰는 코드뷰어·검색·심볼 브릿지 정적 `import` 금지 (`performanceContracts.test.ts` 검증).
+2. **심볼 인덱스 15분 유휴 RAM 해제**: `SymbolIndexStore::evict_idle_projects(15m)`를 5분 주기 청소기로 실행 (미사용 시 0-cost).
+3. **공유 Foreground 타이머**: `useRelativeTimeTick`은 단일 ref-counted 60초 타이머로 통합, 백그라운드 시 자동 정지.
+4. **Rust 동기 `git` 금지**: `src-tauri/src/commands/`, `src-tauri/src/symbols/`에서 `std::process::Command::new("git")` 금지 → `run_git_with_semaphore` 사용.
+5. **`.liveDigest !== undefined`**: `??` 폴백으로 인한 메인 스레드 중복 파싱 방지.

@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(test))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
 use std::time::Duration;
@@ -91,8 +94,13 @@ pub struct GithubReviewPoller {
     #[cfg(not(test))]
     pub(crate) seen_requested_prs: Mutex<HashMap<(String, u64), String>>,
     #[cfg(not(test))]
+    last_review_detail_fetch: Mutex<HashMap<(String, u64), i64>>,
+    #[cfg(not(test))]
     pub(crate) baseline: Mutex<AutoReviewBaselineStore>,
     pub(crate) orchestrator_tx: Mutex<Option<mpsc::UnboundedSender<PollerOrchestratorEvent>>>,
+    main_in_background: AtomicBool,
+    #[cfg(not(test))]
+    verify_poll_gen: AtomicU64,
     wakeup_tx: watch::Sender<u64>,
     #[allow(dead_code)]
     wakeup_rx: watch::Receiver<u64>,
@@ -134,8 +142,13 @@ impl GithubReviewPoller {
             #[cfg(not(test))]
             seen_requested_prs: Mutex::new(HashMap::new()),
             #[cfg(not(test))]
+            last_review_detail_fetch: Mutex::new(HashMap::new()),
+            #[cfg(not(test))]
             baseline: Mutex::new(AutoReviewBaselineStore::load(config_dir)),
             orchestrator_tx: Mutex::new(None),
+            main_in_background: AtomicBool::new(false),
+            #[cfg(not(test))]
+            verify_poll_gen: AtomicU64::new(0),
             wakeup_tx,
             wakeup_rx,
         })
@@ -153,6 +166,41 @@ impl GithubReviewPoller {
         if let Ok(mut g) = self.orchestrator_tx.lock() {
             *g = Some(tx);
         }
+    }
+
+    pub fn set_main_in_background(&self, in_bg: bool) {
+        self.main_in_background.store(in_bg, Ordering::Relaxed);
+    }
+
+    pub fn is_main_in_background(&self) -> bool {
+        self.main_in_background.load(Ordering::Relaxed)
+    }
+
+    /// Coalesced delayed verification poll after author mutations (Request / Re-request / Cancel).
+    /// Supersedes any older pending verify poll so rapid bursts never stack duplicate timers.
+    #[cfg(not(test))]
+    pub fn schedule_delayed_verify_poll(
+        self: &Arc<Self>,
+        app: AppHandle,
+        store: Arc<PersistenceStore>,
+        norm_repo: String,
+        pr_number: u64,
+        delay_ms: u64,
+    ) {
+        let gen = self.verify_poll_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let poller = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            if poller.verify_poll_gen.load(Ordering::Relaxed) != gen {
+                return;
+            }
+            let team = store.get_settings().await.team;
+            if !team.enabled {
+                return;
+            }
+            poller.api().clear_etags_for_pr(&norm_repo, pr_number);
+            let _ = poller.run_poll_cycle(&app, &store, &team).await;
+        });
     }
 
     pub fn notify_wakeup(&self, clear_etags: bool) {
@@ -286,7 +334,12 @@ impl GithubReviewPoller {
         team: &TeamOrchestrationSettings,
     ) -> u32 {
         let _cycle_guard = self.poll_mutex.lock().await;
-        let base_interval = team.effective_poll_interval_secs();
+        let in_bg = self.is_main_in_background();
+        let base_interval = if in_bg && team.auto_review_paused {
+            team.effective_poll_interval_secs().max(300)
+        } else {
+            team.effective_poll_interval_secs()
+        };
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
         let local_repos = urls_from_scanned_remotes(&scanned);
@@ -442,15 +495,28 @@ impl GithubReviewPoller {
                     .await
                     .unwrap_or_default();
                     let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+                    let latest_review_ts = reviews
+                        .iter()
+                        .filter_map(|rev| rev.submitted_at.as_deref().and_then(parse_rfc3339_ms))
+                        .max()
+                        .unwrap_or(0);
+                    let detail_key = (repo_url.to_ascii_lowercase(), pr.number);
+                    let already_fetched_ts = self
+                        .last_review_detail_fetch
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.get(&detail_key).copied())
+                        .unwrap_or(0);
                     let has_newer_review = !pulls_fresh
-                        && reviews.iter().any(|rev| {
-                            rev.submitted_at
-                                .as_deref()
-                                .and_then(parse_rfc3339_ms)
-                                .map(|ts| ts > pr_updated_ms)
-                                .unwrap_or(false)
-                        });
+                        && latest_review_ts > pr_updated_ms
+                        && latest_review_ts > already_fetched_ts;
                     let refreshed_pr = if has_newer_review {
+                        if let Ok(mut g) = self.last_review_detail_fetch.lock() {
+                            if g.len() >= 128 && !g.contains_key(&detail_key) {
+                                g.clear();
+                            }
+                            g.insert(detail_key, latest_review_ts);
+                        }
                         match self.api.fetch_pr_detail(repo_url, pr.number).await {
                             Ok(fresh_pr) => {
                                 if let Some(list) =
@@ -470,9 +536,12 @@ impl GithubReviewPoller {
                         None
                     };
                     let effective_pr = refreshed_pr.as_ref().unwrap_or(pr);
-                    let issue_comments = self
-                        .fetch_pr_issue_comments_cached(repo_url, pr.number)
-                        .await;
+                    let issue_comments = if in_bg {
+                        self.cached_reviews_and_comments(repo_url, pr.number).await.1
+                    } else {
+                        self.fetch_pr_issue_comments_cached(repo_url, pr.number)
+                            .await
+                    };
                     let entry = build_authored_review_entry_with_comments(
                         repo_url,
                         effective_pr,
@@ -579,7 +648,12 @@ impl GithubReviewPoller {
 
         // Fallback for authored PRs pushed beyond page 1 (top 30 open PRs) or briefly lagging
         // on GitHub's read replica right after Request Review: re-verify up to 5 missing PRs directly.
-        let prev_authored_snapshot = self.authored_reviews.read().await.clone();
+        // Skip while main window is in background to save API/CPU overhead.
+        let prev_authored_snapshot = if in_bg {
+            Vec::new()
+        } else {
+            self.authored_reviews.read().await.clone()
+        };
         let mut fallback_checked = 0usize;
         for prev in &prev_authored_snapshot {
             let key = (prev.request.repo_url.to_ascii_lowercase(), prev.request.pr_number);

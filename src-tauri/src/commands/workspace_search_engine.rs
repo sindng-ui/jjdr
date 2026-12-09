@@ -3,21 +3,31 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use regex::Regex;
 use serde::Serialize;
 
 use crate::commands::files::looks_binary;
 use crate::commands::workspace_search::{parse_git_grep_line, truncate_preview_line, WorkspaceTextMatch};
+use crate::git::inspect::run_git_with_semaphore;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MAX_MATCHES_PER_FILE: usize = 40;
 const PARALLEL_WORKERS: usize = 4;
+pub(crate) const MAX_SEARCH_LINE_BYTES: usize = 64 * 1024;
+const MAX_DIFF_GUTTER_CACHE: usize = 16;
 
-static HAS_RIPGREP: OnceLock<bool> = OnceLock::new();
+static HAS_RIPGREP: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+static DIFF_GUTTER_GEN: AtomicU64 = AtomicU64::new(0);
+static DIFF_GUTTER_CACHE: OnceLock<Mutex<Vec<(String, u64, FileDiffGutterResult)>>> =
+    OnceLock::new();
+
+fn diff_gutter_cache() -> &'static Mutex<Vec<(String, u64, FileDiffGutterResult)>> {
+    DIFF_GUTTER_CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(MAX_DIFF_GUTTER_CACHE)))
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextLineItem {
@@ -40,17 +50,59 @@ pub struct FileDiffGutterResult {
     pub is_untracked: bool,
 }
 
-pub fn has_ripgrep() -> bool {
-    *HAS_RIPGREP.get_or_init(|| {
-        let mut cmd = std::process::Command::new("rg");
-        cmd.arg("--version");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
+pub async fn has_ripgrep_async() -> bool {
+    *HAS_RIPGREP
+        .get_or_init(|| async {
+            let mut cmd = tokio::process::Command::new("rg");
+            cmd.arg("--version")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            #[cfg(windows)]
+            {
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            tokio::time::timeout(Duration::from_secs(2), cmd.status())
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .is_some_and(|s| s.success())
+        })
+        .await
+}
+
+/// Read a single line from an async BufReader capped at `max_bytes` (draining any excess until `\n`).
+pub(crate) async fn read_line_capped_async<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    use tokio::io::AsyncBufReadExt;
+    buf.clear();
+    let mut total = 0usize;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(total);
         }
-        cmd.output().map(|o| o.status.success()).unwrap_or(false)
-    })
+        if let Some(nl) = available.iter().position(|&b| b == b'\n') {
+            let take_len = nl + 1;
+            let room = max_bytes.saturating_sub(buf.len());
+            if room > 0 {
+                buf.extend_from_slice(&available[..take_len.min(room)]);
+            }
+            reader.consume(take_len);
+            total += take_len;
+            return Ok(total);
+        }
+        let len = available.len();
+        let room = max_bytes.saturating_sub(buf.len());
+        if room > 0 {
+            buf.extend_from_slice(&available[..len.min(room)]);
+        }
+        reader.consume(len);
+        total += len;
+    }
 }
 
 pub fn parse_glob_list(raw: Option<&str>) -> Vec<String> {
@@ -130,14 +182,19 @@ pub fn path_passes_globs(rel_path: &str, includes: &[Regex], excludes: &[Regex])
     true
 }
 
-/// Fast single-line comment / string literal filter for `code_only` search mode.
+/// Fast single-line comment / string literal filter for `code_only` search mode (0-alloc).
 pub fn is_line_match_code_only(line: &str, col_chars: usize, rel_path: &str) -> bool {
     let trimmed = line.trim_start();
     if trimmed.is_empty() {
         return false;
     }
-    let ext = rel_path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    let is_hash_comment_lang = matches!(ext.as_str(), "py" | "pyi" | "sh" | "yaml" | "yml" | "toml");
+    let ext = rel_path.rsplit('.').next().unwrap_or("");
+    let is_hash_comment_lang = ext.eq_ignore_ascii_case("py")
+        || ext.eq_ignore_ascii_case("pyi")
+        || ext.eq_ignore_ascii_case("sh")
+        || ext.eq_ignore_ascii_case("yaml")
+        || ext.eq_ignore_ascii_case("yml")
+        || ext.eq_ignore_ascii_case("toml");
     if is_hash_comment_lang {
         if trimmed.starts_with('#') {
             return false;
@@ -146,33 +203,25 @@ pub fn is_line_match_code_only(line: &str, col_chars: usize, rel_path: &str) -> 
         return false;
     }
 
-    // Walk prefix up to `col_chars` to detect inline comment or string literal
+    // Walk prefix up to `col_chars` without allocating a `Vec<char>`
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
-    let chars: Vec<char> = line.chars().collect();
-    let limit = col_chars.min(chars.len());
-    let mut i = 0;
-    while i < limit {
-        let c = chars[i];
+    let mut iter = line.chars().take(col_chars).peekable();
+    while let Some(c) = iter.next() {
         if escaped {
             escaped = false;
-            i += 1;
             continue;
         }
         if c == '\\' && (in_single || in_double) {
             escaped = true;
-            i += 1;
             continue;
         }
         if !in_single && !in_double {
             if is_hash_comment_lang && c == '#' {
                 return false;
             }
-            if !is_hash_comment_lang && c == '/' && chars.get(i + 1) == Some(&'/') {
-                return false;
-            }
-            if !is_hash_comment_lang && c == '/' && chars.get(i + 1) == Some(&'*') {
+            if !is_hash_comment_lang && c == '/' && matches!(iter.peek(), Some('/' | '*')) {
                 return false;
             }
             if c == '"' {
@@ -185,36 +234,24 @@ pub fn is_line_match_code_only(line: &str, col_chars: usize, rel_path: &str) -> 
         } else if in_single && c == '\'' {
             in_single = false;
         }
-        i += 1;
     }
     !in_single && !in_double
 }
 
-fn run_git_sync(root: &str, args: &[&str]) -> Vec<String> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.current_dir(root).args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let Ok(out) = cmd.output() else {
+/// Collect modified & untracked files in a worktree via shared `Semaphore(4)` (single `git status` call).
+pub async fn collect_git_diff_files_async(root: &str) -> Vec<String> {
+    let Ok(stdout) = run_git_with_semaphore(
+        Path::new(root),
+        &["-c", "core.quotepath=false", "status", "--porcelain", "-uall"],
+        Duration::from_secs(5),
+    )
+    .await
+    else {
         return Vec::new();
     };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
-}
-
-/// Collect modified, untracked, and recent-commit files in a worktree for `git_diff` scope or Quick Open.
-pub fn collect_git_diff_files(root: &str) -> Vec<String> {
     let mut set = std::collections::BTreeSet::new();
-    for line in run_git_sync(root, &["-c", "core.quotepath=false", "status", "--porcelain", "-uall"]) {
+    for line in stdout.lines() {
+        let line = line.trim_end_matches('\r');
         if line.len() < 4 {
             continue;
         }
@@ -226,12 +263,6 @@ pub fn collect_git_diff_files(root: &str) -> Vec<String> {
         let path_part = raw.rsplit(" -> ").next().unwrap_or(raw).replace('\\', "/");
         if !path_part.is_empty() {
             set.insert(path_part);
-        }
-    }
-    for line in run_git_sync(root, &["-c", "core.quotepath=false", "diff", "--name-only", "HEAD"]) {
-        let rel = line.trim().trim_matches('"').replace('\\', "/");
-        if !rel.is_empty() {
-            set.insert(rel);
         }
     }
     set.into_iter().collect()
@@ -253,10 +284,16 @@ pub async fn run_ripgrep_search(
     mut cancel_rx: tokio::sync::watch::Receiver<u64>,
 ) -> Option<(Vec<WorkspaceTextMatch>, bool)> {
     use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
+    use tokio::io::BufReader as AsyncBufReader;
 
-    if !has_ripgrep() || gen_counter.load(Ordering::SeqCst) != my_gen {
+    if gen_counter.load(Ordering::SeqCst) != my_gen {
+        return Some((Vec::new(), false));
+    }
+    if !has_ripgrep_async().await {
         return None;
+    }
+    if gen_counter.load(Ordering::SeqCst) != my_gen {
+        return Some((Vec::new(), false));
     }
 
     let mut cmd = tokio::process::Command::new("rg");
@@ -335,7 +372,7 @@ pub async fn run_ripgrep_search(
                 let _ = child.kill().await;
                 break;
             }
-            read_res = reader.read_until(b'\n', &mut buf) => {
+            read_res = read_line_capped_async(&mut reader, &mut buf, MAX_SEARCH_LINE_BYTES) => {
                 match read_res {
                     Ok(0) => break,
                     Ok(_) => {
@@ -442,6 +479,12 @@ pub fn run_parallel_rust_search(
                     let text = String::from_utf8_lossy(&bytes);
                     let mut per_file = 0usize;
                     for (idx, line) in text.lines().enumerate() {
+                        if idx & 255 == 0
+                            && (gen_counter.load(Ordering::Relaxed) != my_gen
+                                || found_ref.load(Ordering::Relaxed) >= max_matches)
+                        {
+                            break;
+                        }
                         if let Some(m) = re.find(line) {
                             let col = line[..m.start()].chars().count().min(u16::MAX as usize) as u16;
                             if code_only && !is_line_match_code_only(line, col as usize, rel) {
@@ -511,20 +554,26 @@ pub fn read_file_context_lines_blocking(
         });
     }
     let file = File::open(abs_path).map_err(|e| format!("Failed to open file: {}", e))?;
-    let reader = BufReader::new(file);
+    let mut reader = BufReader::new(file);
     let mut lines = Vec::with_capacity((rad as usize * 2) + 2);
-    for (idx, line_res) in reader.lines().enumerate() {
-        let ln = (idx + 1) as u32;
+    let mut raw_buf = Vec::with_capacity(256);
+    let mut ln: u32 = 0;
+    loop {
+        raw_buf.clear();
+        let n = reader.read_until(b'\n', &mut raw_buf).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        ln += 1;
         if ln > end_line {
             break;
         }
         if ln >= start_line {
-            if let Ok(text) = line_res {
-                lines.push(ContextLineItem {
-                    line: ln,
-                    text: truncate_preview_line(&text),
-                });
-            }
+            let text = String::from_utf8_lossy(&raw_buf);
+            lines.push(ContextLineItem {
+                line: ln,
+                text: truncate_preview_line(&text),
+            });
         }
     }
     let actual_end = lines.last().map(|l| l.line).unwrap_or(start_line);
@@ -536,26 +585,87 @@ pub fn read_file_context_lines_blocking(
     })
 }
 
-/// Compute lightweight Git Diff gutter line ranges for a single file via `git diff -U0`.
-pub fn compute_file_diff_gutter_blocking(root_path: &str, rel_path: &str) -> FileDiffGutterResult {
+/// Compute lightweight Git Diff gutter line ranges for a single file via shared `Semaphore(4)`
+/// with monotonic generation cancellation and a 16-entry `(abs_path, mtime)` LRU cache.
+pub async fn compute_file_diff_gutter_async(root_path: &str, rel_path: &str) -> FileDiffGutterResult {
+    let my_gen = DIFF_GUTTER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let norm_rel = rel_path.replace('\\', "/");
-    let status_lines = run_git_sync(root_path, &["status", "--porcelain", "--", &norm_rel]);
-    if status_lines.iter().any(|l| l.starts_with("??")) {
+    let full = Path::new(root_path).join(&norm_rel);
+    let abs_key = full.to_string_lossy().to_string();
+    let mtime_secs = tokio::fs::metadata(&full)
+        .await
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    if let Ok(mut guard) = diff_gutter_cache().lock() {
+        if let Some(pos) = guard
+            .iter()
+            .position(|(k, mt, _)| k == &abs_key && *mt == mtime_secs)
+        {
+            let entry = guard.remove(pos);
+            let res = entry.2.clone();
+            guard.push(entry);
+            return res;
+        }
+    }
+
+    if DIFF_GUTTER_GEN.load(Ordering::SeqCst) != my_gen {
         return FileDiffGutterResult {
+            added: Vec::new(),
+            modified: Vec::new(),
+            is_untracked: false,
+        };
+    }
+
+    let root = Path::new(root_path);
+    let status_out = run_git_with_semaphore(
+        root,
+        &["status", "--porcelain", "--", &norm_rel],
+        Duration::from_secs(4),
+    )
+    .await
+    .unwrap_or_default();
+    if status_out.lines().any(|l| l.starts_with("??")) {
+        let res = FileDiffGutterResult {
             added: Vec::new(),
             modified: Vec::new(),
             is_untracked: true,
         };
+        if let Ok(mut guard) = diff_gutter_cache().lock() {
+            guard.retain(|(k, _, _)| k != &abs_key);
+            if guard.len() >= MAX_DIFF_GUTTER_CACHE {
+                guard.remove(0);
+            }
+            guard.push((abs_key, mtime_secs, res.clone()));
+        }
+        return res;
     }
 
-    let diff_lines = run_git_sync(root_path, &["diff", "-U0", "HEAD", "--", &norm_rel]);
+    if DIFF_GUTTER_GEN.load(Ordering::SeqCst) != my_gen {
+        return FileDiffGutterResult {
+            added: Vec::new(),
+            modified: Vec::new(),
+            is_untracked: false,
+        };
+    }
+
+    let diff_out = run_git_with_semaphore(
+        root,
+        &["diff", "-U0", "HEAD", "--", &norm_rel],
+        Duration::from_secs(4),
+    )
+    .await
+    .unwrap_or_default();
     let mut added = Vec::new();
     let mut modified = Vec::new();
-    for line in diff_lines {
+    for line in diff_out.lines() {
+        let line = line.trim_end_matches('\r');
         if !line.starts_with("@@ ") {
             continue;
         }
-        // Format: @@ -old_start[,old_count] +new_start[,new_count] @@
         let Some(plus_idx) = line.find('+') else {
             continue;
         };
@@ -587,9 +697,17 @@ pub fn compute_file_diff_gutter_blocking(root_path: &str, rel_path: &str) -> Fil
             modified.push((new_start, new_end));
         }
     }
-    FileDiffGutterResult {
+    let res = FileDiffGutterResult {
         added,
         modified,
         is_untracked: false,
+    };
+    if let Ok(mut guard) = diff_gutter_cache().lock() {
+        guard.retain(|(k, _, _)| k != &abs_key);
+        if guard.len() >= MAX_DIFF_GUTTER_CACHE {
+            guard.remove(0);
+        }
+        guard.push((abs_key, mtime_secs, res.clone()));
     }
+    res
 }

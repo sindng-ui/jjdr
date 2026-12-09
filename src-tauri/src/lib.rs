@@ -152,10 +152,9 @@ pub fn run() {
                         }
                         let effective_bg =
                             commands::window_bounds::report_main_window_focused(*focused);
-                        handle
-                            .state::<AppState>()
-                            .hub
-                            .set_main_in_background(effective_bg);
+                        let app_state = handle.state::<AppState>();
+                        app_state.hub.set_main_in_background(effective_bg);
+                        app_state.team_poller.set_main_in_background(effective_bg);
                         if !*focused {
                             commands::window_bounds::release_stuck_mouse_capture();
                         }
@@ -214,6 +213,17 @@ pub fn run() {
             gemini_bridge.start(hub.clone());
             team_poller.spawn_supervisor(app.handle().clone(), store.clone());
             auto_review.start_workers(app.handle().clone());
+            // Periodic idle janitor for SymbolIndexStore (15-min TTL; 0-cost instant return when empty)
+            let sym_for_janitor = app.state::<AppState>().symbol_index.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                interval.tick().await; // skip immediate first tick
+                loop {
+                    interval.tick().await;
+                    sym_for_janitor.evict_idle_projects(15 * 60 * 1000).await;
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

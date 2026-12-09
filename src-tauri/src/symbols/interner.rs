@@ -103,12 +103,39 @@ impl StringInterner {
         }
     }
 
+    /// Reconstruct from an ordered table WITHOUT building the reverse lookup map yet
+    /// (zero-copy fast path: `freeze_for_lookup` will populate only `symbol_name_ids`, saving ~40% peak RAM).
+    pub fn from_strings_lazy(mut strings: Vec<String>) -> Self {
+        if strings.is_empty() || !strings[0].is_empty() {
+            strings.insert(0, String::new());
+        }
+        let total_bytes: u64 = strings
+            .iter()
+            .map(|s| s.len() as u64 + std::mem::size_of::<String>() as u64)
+            .sum();
+        Self {
+            strings,
+            map: HashMap::new(),
+            strings_bytes: total_bytes,
+            map_bytes: 0,
+        }
+    }
+
     /// Reclaim ~40% RAM after indexing by retaining ONLY symbol-name IDs in `self.map`
     /// (dropping 20k+ file path & scope duplicates from the reverse lookup hash map)
     /// and shrinking internal capacities to fit.
     pub fn freeze_for_lookup(&mut self, keep_ids: &HashSet<u32>) {
         self.strings.shrink_to_fit();
-        self.map.retain(|_, id| keep_ids.contains(id));
+        if self.map.is_empty() && !keep_ids.is_empty() {
+            self.map.reserve(keep_ids.len());
+            for &id in keep_ids {
+                if let Some(s) = self.strings.get(id as usize) {
+                    self.map.insert(s.clone(), id);
+                }
+            }
+        } else {
+            self.map.retain(|_, id| keep_ids.contains(id));
+        }
         self.map.shrink_to_fit();
         self.map_bytes = self
             .map

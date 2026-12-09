@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ListTree, Search, X } from "lucide-react";
 import type { OutlineSymbol, SymbolKind } from "../../../types/domain";
 
@@ -37,6 +38,7 @@ export const CodeOutlinePopover = React.memo(function CodeOutlinePopover({
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const navByKeyboardRef = useRef(false);
 
   useEffect(() => {
     requestAnimationFrame(() => inputRef.current?.focus());
@@ -51,23 +53,39 @@ export const CodeOutlinePopover = React.memo(function CodeOutlinePopover({
     });
   }, [symbols, query]);
 
+  const useVirt = filtered.length > 100;
+  const virtualizer = useVirtualizer({
+    count: useVirt ? filtered.length : 0,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => 30,
+    overscan: 10,
+  });
+
   useEffect(() => {
     setActiveIdx(0);
   }, [query, symbols]);
 
   useEffect(() => {
+    if (!navByKeyboardRef.current) return;
+    navByKeyboardRef.current = false;
+    if (useVirt) {
+      virtualizer.scrollToIndex(activeIdx, { align: "auto" });
+      return;
+    }
     const el = listRef.current?.querySelector<HTMLElement>(
       `[data-outline-idx="${activeIdx}"]`
     );
     el?.scrollIntoView({ block: "nearest" });
-  }, [activeIdx]);
+  }, [activeIdx, useVirt, virtualizer]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
+      navByKeyboardRef.current = true;
       setActiveIdx((i) => Math.min(i + 1, Math.max(0, filtered.length - 1)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      navByKeyboardRef.current = true;
       setActiveIdx((i) => Math.max(0, i - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
@@ -141,6 +159,63 @@ export const CodeOutlinePopover = React.memo(function CodeOutlinePopover({
               {symbols.length === 0
                 ? "이 파일에서 추출된 심볼이 없습니다. (C#/C++/TS/JS/Rust 지원)"
                 : "일치하는 심볼이 없습니다."}
+            </div>
+          ) : useVirt ? (
+            <div
+              style={{
+                height: `${virtualizer.getTotalSize()}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {virtualizer.getVirtualItems().map((vRow) => {
+                const idx = vRow.index;
+                const sym = filtered[idx];
+                const active = idx === activeIdx;
+                const color = KIND_COLOR[sym.kind] ?? "#93c5fd";
+                return (
+                  <button
+                    key={`${sym.name}:${sym.line}:${idx}`}
+                    type="button"
+                    data-outline-idx={idx}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => {
+                      onJumpLine(sym.line);
+                      onClose();
+                    }}
+                    className="w-full text-left px-4 py-1.5 flex items-center justify-between gap-2 cursor-pointer"
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      height: `${vRow.size}px`,
+                      transform: `translateY(${vRow.start}px)`,
+                      background: active ? "var(--accent-soft)" : "transparent",
+                    }}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="text-[10px] font-mono-code font-bold px-1.5 py-0.5 rounded shrink-0"
+                        style={{ background: "var(--pill-bg)", color }}
+                      >
+                        {sym.kind}
+                      </span>
+                      <span
+                        className="text-xs font-mono-code truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {sym.scope ? `${sym.scope}.${sym.name}` : sym.name}
+                      </span>
+                    </div>
+                    <span
+                      className="text-[11px] font-mono-code tabular-nums shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      :{sym.line}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           ) : (
             filtered.map((sym, idx) => {

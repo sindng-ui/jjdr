@@ -339,11 +339,17 @@ export interface UiStoreState {
   }) => void;
   pendingAutoRerequests: Record<string, PendingAutoRerequest>;
   upsertPendingAutoRerequest: (item: PendingAutoRerequest) => void;
+  upsertPendingAutoRerequests: (items: PendingAutoRerequest[]) => void;
   updatePendingAutoRerequest: (
     id: string,
     patch: Partial<PendingAutoRerequest>
   ) => void;
+  updatePendingAutoRerequests: (
+    ids: string[],
+    patch: Partial<PendingAutoRerequest>
+  ) => void;
   removePendingAutoRerequest: (id: string) => void;
+  removePendingAutoRerequests: (ids: string[]) => void;
   exitingWorktreePaths: Record<string, true>;
   markWorktreesExiting: (normPaths: string[]) => void;
   clearWorktreesExiting: (normPaths: string[]) => void;

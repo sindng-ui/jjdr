@@ -357,6 +357,7 @@ impl TerminalStateHub {
             engine.apply_user_prompt_submitted(&map, addr, ts)
         };
         if matched {
+            self.mark_preview_force_recheck(addr);
             self.schedule_delayed_preview(addr.to_string(), 1500);
         }
     }
@@ -386,9 +387,11 @@ impl TerminalStateHub {
         let outcome = {
             let mut map = self.terminals.write().await;
             let mut engine = self.gemini_state.write().await;
-            engine.apply_screen_fallback_preparsed(&mut map, addr, tail_hash, analysis, now)
+            engine.apply_screen_fallback_preparsed_with_recheck(
+                &mut map, addr, tail_hash, analysis, now,
+            )
         };
-        if let Some((matched_addr, should_preview)) = outcome {
+        if let Some((matched_addr, should_preview)) = outcome.transition {
             self.dirty_terminals
                 .write()
                 .await
@@ -397,6 +400,9 @@ impl TerminalStateHub {
             if should_preview {
                 self.request_preview_urgent(matched_addr);
             }
+        } else if let Some(delay_ms) = outcome.recheck_after_ms {
+            self.mark_preview_force_recheck(addr);
+            self.schedule_delayed_preview(addr.to_string(), delay_ms);
         }
     }
 
@@ -516,102 +522,117 @@ impl TerminalStateHub {
             if let Some(terms_val) = val.get_mut("terminals").map(Value::take) {
                 if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val) {
                     let sync_tick = self.sync_cycle_counter.fetch_add(1, Ordering::Relaxed);
-                    let mut map = self.terminals.write().await;
-                    let mut dirty = self.dirty_terminals.write().await;
-                    let mut engine = self.gemini_state.write().await;
-                    let now = now_ms();
-                    let mut live_set = HashSet::new();
-                    {
-                        // Acquire read guards once outside the loop (eliminates O(N) async lock churn)
-                        let codex_guard = self.codex_state.read().await;
-                        let previews_guard = self.previews.read().await;
-                        for mut t in terms {
-                            let addr = t.address.clone();
-                            let is_live = t.state == "live";
-                            live_set.insert(addr.clone());
-                            engine.observe_native_terminal(&mut t, now);
-                            codex_guard.overlay_terminal(&mut t);
-                            let changed = match map.get(&addr) {
-                                Some(prev) => {
-                                    prev.state != t.state
-                                        || prev.turn != t.turn
-                                        || prev.status_ms != t.status_ms
-                                        || prev.title != t.title
-                                        || prev.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
-                                            != t.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                    let mut preview_targets: Vec<String> = Vec::new();
+                    let should_notify = {
+                        let mut map = self.terminals.write().await;
+                        let mut dirty = self.dirty_terminals.write().await;
+                        let mut engine = self.gemini_state.write().await;
+                        let now = now_ms();
+                        let mut live_set = HashSet::new();
+                        {
+                            // Acquire read guards once outside the loop (eliminates O(N) async lock churn)
+                            let codex_guard = self.codex_state.read().await;
+                            let previews_guard = self.previews.read().await;
+                            for mut t in terms {
+                                let addr = t.address.clone();
+                                let is_live = t.state == "live";
+                                live_set.insert(addr.clone());
+                                engine.observe_native_terminal(&mut t, now);
+                                codex_guard.overlay_terminal(&mut t);
+                                let changed = match map.get(&addr) {
+                                    Some(prev) => {
+                                        prev.state != t.state
+                                            || prev.turn != t.turn
+                                            || prev.status_ms != t.status_ms
+                                            || prev.title != t.title
+                                            || prev.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                                                != t.status.as_ref().map(|s| (&s.state, &s.kind, &s.msg))
+                                    }
+                                    None => true,
+                                };
+                                let has_preview = previews_guard.contains_key(&addr);
+                                let is_working =
+                                    t.status.as_ref().map(|s| s.state.as_str()) == Some("working");
+                                let is_blocked =
+                                    t.status.as_ref().map(|s| s.state.as_str()) == Some("blocked");
+                                let is_idle_or_none = t
+                                    .status
+                                    .as_ref()
+                                    .map(|s| s.state.is_empty() || s.state == "idle")
+                                    .unwrap_or(true);
+                                let idle_backoff_due = !has_preview || (sync_tick % 4 == 0);
+                                let needs_gemini_screen_check = is_live
+                                    && is_gemini_terminal(&t)
+                                    && (is_blocked
+                                        || (is_idle_or_none
+                                            && (!engine.has_hook_authority(&addr) || idle_backoff_due))
+                                        || (!engine.has_hook_authority(&addr)
+                                            && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
+                                let needs_codex_screen_check = is_live
+                                    && is_codex_terminal(&t)
+                                    && (is_working
+                                        || is_blocked
+                                        || (is_idle_or_none && (!has_preview || sync_tick % 3 == 0)));
+                                map.insert(addr.clone(), t);
+                                if changed {
+                                    dirty.insert(addr.clone());
                                 }
-                                None => true,
-                            };
-                            let has_preview = previews_guard.contains_key(&addr);
-                            let is_working =
-                                t.status.as_ref().map(|s| s.state.as_str()) == Some("working");
-                            let is_blocked =
-                                t.status.as_ref().map(|s| s.state.as_str()) == Some("blocked");
-                            let is_idle_or_none = t
-                                .status
-                                .as_ref()
-                                .map(|s| s.state.is_empty() || s.state == "idle")
-                                .unwrap_or(true);
-                            let idle_backoff_due = !has_preview || (sync_tick % 4 == 0);
-                            let needs_gemini_screen_check = is_live
-                                && is_gemini_terminal(&t)
-                                && (is_blocked
-                                    || (is_idle_or_none
-                                        && (!engine.has_hook_authority(&addr) || idle_backoff_due))
-                                    || (!engine.has_hook_authority(&addr)
-                                        && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
-                            let needs_codex_screen_check = is_live
-                                && is_codex_terminal(&t)
-                                && (is_working
-                                    || is_blocked
-                                    || (is_idle_or_none && (!has_preview || sync_tick % 3 == 0)));
-                            map.insert(addr.clone(), t);
-                            if changed {
+                                if is_live
+                                    && (changed
+                                        || is_working
+                                        || !has_preview
+                                        || needs_gemini_screen_check
+                                        || needs_codex_screen_check)
+                                {
+                                    preview_targets.push(addr);
+                                }
+                            }
+                        }
+                        // Mark previously-live terminals that disappeared from live list as finished
+                        for (addr, prev) in map.iter_mut() {
+                            if prev.state == "live" && !live_set.contains(addr) {
+                                prev.state = "finished".to_string();
+                                if prev.finished_ms.is_none() {
+                                    prev.finished_ms = Some(now);
+                                }
                                 dirty.insert(addr.clone());
                             }
-                            if is_live
-                                && (changed
-                                    || is_working
-                                    || !has_preview
-                                    || needs_gemini_screen_check
-                                    || needs_codex_screen_check)
-                            {
-                                self.request_preview(addr);
-                            }
                         }
-                    }
-                    // Mark previously-live terminals that disappeared from live list as finished
-                    for (addr, prev) in map.iter_mut() {
-                        if prev.state == "live" && !live_set.contains(addr) {
-                            prev.state = "finished".to_string();
-                            if prev.finished_ms.is_none() {
-                                prev.finished_ms = Some(now);
+                        // Only acquire eviction write locks when expired finished terminals actually exist
+                        let has_expired = map.values().any(|t| {
+                            t.state != "live"
+                                && t.finished_ms
+                                    .map(|ms| now.saturating_sub(ms) >= FINISHED_TERMINAL_RETENTION_MS)
+                                    .unwrap_or(false)
+                        });
+                        let evicted = if has_expired {
+                            let mut prev_map = self.previews.write().await;
+                            let mut codex_guard = self.codex_state.write().await;
+                            let mut removed = self.removed_terminals.write().await;
+                            let cnt = evict_expired_finished_in_maps(
+                                &mut map,
+                                &mut prev_map,
+                                &mut engine,
+                                &mut codex_guard,
+                                &mut dirty,
+                                &mut removed,
+                                now,
+                            );
+                            if cnt > 0 {
+                                if let Ok(mut fr) = self.force_recheck_previews.lock() {
+                                    fr.retain(|a| map.contains_key(a));
+                                }
                             }
-                            dirty.insert(addr.clone());
-                        }
-                    }
-                    // Evict terminals that have been `finished` longer than retention window
-                    let evicted = {
-                        let mut prev_map = self.previews.write().await;
-                        let mut codex_guard = self.codex_state.write().await;
-                        let mut removed = self.removed_terminals.write().await;
-                        let cnt = evict_expired_finished_in_maps(
-                            &mut map,
-                            &mut prev_map,
-                            &mut engine,
-                            &mut codex_guard,
-                            &mut dirty,
-                            &mut removed,
-                            now,
-                        );
-                        if cnt > 0 {
-                            if let Ok(mut fr) = self.force_recheck_previews.lock() {
-                                fr.retain(|a| map.contains_key(a));
-                            }
-                        }
-                        cnt
+                            cnt
+                        } else {
+                            0
+                        };
+                        evicted > 0 || !dirty.is_empty()
                     };
-                    if evicted > 0 || !dirty.is_empty() {
+                    for addr in preview_targets {
+                        self.request_preview(addr);
+                    }
+                    if should_notify {
                         self.notify_dirty();
                     }
                 }

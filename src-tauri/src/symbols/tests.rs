@@ -428,3 +428,14 @@ fn workspace_symbol_fuzzy_scoring_ranks_camelcase_and_prefix() {
     assert!(camel > 0);
     assert!(miss.is_none());
 }
+
+#[tokio::test]
+async fn symbol_store_evict_idle_projects_is_zero_cost_when_empty() {
+    let tmp = std::env::temp_dir().join("jjdr_sym_idle_evict_test");
+    let store = crate::symbols::store::SymbolIndexStore::new(&tmp);
+    let evicted = store.evict_idle_projects(0).await;
+    assert_eq!(evicted, 0);
+    let stats = store.cache_stats().await;
+    assert_eq!(stats.ram_projects, 0);
+    assert_eq!(stats.ram_estimated_bytes, 0);
+}

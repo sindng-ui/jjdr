@@ -8,7 +8,7 @@ use tokio::task::JoinSet;
 
 /// Bound concurrent `git` inspection processes across all projects/worktrees so Windows
 /// process creation & Defender scanning never cause CPU/UI spikes.
-fn git_inspect_semaphore() -> Arc<Semaphore> {
+pub(crate) fn git_inspect_semaphore() -> Arc<Semaphore> {
     static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SEM.get_or_init(|| Arc::new(Semaphore::new(4))).clone()
 }

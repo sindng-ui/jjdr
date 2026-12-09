@@ -76,7 +76,7 @@ impl AutoReviewOrchestrator {
         // Step A: Create or reuse detached PR worktree (skip_bootstrap)
         let wt_path = if resume_existing_wt {
             if let Some(ref existing) = job.worktree_path {
-                if Path::new(existing).exists() {
+                if tokio::fs::try_exists(existing).await.unwrap_or(false) {
                     existing.clone()
                 } else {
                     match self.create_worktree_for_job(app, &mut job).await {
@@ -108,7 +108,7 @@ impl AutoReviewOrchestrator {
 
         // Prepare report path `.jjdr-review/pr-<N>.md`
         let report_dir = Path::new(&wt_path).join(".jjdr-review");
-        let _ = std::fs::create_dir_all(&report_dir);
+        let _ = tokio::fs::create_dir_all(&report_dir).await;
         let report_rel = format!(".jjdr-review/pr-{}.md", job.pr_number);
         let report_abs = report_dir
             .join(format!("pr-{}.md", job.pr_number))
@@ -159,7 +159,7 @@ impl AutoReviewOrchestrator {
         );
         let prompt_rel = format!(".jjdr-review/prompt-{}.md", job.pr_number);
         let prompt_abs = report_dir.join(format!("prompt-{}.md", job.pr_number));
-        let cli_prompt = match std::fs::write(&prompt_abs, &prompt) {
+        let cli_prompt = match tokio::fs::write(&prompt_abs, &prompt).await {
             Ok(()) => format!(
                 "Read {} and follow every instruction in it completely.",
                 prompt_rel
@@ -323,12 +323,14 @@ impl AutoReviewOrchestrator {
         self.enforce_auto_review_worktree_cap(app, 1, Some(&job.request_id))
             .await;
 
-        job.phase = AutoReviewJobPhase::CreatingWt;
-        job.updated_ms = Utc::now().timestamp_millis();
-        if let Ok(mut guard) = self.jobs.lock() {
-            guard.upsert(job.clone());
+        if job.phase != AutoReviewJobPhase::CreatingWt {
+            job.phase = AutoReviewJobPhase::CreatingWt;
+            job.updated_ms = Utc::now().timestamp_millis();
+            if let Ok(mut guard) = self.jobs.lock() {
+                guard.upsert(job.clone());
+            }
+            self.emit_jobs(app);
         }
-        self.emit_jobs(app);
 
         let short_id: String = job
             .request_id

@@ -92,12 +92,17 @@ pub fn build_authored_review_entry_with_comments(
             if login == author_id || !marker.includes_reviewer(&login) {
                 continue;
             }
-            let status = match rev.state.trim().to_ascii_uppercase().as_str() {
-                "APPROVED" => ReviewAssignmentStatus::Approved,
-                "CHANGES_REQUESTED" => ReviewAssignmentStatus::ChangesRequested,
-                "COMMENTED" => ReviewAssignmentStatus::Commented,
-                "DISMISSED" => ReviewAssignmentStatus::Dismissed,
-                _ => continue,
+            let state_trimmed = rev.state.trim();
+            let status = if state_trimmed.eq_ignore_ascii_case("APPROVED") {
+                ReviewAssignmentStatus::Approved
+            } else if state_trimmed.eq_ignore_ascii_case("CHANGES_REQUESTED") {
+                ReviewAssignmentStatus::ChangesRequested
+            } else if state_trimmed.eq_ignore_ascii_case("COMMENTED") {
+                ReviewAssignmentStatus::Commented
+            } else if state_trimmed.eq_ignore_ascii_case("DISMISSED") {
+                ReviewAssignmentStatus::Dismissed
+            } else {
+                continue;
             };
             let ts = rev
                 .submitted_at

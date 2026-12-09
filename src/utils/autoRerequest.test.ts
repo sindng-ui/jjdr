@@ -9,6 +9,9 @@ import {
   hasNewPushedCommit,
   makeAutoRerequestKey,
   normalizeReviewFixCandidates,
+  removePendingAutoRerequestsMap,
+  updatePendingAutoRerequestsMap,
+  upsertPendingAutoRerequestsMap,
   MAX_PENDING_AUTO_REREQUESTS,
   type PendingAutoRerequest,
 } from "./autoRerequest";
@@ -151,5 +154,41 @@ describe("autoRerequest utils", () => {
     ]);
     expect(groups).toHaveLength(2);
     expect(groups[0].map((g) => g.reviewerId)).toEqual(["alice", "bob"]);
+  });
+
+  it("batch map helpers preserve reference on no-op and update multiple entries in one pass", () => {
+    const empty: Record<string, PendingAutoRerequest> = {};
+    expect(upsertPendingAutoRerequestsMap(empty, [])).toBe(empty);
+    expect(updatePendingAutoRerequestsMap(empty, [], { state: "requesting" })).toBe(empty);
+    expect(removePendingAutoRerequestsMap(empty, ["missing"])).toBe(empty);
+
+    const now = Date.now();
+    const a: PendingAutoRerequest = {
+      id: "repo#1:alice",
+      repoUrl: "https://github.com/o/r",
+      prNumber: 1,
+      prUrl: "https://github.com/o/r/pull/1",
+      headBranch: "feat/x",
+      baseHeadSha: "sha1",
+      reviewerId: "alice",
+      terminalAddress: "t1",
+      worktreePath: "/wt1",
+      state: "waiting",
+      createdAtMs: now,
+    };
+    const b: PendingAutoRerequest = { ...a, id: "repo#1:bob", reviewerId: "bob" };
+    const afterUpsert = upsertPendingAutoRerequestsMap(empty, [a, b]);
+    expect(Object.keys(afterUpsert)).toEqual(["repo#1:alice", "repo#1:bob"]);
+
+    const afterUpdate = updatePendingAutoRerequestsMap(
+      afterUpsert,
+      ["repo#1:alice", "repo#1:bob"],
+      { state: "requesting" }
+    );
+    expect(afterUpdate["repo#1:alice"].state).toBe("requesting");
+    expect(afterUpdate["repo#1:bob"].state).toBe("requesting");
+
+    const afterRemove = removePendingAutoRerequestsMap(afterUpdate, ["repo#1:alice"]);
+    expect(Object.keys(afterRemove)).toEqual(["repo#1:bob"]);
   });
 });

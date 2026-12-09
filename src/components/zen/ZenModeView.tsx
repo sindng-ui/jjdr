@@ -103,6 +103,37 @@ const ZenChillBackdropCanvas = lazy(() =>
   }))
 );
 
+const runningWorktreeSigCache = new WeakMap<object, string>();
+
+function computeRunningWorktreeSig(
+  runningSessions: EnrichedSession[],
+  structureToken: object
+): string {
+  const cached = runningWorktreeSigCache.get(structureToken);
+  if (cached !== undefined) return cached;
+  if (runningSessions.length === 0) {
+    runningWorktreeSigCache.set(structureToken, "");
+    return "";
+  }
+  const entries = runningSessions.map((s) => ({
+    createdMs: s.terminal.created_ms ?? 0,
+    norm: normalizePath(s.worktreePath) || s.address,
+  }));
+  entries.sort(
+    (a, b) => a.createdMs - b.createdMs || a.norm.localeCompare(b.norm)
+  );
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const e of entries) {
+    if (seen.has(e.norm)) continue;
+    seen.add(e.norm);
+    keys.push(e.norm);
+  }
+  const sig = keys.join("\0");
+  runningWorktreeSigCache.set(structureToken, sig);
+  return sig;
+}
+
 export const ZenModeView = React.memo(function ZenModeView() {
   const zenModeTab = useUiStore((s) => s.zenModeTab);
   const needsYouSessions = useAppStore((s) => s.computed.byBucket.needs_you);
@@ -645,23 +676,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const showChillBackdrop = isAllClearStage && chillConfig.scene !== "none";
 
   const runningWorktreeSig = useMemo(() => {
-    if (!showChillBackdrop || runningSessions.length === 0) return "";
-    const sorted = [...runningSessions].sort(
-      (a, b) =>
-        (a.terminal.created_ms ?? 0) - (b.terminal.created_ms ?? 0) ||
-        (normalizePath(a.worktreePath) || a.address).localeCompare(
-          normalizePath(b.worktreePath) || b.address
-        )
+    if (!showChillBackdrop) return "";
+    return computeRunningWorktreeSig(
+      runningSessions,
+      useAppStore.getState().computedStructureToken
     );
-    const seen = new Set<string>();
-    const keys: string[] = [];
-    for (const s of sorted) {
-      const norm = normalizePath(s.worktreePath) || s.address;
-      if (seen.has(norm)) continue;
-      seen.add(norm);
-      keys.push(norm);
-    }
-    return keys.join("\0");
   }, [showChillBackdrop, runningSessions]);
 
   const handleOpenHeroDiff = useCallback(() => {

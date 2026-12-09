@@ -567,15 +567,22 @@ export function buildChillOutgoingSummary(
   const completedIds = new Set(
     partitioned.completed.map((r) => r.request.request_id)
   );
-  const items = sortOutgoingReviews(visibleAuthoredReviews).map((r) =>
-    toOutgoingItem(r, completedIds.has(r.request.request_id), myPrWorkingItems)
-  );
-  const active = partitioned.active.map((r) =>
-    toOutgoingItem(r, false, myPrWorkingItems)
-  );
-  const completed = partitioned.completed.map((r) =>
-    toOutgoingItem(r, true, myPrWorkingItems)
-  );
+  const itemById = new Map<string, ChillOutgoingSummaryItem>();
+  const items = sortOutgoingReviews(visibleAuthoredReviews).map((r) => {
+    const item = toOutgoingItem(
+      r,
+      completedIds.has(r.request.request_id),
+      myPrWorkingItems
+    );
+    itemById.set(r.request.request_id, item);
+    return item;
+  });
+  const active = partitioned.active
+    .map((r) => itemById.get(r.request.request_id))
+    .filter((it): it is ChillOutgoingSummaryItem => Boolean(it));
+  const completed = partitioned.completed
+    .map((r) => itemById.get(r.request.request_id))
+    .filter((it): it is ChillOutgoingSummaryItem => Boolean(it));
   const attentionCount = items.filter((item) => item.hasAttention).length;
 
   return {

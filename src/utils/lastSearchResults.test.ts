@@ -18,8 +18,8 @@ describe("lastSearchResults", () => {
       rootPath: "C:/repo",
       branch: "main",
       matches: [
-        { relative_path: "a.ts", line: 10, col: 2, line_text: "foo()" },
-        { relative_path: "b.ts", line: 20, col: 4, line_text: "bar(foo)" },
+        { relative_path: "a.ts", line: 10, col: 2 },
+        { relative_path: "b.ts", line: 20, col: 4 },
       ],
     });
 

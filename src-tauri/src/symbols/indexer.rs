@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use crate::git::inspect::run_git_with_semaphore;
 use crate::store::file_index::scan_directory_files;
 use crate::symbols::cache::{load_disk_cache, save_disk_cache};
 use crate::symbols::interner::StringInterner;
@@ -15,9 +16,6 @@ use crate::symbols::types::{
     CompactSymbol, FileMetaEntry, IncludeResolveResult, OutlineSymbol, RawSymbol,
     SymbolIndexProgress, FLAG_IS_DEFINITION, FLAG_IS_PARTIAL,
 };
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Throttle background crawler: parse 32 files, then yield 6ms to protect Windows Defender / disk I/O.
 const PARSE_BATCH_SIZE: usize = 32;
@@ -111,40 +109,41 @@ pub async fn resolve_include_file(
         return None;
     }
     let all_files = scan_directory_files(&root_path).await.unwrap_or_default();
-    let suffix = format!("/{}", cleaned.to_ascii_lowercase());
-    let exact = cleaned.to_ascii_lowercase();
-    let root = Path::new(&root_path);
-    for rel in all_files {
-        let lower = rel.to_ascii_lowercase();
-        if lower == exact || lower.ends_with(&suffix) {
-            let abs = root.join(&rel);
-            if abs.is_file() {
-                return Some(IncludeResolveResult {
-                    relative_path: rel,
-                    absolute_path: abs.to_string_lossy().to_string(),
-                });
+    let root_fb = root_path.clone();
+    tokio::task::spawn_blocking(move || {
+        let suffix = format!("/{}", cleaned.to_ascii_lowercase());
+        let exact = cleaned.to_ascii_lowercase();
+        let root = Path::new(&root_fb);
+        for rel in all_files {
+            let lower = rel.to_ascii_lowercase();
+            if lower == exact || lower.ends_with(&suffix) {
+                let abs = root.join(&rel);
+                if abs.is_file() {
+                    return Some(IncludeResolveResult {
+                        relative_path: rel,
+                        absolute_path: abs.to_string_lossy().to_string(),
+                    });
+                }
             }
         }
-    }
-    None
+        None
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Resolve an `#include`, TS/JS `import`, Rust `mod`/`use`, or Python `import`/`from` target to a workspace file.
+/// Tries direct relative/extension path resolution FIRST (0 git calls) before falling back to repo scan.
 pub async fn resolve_import_or_include_file(
     root_path: String,
     current_rel_path: String,
     target: String,
 ) -> Option<IncludeResolveResult> {
-    if let Some(direct) =
-        resolve_include_file(root_path.clone(), current_rel_path.clone(), target.clone()).await
-    {
-        return Some(direct);
-    }
-
     let root_clone = root_path.clone();
     let cur_clone = current_rel_path.clone();
     let target_clone = target.clone();
-    tokio::task::spawn_blocking(move || {
+    let direct = tokio::task::spawn_blocking(move || {
         let root = Path::new(&root_clone);
         let cur_dir = Path::new(&cur_clone).parent().unwrap_or(Path::new(""));
         let trimmed = target_clone
@@ -223,7 +222,13 @@ pub async fn resolve_import_or_include_file(
     })
     .await
     .ok()
-    .flatten()
+    .flatten();
+
+    if direct.is_some() {
+        return direct;
+    }
+
+    resolve_include_file(root_path, current_rel_path, target).await
 }
 
 /// Resolve C/C++ header <-> source companion file (Alt+O).
@@ -278,28 +283,34 @@ pub async fn resolve_companion_file(
         _ => return None,
     };
     let all_files = scan_directory_files(&root_path).await.unwrap_or_default();
-    let root = Path::new(&root_path);
-    for rel in all_files {
-        let rp = Path::new(&rel);
-        let Some(r_stem) = rp.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let Some(r_ext) = rp.extension().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if r_stem.eq_ignore_ascii_case(&stem_lower)
-            && target_exts.iter().any(|te| r_ext.eq_ignore_ascii_case(te))
-        {
-            let abs = root.join(&rel);
-            if abs.is_file() {
-                return Some(IncludeResolveResult {
-                    relative_path: rel,
-                    absolute_path: abs.to_string_lossy().to_string(),
-                });
+    let root_fb = root_path.clone();
+    tokio::task::spawn_blocking(move || {
+        let root = Path::new(&root_fb);
+        for rel in all_files {
+            let rp = Path::new(&rel);
+            let Some(r_stem) = rp.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Some(r_ext) = rp.extension().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if r_stem.eq_ignore_ascii_case(&stem_lower)
+                && target_exts.iter().any(|te| r_ext.eq_ignore_ascii_case(te))
+            {
+                let abs = root.join(&rel);
+                if abs.is_file() {
+                    return Some(IncludeResolveResult {
+                        relative_path: rel,
+                        absolute_path: abs.to_string_lossy().to_string(),
+                    });
+                }
             }
         }
-    }
-    None
+        None
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn file_mtime_and_size(path: &Path) -> Option<(u64, u64)> {
@@ -345,27 +356,28 @@ pub(crate) fn build_project_index_blocking(
     // 2. Load incremental disk cache if available
     let cached = load_disk_cache(cache_path);
 
-    // Fast Zero-Copy Path: if 100% of files match cached (mtime, size) with zero additions/deletions,
-    // move `cached.interner` + `cached.symbols` directly into RAM (halves peak RAM & ~10x faster reload).
+    // Fast Zero-Copy Path: stat all source files once, reuse stat results on incremental fallback
+    let mut stat_cache: Vec<(String, Option<(u64, u64)>)> = Vec::with_capacity(source_files.len());
     if let Some(c) = cached {
         let mut all_unchanged = source_files.len() == c.files.len();
-        if all_unchanged {
-            for rel in &source_files {
-                if cancel_flag.load(Ordering::SeqCst) {
-                    return Err("Cancelled".into());
-                }
-                let full = root.join(rel);
-                match (file_mtime_and_size(&full), c.files.get(rel)) {
+        for rel in &source_files {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return Err("Cancelled".into());
+            }
+            let full = root.join(rel);
+            let st = file_mtime_and_size(&full);
+            if all_unchanged {
+                match (st, c.files.get(rel)) {
                     (Some((mtime, size)), Some(prev))
                         if size <= MAX_INDEXABLE_FILE_BYTES
                             && prev.mtime_secs == mtime
                             && prev.file_size == size => {}
                     _ => {
                         all_unchanged = false;
-                        break;
                     }
                 }
             }
+            stat_cache.push((rel.clone(), st));
         }
         if all_unchanged {
             let file_count = c.files.len();
@@ -382,12 +394,12 @@ pub(crate) fn build_project_index_blocking(
             });
         }
 
-        // Fall through to incremental rebuild reusing unchanged files
+        // Fall through to incremental rebuild reusing unchanged files & 1st-pass stat results
         return rebuild_index_incremental(
             project_id,
             repo_path,
             root,
-            source_files,
+            stat_cache,
             total_files,
             Some(c),
             cache_path,
@@ -397,11 +409,17 @@ pub(crate) fn build_project_index_blocking(
         );
     }
 
+    for rel in source_files {
+        let full = root.join(&rel);
+        let st = file_mtime_and_size(&full);
+        stat_cache.push((rel, st));
+    }
+
     rebuild_index_incremental(
         project_id,
         repo_path,
         root,
-        source_files,
+        stat_cache,
         total_files,
         None,
         cache_path,
@@ -416,7 +434,7 @@ fn rebuild_index_incremental(
     project_id: &str,
     repo_path: &str,
     root: &Path,
-    source_files: Vec<String>,
+    source_stats: Vec<(String, Option<(u64, u64)>)>,
     total_files: usize,
     cached: Option<crate::symbols::cache::LoadedDiskCache>,
     cache_path: &Path,
@@ -424,6 +442,7 @@ fn rebuild_index_incremental(
     on_progress: Option<ProgressCallback>,
     started: Instant,
 ) -> Result<BuildOutcome, String> {
+    let cached_file_count = cached.as_ref().map(|c| c.files.len()).unwrap_or(0);
     let mut cached_syms_by_file: HashMap<u32, Vec<CompactSymbol>> = HashMap::new();
     if let Some(ref c) = cached {
         for sym in &c.symbols {
@@ -439,12 +458,11 @@ fn rebuild_index_incremental(
     let mut reused_files = 0usize;
 
     // 3. Partition into cache-hit (0 disk reads!) vs dirty/new files
-    for rel in source_files {
+    for (rel, st_opt) in source_stats {
         if cancel_flag.load(Ordering::SeqCst) {
             return Err("Cancelled".into());
         }
-        let full = root.join(&rel);
-        let Some((mtime, size)) = file_mtime_and_size(&full) else {
+        let Some((mtime, size)) = st_opt else {
             continue;
         };
         if size > MAX_INDEXABLE_FILE_BYTES {
@@ -579,8 +597,9 @@ fn rebuild_index_incremental(
         return Err("Cancelled".into());
     }
 
-    // 5. Save updated disk cache if anything was newly parsed
-    if !from_cache && !files_meta.is_empty() {
+    // 5. Save updated disk cache if anything was newly parsed OR files were deleted (keeps fast-path intact)
+    let had_deletions = cached_file_count != files_meta.len();
+    if (!from_cache || had_deletions) && !files_meta.is_empty() {
         let _ = save_disk_cache(cache_path, &interner, &files_meta, &symbols);
     }
 
@@ -594,66 +613,60 @@ fn rebuild_index_incremental(
     })
 }
 
-fn run_git_lines(cwd: &str, args: &[&str]) -> Vec<String> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C").arg(cwd).args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let Ok(out) = cmd.output() else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(|l| l.trim_end_matches('\r').to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
+async fn run_git_lines_async(cwd: &str, args: &[&str]) -> Option<Vec<String>> {
+    let out = run_git_with_semaphore(Path::new(cwd), args, Duration::from_secs(5))
+        .await
+        .ok()?;
+    Some(
+        out.lines()
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
+    )
 }
 
-pub(crate) fn build_worktree_delta_blocking(
+pub(crate) async fn build_worktree_delta_async(
     repo_path: &str,
     worktree_path: &str,
 ) -> WorktreeSymbolDelta {
     let mut overridden = HashSet::new();
     let mut deleted = HashSet::new();
-    let mut symbols_by_name: HashMap<String, Vec<CandidateSymbol>> = HashMap::new();
 
-    // 1. Dirty / untracked files in worktree
-    for line in run_git_lines(worktree_path, &["status", "--porcelain", "-uall"]) {
-        if line.len() < 4 {
-            continue;
-        }
-        let status = &line[..2];
-        let raw_path = line[3..].trim().trim_matches('"');
-        let path_part = raw_path.rsplit(" -> ").next().unwrap_or(raw_path);
-        let rel = path_part.replace('\\', "/");
-        if status.contains('D') {
-            deleted.insert(rel);
-        } else {
-            overridden.insert(rel);
+    if let Some(status_lines) =
+        run_git_lines_async(worktree_path, &["status", "--porcelain", "-uall"]).await
+    {
+        for line in status_lines {
+            if line.len() < 4 {
+                continue;
+            }
+            let status = &line[..2];
+            let raw_path = line[3..].trim().trim_matches('"');
+            let path_part = raw_path.rsplit(" -> ").next().unwrap_or(raw_path);
+            let rel = path_part.replace('\\', "/");
+            if status.contains('D') {
+                deleted.insert(rel);
+            } else {
+                overridden.insert(rel);
+            }
         }
     }
 
-    // 2. Include all files differing between base repo HEAD and this worktree's HEAD
-    //    (fixes multi-commit worktree branches that previously only checked HEAD~1..HEAD).
-    let base_head = run_git_lines(repo_path, &["rev-parse", "HEAD"])
-        .into_iter()
-        .next();
+    // Only fall back to `HEAD~1..HEAD` if `base_head..HEAD` FAILED (None), NOT when 0 commits differ!
+    let base_head = run_git_lines_async(repo_path, &["rev-parse", "HEAD"])
+        .await
+        .and_then(|v| v.into_iter().next());
     let diff_lines = if let Some(ref sha) = base_head {
         let range = format!("{}..HEAD", sha);
-        let lines = run_git_lines(worktree_path, &["diff", "--name-status", &range]);
-        if lines.is_empty() {
-            run_git_lines(worktree_path, &["diff", "--name-status", "HEAD~1", "HEAD"])
-        } else {
-            lines
+        match run_git_lines_async(worktree_path, &["diff", "--name-status", &range]).await {
+            Some(lines) => lines,
+            None => run_git_lines_async(worktree_path, &["diff", "--name-status", "HEAD~1", "HEAD"])
+                .await
+                .unwrap_or_default(),
         }
     } else {
-        run_git_lines(worktree_path, &["diff", "--name-status", "HEAD~1", "HEAD"])
+        run_git_lines_async(worktree_path, &["diff", "--name-status", "HEAD~1", "HEAD"])
+            .await
+            .unwrap_or_default()
     };
     for line in diff_lines {
         let mut parts = line.split('\t');
@@ -671,61 +684,81 @@ pub(crate) fn build_worktree_delta_blocking(
         }
     }
 
-    let root = Path::new(worktree_path);
-    let mut parser = ReusableSymbolParser::new();
-    const MAX_WORKTREE_DELTA_FILES: usize = 500;
-    let mut parsed_count = 0usize;
-
-    for rel in &overridden {
-        if parsed_count >= MAX_WORKTREE_DELTA_FILES {
-            break;
-        }
-        let Some(lang) = detect_symbol_lang(rel) else {
-            continue;
+    if overridden.is_empty() {
+        return WorktreeSymbolDelta {
+            overridden_files: overridden,
+            deleted_files: deleted,
+            symbols_by_name: HashMap::new(),
+            updated_at: Instant::now(),
         };
-        let full = root.join(rel);
-        let Ok(meta) = std::fs::metadata(&full) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() > MAX_INDEXABLE_FILE_BYTES {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&full) else {
-            continue;
-        };
-        parsed_count += 1;
-        let parsed = parser.parse(lang, &bytes);
-        for RawSymbol {
-            name,
-            scope,
-            line,
-            end_line: _,
-            col,
-            kind,
-            is_definition,
-            is_partial,
-        } in parsed.symbols
-        {
-            symbols_by_name
-                .entry(name.clone())
-                .or_default()
-                .push(CandidateSymbol {
-                    name,
-                    scope,
-                    kind,
-                    relative_path: rel.clone(),
-                    line,
-                    col,
-                    is_definition,
-                    is_partial,
-                });
-        }
     }
 
-    WorktreeSymbolDelta {
-        overridden_files: overridden,
-        deleted_files: deleted,
-        symbols_by_name,
+    let wt_owned = worktree_path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let mut symbols_by_name: HashMap<String, Vec<CandidateSymbol>> = HashMap::new();
+        let root = Path::new(&wt_owned);
+        let mut parser = ReusableSymbolParser::new();
+        const MAX_WORKTREE_DELTA_FILES: usize = 500;
+        let mut parsed_count = 0usize;
+
+        for rel in &overridden {
+            if parsed_count >= MAX_WORKTREE_DELTA_FILES {
+                break;
+            }
+            let Some(lang) = detect_symbol_lang(rel) else {
+                continue;
+            };
+            let full = root.join(rel);
+            let Ok(meta) = std::fs::metadata(&full) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > MAX_INDEXABLE_FILE_BYTES {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&full) else {
+                continue;
+            };
+            parsed_count += 1;
+            let parsed = parser.parse(lang, &bytes);
+            for RawSymbol {
+                name,
+                scope,
+                line,
+                end_line: _,
+                col,
+                kind,
+                is_definition,
+                is_partial,
+            } in parsed.symbols
+            {
+                symbols_by_name
+                    .entry(name.clone())
+                    .or_default()
+                    .push(CandidateSymbol {
+                        name,
+                        scope,
+                        kind,
+                        relative_path: rel.clone(),
+                        line,
+                        col,
+                        is_definition,
+                        is_partial,
+                    });
+            }
+        }
+
+        WorktreeSymbolDelta {
+            overridden_files: overridden,
+            deleted_files: deleted,
+            symbols_by_name,
+            updated_at: Instant::now(),
+        }
+    })
+    .await
+    .unwrap_or_else(|_| WorktreeSymbolDelta {
+        overridden_files: HashSet::new(),
+        deleted_files: HashSet::new(),
+        symbols_by_name: HashMap::new(),
         updated_at: Instant::now(),
-    }
+    })
 }

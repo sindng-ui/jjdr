@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyViewportHtmlHighlight,
   buildCodeFindRegex,
+  compileWordHighlightRegex,
 } from "./codeLineHighlights";
 
 describe("codeLineHighlights", () => {
@@ -34,5 +35,14 @@ describe("codeLineHighlights", () => {
     const out = applyViewportHtmlHighlight(html, regex, null);
     expect(out).toContain('<span class="tok-kw">');
     expect(out).toContain('<mark class="jjdr-code-find-mark">span</mark>Name');
+  });
+
+  it("supports precompiled word highlight regex without recompiling per line", () => {
+    const html = '<span class="tok-id">player</span>.run();';
+    const wordRe = compileWordHighlightRegex("player");
+    expect(wordRe).not.toBeNull();
+    const out = applyViewportHtmlHighlight(html, null, "player", wordRe);
+    expect(out).toContain('<span class="jjdr-code-word-occ">player</span>');
+    expect(compileWordHighlightRegex("123bad")).toBeNull();
   });
 });

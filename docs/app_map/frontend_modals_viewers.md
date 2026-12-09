@@ -13,12 +13,14 @@
 | `src/components/modals/CommandPalette.tsx` | `Ctrl+K` 통합 커맨드 팔레트 (`Workspace Text / Regex Search` 진입 포함) | `CommandPalette` |
 | `src/components/modals/QuickFileModal.tsx` | `Ctrl+P`/`Ctrl+T` 옴니 빠른 파일·워크스페이스 심볼 검색 모달 (`#심볼`, `file:line:col`, `:line`, MRU/Dirty 빈 상태, 헤더 `?` 가이드) | `QuickFileModal` |
 | `src/components/modals/quickOpen/QuickOpenSymbolList.tsx` | `QuickFileModal` `#심볼` 모드 종류 필터(`전체`/`타입`/`함수`/`멤버`) 및 퍼지 심볼 목록 컴포넌트 (`React.memo`) | `QuickOpenSymbolList` |
+| `src/components/modals/quickOpen/QuickOpenFileList.tsx` | `QuickFileModal` 파일 검색 결과 목록 렌더러 (`React.memo`, 키보드 전용 스크롤) | `QuickOpenFileList` |
 | `src/components/modals/quickOpen/QuickOpenEmptyState.tsx` | `QuickFileModal` 빈 입력 시 현재 워크트리 Dirty 파일 + MRU 최근 파일 섹션 (`React.memo`) | `QuickOpenEmptyState` |
 | `src/components/modals/ShortcutGuideModal.tsx` | `React.lazy` Zero-Blur `z-[65]` 단축키 & 코드 탐색 요약 가이드 모달 (`Ctrl+/` · `?`, 실시간 검색, 4탭, 원클릭 바로 실행) | `ShortcutGuideModal` |
 | `src/components/modals/workspaceSearch/WorkspaceSearchFilterBar.tsx` | `WorkspaceSearchModal` Include/Exclude Glob·`Git Diff만`·`코드만` 필터 및 최근 검색어 히스토리 바 (`React.memo`) | `WorkspaceSearchFilterBar` |
 | `src/components/modals/workspaceSearch/WorkspaceSearchPreviewPane.tsx` | `WorkspaceSearchModal` / `SymbolPeekDrawer` 공용 우측 ±8줄 구문 강조 컨텍스트 프리뷰 패널(16건 LRU, `React.memo`) | `WorkspaceSearchPreviewPane` |
 | `src/utils/workspaceSearch.ts` | `WorkspaceSearchModal` 공용 경로 결합 및 안전 매치 세그먼트 하이라이트 분할 유틸 (+ `workspaceSearch.test.ts`) | `joinFsPath`, `splitHighlightSegments`, `WorkspaceHighlightSegment`, `WorkspaceSearchHighlightOptions` |
 | `src/components/modals/workspaceSearch/WorkspaceSearchRow.tsx` | `WorkspaceSearchModal` 분리 가상 스크롤 결과 행 컴포넌트 (매치 키워드 하이라이트, CodeViewer/VS Code/기본 앱 점프, `React.memo`, Zero-Blur) | `WorkspaceSearchRow` |
+| `src/components/modals/workspaceSearch/WorkspaceSearchResultsList.tsx` | `WorkspaceSearchModal` 분리 가상 스크롤(`@tanstack/react-virtual`) 결과 리스트 컨테이너 (`React.memo`, 키보드 전용 스크롤) | `WorkspaceSearchResultsList` |
 | `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`h-[min(76vh,680px)]` 확정 뷰포트 높이, `Ctrl+P`와 동일 레벨 스코프 드랍다운, 원시 `activeRootPath` 의존성 격리, `@tanstack/react-virtual` 결과 가상 스크롤, `workspace_search.rs` 연동, 결과 클릭 시 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
 | `src/components/modals/ProjectDefaultsSection.tsx` | 프로젝트 모달 기본 AI CLI·그룹 선택 섹션 | `ProjectDefaultsSection` |
 | `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드) 섹션 | `ProjectAdvancedSection` |
@@ -58,7 +60,8 @@
 | `src/styles/codeViewer.css` | 4종 테마(다크/라이트) 연동 내장 코드뷰어 구문 강조·검색 매치 스타일시트 | `.jjdr-code-viewer`, `.jjdr-code-row` |
 | `src/components/modals/CodeViewerModal.tsx` | `React.lazy` 내장 코드뷰어 모달: 가상 스크롤, C# 포함 구문 강조, `Ctrl+Click`/`F12` 심볼 정의 점프 & `#include` 파일 점프, `Ctrl+Shift+O` 파일 내 심볼 아웃라인, `Alt+←/→` 점프 히스토리, `VS Code -g 줄번호` 연동, `useDeferredValue` 비차단 `Ctrl+F` 파일 내 검색 | `CodeViewerModal` |
 | `src/components/modals/codeViewer/CodeViewerHeader.tsx` | `CodeViewerModal` 분리 헤더 (히스토리 뒤로/앞으로, 파일 메타, `SymbolIndexBadge`, Outline/Find/Wrap/Refresh/Copy/DefaultApp/VS Code 버튼) | `CodeViewerHeader` |
-| `src/components/modals/codeViewer/CodeViewerBody.tsx` | `CodeViewerModal` 분리 가상 스크롤(`wordWrap` 동적 높이 측정 포함)·줄별 구문 강조 캐시 본문 렌더러 (도착 줄 플래시 하이라이트, 줄번호 참조 복사, `Ctrl+Click` 핸들러) | `CodeViewerBody` |
+| `src/components/modals/codeViewer/CodeViewerBody.tsx` | `CodeViewerModal` 분리 가상 스크롤(`useVirtualizer` 내부 캡슐화 + `forwardRef` 핸들)·진정한 LRU 구문 강조 캐시 본문 렌더러 (도착 줄 플래시 하이라이트, 줄번호 참조 복사, `Ctrl+Click`/`Ctrl+Hover` 핸들러) | `CodeViewerBody`, `CodeViewerBodyHandle` |
+| `src/components/modals/codeViewer/CodeViewerOverlays.tsx` | `CodeViewerModal` 분리 팝오버/드로어/호버 오버레이 번들 (`SymbolPickerPopover`/`CodeOutlinePopover`/`SymbolPeekDrawer`/`SymbolHoverCard`, `React.memo`) | `CodeViewerOverlays` |
 | `src/components/modals/codeViewer/SymbolIndexBadge.tsx` | 코드뷰어·`Ctrl+P` 공용 백그라운드 심볼 인덱싱 진행률/준비 상태 컴팩트 배지 (`React.memo`, OFF 시 미렌더링) | `SymbolIndexBadge` |
 | `src/components/modals/codeViewer/SymbolPickerPopover.tsx` | 다중 정의 후보 키보드 선택 Zero-Blur 팝오버 (`↑/↓/Enter/Esc`, 심볼 종류·`def`/`decl`/`partial` 배지, 1줄 코드 미리보기) | `SymbolPickerPopover` |
 | `src/components/modals/codeViewer/CodeOutlinePopover.tsx` | `Ctrl+Shift+O` 현재 파일 내 심볼 검색·점프 Zero-Blur 팝오버 (인덱스 OFF여도 즉석 파싱 동작) | `CodeOutlinePopover` |
@@ -72,7 +75,8 @@
 | `src/components/modals/codeViewer/SymbolPeekDrawer.tsx` | `Shift+F12` 참조·Call Hierarchy(`Incoming`/`Outgoing`)·`Ctrl+F12` 구현체 통합 하단 Peek 드로어 | `SymbolPeekDrawer`, `PeekDrawerTab` |
 | `src/hooks/useCodeViewerTabs.ts` | CodeViewer 멀티 탭(최대 12탭 LRU) 및 원본 텍스트 캐시(최대 6파일/3MB) 훅 (+ `useCodeViewerTabs.test.ts`) | `useCodeViewerTabs`, `upsertCodeTab`, `closeCodeTab`, `MAX_CODE_TABS` |
 | `src/hooks/useCodeViewerShortcuts.ts` | CodeViewer 전용 단축키(`Ctrl+F`/`G`/`W`, `Ctrl+Shift+O`, `Alt+D`/`O`/`←`/`→`, `F12`/`Shift+F12`/`Ctrl+F12`, `Esc`) 분리 훅 | `useCodeViewerShortcuts` |
-| `src/hooks/useCodeViewerAnalysis.ts` | CodeViewer 온디맨드 Peek(참조/호출계층/구현체) 및 `Ctrl+Hover` 상태·디바운스 분리 훅 | `useCodeViewerAnalysis` |
+| `src/hooks/useCodeViewerAnalysis.ts` | CodeViewer 온디맨드 Peek(참조/호출계층/구현체, 세대 가드) 및 `Ctrl+Hover` 상태·디바운스 분리 훅 | `useCodeViewerAnalysis` |
+| `src/hooks/useCodeViewerFind.ts` | CodeViewer 파일 내 `Ctrl+F` 검색 상태·`useDeferredValue` 매치 계산·`Enter`/`Shift+Enter` 네비게이션 분리 훅 | `useCodeViewerFind` |
 | `src/utils/quickOpenMode.ts` | `Ctrl+P`/`Ctrl+T` 옴니 프리픽스(`#`/`@`/`:`/`file:line:col`) 파서 및 MRU 최근 파일(최대 24건) (+ `quickOpenMode.test.ts`) | `parseQuickOpenQuery`, `readRecentFiles`, `recordRecentFile`, `MAX_RECENT_FILES` |
 | `src/utils/lastSearchResults.ts` | 직전 `Ctrl+Shift+F` 검색 결과 스냅샷(최대 400건) 및 `F4`/`Shift+F4` 순회 (+ `lastSearchResults.test.ts`) | `setLastSearchSnapshot`, `getLastSearchSnapshot`, `clearLastSearchSnapshot`, `stepLastSearchResult` |
 | `src/utils/shortcutGuideData.ts` | `ShortcutGuideModal` 4탭 단축키·워크플로우 요약 정적 메타데이터 | `SHORTCUT_GUIDE_TABS`, `SHORTCUT_GUIDE_ITEMS`, `ShortcutGuideItem` |

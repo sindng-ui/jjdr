@@ -111,3 +111,14 @@
 - [ ] 무한 CSS/Tailwind 애니메이션이 `data-jjdr-idle="true"` 일시정지 규칙에 포함되었는가?
 - [ ] 무거운 뷰어는 `React.lazy`로 분리됐고 Rust 블로킹 I/O는 `spawn_blocking`으로 격리됐는가?
 - [ ] 수정 후 `npm run check:perf`, `npm run test`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `npm run check:map`이 모두 통과하는가?
+
+
+---
+
+## 2026-12-10 ADE-Zero-Impact & Code-Intel/Team Hardening Rules
+
+- **ADE-Zero-Impact 격리 불변식**: 상시 활성 ADE 표면(`src/components/{zen,radar,queue,rail,terminal}/`)은 `tauriSymbolSearchBridge`, `CodeViewerModal`, `QuickFileModal`, `WorkspaceSearchModal`, `ShortcutGuideModal`을 정적 `import`할 수 없다(`performanceContracts.test.ts` 자동 검증).
+- **심볼 인덱스 유휴 자동 해제**: `SymbolIndexStore`는 5분 주기 백그라운드 청소기(`lib.rs`)로 15분 미사용 프로젝트 인덱스를 RAM에서 자동 evict한다(비어 있을 시 0-cost 즉시 반환).
+- **공유 Foreground 전용 타이머**: `useRelativeTimeTick`은 컴포넌트별 `setInterval` 대신 참조 카운팅 단일 60초 타이머(`useSyncExternalStore`)를 공유하며 `mainInBackground`/`document.hidden` 시 자동 정지한다.
+- **Rust Git 비동기 세마포어 강제**: `src-tauri/src/commands/` 및 `src-tauri/src/symbols/` 내 동기 `std::process::Command::new("git")` 호출을 금지하고 `run_git_with_semaphore`를 사용한다(`performanceContracts.test.ts` 자동 검증).
+- **`.liveDigest` 엄격 판별**: 빈 문자열(`""`) 다이제스트 보존 및 워커 사전 계산 재사용을 위해 `.liveDigest ??` 대신 `!== undefined`를 사용한다(`performanceContracts.test.ts` 자동 검증).

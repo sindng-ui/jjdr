@@ -43,6 +43,7 @@ interface ZenScenicEmptyHudProps {
   reviewSummary?: TeamReviewsSummary | null;
   onToggleHudDensity: () => void;
   onAmbientWorkingTrayChange?: (open: boolean) => void;
+  onAmbientOutgoingTrayChange?: (open: boolean) => void;
   onPeekSession: (session: EnrichedSession) => void;
   onEditSession?: (session: EnrichedSession) => void;
   onStartDispatch: (projectId?: string | null) => void;
@@ -77,6 +78,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
   reviewSummary = null,
   onToggleHudDensity,
   onAmbientWorkingTrayChange,
+  onAmbientOutgoingTrayChange,
   onPeekSession,
   onEditSession,
   onStartDispatch,
@@ -106,7 +108,13 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
     onAmbientWorkingTrayChange?.(
       isAmbient && ambientTray !== null && ambientTray !== "outgoing"
     );
-  }, [isAmbient, ambientTray, onAmbientWorkingTrayChange]);
+    onAmbientOutgoingTrayChange?.(isAmbient && ambientTray === "outgoing");
+  }, [
+    isAmbient,
+    ambientTray,
+    onAmbientWorkingTrayChange,
+    onAmbientOutgoingTrayChange,
+  ]);
 
   const handleToggleAmbientTray = useCallback((target: AmbientTrayTarget) => {
     setAmbientTray((prev) => (prev === target ? null : target));

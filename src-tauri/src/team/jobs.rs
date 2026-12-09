@@ -331,7 +331,7 @@ impl AutoReviewJobStore {
     }
 
     pub fn persist(&self) {
-        if let Ok(text) = serde_json::to_string_pretty(&self.jobs) {
+        if let Ok(text) = serde_json::to_string(&self.jobs) {
             schedule_atomic_json_write(self.path.clone(), text);
         }
     }
@@ -421,10 +421,11 @@ pub fn select_worktree_eviction_targets(
         .iter()
         .filter(|j| {
             exclude_request_id != Some(j.request_id.as_str())
-                && j.worktree_path
-                    .as_deref()
-                    .map(|p| !p.trim().is_empty())
-                    .unwrap_or(false)
+                && (j.phase == AutoReviewJobPhase::CreatingWt
+                    || j.worktree_path
+                        .as_deref()
+                        .map(|p| !p.trim().is_empty())
+                        .unwrap_or(false))
         })
         .count();
     let allowed_existing = max_worktrees.saturating_sub(reserve_slots);

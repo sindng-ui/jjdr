@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useUiStore, type CodeViewerTarget } from "../store/useUiStore";
 import { closeCodeTab, type CodeViewerTab } from "./useCodeViewerTabs";
 import type { PeekDrawerTab } from "../components/modals/codeViewer/SymbolPeekDrawer";
@@ -9,6 +9,7 @@ export interface UseCodeViewerShortcutsOptions {
   findInputRef: React.RefObject<HTMLInputElement | null>;
   tabs: CodeViewerTab[];
   setTabs: (tabs: CodeViewerTab[]) => void;
+  invalidateCachedContent: (absPath: string) => void;
   setTarget: (t: CodeViewerTarget | null) => void;
   activeLine: number;
   hasHover: boolean;
@@ -33,155 +34,136 @@ export interface UseCodeViewerShortcutsOptions {
 }
 
 export function useCodeViewerShortcuts(opts: UseCodeViewerShortcutsOptions) {
-  const {
-    target,
-    modalContainerRef,
-    findInputRef,
-    tabs,
-    setTabs,
-    setTarget,
-    activeLine,
-    hasHover,
-    hasPicker,
-    outlineOpen,
-    gotoOpen,
-    hasPeek,
-    findOpen,
-    clearHover,
-    clearPicker,
-    setOutlineOpen,
-    setGotoOpen,
-    clearPeek,
-    setFindOpen,
-    toggleDocked,
-    onToggleCompanion,
-    onGoBack,
-    onGoForward,
-    getActiveSymbolToken,
-    onOpenPeek,
-    onJumpDefinition,
-  } = opts;
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  const isOpen = Boolean(opts.target);
 
   useEffect(() => {
-    if (!target) return;
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const cur = optsRef.current;
+      const target = cur.target;
+      if (!target) return;
       const uiState = useUiStore.getState();
       if (uiState.workspaceSearchOpen || uiState.quickFileOpen || uiState.shortcutGuideOpen) return;
 
       if (e.key === "Control" || e.key === "Meta") {
-        modalContainerRef.current?.classList.add("ctrl-jump-ready");
+        cur.modalContainerRef.current?.classList.add("ctrl-jump-ready");
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key.toLowerCase() === "o" || e.code === "KeyO")) {
         e.preventDefault();
         e.stopPropagation();
-        clearPicker();
-        setOutlineOpen(true);
+        cur.clearPicker();
+        cur.setOutlineOpen(true);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "f" || e.code === "KeyF")) {
         e.preventDefault();
         e.stopPropagation();
-        setFindOpen(true);
+        cur.setFindOpen(true);
         requestAnimationFrame(() => {
-          findInputRef.current?.focus();
-          findInputRef.current?.select();
+          cur.findInputRef.current?.focus();
+          cur.findInputRef.current?.select();
         });
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "g" || e.code === "KeyG")) {
         e.preventDefault();
         e.stopPropagation();
-        setGotoOpen(true);
+        cur.setGotoOpen(true);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "w" || e.code === "KeyW")) {
         e.preventDefault();
         e.stopPropagation();
-        const res = closeCodeTab(tabs, target.absolutePath, target.absolutePath);
-        setTabs(res.tabs);
-        setTarget(res.nextActive ? res.nextActive.target : null);
+        cur.invalidateCachedContent(target.absolutePath);
+        const res = closeCodeTab(cur.tabs, target.absolutePath, target.absolutePath);
+        cur.setTabs(res.tabs);
+        cur.setTarget(res.nextActive ? res.nextActive.target : null);
         return;
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === "d" || e.code === "KeyD")) {
         e.preventDefault();
         e.stopPropagation();
-        toggleDocked();
+        cur.toggleDocked();
         return;
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key.toLowerCase() === "o" || e.code === "KeyO")) {
         e.preventDefault();
         e.stopPropagation();
-        onToggleCompanion();
+        cur.onToggleCompanion();
         return;
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft") {
         e.preventDefault();
         e.stopPropagation();
-        onGoBack();
+        cur.onGoBack();
         return;
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight") {
         e.preventDefault();
         e.stopPropagation();
-        onGoForward();
+        cur.onGoForward();
         return;
       }
       if (e.key === "F12") {
         e.preventDefault();
         e.stopPropagation();
-        const tok = getActiveSymbolToken();
+        const tok = cur.getActiveSymbolToken();
         if (!tok) return;
-        if (e.shiftKey || e.altKey) onOpenPeek(tok, "references");
-        else if (e.ctrlKey || e.metaKey) onOpenPeek(tok, "implementations");
-        else onJumpDefinition(activeLine, tok, 0);
+        if (e.shiftKey || e.altKey) cur.onOpenPeek(tok, "references");
+        else if (e.ctrlKey || e.metaKey) cur.onOpenPeek(tok, "implementations");
+        else cur.onJumpDefinition(cur.activeLine, tok, 0);
         return;
       }
       if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        if (hasHover) {
-          clearHover();
+        if (cur.hasHover) {
+          cur.clearHover();
           return;
         }
-        if (hasPicker) {
+        if (cur.hasPicker) {
           e.preventDefault();
           e.stopPropagation();
-          clearPicker();
+          cur.clearPicker();
           return;
         }
-        if (outlineOpen) {
+        if (cur.outlineOpen) {
           e.preventDefault();
           e.stopPropagation();
-          setOutlineOpen(false);
+          cur.setOutlineOpen(false);
           return;
         }
-        if (gotoOpen) {
+        if (cur.gotoOpen) {
           e.preventDefault();
           e.stopPropagation();
-          setGotoOpen(false);
+          cur.setGotoOpen(false);
           return;
         }
-        if (hasPeek) {
+        if (cur.hasPeek) {
           e.preventDefault();
           e.stopPropagation();
-          clearPeek();
+          cur.clearPeek();
           return;
         }
-        if (findOpen) {
+        if (cur.findOpen) {
           e.preventDefault();
           e.stopPropagation();
-          setFindOpen(false);
+          cur.setFindOpen(false);
           return;
         }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === "Control" || e.key === "Meta") {
-        modalContainerRef.current?.classList.remove("ctrl-jump-ready");
-        clearHover();
+        const cur = optsRef.current;
+        cur.modalContainerRef.current?.classList.remove("ctrl-jump-ready");
+        cur.clearHover();
       }
     };
     const onBlur = () => {
-      modalContainerRef.current?.classList.remove("ctrl-jump-ready");
-      clearHover();
+      const cur = optsRef.current;
+      cur.modalContainerRef.current?.classList.remove("ctrl-jump-ready");
+      cur.clearHover();
     };
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -192,32 +174,5 @@ export function useCodeViewerShortcuts(opts: UseCodeViewerShortcutsOptions) {
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [
-    target,
-    modalContainerRef,
-    findInputRef,
-    tabs,
-    setTabs,
-    setTarget,
-    activeLine,
-    hasHover,
-    hasPicker,
-    outlineOpen,
-    gotoOpen,
-    hasPeek,
-    findOpen,
-    clearHover,
-    clearPicker,
-    setOutlineOpen,
-    setGotoOpen,
-    clearPeek,
-    setFindOpen,
-    toggleDocked,
-    onToggleCompanion,
-    onGoBack,
-    onGoForward,
-    getActiveSymbolToken,
-    onOpenPeek,
-    onJumpDefinition,
-  ]);
+  }, [isOpen]);
 }

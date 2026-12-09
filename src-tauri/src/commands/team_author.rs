@@ -9,7 +9,8 @@ use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
-use crate::git::inspect::run_git;
+use crate::commands::team_author_helpers::pr_marker_lock;
+use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
     assign_pr_reviewers_via_gh, evaluate_track_b_candidate, fetch_pr_for_author_review,
@@ -211,6 +212,9 @@ pub async fn submit_team_review_request(
         selected_tiers.insert(r.clone(), tier);
     }
 
+    let pr_lock = pr_marker_lock(&norm_repo, input.pr_number);
+    let _pr_guard = pr_lock.lock().await;
+
     // 1. Fetch latest PR detail and embed the hidden v2 marker (`reviewer_tiers`) FIRST so
     //    reviewer PCs never observe `requested_reviewers` before the requested tier is recorded.
     let (cached_reviews, cached_comments) = state
@@ -340,7 +344,10 @@ pub async fn submit_team_review_request(
 
     // Guarantee this repo is watched & clear stale ETag before optimistic upsert + delayed re-poll
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
-    state.team_poller.api().clear_etags_for_repo(&norm_repo);
+    state
+        .team_poller
+        .api()
+        .clear_etags_for_pr(&norm_repo, input.pr_number);
     if let Some(ref pr_for_cache) = updated_pr_for_cache {
         let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
             &norm_repo,
@@ -383,23 +390,14 @@ pub async fn submit_team_review_request(
         )),
     );
 
-    // Trigger immediate + 2.5s delayed verification poll to guard against GitHub read-replica lag
-    let poller = Arc::clone(&state.team_poller);
-    let store = Arc::clone(&state.store);
-    let repo_for_poll = norm_repo.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-        let team = store.get_settings().await.team;
-        if team.enabled {
-            let _ = poller.run_poll_cycle(&app, &store, &team).await;
-            tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
-            poller.api().clear_etags_for_repo(&repo_for_poll);
-            let latest_team = store.get_settings().await.team;
-            if latest_team.enabled {
-                let _ = poller.run_poll_cycle(&app, &store, &latest_team).await;
-            }
-        }
-    });
+    // Trigger coalesced delayed verification poll to guard against GitHub read-replica lag
+    state.team_poller.schedule_delayed_verify_poll(
+        app,
+        Arc::clone(&state.store),
+        norm_repo,
+        input.pr_number,
+        1_500,
+    );
 
     Ok(SubmitTeamReviewResult {
         reviewers_sent: reviewers,
@@ -432,6 +430,9 @@ async fn rerequest_authored_team_reviewers_inner(
     if reviewers.is_empty() {
         return Err("Invalid reviewer IDs".to_string());
     }
+
+    let pr_lock = pr_marker_lock(&norm_repo, pr_number);
+    let _pr_guard = pr_lock.lock().await;
 
     let mut pr_detail = state
         .team_poller
@@ -506,7 +507,10 @@ async fn rerequest_authored_team_reviewers_inner(
         .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
 
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
-    state.team_poller.api().clear_etags_for_repo(&norm_repo);
+    state
+        .team_poller
+        .api()
+        .clear_etags_for_pr(&norm_repo, pr_number);
     pr_detail.body = Some(next_body);
     pr_detail.updated_at = chrono::DateTime::from_timestamp_millis(effective_req_ts)
         .map(|dt| dt.to_rfc3339())
@@ -563,22 +567,13 @@ async fn rerequest_authored_team_reviewers_inner(
         Some(format!("{} 리뷰 재요청 완료", targets_desc)),
     );
 
-    let poller = Arc::clone(&state.team_poller);
-    let store = Arc::clone(&state.store);
-    let repo_for_poll = norm_repo.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-        let team = store.get_settings().await.team;
-        if team.enabled {
-            let _ = poller.run_poll_cycle(&app, &store, &team).await;
-            tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
-            poller.api().clear_etags_for_repo(&repo_for_poll);
-            let latest_team = store.get_settings().await.team;
-            if latest_team.enabled {
-                let _ = poller.run_poll_cycle(&app, &store, &latest_team).await;
-            }
-        }
-    });
+    state.team_poller.schedule_delayed_verify_poll(
+        app,
+        Arc::clone(&state.store),
+        norm_repo,
+        pr_number,
+        1_500,
+    );
 
     Ok(())
 }
@@ -753,6 +748,9 @@ pub async fn cancel_authored_team_review(
     let reviewer = normalize_github_id(&reviewer_id)
         .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
 
+    let pr_lock = pr_marker_lock(&norm_repo, pr_number);
+    let _pr_guard = pr_lock.lock().await;
+
     state
         .team_poller
         .api()
@@ -780,14 +778,13 @@ pub async fn cancel_authored_team_review(
         }
     }
 
-    let poller = Arc::clone(&state.team_poller);
-    let store = Arc::clone(&state.store);
-    tauri::async_runtime::spawn(async move {
-        let team = store.get_settings().await.team;
-        if team.enabled {
-            let _ = poller.run_poll_cycle(&app, &store, &team).await;
-        }
-    });
+    state.team_poller.schedule_delayed_verify_poll(
+        app,
+        Arc::clone(&state.store),
+        norm_repo,
+        pr_number,
+        1_500,
+    );
     Ok(())
 }
 
@@ -814,11 +811,12 @@ pub async fn inspect_worktree_push_status(
     let wt_trimmed = worktree_path.unwrap_or_default().trim().to_string();
     let (dirty_count, ahead_count, local_head_sha) = if !wt_trimmed.is_empty() {
         let wt_path = Path::new(&wt_trimmed);
-        if wt_path.exists() {
+        if tokio::fs::try_exists(wt_path).await.unwrap_or(false) {
+            let git_timeout = Duration::from_secs(6);
             let (status_res, rev_res, ahead_res) = tokio::join!(
-                run_git(wt_path, &["status", "--porcelain"]),
-                run_git(wt_path, &["rev-parse", "HEAD"]),
-                run_git(wt_path, &["rev-list", "--count", "@{u}..HEAD"]),
+                run_git_with_semaphore(wt_path, &["status", "--porcelain"], git_timeout),
+                run_git_with_semaphore(wt_path, &["rev-parse", "HEAD"], git_timeout),
+                run_git_with_semaphore(wt_path, &["rev-list", "--count", "@{u}..HEAD"], git_timeout),
             );
             let dirty = status_res
                 .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())

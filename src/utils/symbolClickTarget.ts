@@ -17,6 +17,14 @@ const RUST_USE_RE = /^\s*(?:pub\s+)?use\s+((?:crate|super|self)::[A-Za-z0-9_:]+)
 const PY_FROM_IMPORT_RE = /^\s*from\s+(\.{1,3}[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)\s+import\b/;
 const PY_IMPORT_RE = /^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*)/;
 
+const IMPORT_CHECKS: ReadonlyArray<{ re: RegExp; prefix?: string }> = [
+  { re: TS_IMPORT_RE },
+  { re: RUST_MOD_RE, prefix: "mod::" },
+  { re: RUST_USE_RE },
+  { re: PY_FROM_IMPORT_RE },
+  { re: PY_IMPORT_RE },
+];
+
 const NON_JUMPABLE_KEYWORDS = new Set([
   "if", "else", "for", "while", "do", "switch", "case", "default", "break",
   "continue", "return", "goto", "try", "catch", "finally", "throw", "new",
@@ -62,14 +70,7 @@ export function extractSymbolClickTarget(
   }
 
   // 1b. Check TS/JS `import ... from "..."`, Rust `mod`/`use`, Python `from ... import` / `import`
-  const importChecks: Array<{ re: RegExp; prefix?: string }> = [
-    { re: TS_IMPORT_RE },
-    { re: RUST_MOD_RE, prefix: "mod::" },
-    { re: RUST_USE_RE },
-    { re: PY_FROM_IMPORT_RE },
-    { re: PY_IMPORT_RE },
-  ];
-  for (const { re, prefix } of importChecks) {
+  for (const { re, prefix } of IMPORT_CHECKS) {
     const m = re.exec(line);
     if (m && m[1]) {
       const rawPath = m[1];

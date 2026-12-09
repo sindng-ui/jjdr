@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { CodeViewerTarget } from "../store/useUiStore";
 import type { TextFileContent } from "../services/tauriBridge";
 
@@ -21,12 +21,21 @@ export function upsertCodeTab(
   const id = target.absolutePath;
   const existing = tabs.find((t) => t.id === id);
   if (existing) {
+    const nextActiveLine = target.initialLine ?? existing.activeLine;
+    if (
+      existing.activeLine === nextActiveLine &&
+      existing.target.absolutePath === target.absolutePath &&
+      existing.target.initialLine === target.initialLine &&
+      existing.target.initialCol === target.initialCol
+    ) {
+      return tabs;
+    }
     return tabs.map((t) =>
       t.id === id
         ? {
             ...t,
             target,
-            activeLine: target.initialLine ?? t.activeLine,
+            activeLine: nextActiveLine,
             lastUsedMs: nowMs,
           }
         : t
@@ -86,9 +95,11 @@ export function useCodeViewerTabs() {
   }, []);
 
   const updateTabLine = useCallback((absPath: string, line: number) => {
-    setTabs((prev) =>
-      prev.map((t) => (t.id === absPath ? { ...t, activeLine: line } : t))
-    );
+    setTabs((prev) => {
+      const hit = prev.find((t) => t.id === absPath);
+      if (!hit || hit.activeLine === line) return prev;
+      return prev.map((t) => (t.id === absPath ? { ...t, activeLine: line } : t));
+    });
   }, []);
 
   const getCachedContent = useCallback((absPath: string): TextFileContent | null => {
@@ -128,14 +139,25 @@ export function useCodeViewerTabs() {
     contentCacheRef.current.clear();
   }, []);
 
-  return {
-    tabs,
-    setTabs,
-    openOrFocusTab,
-    updateTabLine,
-    getCachedContent,
-    putCachedContent,
-    invalidateCachedContent,
-    resetTabs,
-  };
+  return useMemo(
+    () => ({
+      tabs,
+      setTabs,
+      openOrFocusTab,
+      updateTabLine,
+      getCachedContent,
+      putCachedContent,
+      invalidateCachedContent,
+      resetTabs,
+    }),
+    [
+      tabs,
+      openOrFocusTab,
+      updateTabLine,
+      getCachedContent,
+      putCachedContent,
+      invalidateCachedContent,
+      resetTabs,
+    ]
+  );
 }

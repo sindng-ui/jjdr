@@ -1,8 +1,6 @@
 #[cfg(not(test))]
 use std::collections::HashSet;
 #[cfg(not(test))]
-use std::path::Path;
-#[cfg(not(test))]
 use std::sync::Arc;
 
 #[cfg(not(test))]
@@ -30,29 +28,40 @@ impl AutoReviewOrchestrator {
     /// Crash/reboot reconciliation: local journal + herdr-core live sessions + disk report.
     pub(crate) async fn reconcile_on_startup(self: &Arc<Self>, app: &AppHandle) {
         let jobs_snapshot = self.list_jobs();
-        let snap = self.hub.snapshot(&self.herdr).await;
+        let live_addrs: HashSet<String> = {
+            let map = self.hub.terminals.read().await;
+            map.values()
+                .filter(|t| t.state == "live")
+                .map(|t| t.address.clone())
+                .collect()
+        };
 
         for job in &jobs_snapshot {
+            if matches!(
+                job.phase,
+                AutoReviewJobPhase::CleaningUp
+                    | AutoReviewJobPhase::ReadyForAck
+                    | AutoReviewJobPhase::Acked
+                    | AutoReviewJobPhase::Failed
+            ) {
+                continue;
+            }
             let has_live_term = job
                 .terminal_address
                 .as_deref()
-                .map(|addr| {
-                    snap.terminals
-                        .iter()
-                        .any(|t| t.address == addr && t.state == "live")
-                })
+                .map(|addr| live_addrs.contains(addr))
                 .unwrap_or(false);
-            let wt_exists = job
-                .worktree_path
-                .as_deref()
-                .map(|p| Path::new(p).exists())
-                .unwrap_or(false);
-            let report_non_empty = job
-                .report_path
-                .as_deref()
-                .and_then(|p| std::fs::metadata(p).ok())
-                .map(|m| m.len() > 20)
-                .unwrap_or(false);
+            let wt_exists = match job.worktree_path.as_deref() {
+                Some(p) => tokio::fs::try_exists(p).await.unwrap_or(false),
+                None => false,
+            };
+            let report_non_empty = match job.report_path.as_deref() {
+                Some(p) => tokio::fs::metadata(p)
+                    .await
+                    .map(|m| m.len() > 20)
+                    .unwrap_or(false),
+                None => false,
+            };
 
             match decide_startup_reconcile_action(
                 job,
@@ -155,13 +164,13 @@ impl AutoReviewOrchestrator {
             .into_iter()
             .filter_map(|j| j.worktree_path.map(|p| normalize_path(&p)))
             .collect();
-        let snap = self.hub.snapshot(&self.herdr).await;
-        let live_cwds: HashSet<String> = snap
-            .terminals
-            .iter()
-            .filter(|t| t.state == "live")
-            .map(|t| normalize_path(&t.cwd))
-            .collect();
+        let live_cwds: HashSet<String> = {
+            let map = self.hub.terminals.read().await;
+            map.values()
+                .filter(|t| t.state == "live")
+                .map(|t| normalize_path(&t.cwd))
+                .collect()
+        };
 
         let projects = self.store.list_projects().await;
         let mut cleaned_any = false;

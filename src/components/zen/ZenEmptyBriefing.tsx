@@ -125,6 +125,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     "all" | ChillWorkingCategory
   >("all");
   const [scenicTrayOpen, setScenicTrayOpen] = useState(false);
+  const [scenicOutgoingTrayOpen, setScenicOutgoingTrayOpen] = useState(false);
   // Lightweight 15s tick only while worker cards are visibly mounted so progress bars & color stages advance cleanly
   const [nowMs, setNowMs] = useState(() => Date.now());
   const prevMyPrRef = useRef<ClassifiedWorkingItem[]>([]);
@@ -197,19 +198,27 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     [teamEnabled, visibleAuthoredReviews, stableMyPr, localDayAnchorMs]
   );
 
-  const needsLiveClock =
-    (hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen)) ||
-    (teamEnabled && outgoingSummary.totalCount > 0);
+  const workingClockNeeded =
+    hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen);
+  const outgoingClockNeeded =
+    teamEnabled &&
+    outgoingSummary.totalCount > 0 &&
+    (!scenicMode || hudDensity === "compact" || scenicOutgoingTrayOpen);
+  const clockIntervalMs = workingClockNeeded
+    ? 15_000
+    : outgoingClockNeeded
+    ? 60_000
+    : 0;
 
   useEffect(() => {
-    if (!needsLiveClock) return;
+    if (clockIntervalMs <= 0) return;
     setNowMs(Date.now());
     const id = setInterval(() => {
       if (document.hidden || useUiStore.getState().mainInBackground) return;
       setNowMs(Date.now());
-    }, 15_000);
+    }, clockIntervalMs);
     return () => clearInterval(id);
-  }, [needsLiveClock]);
+  }, [clockIntervalMs]);
 
   useEffect(() => {
     if (celebrateNonce <= 0) return;
@@ -237,6 +246,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         reviewSummary={reviewSummary}
         onToggleHudDensity={handleToggleHudDensity}
         onAmbientWorkingTrayChange={setScenicTrayOpen}
+        onAmbientOutgoingTrayChange={setScenicOutgoingTrayOpen}
         onPeekSession={onPeekSession}
         onEditSession={onEditSession}
         onStartDispatch={onStartDispatch}

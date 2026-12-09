@@ -1,10 +1,31 @@
-import React, { useRef } from "react";
-import type { Virtualizer } from "@tanstack/react-virtual";
+import React, { forwardRef, useImperativeHandle, useMemo, useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ExternalLink } from "lucide-react";
 import type { TextFileContent } from "../../../services/tauriBridge";
 import type { FileDiffGutterResult } from "../../../types/codeIntelligence";
 import { highlightCodeLine, type CodeLanguage } from "../../../utils/codeHighlighter";
-import { applyViewportHtmlHighlight } from "../../../utils/codeLineHighlights";
+import {
+  applyViewportHtmlHighlight,
+  compileWordHighlightRegex,
+} from "../../../utils/codeLineHighlights";
+
+export interface CodeViewerBodyHandle {
+  scrollToIndex: (index: number, opts?: { align?: "auto" | "start" | "center" | "end" }) => void;
+  measure: () => void;
+}
+
+function rangeContainsLine(ranges: Array<[number, number]>, lineNo: number): boolean {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const [s, e] = ranges[mid];
+    if (lineNo < s) hi = mid - 1;
+    else if (lineNo > e) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -13,8 +34,6 @@ function formatBytes(bytes: number): string {
 }
 
 interface CodeViewerBodyProps {
-  scrollParentRef: React.RefObject<HTMLDivElement | null>;
-  rowVirtualizer: Virtualizer<HTMLDivElement, Element>;
   fileData: TextFileContent | null;
   lines: string[];
   lang: CodeLanguage;
@@ -38,66 +57,122 @@ interface CodeViewerBodyProps {
     idx: number,
     rawLine: string
   ) => void;
+  onMouseLeave?: () => void;
   onOpenDefaultApp: () => void;
 }
 
-export const CodeViewerBody = React.memo(function CodeViewerBody({
-  scrollParentRef,
-  rowVirtualizer,
-  fileData,
-  lines,
-  lang,
-  wordWrap,
-  loading,
-  error,
-  matchLineSet,
-  activeMatchLine,
-  landedLine,
-  findRegex,
-  selectedWord,
-  diffGutter,
-  onCopyLineRef,
-  onLineClick,
-  onLineMouseMove,
-  onOpenDefaultApp,
-}: CodeViewerBodyProps) {
-  const lineDigits = Math.max(3, String(lines.length).length);
-  const MAX_HIGHLIGHT_CACHE = 2_000;
-  const highlightCacheRef = useRef<{
-    linesRef: string[];
-    lang: CodeLanguage;
-    map: Map<number, string>;
-  }>({
-    linesRef: lines,
-    lang,
-    map: new Map(),
-  });
-  if (
-    highlightCacheRef.current.linesRef !== lines ||
-    highlightCacheRef.current.lang !== lang
+export const CodeViewerBody = React.memo(
+  forwardRef<CodeViewerBodyHandle, CodeViewerBodyProps>(function CodeViewerBody(
+    {
+      fileData,
+      lines,
+      lang,
+      wordWrap,
+      loading,
+      error,
+      matchLineSet,
+      activeMatchLine,
+      landedLine,
+      findRegex,
+      selectedWord,
+      diffGutter,
+      onCopyLineRef,
+      onLineClick,
+      onLineMouseMove,
+      onMouseLeave,
+      onOpenDefaultApp,
+    },
+    ref
   ) {
-    highlightCacheRef.current = { linesRef: lines, lang, map: new Map() };
-  }
-  const getHighlightedLine = (idx: number, rawLine: string): string => {
-    const cache = highlightCacheRef.current.map;
-    let html = cache.get(idx);
-    if (html === undefined) {
+    const scrollParentRef = useRef<HTMLDivElement>(null);
+    const rowVirtualizer = useVirtualizer({
+      count: lines.length,
+      getScrollElement: () => scrollParentRef.current,
+      estimateSize: () => 22,
+      overscan: 20,
+    });
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        scrollToIndex: (index, opts) => {
+          rowVirtualizer.scrollToIndex(index, opts);
+        },
+        measure: () => {
+          rowVirtualizer.measure();
+        },
+      }),
+      [rowVirtualizer]
+    );
+
+    const lineDigits = Math.max(3, String(lines.length).length);
+    const wordRegex = useMemo(
+      () => compileWordHighlightRegex(selectedWord),
+      [selectedWord]
+    );
+
+    const diffGutterLookup = useMemo(() => {
+      if (!diffGutter) return null;
+      if (diffGutter.is_untracked) return { isUntracked: true as const };
+      let totalSpan = 0;
+      for (const [s, e] of diffGutter.added) totalSpan += Math.max(0, e - s + 1);
+      for (const [s, e] of diffGutter.modified) totalSpan += Math.max(0, e - s + 1);
+      if (totalSpan <= 20_000) {
+        const lineMap = new Map<number, "jjdr-code-gutter-added" | "jjdr-code-gutter-modified">();
+        for (const [s, e] of diffGutter.modified) {
+          for (let ln = s; ln <= e; ln++) lineMap.set(ln, "jjdr-code-gutter-modified");
+        }
+        for (const [s, e] of diffGutter.added) {
+          for (let ln = s; ln <= e; ln++) lineMap.set(ln, "jjdr-code-gutter-added");
+        }
+        return { isUntracked: false as const, lineMap };
+      }
+      const sortedAdded = [...diffGutter.added].sort((a, b) => a[0] - b[0]);
+      const sortedModified = [...diffGutter.modified].sort((a, b) => a[0] - b[0]);
+      return { isUntracked: false as const, sortedAdded, sortedModified };
+    }, [diffGutter]);
+
+    const MAX_HIGHLIGHT_CACHE = 2_000;
+    const highlightCacheRef = useRef<{
+      linesRef: string[];
+      lang: CodeLanguage;
+      map: Map<number, string>;
+    }>({
+      linesRef: lines,
+      lang,
+      map: new Map(),
+    });
+    if (
+      highlightCacheRef.current.linesRef !== lines ||
+      highlightCacheRef.current.lang !== lang
+    ) {
+      highlightCacheRef.current = { linesRef: lines, lang, map: new Map() };
+    }
+    const getHighlightedLine = (idx: number, rawLine: string): string => {
+      const cache = highlightCacheRef.current.map;
+      let html = cache.get(idx);
+      if (html !== undefined) {
+        // Refresh true LRU order
+        cache.delete(idx);
+        cache.set(idx, html);
+        return html;
+      }
       if (cache.size >= MAX_HIGHLIGHT_CACHE) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);
       }
       html = highlightCodeLine(rawLine, lang);
       cache.set(idx, html);
-    }
-    return html;
-  };
+      return html;
+    };
 
-  return (
-    <div
-      ref={scrollParentRef}
-      className="flex-1 min-h-0 overflow-auto font-mono-code text-[12.5px] leading-[22px]"
-      style={{ background: "var(--input-bg)" }}
-    >
+    return (
+      <div
+        ref={scrollParentRef}
+        onMouseLeave={onMouseLeave}
+        className="flex-1 min-h-0 overflow-auto font-mono-code text-[12.5px] leading-[22px]"
+        style={{ background: "var(--input-bg)" }}
+      >
       {error ? (
         <div className="p-6">
           <div
@@ -166,19 +241,24 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
               const isActiveMatch = idx === activeMatchLine;
               const isLanded = idx === landedLine;
               const lineNo = idx + 1;
-              const gutterClass = diffGutter
-                ? diffGutter.is_untracked ||
-                  diffGutter.added.some(([s, e]) => lineNo >= s && lineNo <= e)
-                  ? "jjdr-code-gutter-added"
-                  : diffGutter.modified.some(([s, e]) => lineNo >= s && lineNo <= e)
-                  ? "jjdr-code-gutter-modified"
-                  : ""
+              const gutterClass = !diffGutterLookup
+                ? ""
+                : diffGutterLookup.isUntracked
+                ? "jjdr-code-gutter-added"
+                : "lineMap" in diffGutterLookup && diffGutterLookup.lineMap
+                ? diffGutterLookup.lineMap.get(lineNo) ?? ""
+                : rangeContainsLine(diffGutterLookup.sortedAdded, lineNo)
+                ? "jjdr-code-gutter-added"
+                : rangeContainsLine(diffGutterLookup.sortedModified, lineNo)
+                ? "jjdr-code-gutter-modified"
                 : "";
               const baseHtml = getHighlightedLine(idx, rawLine);
-              const finalHtml =
-                findRegex || selectedWord
-                  ? applyViewportHtmlHighlight(baseHtml, findRegex, selectedWord)
-                  : baseHtml;
+              const needsPostHighlight = Boolean(
+                findRegex || (wordRegex && selectedWord && rawLine.includes(selectedWord))
+              );
+              const finalHtml = needsPostHighlight
+                ? applyViewportHtmlHighlight(baseHtml, findRegex, selectedWord, wordRegex)
+                : baseHtml;
               return (
                 <div
                   key={vRow.key}
@@ -239,6 +319,7 @@ export const CodeViewerBody = React.memo(function CodeViewerBody({
           </div>
         </>
       )}
-    </div>
-  );
-});
+      </div>
+    );
+  })
+);

@@ -172,3 +172,47 @@ export function capPendingAutoRerequests(
   entries.sort((a, b) => a[1].createdAtMs - b[1].createdAtMs);
   return Object.fromEntries(entries.slice(-maxEntries));
 }
+
+export function upsertPendingAutoRerequestsMap(
+  prev: Record<string, PendingAutoRerequest>,
+  items: PendingAutoRerequest[]
+): Record<string, PendingAutoRerequest> {
+  if (items.length === 0) return prev;
+  const next = { ...prev };
+  for (const item of items) next[item.id] = item;
+  return capPendingAutoRerequests(next);
+}
+
+export function updatePendingAutoRerequestsMap(
+  prev: Record<string, PendingAutoRerequest>,
+  ids: string[],
+  patch: Partial<PendingAutoRerequest>
+): Record<string, PendingAutoRerequest> {
+  if (ids.length === 0) return prev;
+  let changed = false;
+  const next = { ...prev };
+  for (const id of ids) {
+    const existing = next[id];
+    if (existing) {
+      next[id] = { ...existing, ...patch };
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
+}
+
+export function removePendingAutoRerequestsMap(
+  prev: Record<string, PendingAutoRerequest>,
+  ids: string[]
+): Record<string, PendingAutoRerequest> {
+  if (ids.length === 0) return prev;
+  let changed = false;
+  const next = { ...prev };
+  for (const id of ids) {
+    if (id in next) {
+      delete next[id];
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
+}

@@ -1,0 +1,36 @@
+=== JJDR 3-Commit Performance Hardening Verification Results (2026-12-10) ===
+
+1. npm run check:perf
+   Status: PASS
+   Result: Test Files 6 passed (6), Tests 41 passed (41)
+   Includes 3 new contracts:
+     - ADE-Zero-Impact (always-live ADE surfaces must not statically import code-intel/search/modal bridges)
+     - Forbid `.liveDigest ??` fallback across `src/`
+     - Forbid raw synchronous `std::process::Command::new("git")` in Rust `commands/` and `symbols/`
+   Also verified: Zero-Blur across all frontend files, strict 900-line ceiling on every frontend and Rust source file.
+
+2. npm run check:map
+   Status: PASS
+   Result: Mapped entries: 357 | Checked in 108ms
+   Message: PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.
+
+3. npm run test
+   Status: PASS
+   Result: Test Files 66 passed (66), Tests 293 passed (293)
+   Includes new regression tests:
+     - src/hooks/useRelativeTimeTick.test.ts (2 tests)
+     - src/utils/autoRerequest.test.ts (batch map helper tests)
+     - src/hooks/useCodeViewerTabs.test.ts
+     - src/utils/codeLineHighlights.test.ts
+
+4. npm run build (tsc && vite build)
+   Status: PASS
+   Result: 3425 modules transformed, built in 24.95s (0 TypeScript errors)
+
+5. cargo test --manifest-path src-tauri/Cargo.toml
+   Status: PASS
+   Result: 230 passed; 0 failed; 0 ignored
+   Includes new regression tests:
+     - symbols::tests::symbol_store_evict_idle_projects_is_zero_cost_when_empty
+     - team::jobs::tests::worktree_cap_counts_creating_wt_jobs_toward_limit
+     - gemini::state::loop_tests::two_tick_hook_done_fallback_returns_recheck_delay_on_first_observation

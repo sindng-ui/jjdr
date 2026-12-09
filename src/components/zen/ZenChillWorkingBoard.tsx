@@ -133,7 +133,7 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
     [countsByCategory, variant]
   );
 
-  const distinctPersonaByPath = useMemo(() => {
+  const workingPathsSig = useMemo(() => {
     const all = [...buckets.myPr, ...buckets.autoReview, ...buckets.other];
     all.sort(
       (a, b) =>
@@ -141,8 +141,16 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
           (b.session.terminal.created_ms ?? 0) ||
         a.normWorktreePath.localeCompare(b.normWorktreePath)
     );
-    return assignDistinctWorkerPersonas(all.map((i) => i.normWorktreePath));
+    return all.map((i) => i.normWorktreePath).join("\0");
   }, [buckets.myPr, buckets.autoReview, buckets.other]);
+
+  const distinctPersonaByPath = useMemo(
+    () =>
+      assignDistinctWorkerPersonas(
+        workingPathsSig ? workingPathsSig.split("\0") : []
+      ),
+    [workingPathsSig]
+  );
 
   if (buckets.nonEmptyCategories.length === 0) return null;
 

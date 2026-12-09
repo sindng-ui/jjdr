@@ -96,7 +96,9 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     [autoReviewJobs]
   );
   const nowMs = useRelativeTimeTick(
-    teamEnabled && (sortedOutgoing.length > 0 || autoReviewJobs.length > 0)
+    teamEnabled &&
+      !zenReviewSettingsOpen &&
+      (sortedOutgoing.length > 0 || autoReviewJobs.length > 0)
   );
 
   const handleRefresh = useCallback(
@@ -355,7 +357,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             )}
             {teamSnapshot?.last_poll_ms && !hasError && (
               <span className="text-[10px]" style={{ color: "var(--text-faint)" }}>
-                · {formatElapsed(Date.now() - teamSnapshot.last_poll_ms)} ago
+                · {formatElapsed(nowMs - teamSnapshot.last_poll_ms)} ago
               </span>
             )}
           </div>

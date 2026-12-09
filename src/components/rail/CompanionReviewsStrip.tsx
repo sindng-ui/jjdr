@@ -127,13 +127,15 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip()
     [authoredReviews, dismissedAuthoredReviewIds]
   );
 
-  const activeIncoming = useMemo(
-    () =>
-      autoReviewJobs
-        .filter((j) => j.phase !== "acked" && j.phase !== "cleaning_up")
-        .slice(0, 4),
-    [autoReviewJobs]
-  );
+  const { activeIncoming, activeIncomingCount } = useMemo(() => {
+    const active = autoReviewJobs.filter(
+      (j) => j.phase !== "acked" && j.phase !== "cleaning_up"
+    );
+    return {
+      activeIncoming: active.slice(0, 4),
+      activeIncomingCount: active.length,
+    };
+  }, [autoReviewJobs]);
 
   const nowMs = useRelativeTimeTick(
     teamEnabled && (activeOutgoing.length > 0 || activeIncoming.length > 0)
@@ -344,12 +346,7 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip()
                 className="px-1 text-[10px] font-bold tracking-tight"
                 style={{ color: "var(--ready-fg)" }}
               >
-                받은 리뷰 ·{" "}
-                {
-                  autoReviewJobs.filter(
-                    (j) => j.phase !== "acked" && j.phase !== "cleaning_up"
-                  ).length
-                }
+                받은 리뷰 · {activeIncomingCount}
               </div>
               {activeIncoming.map((job) => {
                 const jobReqMs =

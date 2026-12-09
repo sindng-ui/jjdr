@@ -606,3 +606,57 @@ fn fast_screen_only_turn_after_user_prompt_with_changed_screen_completes() {
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
     assert_eq!(map["t-gem"].turn, 2);
 }
+
+#[test]
+fn two_tick_hook_done_fallback_returns_recheck_delay_on_first_observation() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert("t-gem".into(), make_gemini_term("t-gem", "K:\\proj\\wt"));
+
+    engine.apply_event(
+        &mut map,
+        "t-gem",
+        "",
+        "",
+        Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Thinking...".into()),
+            progress: None,
+            title: None,
+        },
+        false,
+        1_000,
+        GeminiStatusSource::Hook,
+        "BeforeAgent",
+    );
+
+    let idle_screen = "All done!\n> Type your message or @path/to/file\n~/wt (main)";
+    let hash = crate::gemini::fingerprint::compute_stable_screen_fingerprint(idle_screen);
+    let analysis =
+        crate::gemini::screen::analyze_gemini_screen_detailed(idle_screen, Some("working"));
+
+    // 1st tick after >= 4s silence returns None transition + Some(recheck_after_ms)
+    let out1 = engine.apply_screen_fallback_preparsed_with_recheck(
+        &mut map,
+        "t-gem",
+        hash,
+        analysis.clone(),
+        6_000,
+    );
+    assert!(out1.transition.is_none());
+    assert!(out1.recheck_after_ms.unwrap_or(0) >= 3_000);
+
+    // 2nd tick >= 3s later completes transition with no further recheck
+    let out2 = engine.apply_screen_fallback_preparsed_with_recheck(
+        &mut map,
+        "t-gem",
+        hash,
+        analysis,
+        9_500,
+    );
+    assert!(out2.transition.is_some());
+    assert!(out2.recheck_after_ms.is_none());
+    assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
+}

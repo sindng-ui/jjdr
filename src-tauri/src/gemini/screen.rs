@@ -27,22 +27,21 @@ fn is_confirmation_option_line(low: &str) -> bool {
 /// Strictly matches an active Gemini CLI input bar (including box-bordered variants
 /// like `│ > Type your message or @path/to/file │` or `│ > │`), while rejecting
 /// confirmation radio cursors (`> Allow once`) and code diff lines (`> const x = 1;`).
-fn is_strict_input_bar_line(raw_trimmed: &str) -> bool {
-    let inner = trim_box_borders(raw_trimmed);
+fn is_strict_input_bar_line_lower(low_trimmed: &str) -> bool {
+    let inner = trim_box_borders(low_trimmed);
     if inner.is_empty() {
         return false;
     }
-    let low = inner.to_lowercase();
-    if is_confirmation_option_line(&low) {
+    if is_confirmation_option_line(inner) {
         return false;
     }
-    low.contains("type your message")
-        || low.contains("press 'i' for insert")
-        || low.contains("press 'esc' for normal mode")
-        || low == ">"
-        || low == "❯"
-        || low == "›"
-        || low == "*"
+    inner.contains("type your message")
+        || inner.contains("press 'i' for insert")
+        || inner.contains("press 'esc' for normal mode")
+        || inner == ">"
+        || inner == "❯"
+        || inner == "›"
+        || inner == "*"
 }
 
 /// Returns true when a trimmed line begins with a Unicode Braille spinner character
@@ -111,68 +110,39 @@ pub fn analyze_gemini_screen_detailed_clean(
 
     // Active input bar in the bottom 10 lines (covers wrapped box borders + cwd/model/context footer + shortcuts/tip)
     let bottom_input_start = tail.len().saturating_sub(10);
-    let last_input_idx = tail[bottom_input_start..]
+    let last_input_idx = tail_lower[bottom_input_start..]
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, orig)| is_strict_input_bar_line(orig))
+        .find(|(_, low)| is_strict_input_bar_line_lower(low))
         .map(|(offset, _)| bottom_input_start + offset);
     let bottom_has_active_input = last_input_idx.is_some();
 
     // 1. Permission / Approval / Security Warning confirmation prompt (bottom 30 lines, ONLY if not superseded by an input bar below it)
     let perm_start = tail_lower.len().saturating_sub(30);
     let perm_window = &tail_lower[perm_start..];
-    let has_allow_once = perm_window.iter().any(|l| l.contains("allow once"));
-    let has_confirm_companion = perm_window.iter().any(|l| {
-        l.contains("allow for this session")
-            || l.contains("allow for all future")
-            || l.contains("suggest changes")
-            || l.contains("modify with external editor")
-            || l.contains("don't trust")
-            || l.contains("ignore (use default policies)")
-            || l.contains("(esc)")
-            || l.contains("no, cancel")
-            || l.contains("cancel")
-    });
-    let has_explicit_permission_prompt = perm_window.iter().any(|l| {
-        l.contains("yes, allow once")
-            || l.contains("yes, allow always")
-            || l.contains("yes, proceed")
-            || l.contains("yes, run")
-            || l.contains("proceed anyway")
-            || l.contains("confirm execution")
-            || l.contains("allow execution of")
-            || l.contains("do you want to proceed")
-            || l.contains("apply this change?")
-            || l.contains("waiting for user confirmation")
-            || l.contains("waiting for your confirmation")
-            || l.contains("critical security warning")
-            || l.contains("security warning")
-            || l.contains("untrusted command flags")
-            || l.contains("potentially dangerous")
-            || l.contains("potentially unsafe")
-            || l.contains("high risk")
-            || l.contains("build file modification")
-            || l.contains("caution: build configuration")
-            || l.contains("deceptive url")
-            || l.contains("prompt injection")
-            || l.contains("allow access to the following")
-            || l.contains("do you trust the files in this folder")
-            || l.contains("do you trust this folder")
-            || l.contains("trust folder (")
-            || l.contains("trust parent folder")
-            || l.contains("policies detected")
-            || l.contains("do you want to accept and load")
-            || l.contains("accept and load")
-            || l.contains("a potential loop was detected")
-            || l.contains("keep loop detection enabled")
-    });
-    let last_perm_idx = perm_window
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, l)| {
-            is_confirmation_option_line(l)
+    let has_permission_prompt = if last_input_idx == Some(tail_lower.len().saturating_sub(1)) {
+        false
+    } else {
+        let has_allow_once = perm_window.iter().any(|l| l.contains("allow once"));
+        let has_confirm_companion = perm_window.iter().any(|l| {
+            l.contains("allow for this session")
+                || l.contains("allow for all future")
+                || l.contains("suggest changes")
+                || l.contains("modify with external editor")
+                || l.contains("don't trust")
+                || l.contains("ignore (use default policies)")
+                || l.contains("(esc)")
+                || l.contains("no, cancel")
+                || l.contains("cancel")
+        });
+        let has_explicit_permission_prompt = perm_window.iter().any(|l| {
+            l.contains("yes, allow once")
+                || l.contains("yes, allow always")
+                || l.contains("yes, proceed")
+                || l.contains("yes, run")
+                || l.contains("proceed anyway")
+                || l.contains("confirm execution")
                 || l.contains("allow execution of")
                 || l.contains("do you want to proceed")
                 || l.contains("apply this change?")
@@ -184,29 +154,64 @@ pub fn analyze_gemini_screen_detailed_clean(
                 || l.contains("potentially dangerous")
                 || l.contains("potentially unsafe")
                 || l.contains("high risk")
-                || l.contains("confirm execution")
                 || l.contains("build file modification")
                 || l.contains("caution: build configuration")
                 || l.contains("deceptive url")
+                || l.contains("prompt injection")
                 || l.contains("allow access to the following")
                 || l.contains("do you trust the files in this folder")
+                || l.contains("do you trust this folder")
                 || l.contains("trust folder (")
-                || l.contains("don't trust")
+                || l.contains("trust parent folder")
                 || l.contains("policies detected")
+                || l.contains("do you want to accept and load")
                 || l.contains("accept and load")
                 || l.contains("a potential loop was detected")
                 || l.contains("keep loop detection enabled")
-        })
-        .map(|(offset, _)| perm_start + offset);
+        });
+        if !(has_explicit_permission_prompt || (has_allow_once && has_confirm_companion)) {
+            false
+        } else {
+            let last_perm_idx = perm_window
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, l)| {
+                    is_confirmation_option_line(l)
+                        || l.contains("allow execution of")
+                        || l.contains("do you want to proceed")
+                        || l.contains("apply this change?")
+                        || l.contains("waiting for user confirmation")
+                        || l.contains("waiting for your confirmation")
+                        || l.contains("critical security warning")
+                        || l.contains("security warning")
+                        || l.contains("untrusted command flags")
+                        || l.contains("potentially dangerous")
+                        || l.contains("potentially unsafe")
+                        || l.contains("high risk")
+                        || l.contains("confirm execution")
+                        || l.contains("build file modification")
+                        || l.contains("caution: build configuration")
+                        || l.contains("deceptive url")
+                        || l.contains("allow access to the following")
+                        || l.contains("do you trust the files in this folder")
+                        || l.contains("trust folder (")
+                        || l.contains("don't trust")
+                        || l.contains("policies detected")
+                        || l.contains("accept and load")
+                        || l.contains("a potential loop was detected")
+                        || l.contains("keep loop detection enabled")
+                })
+                .map(|(offset, _)| perm_start + offset);
 
-    let input_supersedes_perm = match (last_input_idx, last_perm_idx) {
-        (Some(inp), Some(perm)) => inp > perm,
-        (Some(_), None) => true,
-        _ => false,
+            let input_supersedes_perm = match (last_input_idx, last_perm_idx) {
+                (Some(inp), Some(perm)) => inp > perm,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            !input_supersedes_perm
+        }
     };
-
-    let has_permission_prompt = !input_supersedes_perm
-        && (has_explicit_permission_prompt || (has_allow_once && has_confirm_companion));
 
     // Active spinner / streaming indicator in the bottom 8 lines only (avoids stale scrollback triggers)
     let spinner_start = tail.len().saturating_sub(8);
@@ -232,8 +237,8 @@ pub fn analyze_gemini_screen_detailed_clean(
         let orig_window = &tail[perm_start..];
         let msg = orig_window
             .iter()
-            .find(|l| {
-                let low = l.to_lowercase();
+            .zip(perm_window.iter())
+            .find(|(_, low)| {
                 low.contains("critical security warning")
                     || low.contains("security warning")
                     || low.contains("potentially dangerous")
@@ -252,7 +257,7 @@ pub fn analyze_gemini_screen_detailed_clean(
                     || low.contains("waiting for user confirmation")
                     || low.contains("waiting for your confirmation")
             })
-            .copied()
+            .map(|(orig, _)| *orig)
             .unwrap_or("Approval required")
             .chars()
             .take(120)

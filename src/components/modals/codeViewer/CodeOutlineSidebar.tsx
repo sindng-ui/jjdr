@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ListTree, Search, X } from "lucide-react";
 import type { OutlineSymbol, SymbolKind } from "../../../types/domain";
 
@@ -31,12 +32,21 @@ export const CodeOutlineSidebar = React.memo(function CodeOutlineSidebar({
   onClose,
 }: CodeOutlineSidebarProps) {
   const [filter, setFilter] = useState("");
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return symbols;
     return symbols.filter((s) => s.name.toLowerCase().includes(q));
   }, [symbols, filter]);
+
+  const useVirt = filtered.length > 100;
+  const virtualizer = useVirtualizer({
+    count: useVirt ? filtered.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 26,
+    overscan: 12,
+  });
 
   return (
     <aside
@@ -83,7 +93,7 @@ export const CodeOutlineSidebar = React.memo(function CodeOutlineSidebar({
         />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto py-1">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto py-1">
         {loading ? (
           <div className="py-8 text-center text-[11px]" style={{ color: "var(--text-muted)" }}>
             분석 중...
@@ -91,6 +101,46 @@ export const CodeOutlineSidebar = React.memo(function CodeOutlineSidebar({
         ) : filtered.length === 0 ? (
           <div className="py-8 text-center text-[11px]" style={{ color: "var(--text-muted)" }}>
             심볼 없음
+          </div>
+        ) : useVirt ? (
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              width: "100%",
+              position: "relative",
+            }}
+          >
+            {virtualizer.getVirtualItems().map((vRow) => {
+              const sym = filtered[vRow.index];
+              const end = sym.end_line ?? sym.line;
+              const isCurrent = activeLine >= sym.line && activeLine <= end;
+              const color = KIND_COLOR[sym.kind] ?? "#93c5fd";
+              return (
+                <button
+                  key={`${sym.name}:${sym.line}:${vRow.index}`}
+                  type="button"
+                  onClick={() => onJumpLine(sym.line)}
+                  className="w-full px-2.5 py-1 text-left flex items-center justify-between gap-1.5 text-[11px] font-mono-code cursor-pointer hover:bg-white/[0.05]"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    height: `${vRow.size}px`,
+                    transform: `translateY(${vRow.start}px)`,
+                    background: isCurrent ? "var(--accent-soft)" : "transparent",
+                    color: isCurrent ? "var(--text-primary)" : "var(--text-secondary)",
+                  }}
+                >
+                  <span className="truncate flex items-center gap-1.5 min-w-0">
+                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: color }} />
+                    <span className="truncate">{sym.name}</span>
+                  </span>
+                  <span className="text-[10px] shrink-0 tabular-nums" style={{ color: "var(--text-faint)" }}>
+                    :{sym.line}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : (
           filtered.map((sym, idx) => {

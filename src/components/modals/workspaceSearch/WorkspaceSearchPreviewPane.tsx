@@ -23,12 +23,17 @@ export const WorkspaceSearchPreviewPane = React.memo(function WorkspaceSearchPre
   useEffect(() => {
     if (!absPath || !targetLine) {
       setData(null);
+      setLoading(false);
       return;
     }
     const key = `${absPath}:${targetLine}`;
     const cached = cacheRef.current.get(key);
     if (cached) {
+      // Refresh true LRU order
+      cacheRef.current.delete(key);
+      cacheRef.current.set(key, cached);
       setData(cached);
+      setLoading(false);
       return;
     }
 
@@ -62,6 +67,17 @@ export const WorkspaceSearchPreviewPane = React.memo(function WorkspaceSearchPre
   const lang = useMemo(
     () => (relativePath ? detectCodeLanguage(relativePath) : "plain"),
     [relativePath]
+  );
+
+  const highlightedLines = useMemo(
+    () =>
+      data
+        ? data.lines.map((item) => ({
+            line: item.line,
+            html: highlightCodeLine(item.text, lang),
+          }))
+        : [],
+    [data, lang]
   );
 
   if (!absPath || !relativePath || !targetLine) {
@@ -106,12 +122,12 @@ export const WorkspaceSearchPreviewPane = React.memo(function WorkspaceSearchPre
           <div className="py-8 text-center text-xs" style={{ color: "var(--text-muted)" }}>
             미리보기 불러오는 중...
           </div>
-        ) : !data || data.lines.length === 0 ? (
+        ) : highlightedLines.length === 0 ? (
           <div className="py-8 text-center text-xs" style={{ color: "var(--text-muted)" }}>
             미리보기 없음
           </div>
         ) : (
-          data.lines.map((item) => {
+          highlightedLines.map((item) => {
             const isTarget = item.line === targetLine;
             return (
               <div
@@ -136,7 +152,7 @@ export const WorkspaceSearchPreviewPane = React.memo(function WorkspaceSearchPre
                   className="whitespace-pre flex-1"
                   style={{ color: "var(--text-primary)" }}
                   dangerouslySetInnerHTML={{
-                    __html: highlightCodeLine(item.text, lang),
+                    __html: item.html,
                   }}
                 />
               </div>

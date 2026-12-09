@@ -269,4 +269,55 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     );
     expect(uncovered).toEqual([]);
   });
+
+  it("enforces ADE-Zero-Impact: always-live ADE surfaces must not statically import code-intel/search/modal bridges", () => {
+    const adeDirs = [
+      "src/components/zen",
+      "src/components/radar",
+      "src/components/queue",
+      "src/components/rail",
+      "src/components/terminal",
+    ];
+    const forbiddenImportRe =
+      /^\s*import\s+[\s\S]*?\bfrom\s+["'][^"']*(?:tauriSymbolSearchBridge|CodeViewerModal|QuickFileModal|WorkspaceSearchModal|ShortcutGuideModal)["']/m;
+    const violations: string[] = [];
+
+    for (const dir of adeDirs) {
+      for (const file of walkFiles(dir, new Set([".ts", ".tsx"]))) {
+        if (file.endsWith(".test.ts") || file.endsWith(".test.tsx")) continue;
+        const code = stripComments(fs.readFileSync(file, "utf8"));
+        if (forbiddenImportRe.test(code)) {
+          violations.push(relPath(file));
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("forbids `.liveDigest ??` fallback (must check `!== undefined` to preserve empty-string digests)", () => {
+    const violations: string[] = [];
+    for (const file of walkFiles("src", new Set([".ts", ".tsx"]))) {
+      if (file.endsWith(".test.ts") || file.endsWith(".test.tsx")) continue;
+      const code = stripComments(fs.readFileSync(file, "utf8"));
+      if (/\.liveDigest\s*\?\?/.test(code)) {
+        violations.push(relPath(file));
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it("forbids raw synchronous `std::process::Command::new(\"git\")` in Rust commands/ and symbols/ (must use async semaphore git)", () => {
+    const dirs = ["src-tauri/src/commands", "src-tauri/src/symbols"];
+    const violations: string[] = [];
+    for (const dir of dirs) {
+      for (const file of walkFiles(dir, new Set([".rs"]))) {
+        if (file.endsWith("_tests.rs") || file.endsWith("tests.rs")) continue;
+        const code = stripComments(fs.readFileSync(file, "utf8"));
+        if (/std::process::Command::new\(\s*"git"\s*\)/.test(code)) {
+          violations.push(relPath(file));
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
 });
