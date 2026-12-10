@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import {
   Bot,
+  Code2,
   Copy,
   FileDiff,
   FolderOpen,
@@ -22,6 +23,7 @@ import {
   killTerminal,
   launchSession,
   openInExplorer,
+  openInVsCode,
 } from "../../services/tauriBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
@@ -147,6 +149,15 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
       }
     };
 
+    const handleOpenVscode = async () => {
+      close();
+      try {
+        await openInVsCode(worktree.path);
+      } catch (err) {
+        showToast(`VS Code 열기 실패: ${String(err)}`, "error");
+      }
+    };
+
     const handleCloseSession = async () => {
       close();
       if (!primarySession) return;
@@ -234,6 +245,12 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
         label: "탐색기에서 폴더 열기",
         icon: <FolderOpen className="w-3.5 h-3.5 shrink-0" />,
         onSelect: () => void handleOpenExplorer(),
+      },
+      {
+        id: "open-vscode",
+        label: "VS Code에서 프로젝트 열기",
+        icon: <Code2 className="w-3.5 h-3.5 shrink-0" />,
+        onSelect: () => void handleOpenVscode(),
       },
       {
         id: "copy-path",

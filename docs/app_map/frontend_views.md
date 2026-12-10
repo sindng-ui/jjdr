@@ -18,7 +18,7 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 | `src/components/board/RadarGlanceStage.tsx` | 우측 0ms 경량 글랜스 브리핑 스테이지(`xterm.js` 0개, 선택된 Worktree/외부 세션/원시 시그니처 `mergedWorktreeSigs`·단건 메타/미션/리뷰 조회로 타 카드 변화 시 무-리렌더 격리): 큰 작업명·상태 배지, 원클릭 `완료 확인` 도장 CTA, 최근 출력 8줄 프리뷰, 머지 완료 Worktree 정리 배너, 조건부 메모/Overlap/PR 리뷰/열린 세션 표시 | `RadarGlanceStage` |
 | `src/components/board/RadarFleetGlance.tsx` | `RadarGlanceStage` 분리 보조 뷰: 독립 Shell 글랜스(`RadarExternalGlance`) 및 미선택 시 전체 함대 상태·머지 완료 정리 브리핑(`RadarFleetOverview`) | `RadarExternalGlance`, `RadarFleetOverview`, `MergedWorktreeCandidate` |
 | `src/components/board/ExternalShellTray.tsx` | 외부 `hc` / 독립 PowerShell 세션 통합 둥지(0개일 때도 컴팩트 헤더 유지, 즐겨찾기 선택/관리 모달 연결, `ExternalShellRow` Atomic Boolean Selector 및 `완료` 도장 버튼 분리) | `ExternalShellTray` |
-| `src/components/board/WorktreeContextMenu.tsx` | Worktree 카드 우클릭 및 `Alt+Enter` 키보드 풀 제어 컨텍스트 메뉴 (`↑↓/j/k/Home/End/Enter/Esc` 지원, 터미널/AI 시작, 새 세션 추가, PowerShell 열기, 카드 편집, Diff, 탐색기 폴더 열기, 경로 복사, 삭제/세션 종료) | `WorktreeContextMenu` |
+| `src/components/board/WorktreeContextMenu.tsx` | Worktree 카드 우클릭 및 `Alt+Enter` 키보드 풀 제어 컨텍스트 메뉴 (`↑↓/j/k/Home/End/Enter/Esc` 지원, 터미널/AI 시작, 새 세션 추가, PowerShell 열기, 카드 편집, Diff, 탐색기 폴더 열기, VS Code에서 프로젝트 열기, 경로 복사, 삭제/세션 종료) | `WorktreeContextMenu` |
 
 ---
 

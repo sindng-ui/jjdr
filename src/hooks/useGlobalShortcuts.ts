@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
+import { openWorktreeInVscode } from "../utils/openWorktreeVscode";
 import {
   setUiZoom,
   windowToggleMaximize,
@@ -475,6 +476,12 @@ export function useGlobalShortcuts() {
             ui.openZenDispatch();
           }
           expandIfCompanion();
+          return;
+        }
+        if (k === "p" || e.code === "KeyP") {
+          e.preventDefault();
+          e.stopPropagation();
+          void openWorktreeInVscode();
           return;
         }
       }

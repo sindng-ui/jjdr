@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { HelpCircle, Keyboard, Play, Search, Settings, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { openWorktreeInVscode } from "../../utils/openWorktreeVscode";
 import type { ShortcutGuideTabId } from "../../types/codeIntelligence";
 import {
   SHORTCUT_GUIDE_ITEMS,
@@ -51,6 +52,7 @@ export const ShortcutGuideModal = React.memo(function ShortcutGuideModal() {
   const runQuickAction = (actionId: ShortcutQuickActionId) => {
     setOpen(false);
     if (actionId === "open_quick_file") openQuickOpen("files");
+    else if (actionId === "open_in_vscode") void openWorktreeInVscode();
     else if (actionId === "open_workspace_symbol") openQuickOpen("symbols");
     else if (actionId === "open_workspace_search") setWorkspaceSearchOpen(true);
     else if (actionId === "open_command_palette") setCommandPaletteOpen(true);

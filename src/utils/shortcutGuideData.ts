@@ -2,6 +2,7 @@ import type { ShortcutGuideTabId } from "../types/codeIntelligence";
 
 export type ShortcutQuickActionId =
   | "open_quick_file"
+  | "open_in_vscode"
   | "open_workspace_symbol"
   | "open_workspace_search"
   | "open_command_palette"
@@ -40,6 +41,17 @@ export const SHORTCUT_GUIDE_ITEMS: ReadonlyArray<ShortcutGuideItem> = [
     keywords: "file quick open mru dirty glob regex line jump 파일 열기",
     actionId: "open_quick_file",
     actionLabel: "바로 열기",
+  },
+  {
+    id: "code-open-vscode",
+    tab: "code",
+    keys: ["Ctrl+Shift+P"],
+    title: "VS Code에서 현재 프로젝트 열기",
+    summary:
+      "현재 선택/연결된 Worktree(또는 Root) 폴더 전체를 VS Code로 바로 실행합니다. Radar 카드 우클릭 메뉴에서도 실행할 수 있습니다.",
+    keywords: "vscode code editor open project worktree 외부 에디터 프로젝트 열기",
+    actionId: "open_in_vscode",
+    actionLabel: "VS Code 열기",
   },
   {
     id: "code-workspace-symbol",

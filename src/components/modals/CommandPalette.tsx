@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Code2,
   DownloadCloud,
   Eye,
   FolderPlus,
@@ -23,6 +24,7 @@ import { useUiStore } from "../../store/useUiStore";
 import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import { runManualUpdateCheck } from "../../hooks/useUpdateChecker";
 import { buildMockUpdateResult } from "../../utils/updatePolicy";
+import { openWorktreeInVscode } from "../../utils/openWorktreeVscode";
 import {
   toggleCompanionWindowMode,
   windowSetAlwaysOnTop,
@@ -174,6 +176,15 @@ export const CommandPalette = React.memo(function CommandPalette() {
         run: () => {
           ui.openQuickOpen("symbols");
           expandIfCompanion();
+        },
+      },
+      {
+        id: "open-in-vscode",
+        label: "VS Code에서 현재 프로젝트 열기",
+        detail: "Ctrl+Shift+P · 현재 Worktree(또는 Root) 폴더를 VS Code로 열기",
+        icon: <Code2 className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        run: () => {
+          void openWorktreeInVscode();
         },
       },
       {

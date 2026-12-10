@@ -121,7 +121,7 @@
 
 ### `S2-8` 독립 Shell Tray & 컨텍스트 메뉴
 - **진입 트리거**: 독립 Shell 트레이 클릭 / 카드 우클릭 또는 `Alt+Enter`
-- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, VS Code, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색.
+- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, VS Code에서 프로젝트 열기, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색 및 전역 `Ctrl+Shift+P`로 현재 Worktree(또는 Root) VS Code 바로 열기.
 - **연관 핵심 파일**: `src/components/board/WorktreeContextMenu.tsx`, `src/components/modals/StandaloneShellFavoriteModal.tsx`
 - **성능·UX 불변식**: `Escape` 최상위 우선순위로 닫힘.
 

@@ -141,7 +141,9 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
         k === "f" ||
         ev.code === "KeyF" ||
         k === "d" ||
-        ev.code === "KeyD")) ||
+        ev.code === "KeyD" ||
+        k === "p" ||
+        ev.code === "KeyP")) ||
     (hasCtrl &&
       !ev.altKey &&
       (ev.key === "+" ||

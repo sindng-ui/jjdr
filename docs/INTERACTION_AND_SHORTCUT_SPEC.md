@@ -43,6 +43,7 @@
 | `Ctrl+F` | 보드/Dispatch 검색창 포커스 | `S1-1`, `S5-3`, `S7-4`, `S7-5` | Code/Markdown 뷰어 오픈 시 문서 내 검색에 양보 |
 | `Ctrl+K` | Command Palette 토글 | `S7-1` | — |
 | `Ctrl+P` | Quick File / Omni Open (`#심볼`, `:줄`, `file:line`) | `S7-2`, `S7-8` | Companion에서 자동 Full 확장 |
+| `Ctrl+Shift+P` | 현재 Worktree(또는 Root) 폴더를 VS Code에서 열기 | `S2-6`, `S7-2` | XTerm 포커스 중에도 동작 (`Code.exe` 직접 실행 → `code.cmd` 폴백) |
 | `Ctrl+T` | Workspace Symbol Search (`#` 모드 직행) | `S7-8` | Companion에서 자동 Full 확장 |
 | `Ctrl+/` / `?` | 단축키 & 코드 탐색 가이드 모달 (`ShortcutGuideModal`) | `S7-11` | `?`는 입력창/XTerm 외부 전용 |
 | `F4` / `Shift+F4` | 직전 `Ctrl+Shift+F` 검색 결과 다음/이전 순회 | `S7-9` | XTerm 외부 |
