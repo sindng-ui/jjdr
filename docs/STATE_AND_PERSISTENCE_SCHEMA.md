@@ -13,7 +13,7 @@
 | `projects.json` | `store/projects.rs` | 등록 프로젝트 목록·색상·기본 에이전트·그룹·순서 | 비동기 JSON 쓰기 + `herdr` `doc.set("jjdr.*")` 동기화 | `S0-1`, `S7-6` |
 | `ui_state.json` | `store/projects.rs` | 접힌 프로젝트, 워크트리 커스텀 순서, 선택 상태 등 | 비동기 JSON 쓰기 | `S0-1`, `S2-3`, `S2-5` |
 | `settings.json` | `store/projects.rs`, `store/team_settings.rs` | 테마, Scrollback/Attach History, 팀 리뷰 설정, `skipped_update_version` | 비동기 JSON 쓰기 (`0` 이하는 기본값 복원, `extra_watched_repos` 최대 32) | `S0-3`, `S6-6`, `S7-7` |
-| `auto_approve.json` | `herdr/auto_approve.rs` | 퇴근 자동승인 모드 활성화 여부 | 원자적 JSON 저장 | `S1-2` |
+| `auto_approve.json` | `herdr/auto_approve.rs` | 자동승인 활성화 여부(`enabled`), 대상 범위(`scope`: `"auto_review_only"` 기본값 \| `"all"`), Codex Daybreak 자동 계속(`codex_daybreak_auto_continue`) | 원자적 JSON 저장 (`#[serde(default)]` 레거시 호환) | `S1-2` |
 | `state.json` | `gemini/disk_io.rs` | Gemini 브릿지 세션 상태 스냅샷 | 비동기 디스크 I/O | `S9-3` |
 | `endpoint.json` | `gemini/bridge.rs` | 로컬 UDP 브릿지 포트 & 인증 토큰 | 기동 시 갱신 | `S9-3` |
 | `~/.gemini/settings.json` | `gemini/installer.rs` | Gemini CLI 3-이벤트 턴 경계 훅 등록 | 비파괴적(non-destructive) 병합·제거 | `S7-7`, `S9-3` |

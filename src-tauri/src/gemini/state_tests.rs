@@ -326,20 +326,20 @@ fn screen_only_mode_complete_lifecycle_without_any_hooks() {
     assert!(engine.apply_user_approval(&mut map, "t-gem-1", 15_000));
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
 
-    // Step 4: Returns to input prompt (even with old "Allow execution" above in scrollback!) -> done + turn=1
-    let r4 = engine.apply_screen_fallback(
-        &mut map,
-        "t-gem-1",
-        "Allow execution of: git status\n  Allow once\nChecked repo: clean working tree.\n\n> Type your message or @path/to/file\n",
-        20_000,
-    );
-    assert!(r4.is_some());
+    // Step 4: Returns to input prompt (even with old "Allow execution" above in scrollback!) -> 2-tick quiescence -> done + turn=1
+    let done_screen = "Allow execution of: git status\n  Allow once\nChecked repo: clean working tree.\n\n> Type your message or @path/to/file\n";
+    let r4_tick1 = engine.apply_screen_fallback(&mut map, "t-gem-1", done_screen, 20_000);
+    assert!(r4_tick1.is_none());
+    assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
+
+    let r4_tick2 = engine.apply_screen_fallback(&mut map, "t-gem-1", done_screen, 23_000);
+    assert!(r4_tick2.is_some());
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "done");
     assert_eq!(map["t-gem-1"].turn, 1);
 }
 
 #[test]
-fn yields_to_newer_native_herdr_core_status() {
+fn hook_working_blocks_ghost_native_done_and_allows_native_blocked() {
     let mut engine = GeminiStateEngine::new();
     let mut map = HashMap::new();
     map.insert(
@@ -366,9 +366,9 @@ fn yields_to_newer_native_herdr_core_status() {
         "BeforeAgent",
     );
 
-    // Simulate future herdr-core sending native newer status at t=15_000
-    let mut fresh_from_herdr = make_terminal("t-gem-1", "gemini", "K:\\proj\\wt", None);
-    fresh_from_herdr.status = Some(Status {
+    // Ghost native `done (turn=1)` from herdr-core while Hook `working` is active -> MUST be blocked!
+    let mut ghost_done = make_terminal("t-gem-1", "gemini", "K:\\proj\\wt", None);
+    ghost_done.status = Some(Status {
         state: "done".into(),
         app: Some("gemini".into()),
         kind: None,
@@ -376,14 +376,91 @@ fn yields_to_newer_native_herdr_core_status() {
         progress: None,
         title: None,
     });
-    fresh_from_herdr.status_ms = Some(15_000);
-    engine.overlay_terminal(&mut fresh_from_herdr);
+    ghost_done.status_ms = Some(15_000);
+    ghost_done.turn = 1;
+    engine.observe_native_terminal(&mut ghost_done, 15_000);
 
-    assert_eq!(fresh_from_herdr.status.as_ref().unwrap().state, "done");
-    assert_eq!(
-        fresh_from_herdr.status.as_ref().unwrap().msg.as_deref(),
-        Some("Native herdr-core done")
+    assert_eq!(ghost_done.status.as_ref().unwrap().state, "working");
+    assert_eq!(ghost_done.turn, 0);
+    let diags = engine.diagnostics_for_terminals(&map);
+    assert!(
+        diags[0]
+            .recent_transitions
+            .iter()
+            .any(|t| t.event == "native_working_protected"),
+        "expected native_working_protected diagnostic"
     );
+
+    // Urgent native `blocked` still passes through immediately
+    let mut native_blocked = make_terminal("t-gem-1", "gemini", "K:\\proj\\wt", None);
+    native_blocked.status = Some(Status {
+        state: "blocked".into(),
+        app: Some("gemini".into()),
+        kind: Some("permission".into()),
+        msg: Some("Allow?".into()),
+        progress: None,
+        title: None,
+    });
+    native_blocked.status_ms = Some(16_000);
+    engine.overlay_terminal(&mut native_blocked);
+    assert_eq!(native_blocked.status.as_ref().unwrap().state, "blocked");
+}
+
+#[test]
+fn hook_done_fallback_resets_when_screen_keeps_changing_and_records_diagnostic() {
+    let mut engine = GeminiStateEngine::new();
+    let mut map = HashMap::new();
+    map.insert(
+        "t-gem-1".into(),
+        make_terminal("t-gem-1", "gemini", "K:\\proj\\wt", Some("tag-1")),
+    );
+
+    engine.apply_event(
+        &mut map,
+        "t-gem-1",
+        "tag-1",
+        "K:\\proj\\wt",
+        Status {
+            state: "working".into(),
+            app: Some("gemini".into()),
+            kind: None,
+            msg: Some("Thinking...".into()),
+            progress: None,
+            title: None,
+        },
+        false,
+        1_000,
+        GeminiStatusSource::Hook,
+        "BeforeAgent",
+    );
+
+    // After >= 12s hook silence, 1st idle-bar observation arms timer
+    let step1 = "Step 1: reading files...\n> Type your message or @path/to/file\n";
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem-1", step1, 15_000)
+        .is_none());
+    assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
+
+    // 11s later, screen content CHANGED (still streaming tool output!) -> MUST reset timer & stay working!
+    let step2 = "Step 2: editing src/app.ts...\n> Type your message or @path/to/file\n";
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem-1", step2, 26_000)
+        .is_none());
+    assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
+    let diags = engine.diagnostics_for_terminals(&map);
+    assert!(
+        diags[0]
+            .recent_transitions
+            .iter()
+            .any(|t| t.event == "screen_done_reset"),
+        "expected screen_done_reset diagnostic"
+    );
+
+    // 11s later with IDENTICAL screen fingerprint -> safely promotes to done!
+    let res = engine.apply_screen_fallback(&mut map, "t-gem-1", step2, 37_000);
+    assert!(res.is_some());
+    assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "done");
+    assert_eq!(map["t-gem-1"].turn, 1);
 }
 
 #[test]
@@ -793,6 +870,9 @@ fn user_ack_locks_screen_and_prevents_infinite_reopen_in_both_hook_and_screen_mo
     let done_screen = "All edits complete!\n\n> Type your message or @path/to/file\n";
     assert!(scr_engine
         .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 5_000)
+        .is_none());
+    assert!(scr_engine
+        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 8_000)
         .is_some());
     assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "done");
     assert_eq!(scr_map["t-scr"].turn, 1);

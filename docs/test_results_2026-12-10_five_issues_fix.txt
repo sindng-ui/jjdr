@@ -1,0 +1,27 @@
+=== JJDR 5대 이슈 통합 해결 테스트 결과 (2026-12-10) ===
+
+1. Frontend Vitest (`npm run test`):
+   - Test Files: 67 passed (67)
+   - Tests: 297 passed (297)
+   - 신규/보강 테스트:
+     * src/workers/dashboardLogic.test.ts: 필터 적용 시 globalRunning === globalCounts.running 일치 및 worktree.branch 우선순위 검증
+     * src/utils/sessionAck.test.ts: jjdr.request_id / autoReviewJobsByWorktree / terminal_address 3단 폴백 ack 검증
+
+2. Performance Contracts (`npm run check:perf`):
+   - Test Files: 6 passed (6)
+   - Tests: 41 passed (41)
+   - Zero-Blur, 900줄 상한, 구독 격리, ADE-Zero-Impact, .liveDigest !== undefined, Rust 동기 git 금지 전항목 PASS
+
+3. APP_MAP Integrity (`npm run check:map`):
+   - Mapped entries: 357 | PASS (모든 링크·경로·커버리지·용량 기준 충족)
+
+4. Rust Backend Tests (`cargo test --manifest-path src-tauri/Cargo.toml`):
+   - 232 passed; 0 failed; 0 ignored
+   - 신규/보강 테스트:
+     * gemini::state::tests::hook_working_blocks_ghost_native_done_and_allows_native_blocked
+     * gemini::state::tests::hook_done_fallback_resets_when_screen_keeps_changing_and_records_diagnostic
+     * gemini::screen::tests::detects_working_spinner_11_lines_above_bottom_with_boxed_input_and_tall_footer
+     * gemini::state::loop_tests::* (12s 무음 / 10s 동일 지문 정지 / Screen-Only 2.5s 2-tick 안정화 반영)
+
+5. Docs Archive (`npm run docs:archive`):
+   - Moved (7d): docs/improvement_roadmap_plan_2026-12-03.md -> docs/history/improvement_roadmap_plan_2026-12-03.md

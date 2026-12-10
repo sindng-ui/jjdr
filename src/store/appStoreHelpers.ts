@@ -42,6 +42,7 @@ import {
   normalizeRadarDensity,
 } from "../utils/themes";
 import { normalizeShellFavorites } from "../utils/shellFavorites";
+import { normalizePath } from "../workers/dashboardLogic";
 
 export function capRecordEntries<T>(
   map: Record<string, T>,
@@ -76,6 +77,29 @@ export function isSameTeamSnapshot(
     a.last_poll_ms === b.last_poll_ms &&
     a.last_error === b.last_error
   );
+}
+
+export function indexAutoReviewJobsByWorktree(
+  jobs: readonly AutoReviewJob[]
+): Record<string, AutoReviewJob> {
+  const byWt: Record<string, AutoReviewJob> = {};
+  for (const j of jobs) {
+    if (!j.worktree_path) continue;
+    const key = normalizePath(j.worktree_path);
+    const prev = byWt[key];
+    if (!prev) {
+      byWt[key] = j;
+      continue;
+    }
+    const prevAcked = prev.phase === "acked";
+    const curAcked = j.phase === "acked";
+    if (prevAcked && !curAcked) {
+      byWt[key] = j;
+    } else if (prevAcked === curAcked && j.updated_ms >= prev.updated_ms) {
+      byWt[key] = j;
+    }
+  }
+  return byWt;
 }
 
 export function isSameAutoReviewJobs(
@@ -291,6 +315,7 @@ export const EMPTY_COMPUTED: DashboardWorkerResult = {
   allSessions: [],
   sessions: [],
   byBucket: { needs_you: [], ready: [], running: [], idle: [] },
+  globalRunning: [],
   matrixLanes: [],
   unassignedSessions: [],
   counts: { needsYou: 0, ready: 0, running: 0, idle: 0, total: 0 },
@@ -382,6 +407,7 @@ export function applyPreviewDeltaToComputed(
   const allSessions = mapList(prev.allSessions);
   const sessions = mapList(prev.sessions);
   const unassignedSessions = mapList(prev.unassignedSessions);
+  const globalRunning = mapList(prev.globalRunning);
 
   const byBucket = {
     needs_you: mapList(prev.byBucket.needs_you),
@@ -413,6 +439,7 @@ export function applyPreviewDeltaToComputed(
     allSessions === prev.allSessions &&
     sessions === prev.sessions &&
     sameByBucket &&
+    globalRunning === prev.globalRunning &&
     !lanesChanged &&
     unassignedSessions === prev.unassignedSessions
   ) {
@@ -423,6 +450,7 @@ export function applyPreviewDeltaToComputed(
     allSessions,
     sessions,
     byBucket: sameByBucket ? prev.byBucket : byBucket,
+    globalRunning,
     matrixLanes: lanesChanged ? matrixLanes : prev.matrixLanes,
     unassignedSessions,
     counts: prev.counts,
@@ -488,6 +516,7 @@ export function applyElapsedDeltaToComputed(
     byBucket.ready === prev.byBucket.ready &&
     byBucket.running === prev.byBucket.running &&
     byBucket.idle === prev.byBucket.idle;
+  const globalRunning = mapList(prev.globalRunning);
   const unassignedSessions = mapList(prev.unassignedSessions);
 
   let lanesChanged = false;
@@ -508,6 +537,7 @@ export function applyElapsedDeltaToComputed(
     allSessions === prev.allSessions &&
     sessions === prev.sessions &&
     sameByBucket &&
+    globalRunning === prev.globalRunning &&
     !lanesChanged &&
     unassignedSessions === prev.unassignedSessions
   ) {
@@ -518,6 +548,7 @@ export function applyElapsedDeltaToComputed(
     allSessions,
     sessions,
     byBucket: sameByBucket ? prev.byBucket : byBucket,
+    globalRunning,
     matrixLanes: lanesChanged ? matrixLanes : prev.matrixLanes,
     unassignedSessions,
     counts: prev.counts,

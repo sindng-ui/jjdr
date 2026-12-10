@@ -3,7 +3,9 @@ import {
   classifyBucket,
   computeDashboard,
   isAutoReviewFolderTrustPending,
+  isAutoReviewTerminal,
   isPermissionApprovalPending,
+  isPermissionApprovalPendingForScope,
   isPlainShellTerminal,
   isSystemPath,
 } from "./dashboardLogic";
@@ -327,6 +329,44 @@ describe("dashboardLogic", () => {
     expect(isPermissionApprovalPending(finishedPerm)).toBe(false);
   });
 
+  it("scopes permission approval matching to auto-review terminals under auto_review_only", () => {
+    const devWorktree = makeTerminal({
+      address: "dev-wt",
+      cwd: "K:/repo/jjdr-wt-feature",
+      status: { state: "blocked", kind: "permission" },
+    });
+    const revByRole = makeTerminal({
+      address: "rev-role",
+      cwd: "K:/repo/jjdr",
+      labels: { "jjdr.role": "auto_review" },
+      status: { state: "blocked", kind: "permission" },
+    });
+    const revByReq = makeTerminal({
+      address: "rev-req",
+      cwd: "K:/repo/jjdr",
+      labels: { "jjdr.request_id": "pr-123" },
+      status: { state: "blocked", kind: "permission" },
+    });
+    const revByPath = makeTerminal({
+      address: "rev-path",
+      cwd: "K:/repo/jjdr-rev-pr123-ab12cd",
+      status: { state: "blocked", kind: "permission" },
+    });
+
+    expect(isAutoReviewTerminal(devWorktree)).toBe(false);
+    expect(isAutoReviewTerminal(revByRole)).toBe(true);
+    expect(isAutoReviewTerminal(revByReq)).toBe(true);
+    expect(isAutoReviewTerminal(revByPath)).toBe(true);
+
+    expect(isPermissionApprovalPendingForScope(devWorktree, "auto_review_only")).toBe(false);
+    expect(isPermissionApprovalPendingForScope(revByRole, "auto_review_only")).toBe(true);
+    expect(isPermissionApprovalPendingForScope(revByReq, "auto_review_only")).toBe(true);
+    expect(isPermissionApprovalPendingForScope(revByPath, "auto_review_only")).toBe(true);
+
+    expect(isPermissionApprovalPendingForScope(devWorktree, "all")).toBe(true);
+    expect(isPermissionApprovalPendingForScope(revByRole, "all")).toBe(true);
+  });
+
   it("deduplicates Queue cards per worktree and keeps plain PowerShell out of Ready", () => {
     const projects: ProjectConfig[] = [
       {
@@ -543,5 +583,92 @@ describe("dashboardLogic", () => {
     expect(res.unassignedSessions).toHaveLength(1);
     expect(res.unassignedSessions[0].address).toBe("t-standalone");
     expect(res.matrixLanes[0].cells.every((c) => c.sessions.length === 0)).toBe(true);
+  });
+
+  it("keeps globalRunning in sync with globalCounts.running regardless of filters and prefers live worktree.branch", () => {
+    const sampleProjects: ProjectConfig[] = [
+      {
+        id: "p-alpha",
+        name: "Alpha",
+        repo_path: "K:/repo/alpha",
+        color: "#38bdf8",
+        default_branch: "main",
+        default_agent: "claude",
+        group: "Work",
+        bootstrap: { copy_files: [] },
+      },
+      {
+        id: "p-beta",
+        name: "Beta",
+        repo_path: "K:/repo/beta",
+        color: "#34d399",
+        default_branch: "main",
+        default_agent: "claude",
+        group: "Personal",
+        bootstrap: { copy_files: [] },
+      },
+    ];
+    const sampleWts: Record<string, WorktreeInfo[]> = {
+      "p-alpha": [
+        {
+          path: "K:/repo/alpha-wt-new",
+          head: "aaa111",
+          branch: "feat/renamed-branch",
+          is_main: false,
+          is_bare: false,
+          is_detached: false,
+          is_merged: false,
+          dirty_count: 0,
+          added_lines: 0,
+          deleted_lines: 0,
+          changed_files: [],
+          overlap_files: [],
+        },
+      ],
+      "p-beta": [
+        {
+          path: "K:/repo/beta",
+          head: "bbb222",
+          branch: "main",
+          is_main: true,
+          is_bare: false,
+          is_detached: false,
+          is_merged: false,
+          dirty_count: 0,
+          added_lines: 0,
+          deleted_lines: 0,
+          changed_files: [],
+          overlap_files: [],
+        },
+      ],
+    };
+    const runningAlpha = makeTerminal({
+      address: "t-alpha-run",
+      cwd: "K:/repo/alpha-wt-new",
+      status: { state: "working", app: "claude", msg: "Working" },
+      labels: {
+        "jjdr.project": "p-alpha",
+        "jjdr.worktree": "k:/repo/alpha-wt-new",
+        "jjdr.branch": "feat/old-stale-label",
+      },
+    });
+    const res = computeDashboard({
+      terminals: [runningAlpha],
+      previews: {},
+      projects: sampleProjects,
+      worktreesByProject: sampleWts,
+      ackTurns: {},
+      queuedPrompts: {},
+      stuckMinutesThreshold: 5,
+      searchQuery: "",
+      activeGroup: "Personal",
+      selectedProjectId: "p-beta",
+      nowMs: 2_000_000,
+    });
+    expect(res.byBucket.running).toHaveLength(0);
+    expect(res.globalCounts.running).toBe(1);
+    expect(res.globalRunning).toHaveLength(1);
+    expect(res.globalRunning[0].address).toBe("t-alpha-run");
+    expect(res.globalRunning[0].branch).toBe("feat/renamed-branch");
   });
 });

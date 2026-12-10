@@ -51,15 +51,15 @@
 
 ### `S1-1` 프레임리스 상단바 & Status Capsule
 - **진입 트리거**: 메인 창 상시 노출 (`TopStatusBar`, `TopBarStatusCapsule`)
-- **핵심 흐름**: 프레임리스 창 드래그, 최소화/안전 최대화(`toggle_maximize_safe`)/닫기, 전역 검색창(`Ctrl+F`), 활성 세션 수·긴급(Needs Attention) 배지 캡슐 클릭 시 다음 처리 대상(`jumpToNextActionable`)으로 즉시 점프.
+- **핵심 흐름**: 프레임리스 창 드래그, 최소화/안전 최대화(`toggle_maximize_safe`)/닫기, 전역 검색창(`Ctrl+F`), 활성 세션 수·긴급(Needs Attention) 배지 캡슐 클릭 시 다음 처리 대상(`jumpToNextActionable`)으로 즉시 점프. `Run ▾` 팝오버는 필터 미적용 전체 Running 목록(`globalRunning`)을 표시(프로젝트명·커스텀 카드명·최신 Git 브랜치·Auto-Review `#PR`·`liveDigest`)하고 클릭 시 가려진 필터를 자동 해제해 해당 터미널로 이동.
 - **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src/components/layout/TopBarStatusCapsule.tsx`, `src-tauri/src/commands/window_bounds.rs`
 - **성능·UX 불변식**: `liveDigest !== undefined` 검사로 메인 스레드 정규식 재실행 차단. 멀티모니터 Work-Area 안전 클램핑.
 
-### `S1-2` 퇴근 자동승인 모드 토글 (`Auto-Approve`)
-- **진입 트리거**: 상단바 자동승인 토글 버튼 클릭
-- **핵심 흐름**: 활성화 시 `set_auto_approve_mode`로 백엔드 상태 영속화(`auto_approve.json`). 대기 중인 권한 확인 프롬프트를 전용 비동기 태스크(`Semaphore(4)`)가 자동 승인. 해제 시 즉시 중단. 설정(일반 탭)에서 별도로 **Codex 보안 필터(Daybreak) 자동 계속 진행**을 켜면(`set_codex_daybreak_auto_continue`), Codex CLI가 OpenAI 사이버보안 필터(`apply for Daybreak`)로 중단될 때 후속 계속 진행 프롬프트를 세션당 최대 2회까지 자동 전송.
-- **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src/components/modals/settings/GeneralSettingsTab.tsx`, `src-tauri/src/herdr/auto_approve.rs`, `src-tauri/src/herdr/codex_screen.rs`, `src-tauri/src/commands/terminals.rs`
-- **성능·UX 불변식**: `flush_batch` 핫패스와 분리된 전용 태스크로 실행해 이벤트 루프 지연 0ms 유지.
+### `S1-2` 퇴근 자동승인 모드 토글 (`Auto-Approve`) 및 대상 범위 설정
+- **진입 트리거**: 상단바 자동승인 토글 버튼(`AutoApproveTogglePill`) 클릭 또는 설정(일반 탭) → `자동승인 대상 범위` 선택
+- **핵심 흐름**: 활성화 시 `set_auto_approve_mode`로 백엔드 상태 영속화(`auto_approve.json`). 대기 중인 권한 확인 프롬프트를 전용 비동기 태스크(`Semaphore(4)`)가 자동 승인. 설정(일반 탭)에서 대상 범위(`set_auto_approve_scope`)를 **자동 리뷰만 자동승인(기본값 `auto_review_only`)** 또는 **모든 세션 자동승인(`all`)**으로 즉시 전환 가능하며, ON 상태의 상단바 알약에 `자동승인 ON · 리뷰` / `자동승인 ON · 전체`로 활성 범위가 표시되고 `auto_review_only` 시 개발 워크트리의 OS 알림은 억제되지 않음. 설정(일반 탭)에서 별도로 **Codex 보안 필터(Daybreak) 자동 계속 진행**을 켜면(`set_codex_daybreak_auto_continue`), Codex CLI가 OpenAI 사이버보안 필터(`apply for Daybreak`)로 중단될 때 후속 계속 진행 프롬프트를 세션당 최대 2회까지 자동 전송.
+- **연관 핵심 파일**: `src/components/layout/AutoApproveTogglePill.tsx`, `src/components/modals/settings/GeneralSettingsTab.tsx`, `src/services/tauriAutoApproveBridge.ts`, `src/hooks/useHerdrSync.ts`, `src-tauri/src/herdr/auto_approve.rs`, `src-tauri/src/herdr/codex_screen.rs`, `src-tauri/src/commands/terminals.rs`
+- **성능·UX 불변식**: `flush_batch` 핫패스와 분리된 전용 태스크로 실행해 이벤트 루프 지연 0ms 유지. Zero-Blur 및 atomic selector 유지.
 
 ### `S1-3` 좌측 슬림 네비게이션 레일 & 전역 단축키
 - **진입 트리거**: 좌측 48px `LeftNavRail` 클릭 또는 `Ctrl+1`(Radar) / `Ctrl+2`(Queue) / `Ctrl+3`(Zen) / `Ctrl+4`(Reviews) / `Ctrl+M`(토글) / `Ctrl+=/-/0`(UI 줌) / `Ctrl+Shift+Alt+P`(성능 HUD)
@@ -187,7 +187,7 @@
 
 ### `S5-4` All Clear / Time to Chill (Classic & Scenic)
 - **진입 트리거**: Zen Inbox 처리 대기 0건 도달
-- **핵심 흐름**: 실행 중 미션 요약 카드(`ZenRunningMissionCard`) 및 상단 Outgoing PR 리뷰 스트립(`ZenChillOutgoingStrip`, 머지 전 모든 오픈 PR 상시 표시·요청 경과 `7m`·팝오버 1클릭 `[AI 코멘트 반영]`/`[전원 재요청]`)과 함께 휴식 화면(`Classic` / `Scenic`) 표시.
+- **핵심 흐름**: 실행 중 미션 요약 카드(`ZenRunningMissionCard`) 및 상단 Outgoing PR 리뷰 스트립(`ZenChillOutgoingStrip`, 머지 전 모든 오픈 PR 상시 표시·요청 경과 `7m`·팝오버 1클릭 `[AI 코멘트 반영]`/`[전원 재요청]`)과 함께 휴식 화면(`Classic` / `Scenic`) 표시. 기본(`none`) Backdrop은 컴팩트 1줄 헤더·인라인 `Run`/`Standby`/`Cleared · Recap` 칩·구획화된 브리핑·하단 통합 액션 도크로 정돈(Scenic 배경 테마 유지).
 - **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/components/zen/ZenChillOutgoingStrip.tsx`, `src/utils/zenChillOverview.ts`
 - **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트).
 
@@ -307,7 +307,7 @@
 
 ### `S8-2` Companion NOW / ACTIVE / REVIEWS / Quick Dispatch
 - **진입 트리거**: Companion 모드 활성 시
-- **핵심 흐름**: 최우선 처리 카드(`NOW`), 실행 중 미니 리스트(`ACTIVE`), 2줄 컴팩트 신호등 리뷰 카드(`REVIEWS`: `#PR` 오른쪽 상태 요약 + 요청 경과 `7m` + 1클릭 `[AI반영]` + 아래줄 `@리뷰어` 칩), 빠른 출동 바 제공. `Ctrl+N`이나 뷰 단축키 시 Full 모드로 자동 확장.
+- **핵심 흐름**: 최우선 처리 카드(`NOW`, `acknowledgeReadySession` 통합 완료 확인), 실행 중 미니 리스트(`ACTIVE`), 2줄 컴팩트 신호등 리뷰 카드(`REVIEWS`: `#PR` 오른쪽 상태 요약 + 요청 경과 `7m` + 1클릭 `[AI반영]` + 아래줄 `@리뷰어` 칩), 빠른 출동 바 제공. 진행 중 AI가 0개이고 팀 모드 활성 시 `ACTIVE`를 1줄 초슬림 상태바로 축소하고 `REVIEWS`를 위로 확장(잘림 해제·브랜치명·원클릭 재요청·받은 리뷰 2줄 카드 및 `ready_for_ack` 원클릭 `[확인]`). `Ctrl+N`이나 뷰 단축키 시 Full 모드로 자동 확장.
 - **연관 핵심 파일**: `src/components/rail/{CompanionRailView,CompanionNowCard,CompanionActiveList,CompanionReviewsStrip,CompanionQuickDispatchBar}.tsx`
 - **성능·UX 불변식**: `liveDigest !== undefined` 가드, 리스트 행 `React.memo`, BG 절전 60초 상대시간 틱(`useRelativeTimeTick`).
 

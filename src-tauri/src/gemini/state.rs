@@ -19,10 +19,12 @@ pub const SCREEN_WORKING_CONFIRM_MS: u64 = 1_500;
 /// Brief guard against racing native `done` snapshots right after user CLEARED stamp.
 pub const NATIVE_ACK_GRACE_MS: u64 = 1_500;
 /// Safety-net confirmation window for hook-authorized sessions stuck in `working` when `AfterAgent`
-/// hook drops/times out: requires 2 consecutive idle-prompt screen observations >= 3s apart.
-pub const HOOK_DONE_FALLBACK_CONFIRM_MS: u64 = 3_000;
+/// hook drops/times out: requires 2 consecutive identical-fingerprint idle-prompt observations >= 10s apart.
+pub const HOOK_DONE_FALLBACK_CONFIRM_MS: u64 = 10_000;
 /// Minimum silence since the last hook event before screen fallback may close a stuck `working` turn.
-pub const HOOK_DONE_FALLBACK_MIN_SILENCE_MS: u64 = 4_000;
+pub const HOOK_DONE_FALLBACK_MIN_SILENCE_MS: u64 = 12_000;
+/// Minimum screen-quiescence interval before Screen-Only mode promotes `working -> done` (prevents 1-frame tool-transition glitches).
+pub const SCREEN_DONE_CONFIRM_MS: u64 = 2_500;
 /// Minimum elapsed time after user prompt submission before a changed idle screen may infer a fast turn completed.
 pub const FAST_TURN_MIN_ELAPSED_MS: u64 = 1_200;
 
@@ -52,7 +54,8 @@ pub struct GeminiStateEngine {
     pub(super) pending_ack_lock: HashSet<String>,
     pub(super) user_input_since_ack: HashMap<String, u64>,
     pub(super) pending_screen_working: HashMap<String, u64>,
-    pub(super) pending_hook_done: HashMap<String, u64>,
+    pub(super) pending_hook_done: HashMap<String, (u64, u64)>,
+    pub(super) pending_screen_done: HashMap<String, (u64, u64)>,
     pub(super) transitions: TransitionRingLog,
 }
 
@@ -72,6 +75,7 @@ impl GeminiStateEngine {
         self.user_input_since_ack.remove(addr);
         self.pending_screen_working.remove(addr);
         self.pending_hook_done.remove(addr);
+        self.pending_screen_done.remove(addr);
         self.transitions.remove(addr);
     }
 
@@ -86,6 +90,7 @@ impl GeminiStateEngine {
         self.user_input_since_ack.retain(|k, _| keep.contains(k));
         self.pending_screen_working.retain(|k, _| keep.contains(k));
         self.pending_hook_done.retain(|k, _| keep.contains(k));
+        self.pending_screen_done.retain(|k, _| keep.contains(k));
         self.transitions.retain_addresses(keep);
     }
 
@@ -166,10 +171,12 @@ impl GeminiStateEngine {
             self.user_input_since_ack.remove(&addr);
             self.pending_screen_working.remove(&addr);
             self.pending_hook_done.remove(&addr);
+            self.pending_screen_done.remove(&addr);
         } else if status.state == "done" || status.state == "idle" {
             self.worked_since_done.remove(&addr);
             self.pending_screen_working.remove(&addr);
             self.pending_hook_done.remove(&addr);
+            self.pending_screen_done.remove(&addr);
             if status.state == "done" {
                 self.user_input_since_ack.remove(&addr);
                 self.acked_screen_hashes.remove(&addr);
@@ -233,6 +240,7 @@ impl GeminiStateEngine {
         self.acked_at_ms.remove(addr);
         self.pending_screen_working.remove(addr);
         self.pending_hook_done.remove(addr);
+        self.pending_screen_done.remove(addr);
         self.transitions
             .record(addr, ts, "user", "user_prompt", &cur, &cur, term.turn, "unlock-ack");
         true
@@ -266,6 +274,7 @@ impl GeminiStateEngine {
         self.user_input_since_ack.remove(addr);
         self.pending_screen_working.remove(addr);
         self.pending_hook_done.remove(addr);
+        self.pending_screen_done.remove(addr);
 
         let status = Status {
             state: "working".to_string(),
@@ -314,6 +323,7 @@ impl GeminiStateEngine {
         self.user_input_since_ack.remove(addr);
         self.pending_screen_working.remove(addr);
         self.pending_hook_done.remove(addr);
+        self.pending_screen_done.remove(addr);
         self.acked_at_ms.insert(addr.to_string(), ts);
         self.pending_ack_lock.insert(addr.to_string());
         if let Some(&hash) = self.last_screen_hashes.get(addr) {
@@ -369,6 +379,7 @@ impl GeminiStateEngine {
         self.user_input_since_ack.remove(addr);
         self.pending_screen_working.remove(addr);
         self.pending_hook_done.remove(addr);
+        self.pending_screen_done.remove(addr);
         self.acked_at_ms.insert(addr.to_string(), ts);
         self.pending_ack_lock.insert(addr.to_string());
         if let Some(&hash) = self.last_screen_hashes.get(addr) {
@@ -471,6 +482,7 @@ impl GeminiStateEngine {
                 self.acked_screen_hashes.insert(addr.to_string(), tail_hash);
                 self.pending_screen_working.remove(addr);
                 self.pending_hook_done.remove(addr);
+                self.pending_screen_done.remove(addr);
                 return none;
             }
         }
@@ -478,6 +490,7 @@ impl GeminiStateEngine {
         if !has_user_input && self.acked_screen_hashes.get(addr) == Some(&tail_hash) {
             self.pending_screen_working.remove(addr);
             self.pending_hook_done.remove(addr);
+            self.pending_screen_done.remove(addr);
             return none;
         }
 
@@ -511,9 +524,11 @@ impl GeminiStateEngine {
             None
         };
 
+        let is_fast_turn_done = fast_turn_done.is_some();
         let Some((status, bump_turn)) = analysis.status.or(fast_turn_done) else {
             self.pending_screen_working.remove(addr);
             self.pending_hook_done.remove(addr);
+            self.pending_screen_done.remove(addr);
             return none;
         };
 
@@ -525,13 +540,14 @@ impl GeminiStateEngine {
         let entering_blocked =
             status.state == "blocked" && prev_state.as_deref() != Some("blocked");
         // Safety net for hook-authorized sessions where `AfterAgent` hook dropped or timed out:
-        // if the terminal is still `working` and the screen stably shows an idle input bar
-        // (no live cancel hint) across 2 observations >= 3s apart after >= 4s of hook silence,
-        // promote cleanly to `done` so the session never stays stuck in `working`.
+        // if the terminal is still `working` and the screen stably shows an identical-fingerprint
+        // idle input bar (no live cancel hint) across 2 observations >= 10s apart after >= 12s of
+        // hook silence, promote cleanly to `done` so the session never stays stuck in `working`.
         let hook_controlled =
             self.has_hook_authority(addr) || self.has_recent_hook(addr, ts, HOOK_AUTHORITY_WINDOW_MS);
         let mut used_hook_done_fallback = false;
         if !recovering_from_blocked && !entering_blocked && hook_controlled {
+            self.pending_screen_done.remove(addr);
             let can_try_hook_done = prev_state.as_deref() == Some("working")
                 && status.state == "done"
                 && analysis.has_active_input
@@ -552,13 +568,32 @@ impl GeminiStateEngine {
             }
             match self.pending_hook_done.get(addr).copied() {
                 None => {
-                    self.pending_hook_done.insert(addr.to_string(), ts);
+                    self.pending_hook_done.insert(addr.to_string(), (ts, tail_hash));
                     return ScreenFallbackOutcome {
                         transition: None,
                         recheck_after_ms: Some(HOOK_DONE_FALLBACK_CONFIRM_MS + 200),
                     };
                 }
-                Some(first_ts) if ts.saturating_sub(first_ts) < HOOK_DONE_FALLBACK_CONFIRM_MS => {
+                Some((_, prev_hash)) if prev_hash != tail_hash => {
+                    // Screen content is still changing -> Gemini is actively working! Reset timer.
+                    self.pending_hook_done.insert(addr.to_string(), (ts, tail_hash));
+                    let cur_turn = terminals.get(addr).map(|t| t.turn).unwrap_or(0);
+                    self.transitions.record(
+                        addr,
+                        ts,
+                        "screen",
+                        "screen_done_reset",
+                        "working",
+                        "working",
+                        cur_turn,
+                        "screen-changed",
+                    );
+                    return ScreenFallbackOutcome {
+                        transition: None,
+                        recheck_after_ms: Some(HOOK_DONE_FALLBACK_CONFIRM_MS + 200),
+                    };
+                }
+                Some((first_ts, _)) if ts.saturating_sub(first_ts) < HOOK_DONE_FALLBACK_CONFIRM_MS => {
                     let remaining = HOOK_DONE_FALLBACK_CONFIRM_MS
                         .saturating_sub(ts.saturating_sub(first_ts))
                         .saturating_add(200);
@@ -574,6 +609,54 @@ impl GeminiStateEngine {
             }
         } else {
             self.pending_hook_done.remove(addr);
+            // Screen-Only mode: require 2-tick identical-fingerprint quiescence (>= 2.5s) before
+            // promoting `working -> done` so 1-frame tool-transition glitches never trigger false Ready.
+            if prev_state.as_deref() == Some("working")
+                && status.state == "done"
+                && !is_fast_turn_done
+            {
+                match self.pending_screen_done.get(addr).copied() {
+                    None => {
+                        self.pending_screen_done.insert(addr.to_string(), (ts, tail_hash));
+                        return ScreenFallbackOutcome {
+                            transition: None,
+                            recheck_after_ms: Some(SCREEN_DONE_CONFIRM_MS + 200),
+                        };
+                    }
+                    Some((_, prev_hash)) if prev_hash != tail_hash => {
+                        self.pending_screen_done.insert(addr.to_string(), (ts, tail_hash));
+                        let cur_turn = terminals.get(addr).map(|t| t.turn).unwrap_or(0);
+                        self.transitions.record(
+                            addr,
+                            ts,
+                            "screen",
+                            "screen_done_reset",
+                            "working",
+                            "working",
+                            cur_turn,
+                            "screen-changed",
+                        );
+                        return ScreenFallbackOutcome {
+                            transition: None,
+                            recheck_after_ms: Some(SCREEN_DONE_CONFIRM_MS + 200),
+                        };
+                    }
+                    Some((first_ts, _)) if ts.saturating_sub(first_ts) < SCREEN_DONE_CONFIRM_MS => {
+                        let remaining = SCREEN_DONE_CONFIRM_MS
+                            .saturating_sub(ts.saturating_sub(first_ts))
+                            .saturating_add(200);
+                        return ScreenFallbackOutcome {
+                            transition: None,
+                            recheck_after_ms: Some(remaining),
+                        };
+                    }
+                    Some(_) => {
+                        self.pending_screen_done.remove(addr);
+                    }
+                }
+            } else {
+                self.pending_screen_done.remove(addr);
+            }
         }
 
         if prev_is_user_acked {

@@ -17,6 +17,7 @@ import { normalizePath } from "../../workers/dashboardLogic";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
 
 interface CompanionActiveListProps {
+  collapsedEmpty?: boolean;
   onOpenTerminal: (cardKey: string, address: string) => void;
   onOpenDiff: (session: EnrichedSession) => void;
 }
@@ -210,6 +211,7 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
  * live 1-line activity digests and inline accordion previews on click.
  */
 export const CompanionActiveList = React.memo(function CompanionActiveList({
+  collapsedEmpty = false,
   onOpenTerminal,
   onOpenDiff,
 }: CompanionActiveListProps) {
@@ -258,6 +260,28 @@ export const CompanionActiveList = React.memo(function CompanionActiveList({
       ),
     [runningSeedsSig]
   );
+
+  if (running.length === 0 && collapsedEmpty) {
+    return (
+      <section
+        className="shrink-0 rounded-[14px] px-3 py-1.5 flex items-center justify-between gap-2"
+        style={{
+          background: "var(--card-bg)",
+          border: "1px solid var(--card-border)",
+        }}
+      >
+        <span
+          className="text-[11px] font-extrabold uppercase tracking-wider"
+          style={{ color: "var(--text-muted)" }}
+        >
+          Active (0)
+        </span>
+        <span className="text-[11px]" style={{ color: "var(--text-faint)" }}>
+          실행 중인 AI 없음
+        </span>
+      </section>
+    );
+  }
 
   return (
     <section className="flex-1 min-h-0 flex flex-col overflow-hidden">

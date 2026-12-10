@@ -1,22 +1,113 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
+import type { EnrichedSession } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import { cardKeyForSession } from "../../utils/worktreeSessions";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
 import { formatElapsed } from "../../utils/format";
+import { normalizePath } from "../../workers/dashboardLogic";
+
+const RunningWorkerPopoverRow = React.memo(function RunningWorkerPopoverRow({
+  session,
+  onSelect,
+}: {
+  session: EnrichedSession;
+  onSelect: (session: EnrichedSession) => void;
+}) {
+  const normWt = normalizePath(session.worktreePath);
+  const displayName = useAppStore(
+    (s) => s.worktreeMeta[normWt]?.display_name?.trim() || ""
+  );
+  const autoJob = useAppStore((s) => s.autoReviewJobsByWorktree[normWt]);
+  const primaryTitle = displayName || session.branch || session.projectName;
+  const showBranchSub =
+    Boolean(displayName) &&
+    Boolean(session.branch) &&
+    displayName !== session.branch;
+  const digest =
+    session.liveDigest !== undefined
+      ? session.liveDigest
+      : extractLiveActivityDigest(
+          session.previewLines,
+          session.terminal.status?.msg
+        );
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(session)}
+      className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-white/[0.05] transition-colors cursor-pointer space-y-0.5"
+      style={{
+        background: "var(--input-bg)",
+        border: "1px solid var(--divider)",
+      }}
+      title={`${session.projectName} · ${primaryTitle}${showBranchSub ? ` (${session.branch})` : ""}`}
+    >
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ background: session.projectColor }}
+          />
+          <span
+            className="font-bold truncate"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {primaryTitle}
+          </span>
+        </div>
+        <span
+          className="text-[10.5px] font-mono-code shrink-0 tabular-nums"
+          style={{ color: "var(--run-fg)" }}
+        >
+          {session.agentLabel} · {formatElapsed(session.elapsedMs)}
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 text-[10.5px] min-w-0">
+        <span
+          className="truncate"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          {session.projectName}
+          {showBranchSub ? ` · ${session.branch}` : ""}
+        </span>
+        {autoJob && (
+          <span
+            className="px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-bold shrink-0"
+            style={{
+              background: "var(--accent-soft)",
+              color: "var(--accent)",
+            }}
+          >
+            Auto-Review #{autoJob.pr_number}
+          </span>
+        )}
+      </div>
+      {digest && (
+        <div
+          className="text-[11px] font-mono-code truncate"
+          style={{ color: "var(--text-muted)" }}
+          title={digest}
+        >
+          ▸ {digest}
+        </div>
+      )}
+    </button>
+  );
+});
 
 /**
  * Mounted ONLY while the Run popover is open so closed state holds zero
- * subscriptions to `computed.byBucket.running`.
+ * subscriptions to `computed.globalRunning`.
  */
 const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
   onClose,
 }: {
   onClose: () => void;
 }) {
-  const runningSessions = useAppStore((s) => s.computed.byBucket.running);
+  const runningSessions = useAppStore((s) => s.computed.globalRunning);
   const showToast = useUiStore((s) => s.showToast);
 
   useEffect(() => {
@@ -31,25 +122,39 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
-  const handleSelectSession = (
-    session: (typeof runningSessions)[number]
-  ) => {
-    onClose();
-    const ui = useUiStore.getState();
-    // Respect strict Reviews no-terminal rule by switching to Radar first
-    if (ui.viewMode === "reviews") {
-      ui.setViewMode("radar");
-    }
-    const ck = cardKeyForSession(session);
-    ui.setSelectedCardKey(ck);
-    ui.setSelectedAddress(session.address);
-    if (session.terminal.state === "live") {
-      ui.setAttachedAddress(session.address);
-      ui.requestTerminalFocus();
-    } else {
-      showToast("실행 중인 터미널 연결을 찾을 수 없습니다", "info", 1800);
-    }
-  };
+  const handleSelectSession = useCallback(
+    (session: EnrichedSession) => {
+      onClose();
+      const ui = useUiStore.getState();
+      // Respect strict Reviews no-terminal rule by switching to Radar first
+      if (ui.viewMode === "reviews") {
+        ui.setViewMode("radar");
+      }
+      if (ui.activeGroup !== "All" && session.projectGroup !== ui.activeGroup) {
+        ui.setActiveGroup("All");
+      }
+      if (
+        ui.selectedProjectId &&
+        session.projectId &&
+        ui.selectedProjectId !== session.projectId
+      ) {
+        ui.setSelectedProjectId(null);
+      }
+      if (ui.searchQuery.trim()) {
+        ui.setSearchQuery("");
+      }
+      const ck = cardKeyForSession(session);
+      ui.setSelectedCardKey(ck);
+      ui.setSelectedAddress(session.address);
+      if (session.terminal.state === "live") {
+        ui.setAttachedAddress(session.address);
+        ui.requestTerminalFocus();
+      } else {
+        showToast("실행 중인 터미널 연결을 찾을 수 없습니다", "info", 1800);
+      }
+    },
+    [onClose, showToast]
+  );
 
   return (
     <div
@@ -85,57 +190,13 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
         </div>
       ) : (
         <div className="space-y-1.5 max-h-72 overflow-y-auto">
-          {runningSessions.slice(0, 12).map((session) => {
-            const digest =
-              session.liveDigest !== undefined
-                ? session.liveDigest
-                : extractLiveActivityDigest(
-                    session.previewLines,
-                    session.terminal.status?.msg
-                  );
-            return (
-              <button
-                key={session.address}
-                type="button"
-                onClick={() => handleSelectSession(session)}
-                className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-white/[0.05] transition-colors cursor-pointer space-y-0.5"
-                style={{
-                  background: "var(--input-bg)",
-                  border: "1px solid var(--divider)",
-                }}
-              >
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ background: session.projectColor }}
-                    />
-                    <span
-                      className="font-bold truncate"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {session.branch || session.projectName}
-                    </span>
-                  </div>
-                  <span
-                    className="text-[10.5px] font-mono-code shrink-0 tabular-nums"
-                    style={{ color: "var(--run-fg)" }}
-                  >
-                    {session.agentLabel} · {formatElapsed(session.elapsedMs)}
-                  </span>
-                </div>
-                {digest && (
-                  <div
-                    className="text-[11px] font-mono-code truncate"
-                    style={{ color: "var(--text-muted)" }}
-                    title={digest}
-                  >
-                    ▸ {digest}
-                  </div>
-                )}
-              </button>
-            );
-          })}
+          {runningSessions.slice(0, 12).map((session) => (
+            <RunningWorkerPopoverRow
+              key={session.address}
+              session={session}
+              onSelect={handleSelectSession}
+            />
+          ))}
         </div>
       )}
     </div>

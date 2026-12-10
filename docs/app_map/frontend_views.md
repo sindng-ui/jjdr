@@ -49,8 +49,8 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/rail/CompanionRailView.tsx` | 창 폭 `<= 560px` 자동 모핑 세로 1열 컴패니언 오케스트레이터(`NOW → ACTIVE → REVIEWS → Quick Dispatch`, 터미널 열기 시 Full 폭 자동 확장) | `CompanionRailView` |
-| `src/components/rail/CompanionNowCard.tsx` | Companion Rail 최상단 1장 결재 카드(액션/리뷰 승인·수정요청·코멘트 분기 노출 + 리뷰 알림 `[PR 열기]`/`[AI 코멘트 반영]` 프리필 버튼 + 온디맨드 프리뷰 갱신·자동 하단 스크롤 + `<QuickReplyBar compact />` + 0건 시 `All Clear` 1줄 축소) | `CompanionNowCard` |
-| `src/components/rail/CompanionActiveList.tsx` | Companion Rail 중단 `Working` 워커 리스트(몬스터·진행률·Live 1-Line Activity Digest + 클릭 인라인 아코디언 펼침 시 즉시·2.5s 라이브 프리뷰 리프레시 및 자동 하단 스크롤) | `CompanionActiveList` |
-| `src/components/rail/CompanionReviewsStrip.tsx` | Companion Rail 하단 Reviews 스트립(헤더 우측 큰 앱 `Reviews(전체)` 탭 확장 진입 버튼 + `보낸 요청`(Outgoing) vs `받은 리뷰`(Incoming) 구분선·마이크로 라벨·좌측 강조 바 분리) | `CompanionReviewsStrip` |
+| `src/components/rail/CompanionRailView.tsx` | 창 폭 `<= 560px` 자동 모핑 세로 1열 컴패니언 오케스트레이터(`NOW → ACTIVE → REVIEWS → Quick Dispatch`, 진행 중 AI 0개 + 팀 ON 시 Active 1줄 축소 & Reviews 위로 확장, 터미널 열기 시 Full 폭 자동 확장) | `CompanionRailView` |
+| `src/components/rail/CompanionNowCard.tsx` | Companion Rail 최상단 1장 결재 카드(액션/리뷰 승인·수정요청·코멘트 분기 노출 + `acknowledgeReadySession` 통합 확인 완료 + 리뷰 알림 `[PR 열기]`/`[AI 코멘트 반영]` 프리필 버튼 + 온디맨드 프리뷰 갱신·자동 하단 스크롤 + `<QuickReplyBar compact />` + 0건 시 `All Clear` 1줄 축소) | `CompanionNowCard` |
+| `src/components/rail/CompanionActiveList.tsx` | Companion Rail 중단 `Working` 워커 리스트(몬스터·진행률·Live 1-Line Activity Digest + 클릭 인라인 아코디언 펼침 + `collapsedEmpty` 시 1줄 초슬림 축소) | `CompanionActiveList` |
+| `src/components/rail/CompanionReviewsStrip.tsx` | Companion Rail 하단 Reviews 스트립(헤더 우측 큰 앱 `Reviews(전체)` 탭 확장 진입 버튼 + `보낸 요청`(Outgoing) vs `받은 리뷰`(Incoming) 분리 + `expanded` 시 높이 확장·잘림 해제·브랜치명·원클릭 재요청·받은 리뷰 2줄 카드/원클릭 `[확인]` 지원) | `CompanionReviewsStrip` |
 | `src/components/rail/CompanionQuickDispatchBar.tsx` | Companion Rail 하단 1줄 `[+ AI에게 새 일 시키기]` 인라인 팝오버 출동 바 (프로젝트 및 새 워크트리 / 기존 워크트리·root 선택 후 `createWorktreeAndLaunch` 또는 `launchSession` 실행) | `CompanionQuickDispatchBar` |

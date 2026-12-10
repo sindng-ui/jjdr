@@ -253,6 +253,24 @@ pub fn build_trash_dir_path(worktree_path: &Path, nonce: u128) -> PathBuf {
     parent.join(format!(".{}.jjdr-trash-{}", name, nonce))
 }
 
+fn normalize_windows_rd_path(dir: &Path) -> String {
+    dir.to_string_lossy().replace('/', "\\")
+}
+
+#[cfg(windows)]
+async fn remove_dir_force_windows(dir: &Path) {
+    // Fallback to native Windows `rd /s /q` which handles long paths / read-only attributes reliably.
+    // Normalize `/` -> `\` because `cmd.exe`'s built-in `rd` interprets `/` as an option switch.
+    let win_path = normalize_windows_rd_path(dir);
+    let mut cmd = tokio::process::Command::new("cmd");
+    cmd.args(["/C", "rd", "/s", "/q"])
+        .arg(&win_path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x08000000); // CREATE_NO_WINDOW
+    let _ = cmd.status().await;
+}
+
 /// Remove a detached trash directory quietly in the background (with retry on transient Windows locks).
 async fn remove_dir_in_background(dir: PathBuf) {
     let retry_delays_ms = [400u64, 1000, 2000, 4000, 8000];
@@ -265,19 +283,18 @@ async fn remove_dir_in_background(dir: PathBuf) {
         }
         #[cfg(windows)]
         {
-            // Fallback to native Windows `rd /s /q` which handles long paths / read-only attributes reliably
-            let mut cmd = tokio::process::Command::new("cmd");
-            cmd.args(["/C", "rd", "/s", "/q"])
-                .arg(&dir)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(0x08000000); // CREATE_NO_WINDOW
-            let _ = cmd.status().await;
+            remove_dir_force_windows(&dir).await;
             if !dir.exists() {
                 return;
             }
         }
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    }
+    if dir.exists() {
+        tracing::warn!(
+            "Background trash dir removal still lingering after retries: {}",
+            dir.display()
+        );
     }
 }
 
@@ -364,6 +381,10 @@ pub async fn remove_worktree(
                 // If Git metadata is already gone or force is enabled, try removing lingering dir directly.
                 if still_exists && (!still_reg || force) {
                     let _ = tokio::fs::remove_dir_all(&wt).await;
+                    #[cfg(windows)]
+                    if wt.exists() {
+                        remove_dir_force_windows(&wt).await;
+                    }
                     let _ = run_git(&root, &["worktree", "prune"]).await;
                     if !wt.exists() && !is_worktree_registered(&root, worktree_path).await {
                         last_err = None;
@@ -488,5 +509,17 @@ detached
         let wt = Path::new("K:/repo/app-wt-auth");
         let trash = build_trash_dir_path(wt, 12345);
         assert_eq!(trash, PathBuf::from("K:/repo/.app-wt-auth.jjdr-trash-12345"));
+    }
+
+    #[test]
+    fn normalizes_windows_rd_path_slashes_to_backslashes() {
+        assert_eq!(
+            normalize_windows_rd_path(Path::new("K:/repo/app-rev-pr42-abc")),
+            "K:\\repo\\app-rev-pr42-abc"
+        );
+        assert_eq!(
+            normalize_windows_rd_path(Path::new("K:/repo\\.app-rev-pr42.jjdr-trash-1")),
+            "K:\\repo\\.app-rev-pr42.jjdr-trash-1"
+        );
     }
 }

@@ -1,4 +1,5 @@
 import type {
+  AutoApproveScope,
   EnrichedSession,
   PrReviewCandidate,
   ProjectConfig,
@@ -331,11 +332,13 @@ export interface UiStoreState {
   autoApproveCount: number;
   autoApproveRevision: number;
   codexDaybreakAutoContinue: boolean;
+  autoApproveScope: AutoApproveScope;
   setAutoApproveStatus: (status: {
     enabled: boolean;
     approved_count: number;
     revision?: number;
     codex_daybreak_auto_continue?: boolean;
+    scope?: AutoApproveScope;
   }) => void;
   pendingAutoRerequests: Record<string, PendingAutoRerequest>;
   upsertPendingAutoRerequest: (item: PendingAutoRerequest) => void;

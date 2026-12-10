@@ -1,6 +1,7 @@
 import type {
   AckedSessionSnapshot,
   AttentionBucket,
+  AutoApproveScope,
   DashboardCounts,
   DashboardWorkerResult,
   EnrichedSession,
@@ -75,6 +76,36 @@ export function isPermissionApprovalPending(t: TerminalInfo | null | undefined):
   if (st !== "blocked") return false;
   const kind = (t.status?.kind ?? "").trim().toLowerCase();
   return kind === "permission" || kind === "approval" || kind === "confirm";
+}
+
+const AUTO_REVIEW_WORKTREE_DIR_PATTERN = /-rev-pr\d+-[a-z0-9]+$/i;
+
+/**
+ * Mirrors Rust `herdr::auto_approve::is_auto_review_terminal`: matches sessions tagged with
+ * `jjdr.role=auto_review`, non-empty `jjdr.request_id`, or ephemeral `*-rev-pr<digits>-<alnum>` paths.
+ */
+export function isAutoReviewTerminal(t: TerminalInfo | null | undefined): boolean {
+  if (!t) return false;
+  if (t.labels?.["jjdr.role"] === "auto_review") return true;
+  if ((t.labels?.["jjdr.request_id"] ?? "").trim().length > 0) return true;
+  const candidates = [t.labels?.["jjdr.worktree"], t.cwd];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const base = raw.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() ?? "";
+    if (AUTO_REVIEW_WORKTREE_DIR_PATTERN.test(base)) return true;
+  }
+  return false;
+}
+
+/**
+ * Scope-aware permission approval check matching backend `AutoApproveScope`.
+ */
+export function isPermissionApprovalPendingForScope(
+  t: TerminalInfo | null | undefined,
+  scope: AutoApproveScope
+): boolean {
+  if (!isPermissionApprovalPending(t)) return false;
+  return scope === "all" ? true : isAutoReviewTerminal(t);
 }
 
 const PLAIN_SHELL_NAMES = new Set([
@@ -481,7 +512,7 @@ export function computeDashboard(
 
     const agentLabel = detectAgentLabel(t);
     const branch =
-      t.labels["jjdr.branch"] || worktree?.branch || "(external)";
+      worktree?.branch || t.labels["jjdr.branch"] || "(external)";
     const projectName = project?.name || "External / hc";
     const projectColor = project?.color || "#6c788a";
 
@@ -563,12 +594,15 @@ export function computeDashboard(
   };
 
   const globalCards = dedupeByWorktreeCard(allSessions);
+  const globalRunning: EnrichedSession[] = [];
   for (const c of globalCards) {
     globalCounts.total += 1;
     if (c.bucket === "needs_you") globalCounts.needsYou += 1;
     else if (c.bucket === "ready") globalCounts.ready += 1;
-    else if (c.bucket === "running") globalCounts.running += 1;
-    else globalCounts.idle += 1;
+    else if (c.bucket === "running") {
+      globalCounts.running += 1;
+      globalRunning.push(c);
+    } else globalCounts.idle += 1;
   }
 
   const queueCards = dedupeByWorktreeCard(enrichedFiltered);
@@ -691,6 +725,7 @@ export function computeDashboard(
     allSessions,
     sessions: queueCards,
     byBucket,
+    globalRunning,
     matrixLanes,
     unassignedSessions,
     counts,

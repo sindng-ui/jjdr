@@ -57,15 +57,18 @@ fn despair_cleared_stamp_absorbs_pane_close_redraw_footer_drift_and_never_loops(
 ";
     assert!(engine
         .apply_screen_fallback(&mut map, "t-gem", done_open_pane, 5_000)
+        .is_none());
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem", done_open_pane, 8_000)
         .is_some());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
     assert_eq!(map["t-gem"].turn, 1);
 
-    // User stamps CLEARED at t=6_000 (right pane closes 560ms later!)
-    assert!(engine.apply_user_ack(&mut map, "t-gem", 6_000));
+    // User stamps CLEARED at t=9_000 (right pane closes 560ms later!)
+    assert!(engine.apply_user_ack(&mut map, "t-gem", 9_000));
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "idle");
 
-    // t=7_500 (within 4s Re-anchor window): right pane closed, box resized, footer drifted + transient spinner
+    // t=10_500 (within 4s Re-anchor window): right pane closed, box resized, footer drifted + transient spinner
     let redraw_within_reanchor = "\
 ✦ Completed refactoring cleanly.
 ⠋ Syncing workspace metadata... (esc to cancel, 1s)
@@ -77,12 +80,12 @@ Using: 2 GEMINI.md files | 3 MCP servers
 ? for shortcuts   12:34:56
 ";
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", redraw_within_reanchor, 7_500)
+        .apply_screen_fallback(&mut map, "t-gem", redraw_within_reanchor, 10_500)
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "idle");
     assert_eq!(map["t-gem"].turn, 1);
 
-    // t=11_000 & t=15_000 (after 4s window): footer drifts + background MCP/Braille -> NEVER loops to working/done!
+    // t=15_000 & t=19_000 (after 4s window): footer drifts + background MCP/Braille -> NEVER loops to working/done!
     let later_drift_1 = "\
 ✦ Completed refactoring cleanly.
 ⠙ Connecting to MCP servers... (1/2)
@@ -93,10 +96,10 @@ Using: 2 GEMINI.md files | 3 MCP servers
 ? for shortcuts   12:35:04
 ";
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", later_drift_1, 11_000)
+        .apply_screen_fallback(&mut map, "t-gem", later_drift_1, 15_000)
         .is_none());
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", done_open_pane, 15_000)
+        .apply_screen_fallback(&mut map, "t-gem", done_open_pane, 19_000)
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "idle");
     assert_eq!(map["t-gem"].turn, 1);
@@ -123,37 +126,45 @@ fn despair_unprompted_single_tick_spinner_flicker_after_ack_never_triggers_worki
             "Done turn 1.\n> Type your message or @path/to/file\n",
             4_000,
         )
-        .is_some());
-    assert!(engine.apply_user_ack(&mut map, "t-gem", 5_000));
-    // Re-anchor settled screen at t=6_000
+        .is_none());
     assert!(engine
         .apply_screen_fallback(
             &mut map,
             "t-gem",
             "Done turn 1.\n> Type your message or @path/to/file\n",
-            6_000,
+            7_000,
+        )
+        .is_some());
+    assert!(engine.apply_user_ack(&mut map, "t-gem", 8_000));
+    // Re-anchor settled screen at t=9_000
+    assert!(engine
+        .apply_screen_fallback(
+            &mut map,
+            "t-gem",
+            "Done turn 1.\n> Type your message or @path/to/file\n",
+            9_000,
         )
         .is_none());
 
-    // t=12_000 (past 4s re-anchor): 1-frame phantom spinner flickers with different text -> MUST stay idle (pending)!
+    // t=15_000 (past 4s re-anchor): 1-frame phantom spinner flickers with different text -> MUST stay idle (pending)!
     assert!(engine
         .apply_screen_fallback(
             &mut map,
             "t-gem",
             "Background check started\n⠋ Checking updates... (esc to cancel, 1s)\n",
-            12_000,
+            15_000,
         )
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "idle");
     assert_eq!(map["t-gem"].turn, 1);
 
-    // t=15_000: Flicker disappears and prompt is back -> pending resets, NEVER becomes working or done(T2)!
+    // t=18_000: Flicker disappears and prompt is back -> pending resets, NEVER becomes working or done(T2)!
     assert!(engine
         .apply_screen_fallback(
             &mut map,
             "t-gem",
             "Background check complete\n> Type your message or @path/to/file\n",
-            15_000,
+            18_000,
         )
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "idle");
@@ -172,38 +183,49 @@ fn external_terminal_genuine_2_tick_work_after_ack_still_detects_working_and_don
         .is_some());
     assert!(engine
         .apply_screen_fallback(&mut map, "t-gem", "Turn 1 done.\n> Type your message\n", 4_000)
-        .is_some());
-    assert!(engine.apply_user_ack(&mut map, "t-gem", 5_000));
+        .is_none());
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", "Turn 1 done.\n> Type your message\n", 6_000)
+        .apply_screen_fallback(&mut map, "t-gem", "Turn 1 done.\n> Type your message\n", 7_000)
+        .is_some());
+    assert!(engine.apply_user_ack(&mut map, "t-gem", 8_000));
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem", "Turn 1 done.\n> Type your message\n", 9_000)
         .is_none());
 
-    // External terminal submits new prompt at t=11_000:
-    // Tick 1 at t=11_000 -> pending confirmation
+    // External terminal submits new prompt at t=14_000:
+    // Tick 1 at t=14_000 -> pending confirmation
     let working_turn_2 = "> Refactor payment gateway\n⠋ Reading src/pay.ts... (esc to cancel, 2s)\n";
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", working_turn_2, 11_000)
+        .apply_screen_fallback(&mut map, "t-gem", working_turn_2, 14_000)
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "idle");
 
-    // Tick 2 at t=11_800 (< 1.5s) -> still waiting
+    // Tick 2 at t=14_800 (< 1.5s) -> still waiting
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", working_turn_2, 11_800)
+        .apply_screen_fallback(&mut map, "t-gem", working_turn_2, 14_800)
         .is_none());
 
-    // Tick 3 at t=13_000 (>= 1.5s since tick 1) -> CONFIRMED working!
+    // Tick 3 at t=16_000 (>= 1.5s since tick 1) -> CONFIRMED working!
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", working_turn_2, 13_000)
+        .apply_screen_fallback(&mut map, "t-gem", working_turn_2, 16_000)
         .is_some());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "working");
 
-    // Turn 2 finishes -> done + turn=2!
+    // Turn 2 finishes -> 2-tick quiescence -> done + turn=2!
     assert!(engine
         .apply_screen_fallback(
             &mut map,
             "t-gem",
             "Refactored payment gateway.\n> Type your message\n",
             20_000,
+        )
+        .is_none());
+    assert!(engine
+        .apply_screen_fallback(
+            &mut map,
+            "t-gem",
+            "Refactored payment gateway.\n> Type your message\n",
+            23_000,
         )
         .is_some());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
@@ -221,19 +243,22 @@ fn jjdr_user_prompt_submission_unlocks_ack_immediately_for_genuine_new_turn() {
         .is_some());
     assert!(engine
         .apply_screen_fallback(&mut map, "t-gem", "Turn 1 done.\n> Type your message\n", 4_000)
+        .is_none());
+    assert!(engine
+        .apply_screen_fallback(&mut map, "t-gem", "Turn 1 done.\n> Type your message\n", 7_000)
         .is_some());
-    assert!(engine.apply_user_ack(&mut map, "t-gem", 5_000));
+    assert!(engine.apply_user_ack(&mut map, "t-gem", 8_000));
 
-    // User immediately types a new prompt inside jjdr at t=6_000 (even inside 4s re-anchor window!)
-    assert!(engine.apply_user_prompt_submitted(&map, "t-gem", 6_000));
+    // User immediately types a new prompt inside jjdr at t=9_000 (even inside 4s re-anchor window!)
+    assert!(engine.apply_user_prompt_submitted(&map, "t-gem", 9_000));
 
-    // First screen observation at t=6_500 immediately transitions to working (no 2-tick delay!)
+    // First screen observation at t=9_500 immediately transitions to working (no 2-tick delay!)
     assert!(engine
         .apply_screen_fallback(
             &mut map,
             "t-gem",
             "> Add unit tests\n⠋ Thinking... (esc to cancel, 1s)\n",
-            6_500,
+            9_500,
         )
         .is_some());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "working");
@@ -244,6 +269,14 @@ fn jjdr_user_prompt_submission_unlocks_ack_immediately_for_genuine_new_turn() {
             "t-gem",
             "Added 5 unit tests.\n> Type your message\n",
             12_000,
+        )
+        .is_none());
+    assert!(engine
+        .apply_screen_fallback(
+            &mut map,
+            "t-gem",
+            "Added 5 unit tests.\n> Type your message\n",
+            15_000,
         )
         .is_some());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
@@ -512,20 +545,20 @@ fn hook_authorized_session_recovers_to_done_when_after_agent_hook_drops() {
     assert!(engine.has_hook_authority("t-gem"));
 
     let idle_screen = "All done!\n> Type your message or @path/to/file\n~/wt (main)";
-    // Too soon (< 4s silence since hook) -> stays working
+    // Too soon (< 12s silence since hook) -> stays working
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", idle_screen, 3_500)
+        .apply_screen_fallback(&mut map, "t-gem", idle_screen, 10_000)
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "working");
 
-    // 1st observation after >= 4s silence -> arms 2-tick confirmation
+    // 1st observation after >= 12s silence -> arms 2-tick confirmation
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem", idle_screen, 6_000)
+        .apply_screen_fallback(&mut map, "t-gem", idle_screen, 14_000)
         .is_none());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "working");
 
-    // 2nd observation >= 3s later -> promotes cleanly to `done` (turn=1)
-    let res = engine.apply_screen_fallback(&mut map, "t-gem", idle_screen, 9_500);
+    // 2nd observation >= 10s later with identical fingerprint -> promotes cleanly to `done` (turn=1)
+    let res = engine.apply_screen_fallback(&mut map, "t-gem", idle_screen, 25_000);
     assert!(res.is_some());
     assert_eq!(map["t-gem"].status.as_ref().unwrap().state, "done");
     assert_eq!(map["t-gem"].turn, 1);
@@ -596,8 +629,9 @@ fn fast_screen_only_turn_after_user_prompt_with_changed_screen_completes() {
     // Seed turn 1 via screen + ack
     engine.apply_screen_fallback(&mut map, "t-gem", "⠋ Thinking... (esc to cancel, 1s)", 1_000);
     engine.apply_screen_fallback(&mut map, "t-gem", screen_v1, 2_000);
+    engine.apply_screen_fallback(&mut map, "t-gem", screen_v1, 5_000);
     assert_eq!(map["t-gem"].turn, 1);
-    engine.apply_user_ack(&mut map, "t-gem", 3_000);
+    engine.apply_user_ack(&mut map, "t-gem", 6_000);
 
     // User submits a prompt and Gemini finishes before any poll sees the spinner
     assert!(engine.apply_user_prompt_submitted(&map, "t-gem", 10_000));
@@ -637,24 +671,24 @@ fn two_tick_hook_done_fallback_returns_recheck_delay_on_first_observation() {
     let analysis =
         crate::gemini::screen::analyze_gemini_screen_detailed(idle_screen, Some("working"));
 
-    // 1st tick after >= 4s silence returns None transition + Some(recheck_after_ms)
+    // 1st tick after >= 12s silence returns None transition + Some(recheck_after_ms >= 10s)
     let out1 = engine.apply_screen_fallback_preparsed_with_recheck(
         &mut map,
         "t-gem",
         hash,
         analysis.clone(),
-        6_000,
+        14_000,
     );
     assert!(out1.transition.is_none());
-    assert!(out1.recheck_after_ms.unwrap_or(0) >= 3_000);
+    assert!(out1.recheck_after_ms.unwrap_or(0) >= 10_000);
 
-    // 2nd tick >= 3s later completes transition with no further recheck
+    // 2nd tick >= 10s later completes transition with no further recheck
     let out2 = engine.apply_screen_fallback_preparsed_with_recheck(
         &mut map,
         "t-gem",
         hash,
         analysis,
-        9_500,
+        25_000,
     );
     assert!(out2.transition.is_some());
     assert!(out2.recheck_after_ms.is_none());

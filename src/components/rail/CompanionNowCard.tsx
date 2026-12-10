@@ -19,6 +19,7 @@ import { normalizePath } from "../../workers/dashboardLogic";
 import { openExternalUrl, requestPreviewRefresh } from "../../services/tauriBridge";
 import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 import { buildReviewFixQuickDispatchTarget } from "../../utils/prWorktreeActions";
+import { acknowledgeReadySession } from "../../utils/sessionAck";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { StatusBadge } from "../shared/StatusBadge";
@@ -444,9 +445,11 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
         <button
           type="button"
           onClick={() => {
-            useAppStore
-              .getState()
-              .acknowledgeTurn(topSession.address, topSession.terminal.turn);
+            acknowledgeReadySession(topSession, {
+              playSfx: true,
+              incrementDailyCount: true,
+              showFeedbackToast: false,
+            });
           }}
           className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold cursor-pointer transition-opacity hover:opacity-90"
           style={{

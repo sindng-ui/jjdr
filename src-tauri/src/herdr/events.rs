@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
 
 use super::auto_approve::{
-    is_terminal_codex_daybreak_blocked, is_terminal_permission_approval_pending, AutoApproveState,
-    AutoApproveStatus,
+    is_terminal_codex_daybreak_blocked, is_terminal_permission_approval_pending_for_scope,
+    AutoApproveScope, AutoApproveState, AutoApproveStatus,
 };
 use super::client::HerdrClient;
 use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
@@ -111,6 +111,12 @@ impl TerminalStateHub {
         st
     }
 
+    pub fn set_auto_approve_scope(&self, scope: AutoApproveScope) -> AutoApproveStatus {
+        let st = self.auto_approve.set_scope(scope);
+        if st.enabled { self.auto_approve_notify.notify_one(); self.notify_dirty(); }
+        st
+    }
+
     pub fn release_auto_approve_on_exit(&self) {
         self.auto_approve.release_on_exit();
     }
@@ -133,9 +139,10 @@ impl TerminalStateHub {
         if !perm_on && !daybreak_on {
             return false;
         }
+        let scope = self.auto_approve.scope();
         let map = self.terminals.read().await;
         map.values().any(|t| {
-            (perm_on && is_terminal_permission_approval_pending(t))
+            (perm_on && is_terminal_permission_approval_pending_for_scope(t, scope))
                 || (daybreak_on && is_terminal_codex_daybreak_blocked(t))
         })
     }

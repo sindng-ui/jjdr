@@ -1,5 +1,9 @@
 #[cfg(not(test))]
+use std::collections::HashSet;
+#[cfg(not(test))]
 use std::sync::Arc;
+#[cfg(not(test))]
+use std::time::Duration;
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
@@ -204,15 +208,44 @@ impl AutoReviewOrchestrator {
             self.emit_jobs(app);
         }
 
+        // Collect ALL terminals anchored in this ephemeral review worktree (primary AI + any split/extra shells)
+        let mut kill_addrs: HashSet<String> = HashSet::new();
         if let Some(ref addr) = job.terminal_address {
-            let _ = self
-                .herdr
-                .call("terminal.kill", json!({ "terminal": addr }))
-                .await;
-            let _ = self
-                .herdr
-                .call("terminal.rm", json!({ "terminal": addr }))
-                .await;
+            kill_addrs.insert(addr.clone());
+        }
+        if let Some(ref wt) = job.worktree_path {
+            let norm_wt = normalize_path(wt);
+            let wt_prefix = format!("{}/", norm_wt);
+            let term_map = self.hub.terminals.read().await;
+            for t in term_map.values() {
+                let term_cwd = normalize_path(&t.cwd);
+                let label_wt = t
+                    .labels
+                    .get("jjdr.worktree")
+                    .map(|s| normalize_path(s))
+                    .unwrap_or_default();
+                if term_cwd == norm_wt || term_cwd.starts_with(&wt_prefix) || label_wt == norm_wt {
+                    kill_addrs.insert(t.address.clone());
+                }
+            }
+        }
+        if !kill_addrs.is_empty() {
+            let mut kill_set = tokio::task::JoinSet::new();
+            for addr in kill_addrs {
+                let herdr = Arc::clone(&self.herdr);
+                kill_set.spawn(async move {
+                    let _ = herdr
+                        .call("terminal.kill", json!({ "terminal": addr }))
+                        .await;
+                    let _ = herdr
+                        .call("terminal.rm", json!({ "terminal": addr }))
+                        .await;
+                });
+            }
+            while kill_set.join_next().await.is_some() {}
+            self.hub.sync_terminals_now(&self.herdr).await;
+            // Give Windows processes (Node.js / Gemini CLI / ConPTY) time to release CWD handles
+            tokio::time::sleep(Duration::from_millis(350)).await;
         }
         // Before removing the ephemeral worktree, copy any finished review report into our
         // lightweight Cold Disk Archive (`%APPDATA%/jjdr/review_reports/`) off the async runtime
@@ -237,7 +270,57 @@ impl AutoReviewOrchestrator {
 
         if let Some(ref wt) = job.worktree_path {
             let norm_wt = normalize_path(wt);
-            let _ = remove_worktree(&job.repo_path, wt, None, true, false).await;
+            if let Err(err) = remove_worktree(&job.repo_path, wt, None, true, false).await {
+                warn!(
+                    "Auto-review worktree removal failed for {} ({}): {} — scheduling background retry",
+                    request_id, wt, err
+                );
+                self.diagnostics.record(
+                    "lifecycle",
+                    "cleanup_retry",
+                    &job.repo_url,
+                    job.pr_number,
+                    "worktree_locked",
+                    Some(format!(
+                        "워크트리 즉시 삭제 실패로 백그라운드 재시도 예약: {}",
+                        err
+                    )),
+                );
+                let repo_path_retry = job.repo_path.clone();
+                let wt_retry = wt.clone();
+                let repo_url_retry = job.repo_url.clone();
+                let pr_num_retry = job.pr_number;
+                let diag_retry = Arc::clone(&self.diagnostics);
+                let app_retry = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    for delay_secs in [5u64, 15, 45] {
+                        tokio::time::sleep(Duration::from_secs(delay_secs)).await;
+                        if remove_worktree(&repo_path_retry, &wt_retry, None, true, false)
+                            .await
+                            .is_ok()
+                        {
+                            info!(
+                                "Auto-review worktree background retry succeeded for PR #{} ({})",
+                                pr_num_retry, wt_retry
+                            );
+                            let _ = app_retry.emit_to("main", "jjdr:team-worktrees-dirty", true);
+                            return;
+                        }
+                    }
+                    warn!(
+                        "Auto-review worktree background retry exhausted for PR #{} ({})",
+                        pr_num_retry, wt_retry
+                    );
+                    diag_retry.record(
+                        "lifecycle",
+                        "cleanup_failed",
+                        &repo_url_retry,
+                        pr_num_retry,
+                        "worktree_retry_exhausted",
+                        Some(format!("백그라운드 재시도 후에도 워크트리 삭제 실패: {}", wt_retry)),
+                    );
+                });
+            }
             self.save_worktree_meta(norm_wt, None).await;
         }
 

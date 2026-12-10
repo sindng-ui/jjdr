@@ -268,3 +268,35 @@ Tip: use /help for commands
     assert_eq!(status.state, "done");
     assert!(bump_turn);
 }
+
+#[test]
+fn detects_working_spinner_11_lines_above_bottom_with_boxed_input_and_tall_footer() {
+    let screen = "\
+⠋ Running test suite... (esc to cancel, 12s)
+╭────────────────────────────────────╮
+│ > Type your message or @path       │
+╰────────────────────────────────────╯
+~/very/long/project/worktree/path
+(feat/my-branch*)  no sandbox
+gemini-2.5-pro (92% context left)
+Using: 2 GEMINI.md files | 3 MCP servers
+YOLO mode enabled
+Press Ctrl+C to exit
+Tip: use /help for commands
+";
+    let (status, bump_turn) = analyze_gemini_screen(screen, Some("working")).unwrap();
+    assert_eq!(status.state, "working");
+    assert!(!bump_turn);
+
+    // Also keep `working` when a non-MCP Braille spinner sits directly above the boxed input bar
+    let spinner_only = "\
+⠹ Applying edits to src/App.tsx...
+╭────────────────────────────────────╮
+│ > Type your message or @path       │
+╰────────────────────────────────────╯
+~/project (main*)   gemini-2.5-pro (95% context left)
+";
+    let (st2, bump2) = analyze_gemini_screen(spinner_only, Some("working")).unwrap();
+    assert_eq!(st2.state, "working");
+    assert!(!bump2);
+}

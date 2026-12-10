@@ -293,12 +293,15 @@ export interface ShellFavoritePath {
   path: string;
 }
 
+export type AutoApproveScope = "auto_review_only" | "all";
+
 export interface AutoApproveStatus {
   enabled: boolean;
   approved_count: number;
   keep_awake?: boolean;
   revision?: number;
   codex_daybreak_auto_continue?: boolean;
+  scope?: AutoApproveScope;
 }
 
 export interface AppSettings {
@@ -567,6 +570,8 @@ export interface DashboardWorkerResult {
   allSessions: EnrichedSession[];
   sessions: EnrichedSession[];
   byBucket: Record<AttentionBucket, EnrichedSession[]>;
+  /** Unfiltered global running cards matching `globalCounts.running` 1:1 (for TopBar Run popover). */
+  globalRunning: EnrichedSession[];
   matrixLanes: MatrixProjectLane[];
   unassignedSessions: EnrichedSession[];
   counts: DashboardCounts;

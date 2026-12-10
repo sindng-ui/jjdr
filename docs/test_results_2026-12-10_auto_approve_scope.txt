@@ -1,0 +1,19 @@
+# Test Results: v0.7.16 Final Pre-Push Verification (2026-12-10)
+
+1. npm run test
+   - Result: PASS (67 test files, 299 tests passed)
+   - Added: src/workers/dashboardLogic.test.ts (isAutoReviewTerminal, isPermissionApprovalPendingForScope), src/store/useUiStore.test.ts (autoApproveScope default & revision guard)
+
+2. npm run check:perf
+   - Result: PASS (6 test files, 42 tests passed)
+   - Verified: Zero-Blur, <= 900 lines per file, atomic Zustand selectors.
+
+3. npm run check:map
+   - Result: PASS (360 mapped entries, all files <= 30 KB limit; frontend_core.md 29.2 KB)
+
+4. npm run build (tsc && vite build)
+   - Result: PASS (3427 modules transformed, built in 26.07s, v0.7.16)
+
+5. cargo test --manifest-path src-tauri/Cargo.toml
+   - Result: PASS (234 passed, 0 failed)
+   - Added: src-tauri/src/herdr/auto_approve_tests.rs, src-tauri/src/git/worktree.rs (normalize_windows_rd_path)

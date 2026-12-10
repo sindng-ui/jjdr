@@ -33,7 +33,13 @@ import {
   updatePendingAutoRerequestsMap,
   upsertPendingAutoRerequestsMap,
 } from "../utils/autoRerequest";
-import type { BoardFocusSnapshot, UiStoreState, ViewMode } from "./uiStoreTypes";
+import type { UiStoreState, ViewMode } from "./uiStoreTypes";
+import {
+  capRecordEntries,
+  readDismissedAuthoredIds,
+  transitionBoardFocus,
+  writeDismissedAuthoredIds,
+} from "./uiStoreHelpers";
 
 export type {
   BoardFocusSnapshot,
@@ -58,78 +64,7 @@ export type {
   ZenModeTab,
 } from "./uiStoreTypes";
 
-const DISMISSED_AUTHORED_KEY = "jjdr.dismissed_authored_reviews.v1";
-
-function capRecordEntries<T>(
-  map: Record<string, T>,
-  maxEntries: number
-): Record<string, T> {
-  const keys = Object.keys(map);
-  if (keys.length <= maxEntries) return map;
-  const keepKeys = keys.slice(-maxEntries);
-  const out: Record<string, T> = {};
-  for (const k of keepKeys) {
-    out[k] = map[k];
-  }
-  return out;
-}
-
-function readDismissedAuthoredIds(): Record<string, true> {
-  try {
-    const raw = window.localStorage.getItem(DISMISSED_AUTHORED_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return {};
-    const out: Record<string, true> = {};
-    for (const id of parsed.slice(-200)) {
-      if (typeof id === "string" && id) out[id] = true;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeDismissedAuthoredIds(map: Record<string, true>): void {
-  try {
-    const keys = Object.keys(map).slice(-200);
-    window.localStorage.setItem(DISMISSED_AUTHORED_KEY, JSON.stringify(keys));
-  } catch {
-    // ignore storage failures
-  }
-}
-
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
-
-function pickBoardFocus(s: UiStoreState): BoardFocusSnapshot {
-  return {
-    selectedCardKey: s.selectedCardKey,
-    selectedAddress: s.selectedAddress,
-    attachedAddress: s.attachedAddress,
-    terminalDrawerOpen: s.terminalDrawerOpen,
-  };
-}
-
-function isBoardView(mode: ViewMode): boolean {
-  return mode === "radar" || mode === "queue";
-}
-
-/** Snapshot radar/queue focus & drawer state when leaving board views, and restore it when returning. */
-function transitionBoardFocus(
-  s: UiStoreState,
-  nextViewMode: ViewMode
-): Partial<UiStoreState> {
-  if (!isBoardView(nextViewMode) && isBoardView(s.viewMode)) {
-    return { savedBoardFocus: pickBoardFocus(s) };
-  }
-  if (isBoardView(nextViewMode) && !isBoardView(s.viewMode) && s.savedBoardFocus) {
-    return {
-      ...s.savedBoardFocus,
-      savedBoardFocus: null,
-    };
-  }
-  return {};
-}
 
 export const useUiStore = create<UiStoreState>((set) => ({
   startupReady: false,
@@ -773,6 +708,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   autoApproveCount: 0,
   autoApproveRevision: 0,
   codexDaybreakAutoContinue: false,
+  autoApproveScope: "auto_review_only",
   setAutoApproveStatus: (status) =>
     set((s) => {
       if (
@@ -792,6 +728,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
           typeof status.codex_daybreak_auto_continue === "boolean"
             ? status.codex_daybreak_auto_continue
             : s.codexDaybreakAutoContinue,
+        autoApproveScope:
+          status.scope === "all" || status.scope === "auto_review_only"
+            ? status.scope
+            : s.autoApproveScope,
       };
     }),
   pendingAutoRerequests: {},

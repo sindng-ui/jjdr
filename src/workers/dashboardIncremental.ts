@@ -153,6 +153,7 @@ function patchDashboardPreviewsDetailed(
   const allSessions = mapList(prevResult.allSessions);
   const sessions = mapList(prevResult.sessions);
   const unassignedSessions = mapList(prevResult.unassignedSessions);
+  const globalRunning = mapList(prevResult.globalRunning);
 
   const byBucket = {
     needs_you: mapList(prevResult.byBucket.needs_you),
@@ -180,6 +181,7 @@ function patchDashboardPreviewsDetailed(
       allSessions,
       sessions,
       byBucket,
+      globalRunning,
       matrixLanes: lanesChanged ? matrixLanes : prevResult.matrixLanes,
       unassignedSessions,
       counts: prevResult.counts,
@@ -364,6 +366,7 @@ export function createDashboardWorkerDispatcher() {
         running: mapList(lastResult.byBucket.running),
         idle: mapList(lastResult.byBucket.idle),
       };
+      const globalRunning = mapList(lastResult.globalRunning);
       const unassignedSessions = mapList(lastResult.unassignedSessions);
       let lanesChanged = false;
       const matrixLanes: MatrixProjectLane[] = lastResult.matrixLanes.map(
@@ -385,6 +388,7 @@ export function createDashboardWorkerDispatcher() {
         allSessions,
         sessions,
         byBucket,
+        globalRunning,
         unassignedSessions,
         matrixLanes: lanesChanged ? matrixLanes : lastResult.matrixLanes,
       };

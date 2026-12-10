@@ -1,7 +1,8 @@
 import React, { useCallback, useState } from "react";
-import { BellRing, Check, Clock, Play, Plus, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
+import { BellRing, Check, Clock, Play, Plus, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { useUiStore } from "../../../store/useUiStore";
 import { setCodexDaybreakAutoContinue } from "../../../services/tauriBridge";
+import { setAutoApproveScope } from "../../../services/tauriAutoApproveBridge";
 import {
   BG_OVERLAY_DURATION_QUICK_PRESETS,
   BG_OVERLAY_POSITION_PRESETS,
@@ -15,6 +16,7 @@ import { PerformanceSettingsSection } from "./PerformanceSettingsSection";
 import { SessionMaintenanceSection } from "./SessionMaintenanceSection";
 import type {
   AppSettings,
+  AutoApproveScope,
   BgOverlayPosition,
   PromptPreset,
 } from "../../../types/domain";
@@ -45,8 +47,34 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
   const codexDaybreakAutoContinue = useUiStore(
     (s) => s.codexDaybreakAutoContinue
   );
+  const autoApproveScope = useUiStore((s) => s.autoApproveScope);
   const setAutoApproveStatus = useUiStore((s) => s.setAutoApproveStatus);
+  const showToast = useUiStore((s) => s.showToast);
   const [daybreakBusy, setDaybreakBusy] = useState(false);
+  const [scopeBusy, setScopeBusy] = useState(false);
+
+  const handleSelectAutoApproveScope = useCallback(
+    async (nextScope: AutoApproveScope) => {
+      if (scopeBusy || nextScope === autoApproveScope) return;
+      setScopeBusy(true);
+      try {
+        const next = await setAutoApproveScope(nextScope);
+        setAutoApproveStatus(next);
+        showToast(
+          nextScope === "all"
+            ? "자동승인 범위: 모든 세션 (개발 워크트리 포함)"
+            : "자동승인 범위: 자동 리뷰 전용 (기본값)",
+          "info",
+          2400
+        );
+      } catch (err) {
+        showToast(`자동승인 범위 변경 실패: ${String(err)}`, "error");
+      } finally {
+        setScopeBusy(false);
+      }
+    },
+    [autoApproveScope, scopeBusy, setAutoApproveStatus, showToast]
+  );
 
   const handleToggleCodexDaybreak = useCallback(async () => {
     if (daybreakBusy) return;
@@ -440,6 +468,94 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
             ))}
           </div>
         )}
+      </div>
+
+      {/* Global Auto-Approve Target Scope */}
+      <div
+        className="space-y-2.5 pt-3 border-t"
+        style={{ borderColor: "var(--pill-border)" }}
+      >
+        <div className="flex items-center gap-1.5">
+          <ShieldCheck
+            className="w-3.5 h-3.5"
+            style={{ color: "var(--accent)" }}
+          />
+          <span
+            className="font-bold text-xs"
+            style={{ color: "var(--text-primary)" }}
+          >
+            자동승인 대상 범위
+          </span>
+        </div>
+        <p
+          className="text-[11px] leading-relaxed"
+          style={{ color: "var(--text-muted)" }}
+        >
+          상단 바의 자동승인 모드가 ON일 때 권한 프롬프트를 자동으로 승인할 세션
+          범위를 선택합니다. (변경 즉시 저장·적용됩니다)
+        </p>
+        <div
+          role="radiogroup"
+          aria-label="자동승인 대상 범위"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+        >
+          {(
+            [
+              {
+                id: "auto_review_only" as const,
+                title: "자동 리뷰만 자동승인 (기본값)",
+                desc: "PR 자동 리뷰 세션의 권한 프롬프트만 자동 승인하고, 개발 중인 워크트리 세션은 직접 확인합니다.",
+              },
+              {
+                id: "all" as const,
+                title: "모든 세션 자동승인",
+                desc: "자동 리뷰뿐 아니라 개발 중인 워크트리·외부 AI 세션의 권한 프롬프트까지 모두 자동 승인합니다.",
+              },
+            ] as const
+          ).map((opt) => {
+            const active = autoApproveScope === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={scopeBusy}
+                onClick={() => void handleSelectAutoApproveScope(opt.id)}
+                className="text-left rounded-2xl p-3 transition-colors cursor-pointer disabled:opacity-60"
+                style={{
+                  background: active ? "var(--accent-soft)" : "var(--input-bg)",
+                  border: `1px solid ${
+                    active ? "var(--accent)" : "var(--input-border)"
+                  }`,
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span
+                    className="text-xs font-bold"
+                    style={{
+                      color: active ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    {opt.title}
+                  </span>
+                  {active && (
+                    <Check
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  )}
+                </div>
+                <p
+                  className="text-[11px] leading-snug"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {opt.desc}
+                </p>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Codex Cybersecurity Filter (Daybreak) Auto-Continue */}

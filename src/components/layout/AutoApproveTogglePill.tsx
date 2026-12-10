@@ -13,6 +13,7 @@ import { setAutoApproveMode } from "../../services/tauriBridge";
 export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill() {
   const enabled = useUiStore((s) => s.autoApproveEnabled);
   const count = useUiStore((s) => s.autoApproveCount);
+  const scope = useUiStore((s) => s.autoApproveScope);
   const setAutoApproveStatus = useUiStore((s) => s.setAutoApproveStatus);
   const showToast = useUiStore((s) => s.showToast);
   const lowPower = useAppStore((s) => s.settings.low_power_animations ?? false);
@@ -71,10 +72,15 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
     try {
       const next = await setAutoApproveMode(!enabled);
       setAutoApproveStatus(next);
+      const effectiveScope = next.scope ?? scope;
+      const scopeDesc =
+        effectiveScope === "all"
+          ? "전체 세션(개발 워크트리 포함)"
+          : "자동 리뷰 전용(개발 워크트리는 수동 확인)";
       showToast(
         next.enabled
-          ? "퇴근 자동승인 ON — 권한 승인 자동 처리 · PC 자동 절전 방지 활성(모니터는 꺼짐)"
-          : "퇴근 자동승인 OFF — PC 자동 절전 방지 해제",
+          ? `자동승인 ON (${scopeDesc}) · PC 자동 절전 방지 활성(모니터는 꺼짐)`
+          : "자동승인 OFF — PC 자동 절전 방지 해제",
         next.enabled ? "success" : "info",
         2800
       );
@@ -94,8 +100,12 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
       aria-pressed={enabled}
       title={
         enabled
-          ? `퇴근 자동승인 ON (누적 ${count}건) · 백그라운드/잠금 상태에서도 권한 승인 자동 처리 · PC 자동 절전 방지 활성 (모니터는 정상 꺼짐)`
-          : "퇴근 자동승인 OFF · 클릭하면 권한 승인 자동 처리 및 PC 자동 절전 방지를 켭니다"
+          ? scope === "all"
+            ? `자동승인 ON · 전체 세션 (누적 ${count}건) · 자동 리뷰 및 개발 워크트리 권한 프롬프트 자동 처리 · PC 자동 절전 방지 활성 (설정에서 범위 변경 가능)`
+            : `자동승인 ON · 자동 리뷰 전용 (누적 ${count}건) · PR 자동 리뷰 세션만 자동 처리(개발 워크트리는 수동 확인) · PC 자동 절전 방지 활성 (설정에서 범위 변경 가능)`
+          : scope === "all"
+            ? "자동승인 OFF (범위: 전체 세션) · 클릭하면 자동 승인 및 PC 자동 절전 방지를 켭니다"
+            : "자동승인 OFF (범위: 자동 리뷰 전용) · 클릭하면 PR 자동 리뷰 자동 승인 및 PC 자동 절전 방지를 켭니다"
       }
       className={`relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs transition-colors cursor-pointer shrink-0 disabled:opacity-60 ${
         enabled ? "font-bold" : "jjdr-pill font-medium"
@@ -122,7 +132,11 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
         }`}
       />
       <span className="hidden md:inline">
-        {enabled ? "자동승인 ON" : "자동승인"}
+        {enabled
+          ? scope === "all"
+            ? "자동승인 ON · 전체"
+            : "자동승인 ON · 리뷰"
+          : "자동승인"}
       </span>
       {enabled && count > 0 && (
         <span

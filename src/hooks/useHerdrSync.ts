@@ -33,7 +33,10 @@ import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import type { StateBatchPayload } from "../types/domain";
-import { isPermissionApprovalPending, normalizePath } from "../workers/dashboardLogic";
+import {
+  isPermissionApprovalPendingForScope,
+  normalizePath,
+} from "../workers/dashboardLogic";
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { useDashboardWorkerSync } from "./useDashboardWorkerSync";
@@ -163,7 +166,7 @@ export function useHerdrSync() {
 
       // Calm notifications: notify once on newly blocked/error terminals
       const { settings } = useAppStore.getState();
-      const autoApproveOn = useUiStore.getState().autoApproveEnabled;
+      const { autoApproveEnabled: autoApproveOn, autoApproveScope } = useUiStore.getState();
       let shouldRefreshWorktrees = false;
       for (const t of batch.terminals) {
         const st = t.status?.state;
@@ -172,8 +175,8 @@ export function useHerdrSync() {
           shouldRefreshWorktrees = true;
         }
         if (st === "blocked" || st === "error") {
-          // Suppress OS notifications for permission prompts handled automatically by Auto-Approve
-          if (autoApproveOn && isPermissionApprovalPending(t)) {
+          // Suppress OS notifications only for permission prompts handled by active Auto-Approve scope
+          if (autoApproveOn && isPermissionApprovalPendingForScope(t, autoApproveScope)) {
             continue;
           }
           const key = `${t.address}:${t.status_ms ?? t.turn}`;

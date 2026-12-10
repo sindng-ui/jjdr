@@ -266,6 +266,34 @@ describe("useUiStore Zen view transitions", () => {
     expect(useUiStore.getState().autoApproveRevision).toBe(4);
   });
 
+  it("defaults autoApproveScope to auto_review_only and respects revision guard on scope updates", () => {
+    useUiStore.setState({
+      autoApproveEnabled: false,
+      autoApproveCount: 0,
+      autoApproveRevision: 0,
+      autoApproveScope: "auto_review_only",
+    });
+    const store = useUiStore.getState();
+    expect(useUiStore.getState().autoApproveScope).toBe("auto_review_only");
+
+    store.setAutoApproveStatus({
+      enabled: true,
+      approved_count: 0,
+      revision: 2,
+      scope: "all",
+    });
+    expect(useUiStore.getState().autoApproveScope).toBe("all");
+
+    // Stale revision must not revert scope
+    store.setAutoApproveStatus({
+      enabled: true,
+      approved_count: 0,
+      revision: 1,
+      scope: "auto_review_only",
+    });
+    expect(useUiStore.getState().autoApproveScope).toBe("all");
+  });
+
   it("keeps setMainInBackground idempotent so triple focus-restore events do not notify subscribers redundantly", () => {
     useUiStore.setState({ mainInBackground: false });
     let notifyCount = 0;

@@ -58,6 +58,10 @@ fn starts_with_braille_spinner(orig: &str) -> bool {
     chars.as_str().trim().chars().any(|c| c.is_alphanumeric())
 }
 
+fn is_mcp_background_line(low: &str) -> bool {
+    low.contains("connecting to mcp servers") || low.contains("mcp server")
+}
+
 /// Matches Gemini CLI's active cancel/streaming status indicator (e.g. `⠋ Thinking... (esc to cancel, 6s)`
 /// or `ctrl+c to cancel`) while avoiding false matches on prose inside long model answers.
 fn is_live_cancel_status_line(orig: &str, low: &str) -> bool {
@@ -213,8 +217,8 @@ pub fn analyze_gemini_screen_detailed_clean(
         }
     };
 
-    // Active spinner / streaming indicator in the bottom 8 lines only (avoids stale scrollback triggers)
-    let spinner_start = tail.len().saturating_sub(8);
+    // Active spinner / streaming indicator in the bottom 16 lines (covers tall boxed input + multi-line footer)
+    let spinner_start = tail.len().saturating_sub(16);
     let has_live_cancel_hint = tail[spinner_start..]
         .iter()
         .zip(&tail_lower[spinner_start..])
@@ -226,12 +230,30 @@ pub fn analyze_gemini_screen_detailed_clean(
     let has_braille_spinner = tail[spinner_start..]
         .iter()
         .any(|orig| starts_with_braille_spinner(orig));
+    // While already `working`, a non-MCP Braille spinner sitting right above a type-ahead input bar
+    // keeps the session in `working` instead of prematurely flipping to `done`.
+    let has_working_spinner_above_input = if prev_state == Some("working") {
+        if let Some(inp_idx) = last_input_idx {
+            let above_start = inp_idx.saturating_sub(5);
+            tail[above_start..inp_idx]
+                .iter()
+                .zip(&tail_lower[above_start..inp_idx])
+                .any(|(orig, low)| {
+                    starts_with_braille_spinner(orig) && !is_mcp_background_line(low)
+                })
+        } else {
+            false
+        }
+    } else {
+        false
+    };
 
     // When the idle input bar is visible, require an explicit live cancel hint (e.g. `(esc to cancel, 4s)`)
-    // rather than a bare Braille character or background MCP notice so completed screens never loop back to `working`.
+    // or an active non-MCP spinner while already `working`, so completed screens never loop back to `working`.
     let has_spinner_or_cancel = has_live_cancel_hint
         || has_waiting_banner
-        || (has_braille_spinner && !bottom_has_active_input);
+        || (has_braille_spinner && !bottom_has_active_input)
+        || has_working_spinner_above_input;
 
     if has_permission_prompt {
         let orig_window = &tail[perm_start..];
@@ -291,6 +313,9 @@ pub fn analyze_gemini_screen_detailed_clean(
                     || low.contains("waiting for model")
                     || (!bottom_has_active_input && low.contains("connecting to mcp servers"))
                     || (!bottom_has_active_input && starts_with_braille_spinner(orig))
+                    || (has_working_spinner_above_input
+                        && starts_with_braille_spinner(orig)
+                        && !is_mcp_background_line(low))
             })
             .map(|(l, _)| {
                 trim_box_borders(l)

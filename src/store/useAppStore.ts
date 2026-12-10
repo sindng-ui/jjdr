@@ -38,6 +38,7 @@ import {
   DEFAULT_SETTINGS,
   EMPTY_COMPUTED,
   indexAuthoredReviews,
+  indexAutoReviewJobsByWorktree,
   indexMyOpenPrs,
   isSameAuthoredReviews,
   isSameAutoReviewJobs,
@@ -580,13 +581,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setAutoReviewJobs: (jobs) =>
     set((state) => {
       if (isSameAutoReviewJobs(state.autoReviewJobs, jobs)) return state;
-      const byWt: Record<string, AutoReviewJob> = {};
-      for (const j of jobs) {
-        if (j.worktree_path) {
-          byWt[normalizePath(j.worktree_path)] = j;
-        }
-      }
-      return { autoReviewJobs: jobs, autoReviewJobsByWorktree: byWt };
+      return {
+        autoReviewJobs: jobs,
+        autoReviewJobsByWorktree: indexAutoReviewJobsByWorktree(jobs),
+      };
     }),
   setAuthoredReviews: (authoredReviews) =>
     set((state) => {

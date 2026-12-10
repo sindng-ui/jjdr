@@ -57,11 +57,21 @@ export function acknowledgeReadySession(
   app.acknowledgeSession(session.address, session.terminal.turn, digest);
   void acknowledgeGeminiSession(session.address).catch(() => {});
 
-  const autoJob = app.autoReviewJobsByWorktree[normWtPath];
+  const labeledReqId = session.terminal.labels["jjdr.request_id"]?.trim();
+  const autoJob =
+    (labeledReqId
+      ? app.autoReviewJobs.find((j) => j.request_id === labeledReqId)
+      : undefined) ??
+    app.autoReviewJobsByWorktree[normWtPath] ??
+    app.autoReviewJobs.find(
+      (j) => j.terminal_address === session.address && j.phase !== "acked"
+    );
   let autoReviewAcked = false;
-  if (autoJob) {
+  if (autoJob && autoJob.phase !== "acked") {
     autoReviewAcked = true;
-    void ackAutoReviewJob(autoJob.request_id).catch(() => {});
+    void ackAutoReviewJob(autoJob.request_id).catch((err) => {
+      console.warn("[sessionAck] ackAutoReviewJob failed:", autoJob.request_id, err);
+    });
   }
 
   const ui = useUiStore.getState();

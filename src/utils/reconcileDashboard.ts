@@ -217,6 +217,23 @@ export function reconcileDashboardResult(
     byBucket.running === prev.byBucket.running &&
     byBucket.idle === prev.byBucket.idle;
 
+  const prevGlobalRunByAddr = new Map<string, EnrichedSession>();
+  for (const s of prev.globalRunning) {
+    prevGlobalRunByAddr.set(s.address, s);
+  }
+  const globalRunning = reuseArrayIfIdentical(
+    prev.globalRunning,
+    next.globalRunning.map((s) => {
+      const prevG = prevGlobalRunByAddr.get(s.address);
+      if (prevG && sessionEqual(prevG, s)) return prevG;
+      const fromQ = reconciledQueueByAddr.get(s.address);
+      if (fromQ && sessionEqual(fromQ, s)) return fromQ;
+      const fromAll = reconciledByAddr.get(s.address);
+      if (fromAll && sessionEqual(fromAll, s)) return fromAll;
+      return s;
+    })
+  );
+
   const unassignedSessions = reuseArrayIfIdentical(
     prev.unassignedSessions,
     next.unassignedSessions.map((s) => mapSession(s, reconciledByAddr))
@@ -295,6 +312,7 @@ export function reconcileDashboardResult(
     allSessions === prev.allSessions &&
     sessions === prev.sessions &&
     sameByBucket &&
+    globalRunning === prev.globalRunning &&
     matrixLanes === prev.matrixLanes &&
     unassignedSessions === prev.unassignedSessions &&
     counts === prev.counts &&
@@ -308,6 +326,7 @@ export function reconcileDashboardResult(
     allSessions,
     sessions,
     byBucket: sameByBucket ? prev.byBucket : byBucket,
+    globalRunning,
     matrixLanes,
     unassignedSessions,
     counts,

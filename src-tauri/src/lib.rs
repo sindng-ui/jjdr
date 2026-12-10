@@ -85,6 +85,7 @@ pub fn run() {
     let store = Arc::new(PersistenceStore::new());
     let persisted_aa =
         herdr::auto_approve::load_persisted_auto_approve_config(store.local_dir());
+    hub.set_auto_approve_scope(persisted_aa.scope);
     if persisted_aa.enabled {
         hub.set_auto_approve_enabled(true);
     }
@@ -289,6 +290,7 @@ pub fn run() {
             commands::terminals::get_auto_approve_status,
             commands::terminals::set_auto_approve_mode,
             commands::terminals::set_codex_daybreak_auto_continue,
+            commands::terminals::set_auto_approve_scope,
             commands::terminals::interrupt_terminal,
             commands::terminals::kill_terminal,
             commands::terminals::kill_all_terminals,
