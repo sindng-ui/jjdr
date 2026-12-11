@@ -79,6 +79,42 @@ pub fn compute_stable_screen_fingerprint(raw_text: &str) -> u64 {
     compute_stable_screen_fingerprint_clean(&cleaned)
 }
 
+/// Compute a sensitive FNV-1a 64-bit activity hash over the bottom 36 non-empty lines
+/// preserving spinner glyphs, elapsed timer digits, and tool-output changes.
+/// Used exclusively to detect live screen activity while `working` or confirming `done`,
+/// whereas `compute_stable_screen_fingerprint_clean` remains for post-ack stability locking.
+pub fn compute_raw_activity_hash(raw_text: &str) -> u64 {
+    let cleaned = strip_ansi(raw_text);
+    compute_raw_activity_hash_clean(&cleaned)
+}
+
+pub fn compute_raw_activity_hash_clean(cleaned: &str) -> u64 {
+    const ACTIVITY_TAIL_LINES: usize = 36;
+    let mut tail: Vec<&str> = Vec::with_capacity(ACTIVITY_TAIL_LINES);
+    for raw_line in cleaned.lines().rev() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        tail.push(trimmed);
+        if tail.len() >= ACTIVITY_TAIL_LINES {
+            break;
+        }
+    }
+    tail.reverse();
+
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for line in &tail {
+        for b in line.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= 0x0a;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 /// Zero-strip variant used when caller has already stripped ANSI escape sequences once.
 pub fn compute_stable_screen_fingerprint_clean(cleaned: &str) -> u64 {
     // Scan from the bottom and stop as soon as we collect 10 substantive lines (O(1) on 50k-line floods)

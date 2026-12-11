@@ -1,10 +1,4 @@
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
@@ -47,6 +41,7 @@ import { useCodeViewerShortcuts } from "../../hooks/useCodeViewerShortcuts";
 import { useCodeViewerAnalysis } from "../../hooks/useCodeViewerAnalysis";
 import { useResizableModalWidth } from "../../hooks/useResizableModalWidth";
 import { joinFsPath } from "../../utils/workspaceSearch";
+import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 import { CodeViewerHeader } from "./codeViewer/CodeViewerHeader";
 import { CodeViewerBody, type CodeViewerBodyHandle } from "./codeViewer/CodeViewerBody";
 import { CodeTabBar } from "./codeViewer/CodeTabBar";
@@ -60,16 +55,16 @@ import "../../styles/codeViewer.css";
 
 const CPP_EXT_RE = /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|inl)$/i;
 
-export const CodeViewerModal = React.memo(function CodeViewerModal() {
+export interface CodeViewerModalProps {
+  inlineMode?: boolean;
+}
+
+export const CodeViewerModal = React.memo(function CodeViewerModal({
+  inlineMode = false,
+}: CodeViewerModalProps) {
   const target = useUiStore((s) => s.codeViewerTarget);
   const setTarget = useUiStore((s) => s.setCodeViewerTarget);
-  const docked = useUiStore((s) => s.codeViewerDocked);
-  const toggleDocked = useUiStore((s) => s.toggleCodeViewerDocked);
-  const setDocked = useUiStore((s) => s.setCodeViewerDocked);
-  const companionMode = useUiStore((s) => s.companionMode);
-  const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
-  const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
-  const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
+  const openQuickOpen = useUiStore((s) => s.openQuickOpen);
   const openShortcutGuide = useUiStore((s) => s.openShortcutGuide);
   const showToast = useUiStore((s) => s.showToast);
   const symbolIndexEnabled = useAppStore(
@@ -228,7 +223,6 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
       setSelectedWord(null);
       setLandedLine(null);
       setDiffGutter(null);
-      setDocked(false);
       modalContainerRef.current?.classList.remove("ctrl-jump-ready");
       resetNavHistory();
       resetTabs();
@@ -270,7 +264,6 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     resetAnalysis,
     resetFind,
     cancelHover,
-    setDocked,
   ]);
 
   // Subscribe to symbol index status
@@ -526,8 +519,12 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     [triggerSymbolOrIncludeJump]
   );
 
+  const handleToggleSplitWorkspace = useCallback(() => toggleDocTerminalSplitMode(), []);
+  const handleOpenQuickFile = useCallback(() => openQuickOpen("files"), [openQuickOpen]);
+
   useCodeViewerShortcuts({
     target,
+    inlineMode,
     modalContainerRef,
     findInputRef,
     tabs,
@@ -547,7 +544,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
     setGotoOpen,
     clearPeek,
     setFindOpen,
-    toggleDocked,
+    toggleDocked: handleToggleSplitWorkspace,
     onToggleCompanion: handleToggleCompanionVoid,
     onGoBack: handleGoBack,
     onGoForward: handleGoForward,
@@ -653,27 +650,19 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
 
   if (!target) return null;
 
-  const isDockedActive = docked && !companionMode;
-  const dockStyle: React.CSSProperties = isDockedActive
-    ? {
-        position: "fixed",
-        top: "64px",
-        bottom: "12px",
-        left: leftNavRailOpen ? "68px" : "12px",
-        right: terminalDrawerOpen ? `${(terminalWidthPx ?? 520) + 20}px` : "12px",
-        zIndex: 40,
-      }
-    : {
-        width: `${widthPx}px`,
-        maxWidth: "96vw",
-      };
+  const isDockedActive = Boolean(inlineMode);
+  const dockStyle: React.CSSProperties | undefined = isDockedActive
+    ? undefined
+    : { width: `${widthPx}px`, maxWidth: "96vw" };
 
   const innerContent = (
     <div
       ref={modalContainerRef}
+      data-viewer-find-open={findOpen ? "true" : undefined}
+      tabIndex={-1}
       style={dockStyle}
-      className={`jjdr-modal jjdr-code-viewer relative ${
-        isDockedActive ? "rounded-[20px]" : "h-[88vh] rounded-[22px]"
+      className={`jjdr-modal jjdr-code-viewer relative outline-none ${
+        isDockedActive ? "w-full h-full rounded-[18px]" : "h-[88vh] rounded-[22px]"
       } overflow-hidden flex flex-col`}
       onMouseUp={(e) => {
         if (e.button === 3) {
@@ -716,6 +705,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
         findOpen={findOpen}
         wordWrap={wordWrap}
         docked={isDockedActive}
+        inlineMode={isDockedActive}
         lines={lines}
         outlineSymbols={outlineSymbols}
         symbolIndexEnabled={symbolIndexEnabled}
@@ -726,7 +716,8 @@ export const CodeViewerModal = React.memo(function CodeViewerModal() {
         onToggleOutlineSidebar={handleToggleOutlineSidebar}
         onToggleFind={handleToggleFind}
         onToggleWordWrap={handleToggleWordWrap}
-        onToggleDocked={toggleDocked}
+        onToggleDocked={handleToggleSplitWorkspace}
+        onOpenQuickFile={handleOpenQuickFile}
         onOpenShortcutGuide={handleOpenShortcutGuide}
         onReload={handleReload}
         onCopyAll={handleCopyAll}

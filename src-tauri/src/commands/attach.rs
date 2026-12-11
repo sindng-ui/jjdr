@@ -329,12 +329,17 @@ pub async fn write_terminal_input(
         .strip_prefix("\x1b[200~")
         .map(|s| s.strip_suffix("\x1b[201~").unwrap_or(s))
         .unwrap_or_else(|| if data.starts_with('\x1b') { "" } else { data.as_str() });
+    let is_history_arrow = data == "\x1b[A" || data == "\x1b[B";
     let mut submitted_non_empty_prompt = false;
     {
         let mut typed = state.attach.typed_prompt_chars.lock().await;
         let count = typed.entry(channel).or_insert(0);
         if has_ctrl_c || has_ctrl_u {
             *count = 0;
+        } else if is_history_arrow {
+            if *count == 0 {
+                *count = 1;
+            }
         } else if is_bracketed_paste {
             // O(1) bounded scan for bracketed pastes (avoid iterating 20KB+ under mutex)
             for ch in unwrapped.chars().take(128) {

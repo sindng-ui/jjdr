@@ -25,6 +25,7 @@ export type BlockingModalState = Pick<
   standaloneShellModalMode?: UiStoreState["standaloneShellModalMode"];
   shortcutGuideOpen?: UiStoreState["shortcutGuideOpen"];
   codeViewerDocked?: UiStoreState["codeViewerDocked"];
+  docTerminalSplitMode?: UiStoreState["docTerminalSplitMode"];
 };
 
 /**
@@ -48,8 +49,8 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.launchTarget ||
       ui.teardownTarget ||
       ui.diffTarget ||
-      ui.markdownViewerTarget ||
-      (ui.codeViewerTarget && !ui.codeViewerDocked) ||
+      (!ui.docTerminalSplitMode && ui.markdownViewerTarget) ||
+      (!ui.docTerminalSplitMode && ui.codeViewerTarget && !ui.codeViewerDocked) ||
       ui.reviewPickerTarget ||
       ui.manualReviewModalOpen ||
       ui.standaloneShellModalMode ||

@@ -332,7 +332,7 @@ fn screen_only_mode_complete_lifecycle_without_any_hooks() {
     assert!(r4_tick1.is_none());
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
 
-    let r4_tick2 = engine.apply_screen_fallback(&mut map, "t-gem-1", done_screen, 23_000);
+    let r4_tick2 = engine.apply_screen_fallback(&mut map, "t-gem-1", done_screen, 26_000);
     assert!(r4_tick2.is_some());
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "done");
     assert_eq!(map["t-gem-1"].turn, 1);
@@ -434,17 +434,17 @@ fn hook_done_fallback_resets_when_screen_keeps_changing_and_records_diagnostic()
         "BeforeAgent",
     );
 
-    // After >= 12s hook silence, 1st idle-bar observation arms timer
+    // After >= 45s hook silence, 1st idle-bar observation arms timer
     let step1 = "Step 1: reading files...\n> Type your message or @path/to/file\n";
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem-1", step1, 15_000)
+        .apply_screen_fallback(&mut map, "t-gem-1", step1, 48_000)
         .is_none());
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
 
-    // 11s later, screen content CHANGED (still streaming tool output!) -> MUST reset timer & stay working!
+    // 16s later, screen content CHANGED (still streaming tool output!) -> MUST reset timer & stay working!
     let step2 = "Step 2: editing src/app.ts...\n> Type your message or @path/to/file\n";
     assert!(engine
-        .apply_screen_fallback(&mut map, "t-gem-1", step2, 26_000)
+        .apply_screen_fallback(&mut map, "t-gem-1", step2, 64_000)
         .is_none());
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "working");
     let diags = engine.diagnostics_for_terminals(&map);
@@ -456,8 +456,8 @@ fn hook_done_fallback_resets_when_screen_keeps_changing_and_records_diagnostic()
         "expected screen_done_reset diagnostic"
     );
 
-    // 11s later with IDENTICAL screen fingerprint -> safely promotes to done!
-    let res = engine.apply_screen_fallback(&mut map, "t-gem-1", step2, 37_000);
+    // 16s later with IDENTICAL screen -> safely promotes to done!
+    let res = engine.apply_screen_fallback(&mut map, "t-gem-1", step2, 80_000);
     assert!(res.is_some());
     assert_eq!(map["t-gem-1"].status.as_ref().unwrap().state, "done");
     assert_eq!(map["t-gem-1"].turn, 1);
@@ -872,25 +872,25 @@ fn user_ack_locks_screen_and_prevents_infinite_reopen_in_both_hook_and_screen_mo
         .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 5_000)
         .is_none());
     assert!(scr_engine
-        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 8_000)
+        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 11_000)
         .is_some());
     assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "done");
     assert_eq!(scr_map["t-scr"].turn, 1);
 
     // Stamp CLEARED!
-    assert!(scr_engine.apply_user_ack(&mut scr_map, "t-scr", 6_000));
+    assert!(scr_engine.apply_user_ack(&mut scr_map, "t-scr", 12_000));
     assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "idle");
 
     // Repeated 8s sync with exact same screen OR slight reflow -> stays idle, turn remains 1!
     assert!(scr_engine
-        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 14_000)
+        .apply_screen_fallback(&mut scr_map, "t-scr", done_screen, 20_000)
         .is_none());
     assert!(scr_engine
         .apply_screen_fallback(
             &mut scr_map,
             "t-scr",
             "All edits complete! (wrapped)\n> Type your message or @path/to/file\n",
-            22_000,
+            28_000,
         )
         .is_none());
     assert_eq!(scr_map["t-scr"].status.as_ref().unwrap().state, "idle");

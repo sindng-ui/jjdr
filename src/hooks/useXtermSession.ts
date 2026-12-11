@@ -28,6 +28,7 @@ import {
   createXtermRevealGate,
   type XtermRevealGate,
 } from "../utils/xtermRevealGate";
+import { fitXtermSafely } from "../utils/xtermFit";
 
 export interface UseXtermSessionOptions {
   /** Keep other active terminal channels open when attaching (required for split top/bottom terminals). */
@@ -74,6 +75,7 @@ export function useXtermSession(
   const mainInBackground = useUiStore((s) => s.mainInBackground);
   const companionMode = useUiStore((s) => s.companionMode);
   const terminalFontSize = useUiStore((s) => s.terminalFontSize);
+  const uiZoomFactor = useUiStore((s) => s.uiZoomFactor);
   const bgPaused = (bgPowerSave && mainInBackground) || companionMode;
   const bgPausedRef = useRef(bgPaused);
   bgPausedRef.current = bgPaused;
@@ -287,7 +289,7 @@ export function useXtermSession(
       const buf = term.buffer.active;
       const wasAtBottom = buf.viewportY >= buf.baseY - 1;
       const withinAttachWindow = Date.now() < justAttachedUntilRef.current;
-      fitAddon.fit();
+      fitXtermSafely(term, fitAddon, hostEl);
       if (wasAtBottom || withinAttachWindow) {
         term.scrollToBottom();
       }
@@ -484,10 +486,15 @@ export function useXtermSession(
     termRef.current = term;
     fitAddonRef.current = fitAddon;
     try {
-      fitAddon.fit();
+      fitXtermSafely(term, fitAddon, hostEl);
     } catch {
       // ignore fit race on hidden/unmounted container
     }
+    void document.fonts?.ready.then(() => {
+      if (!disposed && termRef.current === term) {
+        fitNow();
+      }
+    });
 
     const revealGate = createXtermRevealGate({
       onHide: () => {
@@ -585,6 +592,21 @@ export function useXtermSession(
       fitNow();
     }
   }, [terminalFontSize, fitNow]);
+
+  const prevUiZoomRef = useRef(uiZoomFactor);
+  useEffect(() => {
+    if (prevUiZoomRef.current === uiZoomFactor) return;
+    prevUiZoomRef.current = uiZoomFactor;
+    const term = termRef.current;
+    if (!term) return;
+    try {
+      term.clearTextureAtlas?.();
+    } catch {
+      // ignore if DOM renderer is active
+    }
+    const raf = requestAnimationFrame(() => fitNow());
+    return () => cancelAnimationFrame(raf);
+  }, [uiZoomFactor, fitNow]);
 
   // Pause 530ms cursorBlink interval & switch write queue to low-power cadence in background/low-power mode
   useEffect(() => {
@@ -697,8 +719,8 @@ export function useXtermSession(
           // Ensure exact viewport cols/rows right before attaching so PTY never overflows bottom lines
           try {
             const host = containerRef.current;
-            if (host && host.clientWidth >= 40 && host.clientHeight >= 40) {
-              fitAddonRef.current?.fit();
+            if (host && fitAddonRef.current && host.clientWidth >= 40 && host.clientHeight >= 40) {
+              fitXtermSafely(currentTerm, fitAddonRef.current, host);
             }
           } catch {
             // ignore transient layout

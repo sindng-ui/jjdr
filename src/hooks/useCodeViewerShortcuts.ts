@@ -5,6 +5,7 @@ import type { PeekDrawerTab } from "../components/modals/codeViewer/SymbolPeekDr
 
 export interface UseCodeViewerShortcutsOptions {
   target: CodeViewerTarget | null;
+  inlineMode?: boolean;
   modalContainerRef: React.RefObject<HTMLDivElement | null>;
   findInputRef: React.RefObject<HTMLInputElement | null>;
   tabs: CodeViewerTab[];
@@ -46,6 +47,9 @@ export function useCodeViewerShortcuts(opts: UseCodeViewerShortcutsOptions) {
       if (!target) return;
       const uiState = useUiStore.getState();
       if (uiState.workspaceSearchOpen || uiState.quickFileOpen || uiState.shortcutGuideOpen) return;
+      if (cur.inlineMode && (e.target as HTMLElement | null)?.closest(".xterm") !== null) {
+        return;
+      }
 
       if (e.key === "Control" || e.key === "Meta") {
         cur.modalContainerRef.current?.classList.add("ctrl-jump-ready");

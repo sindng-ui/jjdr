@@ -47,6 +47,7 @@ export type {
   CodeViewerTarget,
   DiffModalTarget,
   EditWorktreeTarget,
+  LastDocTarget,
   LaunchModalTarget,
   MarkdownViewerTarget,
   QuickDispatchTarget,
@@ -117,6 +118,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
   shortcutGuideOpen: false,
   shortcutGuideTab: "code",
   codeViewerDocked: false,
+  docTerminalSplitMode: false,
+  lastDocTarget: null,
   markdownViewerTarget: null,
   codeViewerTarget: null,
   cardGrabState: null,
@@ -481,12 +484,30 @@ export const useUiStore = create<UiStoreState>((set) => ({
       quickFileOpen: workspaceSearchOpen ? false : s.quickFileOpen,
     })),
   setMarkdownViewerTarget: (markdownViewerTarget) =>
-    set({ markdownViewerTarget }),
+    set(() =>
+      markdownViewerTarget
+        ? {
+            markdownViewerTarget,
+            codeViewerTarget: null,
+            codeViewerDocked: false,
+            lastDocTarget: { kind: "markdown", target: markdownViewerTarget },
+          }
+        : { markdownViewerTarget: null }
+    ),
   setCodeViewerTarget: (codeViewerTarget) =>
-    set((s) => ({
-      codeViewerTarget,
-      codeViewerDocked: codeViewerTarget ? s.codeViewerDocked : false,
-    })),
+    set((s) =>
+      codeViewerTarget
+        ? {
+            codeViewerTarget,
+            markdownViewerTarget: null,
+            codeViewerDocked: s.codeViewerDocked,
+            lastDocTarget: { kind: "code", target: codeViewerTarget },
+          }
+        : {
+            codeViewerTarget: null,
+            codeViewerDocked: false,
+          }
+    ),
   setCardGrabState: (cardGrabState) => set({ cardGrabState }),
   setProjectModalProject: (projectModalProject) => set({ projectModalProject }),
   setCreateWorktreeProjectId: (createWorktreeProjectId) =>
@@ -632,6 +653,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
   openShortcutGuide: (tab = "code") => set({ shortcutGuideTab: tab, shortcutGuideOpen: true }),
   setCodeViewerDocked: (codeViewerDocked) => set({ codeViewerDocked }),
   toggleCodeViewerDocked: () => set((s) => ({ codeViewerDocked: !s.codeViewerDocked })),
+  setDocTerminalSplitMode: (docTerminalSplitMode) =>
+    set((s) => ({
+      docTerminalSplitMode,
+      codeViewerDocked: docTerminalSplitMode ? false : s.codeViewerDocked,
+    })),
   pruneTabSplits: (removedAddresses) =>
     set((s) => {
       if (removedAddresses.length === 0) return s;

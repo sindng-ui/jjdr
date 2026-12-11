@@ -100,6 +100,10 @@ export interface CodeViewerTarget {
   initialCol?: number;
 }
 
+export type LastDocTarget =
+  | { kind: "code"; target: CodeViewerTarget }
+  | { kind: "markdown"; target: MarkdownViewerTarget };
+
 export interface CardGrabState {
   projectId: string;
   sourceKey: string;
@@ -188,6 +192,8 @@ export interface UiStoreState {
   shortcutGuideOpen: boolean;
   shortcutGuideTab: ShortcutGuideTabId;
   codeViewerDocked: boolean;
+  docTerminalSplitMode: boolean;
+  lastDocTarget: LastDocTarget | null;
   markdownViewerTarget: MarkdownViewerTarget | null;
   codeViewerTarget: CodeViewerTarget | null;
   cardGrabState: CardGrabState | null;
@@ -278,6 +284,7 @@ export interface UiStoreState {
   openShortcutGuide: (tab?: ShortcutGuideTabId) => void;
   setCodeViewerDocked: (docked: boolean) => void;
   toggleCodeViewerDocked: () => void;
+  setDocTerminalSplitMode: (open: boolean) => void;
   setMarkdownViewerTarget: (t: MarkdownViewerTarget | null) => void;
   setCodeViewerTarget: (t: CodeViewerTarget | null) => void;
   setCardGrabState: (state: CardGrabState | null) => void;

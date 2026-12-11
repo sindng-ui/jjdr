@@ -39,6 +39,7 @@ const EMPTY_PRESETS: PromptPreset[] = [];
 export const AttachedTerminalDrawer = React.memo(
   function AttachedTerminalDrawer() {
     const viewMode = useUiStore((s) => s.viewMode);
+    const docTerminalSplitMode = useUiStore((s) => s.docTerminalSplitMode);
     const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
     const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
     const setTerminalWidthPx = useUiStore((s) => s.setTerminalWidthPx);
@@ -119,16 +120,17 @@ export const AttachedTerminalDrawer = React.memo(
         onFocused: handleFocusPrimary,
       });
 
-    const isRadarMode = viewMode === "radar";
+    const isRadarMode = viewMode === "radar" && !docTerminalSplitMode;
 
     // Re-fit primary XTerm cleanly after split/drawer visibility transitions
     // (ResizeObserver inside useXtermSession handles smooth width/ratio drags without timer churn)
     useEffect(() => {
-      if (!terminalDrawerOpen && !attachedAddress) return;
+      if (!terminalDrawerOpen && !attachedAddress && !docTerminalSplitMode) return;
       const timer = setTimeout(() => fitNow(), 80);
       return () => clearTimeout(timer);
     }, [
       isRadarMode,
+      docTerminalSplitMode,
       activeSplitOpen,
       activeSplitDirection,
       terminalDrawerOpen,
@@ -681,7 +683,7 @@ export const AttachedTerminalDrawer = React.memo(
       if (primaryStreamAddr) clearTabSplit(primaryStreamAddr);
     }, [clearTabSplit, primaryStreamAddr]);
 
-    if (!terminalDrawerOpen && !attachedAddress) return null;
+    if (!terminalDrawerOpen && !attachedAddress && !docTerminalSplitMode) return null;
 
     const canSpawnInWorktree = Boolean(session?.projectId && session.worktreePath);
 
@@ -689,7 +691,7 @@ export const AttachedTerminalDrawer = React.memo(
       ? undefined
       : terminalWidthPx
       ? { width: `${terminalWidthPx}px` }
-      : { width: "50%" };
+      : { width: docTerminalSplitMode ? "48%" : "50%" };
 
     return (
       <section

@@ -109,4 +109,40 @@ describe("hasBlockingModalOpen", () => {
       expect(hasBlockingModalOpen({ ...emptyState(), ...patch })).toBe(true);
     }
   });
+
+  it("does not treat left-docked viewers as blocking while docTerminalSplitMode is active", () => {
+    expect(
+      hasBlockingModalOpen({
+        ...emptyState(),
+        docTerminalSplitMode: true,
+        markdownViewerTarget: {
+          absolutePath: "/repo/README.md",
+          relativePath: "README.md",
+          projectName: "demo",
+          rootPath: "/repo",
+        },
+      })
+    ).toBe(false);
+
+    expect(
+      hasBlockingModalOpen({
+        ...emptyState(),
+        docTerminalSplitMode: true,
+        codeViewerTarget: {
+          absolutePath: "/repo/a.ts",
+          relativePath: "a.ts",
+          projectName: "demo",
+          rootPath: "/repo",
+        },
+      })
+    ).toBe(false);
+
+    expect(
+      hasBlockingModalOpen({
+        ...emptyState(),
+        docTerminalSplitMode: true,
+        quickFileOpen: true,
+      })
+    ).toBe(true);
+  });
 });

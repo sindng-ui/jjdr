@@ -124,6 +124,12 @@ const CodeViewerModal = lazy(() =>
   }))
 );
 
+const DocTerminalLeftPane = lazy(() =>
+  import("./components/modals/DocTerminalLeftPane").then((m) => ({
+    default: m.DocTerminalLeftPane,
+  }))
+);
+
 const UpdateModal = lazy(() =>
   import("./components/modals/UpdateModal").then((m) => ({
     default: m.UpdateModal,
@@ -248,6 +254,8 @@ const AppModals = React.memo(function AppModals() {
   const quickFileOpen = useUiStore((s) => s.quickFileOpen);
   const workspaceSearchOpen = useUiStore((s) => s.workspaceSearchOpen);
   const shortcutGuideOpen = useUiStore((s) => s.shortcutGuideOpen);
+  const docTerminalSplitMode = useUiStore((s) => s.docTerminalSplitMode);
+  const companionMode = useUiStore((s) => s.companionMode);
   const markdownViewerTarget = useUiStore((s) => s.markdownViewerTarget);
   const codeViewerTarget = useUiStore((s) => s.codeViewerTarget);
   const projectModalProject = useUiStore((s) => s.projectModalProject);
@@ -300,12 +308,12 @@ const AppModals = React.memo(function AppModals() {
           <ShortcutGuideModal />
         </Suspense>
       )}
-      {markdownViewerTarget && (
+      {markdownViewerTarget && (!docTerminalSplitMode || companionMode) && (
         <Suspense fallback={null}>
           <MarkdownViewerModal />
         </Suspense>
       )}
-      {codeViewerTarget && (
+      {codeViewerTarget && (!docTerminalSplitMode || companionMode) && (
         <Suspense fallback={null}>
           <CodeViewerModal />
         </Suspense>
@@ -389,10 +397,11 @@ export function App() {
   const viewMode = useUiStore((s) => s.viewMode);
   const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
   const companionMode = useUiStore((s) => s.companionMode);
+  const docTerminalSplitMode = useUiStore((s) => s.docTerminalSplitMode);
   const drawerActive = useUiStore(
     (s) =>
       s.viewMode !== "reviews" &&
-      (s.terminalDrawerOpen || Boolean(s.attachedAddress))
+      (s.docTerminalSplitMode || s.terminalDrawerOpen || Boolean(s.attachedAddress))
   );
   // Keep AttachedTerminalDrawer mounted (CSS-hidden) for 30s when collapsing into Companion
   // so quick Full <-> Companion toggles return at 0ms without destroying WebGL/PTY streams,
@@ -417,6 +426,7 @@ export function App() {
 
   const showDrawerVisible = !companionMode && drawerActive;
   const mountDrawer = showDrawerVisible || (drawerActive && drawerGraceKeepAlive);
+  const showDocSplit = startupReady && !companionMode && docTerminalSplitMode;
 
   return (
     <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">
@@ -428,7 +438,7 @@ export function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-2.5">
         {startupReady && !companionMode && leftNavRailOpen && <LeftNavRail />}
         <main className="jjdr-stage flex-1 rounded-[22px] flex flex-col min-w-0 min-h-0 overflow-hidden">
-          {startupReady && !companionMode && viewMode === "radar" && (
+          {startupReady && !companionMode && !showDocSplit && viewMode === "radar" && (
             <RadarProjectDock />
           )}
           <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
@@ -438,6 +448,12 @@ export function App() {
               <Suspense fallback={null}>
                 <CompanionRailView />
               </Suspense>
+            ) : showDocSplit ? (
+              <div className="flex-1 min-w-[340px] min-h-0 flex flex-col p-2.5 pr-1">
+                <Suspense fallback={null}>
+                  <DocTerminalLeftPane />
+                </Suspense>
+              </div>
             ) : viewMode === "radar" ? (
               <RadarBoardView />
             ) : viewMode === "queue" ? (

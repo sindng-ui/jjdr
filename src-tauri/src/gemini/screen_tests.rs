@@ -300,3 +300,31 @@ Tip: use /help for commands
     assert_eq!(st2.state, "working");
     assert!(!bump2);
 }
+
+#[test]
+fn detects_spinner_10_lines_above_input_behind_tall_tool_card_and_geometric_spinner() {
+    let tall_tool_working = "\
+⠋ Running cargo test...
+╭─ Tool output ──────────────────────╮
+│ running 42 tests                   │
+│ test a ... ok                      │
+│ test b ... ok                      │
+│ test c ... ok                      │
+│ test d ... ok                      │
+│ test e ... ok                      │
+│ test f ... ok                      │
+╰────────────────────────────────────╯
+╭────────────────────────────────────╮
+│ > Type your message or @path       │
+╰────────────────────────────────────╯
+~/project (main*)   gemini-2.5-pro (94% context left)
+";
+    let d1 = analyze_gemini_screen_detailed(tall_tool_working, Some("working"));
+    assert!(d1.has_active_working_signal);
+    assert_eq!(d1.status.as_ref().unwrap().0.state, "working");
+
+    let geo_spinner = "◐ Synthesizing final answer... (esc to cancel, 18s)\n> Type your message\n";
+    let d2 = analyze_gemini_screen_detailed(geo_spinner, Some("done"));
+    assert!(d2.has_live_cancel_hint);
+    assert_eq!(d2.status.as_ref().unwrap().0.state, "working");
+}

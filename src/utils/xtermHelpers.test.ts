@@ -4,7 +4,11 @@ vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: class {},
 }));
 
-import { isShiftEnterInput, SHIFT_ENTER_SEQUENCE } from "./xtermHelpers";
+import {
+  isReservedGlobalShortcut,
+  isShiftEnterInput,
+  SHIFT_ENTER_SEQUENCE,
+} from "./xtermHelpers";
 
 type KeyEventInput = Parameters<typeof isShiftEnterInput>[0];
 
@@ -59,5 +63,23 @@ describe("isShiftEnterInput", () => {
     expect(
       isShiftEnterInput(makeKeyEvent({ shiftKey: true, key: "a", code: "KeyA" }))
     ).toBe(false);
+  });
+});
+
+describe("isReservedGlobalShortcut", () => {
+  it("reserves Alt+W across key phases so it never leaks into xterm", () => {
+    const ev = {
+      type: "keydown",
+      key: "w",
+      code: "KeyW",
+      altKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+    } as KeyboardEvent;
+    expect(isReservedGlobalShortcut(ev)).toBe(true);
+    expect(isReservedGlobalShortcut({ ...ev, type: "keyup" } as KeyboardEvent)).toBe(
+      true
+    );
   });
 });

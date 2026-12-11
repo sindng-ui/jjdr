@@ -21,7 +21,9 @@ pub use super::state_gc::{
 #[cfg(not(test))]
 pub use super::supervisor::spawn_herdr_supervisor;
 use super::types::{StateBatchPayload, Status, Terminal, TerminalPreview};
-use crate::gemini::fingerprint::compute_stable_screen_fingerprint_clean;
+use crate::gemini::fingerprint::{
+    compute_raw_activity_hash_clean, compute_stable_screen_fingerprint_clean,
+};
 use crate::gemini::screen::analyze_gemini_screen_detailed_clean;
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
 use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
@@ -389,13 +391,14 @@ impl TerminalStateHub {
             }
         };
         let tail_hash = compute_stable_screen_fingerprint_clean(clean_text);
+        let raw_hash = compute_raw_activity_hash_clean(clean_text);
         let analysis = analyze_gemini_screen_detailed_clean(clean_text, prev_state.as_deref());
         let now = now_ms();
         let outcome = {
             let mut map = self.terminals.write().await;
             let mut engine = self.gemini_state.write().await;
-            engine.apply_screen_fallback_preparsed_with_recheck(
-                &mut map, addr, tail_hash, analysis, now,
+            engine.apply_screen_fallback_preparsed_with_activity(
+                &mut map, addr, tail_hash, raw_hash, analysis, now,
             )
         };
         if let Some((matched_addr, should_preview)) = outcome.transition {
@@ -567,14 +570,16 @@ impl TerminalStateHub {
                                     .as_ref()
                                     .map(|s| s.state.is_empty() || s.state == "idle")
                                     .unwrap_or(true);
+                                let is_done = t.status.as_ref().map(|s| s.state.as_str()) == Some("done");
+                                let recent_done = is_done
+                                    && t.status_ms.map(|ms| now.saturating_sub(ms) < 180_000).unwrap_or(false);
                                 let idle_backoff_due = !has_preview || (sync_tick % 4 == 0);
                                 let needs_gemini_screen_check = is_live
                                     && is_gemini_terminal(&t)
                                     && (is_blocked
-                                        || (is_idle_or_none
-                                            && (!engine.has_hook_authority(&addr) || idle_backoff_due))
-                                        || (!engine.has_hook_authority(&addr)
-                                            && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
+                                        || recent_done
+                                        || ((is_idle_or_none || is_done) && (!engine.has_hook_authority(&addr) || idle_backoff_due))
+                                        || (!engine.has_hook_authority(&addr) && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
                                 let needs_codex_screen_check = is_live
                                     && is_codex_terminal(&t)
                                     && (is_working

@@ -59,8 +59,14 @@ pub fn resolve_target_address(
                             .unwrap_or(false))
             })
             .collect();
-        // Deterministic tie-break: most recently created session first
-        candidates.sort_by(|a, b| b.created_ms.cmp(&a.created_ms));
+        // Deterministic tie-break: actively working session first, then most recently created
+        candidates.sort_by(|a, b| {
+            let a_working = a.status.as_ref().map(|s| s.state.as_str()) == Some("working");
+            let b_working = b.status.as_ref().map(|s| s.state.as_str()) == Some("working");
+            b_working
+                .cmp(&a_working)
+                .then_with(|| b.created_ms.cmp(&a.created_ms))
+        });
         if let Some(best) = candidates.first() {
             return Some(best.address.clone());
         }

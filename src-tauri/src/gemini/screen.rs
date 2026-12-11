@@ -8,6 +8,7 @@ pub struct GeminiScreenAnalysis {
     pub status: Option<(Status, bool)>,
     pub has_active_input: bool,
     pub has_live_cancel_hint: bool,
+    pub has_active_working_signal: bool,
 }
 
 fn is_confirmation_option_line(low: &str) -> bool {
@@ -44,15 +45,17 @@ fn is_strict_input_bar_line_lower(low_trimmed: &str) -> bool {
         || inner == "*"
 }
 
-/// Returns true when a trimmed line begins with a Unicode Braille spinner character
-/// (`\u{2800}..\u{28ff}`) followed by non-empty status text (e.g. `⠋ Analyzing...`, `⠹ Planning...`).
+/// Returns true when a trimmed line begins with a Unicode Braille or geometric spinner character
+/// (`\u{2800}..\u{28ff}`, `◐◓◑◒◴◷◶◵`) followed by non-empty status text (e.g. `⠋ Analyzing...`).
 fn starts_with_braille_spinner(orig: &str) -> bool {
     let inner = trim_box_borders(orig);
     let mut chars = inner.chars();
     let Some(first) = chars.next() else {
         return false;
     };
-    if !('\u{2800}'..='\u{28ff}').contains(&first) {
+    let is_spinner = ('\u{2800}'..='\u{28ff}').contains(&first)
+        || matches!(first, '◐' | '◓' | '◑' | '◒' | '◴' | '◷' | '◶' | '◵');
+    if !is_spinner {
         return false;
     }
     chars.as_str().trim().chars().any(|c| c.is_alphanumeric())
@@ -65,16 +68,17 @@ fn is_mcp_background_line(low: &str) -> bool {
 /// Matches Gemini CLI's active cancel/streaming status indicator (e.g. `⠋ Thinking... (esc to cancel, 6s)`
 /// or `ctrl+c to cancel`) while avoiding false matches on prose inside long model answers.
 fn is_live_cancel_status_line(orig: &str, low: &str) -> bool {
-    let has_cancel_phrase =
-        low.contains("esc to cancel") || low.contains("ctrl+c to cancel");
+    let has_cancel_phrase = low.contains("esc to cancel")
+        || low.contains("ctrl+c to cancel")
+        || low.contains("press esc to cancel");
     if !has_cancel_phrase {
         return false;
     }
-    // Live TUI status bars are concise or accompanied by a Braille spinner / parenthesized hint
+    // Live TUI status bars are concise or accompanied by a spinner / parenthesized hint
     let has_spinner = starts_with_braille_spinner(orig);
     let has_paren_hint =
         low.contains("(esc to cancel") || low.contains("(ctrl+c to cancel");
-    has_spinner || has_paren_hint || low.len() <= 80
+    has_spinner || has_paren_hint || low.len() <= 100
 }
 
 /// Detailed Layer-2 screen analyzer returning both the inferred status transition
@@ -104,6 +108,7 @@ pub fn analyze_gemini_screen_detailed_clean(
             status: None,
             has_active_input: false,
             has_live_cancel_hint: false,
+            has_active_working_signal: false,
         };
     }
 
@@ -217,24 +222,27 @@ pub fn analyze_gemini_screen_detailed_clean(
         }
     };
 
-    // Active spinner / streaming indicator in the bottom 16 lines (covers tall boxed input + multi-line footer)
-    let spinner_start = tail.len().saturating_sub(16);
+    // Active spinner / streaming indicator in the bottom 24 lines (covers tall boxed input + tool output cards + multi-line footer)
+    let spinner_start = tail.len().saturating_sub(24);
     let has_live_cancel_hint = tail[spinner_start..]
         .iter()
         .zip(&tail_lower[spinner_start..])
         .any(|(orig, low)| is_live_cancel_status_line(orig, low));
     let has_waiting_banner = tail_lower[spinner_start..].iter().any(|low| {
         low.contains("waiting for model")
-            || (!bottom_has_active_input && low.contains("connecting to mcp servers"))
+            || (low.len() <= 100
+                && (low.starts_with("retrying (")
+                    || low.contains("compacting conversation")
+                    || (!bottom_has_active_input && low.contains("connecting to mcp servers"))))
     });
     let has_braille_spinner = tail[spinner_start..]
         .iter()
         .any(|orig| starts_with_braille_spinner(orig));
-    // While already `working`, a non-MCP Braille spinner sitting right above a type-ahead input bar
-    // keeps the session in `working` instead of prematurely flipping to `done`.
+    // While already `working`, a non-MCP spinner anywhere in `spinner_start..inp_idx` above
+    // a type-ahead input bar keeps the session in `working` even when tool cards push it >5 lines up.
     let has_working_spinner_above_input = if prev_state == Some("working") {
         if let Some(inp_idx) = last_input_idx {
-            let above_start = inp_idx.saturating_sub(5);
+            let above_start = spinner_start.min(inp_idx);
             tail[above_start..inp_idx]
                 .iter()
                 .zip(&tail_lower[above_start..inp_idx])
@@ -299,6 +307,7 @@ pub fn analyze_gemini_screen_detailed_clean(
             )),
             has_active_input: bottom_has_active_input,
             has_live_cancel_hint,
+            has_active_working_signal: false,
         };
     }
 
@@ -319,7 +328,10 @@ pub fn analyze_gemini_screen_detailed_clean(
             })
             .map(|(l, _)| {
                 trim_box_borders(l)
-                    .trim_start_matches(|c: char| ('\u{2800}'..='\u{28ff}').contains(&c) || c == ' ')
+                    .trim_start_matches(|c: char| {
+                        ('\u{2800}'..='\u{28ff}').contains(&c)
+                            || matches!(c, '◐' | '◓' | '◑' | '◒' | '◴' | '◷' | '◶' | '◵' | ' ')
+                    })
                     .chars()
                     .take(100)
                     .collect::<String>()
@@ -341,6 +353,7 @@ pub fn analyze_gemini_screen_detailed_clean(
             )),
             has_active_input: bottom_has_active_input,
             has_live_cancel_hint,
+            has_active_working_signal: true,
         };
     }
 
@@ -374,6 +387,7 @@ pub fn analyze_gemini_screen_detailed_clean(
                 )),
                 has_active_input: bottom_has_active_input,
                 has_live_cancel_hint,
+                has_active_working_signal: false,
             };
         }
     }
@@ -394,6 +408,7 @@ pub fn analyze_gemini_screen_detailed_clean(
             )),
             has_active_input: bottom_has_active_input,
             has_live_cancel_hint,
+            has_active_working_signal: false,
         };
     }
 
@@ -401,6 +416,7 @@ pub fn analyze_gemini_screen_detailed_clean(
         status: None,
         has_active_input: bottom_has_active_input,
         has_live_cancel_hint,
+        has_active_working_signal: false,
     }
 }
 

@@ -4,11 +4,15 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  FolderOpen,
   ListTree,
+  LogOut,
   RefreshCw,
   Search,
+  Send,
   X,
 } from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   openExternalUrl,
@@ -16,8 +20,10 @@ import {
   openWithDefaultApp,
   readLocalImageDataUrl,
   readTextFile,
+  sendTerminalText,
   type TextFileContent,
 } from "../../services/tauriBridge";
+import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 import {
   renderMarkdownDocument,
   type MarkdownRenderResult,
@@ -89,9 +95,17 @@ const MarkdownSegments = React.memo(function MarkdownSegments({
   );
 });
 
-export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
+export interface MarkdownViewerModalProps {
+  inlineMode?: boolean;
+}
+
+export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
+  inlineMode = false,
+}: MarkdownViewerModalProps) {
   const target = useUiStore((s) => s.markdownViewerTarget);
   const setTarget = useUiStore((s) => s.setMarkdownViewerTarget);
+  const attachedAddress = useUiStore((s) => s.attachedAddress);
+  const openQuickOpen = useUiStore((s) => s.openQuickOpen);
   const showToast = useUiStore((s) => s.showToast);
 
   const { widthPx, resizing, startResize, resetWidth } = useResizableModalWidth();
@@ -252,6 +266,9 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
     const onKeyDown = (e: KeyboardEvent) => {
       const uiState = useUiStore.getState();
       if (uiState.workspaceSearchOpen || uiState.quickFileOpen) return;
+      if (inlineMode && (e.target as HTMLElement | null)?.closest(".xterm") !== null) {
+        return;
+      }
 
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -282,7 +299,31 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [target, findOpen]);
+  }, [target, findOpen, inlineMode]);
+
+  const handleSendToAi = useCallback(async () => {
+    if (!target) return;
+    const sel = window.getSelection()?.toString().trim() ?? "";
+    const payload = sel
+      ? `\`${target.relativePath}\`\n> ${sel.slice(0, 1600).replace(/\r?\n/g, "\n> ")}\n`
+      : `@${target.relativePath} `;
+    if (attachedAddress) {
+      const term = useAppStore.getState().terminals[attachedAddress];
+      if (term?.state === "live") {
+        try {
+          await sendTerminalText(attachedAddress, payload, false);
+          useUiStore.getState().setTerminalDrawerOpen(true);
+          useUiStore.getState().requestTerminalFocus();
+          showToast(`AI 터미널에 전달됨 (@${target.relativePath})`, "success", 1600);
+          return;
+        } catch {
+          // fallback to clipboard
+        }
+      }
+    }
+    await navigator.clipboard.writeText(payload).catch(() => {});
+    showToast(`클립보드에 복사됨 (@${target.relativePath})`, "info", 1600);
+  }, [target, attachedAddress, showToast]);
 
   if (!target) return null;
 
@@ -321,45 +362,48 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
     }
   };
 
-  return (
+  const innerCard = (
     <div
       data-md-find-open={findOpen ? "true" : undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: "var(--modal-overlay)" }}
+      tabIndex={-1}
+      style={inlineMode ? undefined : { width: `${widthPx}px`, maxWidth: "96vw" }}
+      className={`jjdr-modal relative overflow-hidden flex flex-col outline-none ${
+        inlineMode ? "w-full h-full rounded-[18px]" : "h-[88vh] rounded-[22px]"
+      }`}
     >
-      <div
-        style={{ width: `${widthPx}px`, maxWidth: "96vw" }}
-        className="jjdr-modal relative h-[88vh] rounded-[22px] overflow-hidden flex flex-col"
-      >
-        {/* Left & Right Drag-to-Resize Handles (stored in localStorage) */}
-        <div
-          onPointerDown={(e) => startResize("left", e)}
-          onDoubleClick={resetWidth}
-          title="드래그하여 뷰어 너비 조절 · 더블클릭으로 기본 너비 복원"
-          className="absolute left-0 top-12 bottom-4 w-2 z-20 cursor-col-resize group flex items-center justify-center"
-        >
+      {/* Left & Right Drag-to-Resize Handles (modal mode only, stored in localStorage) */}
+      {!inlineMode && (
+        <>
           <div
-            className="w-0.5 h-16 rounded-full transition-transform group-hover:scale-x-200 group-hover:scale-y-150"
-            style={{
-              background: resizing ? "var(--accent)" : "var(--pill-border)",
-              opacity: resizing ? 1 : 0.45,
-            }}
-          />
-        </div>
-        <div
-          onPointerDown={(e) => startResize("right", e)}
-          onDoubleClick={resetWidth}
-          title="드래그하여 뷰어 너비 조절 · 더블클릭으로 기본 너비 복원"
-          className="absolute right-0 top-12 bottom-4 w-2 z-20 cursor-col-resize group flex items-center justify-center"
-        >
+            onPointerDown={(e) => startResize("left", e)}
+            onDoubleClick={resetWidth}
+            title="드래그하여 뷰어 너비 조절 · 더블클릭으로 기본 너비 복원"
+            className="absolute left-0 top-12 bottom-4 w-2 z-20 cursor-col-resize group flex items-center justify-center"
+          >
+            <div
+              className="w-0.5 h-16 rounded-full transition-transform group-hover:scale-x-200 group-hover:scale-y-150"
+              style={{
+                background: resizing ? "var(--accent)" : "var(--pill-border)",
+                opacity: resizing ? 1 : 0.45,
+              }}
+            />
+          </div>
           <div
-            className="w-0.5 h-16 rounded-full transition-transform group-hover:scale-x-200 group-hover:scale-y-150"
-            style={{
-              background: resizing ? "var(--accent)" : "var(--pill-border)",
-              opacity: resizing ? 1 : 0.45,
-            }}
-          />
-        </div>
+            onPointerDown={(e) => startResize("right", e)}
+            onDoubleClick={resetWidth}
+            title="드래그하여 뷰어 너비 조절 · 더블클릭으로 기본 너비 복원"
+            className="absolute right-0 top-12 bottom-4 w-2 z-20 cursor-col-resize group flex items-center justify-center"
+          >
+            <div
+              className="w-0.5 h-16 rounded-full transition-transform group-hover:scale-x-200 group-hover:scale-y-150"
+              style={{
+                background: resizing ? "var(--accent)" : "var(--pill-border)",
+                opacity: resizing ? 1 : 0.45,
+              }}
+            />
+          </div>
+        </>
+      )}
 
         {/* Header */}
         <div
@@ -401,6 +445,32 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {inlineMode && (
+              <button
+                type="button"
+                onClick={() => openQuickOpen("files")}
+                title="다른 파일로 변경 (Ctrl+P)"
+                className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                style={{ color: "var(--accent)" }}
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>Ctrl+P</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleSendToAi()}
+              title={
+                attachedAddress
+                  ? "문서 경로(@path) 또는 선택 텍스트를 연결된 AI 터미널에 전송"
+                  : "문서 경로(@path) 또는 선택 텍스트를 클립보드에 복사"
+              }
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer"
+              style={{ color: "var(--accent)" }}
+            >
+              <Send className="w-3 h-3" />
+              <span>AI 전송</span>
+            </button>
             <button
               type="button"
               disabled={rendered.headings.length === 0}
@@ -488,10 +558,22 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
               <Code2 className="w-3 h-3" />
               <span>VS Code</span>
             </button>
+            {inlineMode && (
+              <button
+                type="button"
+                onClick={() => toggleDocTerminalSplitMode()}
+                title="좌문서|우터미널 모드 나가기 (Alt+W)"
+                className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <LogOut className="w-3 h-3" />
+                <span>Alt+W</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTarget(null)}
-              title="닫기 (Esc)"
+              title={inlineMode ? "문서 닫기" : "닫기 (Esc)"}
               className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
@@ -575,6 +657,18 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal() {
           </div>
         </div>
       </div>
+  );
+
+  if (inlineMode) {
+    return innerCard;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: "var(--modal-overlay)" }}
+    >
+      {innerCard}
     </div>
   );
 });

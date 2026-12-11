@@ -1,4 +1,5 @@
 import { useUiStore } from "../store/useUiStore";
+import { toggleDocTerminalSplitMode } from "./docSplitWorkspace";
 import { stepLastSearchResult } from "./lastSearchResults";
 import { joinFsPath } from "./workspaceSearch";
 
@@ -14,6 +15,22 @@ export function handleCodeIntelligenceGlobalShortcut(
   expandIfCompanion: () => void
 ): boolean {
   const ui = useUiStore.getState();
+
+  // Alt+W: toggle Document (left) | Terminal (right) split workspace mode anywhere (including inside xterm)
+  if (
+    e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.shiftKey &&
+    (e.key.toLowerCase() === "w" || e.code === "KeyW")
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) {
+      toggleDocTerminalSplitMode(expandIfCompanion);
+    }
+    return true;
+  }
 
   // Ctrl+T (no Shift/Alt): Workspace Symbol Search (`#` mode in QuickFileModal)
   if (

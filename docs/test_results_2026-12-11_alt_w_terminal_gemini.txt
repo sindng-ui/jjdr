@@ -1,0 +1,25 @@
+Test Results — 2026-12-11 (Alt+W Split Workspace, AI Terminal Right-Edge Fit, Gemini Premature Done Fix)
+===========================================================================================================
+
+1. npm run check:perf
+   - Result: PASS (6 test files, 42 tests passed)
+   - Verified: Zero-Blur, 900-line ceiling on all FE/RS files, ADE-Zero-Impact isolation, atomic store subscriptions, BG power-save & idle animation pause.
+
+2. npm run test (Vitest)
+   - Result: PASS (71 test files, 315 tests passed)
+   - New/Updated tests:
+     * src/utils/xtermFit.test.ts (5 tests)
+     * src/utils/docSplitWorkspace.test.ts (5 tests)
+     * src/utils/modalGuard.test.ts (4 tests)
+     * src/utils/xtermHelpers.test.ts (5 tests)
+
+3. cargo test --manifest-path src-tauri/Cargo.toml
+   - Result: PASS (238 passed, 0 failed)
+   - New/Updated Gemini regression tests:
+     * gemini::screen::tests::detects_spinner_10_lines_above_input_behind_tall_tool_card_and_geometric_spinner
+     * gemini::state::loop_tests::long_running_spinner_timer_updates_never_trigger_hook_done_fallback
+     * gemini::state::loop_tests::premature_done_self_heals_back_to_working_while_ignoring_brief_redraw_ghost
+     * gemini::state::loop_tests::screen_working_blocks_ghost_native_done_without_hook_authority
+
+4. npm run check:map
+   - Result: PASS (APP_MAP & docs/app_map/*.md links, paths, coverage verified)

@@ -515,9 +515,13 @@ export function useGlobalShortcuts() {
           // Let MarkdownViewerModal / CodeViewerModal handle Ctrl+F for in-document search
           if (
             (ui.markdownViewerTarget || ui.codeViewerTarget) &&
+            !(ui.docTerminalSplitMode && inXterm) &&
             !ui.workspaceSearchOpen &&
             !ui.quickFileOpen
           ) {
+            return;
+          }
+          if (ui.docTerminalSplitMode && inXterm) {
             return;
           }
           e.preventDefault();
@@ -639,7 +643,7 @@ export function useGlobalShortcuts() {
           ui.setQuickFileOpen(false);
           return;
         }
-        if (ui.markdownViewerTarget) {
+        if (ui.markdownViewerTarget && !ui.docTerminalSplitMode) {
           if (
             document.querySelector(
               "[data-md-mermaid-zoom='true'], [data-md-find-open='true']"
@@ -650,7 +654,7 @@ export function useGlobalShortcuts() {
           ui.setMarkdownViewerTarget(null);
           return;
         }
-        if (ui.codeViewerTarget) {
+        if (ui.codeViewerTarget && !ui.docTerminalSplitMode) {
           if (
             document.querySelector(
               "[data-code-viewer-suboverlay='true'], [data-viewer-find-open='true']"
@@ -659,6 +663,9 @@ export function useGlobalShortcuts() {
             return;
           }
           ui.setCodeViewerTarget(null);
+          return;
+        }
+        if (ui.docTerminalSplitMode) {
           return;
         }
         if (ui.commandPaletteOpen) {

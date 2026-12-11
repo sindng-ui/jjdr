@@ -515,6 +515,13 @@ html.jjdr-overlay-root #root {
   will-change: auto !important;
 }
 
+/* Ensure xterm.js cell width measurement never inherits global letter-spacing (-0.01em) */
+.xterm,
+.xterm *,
+.xterm-char-measure-element {
+  letter-spacing: 0 !important;
+}
+
 /* Slim organic scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

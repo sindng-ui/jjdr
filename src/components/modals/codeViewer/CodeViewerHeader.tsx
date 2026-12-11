@@ -6,8 +6,10 @@ import {
   Copy,
   ExternalLink,
   FileCode2,
+  FolderOpen,
   HelpCircle,
   ListTree,
+  LogOut,
   PanelLeft,
   PanelRight,
   RefreshCw,
@@ -42,6 +44,7 @@ interface CodeViewerHeaderProps {
   findOpen: boolean;
   wordWrap: boolean;
   docked: boolean;
+  inlineMode?: boolean;
   lines: string[];
   outlineSymbols: OutlineSymbol[];
   symbolIndexEnabled: boolean;
@@ -53,6 +56,7 @@ interface CodeViewerHeaderProps {
   onToggleFind: () => void;
   onToggleWordWrap: () => void;
   onToggleDocked: () => void;
+  onOpenQuickFile?: () => void;
   onOpenShortcutGuide: () => void;
   onReload: () => void;
   onCopyAll: () => void;
@@ -75,6 +79,7 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
   findOpen,
   wordWrap,
   docked,
+  inlineMode = false,
   lines,
   outlineSymbols,
   symbolIndexEnabled,
@@ -86,6 +91,7 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
   onToggleFind,
   onToggleWordWrap,
   onToggleDocked,
+  onOpenQuickFile,
   onOpenShortcutGuide,
   onReload,
   onCopyAll,
@@ -165,6 +171,18 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {inlineMode && onOpenQuickFile && (
+          <button
+            type="button"
+            onClick={onOpenQuickFile}
+            title="다른 파일로 변경 (Ctrl+P)"
+            className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+            style={{ color: "var(--accent)" }}
+          >
+            <FolderOpen className="w-3 h-3" />
+            <span>Ctrl+P</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenOutline}
@@ -192,15 +210,24 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
           onClick={onToggleDocked}
           title={
             docked
-              ? "중앙 모달로 복귀 (Alt+D)"
-              : "좌측 도킹 · 우측 AI 터미널과 나란히 보기 (Alt+D)"
+              ? "좌문서|우터미널 모드 나가기 (Alt+W)"
+              : "좌문서|우터미널 모드로 전환 (Alt+W / Alt+D)"
           }
-          className={`jjdr-pill p-1.5 rounded-full cursor-pointer ${
+          className={`jjdr-pill inline-flex items-center gap-1 ${
+            inlineMode ? "px-2 py-1" : "p-1.5"
+          } rounded-full text-[11px] cursor-pointer ${
             docked ? "jjdr-pill-active" : ""
           }`}
           style={docked ? undefined : { color: "var(--text-secondary)" }}
         >
-          <PanelLeft className="w-3.5 h-3.5" />
+          {inlineMode ? (
+            <>
+              <LogOut className="w-3 h-3" />
+              <span>Alt+W</span>
+            </>
+          ) : (
+            <PanelLeft className="w-3.5 h-3.5" />
+          )}
         </button>
         {fileData && !fileData.is_binary && (
           <SendToAiContextButton
