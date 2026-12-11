@@ -31,8 +31,10 @@ describe("docSplitWorkspace (Alt+W)", () => {
           default_agent: "gemini",
           group: "All",
           color: "#7c8cf8",
-          bootstrap_copy_files: [],
-          setup_command: "",
+          bootstrap: {
+            copy_files: [],
+            setup_command: "",
+          },
           verify_command: "",
         },
       ],
