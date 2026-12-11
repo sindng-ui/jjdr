@@ -564,6 +564,12 @@ export const useUiStore = create<UiStoreState>((set) => ({
       writeDismissedAuthoredIds(next);
       return { dismissedAuthoredReviewIds: next };
     }),
+  clearDismissedAuthoredReviews: () =>
+    set((s) => {
+      if (Object.keys(s.dismissedAuthoredReviewIds).length === 0) return s;
+      writeDismissedAuthoredIds({});
+      return { dismissedAuthoredReviewIds: {} };
+    }),
   enqueueReviewCommentAlerts: (alerts) =>
     set((s) => {
       if (alerts.length === 0) return s;

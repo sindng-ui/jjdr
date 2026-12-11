@@ -301,6 +301,10 @@ pub fn map_hook_packet_to_status(packet: &GeminiHookPacket) -> Option<(Status, b
             let raw_msg = packet.message.trim();
             let msg_low = raw_msg.to_lowercase();
             let is_perm = ntype.contains("permission")
+                || ntype.contains("confirm")
+                || ntype.contains("approv")
+                || ntype.contains("action_required")
+                || ntype.contains("tool")
                 || msg_low.contains("permission")
                 || msg_low.contains("allow")
                 || msg_low.contains("approve")

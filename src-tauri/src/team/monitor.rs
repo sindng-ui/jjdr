@@ -195,12 +195,7 @@ impl AutoReviewOrchestrator {
                         "Auto-confirming Folder Trust prompt for ephemeral auto-review PR #{} ({})",
                         job.pr_number, addr
                     );
-                    let _ = self
-                        .herdr
-                        .call(
-                            "terminal.keys",
-                            json!({ "terminal": addr, "keys": ["Enter"] }),
-                        )
+                    let _ = crate::herdr::smart_approve::execute_smart_approve(&self.herdr, addr)
                         .await;
                     self.hub.notify_gemini_user_approved(addr).await;
                     continue;

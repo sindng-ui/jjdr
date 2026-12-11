@@ -1,0 +1,36 @@
+========================================================================
+jjdr 4대 핵심 이슈 통합 수정 테스트 결과 (2026-12-11)
+========================================================================
+
+1. Rust 단위 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - 결과: PASS (242 passed, 0 failed, 0 ignored)
+   - 신규/보강 테스트 포함:
+     * team::authored_tracker::tests::tracks_persists_dedups_untracks_and_caps_at_64 ... ok
+     * gemini::screen::tests::confirmation_dialog_above_visible_input_bar_stays_blocked_permission ... ok
+     * herdr::smart_approve::tests::gemini_multiline_description_menu_still_groups_options ... ok
+     * herdr::smart_approve::tests::gemini_loop_detection_dialog_moves_to_disable_loop ... ok
+     * herdr::auto_approve::tests::deduplicates_same_stamp_respects_cooldown_and_reapproves_after_working ... ok
+     * herdr::auto_approve::tests::retries_same_stamp_once_after_retry_delay_and_reports_cooldown_wakeup ... ok
+   - 참고: `src-tauri/tauri.conf.json` (`additionalBrowserArgs: "--disable-features=ImeThread"`) Tauri v2 컴파일 타임 스키마 검증 통과.
+
+2. Frontend 단위 테스트 (`npm run test`)
+   - 결과: PASS (71 test files passed, 0 failed)
+   - 신규/보강 테스트 포함:
+     * src/utils/xtermInputQueue.test.ts (3 tests) ... ok
+     * src/utils/zenChillOverview.test.ts (5 tests, buildChillHeaderHighlights 포함) ... ok
+
+3. 성능 계약 검증 (`npm run check:perf`)
+   - 결과: PASS (6 test files, 42 tests passed)
+   - Zero-Blur 규칙 준수 확인 (blur / backdrop-blur / drop-shadow 미사용)
+
+4. TypeScript 타입 검사 (`npx tsc --noEmit`)
+   - 이번 수정/신규 파일 전체: 0 errors
+   - 참고: 워크스페이스에 기존부터 존재하던 untracked WIP 파일 4건(`AppToastStack.tsx`, `StudioWorkbenchView.tsx`, `openStudioTarget.ts`, `xtermFileLink.ts`)의 기존 타입 오류는 건드리지 않고 보존함.
+
+5. APP_MAP 무결성 검사 (`npm run check:map`)
+   - 이번 신규 파일(`src-tauri/src/team/authored_tracker.rs`, `src/utils/xtermInputQueue.ts`) 모두 정상 등록 및 `frontend_core.md` 30KB 미만 유지.
+   - 참고: 기존 untracked WIP 파일/고아 맵 7건은 건드리지 않고 보존함.
+
+6. 900줄 하드 리미트 감사
+   - 수정/신규 소스 파일 29개 전부 900줄 이하 확인 (최대: `src/hooks/useXtermSession.ts` 891줄).
+========================================================================

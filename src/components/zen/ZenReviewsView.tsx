@@ -86,6 +86,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       ),
     [authoredReviews, dismissedAuthoredReviewIds]
   );
+  const hiddenAuthoredCount = authoredReviews.length - visibleAuthored.length;
 
   const sortedOutgoing = useMemo(
     () => sortOutgoingReviews(visibleAuthored),
@@ -416,6 +417,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
         <ZenOutgoingReviewsColumn
           reviews={sortedOutgoing}
+          hiddenCount={hiddenAuthoredCount}
           nowMs={nowMs}
           projects={projects}
           onOpenManualModal={handleOpenManualModal}

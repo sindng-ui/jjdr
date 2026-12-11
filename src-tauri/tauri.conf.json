@@ -21,7 +21,8 @@
         "resizable": true,
         "decorations": false,
         "theme": "Dark",
-        "backgroundColor": "#101526"
+        "backgroundColor": "#101526",
+        "additionalBrowserArgs": "--disable-features=ImeThread"
       }
     ],
     "security": {

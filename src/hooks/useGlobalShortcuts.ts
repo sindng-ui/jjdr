@@ -76,6 +76,8 @@ export function useGlobalShortcuts() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Never intercept active IME composition events (e.g. Hangul jamo on Windows WebView2)
+      if (e.isComposing || e.keyCode === 229) return;
       // 0a. Global UI zoom (Ctrl+=/- /0 WITHOUT Shift) vs Terminal font size (Ctrl+Shift+ / - / 0)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (e.shiftKey) {
@@ -700,7 +702,7 @@ export function useGlobalShortcuts() {
           ui.setSettingsOpen(false);
           return;
         }
-        if (inInput && target) {
+        if (inInput && !inXterm && target) {
           e.preventDefault();
           if (target.dataset.jjdrDispatchSearch === "true") {
             target.dispatchEvent(

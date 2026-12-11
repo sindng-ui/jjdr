@@ -137,7 +137,7 @@ pub fn pr_issue_comments_endpoint_url(norm_repo: &str, pr_number: u64) -> Option
     let (host, owner, repo) = split_normalized_repo(norm_repo)?;
     let base = api_base_url_for_host(&host);
     Some(format!(
-        "{}/repos/{}/{}/issues/{}/comments?per_page=30&sort=updated&direction=desc",
+        "{}/repos/{}/{}/issues/{}/comments?per_page=100",
         base, owner, repo, pr_number
     ))
 }

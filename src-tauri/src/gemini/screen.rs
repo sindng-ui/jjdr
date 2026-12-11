@@ -15,12 +15,15 @@ fn is_confirmation_option_line(low: &str) -> bool {
     low.contains("allow once")
         || low.contains("allow for this session")
         || low.contains("allow for all future")
+        || low.contains("allow always")
         || low.contains("yes, allow")
         || low.contains("yes, proceed")
         || low.contains("yes, run")
         || low.contains("proceed anyway")
         || low.contains("suggest changes")
         || low.contains("modify with external editor")
+        || low.contains("disable loop detection")
+        || low.contains("keep loop detection")
         || low.contains("no (esc)")
         || low.contains("no, cancel")
 }
@@ -148,6 +151,14 @@ pub fn analyze_gemini_screen_detailed_clean(
         let has_explicit_permission_prompt = perm_window.iter().any(|l| {
             l.contains("yes, allow once")
                 || l.contains("yes, allow always")
+                || l.contains("yes, allow for this session")
+                || l.contains("allow for this session")
+                || l.contains("allow always")
+                || l.contains("do you want to allow")
+                || l.contains("allow this tool")
+                || l.contains("run this command?")
+                || l.contains("execute this command?")
+                || l.contains("waiting for confirmation")
                 || l.contains("yes, proceed")
                 || l.contains("yes, run")
                 || l.contains("proceed anyway")
@@ -214,7 +225,20 @@ pub fn analyze_gemini_screen_detailed_clean(
                 .map(|(offset, _)| perm_start + offset);
 
             let input_supersedes_perm = match (last_input_idx, last_perm_idx) {
-                (Some(inp), Some(perm)) => inp > perm,
+                (Some(inp), Some(perm)) if inp > perm => {
+                    // If a live cursor-marked confirmation option sits right above the input box
+                    // with no completion output in between (modern Gemini CLI overlay), keep blocked.
+                    let has_live_option_cursor = tail[perm_start..=perm].iter().any(|orig| {
+                        let inner = trim_box_borders(orig);
+                        (inner.starts_with('●') || inner.starts_with('❯') || inner.starts_with('○'))
+                            && is_confirmation_option_line(&inner.to_lowercase())
+                    });
+                    let has_output_between = tail[(perm + 1)..inp].iter().any(|orig| {
+                        let inner = trim_box_borders(orig);
+                        !inner.is_empty()
+                    });
+                    !(has_live_option_cursor && !has_output_between)
+                }
                 (Some(_), None) => true,
                 _ => false,
             };

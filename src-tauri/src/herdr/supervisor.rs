@@ -13,6 +13,7 @@ use super::protocol::{Frame, FrameKind};
 use super::state_gc::{should_sync_on_bg_wake, BG_SYNC_INTERVAL_SECS, FG_SYNC_INTERVAL_SECS};
 use super::types::{StateBatchPayload, SubscribeResult};
 use crate::store::projects::PersistenceStore;
+use crate::team::diagnostics::TeamDiagnosticLog;
 
 async fn flush_state_batch(
     hub: &TerminalStateHub,
@@ -81,13 +82,25 @@ async fn process_auto_approve_batch(
     hub: &Arc<TerminalStateHub>,
     app: &AppHandle,
     client: &Arc<HerdrClient>,
+    team_diagnostics: &Arc<TeamDiagnosticLog>,
 ) -> Option<u64> {
     if !hub.auto_approve.is_any_automation_enabled() || !client.is_connected().await {
         return None;
     }
-    let batch = {
+    let (batch, auto_review_addrs) = {
         let map = hub.terminals.read().await;
-        hub.auto_approve.collect_due_batch(&map, now_ms())
+        let b = hub.auto_approve.collect_due_batch(&map, now_ms());
+        let ar: std::collections::HashSet<String> = b
+            .targets
+            .iter()
+            .filter(|t| {
+                map.get(&t.addr)
+                    .map(|term| super::auto_approve::is_auto_review_terminal(term))
+                    .unwrap_or(false)
+            })
+            .map(|t| t.addr.clone())
+            .collect();
+        (b, ar)
     };
     let mut next_wakeup = batch.next_wakeup_ms;
     if batch.targets.is_empty() {
@@ -100,37 +113,68 @@ async fn process_auto_approve_batch(
         let s = sem.clone();
         join_set.spawn(async move {
             let _permit = s.acquire_owned().await.ok();
-            let ok = match target.action {
+            let result = match target.action {
                 AutoApproveAction::PermissionApprove => {
-                    super::smart_approve::execute_smart_approve(&c, &target.addr)
-                        .await
-                        .is_ok()
+                    super::smart_approve::execute_smart_approve(&c, &target.addr).await
                 }
                 AutoApproveAction::CodexDaybreakContinue => {
                     super::smart_approve::execute_codex_daybreak_continue(&c, &target.addr)
                         .await
-                        .is_ok()
+                        .map(|()| vec!["continue".to_string()])
                 }
             };
-            (target.addr, target.stamp, target.action, ok)
+            (target.addr, target.stamp, target.action, result)
         });
     }
     let mut failed_any = false;
     while let Some(joined) = join_set.join_next().await {
-        let Ok((addr, stamp, action, ok)) = joined else {
+        let Ok((addr, stamp, action, result)) = joined else {
             continue;
         };
-        if ok {
-            hub.notify_gemini_user_approved(&addr).await;
-            hub.notify_codex_user_input(&addr).await;
-            hub.mark_preview_force_recheck(&addr);
-            hub.schedule_delayed_preview(addr, 1200);
-            let st = hub.auto_approve.record_success();
-            let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
-        } else {
-            hub.auto_approve
-                .rollback_failed_attempt(&addr, &stamp, action);
-            failed_any = true;
+        match result {
+            Ok(keys) => {
+                info!(
+                    "auto-approve sent keys {:?} to {} (action={:?})",
+                    keys, addr, action
+                );
+                if auto_review_addrs.contains(&addr) {
+                    team_diagnostics.record(
+                        "auto_approve",
+                        "info",
+                        &addr,
+                        0,
+                        "smart_approve_keys_sent",
+                        Some(format!("keys={:?} action={:?}", keys, action)),
+                    );
+                }
+                hub.notify_gemini_user_approved(&addr).await;
+                hub.notify_codex_user_input(&addr).await;
+                let hub_delayed = hub.clone();
+                let addr_delayed = addr.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    hub_delayed.mark_preview_force_recheck(&addr_delayed);
+                    hub_delayed.request_preview_urgent(addr_delayed);
+                });
+                let st = hub.auto_approve.record_success();
+                let _ = app.emit_to("main", AUTO_APPROVE_STATUS_EVENT, &st);
+            }
+            Err(err) => {
+                warn!("auto-approve failed for {}: {}", addr, err);
+                if auto_review_addrs.contains(&addr) {
+                    team_diagnostics.record(
+                        "auto_approve",
+                        "warn",
+                        &addr,
+                        0,
+                        "smart_approve_failed",
+                        Some(err),
+                    );
+                }
+                hub.auto_approve
+                    .rollback_failed_attempt(&addr, &stamp, action);
+                failed_any = true;
+            }
         }
     }
     if failed_any {
@@ -145,6 +189,7 @@ pub fn spawn_herdr_supervisor(
     client: Arc<HerdrClient>,
     hub: Arc<TerminalStateHub>,
     store: Arc<PersistenceStore>,
+    team_diagnostics: Arc<TeamDiagnosticLog>,
 ) {
     hub.start_preview_worker(client.clone());
 
@@ -167,13 +212,14 @@ pub fn spawn_herdr_supervisor(
     let app_aa = app.clone();
     let client_aa = client.clone();
     let hub_aa = hub.clone();
+    let diag_aa = team_diagnostics.clone();
     let wakeup_scheduled = Arc::new(AtomicBool::new(false));
     tauri::async_runtime::spawn(async move {
         loop {
             hub_aa.auto_approve_notify.notified().await;
             tokio::time::sleep(Duration::from_millis(40)).await;
             if let Some(delay_ms) =
-                process_auto_approve_batch(&hub_aa, &app_aa, &client_aa).await
+                process_auto_approve_batch(&hub_aa, &app_aa, &client_aa, &diag_aa).await
             {
                 if !wakeup_scheduled.swap(true, Ordering::AcqRel) {
                     let hub_w = hub_aa.clone();

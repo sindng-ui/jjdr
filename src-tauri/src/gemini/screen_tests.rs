@@ -328,3 +328,23 @@ fn detects_spinner_10_lines_above_input_behind_tall_tool_card_and_geometric_spin
     assert!(d2.has_live_cancel_hint);
     assert_eq!(d2.status.as_ref().unwrap().0.state, "working");
 }
+
+#[test]
+fn confirmation_dialog_above_visible_input_bar_stays_blocked_permission() {
+    let screen = "\
+╭────────────────────────────────────────────────────────╮
+│ Allow execution of: 'git diff --stat'?                 │
+│ ● 1. Yes, allow once                                   │
+│ ○ 2. Yes, allow always                                 │
+│ ○ 3. No (esc)                                          │
+╰────────────────────────────────────────────────────────╯
+╭────────────────────────────────────────────────────────╮
+│ > Type your message or @path/to/file                   │
+╰────────────────────────────────────────────────────────╯
+~/project (main*)   gemini-2.5-pro (95% context left)
+";
+    let (status, bump_turn) = analyze_gemini_screen(screen, Some("working")).unwrap();
+    assert_eq!(status.state, "blocked");
+    assert_eq!(status.kind.as_deref(), Some("permission"));
+    assert!(!bump_turn);
+}

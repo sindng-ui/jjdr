@@ -35,6 +35,7 @@ const EMPTY_PENDING_REREQUESTS: PendingAutoRerequest[] = [];
 
 interface ZenOutgoingReviewsColumnProps {
   reviews: ReviewRequestWithAssignments[];
+  hiddenCount?: number;
   nowMs?: number;
   projects: ProjectConfig[];
   onOpenManualModal: () => void;
@@ -60,6 +61,7 @@ function findProjectForReview(
 export const ZenOutgoingReviewsColumn = React.memo(
   function ZenOutgoingReviewsColumn({
     reviews,
+    hiddenCount = 0,
     nowMs,
     projects,
     onOpenManualModal,
@@ -67,6 +69,9 @@ export const ZenOutgoingReviewsColumn = React.memo(
     const showToast = useUiStore((s) => s.showToast);
     const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
     const dismissAuthoredReview = useUiStore((s) => s.dismissAuthoredReview);
+    const clearDismissedAuthoredReviews = useUiStore(
+      (s) => s.clearDismissedAuthoredReviews
+    );
     const pendingAutoRerequests = useUiStore((s) => s.pendingAutoRerequests);
     const removePendingAutoRerequest = useUiStore(
       (s) => s.removePendingAutoRerequest
@@ -339,15 +344,35 @@ export const ZenOutgoingReviewsColumn = React.memo(
               {reviews.length}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={onOpenManualModal}
-            className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-            style={{ color: "var(--accent)" }}
-          >
-            <Plus className="w-3 h-3" />
-            <span>Request</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearDismissedAuthoredReviews();
+                  showToast(
+                    `숨겨둔 PR ${hiddenCount}건을 다시 표시합니다`,
+                    "info",
+                    1800
+                  );
+                }}
+                title="목록에서 숨긴(Dismiss) 내 오픈 PR 카드를 모두 복원"
+                className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
+                style={{ color: "var(--warn-fg)" }}
+              >
+                <span>숨김 {hiddenCount}건 복구</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenManualModal}
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+              style={{ color: "var(--accent)" }}
+            >
+              <Plus className="w-3 h-3" />
+              <span>Request</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">

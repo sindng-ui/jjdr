@@ -14,6 +14,7 @@ pub struct AttachManager {
     pub last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
     pub last_focus: Mutex<HashMap<u32, bool>>,
     pub typed_prompt_chars: Mutex<HashMap<u32, usize>>,
+    pub input_write_lock: Mutex<()>,
     generation: AtomicU64,
 }
 
@@ -31,6 +32,7 @@ impl AttachManager {
             last_sizes: Mutex::new(HashMap::new()),
             last_focus: Mutex::new(HashMap::new()),
             typed_prompt_chars: Mutex::new(HashMap::new()),
+            input_write_lock: Mutex::new(()),
             generation: AtomicU64::new(0),
         }
     }

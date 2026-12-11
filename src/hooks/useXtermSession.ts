@@ -120,6 +120,8 @@ export function useXtermSession(
   const pendingResetStreamRef = useRef(false);
   const useSafeDomRendererRef = useRef(false);
   const pendingDetachRef = useRef<Promise<void>>(Promise.resolve());
+  const isComposingRef = useRef(false);
+  const pendingFitAfterImeRef = useRef(false);
 
   const [statusText, setStatusText] = useState<string>("Ready");
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -280,6 +282,10 @@ export function useXtermSession(
   }, []);
 
   const fitNow = useCallback(() => {
+    if (isComposingRef.current) {
+      pendingFitAfterImeRef.current = true;
+      return;
+    }
     const term = termRef.current;
     const fitAddon = fitAddonRef.current;
     const hostEl = containerRef.current;
@@ -308,7 +314,8 @@ export function useXtermSession(
 
   const focusNow = useCallback(() => {
     const term = termRef.current;
-    if (!term || !activeAddressRef.current) return;
+    if (!term || !activeAddressRef.current || isComposingRef.current) return;
+    if (term.textarea && document.activeElement === term.textarea) return;
     // Never steal focus when any modal or context menu is open
     const ui = useUiStore.getState();
     if (hasBlockingModalOpen(ui)) {
@@ -377,6 +384,15 @@ export function useXtermSession(
       getActiveChannel: () => activeChannelRef.current,
       getActiveAddress: () => activeAddressRef.current,
       showToast,
+      onCompositionChange: (composing) => {
+        isComposingRef.current = composing;
+        if (!composing && pendingFitAfterImeRef.current) {
+          pendingFitAfterImeRef.current = false;
+          setTimeout(() => {
+            if (!isComposingRef.current) fitNow();
+          }, 40);
+        }
+      },
     });
 
     const onFocusIn = () => {

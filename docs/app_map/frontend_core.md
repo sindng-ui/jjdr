@@ -72,8 +72,9 @@
 | `src/utils/xtermFit.ts` | XTerm 우측 클리핑 방지 안전 치수 계산 (`computeSafeTerminalDimensions`, `fitXtermSafely`, 스크롤바 최소 `8px` + 우측 버퍼 `6px`) | `MIN_SCROLLBAR_RESERVE_PX`, `RIGHT_SAFETY_MARGIN_PX`, `computeSafeTerminalDimensions`, `fitXtermSafely` |
 | `src/utils/docSplitWorkspace.ts` | `Alt+W` 좌문서\|우터미널 모드 0-Step 자동 바인딩 및 토글 (`resolveSmartActiveWorktreeScope`, `toggleDocTerminalSplitMode`) | `ActiveWorktreeScope`, `resolveSmartActiveWorktreeScope`, `toggleDocTerminalSplitMode` |
 | `src/utils/openWorktreeVscode.ts` | 현재 활성/선택 Worktree(또는 Root) 경로 해석 및 VS Code 실행 헬퍼(`Ctrl+Shift+P`·커맨드 팔레트·단축키 가이드 공용) | `resolveActiveWorktreePath`, `openWorktreeInVscode` |
-| `src/utils/xtermImeShiftEnter.ts` | 한글 등 Windows WebView2 IME 조합 직후 `Shift+Enter` 입력 시 `compositionend` `setTimeout(0)` 지연 확정 문자보다 `\x1b[13;2u`가 먼저 전송돼 마지막 글자가 다음 줄로 밀리는 현상을 방지하는 순차 코디네이터 (+ `xtermImeShiftEnter.test.ts`) | `createImeShiftEnterCoordinator`, `ImeShiftEnterCoordinator`, `ImeShiftEnterOptions` |
-| `src/utils/xtermInteraction.ts` | `useXtermSession` 분리 XTerm 키보드(`Shift+Enter` Kitty CSI-u + IME 조합 순차 플러시 연동)/포커스/우클릭 복사/OSC 52·링크/PTY 리사이즈·붙여넣기 바인딩 헬퍼 | `attachXtermInteractionHandlers` |
+| `src/utils/xtermImeShiftEnter.ts` | IME 조합 직후 `Shift+Enter` 순차 플러시 코디네이터 (+ `xtermImeShiftEnter.test.ts`) | `createImeShiftEnterCoordinator`, `ImeShiftEnterCoordinator`, `ImeShiftEnterOptions` |
+| `src/utils/xtermInputQueue.ts` | 채널별 FIFO 터미널 입력 직렬화 큐(최대 512자 일반 텍스트 병합, 제어문자·Paste 경계 보존, + `xtermInputQueue.test.ts`) | `createTerminalInputQueue`, `TerminalInputQueue`, `TerminalInputQueueOptions` |
+| `src/utils/xtermInteraction.ts` | `useXtermSession` 분리 XTerm 키보드(`isComposing`/`keyCode===229` 가드 + `xtermInputQueue` 직렬 전송)/포커스/우클릭 복사/리사이즈·붙여넣기 바인딩 | `attachXtermInteractionHandlers` |
 | `src/utils/xtermPaste.ts` | AI CLI 멀티라인 자동 Bracketed Paste 래핑 및 인젝션 방어 순수 유틸 (+ `xtermPaste.test.ts`) | `BRACKETED_PASTE_START`, `BRACKETED_PASTE_END`, `isAiCliTerminal`, `buildTerminalPastePayload` |
 | `src/utils/teardownUiCleanup.ts` | 단건/일괄 Worktree 삭제 시 드로어·선택 카드·분할 탭·그랩 상태 원자적 정리 헬퍼 | `cleanupUiForRemovedWorktrees`, `RemovedWorktreeTarget` |
 | `src/utils/radarAutoReview.ts` | Radar 모드 자동 리뷰 Worktree 식별(`-rev-pr<N>-`) 및 최상단 전용 그룹 파티셔닝 순수 유틸 (+ `radarAutoReview.test.ts`) | `AUTO_REVIEW_NEST_ID`, `isAutoReviewWorktreePath`, `partitionRadarLanesForAutoReview`, `RadarAutoReviewItem` |

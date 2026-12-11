@@ -296,7 +296,108 @@ impl GithubReviewPoller {
             }
             snap.last_error = last_error;
         }
+        self.update_snapshot_state_emit(app).await;
+    }
+
+    async fn update_snapshot_state_emit(&self, app: &AppHandle) {
         let snap = self.snapshot().await;
         let _ = app.emit_to("main", "jjdr:team-state-changed", snap);
+    }
+
+    /// Re-verify authored PRs absent from page 1 (top 100 open PRs) or restored from
+    /// persistent `authored_tracker`. Preserves entries in background at 0 API cost and
+    /// never drops entries on transient network/HTTP errors.
+    pub(crate) async fn reconcile_missing_authored_prs(
+        &self,
+        in_bg: bool,
+        prev_authored_snapshot: &[crate::team::types::ReviewRequestWithAssignments],
+        prev_authored_map: &HashMap<(String, u64), crate::team::types::ReviewRequestWithAssignments>,
+        seen_authored_prs: &mut std::collections::HashSet<(String, u64)>,
+        next_authored: &mut Vec<crate::team::types::ReviewRequestWithAssignments>,
+    ) {
+        if in_bg {
+            for prev in prev_authored_snapshot {
+                let key = (prev.request.repo_url.to_ascii_lowercase(), prev.request.pr_number);
+                if seen_authored_prs.insert(key) {
+                    next_authored.push(prev.clone());
+                }
+            }
+            return;
+        }
+        let mut candidates: Vec<(String, u64)> = Vec::new();
+        for prev in prev_authored_snapshot {
+            let key = (prev.request.repo_url.to_ascii_lowercase(), prev.request.pr_number);
+            if !seen_authored_prs.contains(&key) && !candidates.contains(&key) {
+                candidates.push(key);
+            }
+        }
+        if let Ok(tracker) = self.authored_tracker.lock() {
+            for tracked in tracker.list() {
+                let key = (tracked.repo_url, tracked.pr_number);
+                if !seen_authored_prs.contains(&key) && !candidates.contains(&key) {
+                    candidates.push(key);
+                }
+            }
+        }
+        let mut fallback_checked = 0usize;
+        for (cand_repo, cand_pr) in candidates {
+            let key = (cand_repo.clone(), cand_pr);
+            if fallback_checked >= 15 {
+                if let Some(prev) = prev_authored_map.get(&key) {
+                    seen_authored_prs.insert(key);
+                    next_authored.push(prev.clone());
+                }
+                continue;
+            }
+            fallback_checked += 1;
+            match self.api.fetch_pr_detail(&cand_repo, cand_pr).await {
+                Ok(pr_detail) => {
+                    let is_open = pr_detail.state.trim().is_empty()
+                        || pr_detail.state.eq_ignore_ascii_case("open");
+                    if is_open && crate::team::poller_classifier::has_jjdr_requested_reviewers(&pr_detail) {
+                        let reviews = match fetch_pr_reviews_with_cache(
+                            &self.api,
+                            &self.reviews_cache,
+                            &cand_repo,
+                            pr_detail.number,
+                        )
+                        .await
+                        {
+                            Ok(list) => list,
+                            Err(_) => {
+                                if let Some(prev) = prev_authored_map.get(&key) {
+                                    seen_authored_prs.insert(key);
+                                    next_authored.push(prev.clone());
+                                }
+                                continue;
+                            }
+                        };
+                        let issue_comments = self
+                            .fetch_pr_issue_comments_cached(&cand_repo, pr_detail.number)
+                            .await;
+                        let entry = crate::team::poller_classifier::build_authored_review_entry_with_comments(
+                            &cand_repo,
+                            &pr_detail,
+                            &reviews,
+                            &issue_comments,
+                        );
+                        if !entry.assignments.is_empty() {
+                            seen_authored_prs.insert(key);
+                            next_authored.push(entry);
+                        }
+                    } else {
+                        self.untrack_authored_pr(&cand_repo, cand_pr);
+                    }
+                }
+                Err(err) => {
+                    if err.contains("HTTP 404") || err.contains("HTTP 410") {
+                        self.untrack_authored_pr(&cand_repo, cand_pr);
+                    } else if let Some(prev) = prev_authored_map.get(&key) {
+                        seen_authored_prs.insert(key);
+                        next_authored.push(prev.clone());
+                    }
+                }
+            }
+        }
     }
 }

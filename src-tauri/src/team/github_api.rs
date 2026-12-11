@@ -251,7 +251,7 @@ impl GithubApiClient {
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         let base = api_base_url_for_host(&host);
         let url = format!(
-            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30",
+            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=100",
             base, owner, repo
         );
         self.get_json_with_etag(&host, &url, use_etag).await
@@ -306,7 +306,9 @@ impl GithubApiClient {
         Ok(EtagFetch::Modified(all))
     }
 
-    /// Fetch recent PR issue comments (`gh pr comment` path) with optional ETag caching.
+    /// Fetch PR issue comments (`gh pr comment` path) with optional ETag caching on page 1.
+    /// Paginates up to 3 pages (300 comments) only when page 1 returns a full 100 items
+    /// (zero overhead for normal PRs).
     pub async fn fetch_pr_issue_comments_with_etag(
         &self,
         norm_repo: &str,
@@ -316,12 +318,41 @@ impl GithubApiClient {
         let (host, owner, repo) = split_normalized_repo(norm_repo)
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         let base = api_base_url_for_host(&host);
-        let url = format!(
-            "{}/repos/{}/{}/issues/{}/comments?per_page=30&sort=updated&direction=desc",
+        let page1_url = format!(
+            "{}/repos/{}/{}/issues/{}/comments?per_page=100",
             base, owner, repo, pr_number
         );
-        self.get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &url, use_etag)
-            .await
+        let mut all = match self
+            .get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &page1_url, use_etag)
+            .await?
+        {
+            EtagFetch::NotModified => return Ok(EtagFetch::NotModified),
+            EtagFetch::Modified(list) => list,
+        };
+
+        if all.len() == 100 {
+            for page in 2..=3u8 {
+                let page_url = format!(
+                    "{}/repos/{}/{}/issues/{}/comments?per_page=100&page={}",
+                    base, owner, repo, pr_number, page
+                );
+                match self
+                    .get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &page_url, false)
+                    .await
+                {
+                    Ok(EtagFetch::Modified(mut extra)) => {
+                        let count = extra.len();
+                        all.append(&mut extra);
+                        if count < 100 {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+
+        Ok(EtagFetch::Modified(all))
     }
 
     /// One-shot fetch of recent PR issue comments (`gh pr comment` path) used at job

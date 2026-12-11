@@ -11,6 +11,7 @@ import {
   SHIFT_ENTER_SEQUENCE,
 } from "./xtermHelpers";
 import { createImeShiftEnterCoordinator } from "./xtermImeShiftEnter";
+import { createTerminalInputQueue } from "./xtermInputQueue";
 import { buildTerminalPastePayload, isAiCliTerminal } from "./xtermPaste";
 
 export interface AttachXtermInteractionDeps {
@@ -19,6 +20,7 @@ export interface AttachXtermInteractionDeps {
   getActiveChannel: () => number | null;
   getActiveAddress: () => string | null;
   showToast: (msg: string, kind?: "info" | "success" | "error", durationMs?: number) => void;
+  onCompositionChange?: (composing: boolean) => void;
 }
 
 /**
@@ -32,6 +34,7 @@ export function attachXtermInteractionHandlers({
   getActiveChannel,
   getActiveAddress,
   showToast,
+  onCompositionChange,
 }: AttachXtermInteractionDeps): () => void {
   let cachedSelection = "";
   let cachedSelectionAt = 0;
@@ -40,10 +43,33 @@ export function attachXtermInteractionHandlers({
   let lastOsc52At = 0;
   let typedLineBuf = "";
   let typedLineAddr: string | null = null;
+  let isComposing = false;
+  let textareaTrimTimer: ReturnType<typeof setTimeout> | null = null;
   const imeShiftEnter = createImeShiftEnterCoordinator();
+  const inputQueue = createTerminalInputQueue(writeTerminalInput);
 
-  const onCompositionStart = () => imeShiftEnter.onCompositionStart();
-  const onCompositionEnd = () => imeShiftEnter.onCompositionEnd();
+  const onCompositionStart = () => {
+    isComposing = true;
+    if (textareaTrimTimer !== null) {
+      clearTimeout(textareaTrimTimer);
+      textareaTrimTimer = null;
+    }
+    imeShiftEnter.onCompositionStart();
+    onCompositionChange?.(true);
+  };
+  const onCompositionEnd = () => {
+    isComposing = false;
+    imeShiftEnter.onCompositionEnd();
+    onCompositionChange?.(false);
+    // Prevent xterm.js CompositionHelper textarea.value offset drift on long sessions
+    if (textareaTrimTimer !== null) clearTimeout(textareaTrimTimer);
+    textareaTrimTimer = setTimeout(() => {
+      textareaTrimTimer = null;
+      if (!isComposing && term.textarea && term.textarea.value.length > 128) {
+        term.textarea.value = "";
+      }
+    }, 40);
+  };
   const imeTarget: EventTarget = term.textarea ?? hostEl;
   imeTarget.addEventListener("compositionstart", onCompositionStart, true);
   imeTarget.addEventListener("compositionend", onCompositionEnd, true);
@@ -112,6 +138,7 @@ export function attachXtermInteractionHandlers({
   });
 
   term.attachCustomKeyEventHandler((ev) => {
+    if (ev.isComposing || ev.keyCode === 229) return true;
     if (isReservedGlobalShortcut(ev)) return false;
 
     // Forward Shift+Enter as Kitty CSI-u (\x1b[13;2u) across all key phases so xterm.js
@@ -123,7 +150,7 @@ export function attachXtermInteractionHandlers({
         if (ch !== null) {
           ev.preventDefault();
           imeShiftEnter.handleShiftEnter(ch, (targetCh) => {
-            void writeTerminalInput(targetCh, SHIFT_ENTER_SEQUENCE);
+            inputQueue.enqueue(targetCh, SHIFT_ENTER_SEQUENCE);
           });
         }
       }
@@ -180,7 +207,7 @@ export function attachXtermInteractionHandlers({
     if (!built.payload) return;
 
     term.scrollToBottom();
-    void writeTerminalInput(ch, built.payload);
+    inputQueue.enqueue(ch, built.payload);
 
     if (addr) {
       if (typedLineAddr !== addr) {
@@ -216,7 +243,7 @@ export function attachXtermInteractionHandlers({
     if (hasImage) {
       ev.preventDefault();
       ev.stopPropagation();
-      void writeTerminalInput(ch, "\x16");
+      inputQueue.enqueue(ch, "\x16");
     }
   };
   hostEl.addEventListener("paste", onPasteCapture, true);
@@ -266,12 +293,9 @@ export function attachXtermInteractionHandlers({
     const channel = getActiveChannel();
     if (channel !== null) {
       const appendShiftEnter = imeShiftEnter.consumePendingAfterData(channel);
+      inputQueue.enqueue(channel, data);
       if (appendShiftEnter) {
-        void writeTerminalInput(channel, data).finally(() => {
-          void writeTerminalInput(channel, SHIFT_ENTER_SEQUENCE);
-        });
-      } else {
-        void writeTerminalInput(channel, data);
+        inputQueue.enqueue(channel, SHIFT_ENTER_SEQUENCE);
       }
     }
     const addr = getActiveAddress();
@@ -331,7 +355,12 @@ export function attachXtermInteractionHandlers({
     window.removeEventListener("mouseup", onMouseUpTrack, true);
     imeTarget.removeEventListener("compositionstart", onCompositionStart, true);
     imeTarget.removeEventListener("compositionend", onCompositionEnd, true);
+    if (textareaTrimTimer !== null) {
+      clearTimeout(textareaTrimTimer);
+      textareaTrimTimer = null;
+    }
     imeShiftEnter.dispose();
+    inputQueue.dispose();
     hostEl.removeEventListener("paste", onPasteCapture, true);
     hostEl.removeEventListener("mousedown", onMouseDownCapture, true);
     hostEl.removeEventListener("mouseup", onMouseUpCapture, true);

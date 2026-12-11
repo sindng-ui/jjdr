@@ -257,21 +257,23 @@ pub async fn list_project_remotes(repo_path: &Path) -> Vec<GitRemoteEntry> {
         return Vec::new();
     }
     let cache_key = normalize_path(&repo_path.to_string_lossy());
+    let mut stale_fallback: Option<Vec<GitRemoteEntry>> = None;
     if let Ok(guard) = project_remotes_cache().read() {
         if let Some((cached_at, entries)) = guard.get(&cache_key) {
             if cached_at.elapsed() < REMOTE_CACHE_TTL {
                 return entries.clone();
             }
+            stale_fallback = Some(entries.clone());
         }
     }
 
     let mut cmd = build_git_command(repo_path);
     cmd.args(["remote", "-v"]);
     let Ok(output) = cmd.output().await else {
-        return Vec::new();
+        return stale_fallback.unwrap_or_default();
     };
     if !output.status.success() {
-        return Vec::new();
+        return stale_fallback.unwrap_or_default();
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed = parse_git_remote_v(&stdout);

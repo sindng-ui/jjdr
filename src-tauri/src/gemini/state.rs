@@ -497,10 +497,11 @@ impl GeminiStateEngine {
             transition: None,
             recheck_after_ms: None,
         };
-        let prev_state = match terminals.get(addr) {
-            Some(t) if t.state == "live" && is_gemini_terminal(t) => {
-                t.status.as_ref().map(|s| s.state.clone())
-            }
+        let (prev_state, prev_kind) = match terminals.get(addr) {
+            Some(t) if t.state == "live" && is_gemini_terminal(t) => (
+                t.status.as_ref().map(|s| s.state.clone()),
+                t.status.as_ref().and_then(|s| s.kind.clone()),
+            ),
             _ => return none,
         };
 
@@ -582,10 +583,15 @@ impl GeminiStateEngine {
         let recovering_from_blocked =
             prev_state.as_deref() == Some("blocked") && status.state == "working";
         // Security Warning / Folder Trust / Policy Update / Loop Detection dialogs often do NOT emit
-        // a Gemini `Notification` hook even in hook-authorized sessions. Allow screen-detected `blocked`
-        // entry to bypass hook authority so reviews/tasks never silently hang.
+        // a Gemini `Notification` hook (or emit a generic `question` notification) even in hook-authorized
+        // sessions. Allow screen-detected `blocked(permission)` entry and `question -> permission` upgrade.
+        let upgrading_blocked_kind = prev_state.as_deref() == Some("blocked")
+            && status.state == "blocked"
+            && prev_kind.as_deref() != Some("permission")
+            && status.kind.as_deref() == Some("permission");
         let entering_blocked =
-            status.state == "blocked" && prev_state.as_deref() != Some("blocked");
+            (status.state == "blocked" && prev_state.as_deref() != Some("blocked"))
+                || upgrading_blocked_kind;
 
         // Self-healing recovery: if an unacknowledged `done` session (e.g. premature AfterAgent,
         // native done, or fallback) is clearly still actively working on screen (live cancel hint
@@ -817,7 +823,10 @@ impl GeminiStateEngine {
             self.pending_screen_working.remove(addr);
         }
 
-        if prev_state.as_deref() == Some(status.state.as_str()) && !bump_turn {
+        if prev_state.as_deref() == Some(status.state.as_str())
+            && !bump_turn
+            && !upgrading_blocked_kind
+        {
             return none;
         }
 

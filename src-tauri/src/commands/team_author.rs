@@ -342,7 +342,8 @@ pub async fn submit_team_review_request(
         return Err(format!("GitHub reviewer assignment failed: {}", err));
     }
 
-    // Guarantee this repo is watched & clear stale ETag before optimistic upsert + delayed re-poll
+    // Guarantee this repo is watched & persist authored PR tracking before optimistic upsert
+    state.team_poller.track_authored_pr(&norm_repo, input.pr_number, now_ms);
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
     state
         .team_poller
@@ -506,6 +507,7 @@ async fn rerequest_authored_team_reviewers_inner(
         .await
         .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
 
+    state.team_poller.track_authored_pr(&norm_repo, pr_number, now_ms);
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
     state
         .team_poller
@@ -775,6 +777,12 @@ pub async fn cancel_authored_team_review(
                 .api()
                 .update_pr_body(&norm_repo, pr_number, &next_body)
                 .await;
+            if crate::team::marker::parse_jjdr_review_marker(&next_body)
+                .map(|m| m.reviewers.is_empty())
+                .unwrap_or(true)
+            {
+                state.team_poller.untrack_authored_pr(&norm_repo, pr_number);
+            }
         }
     }
 

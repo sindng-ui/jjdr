@@ -370,16 +370,16 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
               >
                 {hasRunning
                   ? "New cards will rise automatically when a worker finishes or needs approval."
-                  : idleCount > 0
-                  ? `${idleCount} standby ${
-                      idleCount === 1 ? "worker" : "workers"
-                    } ready — pick a project below to dispatch.`
+                  : outgoingSummary.attentionCount > 0
+                  ? `${outgoingSummary.attentionCount} outgoing PR ${
+                      outgoingSummary.attentionCount === 1 ? "needs" : "need"
+                    } attention — review feedback below.`
                   : "No pending approvals · Dispatch a worker or switch to Radar."}
               </p>
             </div>
           </div>
 
-          {/* Slim Inline Status Chips (Replaces oversized 3-column metric tiles) */}
+          {/* Slim Inline Status Chips (High-signal working, PR, and daily recap counters) */}
           <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
             <div
               className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-mono-code tabular-nums"
@@ -408,18 +408,46 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
                 >
                   {runningCount}
                 </span>
-                <span className="font-sans text-[10.5px]">Run</span>
+                <span className="font-sans text-[10.5px]">Working</span>
               </span>
-              <span style={{ opacity: 0.35 }}>·</span>
-              <span className="inline-flex items-center gap-1">
-                <span
-                  className="font-bold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {idleCount}
-                </span>
-                <span className="font-sans text-[10.5px]">Standby</span>
-              </span>
+              {outgoingSummary.attentionCount > 0 ? (
+                <>
+                  <span style={{ opacity: 0.35 }}>·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenReviews}
+                    disabled={!onOpenReviews}
+                    className="inline-flex items-center gap-1 cursor-pointer hover:underline"
+                    title={`수정 요청/확인이 필요한 내 PR ${outgoingSummary.attentionCount}건`}
+                  >
+                    <span className="font-bold text-amber-400">
+                      {outgoingSummary.attentionCount}
+                    </span>
+                    <span className="font-sans text-[10.5px] text-amber-300">
+                      PR req
+                    </span>
+                  </button>
+                </>
+              ) : outgoingSummary.active.length > 0 ? (
+                <>
+                  <span style={{ opacity: 0.35 }}>·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenReviews}
+                    disabled={!onOpenReviews}
+                    className="inline-flex items-center gap-1 cursor-pointer hover:underline"
+                    title={`리뷰 대기 중인 내 PR ${outgoingSummary.active.length}건`}
+                  >
+                    <span
+                      className="font-bold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {outgoingSummary.active.length}
+                    </span>
+                    <span className="font-sans text-[10.5px]">PR waiting</span>
+                  </button>
+                </>
+              ) : null}
             </div>
 
             <button

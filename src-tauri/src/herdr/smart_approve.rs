@@ -5,9 +5,10 @@ use serde_json::json;
 use super::client::HerdrClient;
 use super::types::ReadResult;
 
-const SMART_APPROVE_READ_LINES: usize = 32;
+const SMART_APPROVE_READ_LINES: usize = 40;
 const SMART_APPROVE_READ_TIMEOUT_MS: u64 = 800;
 const SMART_APPROVE_KEYS_TIMEOUT_MS: u64 = 3_000;
+const SMART_APPROVE_NAV_SETTLE_MS: u64 = 140;
 
 /// Strips ANSI CSI/OSC escape sequences so terminal screen lines can be parsed reliably.
 pub fn strip_ansi(input: &str) -> String {
@@ -59,6 +60,8 @@ enum OptionPolarity {
 struct MenuOption {
     line_idx: usize,
     selected: bool,
+    has_num: bool,
+    has_radio: bool,
     polarity: OptionPolarity,
 }
 
@@ -72,7 +75,7 @@ fn trim_box_borders(line: &str) -> &str {
     })
 }
 
-fn strip_unselected_radio_prefix(trimmed: &str) -> &str {
+fn strip_unselected_radio_prefix(trimmed: &str) -> (&str, bool) {
     const UNSELECTED: &[&str] = &["○", "◯", "☐", "[ ]", "( )"];
     for marker in UNSELECTED {
         if let Some(rest) = trimmed.strip_prefix(marker) {
@@ -80,15 +83,17 @@ fn strip_unselected_radio_prefix(trimmed: &str) -> &str {
                 || rest.starts_with(char::is_whitespace)
                 || rest.starts_with(|c: char| c.is_ascii_digit())
             {
-                return rest.trim_start();
+                return (rest.trim_start(), true);
             }
         }
     }
-    trimmed
+    (trimmed, false)
 }
 
 fn has_cursor_prefix(trimmed: &str) -> Option<&str> {
-    const CURSORS: &[&str] = &["❯", "›", "▸", "▶", "●", "◉", "→", ">", "[*]", "[x]", "[X]"];
+    const CURSORS: &[&str] = &[
+        "❯", "›", "▸", "▶", "►", "‣", "●", "◉", "◆", "→", ">", "[*]", "[x]", "[X]",
+    ];
     for cur in CURSORS {
         if let Some(rest) = trimmed.strip_prefix(cur) {
             if rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with(|c: char| c.is_ascii_digit()) {
@@ -128,8 +133,9 @@ fn classify_option_label(label: &str) -> OptionPolarity {
 
     let is_negative = matches!(
         first_word,
-        "no" | "n" | "deny" | "reject" | "cancel" | "abort" | "skip" | "decline" | "don't" | "dont"
+        "no" | "n" | "deny" | "reject" | "cancel" | "abort" | "skip" | "decline" | "don't" | "dont" | "stop" | "ignore"
     ) || low.starts_with("do not ")
+        || low.starts_with("keep loop")
         || low.starts_with("거절")
         || low.starts_with("취소")
         || low.starts_with("아니오")
@@ -141,8 +147,9 @@ fn classify_option_label(label: &str) -> OptionPolarity {
 
     let is_affirmative = matches!(
         first_word,
-        "yes" | "y" | "allow" | "approve" | "accept" | "confirm" | "ok" | "proceed" | "continue" | "run" | "trust"
-    ) || low.starts_with("승인")
+        "yes" | "y" | "allow" | "approve" | "accept" | "confirm" | "ok" | "proceed" | "continue" | "run" | "trust" | "enable" | "load"
+    ) || low.starts_with("disable loop")
+        || low.starts_with("승인")
         || low.starts_with("허용")
         || low.starts_with("예")
         || low.starts_with("네");
@@ -162,9 +169,12 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
         if trimmed.is_empty() {
             continue;
         }
-        let (selected, after_cursor) = match has_cursor_prefix(trimmed) {
-            Some(rest) => (true, rest),
-            None => (false, strip_unselected_radio_prefix(trimmed)),
+        let (selected, has_radio, after_cursor) = match has_cursor_prefix(trimmed) {
+            Some(rest) => (true, false, rest),
+            None => {
+                let (rest, radio) = strip_unselected_radio_prefix(trimmed);
+                (false, radio, rest)
+            }
         };
         let (label, has_num) = strip_option_number_prefix(after_cursor);
         // Question/header lines ending in `?` or `:` without cursor/number prefix are not menu options.
@@ -173,12 +183,14 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
         }
         let polarity = classify_option_label(label);
 
-        if selected || has_num || polarity != OptionPolarity::Neutral {
+        if selected || has_num || has_radio || polarity != OptionPolarity::Neutral {
             // Only keep lines that look like menu options (short enough, not long prose)
             if label.chars().count() <= 90 {
                 options.push(MenuOption {
                     line_idx: idx,
                     selected,
+                    has_num,
+                    has_radio,
                     polarity,
                 });
             }
@@ -186,19 +198,24 @@ fn parse_vertical_menu(lines: &[String]) -> Option<Vec<String>> {
     }
 
     // Find the last selected option in the tail of the screen
-    let sel_pos = options.iter().rposition(|o| o.selected)?;
+    let mut sel_pos = options.iter().rposition(|o| o.selected)?;
+    if options[sel_pos].has_num {
+        // Ignore unnumbered, non-radio description prose lines underneath numbered options
+        options.retain(|o| o.selected || o.has_num || o.has_radio);
+        sel_pos = options.iter().rposition(|o| o.selected)?;
+    }
     let sel_line = options[sel_pos].line_idx;
 
-    // Collect contiguous/nearby menu options around the selected line (within 2 lines gap)
+    // Collect contiguous/nearby menu options around the selected line (within 4 lines gap to tolerate wrapped descriptions)
     let mut group_start = sel_pos;
     while group_start > 0
-        && options[group_start].line_idx.saturating_sub(options[group_start - 1].line_idx) <= 2
+        && options[group_start].line_idx.saturating_sub(options[group_start - 1].line_idx) <= 4
     {
         group_start -= 1;
     }
     let mut group_end = sel_pos;
     while group_end + 1 < options.len()
-        && options[group_end + 1].line_idx.saturating_sub(options[group_end].line_idx) <= 2
+        && options[group_end + 1].line_idx.saturating_sub(options[group_end].line_idx) <= 4
     {
         group_end += 1;
     }
@@ -293,7 +310,7 @@ fn parse_yn_text_prompt(lines: &[String]) -> Option<Vec<String>> {
 pub fn resolve_approve_keys(raw_screen: &str) -> Vec<String> {
     let clean = strip_ansi(raw_screen);
     let all_lines: Vec<String> = clean.lines().map(|l| l.to_string()).collect();
-    let start = all_lines.len().saturating_sub(26);
+    let start = all_lines.len().saturating_sub(34);
     let tail = &all_lines[start..];
 
     if let Some(keys) = parse_vertical_menu(tail) {
@@ -349,7 +366,7 @@ pub async fn execute_smart_approve(
         .await
         .map_err(|_| "smart approve nav keys timed out".to_string())?
         .map_err(|e| e.to_string())?;
-        tokio::time::sleep(Duration::from_millis(60)).await;
+        tokio::time::sleep(Duration::from_millis(SMART_APPROVE_NAV_SETTLE_MS)).await;
         tokio::time::timeout(
             keys_timeout,
             client.call(
@@ -512,5 +529,29 @@ Confirm action?
 │   3. No, cancel (esc)                                  │
 ╰────────────────────────────────────────────────────────╯";
         assert_eq!(resolve_approve_keys(screen), vec!["up", "enter"]);
+    }
+
+    #[test]
+    fn gemini_multiline_description_menu_still_groups_options() {
+        let screen = "\
+╭────────────────────────────────────────────────────────╮
+│ ● 1. No (esc)                                          │
+│      Cancel this shell command                         │
+│      and return to prompt                              │
+│ ○ 2. Yes, allow once                                   │
+│      Run this command one time                         │
+╰────────────────────────────────────────────────────────╯";
+        assert_eq!(resolve_approve_keys(screen), vec!["down", "enter"]);
+    }
+
+    #[test]
+    fn gemini_loop_detection_dialog_moves_to_disable_loop() {
+        let screen = "\
+╭────────────────────────────────────────────────────────╮
+│ Potential loop detected                                │
+│ ● 1. Keep loop detection enabled                       │
+│ ○ 2. Disable loop detection for this session           │
+╰────────────────────────────────────────────────────────╯";
+        assert_eq!(resolve_approve_keys(screen), vec!["down", "enter"]);
     }
 }

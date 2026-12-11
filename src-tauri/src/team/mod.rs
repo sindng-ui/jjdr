@@ -1,4 +1,5 @@
 pub mod author;
+pub mod authored_tracker;
 pub mod baseline;
 pub mod comment_footer;
 pub mod completion;

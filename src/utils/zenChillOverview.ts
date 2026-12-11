@@ -594,3 +594,92 @@ export function buildChillOutgoingSummary(
     totalCount: items.length,
   };
 }
+
+export type ChillHeaderHighlightTone = "sky" | "amber" | "violet" | "emerald";
+export type ChillHeaderHighlightAction = "reviews" | "recap" | null;
+
+export interface ChillHeaderHighlight {
+  id: string;
+  label: string;
+  tone: ChillHeaderHighlightTone;
+  tooltip: string;
+  action: ChillHeaderHighlightAction;
+}
+
+export interface BuildChillHeaderHighlightsInput {
+  runningCount: number;
+  outgoingAttentionCount: number;
+  outgoingActiveCount: number;
+  pendingAutoReviewCount: number;
+  clearedToday: number;
+}
+
+/**
+ * Builds up to 3 high-signal status highlights for the Zen "Time to chill" header,
+ * replacing low-value idle/standby counts with actionable work/PR/recap metrics.
+ */
+export function buildChillHeaderHighlights(
+  input: BuildChillHeaderHighlightsInput
+): ChillHeaderHighlight[] {
+  const chips: ChillHeaderHighlight[] = [];
+
+  if (input.runningCount > 0) {
+    chips.push({
+      id: "working",
+      label: `${input.runningCount} working`,
+      tone: "sky",
+      tooltip: `현재 작업 중인 에이전트 ${input.runningCount}개`,
+      action: null,
+    });
+  }
+
+  if (input.outgoingAttentionCount > 0) {
+    chips.push({
+      id: "pr_attention",
+      label: `${input.outgoingAttentionCount} PR changes req`,
+      tone: "amber",
+      tooltip: `수정 요청/확인이 필요한 내 PR ${input.outgoingAttentionCount}건 (클릭하여 Reviews 열기)`,
+      action: "reviews",
+    });
+  } else if (input.outgoingActiveCount > 0) {
+    chips.push({
+      id: "pr_waiting",
+      label: `${input.outgoingActiveCount} PR waiting`,
+      tone: "violet",
+      tooltip: `리뷰 대기 중인 내 PR ${input.outgoingActiveCount}건 (클릭하여 Reviews 열기)`,
+      action: "reviews",
+    });
+  }
+
+  if (input.pendingAutoReviewCount > 0 && chips.length < 3) {
+    chips.push({
+      id: "review_queued",
+      label: `${input.pendingAutoReviewCount} review queued`,
+      tone: "violet",
+      tooltip: `대기 중인 자동 리뷰 ${input.pendingAutoReviewCount}건 (클릭하여 Reviews 열기)`,
+      action: "reviews",
+    });
+  }
+
+  if (input.clearedToday > 0 && chips.length < 3) {
+    chips.push({
+      id: "cleared_today",
+      label: `${input.clearedToday} cleared`,
+      tone: "emerald",
+      tooltip: `오늘 완료한 작업 ${input.clearedToday}건 (클릭하여 Daily Recap 열기)`,
+      action: "recap",
+    });
+  }
+
+  if (chips.length === 0) {
+    chips.push({
+      id: "all_clear",
+      label: "All clear",
+      tone: "emerald",
+      tooltip: "진행 중인 작업과 대기 중인 리뷰가 없습니다",
+      action: null,
+    });
+  }
+
+  return chips.slice(0, 3);
+}

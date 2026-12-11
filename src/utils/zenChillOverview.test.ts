@@ -5,6 +5,7 @@ import type {
   ReviewRequestWithAssignments,
 } from "../types/domain";
 import {
+  buildChillHeaderHighlights,
   buildChillOutgoingSummary,
   classifyChillWorkingSessions,
   computeChillColumnLayout,
@@ -399,5 +400,44 @@ describe("zenChillOverview", () => {
     expect(stable1).toBeDefined();
     expect(stable2).toBe(stable1);
     expect(stable2?.mission).toBe(stable1?.mission);
+  });
+
+  it("buildChillHeaderHighlights prioritizes working, PR changes req, queued reviews, and cleared over idle", () => {
+    const busy = buildChillHeaderHighlights({
+      runningCount: 2,
+      outgoingAttentionCount: 1,
+      outgoingActiveCount: 3,
+      pendingAutoReviewCount: 2,
+      clearedToday: 5,
+    });
+    expect(busy.map((c) => c.label)).toEqual([
+      "2 working",
+      "1 PR changes req",
+      "2 review queued",
+    ]);
+    expect(busy[1].action).toBe("reviews");
+
+    const waitingAndCleared = buildChillHeaderHighlights({
+      runningCount: 0,
+      outgoingAttentionCount: 0,
+      outgoingActiveCount: 2,
+      pendingAutoReviewCount: 0,
+      clearedToday: 4,
+    });
+    expect(waitingAndCleared.map((c) => c.label)).toEqual([
+      "2 PR waiting",
+      "4 cleared",
+    ]);
+    expect(waitingAndCleared[0].action).toBe("reviews");
+    expect(waitingAndCleared[1].action).toBe("recap");
+
+    const allClear = buildChillHeaderHighlights({
+      runningCount: 0,
+      outgoingAttentionCount: 0,
+      outgoingActiveCount: 0,
+      pendingAutoReviewCount: 0,
+      clearedToday: 0,
+    });
+    expect(allClear.map((c) => c.label)).toEqual(["All clear"]);
   });
 });

@@ -305,6 +305,7 @@ export interface UiStoreState {
   closeStandaloneShellModal: () => void;
   dismissAuthoredReview: (requestIds: string | string[]) => void;
   undismissAuthoredReviewByPr: (repoUrl: string, prNumber: number) => void;
+  clearDismissedAuthoredReviews: () => void;
   enqueueReviewCommentAlerts: (alerts: ReviewCommentAlert[]) => void;
   dismissReviewCommentAlert: (id?: string) => void;
   clearReviewCommentAlerts: () => void;

@@ -17,11 +17,13 @@ import type {
 } from "../../types/domain";
 import type { ZenDispatchProjectSummary } from "../../utils/zenDispatch";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
-import type {
-  ChillHudDensity,
-  ChillOutgoingSummary,
-  ChillWorkingBuckets,
-  ChillWorkingCategory,
+import {
+  buildChillHeaderHighlights,
+  type ChillHeaderHighlightTone,
+  type ChillHudDensity,
+  type ChillOutgoingSummary,
+  type ChillWorkingBuckets,
+  type ChillWorkingCategory,
 } from "../../utils/zenChillOverview";
 import { ZenChillOutgoingStrip } from "./ZenChillOutgoingStrip";
 import { ZenChillWorkingBoard } from "./ZenChillWorkingBoard";
@@ -68,7 +70,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
   worktreeMeta,
   autoMissionByWorktree,
   hudDensity,
-  idleCount,
+  idleCount: _idleCount,
   clearedToday,
   nowMs,
   peekingAddress = null,
@@ -167,36 +169,51 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
             <span className="font-black tracking-tight text-white">
               Time to chill
             </span>
-            <span className="text-white/35">·</span>
-            <span
-              className="font-mono-code text-[11px] font-semibold"
-              style={{ color: hasRunning ? "#bae6fd" : "#a7f3d0" }}
-            >
-              {runningCount > 0
-                ? `${runningCount} working`
-                : idleCount > 0
-                ? `${idleCount} standby`
-                : "All clear"}
-            </span>
-            {runningCount > 0 && idleCount > 0 && (
-              <>
-                <span className="text-white/30">·</span>
-                <span className="font-mono-code text-[11px] text-slate-300">
-                  {idleCount} idle
-                </span>
-              </>
-            )}
-            {hasOutgoing && outgoingSummary.attentionCount > 0 && (
-              <>
-                <span className="text-white/30">·</span>
-                <span
-                  className="font-mono-code text-[11px] font-bold text-amber-300"
-                  title={`수정요청/해제 등 확인이 필요한 내 PR ${outgoingSummary.attentionCount}건`}
-                >
-                  {outgoingSummary.attentionCount} PR changes req
-                </span>
-              </>
-            )}
+            {buildChillHeaderHighlights({
+              runningCount,
+              outgoingAttentionCount: outgoingSummary.attentionCount,
+              outgoingActiveCount: outgoingSummary.active.length,
+              pendingAutoReviewCount:
+                workingBuckets.pendingAutoReviewJobs.length,
+              clearedToday,
+            }).map((chip) => {
+              const colorMap: Record<ChillHeaderHighlightTone, string> = {
+                sky: "#bae6fd",
+                amber: "#fcd34d",
+                violet: "#ddd6fe",
+                emerald: "#a7f3d0",
+              };
+              const handleClick =
+                chip.action === "reviews" && onOpenReviews
+                  ? onOpenReviews
+                  : chip.action === "recap"
+                  ? onOpenRecap
+                  : undefined;
+              return (
+                <React.Fragment key={chip.id}>
+                  <span className="text-white/30">·</span>
+                  {handleClick ? (
+                    <button
+                      type="button"
+                      onClick={handleClick}
+                      title={chip.tooltip}
+                      className="font-mono-code text-[11px] font-semibold cursor-pointer hover:underline transition-opacity hover:opacity-90"
+                      style={{ color: colorMap[chip.tone] }}
+                    >
+                      {chip.label}
+                    </button>
+                  ) : (
+                    <span
+                      className="font-mono-code text-[11px] font-semibold"
+                      style={{ color: colorMap[chip.tone] }}
+                      title={chip.tooltip}
+                    >
+                      {chip.label}
+                    </span>
+                  )}
+                </React.Fragment>
+              );
+            })}
           </div>
         </div>
 

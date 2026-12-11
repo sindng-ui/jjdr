@@ -153,9 +153,10 @@ fn deduplicates_same_stamp_respects_cooldown_and_reapproves_after_working() {
     // Same stamp within 5s retry delay -> blocked
     assert!(mgr.collect_due_addresses(&map, 10_050).is_empty());
     assert!(mgr.collect_due_addresses(&map, 14_500).is_empty());
-    // Single safety retry after 5s elapses, then permanently blocked for the same stamp
+    // Safety retries after 5s elapses (up to 3 total attempts), then permanently blocked for the same stamp
     assert_eq!(mgr.collect_due_addresses(&map, 20_000).len(), 1);
-    assert!(mgr.collect_due_addresses(&map, 26_000).is_empty());
+    assert_eq!(mgr.collect_due_addresses(&map, 26_000).len(), 1);
+    assert!(mgr.collect_due_addresses(&map, 32_000).is_empty());
 
     // New stamp within 2.5s cooldown -> blocked by cooldown
     map.insert(
@@ -170,18 +171,18 @@ fn deduplicates_same_stamp_respects_cooldown_and_reapproves_after_working() {
             Some("Allow bash?"),
         ),
     );
-    assert!(mgr.collect_due_addresses(&map, 21_000).is_empty());
+    assert!(mgr.collect_due_addresses(&map, 27_000).is_empty());
 
     // After cooldown elapses -> new permission prompt approved
-    let second = mgr.collect_due_addresses(&map, 23_000);
+    let second = mgr.collect_due_addresses(&map, 29_000);
     assert_eq!(second.len(), 1);
 
     // Transition to working then back to blocked after cooldown -> approved again
     map.insert(
         "t1".to_string(),
-        mk_term("t1", "live", Some("working"), None, 3, Some(25_000), None),
+        mk_term("t1", "live", Some("working"), None, 3, Some(31_000), None),
     );
-    assert!(mgr.collect_due_addresses(&map, 26_000).is_empty());
+    assert!(mgr.collect_due_addresses(&map, 32_000).is_empty());
     map.insert(
         "t1".to_string(),
         mk_term(
@@ -190,11 +191,11 @@ fn deduplicates_same_stamp_respects_cooldown_and_reapproves_after_working() {
             Some("blocked"),
             Some("permission"),
             3,
-            Some(26_500),
+            Some(32_500),
             Some("Allow test?"),
         ),
     );
-    let third = mgr.collect_due_addresses(&map, 26_600);
+    let third = mgr.collect_due_addresses(&map, 32_600);
     assert_eq!(third.len(), 1);
 }
 
@@ -335,14 +336,16 @@ fn retries_same_stamp_once_after_retry_delay_and_reports_cooldown_wakeup() {
     assert!(b2.targets.is_empty());
     assert!(b2.next_wakeup_ms.is_some());
 
-    // After 5s retry delay -> retries once (attempt 2)
+    // After 5s retry delay -> retries (attempt 2, then attempt 3)
     let b3 = mgr.collect_due_batch(&map, 15_500);
     assert_eq!(b3.targets.len(), 1);
+    let b4 = mgr.collect_due_batch(&map, 21_000);
+    assert_eq!(b4.targets.len(), 1);
 
-    // Attempt 3 with identical stamp is blocked permanently (no infinite loop)
-    let b4 = mgr.collect_due_batch(&map, 25_000);
-    assert!(b4.targets.is_empty());
-    assert_eq!(b4.next_wakeup_ms, None);
+    // Attempt 4 with identical stamp is blocked permanently (no infinite loop)
+    let b5 = mgr.collect_due_batch(&map, 27_000);
+    assert!(b5.targets.is_empty());
+    assert_eq!(b5.next_wakeup_ms, None);
 
     // New stamp during 2.5s cooldown schedules cooldown wakeup, then fires
     map.insert(
@@ -353,15 +356,15 @@ fn retries_same_stamp_once_after_retry_delay_and_reports_cooldown_wakeup() {
             Some("blocked"),
             Some("permission"),
             1,
-            Some(16_000),
+            Some(21_500),
             Some("Allow write?"),
         ),
     );
-    let b5 = mgr.collect_due_batch(&map, 16_200);
-    assert!(b5.targets.is_empty());
-    assert!(b5.next_wakeup_ms.is_some());
-    let b6 = mgr.collect_due_batch(&map, 18_500);
-    assert_eq!(b6.targets.len(), 1);
+    let b6 = mgr.collect_due_batch(&map, 22_000);
+    assert!(b6.targets.is_empty());
+    assert!(b6.next_wakeup_ms.is_some());
+    let b7 = mgr.collect_due_batch(&map, 24_500);
+    assert_eq!(b7.targets.len(), 1);
 }
 
 #[test]

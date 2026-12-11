@@ -332,56 +332,59 @@ pub async fn write_terminal_input(
     let is_history_arrow = data == "\x1b[A" || data == "\x1b[B";
     let mut submitted_non_empty_prompt = false;
     {
-        let mut typed = state.attach.typed_prompt_chars.lock().await;
-        let count = typed.entry(channel).or_insert(0);
-        if has_ctrl_c || has_ctrl_u {
-            *count = 0;
-        } else if is_history_arrow {
-            if *count == 0 {
-                *count = 1;
-            }
-        } else if is_bracketed_paste {
-            // O(1) bounded scan for bracketed pastes (avoid iterating 20KB+ under mutex)
-            for ch in unwrapped.chars().take(128) {
-                if !ch.is_control() && !ch.is_whitespace() {
-                    *count = (*count + 1).min(64);
-                    if *count >= 64 {
-                        break;
+        let _write_guard = state.attach.input_write_lock.lock().await;
+        {
+            let mut typed = state.attach.typed_prompt_chars.lock().await;
+            let count = typed.entry(channel).or_insert(0);
+            if has_ctrl_c || has_ctrl_u {
+                *count = 0;
+            } else if is_history_arrow {
+                if *count == 0 {
+                    *count = 1;
+                }
+            } else if is_bracketed_paste {
+                // O(1) bounded scan for bracketed pastes (avoid iterating 20KB+ under mutex)
+                for ch in unwrapped.chars().take(128) {
+                    if !ch.is_control() && !ch.is_whitespace() {
+                        *count = (*count + 1).min(64);
+                        if *count >= 64 {
+                            break;
+                        }
                     }
                 }
-            }
-        } else {
-            // Bound non-bracketed paste char scan under mutex to prevent stalling on multi-KB pastes
-            for ch in unwrapped.chars().take(512) {
-                if ch == '\r' || ch == '\n' {
-                    if *count > 0 {
-                        submitted_non_empty_prompt = true;
+            } else {
+                // Bound non-bracketed paste char scan under mutex to prevent stalling on multi-KB pastes
+                for ch in unwrapped.chars().take(512) {
+                    if ch == '\r' || ch == '\n' {
+                        if *count > 0 {
+                            submitted_non_empty_prompt = true;
+                        }
+                        *count = 0;
+                    } else if ch == '\x7f' || ch == '\x08' {
+                        *count = count.saturating_sub(1);
+                    } else if !ch.is_control() && !ch.is_whitespace() {
+                        *count = (*count + 1).min(64);
                     }
-                    *count = 0;
-                } else if ch == '\x7f' || ch == '\x08' {
-                    *count = count.saturating_sub(1);
-                } else if !ch.is_control() && !ch.is_whitespace() {
-                    *count = (*count + 1).min(64);
                 }
             }
         }
-    }
 
-    let bytes = data.into_bytes();
-    if bytes.len() <= INPUT_FRAME_CHUNK_BYTES {
-        state
-            .stream_herdr
-            .send_frame(Frame::data(channel, bytes))
-            .await
-            .map_err(|e| e.to_string())?;
-    } else {
-        for chunk in bytes.chunks(INPUT_FRAME_CHUNK_BYTES) {
+        let bytes = data.into_bytes();
+        if bytes.len() <= INPUT_FRAME_CHUNK_BYTES {
             state
                 .stream_herdr
-                .send_frame(Frame::data(channel, chunk.to_vec()))
+                .send_frame(Frame::data(channel, bytes))
                 .await
                 .map_err(|e| e.to_string())?;
-            tokio::task::yield_now().await;
+        } else {
+            for chunk in bytes.chunks(INPUT_FRAME_CHUNK_BYTES) {
+                state
+                    .stream_herdr
+                    .send_frame(Frame::data(channel, chunk.to_vec()))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                tokio::task::yield_now().await;
+            }
         }
     }
 

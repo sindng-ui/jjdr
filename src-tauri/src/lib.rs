@@ -210,6 +210,7 @@ pub fn run() {
                 herdr.clone(),
                 hub.clone(),
                 store.clone(),
+                team_diagnostics.clone(),
             );
             gemini_bridge.start(hub.clone());
             team_poller.spawn_supervisor(app.handle().clone(), store.clone());
