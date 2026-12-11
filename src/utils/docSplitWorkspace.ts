@@ -138,10 +138,10 @@ function findBestTerminalToAttach(): string | null {
 /**
  * Toggles the Alt+W Document (left) | Terminal (right) split workspace mode.
  * - Entering: expands Companion if needed, exits Reviews if active, ensures right
- *   terminal drawer is open, and restores the last viewed document if none is open.
+ *   terminal drawer is open, and always lands on the left workspace home picker
+ *   unless a modal viewer is already actively open right now.
  * - Exiting: restores the previous board/zen view with the terminal drawer intact
- *   and closes the document targets without popping a modal overlay (`lastDocTarget`
- *   remains preserved for instant re-entry).
+ *   and closes the document targets without popping a modal overlay.
  */
 export function toggleDocTerminalSplitMode(
   expandIfCompanion?: () => void
@@ -150,8 +150,8 @@ export function toggleDocTerminalSplitMode(
 
   if (ui.docTerminalSplitMode) {
     ui.setDocTerminalSplitMode(false);
-    ui.setCodeViewerTarget(null);
-    ui.setMarkdownViewerTarget(null);
+    if (ui.codeViewerTarget) ui.setCodeViewerTarget(null);
+    if (ui.markdownViewerTarget) ui.setMarkdownViewerTarget(null);
     return false;
   }
 
@@ -172,18 +172,57 @@ export function toggleDocTerminalSplitMode(
     }
   }
 
-  if (
-    !latest.codeViewerTarget &&
-    !latest.markdownViewerTarget &&
-    latest.lastDocTarget
-  ) {
-    if (latest.lastDocTarget.kind === "markdown") {
-      latest.setMarkdownViewerTarget(latest.lastDocTarget.target);
-    } else {
-      latest.setCodeViewerTarget(latest.lastDocTarget.target);
-    }
-  }
-
   latest.setDocTerminalSplitMode(true);
   return true;
+}
+
+export type DocSplitEscapeOutcome =
+  | "inactive"
+  | "yield_suboverlay"
+  | "closed_doc"
+  | "exited_split";
+
+/**
+ * Handles `Escape` inside Alt+W Document | Terminal split workspace mode
+ * (called when focus is outside XTerm and above-pane modals/inputs):
+ * 1) If an inline Markdown or Code document is open:
+ *    - Yield when an internal sub-overlay (find bar, mermaid zoom, outline,
+ *      goto, peek drawer, symbol picker, hover card) is open so 1st Esc
+ *      closes the sub-overlay first.
+ *    - Otherwise close the document and return to the left workspace picker.
+ * 2) If already on the left workspace picker (`좌문서 | 우터미널 워크스페이스`),
+ *    exit Alt+W split mode cleanly.
+ */
+export function handleDocSplitEscape(): DocSplitEscapeOutcome {
+  const ui = useUiStore.getState();
+  if (!ui.docTerminalSplitMode) return "inactive";
+
+  if (ui.markdownViewerTarget) {
+    if (
+      typeof document !== "undefined" &&
+      document.querySelector(
+        "[data-md-mermaid-zoom='true'], [data-md-find-open='true']"
+      )
+    ) {
+      return "yield_suboverlay";
+    }
+    ui.setMarkdownViewerTarget(null);
+    return "closed_doc";
+  }
+
+  if (ui.codeViewerTarget) {
+    if (
+      typeof document !== "undefined" &&
+      document.querySelector(
+        "[data-code-viewer-suboverlay='true'], [data-viewer-find-open='true']"
+      )
+    ) {
+      return "yield_suboverlay";
+    }
+    ui.setCodeViewerTarget(null);
+    return "closed_doc";
+  }
+
+  ui.setDocTerminalSplitMode(false);
+  return "exited_split";
 }

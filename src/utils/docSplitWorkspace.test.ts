@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import {
+  handleDocSplitEscape,
   resolveSmartActiveWorktreeScope,
   toggleDocTerminalSplitMode,
 } from "./docSplitWorkspace";
@@ -59,7 +60,7 @@ describe("docSplitWorkspace (Alt+W)", () => {
     });
   });
 
-  it("opens empty terminal drawer when entering Alt+W with no live sessions and restores lastDocTarget", () => {
+  it("opens empty terminal drawer on Alt+W without auto-restoring lastDocTarget (always lands on workspace home)", () => {
     const mdTarget = {
       absolutePath: "K:\\repo\\jjdr\\README.md",
       relativePath: "README.md",
@@ -75,7 +76,43 @@ describe("docSplitWorkspace (Alt+W)", () => {
     const ui = useUiStore.getState();
     expect(ui.docTerminalSplitMode).toBe(true);
     expect(ui.terminalDrawerOpen).toBe(true);
-    expect(ui.markdownViewerTarget?.absolutePath).toBe(mdTarget.absolutePath);
+    expect(ui.markdownViewerTarget).toBeNull();
+    expect(ui.codeViewerTarget).toBeNull();
+  });
+
+  it("opens on workspace home when re-entering Alt+W after opening and closing a file", () => {
+    const codeTarget = {
+      absolutePath: "K:\\repo\\jjdr\\src\\App.tsx",
+      relativePath: "src/App.tsx",
+      projectName: "jjdr / main",
+      rootPath: "K:\\repo\\jjdr",
+    };
+    toggleDocTerminalSplitMode();
+    useUiStore.getState().setCodeViewerTarget(codeTarget);
+    expect(useUiStore.getState().codeViewerTarget?.relativePath).toBe("src/App.tsx");
+
+    expect(toggleDocTerminalSplitMode()).toBe(false);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+    expect(useUiStore.getState().codeViewerTarget).toBeNull();
+
+    expect(toggleDocTerminalSplitMode()).toBe(true);
+    const ui = useUiStore.getState();
+    expect(ui.docTerminalSplitMode).toBe(true);
+    expect(ui.codeViewerTarget).toBeNull();
+    expect(ui.markdownViewerTarget).toBeNull();
+  });
+
+  it("keeps an already-open modal viewer docked when entering Alt+W directly from the viewer", () => {
+    const codeTarget = {
+      absolutePath: "K:\\repo\\jjdr\\src\\App.tsx",
+      relativePath: "src/App.tsx",
+      projectName: "jjdr / main",
+      rootPath: "K:\\repo\\jjdr",
+    };
+    useUiStore.getState().setCodeViewerTarget(codeTarget);
+    expect(toggleDocTerminalSplitMode()).toBe(true);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    expect(useUiStore.getState().codeViewerTarget?.absolutePath).toBe(codeTarget.absolutePath);
   });
 
   it("exits Alt+W cleanly without leaving modal overlays while preserving lastDocTarget", () => {
@@ -96,6 +133,80 @@ describe("docSplitWorkspace (Alt+W)", () => {
     expect(ui.codeViewerTarget).toBeNull();
     expect(ui.markdownViewerTarget).toBeNull();
     expect(ui.lastDocTarget?.kind).toBe("code");
+  });
+
+  it("handles layered Escape: closes open code/markdown doc back to workspace home, then exits Alt+W", () => {
+    expect(handleDocSplitEscape()).toBe("inactive");
+
+    toggleDocTerminalSplitMode();
+    useUiStore.getState().setCodeViewerTarget({
+      absolutePath: "K:\\repo\\jjdr\\src\\App.tsx",
+      relativePath: "src/App.tsx",
+      projectName: "jjdr / main",
+      rootPath: "K:\\repo\\jjdr",
+    });
+
+    // 1st Esc: returns from CodeViewer to workspace home
+    expect(handleDocSplitEscape()).toBe("closed_doc");
+    expect(useUiStore.getState().codeViewerTarget).toBeNull();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+
+    // Open Markdown doc, 1st Esc returns to workspace home
+    useUiStore.getState().setMarkdownViewerTarget({
+      absolutePath: "K:\\repo\\jjdr\\README.md",
+      relativePath: "README.md",
+      projectName: "jjdr / main",
+      rootPath: "K:\\repo\\jjdr",
+    });
+    expect(handleDocSplitEscape()).toBe("closed_doc");
+    expect(useUiStore.getState().markdownViewerTarget).toBeNull();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+
+    // 2nd Esc on workspace home: exits Alt+W split mode
+    expect(handleDocSplitEscape()).toBe("exited_split");
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+  });
+
+  it("yields Escape to internal viewer sub-overlays before closing the inline document", () => {
+    toggleDocTerminalSplitMode();
+    useUiStore.getState().setCodeViewerTarget({
+      absolutePath: "K:\\repo\\jjdr\\src\\App.tsx",
+      relativePath: "src/App.tsx",
+      projectName: "jjdr / main",
+      rootPath: "K:\\repo\\jjdr",
+    });
+
+    vi.stubGlobal("document", {
+      querySelector: vi.fn((sel: string) =>
+        sel.includes("data-viewer-find-open") ? ({} as Element) : null
+      ),
+    });
+    try {
+      expect(handleDocSplitEscape()).toBe("yield_suboverlay");
+      expect(useUiStore.getState().codeViewerTarget).not.toBeNull();
+      expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    useUiStore.getState().setMarkdownViewerTarget({
+      absolutePath: "K:\\repo\\jjdr\\README.md",
+      relativePath: "README.md",
+      projectName: "jjdr / main",
+      rootPath: "K:\\repo\\jjdr",
+    });
+    vi.stubGlobal("document", {
+      querySelector: vi.fn((sel: string) =>
+        sel.includes("data-md-find-open") ? ({} as Element) : null
+      ),
+    });
+    try {
+      expect(handleDocSplitEscape()).toBe("yield_suboverlay");
+      expect(useUiStore.getState().markdownViewerTarget).not.toBeNull();
+      expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("switches mutually exclusively between CodeViewer and MarkdownViewer targets", () => {

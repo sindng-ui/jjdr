@@ -23,6 +23,7 @@ import {
   type WorkspaceSearchHighlightOptions,
 } from "../../utils/workspaceSearch";
 import { setLastSearchSnapshot } from "../../utils/lastSearchResults";
+import { recordRecentFile } from "../../utils/quickOpenMode";
 import { WorkspaceSearchFilterBar } from "./workspaceSearch/WorkspaceSearchFilterBar";
 import { WorkspaceSearchPreviewPane } from "./workspaceSearch/WorkspaceSearchPreviewPane";
 import {
@@ -340,6 +341,11 @@ export const WorkspaceSearchModal = React.memo(function WorkspaceSearchModal() {
     async (match: WorkspaceTextMatch, isShift: boolean) => {
       if (!activeScope) return;
       const absPath = joinFsPath(activeScope.worktreePath, match.relative_path);
+      recordRecentFile({
+        projectId: activeScope.projectId,
+        rootPath: activeScope.worktreePath,
+        relativePath: match.relative_path,
+      });
       setOpen(false);
       if (isShift) {
         try {

@@ -116,7 +116,7 @@ export const AttachedTerminalDrawer = React.memo(
     } = useXtermSession(primaryContainerRef, primaryStreamAddr, {
         keepExisting: true,
         slot: "primary",
-        autoFocusOnAttach: focusedTerminalSlot !== "split",
+        autoFocusOnAttach: focusedTerminalSlot !== "split" && !docTerminalSplitMode,
         onFocused: handleFocusPrimary,
       });
 

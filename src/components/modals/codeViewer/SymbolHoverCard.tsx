@@ -22,6 +22,7 @@ export const SymbolHoverCard = React.memo(function SymbolHoverCard({
 
   return (
     <div
+      data-code-viewer-suboverlay="true"
       style={{
         position: "fixed",
         left: `${left}px`,

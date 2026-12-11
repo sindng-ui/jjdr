@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
+import { handleDocSplitEscape } from "../utils/docSplitWorkspace";
 import { openWorktreeInVscode } from "../utils/openWorktreeVscode";
 import {
   setUiZoom,
@@ -667,9 +668,6 @@ export function useGlobalShortcuts() {
           ui.setCodeViewerTarget(null);
           return;
         }
-        if (ui.docTerminalSplitMode) {
-          return;
-        }
         if (ui.commandPaletteOpen) {
           ui.setCommandPaletteOpen(false);
           return;
@@ -751,6 +749,13 @@ export function useGlobalShortcuts() {
           target.blur();
           return;
         }
+        if (!inXterm && ui.docTerminalSplitMode) {
+          const outcome = handleDocSplitEscape();
+          if (outcome !== "yield_suboverlay") {
+            e.preventDefault();
+          }
+          return;
+        }
         if (!inXterm && ui.viewMode === "reviews") {
           e.preventDefault();
           if (ui.zenReviewSettingsOpen) {
@@ -791,7 +796,7 @@ export function useGlobalShortcuts() {
         }
       }
 
-      if (inInput || inXterm || ui.contextMenu) return;
+      if (inInput || inXterm || ui.contextMenu || ui.docTerminalSplitMode) return;
 
       // 6. Plain navigation (when board/queue has focus)
       const drawerActive = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);

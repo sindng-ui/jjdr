@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Clock,
   FileCode2,
@@ -13,6 +21,7 @@ import { useUiStore } from "../../store/useUiStore";
 import { listDirtyWorktreeFiles } from "../../services/tauriSymbolSearchBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { isMarkdownFile } from "../../utils/fileTypes";
+import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import { readRecentFiles, recordRecentFile } from "../../utils/quickOpenMode";
 import { joinFsPath } from "../../utils/workspaceSearch";
 import {
@@ -20,28 +29,82 @@ import {
   toggleDocTerminalSplitMode,
   type ActiveWorktreeScope,
 } from "../../utils/docSplitWorkspace";
-import { MarkdownViewerModal } from "./MarkdownViewerModal";
-import { CodeViewerModal } from "./CodeViewerModal";
 
-/**
- * Lazy-loaded left pane for Alt+W Document | Terminal split workspace mode.
- * Renders the active Markdown or Code viewer inline, or a quick Dirty/MRU file
- * picker when no document is currently open.
- */
-export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
-  const markdownViewerTarget = useUiStore((s) => s.markdownViewerTarget);
-  const codeViewerTarget = useUiStore((s) => s.codeViewerTarget);
+const MarkdownViewerModal = lazy(() =>
+  import("./MarkdownViewerModal").then((m) => ({
+    default: m.MarkdownViewerModal,
+  }))
+);
+
+const CodeViewerModal = lazy(() =>
+  import("./CodeViewerModal").then((m) => ({
+    default: m.CodeViewerModal,
+  }))
+);
+
+interface DocPickerRowProps {
+  idx: number;
+  rel: string;
+  isActive: boolean;
+  codeIconColor: string;
+  onHover: (idx: number) => void;
+  onOpen: (rel: string) => void;
+}
+
+const DocPickerRow = React.memo(function DocPickerRow({
+  idx,
+  rel,
+  isActive,
+  codeIconColor,
+  onHover,
+  onOpen,
+}: DocPickerRowProps) {
+  const isMd = isMarkdownFile(rel);
+  const handleMouseEnter = useCallback(() => onHover(idx), [onHover, idx]);
+  const handleClick = useCallback(() => onOpen(rel), [onOpen, rel]);
+
+  return (
+    <button
+      type="button"
+      data-doc-picker-idx={idx}
+      onMouseEnter={handleMouseEnter}
+      onClick={handleClick}
+      className={`jjdr-pill ${isActive ? "jjdr-pill-active" : ""} w-full text-left px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-mono-code cursor-pointer truncate`}
+      title={rel}
+    >
+      {isMd ? (
+        <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+      ) : (
+        <FileCode2 className="w-3.5 h-3.5 shrink-0" style={{ color: codeIconColor }} />
+      )}
+      <span className="truncate">{rel}</span>
+    </button>
+  );
+});
+
+const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
   const attachedAddress = useUiStore((s) => s.attachedAddress);
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const openQuickOpen = useUiStore((s) => s.openQuickOpen);
+  const quickFileOpen = useUiStore((s) => s.quickFileOpen);
+  const workspaceSearchOpen = useUiStore((s) => s.workspaceSearchOpen);
   const setMarkdownViewerTarget = useUiStore((s) => s.setMarkdownViewerTarget);
   const setCodeViewerTarget = useUiStore((s) => s.setCodeViewerTarget);
   const projectsCount = useAppStore((s) => s.projects.length);
 
   const [dirtyPaths, setDirtyPaths] = useState<string[]>([]);
   const [recentPaths, setRecentPaths] = useState<string[]>([]);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const pickerContainerRef = useRef<HTMLDivElement>(null);
+  const navByKeyboardRef = useRef(false);
 
-  const hasOpenDoc = Boolean(markdownViewerTarget || codeViewerTarget);
+  const selectableItems = useMemo(
+    () => [
+      ...dirtyPaths.map((rel) => ({ section: "dirty" as const, rel })),
+      ...recentPaths.map((rel) => ({ section: "recent" as const, rel })),
+    ],
+    [dirtyPaths, recentPaths]
+  );
 
   const scope = useMemo<ActiveWorktreeScope | null>(
     () => resolveSmartActiveWorktreeScope(),
@@ -54,9 +117,9 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
   const scopeWorktreePath = scope?.worktreePath ?? "";
 
   useEffect(() => {
-    if (hasOpenDoc || !scopeProjectId || !scopeWorktreePath) {
-      setDirtyPaths([]);
-      setRecentPaths([]);
+    if (!scopeProjectId || !scopeWorktreePath) {
+      setDirtyPaths((prev) => (prev.length === 0 ? prev : []));
+      setRecentPaths((prev) => (prev.length === 0 ? prev : []));
       return;
     }
     let cancelled = false;
@@ -75,12 +138,14 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
         if (!cancelled) setDirtyPaths(list.slice(0, 10));
       })
       .catch(() => {
-        if (!cancelled) setDirtyPaths([]);
+        if (!cancelled) {
+          setDirtyPaths((prev) => (prev.length === 0 ? prev : []));
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [hasOpenDoc, scopeProjectId, scopeWorktreePath]);
+  }, [scopeProjectId, scopeWorktreePath]);
 
   const handleOpenRelativeFile = useCallback(
     (relPath: string) => {
@@ -110,16 +175,109 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
     [scope, setMarkdownViewerTarget, setCodeViewerTarget]
   );
 
-  if (markdownViewerTarget) {
-    return <MarkdownViewerModal inlineMode />;
-  }
-  if (codeViewerTarget) {
-    return <CodeViewerModal inlineMode />;
-  }
+  const handleOpenQuickFiles = useCallback(() => {
+    openQuickOpen("files");
+  }, [openQuickOpen]);
+
+  const handleExitSplit = useCallback(() => {
+    toggleDocTerminalSplitMode();
+  }, []);
+
+  const handleHoverRow = useCallback((idx: number) => {
+    setActiveIdx((prev) => (prev === idx ? prev : idx));
+  }, []);
+
+  // Reset active selection when changing scope
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [scopeWorktreePath]);
+
+  // Clamp activeIdx when list length shrinks
+  useEffect(() => {
+    setActiveIdx((prev) =>
+      selectableItems.length === 0
+        ? 0
+        : Math.min(prev, selectableItems.length - 1)
+    );
+  }, [selectableItems.length]);
+
+  // Move focus to workspace home container on entry, Esc return, or search modal dismissal
+  useEffect(() => {
+    if (quickFileOpen || workspaceSearchOpen) return;
+    if (!hasBlockingModalOpen(useUiStore.getState())) {
+      pickerContainerRef.current?.focus({ preventScroll: true });
+    }
+  }, [quickFileOpen, workspaceSearchOpen]);
+
+  const activeIdxRef = useRef(activeIdx);
+  activeIdxRef.current = activeIdx;
+  const selectableItemsRef = useRef(selectableItems);
+  selectableItemsRef.current = selectableItems;
+  const handleOpenRelativeFileRef = useRef(handleOpenRelativeFile);
+  handleOpenRelativeFileRef.current = handleOpenRelativeFile;
+
+  // Keyboard list navigation (ArrowUp/ArrowDown + Enter) registered once per mount
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (hasBlockingModalOpen(useUiStore.getState())) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest(".xterm") !== null) return;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.tagName === "SELECT" ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      const items = selectableItemsRef.current;
+      const total = items.length;
+      if (total === 0) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        navByKeyboardRef.current = true;
+        setActiveIdx((i) => (i + 1) % total);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        navByKeyboardRef.current = true;
+        setActiveIdx((i) => (i - 1 + total) % total);
+        return;
+      }
+      if (e.key === "Enter") {
+        if (el?.tagName === "BUTTON" && !el.hasAttribute("data-doc-picker-idx")) {
+          return;
+        }
+        const picked = items[activeIdxRef.current];
+        if (!picked) return;
+        e.preventDefault();
+        handleOpenRelativeFileRef.current(picked.rel);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Keep active row visible on keyboard navigation only (no hover layout reflow)
+  useEffect(() => {
+    if (!navByKeyboardRef.current) return;
+    navByKeyboardRef.current = false;
+    const row = pickerContainerRef.current?.querySelector<HTMLElement>(
+      `[data-doc-picker-idx="${activeIdx}"]`
+    );
+    row?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx]);
 
   return (
     <div
-      className="jjdr-modal relative w-full h-full rounded-[18px] overflow-hidden flex flex-col"
+      ref={pickerContainerRef}
+      tabIndex={-1}
+      className="jjdr-modal relative w-full h-full rounded-[18px] overflow-hidden flex flex-col outline-none"
       style={{
         background: "var(--modal-bg)",
         border: "1px solid var(--modal-border)",
@@ -159,7 +317,7 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => openQuickOpen("files")}
+            onClick={handleOpenQuickFiles}
             className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
             style={{ color: "var(--accent)" }}
             title="파일 검색하여 열기 (Ctrl+P)"
@@ -170,10 +328,10 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
           </button>
           <button
             type="button"
-            onClick={() => toggleDocTerminalSplitMode()}
+            onClick={handleExitSplit}
             className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
-            title="좌문서|우터미널 모드 나가기 (Alt+W)"
+            title="좌문서|우터미널 모드 나가기 (Alt+W / Esc)"
           >
             <LogOut className="w-3 h-3" />
             <span>Alt+W</span>
@@ -199,9 +357,12 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
             </kbd>
             를 눌러 코드나 마크다운 문서를 열면 왼쪽에 바로 표시됩니다. 우측 AI 터미널과 나란히 보면서 작업하세요.
           </p>
+          <div className="text-[11px] font-mono-code" style={{ color: "var(--text-faint)" }}>
+            ↑↓ 선택 · Enter 열기 · Esc 목록 복귀 / 나가기
+          </div>
           <button
             type="button"
-            onClick={() => openQuickOpen("files")}
+            onClick={handleOpenQuickFiles}
             className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold cursor-pointer"
           >
             <Search className="w-3.5 h-3.5" />
@@ -219,25 +380,17 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
               <span>변경된 파일 (Git Dirty)</span>
             </div>
             <div className="flex flex-col gap-1">
-              {dirtyPaths.map((rel) => {
-                const isMd = isMarkdownFile(rel);
-                return (
-                  <button
-                    key={`dirty-${rel}`}
-                    type="button"
-                    onClick={() => handleOpenRelativeFile(rel)}
-                    className="jjdr-pill w-full text-left px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-mono-code cursor-pointer truncate"
-                    title={rel}
-                  >
-                    {isMd ? (
-                      <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
-                    ) : (
-                      <FileCode2 className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--warn-fg)" }} />
-                    )}
-                    <span className="truncate">{rel}</span>
-                  </button>
-                );
-              })}
+              {dirtyPaths.map((rel, i) => (
+                <DocPickerRow
+                  key={`dirty-${rel}`}
+                  idx={i}
+                  rel={rel}
+                  isActive={i === activeIdx}
+                  codeIconColor="var(--warn-fg)"
+                  onHover={handleHoverRow}
+                  onOpen={handleOpenRelativeFile}
+                />
+              ))}
             </div>
           </div>
         )}
@@ -252,23 +405,18 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
               <span>최근 열어본 파일</span>
             </div>
             <div className="flex flex-col gap-1">
-              {recentPaths.map((rel) => {
-                const isMd = isMarkdownFile(rel);
+              {recentPaths.map((rel, i) => {
+                const idx = dirtyPaths.length + i;
                 return (
-                  <button
+                  <DocPickerRow
                     key={`recent-${rel}`}
-                    type="button"
-                    onClick={() => handleOpenRelativeFile(rel)}
-                    className="jjdr-pill w-full text-left px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-mono-code cursor-pointer truncate"
-                    title={rel}
-                  >
-                    {isMd ? (
-                      <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
-                    ) : (
-                      <FileCode2 className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
-                    )}
-                    <span className="truncate">{rel}</span>
-                  </button>
+                    idx={idx}
+                    rel={rel}
+                    isActive={idx === activeIdx}
+                    codeIconColor="var(--text-secondary)"
+                    onHover={handleHoverRow}
+                    onOpen={handleOpenRelativeFile}
+                  />
                 );
               })}
             </div>
@@ -277,4 +425,30 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
       </div>
     </div>
   );
+});
+
+/**
+ * Lazy-loaded left pane for Alt+W Document | Terminal split workspace mode.
+ * Subscribes only to boolean viewer-open flags and lazy-loads Markdown/Code
+ * viewers on demand, unmounting the home picker while a document is open.
+ */
+export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
+  const hasMarkdownDoc = useUiStore((s) => s.markdownViewerTarget !== null);
+  const hasCodeDoc = useUiStore((s) => s.codeViewerTarget !== null);
+
+  if (hasMarkdownDoc) {
+    return (
+      <Suspense fallback={null}>
+        <MarkdownViewerModal inlineMode />
+      </Suspense>
+    );
+  }
+  if (hasCodeDoc) {
+    return (
+      <Suspense fallback={null}>
+        <CodeViewerModal inlineMode />
+      </Suspense>
+    );
+  }
+  return <DocWorkspaceHomePicker />;
 });

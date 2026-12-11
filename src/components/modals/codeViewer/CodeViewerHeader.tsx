@@ -312,7 +312,7 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
         <button
           type="button"
           onClick={onClose}
-          title="닫기 (Esc)"
+          title={inlineMode ? "파일 목록으로 돌아가기 (Esc)" : "닫기 (Esc)"}
           className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
           style={{ color: "var(--text-muted)" }}
         >

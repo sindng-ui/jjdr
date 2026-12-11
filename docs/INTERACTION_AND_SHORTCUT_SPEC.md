@@ -26,6 +26,7 @@
 | `Alt+Arrow` | Primary AI ↔ Split Shell 포커스 전환 | `S4-3` | 분할 활성 시 |
 | `Alt+0..9` | Radar Project Pulse Dock 프로젝트 즉시 필터 | `S2-2` | Radar 뷰 전용 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 현재 워크트리 내 AI/Shell 탭 순환 | `S4-2` | `attachedAddress` 존재 시 |
+| `Alt+W` | 좌문서 \| 우터미널 워크스페이스 모드 토글 | `S7-12` | XTerm 내부 포함 어디서나 동작, 재진입 시 항상 워크스페이스 홈으로 진입 |
 
 ### 2) 드로어 · 뷰 · 모달 전역 단축키
 | 단축키 | 동작 | 연계 시나리오 | 비고 |
@@ -77,7 +78,8 @@
 11. `commandPaletteOpen` 닫기
 12. `diffTarget` → `teardownTarget` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기
 13. 포커스된 `INPUT`/`TEXTAREA` 블러 *(Dispatch 검색창·상단 검색창은 검색어 초기화 + 포커스 복원 포함)*
-14. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*
+14. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
+15. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*
 15. `viewMode === "zen"` & `dispatch`: `browse_worker` → `pick_action` → `pick_project` → `inbox` 단계별 역행 *(XTerm 외부)*
 16. 열려 있는 `AttachedTerminalDrawer` 닫기 *(XTerm 외부)*
 17. `searchQuery` 초기화 *(XTerm 외부)*

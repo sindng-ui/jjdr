@@ -1,0 +1,30 @@
+=== Test Results: Alt+W Workspace Home Entry, Layered Esc Return/Exit, Keyboard List Nav, Recent File Sync & Perf Hardening (v0.7.19) ===
+Date: 2026-12-11
+
+1. Performance Audit & Optimization Applied
+   - DocTerminalLeftPane.tsx:
+     * Replaced static MarkdownViewerModal & CodeViewerModal imports with React.lazy + Suspense (deferring ~206 KB JS/CSS viewer chunks until a document is actually opened).
+     * Reduced DocTerminalLeftPane subscriptions to 2 booleans (markdownViewerTarget !== null, codeViewerTarget !== null).
+     * Extracted DocWorkspaceHomePicker (React.memo) so picker subscriptions, state arrays, and window.keydown listener unmount completely while viewing a document.
+     * Stabilized window.keydown listener via refs ([] deps, 0 listener churn on ArrowUp/ArrowDown or hover) and extracted memoized DocPickerRow (React.memo) so only active-toggled rows re-render.
+   - docSplitWorkspace.ts:
+     * Guarded null-reset calls in toggleDocTerminalSplitMode() exit branch to avoid redundant Zustand set() broadcasts.
+
+2. npm run check:perf (Performance Contracts & Guardrails)
+   - Result: PASS
+   - Test Files: 6 passed (6)
+   - Tests: 42 passed (42)
+   - Verified: Zero-Blur, <= 900-line ceiling on all FE/Rust files, atomic store subscriptions, ADE-Zero-Impact.
+
+3. npm run check:map
+   - Result: PASS (Mapped entries: 366, 0 issues — all links, paths, coverage, and size limits satisfied)
+
+4. npm test (Vitest)
+   - Result: PASS
+   - Test Files: 70 passed (70)
+   - Tests: 319 passed (319)
+   - Key suite: src/utils/docSplitWorkspace.test.ts (9 tests passed)
+
+5. npm run build (tsc && vite build)
+   - Result: PASS (exit code 0, 0 TypeScript errors, built in 24.23s)
+   - Verified lazy chunk split: DocTerminalLeftPane-BYumCYXe.js (8.73 kB) dynamically imports MarkdownViewerModal-CY7k2fWD.js (25.29 kB) and CodeViewerModal-CfJIX0AC.js (70.31 kB) on demand.
