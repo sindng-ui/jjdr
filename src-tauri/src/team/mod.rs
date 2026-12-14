@@ -19,6 +19,7 @@ pub mod model_routing;
 pub mod monitor;
 pub mod orchestrator;
 pub mod poller;
+pub mod poller_authored;
 pub mod poller_cache;
 pub mod poller_classifier;
 pub mod poller_reconcile;

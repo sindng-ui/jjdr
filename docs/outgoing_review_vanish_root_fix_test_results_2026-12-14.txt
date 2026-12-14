@@ -1,0 +1,35 @@
+# Reviews 좌측 '내가 요청한 리뷰(My Open PRs)' 리뷰 중 항목 소실 근본 해결 테스트 결과 (2026-12-14)
+
+## 1. Rust 전체 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+- 결과: **PASS** (`269 passed; 0 failed; 0 ignored`, 컴파일 경고 0건)
+- 주요 신규·보강 회귀 테스트:
+  - `team::authored_tracker::tests::tracks_persists_dedups_untracks_and_caps_at_64` ... ok (최신순 `list()` 정렬 포함)
+  - `team::authored_tracker::tests::persists_reviewer_meta_builds_fallback_marker_and_removes_reviewers` ... ok
+  - `team::authored_tracker::tests::loads_legacy_json_without_reviewer_meta_and_syncs_from_live_marker` ... ok
+  - `team::github_api::tests::resolves_github_dot_com_and_enterprise_api_bases` ... ok (`open_pulls_endpoint_url` `per_page=100` 검증 포함)
+  - `team::github_api::tests::clearing_open_pulls_etag_via_canonical_url_forces_fresh_fetch` ... ok
+  - `team::poller_classifier::tests::retains_jjdr_marked_reviewer_with_hint_when_absent_from_github_requested_reviewers` ... ok
+  - `team::poller_classifier::tests::recognizes_pending_draft_review_as_requested_in_progress` ... ok
+  - `team::poller_classifier::tests::restores_outgoing_review_from_fallback_marker_when_pr_body_marker_stripped` ... ok
+  - `team::poller_authored::tests::merges_issue_comments_by_id_deduplicating_and_updating_in_place` ... ok
+  - `team::poller_authored::tests::detects_unconfirmed_marker_reviewer_across_all_github_surfaces` ... ok
+  - `team::poller_authored::tests::merges_concurrent_optimistic_upserts_and_cancellations_by_generation` ... ok
+
+## 2. Frontend 전체 단위 테스트 (`npm run test`)
+- 결과: **PASS** (`74 test files passed; 352 tests passed`)
+- 주요 보강 테스트:
+  - `src/utils/teamReviews.test.ts` (8 tests): `requested` 칩 `detail` 툴팁 표시(로컬 폴백 복원 안내 및 등급 조합) 검증 PASS
+
+## 3. 성능 계약 가드레일 (`npm run check:perf`)
+- 결과: **PASS** (전 소스 파일 900줄 이하, Zero-Blur, 구독 격리, 유계 메모리 캐시, BG 절전 불변식 전체 통과)
+- 추가 성능 검증 확인:
+  - 정상 Outgoing PR: 추가 GitHub API 호출 0회 (이상 징후 시에만 포그라운드 지수 백오프 `즉시→2분→10분` 비-ETag 치유 + 정상화 시 즉시 리셋, 맵 상한 128)
+  - 100건 미만 이슈 코멘트 PR: `?since=` 추가 호출 0회
+  - `recent_optimistic_authored` 상한 64, `authored_prs.json` 상한 64 (메타 변경 시에만 비동기 FIFO atomic 저장)
+  - BG(`in_bg == true`) 시 추가 API 0회, BG→FG 전환 시 미검증 PR이 있을 때만 1회 깨움(`needs_fg_authored_reconcile`)
+
+## 4. APP_MAP 정합성 검증 (`npm run check:map`)
+- 결과: **PASS** (신규 `src-tauri/src/team/poller_authored.rs` 및 갱신 인터페이스 모두 등록, 용량·줄 수 상한 통과)
+
+## 5. 프로덕션 빌드 (`npm run build`)
+- 결과: **PASS** (TypeScript 타입체크 + Vite 번들 빌드 19.72s 완료)

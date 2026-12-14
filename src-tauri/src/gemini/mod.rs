@@ -1,10 +1,13 @@
 pub mod bridge;
+pub mod done_gate;
 pub mod fingerprint;
 pub mod installer;
 pub mod resolver;
 pub mod screen;
 pub mod state;
 mod state_native;
+mod state_screen;
+pub mod title;
 
 use serde::{Deserialize, Serialize};
 
@@ -75,6 +78,10 @@ pub struct GeminiSessionDiagnostic {
     pub last_event_ms: Option<u64>,
     pub acked_locked: bool,
     #[serde(default)]
+    pub title_signal: String,
+    #[serde(default)]
+    pub pending_done_verify: bool,
+    #[serde(default)]
     pub recent_transitions: Vec<GeminiTransitionEntry>,
 }
 
@@ -121,10 +128,12 @@ pub fn is_gemini_terminal(t: &Terminal) -> bool {
             }
         }
     }
-    if let Some(first) = t.argv.first() {
-        if normalize_bin(first) == "gemini" {
-            return true;
-        }
+    if t.argv
+        .iter()
+        .take(4)
+        .any(|arg| arg.to_lowercase().contains("gemini-cli") || normalize_bin(arg) == "gemini")
+    {
+        return true;
     }
     if let Some(fg) = t.foreground.as_ref() {
         if normalize_bin(&fg.name) == "gemini" {

@@ -9,6 +9,8 @@ pub struct GeminiScreenAnalysis {
     pub has_active_input: bool,
     pub has_live_cancel_hint: bool,
     pub has_active_working_signal: bool,
+    pub has_active_foreground_shell: bool,
+    pub has_background_processes: bool,
 }
 
 fn is_confirmation_option_line(low: &str) -> bool {
@@ -48,17 +50,37 @@ fn is_strict_input_bar_line_lower(low_trimmed: &str) -> bool {
         || inner == "*"
 }
 
-/// Returns true when a trimmed line begins with a Unicode Braille or geometric spinner character
-/// (`\u{2800}..\u{28ff}`, `◐◓◑◒◴◷◶◵`) followed by non-empty status text (e.g. `⠋ Analyzing...`).
+fn is_spinner_char(c: char) -> bool {
+    ('\u{2800}'..='\u{28ff}').contains(&c)
+        || matches!(
+            c,
+            '◐' | '◓' | '◑' | '◒' | '◴' | '◷' | '◶' | '◵' | '\u{22B6}' | '\u{22B7}'
+        )
+}
+
+/// Returns true when a trimmed line begins with Gemini CLI's `toggle` executing-tool spinner
+/// (`⊶` / `⊷`, `\u{22B6}` / `\u{22B7}`) followed by non-empty tool text.
+fn starts_with_executing_tool_spinner(orig: &str) -> bool {
+    let inner = trim_box_borders(orig);
+    let mut chars = inner.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !matches!(first, '\u{22B6}' | '\u{22B7}') {
+        return false;
+    }
+    chars.as_str().trim().chars().any(|c| c.is_alphanumeric())
+}
+
+/// Returns true when a trimmed line begins with a Unicode Braille, geometric, or executing-tool
+/// toggle spinner character followed by non-empty status text (e.g. `⠋ Analyzing...` or `⊶ Shell`).
 fn starts_with_braille_spinner(orig: &str) -> bool {
     let inner = trim_box_borders(orig);
     let mut chars = inner.chars();
     let Some(first) = chars.next() else {
         return false;
     };
-    let is_spinner = ('\u{2800}'..='\u{28ff}').contains(&first)
-        || matches!(first, '◐' | '◓' | '◑' | '◒' | '◴' | '◷' | '◶' | '◵');
-    if !is_spinner {
+    if !is_spinner_char(first) {
         return false;
     }
     chars.as_str().trim().chars().any(|c| c.is_alphanumeric())
@@ -66,6 +88,50 @@ fn starts_with_braille_spinner(orig: &str) -> bool {
 
 fn is_mcp_background_line(low: &str) -> bool {
     low.contains("connecting to mcp servers") || low.contains("mcp server")
+}
+
+/// Matches Gemini CLI v0.71+ foreground shell / subagent / hook / retry indicators that replace
+/// or coexist with `LoadingIndicator` while work is genuinely active in the terminal.
+fn is_active_foreground_shell_or_agent_line(orig: &str, low: &str) -> bool {
+    if starts_with_executing_tool_spinner(orig) {
+        return true;
+    }
+    let inner_low = trim_box_borders(low);
+    if inner_low.len() > 140 {
+        return false;
+    }
+    inner_low.contains("shell awaiting input")
+        || inner_low.contains("(tab to focus)")
+        || inner_low.contains("(press tab to focus)")
+        || inner_low.contains("shift+tab to unfocus")
+        || inner_low.contains("to unfocus)")
+        || inner_low.contains("executing hook:")
+        || inner_low.contains("executing hooks:")
+        || inner_low.contains("running subagent ")
+        || inner_low.contains("running agent...")
+        || (inner_low.contains("running ") && inner_low.contains(" agents..."))
+        || inner_low.ends_with("(running...)")
+        || inner_low.contains(" (running...)")
+        || inner_low.contains("rate limit reached. cooling down")
+        || inner_low.contains("this is taking a bit longer, we're still on it")
+        || (inner_low.starts_with("trying to reach ") && inner_low.contains("(attempt "))
+}
+
+/// Matches Gemini CLI's footer background-process summary (`<N> Background process(es)`)
+/// in the bottom 10 lines without false-matching prose that merely mentions "background process".
+fn has_background_process_summary(tail_lower: &[String]) -> bool {
+    let footer_start = tail_lower.len().saturating_sub(10);
+    tail_lower[footer_start..].iter().any(|low| {
+        if let Some(idx) = low.find("background process") {
+            low[..idx]
+                .trim_end()
+                .chars()
+                .last()
+                .is_some_and(|c| c.is_ascii_digit())
+        } else {
+            false
+        }
+    })
 }
 
 /// Matches Gemini CLI's active cancel/streaming status indicator (e.g. `⠋ Thinking... (esc to cancel, 6s)`
@@ -112,6 +178,8 @@ pub fn analyze_gemini_screen_detailed_clean(
             has_active_input: false,
             has_live_cancel_hint: false,
             has_active_working_signal: false,
+            has_active_foreground_shell: false,
+            has_background_processes: false,
         };
     }
 
@@ -130,10 +198,62 @@ pub fn analyze_gemini_screen_detailed_clean(
         .map(|(offset, _)| bottom_input_start + offset);
     let bottom_has_active_input = last_input_idx.is_some();
 
-    // 1. Permission / Approval / Security Warning confirmation prompt (bottom 30 lines, ONLY if not superseded by an input bar below it)
+    // Active spinner / streaming / foreground shell / background process indicators (evaluated before
+    // permission prompts so active shell/code output never triggers fake `blocked(permission)`).
+    let spinner_start = tail.len().saturating_sub(24);
+    let has_live_cancel_hint = tail[spinner_start..]
+        .iter()
+        .zip(&tail_lower[spinner_start..])
+        .any(|(orig, low)| is_live_cancel_status_line(orig, low));
+    let has_active_foreground_shell = tail
+        .iter()
+        .zip(&tail_lower)
+        .any(|(orig, low)| is_active_foreground_shell_or_agent_line(orig, low));
+    let has_background_processes = has_background_process_summary(&tail_lower);
+    let has_waiting_banner = tail_lower[spinner_start..].iter().any(|low| {
+        low.contains("waiting for model")
+            || (low.len() <= 100
+                && (low.starts_with("retrying (")
+                    || low.contains("compacting conversation")
+                    || (!bottom_has_active_input && low.contains("connecting to mcp servers"))))
+    });
+    let has_braille_spinner = tail[spinner_start..]
+        .iter()
+        .any(|orig| starts_with_braille_spinner(orig));
+    // While already `working`, scan the entire 36-line tail above the type-ahead input bar so
+    // tall 15-line shell output cards never push `⊶ Shell ...` or Braille spinners out of range.
+    let has_working_spinner_above_input = if prev_state == Some("working") {
+        if let Some(inp_idx) = last_input_idx {
+            tail[..inp_idx]
+                .iter()
+                .zip(&tail_lower[..inp_idx])
+                .any(|(orig, low)| {
+                    starts_with_braille_spinner(orig) && !is_mcp_background_line(low)
+                })
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
+    // When the idle input bar is visible, require an explicit live cancel hint, foreground shell/agent
+    // indicator, or an active non-MCP spinner while already `working`.
+    let has_spinner_or_cancel = has_live_cancel_hint
+        || has_waiting_banner
+        || has_active_foreground_shell
+        || (has_braille_spinner && !bottom_has_active_input)
+        || has_working_spinner_above_input;
+
+    // 1. Permission / Approval / Security Warning confirmation prompt (bottom 30 lines).
+    // Real confirmation dialogs always unmount `LoadingIndicator` (`!has_live_cancel_hint`) and
+    // never coexist with an active foreground shell indicator.
     let perm_start = tail_lower.len().saturating_sub(30);
     let perm_window = &tail_lower[perm_start..];
-    let has_permission_prompt = if last_input_idx == Some(tail_lower.len().saturating_sub(1)) {
+    let has_permission_prompt = if has_live_cancel_hint
+        || has_active_foreground_shell
+        || last_input_idx == Some(tail_lower.len().saturating_sub(1))
+    {
         false
     } else {
         let has_allow_once = perm_window.iter().any(|l| l.contains("allow once"));
@@ -146,9 +266,20 @@ pub fn analyze_gemini_screen_detailed_clean(
                 || l.contains("ignore (use default policies)")
                 || l.contains("(esc)")
                 || l.contains("no, cancel")
-                || l.contains("cancel")
+                || l.contains("yes, proceed")
+                || l.contains("proceed anyway")
+                || l.contains("yes, allow")
+                || l.contains("yes, run")
+                || l.contains("keep loop detection")
+                || l.contains("disable loop detection")
+                || l.contains("accept and load")
         });
-        let has_explicit_permission_prompt = perm_window.iter().any(|l| {
+        let has_live_option_cursor_in_window = tail[perm_start..].iter().any(|orig| {
+            let inner = trim_box_borders(orig);
+            (inner.starts_with('●') || inner.starts_with('❯') || inner.starts_with('○'))
+                && is_confirmation_option_line(&inner.to_lowercase())
+        });
+        let has_unambiguous_permission_prompt = perm_window.iter().any(|l| {
             l.contains("yes, allow once")
                 || l.contains("yes, allow always")
                 || l.contains("yes, allow for this session")
@@ -162,13 +293,23 @@ pub fn analyze_gemini_screen_detailed_clean(
                 || l.contains("yes, proceed")
                 || l.contains("yes, run")
                 || l.contains("proceed anyway")
-                || l.contains("confirm execution")
                 || l.contains("allow execution of")
-                || l.contains("do you want to proceed")
                 || l.contains("apply this change?")
                 || l.contains("waiting for user confirmation")
                 || l.contains("waiting for your confirmation")
-                || l.contains("critical security warning")
+                || l.contains("allow access to the following")
+                || l.contains("do you trust the files in this folder")
+                || l.contains("do you trust this folder")
+                || l.contains("trust folder (")
+                || l.contains("trust parent folder")
+                || l.contains("do you want to accept and load")
+                || l.contains("a potential loop was detected")
+                || l.contains("keep loop detection enabled")
+        });
+        // Prose-prone warning phrases require confirmation choices in `perm_window` so normal
+        // code diffs / test logs mentioning "high risk" or "security warning" never false-trigger.
+        let has_warning_banner_prompt = perm_window.iter().any(|l| {
+            l.contains("critical security warning")
                 || l.contains("security warning")
                 || l.contains("untrusted command flags")
                 || l.contains("potentially dangerous")
@@ -178,18 +319,16 @@ pub fn analyze_gemini_screen_detailed_clean(
                 || l.contains("caution: build configuration")
                 || l.contains("deceptive url")
                 || l.contains("prompt injection")
-                || l.contains("allow access to the following")
-                || l.contains("do you trust the files in this folder")
-                || l.contains("do you trust this folder")
-                || l.contains("trust folder (")
-                || l.contains("trust parent folder")
                 || l.contains("policies detected")
-                || l.contains("do you want to accept and load")
                 || l.contains("accept and load")
-                || l.contains("a potential loop was detected")
-                || l.contains("keep loop detection enabled")
+                || l.contains("do you want to proceed")
+                || l.contains("confirm execution")
         });
-        if !(has_explicit_permission_prompt || (has_allow_once && has_confirm_companion)) {
+        let matched_prompt = has_unambiguous_permission_prompt
+            || (has_allow_once && (has_confirm_companion || has_live_option_cursor_in_window))
+            || (has_warning_banner_prompt
+                && (has_confirm_companion || has_allow_once || has_live_option_cursor_in_window));
+        if !matched_prompt {
             false
         } else {
             let last_perm_idx = perm_window
@@ -246,47 +385,6 @@ pub fn analyze_gemini_screen_detailed_clean(
         }
     };
 
-    // Active spinner / streaming indicator in the bottom 24 lines (covers tall boxed input + tool output cards + multi-line footer)
-    let spinner_start = tail.len().saturating_sub(24);
-    let has_live_cancel_hint = tail[spinner_start..]
-        .iter()
-        .zip(&tail_lower[spinner_start..])
-        .any(|(orig, low)| is_live_cancel_status_line(orig, low));
-    let has_waiting_banner = tail_lower[spinner_start..].iter().any(|low| {
-        low.contains("waiting for model")
-            || (low.len() <= 100
-                && (low.starts_with("retrying (")
-                    || low.contains("compacting conversation")
-                    || (!bottom_has_active_input && low.contains("connecting to mcp servers"))))
-    });
-    let has_braille_spinner = tail[spinner_start..]
-        .iter()
-        .any(|orig| starts_with_braille_spinner(orig));
-    // While already `working`, a non-MCP spinner anywhere in `spinner_start..inp_idx` above
-    // a type-ahead input bar keeps the session in `working` even when tool cards push it >5 lines up.
-    let has_working_spinner_above_input = if prev_state == Some("working") {
-        if let Some(inp_idx) = last_input_idx {
-            let above_start = spinner_start.min(inp_idx);
-            tail[above_start..inp_idx]
-                .iter()
-                .zip(&tail_lower[above_start..inp_idx])
-                .any(|(orig, low)| {
-                    starts_with_braille_spinner(orig) && !is_mcp_background_line(low)
-                })
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-
-    // When the idle input bar is visible, require an explicit live cancel hint (e.g. `(esc to cancel, 4s)`)
-    // or an active non-MCP spinner while already `working`, so completed screens never loop back to `working`.
-    let has_spinner_or_cancel = has_live_cancel_hint
-        || has_waiting_banner
-        || (has_braille_spinner && !bottom_has_active_input)
-        || has_working_spinner_above_input;
-
     if has_permission_prompt {
         let orig_window = &tail[perm_start..];
         let msg = orig_window
@@ -332,17 +430,20 @@ pub fn analyze_gemini_screen_detailed_clean(
             has_active_input: bottom_has_active_input,
             has_live_cancel_hint,
             has_active_working_signal: false,
+            has_active_foreground_shell,
+            has_background_processes,
         };
     }
 
-    // 2. Active working / streaming spinner
+    // 2. Active working / streaming spinner / executing shell or subagent
     if has_spinner_or_cancel {
-        let msg = tail[spinner_start..]
+        let msg = tail
             .iter()
-            .zip(&tail_lower[spinner_start..])
+            .zip(&tail_lower)
             .rev()
             .find(|(orig, low)| {
                 is_live_cancel_status_line(orig, low)
+                    || is_active_foreground_shell_or_agent_line(orig, low)
                     || low.contains("waiting for model")
                     || (!bottom_has_active_input && low.contains("connecting to mcp servers"))
                     || (!bottom_has_active_input && starts_with_braille_spinner(orig))
@@ -352,10 +453,7 @@ pub fn analyze_gemini_screen_detailed_clean(
             })
             .map(|(l, _)| {
                 trim_box_borders(l)
-                    .trim_start_matches(|c: char| {
-                        ('\u{2800}'..='\u{28ff}').contains(&c)
-                            || matches!(c, '◐' | '◓' | '◑' | '◒' | '◴' | '◷' | '◶' | '◵' | ' ')
-                    })
+                    .trim_start_matches(|c: char| is_spinner_char(c) || c == ' ')
                     .chars()
                     .take(100)
                     .collect::<String>()
@@ -378,6 +476,8 @@ pub fn analyze_gemini_screen_detailed_clean(
             has_active_input: bottom_has_active_input,
             has_live_cancel_hint,
             has_active_working_signal: true,
+            has_active_foreground_shell,
+            has_background_processes,
         };
     }
 
@@ -412,6 +512,8 @@ pub fn analyze_gemini_screen_detailed_clean(
                 has_active_input: bottom_has_active_input,
                 has_live_cancel_hint,
                 has_active_working_signal: false,
+                has_active_foreground_shell,
+                has_background_processes,
             };
         }
     }
@@ -433,6 +535,8 @@ pub fn analyze_gemini_screen_detailed_clean(
             has_active_input: bottom_has_active_input,
             has_live_cancel_hint,
             has_active_working_signal: false,
+            has_active_foreground_shell,
+            has_background_processes,
         };
     }
 
@@ -441,6 +545,8 @@ pub fn analyze_gemini_screen_detailed_clean(
         has_active_input: bottom_has_active_input,
         has_live_cancel_hint,
         has_active_working_signal: false,
+        has_active_foreground_shell,
+        has_background_processes,
     }
 }
 

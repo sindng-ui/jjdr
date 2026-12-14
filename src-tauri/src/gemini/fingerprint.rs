@@ -79,7 +79,7 @@ pub fn compute_stable_screen_fingerprint(raw_text: &str) -> u64 {
     compute_stable_screen_fingerprint_clean(&cleaned)
 }
 
-/// Compute a sensitive FNV-1a 64-bit activity hash over the bottom 36 non-empty lines
+/// Compute a sensitive FNV-1a 64-bit activity hash over the bottom 48 non-empty lines
 /// preserving spinner glyphs, elapsed timer digits, and tool-output changes.
 /// Used exclusively to detect live screen activity while `working` or confirming `done`,
 /// whereas `compute_stable_screen_fingerprint_clean` remains for post-ack stability locking.
@@ -89,7 +89,7 @@ pub fn compute_raw_activity_hash(raw_text: &str) -> u64 {
 }
 
 pub fn compute_raw_activity_hash_clean(cleaned: &str) -> u64 {
-    const ACTIVITY_TAIL_LINES: usize = 36;
+    const ACTIVITY_TAIL_LINES: usize = 48;
     let mut tail: Vec<&str> = Vec::with_capacity(ACTIVITY_TAIL_LINES);
     for raw_line in cleaned.lines().rev() {
         let trimmed = raw_line.trim();

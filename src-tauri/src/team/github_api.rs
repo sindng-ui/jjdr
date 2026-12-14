@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use tokio::process::Command;
 
 pub use crate::team::github_api_types::{
-    api_base_url_for_host, parse_rfc3339_ms, percent_encode_query_value,
+    api_base_url_for_host, open_pulls_endpoint_url, parse_rfc3339_ms, percent_encode_query_value,
     pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch, GhRestBranchRef,
     GhRestIssueComment, GhRestLabel, GhRestPull, GhRestReview, GhRestUser, GhUserSearchResponse,
     RateLimitInfo,
@@ -247,13 +247,10 @@ impl GithubApiClient {
         norm_repo: &str,
         use_etag: bool,
     ) -> Result<EtagFetch<Vec<GhRestPull>>, String> {
-        let (host, owner, repo) = split_normalized_repo(norm_repo)
+        let (host, _, _) = split_normalized_repo(norm_repo)
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
-        let base = api_base_url_for_host(&host);
-        let url = format!(
-            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=100",
-            base, owner, repo
-        );
+        let url = open_pulls_endpoint_url(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         self.get_json_with_etag(&host, &url, use_etag).await
     }
 

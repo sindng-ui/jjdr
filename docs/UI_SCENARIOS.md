@@ -210,13 +210,13 @@
 ### `S6-1` Zen Reviews 대시보드
 - **진입 트리거**: `Ctrl+4` / `Ctrl+Shift+R` 또는 좌측 레일 Reviews 아이콘
 - **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침. GitHub 코멘트가 미등록된 리뷰(`gh_missing`)는 `Completed`가 아닌 Active/Failed 영역에 `GH 미등록` 배지·보존된 Worktree·`[터미널 보기]` 버튼과 함께 표시. Incoming `Completed` 섹션은 PR `#번호`/텍스트 다중 토큰 검색, 묶어보기(`시간순`/`PR별`/`등급별`/`작성자별`/`프로젝트별`, PR별 `최신순`/`많이 온 순` 및 `Hot ×3+`·평균 소요시간 표시), 기간(`전체`/`오늘`/`7일`)·속성(`Fallback 동작` 패턴 분석·`재리뷰 2회+`·`로컬 MD만`) 퀵 필터, `[Copy MD]` 마크다운 요약 복사, `[Clear Filtered]`를 지원.
-- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingReviewCard.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,teamReviews,incomingCompletedFilter}.ts`, `src-tauri/src/team/poller.rs`
+- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingReviewCard.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,teamReviews,incomingCompletedFilter}.ts`, `src/hooks/useHerdrSync.ts`, `src-tauri/src/team/{poller,poller_authored}.rs`
 - **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화, `Completed` 접힘 시 필터/그룹 연산 0-cost 스킵.
 
 ### `S6-2` Outgoing PR & Push 후 자동 재리뷰
 - **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / `[AI 코멘트 반영]` 다중 리뷰어 선택 / 새 커밋 Push 감지(`useAutoRerequestWatcher`)
-- **핵심 흐름**: 머지 전 모든 오픈 PR을 접힘 없이 상시 표시하고 요청 경과 시간(`7m`)을 일관 노출. `CHANGES_REQUESTED` 이후 재요청된 새 `COMMENTED`/이슈 코멘트는 즉시 `Commented`로 전환. `[AI 코멘트 반영]` 모달에서 PR 전체 요청 리뷰어 다중 체크박스 선택 시 PR 단위 원자적 일괄 재요청(`rerequest_authored_team_reviews`) 및 `[전원 재요청]` 지원.
-- **연관 핵심 파일**: `src/components/zen/{ZenOutgoingReviewsColumn,ZenOutgoingReviewCard}.tsx`, `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/hooks/useAutoRerequestWatcher.ts`, `src-tauri/src/team/poller_classifier.rs`, `src-tauri/src/commands/team_author.rs`
+- **핵심 흐름**: 머지 전 모든 오픈 PR을 접힘 없이 상시 표시하고 요청 경과 시간(`7m`)을 일관 노출. `authored_prs.json`에 리뷰어·타임스탬프·등급 메타를 영속화해 PR 본문 마커 유실(`gh pr edit --body` 등)·ETag 304 역전·`PENDING` 드래프트·동시 폴링 레이스·프론트 부팅 `Promise.all` 레이스·멀티호스트 환경에서도 리뷰 중인 Outgoing PR이 절대 사라지지 않으며, 자가 치유/폴백 복원 이벤트는 진단 패널(`Outgoing Healed`)과 칩 툴팁으로 추적 가능. `CHANGES_REQUESTED` 이후 재요청된 새 `COMMENTED`/이슈 코멘트는 즉시 `Commented`로 전환. `[AI 코멘트 반영]` 모달에서 PR 전체 요청 리뷰어 다중 체크박스 선택 시 PR 단위 원자적 일괄 재요청(`rerequest_authored_team_reviews`) 및 `[전원 재요청]` 지원.
+- **연관 핵심 파일**: `src/components/zen/{ZenOutgoingReviewsColumn,ZenOutgoingReviewCard}.tsx`, `src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx`, `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/hooks/{useAutoRerequestWatcher,useHerdrSync}.ts`, `src-tauri/src/team/{authored_tracker,poller,poller_authored,poller_reconcile,poller_classifier}.rs`, `src-tauri/src/commands/team_author.rs`
 - **성능·UX 불변식**: 카드별 `cardBusyKey` 격리, PR 단위 Push 검사 1회·일괄 재요청으로 마커 레이스 0%, 유휴 시 0-alloc 조기 리턴.
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션

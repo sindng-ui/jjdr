@@ -379,6 +379,8 @@ export interface GeminiSessionDiagnostic {
   last_event_name: string;
   last_event_ms?: number | null;
   acked_locked: boolean;
+  title_signal?: "working" | "action_required" | "ready" | "unknown" | string;
+  pending_done_verify?: boolean;
   recent_transitions?: GeminiTransitionEntry[];
 }
 

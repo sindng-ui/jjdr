@@ -1,5 +1,7 @@
 #[cfg(not(test))]
 use std::collections::HashMap;
+#[cfg(not(test))]
+use std::sync::atomic::Ordering;
 
 #[cfg(not(test))]
 use chrono::Utc;
@@ -10,6 +12,8 @@ use tracing::{info, warn};
 
 use crate::store::projects::PersistenceStore;
 use crate::store::team_settings::TeamOrchestrationSettings;
+#[cfg(not(test))]
+use crate::team::authored_tracker::TrackedAuthoredPr;
 #[cfg(not(test))]
 use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
 #[cfg(not(test))]
@@ -305,11 +309,15 @@ impl GithubReviewPoller {
     }
 
     /// Re-verify authored PRs absent from page 1 (top 100 open PRs) or restored from
-    /// persistent `authored_tracker`. Preserves entries in background at 0 API cost and
-    /// never drops entries on transient network/HTTP errors.
+    /// persistent `authored_tracker`. Preserves entries in background at 0 API cost (flagging
+    /// immediate foreground wakeup if any tracked PR was unverified), never untracks an open PR
+    /// even if its body marker was stripped, and never drops entries on transient errors.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn reconcile_missing_authored_prs(
         &self,
         in_bg: bool,
+        now_ms: i64,
+        tracked_authored_map: &HashMap<(String, u64), TrackedAuthoredPr>,
         prev_authored_snapshot: &[crate::team::types::ReviewRequestWithAssignments],
         prev_authored_map: &HashMap<(String, u64), crate::team::types::ReviewRequestWithAssignments>,
         seen_authored_prs: &mut std::collections::HashSet<(String, u64)>,
@@ -322,15 +330,17 @@ impl GithubReviewPoller {
                     next_authored.push(prev.clone());
                 }
             }
+            if tracked_authored_map
+                .keys()
+                .any(|k| !seen_authored_prs.contains(k))
+            {
+                self.needs_fg_authored_reconcile
+                    .store(true, Ordering::Release);
+            }
             return;
         }
         let mut candidates: Vec<(String, u64)> = Vec::new();
-        for prev in prev_authored_snapshot {
-            let key = (prev.request.repo_url.to_ascii_lowercase(), prev.request.pr_number);
-            if !seen_authored_prs.contains(&key) && !candidates.contains(&key) {
-                candidates.push(key);
-            }
-        }
+        // Prioritize newest tracked PRs first (`AuthoredPrTracker::list()` is sorted newest-first)
         if let Ok(tracker) = self.authored_tracker.lock() {
             for tracked in tracker.list() {
                 let key = (tracked.repo_url, tracked.pr_number);
@@ -339,10 +349,16 @@ impl GithubReviewPoller {
                 }
             }
         }
+        for prev in prev_authored_snapshot {
+            let key = (prev.request.repo_url.to_ascii_lowercase(), prev.request.pr_number);
+            if !seen_authored_prs.contains(&key) && !candidates.contains(&key) {
+                candidates.push(key);
+            }
+        }
         let mut fallback_checked = 0usize;
         for (cand_repo, cand_pr) in candidates {
             let key = (cand_repo.clone(), cand_pr);
-            if fallback_checked >= 15 {
+            if fallback_checked >= 20 {
                 if let Some(prev) = prev_authored_map.get(&key) {
                     seen_authored_prs.insert(key);
                     next_authored.push(prev.clone());
@@ -354,44 +370,54 @@ impl GithubReviewPoller {
                 Ok(pr_detail) => {
                     let is_open = pr_detail.state.trim().is_empty()
                         || pr_detail.state.eq_ignore_ascii_case("open");
-                    if is_open && crate::team::poller_classifier::has_jjdr_requested_reviewers(&pr_detail) {
-                        let reviews = match fetch_pr_reviews_with_cache(
-                            &self.api,
-                            &self.reviews_cache,
-                            &cand_repo,
-                            pr_detail.number,
-                        )
-                        .await
+                    if is_open {
+                        self.upsert_pulls_by_repo_slot(&cand_repo, &pr_detail).await;
+                        let tracked_opt = tracked_authored_map.get(&key);
+                        if crate::team::poller_classifier::has_jjdr_requested_reviewers(&pr_detail)
+                            || tracked_opt.is_some()
                         {
-                            Ok(list) => list,
-                            Err(_) => {
-                                if let Some(prev) = prev_authored_map.get(&key) {
-                                    seen_authored_prs.insert(key);
-                                    next_authored.push(prev.clone());
-                                }
-                                continue;
+                            if let Some(entry) = self
+                                .evaluate_outgoing_pr(
+                                    &cand_repo,
+                                    &pr_detail,
+                                    tracked_opt,
+                                    true,
+                                    false,
+                                    now_ms,
+                                    prev_authored_map,
+                                )
+                                .await
+                            {
+                                seen_authored_prs.insert(key);
+                                next_authored.push(entry);
                             }
-                        };
-                        let issue_comments = self
-                            .fetch_pr_issue_comments_cached(&cand_repo, pr_detail.number)
-                            .await;
-                        let entry = crate::team::poller_classifier::build_authored_review_entry_with_comments(
-                            &cand_repo,
-                            &pr_detail,
-                            &reviews,
-                            &issue_comments,
-                        );
-                        if !entry.assignments.is_empty() {
-                            seen_authored_prs.insert(key);
-                            next_authored.push(entry);
                         }
                     } else {
                         self.untrack_authored_pr(&cand_repo, cand_pr);
+                        self.diagnostics.record(
+                            "poller",
+                            "cancelled",
+                            &cand_repo,
+                            cand_pr,
+                            "pr_closed_or_merged",
+                            Some(format!(
+                                "PR 상태 '{}' 확인으로 Outgoing 추적 종료",
+                                pr_detail.state
+                            )),
+                        );
                     }
                 }
                 Err(err) => {
                     if err.contains("HTTP 404") || err.contains("HTTP 410") {
                         self.untrack_authored_pr(&cand_repo, cand_pr);
+                        self.diagnostics.record(
+                            "poller",
+                            "cancelled",
+                            &cand_repo,
+                            cand_pr,
+                            "pr_not_found_404",
+                            Some("PR 조회 404/410 응답으로 Outgoing 추적 종료".to_string()),
+                        );
                     } else if let Some(prev) = prev_authored_map.get(&key) {
                         seen_authored_prs.insert(key);
                         next_authored.push(prev.clone());

@@ -56,6 +56,10 @@ export function useHerdrSync() {
   const worktreeRefreshInFlightRef = useRef<boolean>(false);
   const worktreesDirtyWhileBgRef = useRef<boolean>(false);
   const scheduleWorktreesRefreshRef = useRef<(() => void) | null>(null);
+  const liveTeamSnapReceivedRef = useRef<boolean>(false);
+  const liveJobsReceivedRef = useRef<boolean>(false);
+  const liveAuthoredReceivedRef = useRef<boolean>(false);
+  const liveMyOpenPrsReceivedRef = useRef<boolean>(false);
 
   const handleWorkerComputed = useCallback(() => {
     const app = useAppStore.getState();
@@ -338,27 +342,41 @@ export function useHerdrSync() {
           })
           .catch(() => {});
 
-        const [wts, templates, teamSnap, reviewJobs, authoredList, myOpenPrList] =
-          await Promise.all([
-            listAllWorktrees().catch(() => ({})),
-            listTemplates().catch(() => []),
-            getTeamStatus().catch(() => null),
-            listAutoReviewJobs().catch(() => []),
-            listAuthoredTeamReviews().catch(() => []),
-            listMyAuthoredOpenPrs().catch(() => []),
-          ]);
+        // Sync Team Auto-Review snapshots on their own independent fast path, guarded by live
+        // event refs so a slow `listAllWorktrees()` scan or stale initial `[]` invoke can never
+        // clobber live `jjdr:team-authored-changed` / `jjdr:auto-review-jobs-changed` events.
+        void Promise.all([
+          getTeamStatus().catch(() => null),
+          listAutoReviewJobs().catch(() => null),
+          listAuthoredTeamReviews().catch(() => null),
+          listMyAuthoredOpenPrs().catch(() => null),
+        ]).then(([teamSnap, reviewJobs, authoredList, myOpenPrList]) => {
+          if (!active) return;
+          const app = useAppStore.getState();
+          if (teamSnap && !liveTeamSnapReceivedRef.current) {
+            app.setTeamSnapshot(teamSnap);
+          }
+          if (reviewJobs && !liveJobsReceivedRef.current) {
+            app.setAutoReviewJobs(reviewJobs);
+          }
+          if (authoredList && !liveAuthoredReceivedRef.current) {
+            app.setAuthoredReviews(authoredList);
+          }
+          if (myOpenPrList && !liveMyOpenPrsReceivedRef.current) {
+            app.setMyOpenPrs(myOpenPrList);
+          }
+        });
+
+        const [wts, templates] = await Promise.all([
+          listAllWorktrees().catch(() => ({})),
+          listTemplates().catch(() => []),
+        ]);
         if (!active) return;
         worktreesLoadedRef.current = true;
         lastWorktreesRefreshAtRef.current = Date.now();
         lastWorktreesJsonRef.current = JSON.stringify(wts);
         useAppStore.getState().setWorktreesByProject(wts);
         useAppStore.getState().setTemplates(templates);
-        if (teamSnap) {
-          useAppStore.getState().setTeamSnapshot(teamSnap);
-        }
-        useAppStore.getState().setAutoReviewJobs(reviewJobs);
-        useAppStore.getState().setAuthoredReviews(authoredList);
-        useAppStore.getState().setMyOpenPrs(myOpenPrList);
       } catch (err) {
         console.error("Failed to bootstrap jjdr state:", err);
       }
@@ -419,6 +437,7 @@ export function useHerdrSync() {
 
     void listenTeamStateChanged((snapshot) => {
       if (!active) return;
+      liveTeamSnapReceivedRef.current = true;
       useAppStore.getState().setTeamSnapshot(snapshot);
     }).then((fn) => {
       if (active) unlistenTeam = fn;
@@ -427,6 +446,7 @@ export function useHerdrSync() {
 
     void listenTeamAuthoredChanged((list) => {
       if (!active) return;
+      liveAuthoredReceivedRef.current = true;
       useAppStore.getState().setAuthoredReviews(list);
     }).then((fn) => {
       if (active) unlistenAuthored = fn;
@@ -435,6 +455,7 @@ export function useHerdrSync() {
 
     void listenTeamMyOpenPrsChanged((list) => {
       if (!active) return;
+      liveMyOpenPrsReceivedRef.current = true;
       useAppStore.getState().setMyOpenPrs(list);
     }).then((fn) => {
       if (active) unlistenMyOpenPrs = fn;
@@ -443,6 +464,7 @@ export function useHerdrSync() {
 
     void listenAutoReviewJobsChanged((jobs) => {
       if (!active) return;
+      liveJobsReceivedRef.current = true;
       useAppStore.getState().setAutoReviewJobs(jobs);
     }).then((fn) => {
       if (active) unlistenJobs = fn;

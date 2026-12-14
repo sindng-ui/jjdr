@@ -9,7 +9,9 @@ use tauri::{AppHandle, State};
 use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
-use crate::commands::team_author_helpers::pr_marker_lock;
+use crate::commands::team_author_helpers::{
+    apply_optimistic_requested_reviewers, compute_latest_reviewer_activity_ms, pr_marker_lock,
+};
 use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
@@ -221,37 +223,11 @@ pub async fn submit_team_review_request(
         .team_poller
         .cached_reviews_and_comments(&norm_repo, input.pr_number)
         .await;
-    let mut latest_reviewer_activity_ms: i64 = 0;
-    for rev in &cached_reviews {
-        let matched = rev
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .map(|id| reviewers.contains(&id))
-            .unwrap_or(false);
-        if matched {
-            if let Some(ts) = rev.submitted_at.as_deref().and_then(parse_rfc3339_ms) {
-                latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
-            }
-        }
-    }
-    for cmt in &cached_comments {
-        let matched = cmt
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .map(|id| reviewers.contains(&id))
-            .unwrap_or(false);
-        if matched {
-            if let Some(ts) = parse_rfc3339_ms(&cmt.created_at)
-                .or_else(|| parse_rfc3339_ms(&cmt.updated_at))
-            {
-                latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
-            }
-        }
-    }
+    let latest_reviewer_activity_ms =
+        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
     let now_ms = Utc::now().timestamp_millis();
     let mut effective_sha = input.head_sha.clone();
+    let mut effective_req_ts_used = now_ms;
     let mut updated_pr_for_cache = None;
     let body_res = match state
         .team_poller
@@ -268,6 +244,7 @@ pub async fn submit_team_review_request(
             let effective_req_ts = now_ms
                 .max(pr_updated_ms.saturating_add(1_000))
                 .max(latest_reviewer_activity_ms.saturating_add(1_000));
+            effective_req_ts_used = effective_req_ts;
             let next_body = upsert_jjdr_review_marker_with_tiers(
                 &current_body,
                 &reviewers,
@@ -281,25 +258,12 @@ pub async fn submit_team_review_request(
                 .update_pr_body(&norm_repo, input.pr_number, &next_body)
                 .await;
             if res.is_ok() {
-                pr_detail.body = Some(next_body);
-                pr_detail.updated_at = chrono::DateTime::from_timestamp_millis(effective_req_ts)
-                    .map(|dt| dt.to_rfc3339())
-                    .unwrap_or_else(|| Utc::now().to_rfc3339());
-                for r in &reviewers {
-                    if !pr_detail
-                        .requested_reviewers
-                        .iter()
-                        .any(|u| normalize_github_id(&u.login).as_deref() == Some(r.as_str()))
-                    {
-                        pr_detail
-                            .requested_reviewers
-                            .push(crate::team::github_api::GhRestUser {
-                                login: r.clone(),
-                                name: None,
-                                avatar_url: None,
-                            });
-                    }
-                }
+                apply_optimistic_requested_reviewers(
+                    &mut pr_detail,
+                    &reviewers,
+                    next_body,
+                    effective_req_ts,
+                );
                 updated_pr_for_cache = Some(pr_detail);
             }
             res
@@ -342,8 +306,16 @@ pub async fn submit_team_review_request(
         return Err(format!("GitHub reviewer assignment failed: {}", err));
     }
 
-    // Guarantee this repo is watched & persist authored PR tracking before optimistic upsert
-    state.team_poller.track_authored_pr(&norm_repo, input.pr_number, now_ms);
+    // Guarantee this repo is watched & persist authored PR metadata before optimistic upsert
+    state.team_poller.track_authored_pr_with_meta(
+        &norm_repo,
+        input.pr_number,
+        &reviewers,
+        effective_req_ts_used,
+        Some(&selected_tiers),
+        &effective_sha,
+        now_ms,
+    );
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
     state
         .team_poller
@@ -359,7 +331,7 @@ pub async fn submit_team_review_request(
         if !optimistic.assignments.is_empty() {
             state
                 .team_poller
-                .upsert_authored_review_optimistic(&app, optimistic)
+                .upsert_authored_review_optimistic(&app, optimistic, Some(pr_for_cache))
                 .await;
         }
     }
@@ -446,27 +418,8 @@ async fn rerequest_authored_team_reviewers_inner(
         .team_poller
         .cached_reviews_and_comments(&norm_repo, pr_number)
         .await;
-    let mut latest_reviewer_activity_ms: i64 = 0;
-    for rev in &cached_reviews {
-        if let Some(login) = rev.user.as_ref().and_then(|u| normalize_github_id(&u.login)) {
-            if reviewers.iter().any(|r| r == &login) {
-                if let Some(ts) = rev.submitted_at.as_deref().and_then(parse_rfc3339_ms) {
-                    latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
-                }
-            }
-        }
-    }
-    for cmt in &cached_comments {
-        if let Some(login) = cmt.user.as_ref().and_then(|u| normalize_github_id(&u.login)) {
-            if reviewers.iter().any(|r| r == &login) {
-                if let Some(ts) = parse_rfc3339_ms(&cmt.created_at)
-                    .or_else(|| parse_rfc3339_ms(&cmt.updated_at))
-                {
-                    latest_reviewer_activity_ms = latest_reviewer_activity_ms.max(ts);
-                }
-            }
-        }
-    }
+    let latest_reviewer_activity_ms =
+        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
 
     let current_body = pr_detail.body.clone().unwrap_or_default();
     let now_ms = Utc::now().timestamp_millis();
@@ -507,31 +460,21 @@ async fn rerequest_authored_team_reviewers_inner(
         .await
         .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
 
-    state.team_poller.track_authored_pr(&norm_repo, pr_number, now_ms);
+    state.team_poller.track_authored_pr_with_meta(
+        &norm_repo,
+        pr_number,
+        &reviewers,
+        effective_req_ts,
+        normalized_tiers.as_ref(),
+        &pr_detail.head.sha,
+        now_ms,
+    );
     state.team_poller.add_extra_watched_repo(&norm_repo).await;
     state
         .team_poller
         .api()
         .clear_etags_for_pr(&norm_repo, pr_number);
-    pr_detail.body = Some(next_body);
-    pr_detail.updated_at = chrono::DateTime::from_timestamp_millis(effective_req_ts)
-        .map(|dt| dt.to_rfc3339())
-        .unwrap_or_else(|| Utc::now().to_rfc3339());
-    for reviewer in &reviewers {
-        if !pr_detail
-            .requested_reviewers
-            .iter()
-            .any(|u| normalize_github_id(&u.login).as_deref() == Some(reviewer.as_str()))
-        {
-            pr_detail
-                .requested_reviewers
-                .push(crate::team::github_api::GhRestUser {
-                    login: reviewer.clone(),
-                    name: None,
-                    avatar_url: None,
-                });
-        }
-    }
+    apply_optimistic_requested_reviewers(&mut pr_detail, &reviewers, next_body, effective_req_ts);
     let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
         &norm_repo,
         &pr_detail,
@@ -541,7 +484,7 @@ async fn rerequest_authored_team_reviewers_inner(
     if !optimistic.assignments.is_empty() {
         state
             .team_poller
-            .upsert_authored_review_optimistic(&app, optimistic)
+            .upsert_authored_review_optimistic(&app, optimistic, Some(&pr_detail))
             .await;
     }
 
@@ -760,6 +703,7 @@ pub async fn cancel_authored_team_review(
         .await?;
 
     // Best-effort: remove cancelled reviewer from hidden jjdr PR body marker too
+    let mut updated_body: Option<String> = None;
     if let Ok(current_body) = state
         .team_poller
         .api()
@@ -777,14 +721,27 @@ pub async fn cancel_authored_team_review(
                 .api()
                 .update_pr_body(&norm_repo, pr_number, &next_body)
                 .await;
-            if crate::team::marker::parse_jjdr_review_marker(&next_body)
-                .map(|m| m.reviewers.is_empty())
-                .unwrap_or(true)
-            {
-                state.team_poller.untrack_authored_pr(&norm_repo, pr_number);
-            }
+            updated_body = Some(next_body);
         }
     }
+
+    state
+        .team_poller
+        .api()
+        .clear_etags_for_pr(&norm_repo, pr_number);
+    state
+        .team_poller
+        .remove_authored_pr_reviewer(&norm_repo, pr_number, &reviewer);
+    state
+        .team_poller
+        .remove_authored_reviewer_optimistic(
+            &app,
+            &norm_repo,
+            pr_number,
+            &reviewer,
+            updated_body.as_deref(),
+        )
+        .await;
 
     state.team_poller.schedule_delayed_verify_poll(
         app,

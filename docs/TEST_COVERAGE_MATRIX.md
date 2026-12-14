@@ -40,8 +40,8 @@
 | `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지 & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
-| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,remotes,types}::tests` | — | **Full** | Outgoing/Incoming 목록 & Completed 검색·그룹핑·필터 |
-| `S6-2` | Outgoing PR & 자동 재리뷰 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts` | `team::rereview::tests` | — | **Full** | Push 후 자동 재리뷰 트리거 |
+| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,authored_tracker,github_api,remotes,types}::tests` | — | **Full** | Outgoing 보존·자가 치유/Incoming 목록 & Completed 검색·그룹핑·필터 |
+| `S6-2` | Outgoing PR & 자동 재리뷰 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `teamReviews.test.ts` | `team::{authored_tracker,poller_authored,poller_classifier,rereview}::tests` | — | **Full** | Outgoing 마커 유실 복원·동시성 세대 병합·Push 후 자동 재리뷰 트리거 |
 | `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | GH 코멘트 엄격 검증·1회 넛지·`PENDING` 경고·워크트리 보존 & 리포트 아카이브 |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
@@ -58,7 +58,7 @@
 | `S8-2` | Companion NOW/ACTIVE/Dispatch | `companionLayout.test.ts` | — | `performanceContracts.test.ts` | **Partial** | Companion에서 `Ctrl+N` 시 Full 자동 확장 |
 | `S9-1` | 백그라운드/모니터 OFF/AFK 절전 | `performanceSettings.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 모니터 OFF/잠금 후 복귀 시 UI 정상 갱신 |
 | `S9-2` | Living Pill 오버레이 (`?overlay=1`) | `bgOverlay.test.ts`, `__tests__/bgOverlay.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 최소화 시 Pill 노출·직접 답장·5분 후 파괴 |
-| `S9-3` | 백그라운드 감시 훅 5종 | `missionDetector.test.ts`, `geminiSimulation.test.ts` | `gemini::{bridge,fingerprint,installer,screen,state}::tests` | `useAppStore.test.ts`, `performanceContracts.test.ts` | **Full** | 장시간 유휴 시 메모리/CPU 증가 0 |
+| `S9-3` | 백그라운드 감시 훅 5종 | `missionDetector.test.ts`, `geminiSimulation.test.ts` | `gemini::{bridge,title,done_gate_tests,fingerprint,installer,screen,state}::tests` | `useAppStore.test.ts`, `performanceContracts.test.ts` | **Full** | 장시간 유휴 시 메모리/CPU 증가 0, Gemini 쉘·툴 실행 중 조기 완료 0 |
 
 ---
 

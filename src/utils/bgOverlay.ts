@@ -13,10 +13,8 @@ import type {
 import type { AutoReviewTimeoutAlert } from "./autoReviewTimeout";
 import { isPermissionApprovalPending, normalizePath } from "../workers/dashboardLogic";
 import { cardKeyForSession } from "./worktreeSessions";
-import {
-  extractLiveActivityDigest,
-  extractSmartReplyChips,
-} from "./quickReply";
+import { extractLiveActivityDigest } from "./liveDigest";
+import { extractSmartReplyChips } from "./smartReplyChips";
 import { formatCompactElapsed, formatElapsed } from "./format";
 import {
   resolvePrLatestRequestedMs,

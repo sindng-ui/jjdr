@@ -106,5 +106,5 @@
 | `src/components/modals/settings/SymbolIndexSettingsSection.tsx` | Settings `General & HUD` 내 심볼 인덱싱 ON/OFF(기본 OFF) 토글, 실시간 RAM/디스크 캐시 사용량 표시 및 원클릭 캐시 비우기 섹션 (`React.memo`) | `SymbolIndexSettingsSection` |
 | `src/components/modals/settings/SessionMaintenanceSection.tsx` | Settings `General & HUD` 하단 기본 접힘 전체 AI·Shell 세션 원클릭 일괄 종료 섹션 (2단계 확인, Worktree 유지, `React.memo`) | `SessionMaintenanceSection` |
 | `src/components/modals/settings/IntegrationsSettingsTab.tsx` | Gemini CLI 상태 브릿지 및 앱 업데이트 설정 통합 탭 (`React.memo`) | `IntegrationsSettingsTab` |
-| `src/components/modals/GeminiBridgeSettingsSection.tsx` | 설정 모달 내 분리된 Gemini CLI 상태 브릿지 섹션 (UDP 포트·활성 세션·이벤트 진단·세션별 Hook/Screen 모드 및 ack-lock 표시·**클릭 확장 최근 12건 상태 전이 타임라인·`Copy Diagnostics`·Hook 무응답 안내 뱃지**, 3-Event 훅 활성화/복구, 0-Hook Screen-Only 모드 전환, 루프백 자가 테스트) | `GeminiBridgeSettingsSection` |
+| `src/components/modals/GeminiBridgeSettingsSection.tsx` | 설정 모달 내 분리된 Gemini CLI 상태 브릿지 섹션 (UDP 포트·활성 세션·이벤트 진단·세션별 Hook/Screen 모드·OSC 0 `title_signal` 및 `verifying-quiet`·`ack-lock` 배지 표시·**클릭 확장 최근 12건 상태 전이 타임라인·`Copy Diagnostics`·Hook 무응답 안내 뱃지**, 3-Event 훅 활성화/복구, 0-Hook Screen-Only 모드 전환, 루프백 자가 테스트) | `GeminiBridgeSettingsSection` |
 | `src/components/modals/UpdateSettingsSection.tsx` | 설정 모달 내 분리된 앱 업데이트 섹션 (현재 버전, 수동 확인, Skip 해제, DEV Mock 미리보기) | `UpdateSettingsSection` |

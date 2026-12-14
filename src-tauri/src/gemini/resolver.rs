@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use crate::gemini::title::parse_gemini_title;
 use crate::gemini::{
     is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusOverride, GeminiStatusSource,
     GeminiTransitionEntry,
@@ -137,17 +138,19 @@ impl TransitionRingLog {
 }
 
 /// Build sorted diagnostic summaries for all live Gemini terminals.
+#[allow(clippy::too_many_arguments)]
 pub fn build_session_diagnostics(
     terminals: &HashMap<String, Terminal>,
     overrides: &HashMap<String, GeminiStatusOverride>,
     hook_sessions: &HashSet<String>,
     acked_screen_hashes: &HashMap<String, u64>,
     pending_ack_lock: &HashSet<String>,
+    pending_done_addrs: &HashSet<String>,
     transitions: &TransitionRingLog,
 ) -> Vec<GeminiSessionDiagnostic> {
     let mut out: Vec<GeminiSessionDiagnostic> = terminals
         .values()
-        .filter(|t| t.state == "live" && is_gemini_terminal(t))
+        .filter(|t| t.state == "live" && (is_gemini_terminal(t) || overrides.contains_key(&t.address)))
         .map(|t| {
             let ov = overrides.get(&t.address);
             let mode = if hook_sessions.contains(&t.address) {
@@ -162,6 +165,8 @@ pub fn build_session_diagnostics(
                 .as_ref()
                 .map(|s| s.state.clone())
                 .unwrap_or_else(|| "idle".to_string());
+            let title_signal = parse_gemini_title(&t.title).as_str().to_string();
+            let pending_done_verify = pending_done_addrs.contains(&t.address);
             GeminiSessionDiagnostic {
                 address: t.address.clone(),
                 mode: mode.to_string(),
@@ -173,6 +178,8 @@ pub fn build_session_diagnostics(
                 last_event_ms: ov.map(|o| o.status_ms),
                 acked_locked: acked_screen_hashes.contains_key(&t.address)
                     || pending_ack_lock.contains(&t.address),
+                title_signal,
+                pending_done_verify,
                 recent_transitions: transitions.snapshot(&t.address),
             }
         })

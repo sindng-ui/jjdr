@@ -1,7 +1,9 @@
 use std::time::Instant;
 
 use crate::team::github_api::GithubApiClient;
-use crate::team::github_api_types::{api_base_url_for_host, EtagFetch, GhRestPull, GhRestUser};
+use crate::team::github_api_types::{
+    api_base_url_for_host, open_pulls_endpoint_url, EtagFetch, GhRestPull, GhRestUser,
+};
 use crate::team::types::{normalize_github_id, split_normalized_repo, GithubTestResult};
 
 impl GithubApiClient {
@@ -43,11 +45,9 @@ impl GithubApiClient {
                 text.chars().take(200).collect::<String>()
             ));
         }
-        let pulls_url = format!(
-            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30",
-            base, owner, repo
-        );
-        self.clear_etag_for_url(&pulls_url);
+        if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
+            self.clear_etag_for_url(&pulls_url);
+        }
         Ok(())
     }
 
@@ -89,11 +89,9 @@ impl GithubApiClient {
                 text.chars().take(200).collect::<String>()
             ));
         }
-        let pulls_url = format!(
-            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30",
-            base, owner, repo
-        );
-        self.clear_etag_for_url(&pulls_url);
+        if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
+            self.clear_etag_for_url(&pulls_url);
+        }
         Ok(())
     }
 
@@ -149,11 +147,9 @@ impl GithubApiClient {
                 text.chars().take(180).collect::<String>()
             ));
         }
-        let pulls_url = format!(
-            "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=30",
-            base, owner, repo
-        );
-        self.clear_etag_for_url(&pulls_url);
+        if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
+            self.clear_etag_for_url(&pulls_url);
+        }
         Ok(())
     }
 

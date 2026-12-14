@@ -58,7 +58,7 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | `src/components/zen/settings/ReviewPromptTemplateCard.tsx` | `ZenReviewPromptsPanel` 분리 재사용 Zero-Blur 프롬프트 템플릿 편집 카드(변수 칩 삽입·기본값 복원·폴백 배지·textarea, `React.memo`) | `ReviewPromptTemplateCard`, `PromptTemplateVariableChip` |
 | `src/components/zen/settings/ZenReviewPromptsPanel.tsx` | 풀-폭 프롬프트 설정 패널: 상단 2열(`1차 자동 리뷰` \| `재-리뷰 2회차+`) + 하단 `AI 코멘트 반영 프롬프트` 카드 구성 (`ReviewPromptTemplateCard` 위임, `React.memo`) | `ZenReviewPromptsPanel` |
 | `src/components/zen/settings/ZenReviewFiltersPanel.tsx` | 풀-폭 2×2 Layer-2 로컬 제외 필터(라벨/브랜치/허용·차단 작성자) + 대기 큐 상한 + 제외 프로젝트 토글 (`React.memo`) | `ZenReviewFiltersPanel` |
-| `src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx` | 풀-폭 Auto-Review 진단 로그 뷰어 (탭 마운트 시에만 `getTeamDiagnostics()` 조회, `Fallback`/`Skipped`/`Re-Requested`/`Verified`/`Failed`/`Cancelled` 필터 칩 + `Refresh`/`Clear`, `React.memo`) | `ZenReviewDiagnosticsPanel` |
+| `src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx` | 풀-폭 Auto-Review 진단 로그 뷰어 (탭 마운트 시에만 `getTeamDiagnostics()` 조회, `Outgoing Healed`/`Fallback`/`Skipped`/`Re-Requested`/`Verified`/`Failed`/`Cancelled` 필터 칩 + `Refresh`/`Clear`, `React.memo`) | `ZenReviewDiagnosticsPanel` |
 
 ---
 

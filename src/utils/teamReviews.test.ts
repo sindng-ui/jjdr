@@ -95,6 +95,17 @@ describe("teamReviews utilities", () => {
     expect(req.canReplace).toBe(true);
     expect(req.canCancel).toBe(true);
 
+    const reqWithDetail = formatAssignmentChip({
+      request_id: "r1",
+      reviewer_id: "minsu",
+      status: "requested",
+      detail: "본문 마커 유실로 로컬 추적 메타 복원됨 · Re-req 시 마커 자동 재부착",
+      updated_ms: 100,
+      requested_tier: "medium",
+    });
+    expect(reqWithDetail.tooltip).toContain("본문 마커 유실로 로컬 추적 메타 복원됨");
+    expect(reqWithDetail.tooltip).toContain("중급");
+
     const approved = formatAssignmentChip({
       request_id: "r1",
       reviewer_id: "younghee",

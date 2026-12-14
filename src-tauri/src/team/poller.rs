@@ -1,8 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(test))]
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
 use std::time::Duration;
@@ -13,6 +11,7 @@ use tokio::sync::{mpsc, watch, RwLock};
 
 #[cfg(not(test))]
 use crate::store::projects::PersistenceStore;
+use crate::store::team_settings::ReviewModelTier;
 #[cfg(not(test))]
 use crate::store::team_settings::TeamOrchestrationSettings;
 use crate::team::authored_tracker::AuthoredPrTracker;
@@ -26,17 +25,19 @@ use crate::team::github_api_types::parse_rfc3339_ms;
 #[cfg(not(test))]
 use crate::team::github_api::{GhRestIssueComment, GhRestReview};
 use crate::team::github_api::{GhRestPull, GithubApiClient};
+use crate::team::marker::JjdrReviewMarker;
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
 #[cfg(not(test))]
-use crate::team::poller_cache::{
-    clear_etags_for_evicted_issue_comments, fetch_pr_reviews_with_cache,
-};
+use crate::team::poller_authored::merge_concurrent_optimistic_authored;
+#[cfg(not(test))]
+use crate::team::poller_cache::fetch_pr_reviews_with_cache;
 use crate::team::poller_cache::{PrIssueCommentCache, PrReviewCache};
 pub use crate::team::poller_classifier::{
     build_authored_review_entry, build_authored_review_entry_with_comments,
-    extract_incoming_request_for_me, has_already_reviewed_sha, has_already_reviewed_sha_since,
-    has_jjdr_requested_reviewers, should_cancel_dropped_incoming_review,
+    build_authored_review_entry_with_fallback_marker, extract_incoming_request_for_me,
+    has_already_reviewed_sha, has_already_reviewed_sha_since, has_jjdr_requested_reviewers,
+    should_cancel_dropped_incoming_review,
 };
 #[cfg(not(test))]
 use crate::team::remotes::{
@@ -86,7 +87,7 @@ pub struct GithubReviewPoller {
     /// mismatches never cause requested PRs to drop out of `My Open PRs`.
     extra_watched_repos: RwLock<HashSet<String>>,
     /// Latest authored PRs with reviewer statuses exposed to frontend.
-    authored_reviews: RwLock<Vec<ReviewRequestWithAssignments>>,
+    pub(crate) authored_reviews: RwLock<Vec<ReviewRequestWithAssignments>>,
     /// Latest open PRs authored by the current GitHub user (regardless of jjdr review requests).
     my_open_prs: RwLock<Vec<MyAuthoredOpenPr>>,
     /// Serializes concurrent `run_poll_cycle` calls (supervisor + manual Refresh + post-request).
@@ -95,12 +96,19 @@ pub struct GithubReviewPoller {
     #[cfg(not(test))]
     pub(crate) seen_requested_prs: Mutex<HashMap<(String, u64), String>>,
     #[cfg(not(test))]
-    last_review_detail_fetch: Mutex<HashMap<(String, u64), i64>>,
+    pub(crate) last_review_detail_fetch: Mutex<HashMap<(String, u64), i64>>,
+    #[cfg(not(test))]
+    pub(crate) last_authored_force_refresh: Mutex<HashMap<(String, u64), (i64, u8)>>,
     #[cfg(not(test))]
     pub(crate) baseline: Mutex<AutoReviewBaselineStore>,
     pub(crate) authored_tracker: Mutex<AuthoredPrTracker>,
     pub(crate) orchestrator_tx: Mutex<Option<mpsc::UnboundedSender<PollerOrchestratorEvent>>>,
     main_in_background: AtomicBool,
+    pub(crate) needs_fg_authored_reconcile: AtomicBool,
+    #[allow(dead_code)]
+    pub(crate) authored_mutation_gen: AtomicU64,
+    #[cfg(not(test))]
+    pub(crate) recent_optimistic_authored: RwLock<HashMap<(String, u64), (u64, Option<ReviewRequestWithAssignments>)>>,
     #[cfg(not(test))]
     verify_poll_gen: AtomicU64,
     wakeup_tx: watch::Sender<u64>,
@@ -146,10 +154,16 @@ impl GithubReviewPoller {
             #[cfg(not(test))]
             last_review_detail_fetch: Mutex::new(HashMap::new()),
             #[cfg(not(test))]
+            last_authored_force_refresh: Mutex::new(HashMap::new()),
+            #[cfg(not(test))]
             baseline: Mutex::new(AutoReviewBaselineStore::load(config_dir)),
             authored_tracker: Mutex::new(AuthoredPrTracker::load(config_dir)),
             orchestrator_tx: Mutex::new(None),
             main_in_background: AtomicBool::new(false),
+            needs_fg_authored_reconcile: AtomicBool::new(false),
+            authored_mutation_gen: AtomicU64::new(0),
+            #[cfg(not(test))]
+            recent_optimistic_authored: RwLock::new(HashMap::new()),
             #[cfg(not(test))]
             verify_poll_gen: AtomicU64::new(0),
             wakeup_tx,
@@ -172,7 +186,10 @@ impl GithubReviewPoller {
     }
 
     pub fn set_main_in_background(&self, in_bg: bool) {
-        self.main_in_background.store(in_bg, Ordering::Relaxed);
+        let prev = self.main_in_background.swap(in_bg, Ordering::AcqRel);
+        if prev && !in_bg && self.needs_fg_authored_reconcile.swap(false, Ordering::AcqRel) {
+            self.notify_wakeup(false);
+        }
     }
 
     pub fn is_main_in_background(&self) -> bool {
@@ -252,6 +269,49 @@ impl GithubReviewPoller {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn track_authored_pr_with_meta(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        reviewers: &[String],
+        req_ts: i64,
+        reviewer_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
+        head_sha: &str,
+        now_ms: i64,
+    ) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.track_with_meta(
+                repo_url,
+                pr_number,
+                reviewers,
+                req_ts,
+                reviewer_tiers,
+                head_sha,
+                now_ms,
+            );
+        }
+    }
+
+    pub fn sync_authored_pr_marker(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        marker: &JjdrReviewMarker,
+        head_sha: &str,
+        now_ms: i64,
+    ) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.sync_from_marker(repo_url, pr_number, marker, head_sha, now_ms);
+        }
+    }
+
+    pub fn remove_authored_pr_reviewer(&self, repo_url: &str, pr_number: u64, reviewer_id: &str) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.remove_reviewer(repo_url, pr_number, reviewer_id);
+        }
+    }
+
     pub fn untrack_authored_pr(&self, repo_url: &str, pr_number: u64) {
         if let Ok(mut guard) = self.authored_tracker.lock() {
             guard.untrack(repo_url, pr_number);
@@ -280,27 +340,6 @@ impl GithubReviewPoller {
             .get(&key)
             .unwrap_or_default();
         (reviews, comments)
-    }
-
-    /// Optimistically upsert an authored PR entry immediately after Request Review / Re-request
-    /// so `My Open PRs` reflects it at 0ms even before GitHub's list endpoint finishes propagating.
-    #[cfg(not(test))]
-    pub async fn upsert_authored_review_optimistic(
-        &self,
-        app: &AppHandle,
-        entry: ReviewRequestWithAssignments,
-    ) {
-        let next_list = {
-            let mut guard = self.authored_reviews.write().await;
-            guard.retain(|existing| {
-                !(existing.request.repo_url.eq_ignore_ascii_case(&entry.request.repo_url)
-                    && existing.request.pr_number == entry.request.pr_number)
-            });
-            guard.push(entry);
-            guard.sort_by(|a, b| b.request.updated_ms.cmp(&a.request.updated_ms));
-            guard.clone()
-        };
-        let _ = app.emit_to("main", "jjdr:team-authored-changed", &next_list);
     }
 
     #[cfg(not(test))]
@@ -349,6 +388,7 @@ impl GithubReviewPoller {
         team: &TeamOrchestrationSettings,
     ) -> u32 {
         let _cycle_guard = self.poll_mutex.lock().await;
+        let cycle_start_gen = self.authored_mutation_gen.load(Ordering::Acquire);
         let in_bg = self.is_main_in_background();
         let base_interval = if in_bg && team.auto_review_paused {
             team.effective_poll_interval_secs().max(300)
@@ -448,6 +488,11 @@ impl GithubReviewPoller {
             }
         }
 
+        let tracked_authored_map = self
+            .authored_tracker
+            .lock()
+            .map(|g| g.snapshot_map())
+            .unwrap_or_default();
         let prev_authored_snapshot = self.authored_reviews.read().await.clone();
         let prev_authored_map: HashMap<(String, u64), ReviewRequestWithAssignments> =
             prev_authored_snapshot
@@ -467,7 +512,7 @@ impl GithubReviewPoller {
                                     self.pulls_by_repo.write().await.insert(repo_url.clone(), pulls);
                                     (true, true)
                                 }
-                                _ => (true, false),
+                                _ => (false, false),
                             }
                         } else {
                             debug!("GitHub ETag 304 Not Modified for {}", repo_url);
@@ -504,8 +549,9 @@ impl GithubReviewPoller {
                     .and_then(|u| normalize_github_id(&u.login))
                     .unwrap_or_default();
 
-                // A) Outgoing PRs authored by me — collect all open PRs for card `#PR` badges,
-                //    then filter to jjdr-requested PRs for Outgoing Reviews dashboard
+                // A) Outgoing PRs: collect all open PRs authored by me for card `#PR` badges,
+                //    then evaluate jjdr-requested OR locally tracked PRs (supporting multi-host
+                //    logins & manual non-author requests) for the Outgoing Reviews dashboard.
                 if author_id == github_id {
                     let head_branch = pr.head.ref_name.trim();
                     if pr.state.eq_ignore_ascii_case("open")
@@ -527,91 +573,31 @@ impl GithubReviewPoller {
                             updated_ms: parse_rfc3339_ms(&pr.updated_at).unwrap_or(now_ms),
                         });
                     }
-                    if !has_jjdr_requested_reviewers(pr) {
-                        continue;
-                    }
-                    self.track_authored_pr(repo_url, pr.number, now_ms);
-                    let pr_key = (repo_url.to_ascii_lowercase(), pr.number);
-                    let reviews = match fetch_pr_reviews_with_cache(
-                        &self.api,
-                        &self.reviews_cache,
-                        repo_url,
-                        pr.number,
-                    )
-                    .await
+                }
+
+                let pr_key = (repo_url.to_ascii_lowercase(), pr.number);
+                let tracked_entry = tracked_authored_map.get(&pr_key);
+                let is_outgoing_candidate = (author_id == github_id
+                    && has_jjdr_requested_reviewers(pr))
+                    || tracked_entry.is_some();
+                if is_outgoing_candidate {
+                    if let Some(entry) = self
+                        .evaluate_outgoing_pr(
+                            repo_url,
+                            pr,
+                            tracked_entry,
+                            pulls_fresh,
+                            in_bg,
+                            now_ms,
+                            &prev_authored_map,
+                        )
+                        .await
                     {
-                        Ok(list) => list,
-                        Err(_) => {
-                            if let Some(prev) = prev_authored_map.get(&pr_key) {
-                                seen_authored_prs.insert(pr_key);
-                                next_authored.push(prev.clone());
-                            }
-                            continue;
-                        }
-                    };
-                    let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
-                    let latest_review_ts = reviews
-                        .iter()
-                        .filter_map(|rev| rev.submitted_at.as_deref().and_then(parse_rfc3339_ms))
-                        .max()
-                        .unwrap_or(0);
-                    let detail_key = (repo_url.to_ascii_lowercase(), pr.number);
-                    let already_fetched_ts = self
-                        .last_review_detail_fetch
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.get(&detail_key).copied())
-                        .unwrap_or(0);
-                    let has_newer_review = !pulls_fresh
-                        && latest_review_ts > pr_updated_ms
-                        && latest_review_ts > already_fetched_ts;
-                    let refreshed_pr = if has_newer_review {
-                        if let Ok(mut g) = self.last_review_detail_fetch.lock() {
-                            if g.len() >= 128 && !g.contains_key(&detail_key) {
-                                g.clear();
-                            }
-                            g.insert(detail_key, latest_review_ts);
-                        }
-                        match self.api.fetch_pr_detail(repo_url, pr.number).await {
-                            Ok(fresh_pr) => {
-                                if let Some(list) =
-                                    self.pulls_by_repo.write().await.get_mut(repo_url)
-                                {
-                                    if let Some(slot) =
-                                        list.iter_mut().find(|p| p.number == fresh_pr.number)
-                                    {
-                                        *slot = fresh_pr.clone();
-                                    }
-                                }
-                                Some(fresh_pr)
-                            }
-                            Err(_) => None,
-                        }
-                    } else {
-                        None
-                    };
-                    let effective_pr = refreshed_pr.as_ref().unwrap_or(pr);
-                    let issue_comments = if in_bg {
-                        self.cached_reviews_and_comments(repo_url, pr.number).await.1
-                    } else {
-                        self.fetch_pr_issue_comments_cached(repo_url, pr.number)
-                            .await
-                    };
-                    let entry = build_authored_review_entry_with_comments(
-                        repo_url,
-                        effective_pr,
-                        &reviews,
-                        &issue_comments,
-                    );
-                    if !entry.assignments.is_empty() {
                         seen_authored_prs.insert(pr_key);
                         next_authored.push(entry);
-                    } else if in_bg {
-                        if let Some(prev) = prev_authored_map.get(&pr_key) {
-                            seen_authored_prs.insert(pr_key);
-                            next_authored.push(prev.clone());
-                        }
                     }
+                }
+                if author_id == github_id {
                     continue;
                 }
 
@@ -707,6 +693,8 @@ impl GithubReviewPoller {
 
         self.reconcile_missing_authored_prs(
             in_bg,
+            now_ms,
+            &tracked_authored_map,
             &prev_authored_snapshot,
             &prev_authored_map,
             &mut seen_authored_prs,
@@ -721,6 +709,16 @@ impl GithubReviewPoller {
         } else if last_error.is_none() {
             self.reconcile_dropped_requested_prs(current_requested_prs, &github_id)
                 .await;
+        }
+
+        // Preserve any concurrent optimistic author mutations (Request / Re-request / Cancel)
+        // that arrived while this poll cycle was executing network I/O.
+        {
+            let mut opt_guard = self.recent_optimistic_authored.write().await;
+            if self.authored_mutation_gen.load(Ordering::Acquire) != cycle_start_gen {
+                merge_concurrent_optimistic_authored(&mut next_authored, &opt_guard, cycle_start_gen);
+            }
+            opt_guard.retain(|_, (g, _)| *g > cycle_start_gen);
         }
 
         next_authored.sort_by(|a, b| b.request.updated_ms.cmp(&a.request.updated_ms));
@@ -778,68 +776,5 @@ impl GithubReviewPoller {
             }
         }
         base_interval
-    }
-
-    #[cfg(not(test))]
-    pub(crate) async fn fetch_pr_issue_comments_cached(
-        &self,
-        repo_url: &str,
-        pr_number: u64,
-    ) -> Vec<GhRestIssueComment> {
-        let key = (repo_url.to_ascii_lowercase(), pr_number);
-        let bypass_etag = {
-            let guard = self.issue_comments_cache.read().await;
-            guard.len_of(&key).map(|n| n >= 100).unwrap_or(false)
-        };
-        match self
-            .api
-            .fetch_pr_issue_comments_with_etag(repo_url, pr_number, !bypass_etag)
-            .await
-        {
-            Ok(EtagFetch::Modified(list)) => {
-                let evicted = {
-                    let mut cache = self.issue_comments_cache.write().await;
-                    cache.insert(key, list.clone())
-                };
-                if !evicted.is_empty() {
-                    clear_etags_for_evicted_issue_comments(&self.api, &evicted);
-                }
-                list
-            }
-            Ok(EtagFetch::NotModified) => {
-                if let Some(cached) = self.issue_comments_cache.write().await.get(&key) {
-                    return cached;
-                }
-                // Rare race: ETag survived while cache was evicted -> clear ETag and fetch fresh once
-                if let Some(url) =
-                    crate::team::github_api::pr_issue_comments_endpoint_url(repo_url, pr_number)
-                {
-                    self.api.clear_etag_for_url(&url);
-                }
-                match self
-                    .api
-                    .fetch_pr_issue_comments_with_etag(repo_url, pr_number, false)
-                    .await
-                {
-                    Ok(EtagFetch::Modified(list)) => {
-                        let evicted = {
-                            let mut cache = self.issue_comments_cache.write().await;
-                            cache.insert(key, list.clone())
-                        };
-                        if !evicted.is_empty() {
-                            clear_etags_for_evicted_issue_comments(&self.api, &evicted);
-                        }
-                        list
-                    }
-                    _ => Vec::new(),
-                }
-            }
-            Err(_) => self
-                .issue_comments_cache
-                .write()
-                .await
-                .get(&key)
-                .unwrap_or_default(),
-        }
     }
 }

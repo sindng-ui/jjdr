@@ -1,0 +1,63 @@
+=== Gemini CLI 조기 완료/차단 오탐 수정 검증 결과 (2026-12-14) ===
+
+1. Rust 백엔드 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - 결과: PASS (261 passed; 0 failed; 0 ignored; finished in 28.11s)
+   - 신규 테스트 포함:
+     - `gemini::title::tests` (3 TC): OSC 0 `✦`/`⏲`/`✋`/`◇` 분류 및 비-Gemini 타이틀 안전 처리
+     - `gemini::state::done_gate_tests` (12 TC):
+       * `after_agent_holds_while_output_moves_and_commits_after_quiet_confirm`
+       * `after_agent_followed_by_auto_nudge_before_agent_never_flashes_done`
+       * `after_agent_with_background_process_holds_during_output_and_settles_after_6s_quiet`
+       * `osc0_working_and_silent_working_titles_veto_all_done_paths_and_self_heal_done`
+       * `shell_30s_inactivity_action_required_title_vetoes_done_without_fake_blocked`
+       * `dropped_after_agent_recovers_fast_when_title_is_ready_and_screen_quiet`
+       * `fast_turn_done_does_not_fire_on_prompt_echo_at_1_5s_and_completes_after_quiescence`
+       * `shell_hosted_gemini_stays_protected_when_foreground_switches_to_child_process`
+       * `diagnostics_report_osc0_title_signal_and_pending_done_verify_flag`
+       * (포그라운드 쉘 `! Shell awaiting input` / `⊶`/`⊷` 토글 스피너 / 보안 경고 문구 오탐 차단 포함)
+     - 기존 `state_tests.rs` (15 TC), `state_loop_tests.rs` (6 TC), `screen_tests.rs` (17 TC), `bridge_tests.rs` (4 TC), `fingerprint.rs`, `installer.rs` 전부 통과.
+
+2. 프론트엔드 단위 테스트 (`npm run test` / Vitest)
+   - 결과: PASS (74 test files / 352 tests passed; 0 failed; Duration 3.62s)
+
+3. 성능 계약 가드레일 (`npm run check:perf`)
+   - 결과: PASS (6 test files / 46 tests passed; 0 failed; Duration 1.54s)
+   - 검증 항목: 전 FE/Rust 소스 파일 900줄 이하 상한, Zero-Blur, 백그라운드/저전력 애니메이션 일시정지, Worker 증분 델타 및 구조적 공유 리컨실.
+
+4. APP_MAP 무결성 검증 (`npm run check:map`)
+   - 결과: PASS (Mapped entries: 386 | Checked in 22ms)
+   - 갱신된 APP_MAP 파일:
+     - docs/app_map/backend_gemini.md (37 lines, 7.8 KB)
+     - docs/app_map/backend_core.md (93 lines, 21.9 KB)
+     - docs/app_map/frontend_core.md (119 lines, 29.2 KB)
+     - docs/app_map/frontend_modals_viewers.md (111 lines, 20.3 KB)
+
+5. 프로덕션 타입체크 & 번들 빌드 (`npm run build` / `tsc && vite build`)
+   - 결과: PASS (0 TS errors, 3446 modules transformed, built in 17.96s)
+
+6. 수정/신규 파일 줄 수 점검 (900줄 상한 준수)
+   - src-tauri/src/gemini/title.rs: 110 lines [OK]
+   - src-tauri/src/gemini/done_gate.rs: 230 lines [OK]
+   - src-tauri/src/gemini/done_gate_tests.rs: 476 lines [OK]
+   - src-tauri/src/gemini/fingerprint.rs: 233 lines [OK]
+   - src-tauri/src/gemini/screen.rs: 565 lines [OK]
+   - src-tauri/src/gemini/mod.rs: 152 lines [OK]
+   - src-tauri/src/gemini/resolver.rs: 189 lines [OK]
+   - src-tauri/src/gemini/state.rs: 578 lines [OK]
+   - src-tauri/src/gemini/state_screen.rs: 544 lines [OK]
+   - src-tauri/src/gemini/state_native.rs: 319 lines [OK]
+   - src-tauri/src/gemini/state_tests.rs: 884 lines [OK]
+   - src-tauri/src/gemini/state_loop_tests.rs: 796 lines [OK]
+   - src-tauri/src/herdr/events.rs: 873 lines [OK]
+   - src/types/domain.ts: 790 lines [OK]
+   - src/components/modals/GeminiBridgeSettingsSection.tsx: 489 lines [OK]
+
+7. 7일 경과 플랜 문서 아카이브 (`npm run docs:archive`)
+   - Moved (7d): docs/IMPLEMENTATION_PLAN_ISSUES_FIX.md -> docs/history/IMPLEMENTATION_PLAN_ISSUES_FIX.md
+
+8. 최종 성능 셀프 점검
+   - 0-spawn 3-이벤트 훅 유지 (BeforeTool/AfterTool 미추가, 툴 호출당 PowerShell 스폰 0회)
+   - OSC 0 타이틀 이벤트는 GeminiTitleSignal 분류가 실제로 바뀔 때만 긴급 프리뷰 트리거 (스트리밍 사고 문구 변경 시 프리뷰 스팸 0)
+   - events.rs 전 구간 `terminals -> gemini_state` 락 획득 순서 일관 유지 (데드락 위험 0)
+   - remove_terminal / retain_addresses에서 pending_after_agent 포함 전 보조 맵 동시 정리 (메모리 누수 0)
+   - Settings 진단 뱃지 Zero-Blur 준수

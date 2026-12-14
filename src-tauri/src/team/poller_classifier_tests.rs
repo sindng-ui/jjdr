@@ -336,11 +336,98 @@ fn builds_authored_review_statuses_only_for_jjdr_requested_reviewers() {
 }
 
 #[test]
-fn omits_jjdr_marked_reviewer_who_was_unrequested_without_submitting_review() {
+fn retains_jjdr_marked_reviewer_with_hint_when_absent_from_github_requested_reviewers() {
     let body = upsert_jjdr_review_marker("PR", &["ghost".into()], "head999", 1_700_000_000_000);
     let pr = sample_pull("alice", &["formal_only"], "2026-12-01T11:30:00Z", "head999", Some(body));
     let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &[]);
-    assert!(entry.assignments.is_empty());
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].reviewer_id, "ghost");
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Requested);
+    assert!(
+        entry.assignments[0]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("GitHub 요청 목록에서 확인되지 않음"),
+        "Expected informative tooltip detail when absent past 180s grace window"
+    );
+}
+
+#[test]
+fn recognizes_pending_draft_review_as_requested_in_progress() {
+    let req_ms = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
+    let body = upsert_jjdr_review_marker("PR body", &["bob".into()], "head999", req_ms);
+    let pr = sample_pull("alice", &[], "2026-12-01T12:05:00Z", "head999", Some(body));
+    let reviews = vec![GhRestReview {
+        id: 101,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "PENDING".into(),
+        body: None,
+        commit_id: Some("head999".into()),
+        submitted_at: None,
+    }];
+
+    let entry = build_authored_review_entry("github.corp.com/org/app", &pr, &reviews);
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].reviewer_id, "bob");
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Requested);
+    assert_eq!(
+        entry.assignments[0].detail.as_deref(),
+        Some("Review draft in progress")
+    );
+}
+
+#[test]
+fn restores_outgoing_review_from_fallback_marker_when_pr_body_marker_stripped() {
+    use std::collections::BTreeMap;
+    use crate::store::team_settings::ReviewModelTier;
+    use crate::team::marker::JjdrReviewMarker;
+
+    let req_ms = Utc::now().timestamp_millis() - 30_000;
+    let mut rts = BTreeMap::new();
+    rts.insert("bob".into(), req_ms);
+    let mut rtiers = BTreeMap::new();
+    rtiers.insert("bob".into(), ReviewModelTier::High);
+    let fallback = JjdrReviewMarker {
+        v: 2,
+        reviewers: vec!["bob".into()],
+        sha: "head999".into(),
+        ts: req_ms,
+        reviewer_ts: rts,
+        reviewer_tiers: rtiers,
+    };
+
+    // PR body had its hidden jjdr marker stripped by `gh pr edit --body`
+    let pr = sample_pull(
+        "alice",
+        &["bob"],
+        "2026-12-01T12:05:00Z",
+        "head999",
+        Some("Updated PR description without marker".into()),
+    );
+    let entry = build_authored_review_entry_with_fallback_marker(
+        "github.corp.com/org/app",
+        &pr,
+        &[],
+        &[],
+        Some(&fallback),
+    );
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].reviewer_id, "bob");
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Requested);
+    assert_eq!(entry.assignments[0].requested_tier, Some(ReviewModelTier::High));
+    assert_eq!(entry.assignments[0].requested_at_ms, req_ms);
+    assert!(
+        entry.assignments[0]
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("본문 마커 유실로 로컬 추적 메타 복원됨")
+    );
 }
 
 #[test]

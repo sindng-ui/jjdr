@@ -122,6 +122,16 @@ pub fn api_base_url_for_host(host: &str) -> String {
     }
 }
 
+/// Canonical URL for page-1 open pulls list endpoint (shared by poller & ETag invalidation).
+pub fn open_pulls_endpoint_url(norm_repo: &str) -> Option<String> {
+    let (host, owner, repo) = split_normalized_repo(norm_repo)?;
+    let base = api_base_url_for_host(&host);
+    Some(format!(
+        "{}/repos/{}/{}/pulls?state=open&sort=updated&direction=desc&per_page=100",
+        base, owner, repo
+    ))
+}
+
 /// Canonical URL for page-1 PR reviews endpoint (used to synchronize ETag eviction with review caches).
 pub fn pr_reviews_endpoint_url(norm_repo: &str, pr_number: u64) -> Option<String> {
     let (host, owner, repo) = split_normalized_repo(norm_repo)?;

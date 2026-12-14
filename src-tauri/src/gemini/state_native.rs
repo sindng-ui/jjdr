@@ -1,7 +1,8 @@
 use crate::gemini::bridge::build_override;
-use crate::gemini::is_gemini_terminal;
 use crate::gemini::state::GeminiStateEngine;
-use crate::herdr::types::Terminal;
+use crate::gemini::title::{parse_gemini_title, GeminiTitleSignal};
+use crate::gemini::GeminiStatusSource;
+use crate::herdr::types::{Status, Terminal};
 
 impl GeminiStateEngine {
     /// Overlay synthesized Gemini status onto a `Terminal`, yielding whenever `herdr-core`
@@ -78,10 +79,96 @@ impl GeminiStateEngine {
     /// - When an unprompted `user_acked` session receives phantom native `working`/`done`/turn churn,
     ///   suppresses it cleanly and records a deduplicated diagnostic entry.
     pub fn observe_native_terminal(&mut self, term: &mut Terminal, ts: u64) {
-        if term.state != "live" || !is_gemini_terminal(term) {
+        if term.state != "live" || !self.is_tracked_gemini(term) {
             self.overlay_terminal(term);
             return;
         }
+        let addr = term.address.clone();
+        let title_sig = parse_gemini_title(&term.title);
+        let has_user_input = self.user_input_since_ack.contains_key(&addr);
+
+        if title_sig.is_busy() {
+            self.pending_hook_done.remove(&addr);
+            self.pending_screen_done.remove(&addr);
+        }
+        if title_sig == GeminiTitleSignal::Working {
+            if self.pending_after_agent.remove(&addr).is_some() {
+                let cur_turn = self
+                    .overrides
+                    .get(&addr)
+                    .map(|o| o.synthetic_turn)
+                    .unwrap_or(0)
+                    .max(term.turn);
+                self.transitions.record(
+                    &addr,
+                    ts,
+                    "title",
+                    "after_agent_cancelled",
+                    "working",
+                    "working",
+                    cur_turn,
+                    "title-working",
+                );
+            }
+            let prev_ov = self.overrides.get(&addr);
+            let prev_is_user_acked = prev_ov
+                .map(|o| matches!(o.last_event_name.as_str(), "user_acked" | "user_interrupted"))
+                .unwrap_or(false);
+            let prev_state = prev_ov.map(|o| o.status.state.as_str());
+            let should_self_heal_done = !prev_is_user_acked && prev_state == Some("done");
+            let should_enter_working =
+                has_user_input && (prev_is_user_acked || prev_state.is_none() || prev_state == Some("idle"));
+            if should_self_heal_done || should_enter_working {
+                let next_turn = prev_ov
+                    .map(|o| o.synthetic_turn)
+                    .unwrap_or(0)
+                    .max(term.turn);
+                let source = prev_ov
+                    .map(|o| o.source)
+                    .unwrap_or(GeminiStatusSource::Screen);
+                let from_state = prev_state.unwrap_or("idle").to_string();
+                let event_name = if should_self_heal_done {
+                    "title_working_recovery"
+                } else {
+                    "title_working"
+                };
+                self.worked_since_done.insert(addr.clone());
+                self.acked_screen_hashes.remove(&addr);
+                self.acked_at_ms.remove(&addr);
+                self.pending_ack_lock.remove(&addr);
+                self.user_input_since_ack.remove(&addr);
+                self.pending_screen_working.remove(&addr);
+                self.pending_done_to_working.remove(&addr);
+                let next_ov = build_override(
+                    Status {
+                        state: "working".to_string(),
+                        app: Some("gemini".to_string()),
+                        kind: None,
+                        msg: Some("Working...".to_string()),
+                        progress: None,
+                        title: None,
+                    },
+                    ts,
+                    next_turn,
+                    source,
+                    event_name,
+                );
+                self.overrides.insert(addr.clone(), next_ov);
+                self.transitions.record(
+                    &addr,
+                    ts,
+                    "title",
+                    event_name,
+                    &from_state,
+                    "working",
+                    next_turn,
+                    "osc0-title",
+                );
+                self.overlay_terminal(term);
+                return;
+            }
+        }
+
         let (is_user_ack_locked, ov_state, ov_status_ms, ov_synthetic_turn, ov_source, ov_event) = {
             let Some(ov) = self.overrides.get(&term.address) else {
                 return;

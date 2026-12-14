@@ -334,6 +334,39 @@ export const GeminiBridgeSettingsSection = React.memo(
                         >
                           {sess.state} · T{sess.turn}
                         </span>
+                        {sess.title_signal && sess.title_signal !== "unknown" && (
+                          <span
+                            className="px-1.5 py-0.2 rounded-full text-[9.5px] shrink-0"
+                            style={{
+                              background: "var(--input-bg)",
+                              color:
+                                sess.title_signal === "working"
+                                  ? "var(--run-fg)"
+                                  : sess.title_signal === "action_required"
+                                  ? "var(--action-fg)"
+                                  : "var(--ready-fg)",
+                            }}
+                            title={`OSC 0 Gemini CLI title signal: ${sess.title_signal}`}
+                          >
+                            {sess.title_signal === "working"
+                              ? "✦ working"
+                              : sess.title_signal === "action_required"
+                              ? "✋ action"
+                              : "◇ ready"}
+                          </span>
+                        )}
+                        {sess.pending_done_verify && (
+                          <span
+                            className="px-1.5 py-0.2 rounded-full text-[9.5px] shrink-0"
+                            style={{
+                              background: "rgba(245, 158, 11, 0.14)",
+                              color: "var(--warn-fg)",
+                            }}
+                            title="Verifying terminal quiescence before marking done"
+                          >
+                            verifying-quiet
+                          </span>
+                        )}
                         {sess.acked_locked && (
                           <span
                             className="text-[9.5px] shrink-0"

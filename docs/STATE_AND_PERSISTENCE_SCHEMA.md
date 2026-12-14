@@ -20,6 +20,7 @@
 | `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms`, `cleanup_stage`, `cleanup_worktree_path`, `completion_evidence: gh_and_md \| gh_only \| gh_missing` 포함) | Acked 최대 **100**, Failed 최대 **50** (`#[serde(default)]` 호환, 초과 시 아카이브 리포트 동시 삭제; 워크트리 10개 상한 시 `gh_missing` 최후순위 Evict) | `S6-3`, `S2-4` |
 | `auto_review_baseline.json` | `team/baseline.rs` | 자동 리뷰 활성화 시점 기준선(이전 수동 요청 무시용) | JSON 영속 | `S6-1`, `S6-3` |
 | `auto_review_dismissed.json` | `team/dismissed.rs` | 사용자가 숨긴 리뷰 요청 ID 목록 | 유계 FIFO 상한 | `S6-1` |
+| `authored_prs.json` | `team/authored_tracker.rs` | 내가 리뷰 요청한 Outgoing PR 영속 추적 (`repo_url`, `pr_number`, `tracked_at_ms`, `#[serde(default)]` `reviewers`/`reviewer_ts`/`reviewer_tiers`/`head_sha`) | `disk_io` 비동기 FIFO atomic 쓰기, 최대 **64건** 최신순 유지 (확정 `closed`/`merged`·`404`/`410` 또는 jjdr 전 리뷰어 취소 시에만 삭제) | `S6-1`, `S6-2` |
 | `prompted_pr_keys.json` | `team/author.rs` | Track B 이미 프롬프트한 `(repo#pr#sha)` 키 | `spawn_blocking` tmp+rename 원자적 쓰기, 최대 **500건** FIFO | `S6-4` |
 | `symbol_cache/` | `symbols/cache.rs` | 레포별 AST 심볼 바이너리 디스크 캐시 | RAM 최대 **2개 프로젝트** LRU, Worktree Delta 최대 **8개 / 500파일** | `S7-4` |
 | `report_archive/` | `team/report_archive.rs` | 완료된 자동 PR 리뷰 마크다운 리포트 아카이브 | 잡 Evict 시 연동 정리 | `S6-3` |
@@ -61,7 +62,7 @@ stateDiagram-v2
     Idle --> Running: "프롬프트 전송 / 작업 시작"
     Running --> NeedsAttention: "권한 요청 / 질문 / 에러"
     NeedsAttention --> Running: "승인 / 답장 / 자동승인"
-    Running --> Done: "턴 완료"
+    Running --> Done: "턴 완료 (Gemini: done_gate 정적 확인 + OSC 0 비활성 검증 통과 후 확정)"
     Done --> Idle: "사용자 확인 (Ack)"
     Done --> Running: "후속 프롬프트"
     Idle --> Finished: "프로세스 종료"

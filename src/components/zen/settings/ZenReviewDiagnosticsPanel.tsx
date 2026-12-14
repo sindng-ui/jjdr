@@ -53,10 +53,17 @@ const KIND_META: Record<
     fg: "var(--warn-fg)",
     border: "var(--warn-border)",
   },
+  authored_recovered: {
+    label: "Outgoing Healed",
+    bg: "var(--run-soft)",
+    fg: "var(--run-fg)",
+    border: "var(--run-border)",
+  },
 };
 
 const FILTER_OPTIONS = [
   { id: "all", label: "All" },
+  { id: "authored_recovered", label: "Outgoing Healed" },
   { id: "fallback", label: "Fallback" },
   { id: "skipped", label: "Skipped" },
   { id: "rerequested", label: "Re-Requested" },

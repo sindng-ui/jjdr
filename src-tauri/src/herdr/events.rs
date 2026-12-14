@@ -26,6 +26,7 @@ use crate::gemini::fingerprint::{
 };
 use crate::gemini::screen::analyze_gemini_screen_detailed_clean;
 use crate::gemini::state::{GeminiStateEngine, HOOK_AUTHORITY_WINDOW_MS};
+use crate::gemini::title::parse_gemini_title;
 use crate::gemini::{is_gemini_terminal, GeminiSessionDiagnostic, GeminiStatusSource};
 use crate::store::projects::PersistenceStore;
 
@@ -97,19 +98,13 @@ impl TerminalStateHub {
 
     pub fn set_auto_approve_enabled(&self, enabled: bool) -> AutoApproveStatus {
         let st = self.auto_approve.set_enabled(enabled);
-        if enabled {
-            self.auto_approve_notify.notify_one();
-            self.notify_dirty();
-        }
+        if enabled { self.auto_approve_notify.notify_one(); self.notify_dirty(); }
         st
     }
 
     pub fn set_codex_daybreak_auto_continue(&self, enabled: bool) -> AutoApproveStatus {
         let st = self.auto_approve.set_codex_daybreak_auto_continue(enabled);
-        if enabled {
-            self.auto_approve_notify.notify_one();
-            self.notify_dirty();
-        }
+        if enabled { self.auto_approve_notify.notify_one(); self.notify_dirty(); }
         st
     }
 
@@ -119,28 +114,15 @@ impl TerminalStateHub {
         st
     }
 
-    pub fn release_auto_approve_on_exit(&self) {
-        self.auto_approve.release_on_exit();
-    }
-
-    pub fn auto_approve_status(&self) -> AutoApproveStatus {
-        self.auto_approve.status()
-    }
-
-    pub fn is_auto_approve_enabled(&self) -> bool {
-        self.auto_approve.is_enabled()
-    }
-
-    pub fn is_any_auto_approve_enabled(&self) -> bool {
-        self.auto_approve.is_any_automation_enabled()
-    }
+    pub fn release_auto_approve_on_exit(&self) { self.auto_approve.release_on_exit(); }
+    pub fn auto_approve_status(&self) -> AutoApproveStatus { self.auto_approve.status() }
+    pub fn is_auto_approve_enabled(&self) -> bool { self.auto_approve.is_enabled() }
+    pub fn is_any_auto_approve_enabled(&self) -> bool { self.auto_approve.is_any_automation_enabled() }
 
     pub async fn has_pending_auto_approve_candidates(&self) -> bool {
         let perm_on = self.auto_approve.is_enabled();
         let daybreak_on = self.auto_approve.is_codex_daybreak_auto_continue_enabled();
-        if !perm_on && !daybreak_on {
-            return false;
-        }
+        if !perm_on && !daybreak_on { return false; }
         let scope = self.auto_approve.scope();
         let map = self.terminals.read().await;
         map.values().any(|t| {
@@ -150,26 +132,15 @@ impl TerminalStateHub {
     }
 
     pub fn mark_preview_force_recheck(&self, addr: &str) {
-        if let Ok(mut guard) = self.force_recheck_previews.lock() {
-            guard.insert(addr.to_string());
-        }
+        if let Ok(mut guard) = self.force_recheck_previews.lock() { guard.insert(addr.to_string()); }
     }
 
     pub fn take_preview_force_recheck(&self, addr: &str) -> bool {
-        if let Ok(mut guard) = self.force_recheck_previews.lock() {
-            guard.remove(addr)
-        } else {
-            false
-        }
+        self.force_recheck_previews.lock().map(|mut g| g.remove(addr)).unwrap_or(false)
     }
 
-    pub fn set_main_in_background(&self, in_bg: bool) {
-        self.bg_wake.set_in_background(in_bg);
-    }
-
-    pub fn is_main_in_background(&self) -> bool {
-        self.bg_wake.is_in_background()
-    }
+    pub fn set_main_in_background(&self, in_bg: bool) { self.bg_wake.set_in_background(in_bg); }
+    pub fn is_main_in_background(&self) -> bool { self.bg_wake.is_in_background() }
 
     pub async fn apply_codex_screen_fallback_clean(&self, addr: &str, clean_text: &str) {
         let now = now_ms();
@@ -286,25 +257,23 @@ impl TerminalStateHub {
         source: GeminiStatusSource,
         event_name: &str,
     ) -> Option<String> {
-        let mut map = self.terminals.write().await;
-        let mut engine = self.gemini_state.write().await;
-        let (addr, should_preview) = engine.apply_event(
-            &mut map,
-            terminal_id,
-            jjdr_addr,
-            cwd,
-            status,
-            bump_turn,
-            ts,
-            source,
-            event_name,
-        )?;
-        drop(engine);
-        drop(map);
-
-        self.dirty_terminals.write().await.insert(addr.clone());
-        self.notify_dirty();
-        if should_preview {
+        let outcome = {
+            let mut map = self.terminals.write().await;
+            let mut engine = self.gemini_state.write().await;
+            engine.apply_hook_event(
+                &mut map, terminal_id, jjdr_addr, cwd, status, bump_turn, ts, source, event_name,
+            )?
+        };
+        let addr = outcome.address;
+        if outcome.mutated_terminal {
+            self.dirty_terminals.write().await.insert(addr.clone());
+            self.notify_dirty();
+        }
+        if let Some(delay_ms) = outcome.verify_done_after_ms {
+            self.mark_preview_force_recheck(&addr);
+            self.request_preview_urgent(addr.clone());
+            self.schedule_delayed_preview(addr.clone(), delay_ms);
+        } else if outcome.should_preview {
             self.request_preview_urgent(addr.clone());
             self.schedule_delayed_preview(addr.clone(), 700);
         }
@@ -313,47 +282,39 @@ impl TerminalStateHub {
 
     /// Immediately release a Gemini `blocked` state into `working` when the user sends
     /// Approve (Enter) via card action or interactive terminal input.
-    pub async fn notify_gemini_user_approved(&self, addr: &str) {
-        let ts = now_ms();
-        let changed = {
-            let mut map = self.terminals.write().await;
-            let mut engine = self.gemini_state.write().await;
-            engine.apply_user_approval(&mut map, addr, ts)
-        };
+    async fn mark_dirty_if(&self, addr: &str, changed: bool) {
         if changed {
             self.dirty_terminals.write().await.insert(addr.to_string());
             self.notify_dirty();
         }
+    }
+
+    pub async fn notify_gemini_user_approved(&self, addr: &str) {
+        let changed = {
+            let (mut map, mut engine) = (self.terminals.write().await, self.gemini_state.write().await);
+            engine.apply_user_approval(&mut map, addr, now_ms())
+        };
+        self.mark_dirty_if(addr, changed).await;
     }
 
     /// Immediately release a Gemini `working`/`blocked` state into `idle` on user interrupt (`Ctrl+C`/Stop)
     /// or standalone `Esc` rejection, without bumping `turn` (prevents false Ready cards).
     pub async fn notify_gemini_user_interrupted(&self, addr: &str, only_if_blocked: bool) {
-        let ts = now_ms();
         let changed = {
-            let mut map = self.terminals.write().await;
-            let mut engine = self.gemini_state.write().await;
-            engine.apply_user_interrupt(&mut map, addr, ts, only_if_blocked)
+            let (mut map, mut engine) = (self.terminals.write().await, self.gemini_state.write().await);
+            engine.apply_user_interrupt(&mut map, addr, now_ms(), only_if_blocked)
         };
-        if changed {
-            self.dirty_terminals.write().await.insert(addr.to_string());
-            self.notify_dirty();
-        }
+        self.mark_dirty_if(addr, changed).await;
     }
 
     /// Immediately transition a Gemini `done` / `error` / non-working session to `idle`
     /// when the user stamps CLEARED in Zen Mode, and lock its screen hash against re-opening.
     pub async fn notify_gemini_user_acked(&self, addr: &str) {
-        let ts = now_ms();
         let changed = {
-            let mut map = self.terminals.write().await;
-            let mut engine = self.gemini_state.write().await;
-            engine.apply_user_ack(&mut map, addr, ts)
+            let (mut map, mut engine) = (self.terminals.write().await, self.gemini_state.write().await);
+            engine.apply_user_ack(&mut map, addr, now_ms())
         };
-        if changed {
-            self.dirty_terminals.write().await.insert(addr.to_string());
-            self.notify_dirty();
-        }
+        self.mark_dirty_if(addr, changed).await;
     }
 
     /// Record that the user explicitly submitted a non-empty prompt inside jjdr,
@@ -384,8 +345,13 @@ impl TerminalStateHub {
         let prev_state = {
             let map = self.terminals.read().await;
             match map.get(addr) {
-                Some(t) if t.state == "live" && is_gemini_terminal(t) => {
-                    t.status.as_ref().map(|s| s.state.clone())
+                Some(t) if t.state == "live" => {
+                    if is_gemini_terminal(t) || self.gemini_state.read().await.is_tracked_gemini(t)
+                    {
+                        t.status.as_ref().map(|s| s.state.clone())
+                    } else {
+                        return;
+                    }
                 }
                 _ => return,
             }
@@ -575,9 +541,10 @@ impl TerminalStateHub {
                                     && t.status_ms.map(|ms| now.saturating_sub(ms) < 180_000).unwrap_or(false);
                                 let idle_backoff_due = !has_preview || (sync_tick % 4 == 0);
                                 let needs_gemini_screen_check = is_live
-                                    && is_gemini_terminal(&t)
+                                    && engine.is_tracked_gemini(&t)
                                     && (is_blocked
                                         || recent_done
+                                        || engine.has_pending_done(&addr)
                                         || ((is_idle_or_none || is_done) && (!engine.has_hook_authority(&addr) || idle_backoff_due))
                                         || (!engine.has_hook_authority(&addr) && !engine.has_recent_hook(&addr, now, HOOK_AUTHORITY_WINDOW_MS)));
                                 let needs_codex_screen_check = is_live
@@ -760,16 +727,21 @@ impl TerminalStateHub {
                                 == term.status.as_ref().map(|s| (&s.state, &s.msg, &s.kind))
                     })
                     .unwrap_or(false);
-                let trigger_preview = !unchanged
-                    && matches!(
-                        kind,
-                        "created" | "status" | "turn" | "finished" | "restarted"
-                    );
+                let next_title_sig = parse_gemini_title(&term.title);
+                let title_recheck = is_gemini_terminal(&term)
+                    && next_title_sig.is_known()
+                    && map.get(&addr).is_some_and(|p| parse_gemini_title(&p.title) != next_title_sig);
+                let trigger_preview = title_recheck
+                    || (!unchanged
+                        && matches!(kind, "created" | "status" | "turn" | "finished" | "restarted"));
                 map.insert(addr.clone(), term);
                 drop(map);
                 if !unchanged {
                     self.dirty_terminals.write().await.insert(addr.clone());
                     self.notify_dirty();
+                }
+                if title_recheck {
+                    self.mark_preview_force_recheck(&addr);
                 }
                 if trigger_preview {
                     self.request_preview_urgent(addr.clone());
@@ -795,6 +767,7 @@ impl TerminalStateHub {
                 );
                 let now = now_ms();
                 let mut trigger_preview = false;
+                let mut title_recheck = false;
                 let mut got_status = false;
                 if let Some(status_val) = raw.get("status") {
                     if status_val.is_null() {
@@ -815,7 +788,13 @@ impl TerminalStateHub {
                     trigger_preview = true;
                 }
                 if let Some(title) = raw.get("title").and_then(|v| v.as_str()) {
+                    let prev_sig = parse_gemini_title(&term.title);
+                    let next_sig = parse_gemini_title(title);
                     term.title = title.to_string();
+                    if next_sig != prev_sig && next_sig.is_known() && is_gemini_terminal(term) {
+                        trigger_preview = true;
+                        title_recheck = true;
+                    }
                 }
                 if let Some(labels) = raw.get("labels").and_then(|v| v.as_object()) {
                     term.labels = labels
@@ -865,6 +844,7 @@ impl TerminalStateHub {
                 if !suppressed_noop {
                     self.dirty_terminals.write().await.insert(addr.clone());
                     self.notify_dirty();
+                    if title_recheck { self.mark_preview_force_recheck(&addr); }
                     if trigger_preview {
                         self.request_preview_urgent(addr.clone());
                         if matches!(kind, "status" | "turn" | "finished") {
