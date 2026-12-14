@@ -129,6 +129,7 @@ export const RadarAutoReviewNest = React.memo(function RadarAutoReviewNest({
               project={item.project}
               worktree={item.cell.worktree}
               sessions={item.cell.sessions}
+              autoReviewJob={item.job}
               showProjectBadge
               unreorderable
             />

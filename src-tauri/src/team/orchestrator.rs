@@ -66,6 +66,11 @@ pub struct AutoReviewOrchestrator {
     pub(crate) missing_terminal_since: Mutex<HashMap<String, Instant>>,
     /// Per-job backoff `(next_allowed_at, attempt_count)` for `idle_with_report` GitHub checks.
     pub(crate) idle_gh_check_backoff: Mutex<HashMap<String, (Instant, u32)>>,
+    /// Per-job 8-second grace timer before treating missing GitHub comments as confirmed missing
+    /// (absorbs GitHub API eventual-consistency propagation lag right after AI finishes).
+    pub(crate) comment_missing_grace: Mutex<HashMap<String, Instant>>,
+    /// Per-job counter tracking the 1-time automatic comment-post nudge sent to live AI terminals.
+    pub(crate) comment_nudge_attempts: Mutex<HashMap<String, u8>>,
     /// Serializes 10-worktree cap check + eviction so concurrent workers never exceed the cap or double-evict.
     pub(crate) worktree_cap_lock: tokio::sync::Mutex<()>,
     pub(crate) poll_wakeup: Arc<Notify>,
@@ -100,6 +105,8 @@ impl AutoReviewOrchestrator {
             trust_attempts: Mutex::new(HashMap::new()),
             missing_terminal_since: Mutex::new(HashMap::new()),
             idle_gh_check_backoff: Mutex::new(HashMap::new()),
+            comment_missing_grace: Mutex::new(HashMap::new()),
+            comment_nudge_attempts: Mutex::new(HashMap::new()),
             worktree_cap_lock: tokio::sync::Mutex::new(()),
             poll_wakeup: Arc::new(Notify::new()),
             event_tx,
@@ -426,6 +433,8 @@ impl AutoReviewOrchestrator {
             actual_tier: worker_spec.tier,
             review_started_ms: None,
             review_duration_ms: None,
+            cleanup_stage: None,
+            cleanup_worktree_path: None,
         };
 
         let claimed_for_launch = {

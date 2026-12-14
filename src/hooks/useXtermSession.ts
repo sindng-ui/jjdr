@@ -10,7 +10,10 @@ import {
   listenTermClosed,
   resizeTerminal,
 } from "../services/tauriBridge";
-import { attachTerminalV2 } from "../services/tauriAttachBridge";
+import {
+  attachTerminalV2,
+  nudgeTerminalRedraw,
+} from "../services/tauriAttachBridge";
 import { getThemePreset } from "../utils/themes";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import {
@@ -34,6 +37,11 @@ import {
   shouldAutoUpgradeFullHistory,
   STAGE1_FAST_HISTORY_LINES,
 } from "../utils/xtermStageSwitch";
+import {
+  isXtermViewportBlank,
+  recoverXtermSurface,
+  shouldAttemptBlankSelfHeal,
+} from "../utils/xtermRecovery";
 import { useXtermWriteQueue } from "./useXtermWriteQueue";
 
 export interface UseXtermSessionOptions {
@@ -124,6 +132,8 @@ export function useXtermSession(
   const pendingFitAfterImeRef = useRef(false);
   const fullHistoryRequestedForRef = useRef<string | null>(null);
   const isStage1TruncatedRef = useRef(false);
+  const deferredAttachWhileHiddenRef = useRef(false);
+  const selfHealedAddrRef = useRef<Set<string>>(new Set());
 
   const [statusText, setStatusText] = useState<string>("Ready");
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -327,15 +337,19 @@ export function useXtermSession(
         if (hasQueuedBytes()) {
           flushWriteQueue();
         }
-        if (hadHiddenOutput) {
+        if (hadHiddenOutput || activeAddressRef.current) {
           requestAnimationFrame(() => {
             if (disposed || termRef.current !== term) return;
-            try {
-              term.refresh(0, Math.max(0, term.rows - 1));
-            } catch {
-              // ignore
-            }
-            fitNow();
+            recoverXtermSurface({
+              term,
+              hostEl: containerRef.current,
+              webglAddonRef,
+              fitNow,
+              onFallbackDom: () => {
+                useSafeDomRendererRef.current = true;
+                setRendererMode("dom");
+              },
+            });
           });
         }
       }
@@ -355,6 +369,9 @@ export function useXtermSession(
         if (liveTerm && liveTerm.state === "live" && autoRetryCountRef.current < 2) {
           const attempt = ++autoRetryCountRef.current;
           const backoffMs = attempt === 1 ? 350 : 900;
+          if (attempt >= 2) {
+            pendingResetStreamRef.current = true;
+          }
           setStatusText("Reconnecting...");
           if (autoRetryTimerRef.current !== null) {
             clearTimeout(autoRetryTimerRef.current);
@@ -523,18 +540,26 @@ export function useXtermSession(
       flushWriteQueue();
     }
     if (wasHidden && !hiddenGrace) {
+      if (deferredAttachWhileHiddenRef.current && activeAddressRef.current) {
+        deferredAttachWhileHiddenRef.current = false;
+        setReconnectNonce((n) => n + 1);
+      }
       const raf = requestAnimationFrame(() => {
         if (termRef.current !== term) return;
-        try {
-          term.refresh(0, Math.max(0, term.rows - 1));
-        } catch {
-          // ignore
-        }
-        fitNow();
+        recoverXtermSurface({
+          term,
+          hostEl: containerRef.current,
+          webglAddonRef,
+          fitNow,
+          onFallbackDom: () => {
+            useSafeDomRendererRef.current = true;
+            setRendererMode("dom");
+          },
+        });
       });
       return () => cancelAnimationFrame(raf);
     }
-  }, [bgPaused, hiddenGrace, lowPowerAnims, flushWriteQueue, hasQueuedBytes, fitNow]);
+  }, [bgPaused, containerRef, hiddenGrace, lowPowerAnims, flushWriteQueue, hasQueuedBytes, fitNow]);
 
   // 2b. Explicit focus requests (single rAF + 1 fallback timer)
   useEffect(() => {
@@ -569,6 +594,7 @@ export function useXtermSession(
     }
 
     if (!attachedAddress) {
+      deferredAttachWhileHiddenRef.current = false;
       if (prevCh !== null) {
         void detachTerminal(prevCh).catch(() => {});
       }
@@ -584,6 +610,17 @@ export function useXtermSession(
       setStatusText("Standby");
       return;
     }
+
+    // Avoid attaching a brand-new stream into a 0x0 CSS-hidden grace container;
+    // resume immediately when hiddenGrace clears.
+    if (prevHiddenGraceRef.current) {
+      if (prevCh !== null) {
+        void detachTerminal(prevCh).catch(() => {});
+      }
+      deferredAttachWhileHiddenRef.current = true;
+      return;
+    }
+    deferredAttachWhileHiddenRef.current = false;
 
     const configuredHistory = normalizeAttachHistoryLines(
       useAppStore.getState().settings.terminal_attach_history_lines
@@ -612,6 +649,8 @@ export function useXtermSession(
     let cancelled = false;
     let rafAttachId: number | null = null;
     let fallbackFitTimer: ReturnType<typeof setTimeout> | null = null;
+    let blankCheckTimer: ReturnType<typeof setTimeout> | null = null;
+    let blankResetTimer: ReturnType<typeof setTimeout> | null = null;
     let receivedAnyBytes = false;
 
     const nowMs = Date.now();
@@ -697,6 +736,48 @@ export function useXtermSession(
           }, 140);
 
           revealGateRef.current?.onAttachResolved(gen, receivedAnyBytes);
+
+          // Silent zero-byte blank screen self-heal (at most once per terminal address)
+          blankCheckTimer = setTimeout(() => {
+            blankCheckTimer = null;
+            if (cancelled || gen !== attachGenRef.current) return;
+            const liveTerm = termRef.current;
+            if (!liveTerm || activeChannelRef.current !== res.channel) return;
+            const appState = useAppStore.getState();
+            const info = appState.terminals[attachedAddress];
+            const prevLines = appState.previews[attachedAddress]?.lines;
+            const hasBackendContent = Boolean(
+              (prevLines && prevLines.length > 0) ||
+                info?.status?.msg ||
+                (info?.turn ?? 0) > 0
+            );
+            const shouldHeal = shouldAttemptBlankSelfHeal({
+              isLive: info?.state === "live",
+              receivedBytes: receivedAnyBytes,
+              isViewportBlank: isXtermViewportBlank(liveTerm),
+              hasBackendContent,
+              alreadyAttempted: selfHealedAddrRef.current.has(attachedAddress),
+            });
+            if (!shouldHeal) return;
+            if (selfHealedAddrRef.current.size >= 64) {
+              selfHealedAddrRef.current.clear();
+            }
+            selfHealedAddrRef.current.add(attachedAddress);
+            void nudgeTerminalRedraw(res.channel).catch(() => {});
+            blankResetTimer = setTimeout(() => {
+              blankResetTimer = null;
+              if (cancelled || gen !== attachGenRef.current) return;
+              const curTerm = termRef.current;
+              if (
+                !receivedAnyBytes &&
+                curTerm &&
+                isXtermViewportBlank(curTerm)
+              ) {
+                pendingResetStreamRef.current = true;
+                setReconnectNonce((n) => n + 1);
+              }
+            }, 1200);
+          }, 850);
         } catch (err) {
           if (!cancelled && gen === attachGenRef.current) {
             revealGateRef.current?.showImmediately();
@@ -725,6 +806,8 @@ export function useXtermSession(
       clearTimeout(timer);
       if (rafAttachId !== null) cancelAnimationFrame(rafAttachId);
       if (fallbackFitTimer !== null) clearTimeout(fallbackFitTimer);
+      if (blankCheckTimer !== null) clearTimeout(blankCheckTimer);
+      if (blankResetTimer !== null) clearTimeout(blankResetTimer);
     };
   }, [
     attachedAddress,

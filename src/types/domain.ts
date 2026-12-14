@@ -279,6 +279,14 @@ export interface AutoReviewJob {
   actual_tier?: ReviewModelTier;
   review_started_ms?: number | null;
   review_duration_ms?: number | null;
+  cleanup_stage?:
+    | "stopping_session"
+    | "deleting_worktree"
+    | "retrying_delete"
+    | "delete_failed"
+    | string
+    | null;
+  cleanup_worktree_path?: string | null;
 }
 
 export interface PromptPreset {

@@ -301,6 +301,7 @@ pub fn run() {
             commands::attach::write_terminal_input,
             commands::attach::resize_terminal,
             commands::attach::focus_terminal,
+            commands::attach::nudge_terminal_redraw,
             commands::terminals::popout_external_terminal,
             commands::overlay::show_bg_overlay,
             commands::overlay::hide_bg_overlay,

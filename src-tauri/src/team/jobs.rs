@@ -104,6 +104,14 @@ pub struct AutoReviewJob {
     /// Verified elapsed review duration in ms (recorded on completion).
     #[serde(default)]
     pub review_duration_ms: Option<i64>,
+    /// Live cleanup stage while stopping session / deleting ephemeral worktree / retrying after lock.
+    /// Values: `"stopping_session" | "deleting_worktree" | "retrying_delete" | "delete_failed"`.
+    #[serde(default)]
+    pub cleanup_stage: Option<String>,
+    /// Worktree path currently being cleaned up or retried in the background (kept separate from
+    /// `worktree_path` so `Acked` history and `MAX_AUTO_REVIEW_WORKTREES` stay unaffected).
+    #[serde(default)]
+    pub cleanup_worktree_path: Option<String>,
 }
 
 /// Deterministic decision when an incoming GitHub review request arrives for `(repo, pr, head_sha)`.
@@ -433,7 +441,7 @@ pub fn select_worktree_eviction_targets(
         return Vec::new();
     }
     let need_evict = existing_count - allowed_existing;
-    let mut candidates: Vec<(i64, i64, String, AutoReviewJobPhase)> = jobs
+    let mut candidates: Vec<(u8, i64, i64, String, AutoReviewJobPhase)> = jobs
         .iter()
         .filter(|j| {
             exclude_request_id != Some(j.request_id.as_str())
@@ -447,7 +455,17 @@ pub fn select_worktree_eviction_targets(
                     .unwrap_or(false)
         })
         .map(|j| {
+            // Preserve `gh_missing` worktrees (unposted review comments) as last-resort eviction
+            // candidates so already-posted `ReadyForAck` worktrees are always cleaned up first.
+            let priority_rank = if j.phase == AutoReviewJobPhase::Failed
+                && j.completion_evidence.as_deref() == Some("gh_missing")
+            {
+                1u8
+            } else {
+                0u8
+            };
             (
+                priority_rank,
                 j.updated_ms.max(j.created_ms),
                 j.created_ms,
                 j.request_id.clone(),
@@ -455,11 +473,16 @@ pub fn select_worktree_eviction_targets(
             )
         })
         .collect();
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    candidates.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
     candidates
         .into_iter()
         .take(need_evict)
-        .map(|(_, _, id, phase)| (id, phase))
+        .map(|(_, _, _, id, phase)| (id, phase))
         .collect()
 }
 

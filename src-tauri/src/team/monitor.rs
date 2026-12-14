@@ -25,8 +25,8 @@ use crate::team::comment_footer::{
 #[cfg(not(test))]
 use crate::team::completion::{
     classify_terminal_outcome, compute_idle_gh_backoff_secs, find_latest_gh_issue_comment_evidence,
-    find_latest_gh_review_evidence, TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS,
-    ZOMBIE_MISSING_TERMINAL_SECS,
+    find_latest_gh_review_evidence, has_pending_draft_review, TerminalCompletionOutcome,
+    MIN_LIVE_DONE_AGE_MS, ZOMBIE_MISSING_TERMINAL_SECS,
 };
 #[cfg(not(test))]
 use crate::team::github_api::{parse_rfc3339_ms, EtagFetch};
@@ -44,7 +44,10 @@ use crate::team::reject::{
 use crate::team::report_archive::report_file_is_substantive_async;
 
 #[cfg(not(test))]
-enum MatchedGhEvidence {
+const COMMENT_MISSING_GRACE_SECS: u64 = 8;
+
+#[cfg(not(test))]
+pub(crate) enum MatchedGhEvidence {
     Review {
         id: u64,
         body: String,
@@ -55,6 +58,12 @@ enum MatchedGhEvidence {
         body: String,
         timestamp_ms: Option<i64>,
     },
+}
+
+#[cfg(not(test))]
+pub(crate) struct GhEvidenceProbe {
+    pub(crate) matched: Option<MatchedGhEvidence>,
+    pub(crate) has_pending_draft: bool,
 }
 
 #[cfg(not(test))]
@@ -113,15 +122,19 @@ impl AutoReviewOrchestrator {
                     }
                     let report_ok =
                         report_file_is_substantive_async(job.report_path.as_deref()).await;
-                    let matched_gh = self.check_github_review_evidence(&job, &team).await;
-                    let gh_ok = matched_gh.is_some();
-                    if report_ok || gh_ok {
-                        let evidence = match (gh_ok, report_ok) {
-                            (true, true) => "gh_and_md",
-                            (true, false) => "gh_only",
-                            (false, true) => "md_only",
-                            (false, false) => unreachable!(),
-                        };
+                    let probe = match self.check_github_review_evidence(&job, &team).await {
+                        Ok(p) => p,
+                        Err(api_err) => {
+                            warn!(
+                                "Zombie terminal GitHub evidence check failed for PR #{} ({}): {}",
+                                job.pr_number, job.request_id, api_err
+                            );
+                            continue;
+                        }
+                    };
+                    let gh_ok = probe.matched.is_some();
+                    if gh_ok {
+                        let evidence = if report_ok { "gh_and_md" } else { "gh_only" };
                         info!(
                             "Recovered missing terminal for PR #{} ({}) with verified evidence={}",
                             job.pr_number, job.request_id, evidence
@@ -132,7 +145,7 @@ impl AutoReviewOrchestrator {
                             &job.repo_url,
                             job.pr_number,
                             evidence,
-                            Some("터미널 연결 유실 후 리뷰 산출물 확인되어 완료 복구".to_string()),
+                            Some("터미널 연결 유실 후 GitHub 코멘트 확인되어 완료 복구".to_string()),
                         );
                         self.mark_job_verified_complete(
                             app,
@@ -140,10 +153,28 @@ impl AutoReviewOrchestrator {
                             evidence,
                             false,
                             None,
-                            matched_gh,
+                            probe.matched,
                             &team,
                         )
                         .await;
+                    } else if report_ok {
+                        let mut msg = "터미널 연결이 유실되었으며 로컬 리포트는 있으나 GitHub PR 코멘트가 등록되지 않았습니다.".to_string();
+                        if probe.has_pending_draft {
+                            msg.push_str(" (GitHub에 미제출 PENDING 드래프트 리뷰가 남아있습니다 — Submit 필요)");
+                        }
+                        self.diagnostics.record(
+                            "monitor",
+                            "failed",
+                            &job.repo_url,
+                            job.pr_number,
+                            if probe.has_pending_draft {
+                                "pending_draft_not_submitted"
+                            } else {
+                                "gh_comment_missing"
+                            },
+                            Some(msg.clone()),
+                        );
+                        self.fail_job_comment_missing(app, &job, msg).await;
                     } else {
                         let msg =
                             "리뷰 터미널 세션 연결이 유실되었습니다 (산출물 없음).".to_string();
@@ -256,9 +287,9 @@ impl AutoReviewOrchestrator {
             }
 
             // Back off uncached GitHub evidence checks when the terminal is merely `idle`
-            // with a local report (prevents 2s poll loop from burning GitHub API rate limits).
+            // with a local report OR after a transient GitHub API error.
             let is_idle_report_probe = idle_with_report && !is_finished && status_state == "idle";
-            if is_idle_report_probe {
+            {
                 let now_inst = Instant::now();
                 let should_skip = self
                     .idle_gh_check_backoff
@@ -273,8 +304,28 @@ impl AutoReviewOrchestrator {
             }
 
             // One-shot GitHub verification ONLY at completion transition (zero cost while running)
-            let matched_gh = self.check_github_review_evidence(&job, &team).await;
-            let gh_ok = matched_gh.is_some();
+            let probe = match self.check_github_review_evidence(&job, &team).await {
+                Ok(p) => p,
+                Err(api_err) => {
+                    warn!(
+                        "GitHub evidence check error for PR #{} ({}): {} — backing off",
+                        job.pr_number, job.request_id, api_err
+                    );
+                    if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+                        if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                            map.clear();
+                        }
+                        let attempts = map.get(&job.request_id).map(|(_, a)| *a).unwrap_or(0) + 1;
+                        let delay_secs = compute_idle_gh_backoff_secs(attempts);
+                        map.insert(
+                            job.request_id.clone(),
+                            (Instant::now() + Duration::from_secs(delay_secs), attempts),
+                        );
+                    }
+                    continue;
+                }
+            };
+            let gh_ok = probe.matched.is_some();
             if is_idle_report_probe {
                 if gh_ok {
                     if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
@@ -294,7 +345,7 @@ impl AutoReviewOrchestrator {
                         "gh_and_md",
                         true,
                         None,
-                        matched_gh,
+                        probe.matched,
                         &team,
                     )
                     .await;
@@ -346,10 +397,134 @@ impl AutoReviewOrchestrator {
                         evidence,
                         allow_immediate_ack,
                         warning,
-                        matched_gh,
+                        probe.matched,
                         &team,
                     )
                     .await;
+                }
+                TerminalCompletionOutcome::CommentMissing {
+                    has_local_report,
+                    reason,
+                } => {
+                    // 8-second grace window absorbs GitHub API propagation lag before nudging/failing
+                    let grace_elapsed = self
+                        .comment_missing_grace
+                        .lock()
+                        .ok()
+                        .map(|mut map| {
+                            if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                                map.clear();
+                            }
+                            let first_seen = map
+                                .entry(job.request_id.clone())
+                                .or_insert_with(Instant::now);
+                            first_seen.elapsed() >= Duration::from_secs(COMMENT_MISSING_GRACE_SECS)
+                        })
+                        .unwrap_or(true);
+                    if !grace_elapsed {
+                        continue;
+                    }
+
+                    // Extra Proposal #1: 1-time automatic nudge when live terminal wrote local report
+                    // but forgot to post the GitHub comment.
+                    let nudge_count = self
+                        .comment_nudge_attempts
+                        .lock()
+                        .ok()
+                        .and_then(|map| map.get(&job.request_id).copied())
+                        .unwrap_or(0);
+                    if !is_finished && has_local_report && nudge_count == 0 {
+                        if let Ok(mut map) = self.comment_nudge_attempts.lock() {
+                            if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                                map.clear();
+                            }
+                            map.insert(job.request_id.clone(), 1);
+                        }
+                        if let Ok(mut map) = self.comment_missing_grace.lock() {
+                            map.remove(&job.request_id);
+                        }
+                        let report_hint = job
+                            .report_path
+                            .as_deref()
+                            .unwrap_or(".jjdr-review/report.md");
+                        let nudge_prompt = if probe.has_pending_draft {
+                            format!(
+                                "PR #{}에 미제출(PENDING) 드래프트 리뷰가 남아있습니다. 작성된 리뷰({})를 지금 GitHub PR #{}에 최종 Submit(등록)해 주세요.",
+                                job.pr_number, report_hint, job.pr_number
+                            )
+                        } else {
+                            format!(
+                                "로컬 리뷰 리포트({})는 작성되었지만 GitHub PR #{}에 아직 리뷰 코멘트가 등록되지 않았습니다. 작성된 리뷰 내용을 지금 GitHub PR #{}에 등록해 주세요.",
+                                report_hint, job.pr_number, job.pr_number
+                            )
+                        };
+                        info!(
+                            "Auto-nudging live auto-review terminal {} for PR #{} to post missing GitHub comment",
+                            addr, job.pr_number
+                        );
+                        let _ = self
+                            .herdr
+                            .call(
+                                "terminal.send",
+                                json!({
+                                    "terminal": addr,
+                                    "text": nudge_prompt,
+                                    "force": true
+                                }),
+                            )
+                            .await;
+                        tokio::time::sleep(Duration::from_millis(140)).await;
+                        let _ = self
+                            .herdr
+                            .call(
+                                "terminal.keys",
+                                json!({
+                                    "terminal": addr,
+                                    "keys": ["enter"]
+                                }),
+                            )
+                            .await;
+                        self.hub.notify_gemini_user_prompt_submitted(addr).await;
+                        self.hub.notify_codex_user_input(addr).await;
+                        self.diagnostics.record(
+                            "monitor",
+                            "comment_nudge",
+                            &job.repo_url,
+                            job.pr_number,
+                            if probe.has_pending_draft {
+                                "auto_nudge_submit_pending_draft"
+                            } else {
+                                "auto_nudge_post_comment"
+                            },
+                            Some("로컬 리포트 확인됨 — GitHub 코멘트 등록 자동 1회 넛지 전송".to_string()),
+                        );
+                        continue;
+                    }
+
+                    // Confirmed missing: NEVER transition to Completed and NEVER delete worktree!
+                    let mut full_reason = reason;
+                    if probe.has_pending_draft {
+                        full_reason.push_str(
+                            " (GitHub에 미제출 PENDING 드래프트 리뷰가 남아있습니다 — Submit 필요)",
+                        );
+                    }
+                    warn!(
+                        "Auto-review PR #{} ({}) did not post a GitHub comment — preserving worktree as gh_missing: {}",
+                        job.pr_number, job.request_id, full_reason
+                    );
+                    self.diagnostics.record(
+                        "monitor",
+                        "failed",
+                        &job.repo_url,
+                        job.pr_number,
+                        if probe.has_pending_draft {
+                            "pending_draft_not_submitted"
+                        } else {
+                            "gh_comment_missing"
+                        },
+                        Some(full_reason.clone()),
+                    );
+                    self.fail_job_comment_missing(app, &job, full_reason).await;
                 }
                 TerminalCompletionOutcome::Failed { reason } => {
                     if !report_ok
@@ -395,46 +570,91 @@ impl AutoReviewOrchestrator {
         }
     }
 
-    async fn check_github_review_evidence(
+    pub(crate) async fn check_github_review_evidence(
         &self,
         job: &AutoReviewJob,
         team: &crate::store::team_settings::TeamOrchestrationSettings,
-    ) -> Option<MatchedGhEvidence> {
-        let my_id = self.resolve_effective_github_id(team).await?;
+    ) -> Result<GhEvidenceProbe, String> {
+        let Some(my_id) = self.resolve_effective_github_id(team).await else {
+            return Err("GitHub ID not resolved".to_string());
+        };
         let since_ms = job.created_ms;
+        let mut has_pending_draft = false;
+        let mut reviews_err: Option<String> = None;
 
-        if let Ok(EtagFetch::Modified(reviews)) = self
+        match self
             .api
             .fetch_pr_reviews_with_etag(&job.repo_url, job.pr_number, false)
             .await
         {
-            if let Some(rev) =
-                find_latest_gh_review_evidence(&reviews, &my_id, &job.head_sha, since_ms)
-            {
-                return Some(MatchedGhEvidence::Review {
-                    id: rev.id,
-                    body: rev.body.clone().unwrap_or_default(),
-                    timestamp_ms: rev.submitted_at.as_deref().and_then(parse_rfc3339_ms),
-                });
+            Ok(EtagFetch::Modified(reviews)) => {
+                has_pending_draft = has_pending_draft_review(&reviews, &my_id);
+                if let Some(rev) =
+                    find_latest_gh_review_evidence(&reviews, &my_id, &job.head_sha, since_ms)
+                {
+                    return Ok(GhEvidenceProbe {
+                        matched: Some(MatchedGhEvidence::Review {
+                            id: rev.id,
+                            body: rev.body.clone().unwrap_or_default(),
+                            timestamp_ms: rev.submitted_at.as_deref().and_then(parse_rfc3339_ms),
+                        }),
+                        has_pending_draft,
+                    });
+                }
+            }
+            Ok(EtagFetch::NotModified) => {}
+            Err(err) => {
+                reviews_err = Some(err);
             }
         }
 
-        if let Ok(comments) = self
-            .api
-            .fetch_pr_issue_comments(&job.repo_url, job.pr_number)
-            .await
+        // Use `?since=` filter so even large PRs with 300+ older comments detect freshly posted
+        // review comments in a single GitHub API request.
+        let floor_ms = since_ms.saturating_sub(15_000);
+        let comments_res = if let Some(dt) = chrono::DateTime::<Utc>::from_timestamp_millis(floor_ms)
         {
-            if let Some(cmt) = find_latest_gh_issue_comment_evidence(&comments, &my_id, since_ms) {
-                return Some(MatchedGhEvidence::IssueComment {
-                    id: cmt.id,
-                    body: cmt.body.clone().unwrap_or_default(),
-                    timestamp_ms: parse_rfc3339_ms(&cmt.updated_at)
-                        .or_else(|| parse_rfc3339_ms(&cmt.created_at)),
-                });
+            let since_rfc = dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            self.api
+                .fetch_pr_issue_comments_since(&job.repo_url, job.pr_number, &since_rfc)
+                .await
+        } else {
+            self.api
+                .fetch_pr_issue_comments(&job.repo_url, job.pr_number)
+                .await
+        };
+
+        match comments_res {
+            Ok(comments) => {
+                if let Some(cmt) = find_latest_gh_issue_comment_evidence(&comments, &my_id, since_ms)
+                {
+                    return Ok(GhEvidenceProbe {
+                        matched: Some(MatchedGhEvidence::IssueComment {
+                            id: cmt.id,
+                            body: cmt.body.clone().unwrap_or_default(),
+                            timestamp_ms: parse_rfc3339_ms(&cmt.updated_at)
+                                .or_else(|| parse_rfc3339_ms(&cmt.created_at)),
+                        }),
+                        has_pending_draft,
+                    });
+                }
+                if let Some(err) = reviews_err {
+                    // Reviews API failed while comments had no match -> propagate transient API error
+                    return Err(err);
+                }
+                Ok(GhEvidenceProbe {
+                    matched: None,
+                    has_pending_draft,
+                })
+            }
+            Err(cmt_err) => {
+                if reviews_err.is_some() {
+                    Err(cmt_err)
+                } else {
+                    // Reviews API succeeded (no match), comments API failed -> propagate transient error
+                    Err(cmt_err)
+                }
             }
         }
-
-        None
     }
 
     async fn attach_duration_footer_best_effort(
@@ -508,6 +728,12 @@ impl AutoReviewOrchestrator {
         if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
             map.remove(&job.request_id);
         }
+        if let Ok(mut map) = self.comment_missing_grace.lock() {
+            map.remove(&job.request_id);
+        }
+        if let Ok(mut map) = self.comment_nudge_attempts.lock() {
+            map.remove(&job.request_id);
+        }
 
         let now_ms = Utc::now().timestamp_millis();
         let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
@@ -534,7 +760,7 @@ impl AutoReviewOrchestrator {
             .await;
 
         if allow_immediate_ack && team.ack_teardown_mode == "immediate" {
-            self.ack_job(app, &updated.request_id).await;
+            let _ = self.ack_job(app, &updated.request_id).await;
         } else {
             self.trigger_dispatch_next_queued(app);
         }

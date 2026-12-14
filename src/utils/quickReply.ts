@@ -3,6 +3,7 @@ import { isPermissionApprovalPending } from "../workers/dashboardLogic";
 import { sendTerminalKeys, sendTerminalText } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
+import { isCodexTerminalInfo } from "./xtermImeBridge";
 export { extractLiveActivityDigest } from "./liveDigest";
 
 export type SmartReplyChipKind =
@@ -139,8 +140,11 @@ export async function dispatchQuickReply(
   const clean = text?.replace(/\r\n/g, "\n").trim() ?? "";
 
   if (clean.length > 0) {
+    const liveTerm = useAppStore.getState().terminals[address];
+    const submitDelayMs =
+      isCodexTerminalInfo(liveTerm) || clean.length > 200 ? 140 : 90;
     await sendTerminalText(address, clean, true);
-    await new Promise<void>((resolve) => setTimeout(resolve, 90));
+    await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
     await sendTerminalKeys(address, ["enter"]);
   } else if (keys && keys.length > 0) {
     await sendTerminalKeys(address, keys);

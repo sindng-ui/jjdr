@@ -102,4 +102,20 @@ describe("createXtermRevealGate", () => {
     vi.advanceTimersByTime(1 + 16);
     expect(events).toEqual(["hide", "hide", "beforeReveal", "show"]);
   });
+
+  it("reveals via 120ms watchdog even if requestAnimationFrame never fires (background throttle)", () => {
+    const { gate, events } = setup({
+      scheduleRaf: () => 999,
+      cancelRaf: () => {},
+    });
+    gate.beginSwitch(5);
+    gate.onBytesQueued(5);
+    gate.onWriteParsed(5, false);
+
+    vi.advanceTimersByTime(60);
+    expect(events).toEqual(["hide", "beforeReveal"]);
+
+    vi.advanceTimersByTime(120);
+    expect(events).toEqual(["hide", "beforeReveal", "show"]);
+  });
 });

@@ -81,4 +81,30 @@ describe("createTerminalInputQueue", () => {
     expect(sent).toEqual(["첫", "째"]);
     queue.dispose();
   });
+
+  it("applies getSubmitGapMs delay only when requested (e.g. Codex PasteBurst guard)", async () => {
+    const sent: string[] = [];
+    const queue = createTerminalInputQueue(
+      (_ch, data) => {
+        sent.push(data);
+        return Promise.resolve();
+      },
+      {
+        getSubmitGapMs: (_ch, prev, next) =>
+          next === "\r" && prev.startsWith("\x1b[200~") ? 30 : 0,
+      }
+    );
+
+    queue.enqueue(1, "\x1b[200~hello\x1b[201~");
+    queue.enqueue(1, "\r");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Paste sent immediately, Enter held for 30ms gap
+    expect(sent).toEqual(["\x1b[200~hello\x1b[201~"]);
+
+    await new Promise((r) => setTimeout(r, 45));
+    expect(sent).toEqual(["\x1b[200~hello\x1b[201~", "\r"]);
+    queue.dispose();
+  });
 });

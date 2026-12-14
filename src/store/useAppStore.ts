@@ -47,6 +47,7 @@ import {
   isSameTeamSnapshot,
   normalizeAppSettings,
   normalizeWorktreeMetaEntry,
+  omitRecordKey,
 } from "./appStoreHelpers";
 
 export { DEFAULT_PROMPT_PRESETS };
@@ -75,6 +76,7 @@ interface AppStoreState {
   autoMissionByWorktree: Record<string, AutoMissionInfo>;
   worktreeOrderByProject: Record<string, string[]>;
   removingWorktreePaths: Record<string, true>;
+  ackingAutoReviewPaths: Record<string, number>;
   computed: DashboardWorkerResult;
   /** Rotates ONLY on structural `setComputed` changes; stays identical on `preview_delta` / `elapsed_delta` ticks so `WeakMap` caches hit 100% O(1). */
   computedStructureToken: object;
@@ -113,6 +115,9 @@ interface AppStoreState {
     normPaths: string[],
     worktreesByProject: Record<string, WorktreeInfo[]>
   ) => void;
+  markAutoReviewAcking: (normWorktreePath: string) => void;
+  clearAutoReviewAcking: (normWorktreePath: string) => void;
+  removeWorktreeByPath: (projectId: string, normWorktreePath: string) => void;
   setTemplates: (templates: TemplateInfo[]) => void;
   setSettings: (settings: AppSettings) => void;
   setHydratedData: (data: {
@@ -167,6 +172,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   autoMissionByWorktree: {},
   worktreeOrderByProject: {},
   removingWorktreePaths: {},
+  ackingAutoReviewPaths: {},
   computed: EMPTY_COMPUTED,
   computedStructureToken: {},
   teamSnapshot: null,
@@ -529,26 +535,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   finishWorktreeRemoving: (projectId, normWorktreePath, latestWorktrees) => {
     useUiStore.getState().clearWorktreesExiting([normWorktreePath]);
     set((state) => {
-      const nextRemoving = { ...state.removingWorktreePaths };
-      delete nextRemoving[normWorktreePath];
-
-      let nextAutoMission = state.autoMissionByWorktree;
-      if (normWorktreePath in state.autoMissionByWorktree) {
-        nextAutoMission = { ...state.autoMissionByWorktree };
-        delete nextAutoMission[normWorktreePath];
-      }
-
-      let nextLastAgent = state.lastAgentByWorktree;
-      if (normWorktreePath in state.lastAgentByWorktree) {
-        nextLastAgent = { ...state.lastAgentByWorktree };
-        delete nextLastAgent[normWorktreePath];
-      }
-
-      let nextWorktreeMeta = state.worktreeMeta;
-      if (normWorktreePath in state.worktreeMeta) {
-        nextWorktreeMeta = { ...state.worktreeMeta };
-        delete nextWorktreeMeta[normWorktreePath];
-      }
+      const nextRemoving = omitRecordKey(state.removingWorktreePaths, normWorktreePath);
+      const nextAutoMission = omitRecordKey(state.autoMissionByWorktree, normWorktreePath);
+      const nextLastAgent = omitRecordKey(state.lastAgentByWorktree, normWorktreePath);
+      const nextWorktreeMeta = omitRecordKey(state.worktreeMeta, normWorktreePath);
 
       if (!latestWorktrees) {
         return {
@@ -573,6 +563,35 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       };
     });
   },
+  markAutoReviewAcking: (normWorktreePath) =>
+    set((state) => ({
+      ackingAutoReviewPaths: capRecordEntries(
+        { ...state.ackingAutoReviewPaths, [normWorktreePath]: Date.now() },
+        64
+      ),
+    })),
+  clearAutoReviewAcking: (normWorktreePath) =>
+    set((state) => {
+      const next = omitRecordKey(state.ackingAutoReviewPaths, normWorktreePath);
+      return next === state.ackingAutoReviewPaths
+        ? state
+        : { ackingAutoReviewPaths: next };
+    }),
+  removeWorktreeByPath: (projectId, normWorktreePath) =>
+    set((state) => {
+      const curList = state.worktreesByProject[projectId];
+      const nextList = curList
+        ? curList.filter((w) => normalizePath(w.path) !== normWorktreePath)
+        : curList;
+      return {
+        ackingAutoReviewPaths: omitRecordKey(state.ackingAutoReviewPaths, normWorktreePath),
+        worktreeMeta: omitRecordKey(state.worktreeMeta, normWorktreePath),
+        worktreesByProject:
+          curList && nextList && nextList.length !== curList.length
+            ? { ...state.worktreesByProject, [projectId]: nextList }
+            : state.worktreesByProject,
+      };
+    }),
   setTemplates: (templates) => set({ templates }),
   setTeamSnapshot: (teamSnapshot) =>
     set((state) =>

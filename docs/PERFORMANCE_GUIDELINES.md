@@ -109,7 +109,9 @@
 - [ ] 틱 타이머(`nowMs`)나 스트리밍 배열(`byBucket.running`)이 무관한 `useMemo`/Canvas/하위 `React.memo`를 주기적으로 깨우지 않으며, 상위 파싱 결과를 하위 카드에서 중복 계산하지 않는가?
 - [ ] `backdrop-blur` / `backdrop-filter` / `filter: blur()` / Tailwind `blur-*`가 없는가?
 - [ ] 무한 CSS/Tailwind 애니메이션이 `data-jjdr-idle="true"` 일시정지 규칙에 포함되었는가?
-- [ ] 무거운 뷰어는 `React.lazy`로 분리됐고 Rust 블로킹 I/O는 `spawn_blocking`으로 격리됐는가?
+- [ ] 무거운 뷰어는 `React.lazy`로 분리됐고 지연 모달별 독립 `<Suspense>` 경계를 두었으며, Rust 블로킹 I/O는 `spawn_blocking`·타임아웃·`kill_on_drop(true)`로 격리됐는가?
+- [ ] 한 번의 키 입력/클릭에서 여러 Zustand `set()`을 연달아 호출하지 않고 단일 원자 배치(`selectCardAndAttach` 등)로 처리하며, Keep-Alive 숨김 DOM을 피하기 위해 `[data-jjdr-view-active="true"]` 스코핑과 `behavior: "auto"`를 사용하는가?
+- [ ] `useSyncExternalStore` 비활성 분기가 매 호출 새 값(`Date.now()` 등) 대신 상수 스냅샷(`() => 0`)을 반환하며, 1회성 훅과 언마운트 경로에서 모든 타이머·`rAF`·구독을 해제하는가?
 - [ ] 수정 후 `npm run check:perf`, `npm run test`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `npm run check:map`이 모두 통과하는가?
 
 
@@ -117,7 +119,7 @@
 
 ## 2026-12-10 ADE-Zero-Impact & Code-Intel/Team Hardening Rules
 
-- **ADE-Zero-Impact 격리 불변식**: 상시 활성 ADE 표면(`src/components/{zen,radar,queue,rail,terminal}/`)은 `tauriSymbolSearchBridge`, `CodeViewerModal`, `QuickFileModal`, `WorkspaceSearchModal`, `ShortcutGuideModal`을 정적 `import`할 수 없다(`performanceContracts.test.ts` 자동 검증).
+- **ADE-Zero-Impact 격리 불변식**: 상시 활성 ADE 표면(`src/components/{zen,board,attention,rail,terminal}/`)은 `tauriSymbolSearchBridge`, `CodeViewerModal`, `QuickFileModal`, `WorkspaceSearchModal`, `ShortcutGuideModal`을 정적 `import`할 수 없다(`performanceContracts.test.ts` 자동 검증).
 - **심볼 인덱스 유휴 자동 해제**: `SymbolIndexStore`는 5분 주기 백그라운드 청소기(`lib.rs`)로 15분 미사용 프로젝트 인덱스를 RAM에서 자동 evict한다(비어 있을 시 0-cost 즉시 반환).
 - **공유 Foreground 전용 타이머**: `useRelativeTimeTick`은 컴포넌트별 `setInterval` 대신 참조 카운팅 단일 60초 타이머(`useSyncExternalStore`)를 공유하며 `mainInBackground`/`document.hidden` 시 자동 정지한다.
 - **Rust Git 비동기 세마포어 강제**: `src-tauri/src/commands/` 및 `src-tauri/src/symbols/` 내 동기 `std::process::Command::new("git")` 호출을 금지하고 `run_git_with_semaphore`를 사용한다(`performanceContracts.test.ts` 자동 검증).
@@ -125,11 +127,14 @@
 
 ---
 
-## 8. 전 시나리오 성능 하드닝 (2026-12-14 추가)
+## 2026-12-14 전 시나리오 성능 하드닝 교훈 (Full-Scenario Hardening)
 
 - **2-Stage 즉시 터미널 전환 (`xtermStageSwitch.ts`, `attach_mgr.rs`, `commands/attach.rs`)**: 단독/동일 워크트리 탭 전환은 0ms, 140ms 내 고속 카드 연타 시에만 55ms 디바운스를 적용한다. Stage 1은 350줄 히스토리를 단일 IPC(`prev_channel` 동기 detach+attach, `12ms` 초기 버스트)로 즉시 표시하며, 일반 버퍼 상단 스크롤 또는 헤더 `[전체 히스토리]` 클릭 시 Stage 2 전체 히스토리로 업그레이드한다. `primary`/`split` 슬롯은 독립 세대 토큰으로 상호 취소를 방지한다.
 - **Radar / Queue Keep-Alive (`App.tsx`, `useActiveStoreValue.ts`)**: 최초 방문 후 `display: contents` / `hidden` + `data-jjdr-view-active="true"`로 DOM을 유지해 `Ctrl+1/2` 뷰 전환 시 0ms 복귀를 보장하고, 비활성 뷰는 `useActiveStoreValue` 훅으로 스토어 구독을 동결한다. Companion 모드 60초 지속 시 비활성 Keep-Alive 뷰를 언마운트해 RAM을 회수한다.
+- **원자적 스토어 배치 · 키보드 연타 방어 · 독립 `<Suspense>` (`useUiStore.ts`, `shortcutActions.ts`, `App.tsx`)**: 카드 선택 + 터미널 Attach + 포커스처럼 한 번의 입력에 여러 `set()`을 연달아 호출하면 중간 렌더가 다중 발생하므로 `selectCardAndAttach` 단일 원자 배치로 합친다. 연속 키 이동 시 `scrollIntoView({ behavior: "smooth" })` 대신 `behavior: "auto"` + `[data-jjdr-view-active="true"]` 활성 뷰 스코핑 + `e.repeat` 가드를 적용하고, 지연 모달은 모달별 독립 `<Suspense>` 경계로 격리해 타 모달 로딩 시 기존 모달이 깜빡이지 않도록 한다.
 - **대용량 Markdown Web Worker 오프로드 (`markdownCompileCore.ts`, `markdownWorker.ts`, `markdownWorkerClient.ts`)**: `>= 32KB` 문서는 지연 생성 Web Worker(60초 유휴 자동 종료)에서 `Marked` + 구문 강조를 실행하고 메인 스레드에서 `DOMPurify`만 수행한다. Mermaid 블록과 로컬 이미지는 `IntersectionObserver`로 뷰포트 진입 시에만 로드한다.
-- **모니터 OFF · 오버레이 격리 · Rust 타임아웃/세마포어**: `src/main.tsx`는 `./App`을 `React.lazy`로 분리해 `?overlay=1` 보조 창이 메인 번들을 평가하지 않도록 격리하고, `commands/overlay.rs`는 `is_display_off_or_locked()`로 모니터 OFF/잠금 중 오버레이 재노출을 원천 차단한다. `git/inspect.rs::run_git`(20초), `herdr/client.rs::ensure_daemon`(10초), `store/file_matcher.rs`(15초)는 모두 타임아웃 + `kill_on_drop(true)`를 적용하며, `herdr/preview.rs`는 `Semaphore(3)`·1.5초 타임아웃·`>8KB` `spawn_blocking`으로 Tokio 코어를 보호한다.
+- **반복 리스트 · 뷰어 캐시 · 강제 리플로우 금지 (`WorkspaceSearchResultsList.tsx`, `CodeViewerModal.tsx`, `dirtyFilesCache.ts`, `CompanionNowCard.tsx`)**: 가상 리스트 행마다 `new RegExp`를 생성하지 않고 리스트 레벨에서 1회 컴파일해 prop으로 공유한다. `CodeViewerModal`은 탭 캐시(`useCodeViewerTabs.ts`)에 사전 분할된 `lines[]`, `outline`, `gutter`를 함께 보관해 재방문 시 중복 split·IPC를 0으로 줄이고, Dirty 파일 목록은 12초 TTL 공유 캐시(`dirtyFilesCache.ts`)로 중복 `git status`를 차단한다. 완료 이력(`ZenIncomingCompletedGroups`)은 30건 페이지네이션과 배치 동시성(4) 상한을 적용하며, 280ms 주기 `scrollHeight` 강제 읽기·`width` 애니메이션 대신 GPU `transform: scaleX()`를 사용한다.
+- **타이머 · 1회성 구독 해제 (`ZenDispatchView.tsx`, `useCompanionWindowMode.ts`, `useUpdateChecker.ts`)**: 언마운트 시 모든 `setTimeout`/`rAF` 핸들을 추적·취소하고, 1회성 체크 완료 후 더 이상 필요 없는 스토어 구독(`useUpdateChecker`)은 즉시 `unsubscribe`한다.
+- **모니터 OFF · 오버레이 격리 · Rust 락/타임아웃/메모리 하드닝**: `src/main.tsx`는 `./App`을 `React.lazy`로 분리해 `?overlay=1` 보조 창이 메인 번들을 평가하지 않도록 격리하고, `commands/overlay.rs`는 `is_display_off_or_locked()`로 모니터 OFF/잠금 중 오버레이 재노출을 원천 차단한다. `git/inspect.rs::run_git`(20초), `herdr/client.rs::ensure_daemon`(10초), `store/file_matcher.rs`(15초)는 모두 타임아웃 + `kill_on_drop(true)`를 적용하며, `herdr/preview.rs`는 `Semaphore(3)`·1.5초 타임아웃·`>8KB` `spawn_blocking`으로 Tokio 코어를 보호한다. 또한 `events.rs` write 락 범위 축소, `supervisor.rs` 재연결 시 `line_buf.shrink_to(16KB)`, `file_index.rs` 프로젝트별 `base_locks` + `Arc` 델타 보존, `projects.rs` `ui_save_lock` + 원자 저장, `commands/update.rs` `OnceLock<reqwest::Client>` 재사용 + `emit_to("main")`, `team/monitor.rs` 보조 맵 128건 상한 + 상태 선검사 후 디스크 리포트 확인을 유지한다.
 - **PerfProfilerHud INP & Long-Frame 계측 (`perfMetrics.ts`, `perfHudProbes.ts`, `PerfProfilerHud.tsx`)**: HUD가 열려 있을 때만 패시브 `keydown`→이중 rAF Input→Paint(최근 64샘플 p50/p95/last)와 `>50ms` Long-Frame 탐지기를 구동하며, 닫힘 시 리스너·rAF·할당 0을 유지한다.
-- **워커 동기화·티어링·필터 응답성 (`useDashboardWorkerSync.ts`, `useRelativeTimeTick.ts`)**: 검색/필터 변경은 0ms 즉시 Worker에 전송하고, `latestStructuralReqId`로 30초 경과 틱이 구조 변경 응답을 덮어쓰지 않도록 보호한다. `useRelativeTimeTick` 비활성 분기는 `DISABLED_SNAPSHOT = () => 0` 상수를 반환해 `useSyncExternalStore` 티어링을 차단한다.
+- **워커 동기화 · 티어링 · 필터 응답성 (`useDashboardWorkerSync.ts`, `useRelativeTimeTick.ts`)**: 검색/필터 변경은 0ms 즉시 Worker에 전송하고, `latestStructuralReqId`로 30초 경과 틱이 구조 변경 응답을 덮어쓰지 않도록 보호한다. `useRelativeTimeTick` 비활성 분기는 `DISABLED_SNAPSHOT = () => 0` 상수를 반환해 `useSyncExternalStore` 티어링을 차단한다.

@@ -4,6 +4,7 @@ import {
   ExternalLink,
   FileText,
   RefreshCw,
+  Terminal,
   X,
 } from "lucide-react";
 import type { AutoReviewJob } from "../../types/domain";
@@ -75,6 +76,7 @@ interface ZenIncomingReviewCardProps {
   isRerunning: boolean;
   hasInFlightForSamePr: boolean;
   onOpenReport: (job: AutoReviewJob) => void;
+  onOpenTerminal?: (job: AutoReviewJob) => void;
   onAck: (job: AutoReviewJob) => void;
   onRerunAsRereview: (job: AutoReviewJob) => void;
   onCancel: (job: AutoReviewJob) => void;
@@ -87,6 +89,7 @@ export const ZenIncomingReviewCard = React.memo(
     isRerunning,
     hasInFlightForSamePr,
     onOpenReport,
+    onOpenTerminal,
     onAck,
     onRerunAsRereview,
     onCancel,
@@ -98,8 +101,10 @@ export const ZenIncomingReviewCard = React.memo(
       job.phase === "failed";
     const isFirstRoundFailedRetry =
       job.phase === "failed" && !job.is_rereview && (job.review_round ?? 1) <= 1;
+    const isGhMissing =
+      job.phase === "failed" && job.completion_evidence === "gh_missing";
     const evidenceBadge =
-      job.phase === "ready_for_ack" || job.phase === "acked"
+      job.phase === "ready_for_ack" || job.phase === "acked" || isGhMissing
         ? formatCompletionEvidenceBadge(job.completion_evidence)
         : null;
     const requestedTier = normalizeReviewModelTier(job.requested_tier);
@@ -153,15 +158,21 @@ export const ZenIncomingReviewCard = React.memo(
                     background:
                       evidenceBadge.tone === "ready"
                         ? "var(--ready-soft)"
+                        : evidenceBadge.tone === "action"
+                        ? "var(--action-soft)"
                         : "var(--warn-soft)",
                     border: `1px solid ${
                       evidenceBadge.tone === "ready"
                         ? "var(--ready-border)"
+                        : evidenceBadge.tone === "action"
+                        ? "var(--action-border)"
                         : "var(--warn-border)"
                     }`,
                     color:
                       evidenceBadge.tone === "ready"
                         ? "var(--ready-fg)"
+                        : evidenceBadge.tone === "action"
+                        ? "var(--action-fg)"
                         : "var(--warn-fg)",
                   }}
                   title={evidenceBadge.tooltip}
@@ -277,8 +288,22 @@ export const ZenIncomingReviewCard = React.memo(
           )}
         </div>
 
-        {/* Quick Actions (Reviews is strictly terminal-free: no Peek button) */}
+        {/* Quick Actions */}
         <div className="flex items-center justify-end gap-1.5 flex-wrap pt-0.5">
+          {isGhMissing &&
+            onOpenTerminal &&
+            (job.terminal_address || job.worktree_path) && (
+              <button
+                type="button"
+                onClick={() => onOpenTerminal(job)}
+                title="보존된 자동 리뷰 Worktree·터미널을 Radar에서 열어 코멘트 등록 상태를 확인합니다"
+                className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+                style={{ color: "var(--action-fg)" }}
+              >
+                <Terminal className="w-3 h-3" />
+                <span>터미널 보기</span>
+              </button>
+            )}
           {job.report_path && (
             <button
               type="button"

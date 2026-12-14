@@ -69,7 +69,10 @@ export function acknowledgeReadySession(
   let autoReviewAcked = false;
   if (autoJob && autoJob.phase !== "acked") {
     autoReviewAcked = true;
+    app.markAutoReviewAcking(normWtPath);
     void ackAutoReviewJob(autoJob.request_id).catch((err) => {
+      useAppStore.getState().clearAutoReviewAcking(normWtPath);
+      useUiStore.getState().showToast(String(err), "error", 3800);
       console.warn("[sessionAck] ackAutoReviewJob failed:", autoJob.request_id, err);
     });
   }

@@ -126,6 +126,8 @@ mod tests {
             },
             review_started_ms: Some(1_000),
             review_duration_ms: Some(135_000),
+            cleanup_stage: None,
+            cleanup_worktree_path: None,
         }
     }
 

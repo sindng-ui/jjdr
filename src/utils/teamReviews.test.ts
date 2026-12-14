@@ -213,4 +213,15 @@ describe("teamReviews utilities", () => {
       )
     ).toBe(300);
   });
+
+  it("formats gh_missing completion evidence as an action warning badge", () => {
+    expect(formatCompletionEvidenceBadge("gh_missing")).toMatchObject({
+      label: "GH 미등록",
+      tone: "action",
+    });
+    expect(formatCompletionEvidenceBadge("gh_and_md")).toMatchObject({
+      label: "GH Posted",
+      tone: "ready",
+    });
+  });
 });

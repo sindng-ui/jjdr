@@ -7,6 +7,8 @@ use std::time::Duration;
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
+use serde::Serialize;
+#[cfg(not(test))]
 use serde_json::json;
 #[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
@@ -27,12 +29,86 @@ use crate::team::report_archive::{
 };
 
 #[cfg(not(test))]
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamWorktreeRemovedEvent {
+    pub project_id: String,
+    pub worktree_path: String,
+}
+
+#[cfg(not(test))]
 impl AutoReviewOrchestrator {
     /// Reviewer stamped/acked a completed review: kill terminal + delete ephemeral worktree,
     /// while preserving a lightweight `Acked` history entry until the reviewer deletes it.
-    pub async fn ack_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
+    /// Strictly refuses to mark `Acked` or delete the worktree unless a GitHub comment is verified.
+    pub async fn ack_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) -> Result<(), String> {
+        let Some(job) = self
+            .jobs
+            .lock()
+            .ok()
+            .and_then(|g| g.find(request_id).cloned())
+        else {
+            return Ok(());
+        };
+        if job.phase == AutoReviewJobPhase::Acked {
+            return Ok(());
+        }
+        if job.phase != AutoReviewJobPhase::ReadyForAck {
+            let team = self.store.get_settings().await.team;
+            match self.check_github_review_evidence(&job, &team).await {
+                Ok(probe) if probe.matched.is_some() => {
+                    let report_ok =
+                        report_file_is_substantive_async(job.report_path.as_deref()).await;
+                    let mut verified = job.clone();
+                    verified.review_verified = Some(true);
+                    verified.completion_evidence = Some(
+                        if report_ok { "gh_and_md" } else { "gh_only" }.to_string(),
+                    );
+                    verified.last_error = None;
+                    if let Ok(mut g) = self.jobs.lock() {
+                        g.upsert(verified);
+                    }
+                }
+                Ok(probe) => {
+                    let mut msg = "GitHub PR 코멘트가 아직 등록되지 않아 완료 처리 및 Worktree 삭제를 보류했습니다.".to_string();
+                    if probe.has_pending_draft {
+                        msg.push_str(
+                            " (GitHub에 미제출 PENDING 드래프트 리뷰가 남아있습니다 — Submit 필요)",
+                        );
+                    }
+                    self.diagnostics.record(
+                        "lifecycle",
+                        "ack_blocked",
+                        &job.repo_url,
+                        job.pr_number,
+                        if probe.has_pending_draft {
+                            "pending_draft_not_submitted"
+                        } else {
+                            "gh_comment_missing"
+                        },
+                        Some(msg.clone()),
+                    );
+                    return Err(msg);
+                }
+                Err(api_err) => {
+                    let msg = format!(
+                        "GitHub 코멘트 등록 여부를 확인할 수 없어 완료 처리 및 Worktree 삭제를 보류했습니다: {}",
+                        api_err
+                    );
+                    self.diagnostics.record(
+                        "lifecycle",
+                        "ack_blocked",
+                        &job.repo_url,
+                        job.pr_number,
+                        "gh_verify_error",
+                        Some(msg.clone()),
+                    );
+                    return Err(msg);
+                }
+            }
+        }
         self.cleanup_job_with_mode(app, request_id, false, true).await;
         self.trigger_dispatch_next_queued(app);
+        Ok(())
     }
 
     pub async fn cancel_local_job(self: &Arc<Self>, app: &AppHandle, request_id: &str) {
@@ -85,13 +161,24 @@ impl AutoReviewOrchestrator {
         if targets.is_empty() {
             return;
         }
+        let team = self.store.get_settings().await.team;
         for (id, report_path) in targets {
-            // 2nd-line safety net: if the AI already wrote a substantive review report before
-            // the PR was closed/merged/unrequested, preserve it as `Acked` (Completed) with
-            // archived MD instead of erasing the reviewer's history.
-            if report_file_is_substantive_async(report_path.as_deref()).await {
+            let job_opt = self.jobs.lock().ok().and_then(|g| g.find(&id).cloned());
+            let has_gh_comment = if let Some(ref job) = job_opt {
+                self.check_github_review_evidence(job, &team)
+                    .await
+                    .ok()
+                    .and_then(|p| p.matched)
+                    .is_some()
+            } else {
+                false
+            };
+            // Preserve as `Acked` (Completed) on remote cancel ONLY when a GitHub comment was
+            // actually posted (prevents unposted local MD files from appearing as Completed).
+            if has_gh_comment {
+                let _ = report_file_is_substantive_async(report_path.as_deref()).await;
                 info!(
-                    "Remote cancel for PR #{} ({}), but review report already exists; archiving and preserving as Completed",
+                    "Remote cancel for PR #{} ({}), but GitHub comment already posted; preserving as Completed",
                     pr_number, id
                 );
                 self.diagnostics.record(
@@ -100,7 +187,7 @@ impl AutoReviewOrchestrator {
                     repo_url,
                     pr_number,
                     "preserved_on_remote_cancel",
-                    Some("원격 취소 감지 시 기존 리포트가 확인되어 Completed로 보존".to_string()),
+                    Some("원격 취소 감지 시 GitHub 코멘트 등록이 확인되어 Completed로 보존".to_string()),
                 );
                 self.cleanup_job_with_mode(app, &id, false, true).await;
             } else {
@@ -126,7 +213,7 @@ impl AutoReviewOrchestrator {
     /// Evicts oldest non-active (`ReadyForAck` / `Failed`) worktrees first, archiving any
     /// substantive review report before deleting the worktree so no review content is lost.
     pub(crate) async fn enforce_auto_review_worktree_cap(
-        &self,
+        self: &Arc<Self>,
         app: &AppHandle,
         reserve_slots: usize,
         exclude_request_id: Option<&str>,
@@ -180,7 +267,7 @@ impl AutoReviewOrchestrator {
     }
 
     pub(crate) async fn abort_and_cleanup_job(
-        &self,
+        self: &Arc<Self>,
         app: &AppHandle,
         request_id: &str,
         keep_failed: bool,
@@ -190,7 +277,7 @@ impl AutoReviewOrchestrator {
     }
 
     pub(crate) async fn cleanup_job_with_mode(
-        &self,
+        self: &Arc<Self>,
         app: &AppHandle,
         request_id: &str,
         keep_failed: bool,
@@ -202,6 +289,10 @@ impl AutoReviewOrchestrator {
 
         if !keep_failed && job.phase != AutoReviewJobPhase::Acked {
             job.phase = AutoReviewJobPhase::CleaningUp;
+            job.cleanup_stage = Some("stopping_session".to_string());
+            if job.cleanup_worktree_path.is_none() {
+                job.cleanup_worktree_path = job.worktree_path.clone();
+            }
             if let Ok(mut guard) = self.jobs.lock() {
                 guard.upsert(job.clone());
             }
@@ -268,9 +359,20 @@ impl AutoReviewOrchestrator {
             None
         };
 
+        let mut removed_wt_event: Option<TeamWorktreeRemovedEvent> = None;
+        let mut retry_cleanup_wt: Option<String> = None;
+
         if let Some(ref wt) = job.worktree_path {
+            if !keep_failed && job.phase == AutoReviewJobPhase::CleaningUp {
+                job.cleanup_stage = Some("deleting_worktree".to_string());
+                if let Ok(mut guard) = self.jobs.lock() {
+                    guard.upsert(job.clone());
+                }
+                self.emit_jobs(app);
+            }
             let norm_wt = normalize_path(wt);
             if let Err(err) = remove_worktree(&job.repo_path, wt, None, true, false).await {
+                retry_cleanup_wt = Some(wt.clone());
                 warn!(
                     "Auto-review worktree removal failed for {} ({}): {} — scheduling background retry",
                     request_id, wt, err
@@ -286,6 +388,9 @@ impl AutoReviewOrchestrator {
                         err
                     )),
                 );
+                let orch_retry = Arc::clone(self);
+                let req_id_retry = job.request_id.clone();
+                let project_id_retry = job.project_id.clone();
                 let repo_path_retry = job.repo_path.clone();
                 let wt_retry = wt.clone();
                 let repo_url_retry = job.repo_url.clone();
@@ -303,6 +408,23 @@ impl AutoReviewOrchestrator {
                                 "Auto-review worktree background retry succeeded for PR #{} ({})",
                                 pr_num_retry, wt_retry
                             );
+                            if let Ok(mut g) = orch_retry.jobs.lock() {
+                                if let Some(j) = g.find(&req_id_retry).cloned() {
+                                    let mut cleared = j;
+                                    cleared.cleanup_stage = None;
+                                    cleared.cleanup_worktree_path = None;
+                                    g.upsert(cleared);
+                                }
+                            }
+                            orch_retry.emit_jobs(&app_retry);
+                            let _ = app_retry.emit_to(
+                                "main",
+                                "jjdr:team-worktree-removed",
+                                TeamWorktreeRemovedEvent {
+                                    project_id: project_id_retry,
+                                    worktree_path: wt_retry,
+                                },
+                            );
                             let _ = app_retry.emit_to("main", "jjdr:team-worktrees-dirty", true);
                             return;
                         }
@@ -311,6 +433,15 @@ impl AutoReviewOrchestrator {
                         "Auto-review worktree background retry exhausted for PR #{} ({})",
                         pr_num_retry, wt_retry
                     );
+                    if let Ok(mut g) = orch_retry.jobs.lock() {
+                        if let Some(j) = g.find(&req_id_retry).cloned() {
+                            let mut failed_clean = j;
+                            failed_clean.cleanup_stage = Some("delete_failed".to_string());
+                            failed_clean.cleanup_worktree_path = Some(wt_retry.clone());
+                            g.upsert(failed_clean);
+                        }
+                    }
+                    orch_retry.emit_jobs(&app_retry);
                     diag_retry.record(
                         "lifecycle",
                         "cleanup_failed",
@@ -319,6 +450,11 @@ impl AutoReviewOrchestrator {
                         "worktree_retry_exhausted",
                         Some(format!("백그라운드 재시도 후에도 워크트리 삭제 실패: {}", wt_retry)),
                     );
+                });
+            } else {
+                removed_wt_event = Some(TeamWorktreeRemovedEvent {
+                    project_id: job.project_id.clone(),
+                    worktree_path: wt.clone(),
                 });
             }
             self.save_worktree_meta(norm_wt, None).await;
@@ -333,6 +469,12 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.idle_gh_check_backoff.lock() {
             guard.remove(request_id);
         }
+        if let Ok(mut guard) = self.comment_missing_grace.lock() {
+            guard.remove(request_id);
+        }
+        if let Ok(mut guard) = self.comment_nudge_attempts.lock() {
+            guard.remove(request_id);
+        }
 
         if preserve_as_acked {
             job.phase = AutoReviewJobPhase::Acked;
@@ -340,6 +482,13 @@ impl AutoReviewOrchestrator {
             job.worktree_path = None;
             job.report_path = archived_report_path;
             job.last_error = None;
+            if let Some(retry_wt) = retry_cleanup_wt {
+                job.cleanup_stage = Some("retrying_delete".to_string());
+                job.cleanup_worktree_path = Some(retry_wt);
+            } else {
+                job.cleanup_stage = None;
+                job.cleanup_worktree_path = None;
+            }
             job.updated_ms = Utc::now().timestamp_millis();
             if let Ok(mut guard) = self.jobs.lock() {
                 guard.upsert(job);
@@ -349,6 +498,13 @@ impl AutoReviewOrchestrator {
             job.terminal_address = None;
             job.worktree_path = None;
             job.report_path = archived_report_path;
+            if let Some(retry_wt) = retry_cleanup_wt {
+                job.cleanup_stage = Some("retrying_delete".to_string());
+                job.cleanup_worktree_path = Some(retry_wt);
+            } else {
+                job.cleanup_stage = None;
+                job.cleanup_worktree_path = None;
+            }
             if let Ok(mut guard) = self.jobs.lock() {
                 guard.upsert(job);
             }
@@ -365,6 +521,9 @@ impl AutoReviewOrchestrator {
             }
         }
         self.emit_jobs(app);
+        if let Some(ev) = removed_wt_event {
+            let _ = app.emit_to("main", "jjdr:team-worktree-removed", ev);
+        }
         let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
     }
 
@@ -373,6 +532,29 @@ impl AutoReviewOrchestrator {
         app: &AppHandle,
         job: &AutoReviewJob,
         err: String,
+    ) {
+        self.fail_job_inner(app, job, err, None).await;
+    }
+
+    /// Transitions an auto-review job to `Failed` with `completion_evidence = "gh_missing"` while
+    /// preserving the ephemeral worktree, local report, and terminal session so the reviewer can
+    /// inspect/post the missing GitHub comment, while immediately releasing the worker slot.
+    pub(crate) async fn fail_job_comment_missing(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        err: String,
+    ) {
+        self.fail_job_inner(app, job, err, Some("gh_missing".to_string()))
+            .await;
+    }
+
+    async fn fail_job_inner(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        err: String,
+        evidence: Option<String>,
     ) {
         warn!("Auto-review job {} failed: {}", job.request_id, err);
         if let Ok(mut guard) = self.missing_terminal_since.lock() {
@@ -384,9 +566,18 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.idle_gh_check_backoff.lock() {
             guard.remove(&job.request_id);
         }
+        if let Ok(mut guard) = self.comment_missing_grace.lock() {
+            guard.remove(&job.request_id);
+        }
+        if let Ok(mut guard) = self.comment_nudge_attempts.lock() {
+            guard.remove(&job.request_id);
+        }
         let mut failed = job.clone();
         failed.phase = AutoReviewJobPhase::Failed;
         failed.review_verified = Some(false);
+        if evidence.is_some() {
+            failed.completion_evidence = evidence;
+        }
         failed.last_error = Some(err);
         failed.updated_ms = Utc::now().timestamp_millis();
         if let Ok(mut guard) = self.jobs.lock() {

@@ -92,7 +92,7 @@
 ### 포커스 & IME 불변식
 - **모달 포커스 보호 (`hasBlockingModalOpen`, [src/utils/modalGuard.ts](../src/utils/modalGuard.ts))**: 20종의 모달/알림/컨텍스트 메뉴 중 하나라도 열려 있으면 `useXtermSession.focusNow()`가 절대 터미널로 포커스를 빼앗지 않습니다.
 - **일반 입력 보호**: `INPUT`/`SELECT`/`TEXTAREA`(단, `.xterm-helper-textarea` 제외)에 포커스가 있을 때 터미널 자동 포커스 차단 및 비수정키 전역 단축키 조기 리턴.
-- **한글 IME 안전**: XTerm 내 `Shift+Enter` 줄바꿈 및 조합 중 키 이벤트는 [src/utils/xtermImeShiftEnter.ts](../src/utils/xtermImeShiftEnter.ts) 계약으로 보호.
+- **한글 IME & Codex 단발 엔터 안전**: Windows 한국어 IME 조합/중복 방지 및 `keydown(229, Enter)` 단발 제출은 [src/utils/xtermImeBridge.ts](../src/utils/xtermImeBridge.ts) 캡처 브릿지, `Shift+Enter` 순차 플러시는 [src/utils/xtermImeShiftEnter.ts](../src/utils/xtermImeShiftEnter.ts), Codex `PasteBurst` 회피(자동 Bracketed Paste + 55ms 제출 간격)는 [src/utils/xtermPaste.ts](../src/utils/xtermPaste.ts)·[src/utils/xtermInputQueue.ts](../src/utils/xtermInputQueue.ts) 계약으로 보호.
 
 ### `z-index` 계층 규격
 | 레이어 | `z-index` | 대상 컴포넌트 |

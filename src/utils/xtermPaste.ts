@@ -54,7 +54,7 @@ export function buildTerminalPastePayload(
 
   const shouldBracket =
     opts.bracketedPasteMode ||
-    (opts.isAiCli && (lineCount > 1 || normalized.length >= 120));
+    (opts.isAiCli && (lineCount > 1 || normalized.length >= 2));
 
   const payload = shouldBracket
     ? `${BRACKETED_PASTE_START}${normalized}${BRACKETED_PASTE_END}`

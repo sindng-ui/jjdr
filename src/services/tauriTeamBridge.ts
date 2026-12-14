@@ -1,5 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ReviewModelTier } from "../types/domain";
+import { isTauriRuntime } from "./tauriBridge";
+
+export interface TeamWorktreeRemovedEvent {
+  project_id: string;
+  worktree_path: string;
+}
+
+/**
+ * Subscribes to immediate single-worktree removal events emitted when an ephemeral
+ * auto-review worktree finishes deleting (bypasses the 5s bulk dirty refresh cooldown).
+ */
+export async function listenTeamWorktreeRemoved(
+  cb: (ev: TeamWorktreeRemovedEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<TeamWorktreeRemovedEvent>("jjdr:team-worktree-removed", (e) =>
+    cb(e.payload)
+  );
+}
 
 /**
  * Atomic batch author re-request for multiple reviewers on the same PR.

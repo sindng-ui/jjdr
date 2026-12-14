@@ -272,6 +272,8 @@ mod tests {
             actual_tier: crate::store::team_settings::ReviewModelTier::Medium,
             review_started_ms: None,
             review_duration_ms: None,
+            cleanup_stage: None,
+            cleanup_worktree_path: None,
         }
     }
 

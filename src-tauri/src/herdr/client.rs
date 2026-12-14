@@ -54,7 +54,7 @@ struct ActiveConnection {
     tx: mpsc::UnboundedSender<Frame>,
     data_tx: mpsc::UnboundedSender<Frame>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>>,
-    channels: Arc<RwLock<HashMap<u32, mpsc::UnboundedSender<Frame>>>>,
+    channels: Arc<RwLock<HashMap<u32, (u64, mpsc::UnboundedSender<Frame>)>>>,
     early_frames: Arc<Mutex<EarlyFrameBuffer>>,
     child: Arc<Mutex<Option<Child>>>,
 }
@@ -262,7 +262,7 @@ impl HerdrClient {
         let (data_tx, mut data_rx) = mpsc::unbounded_channel::<Frame>();
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>> =
             Arc::new(Mutex::new(HashMap::new()));
-        let channels: Arc<RwLock<HashMap<u32, mpsc::UnboundedSender<Frame>>>> =
+        let channels: Arc<RwLock<HashMap<u32, (u64, mpsc::UnboundedSender<Frame>)>>> =
             Arc::new(RwLock::new(HashMap::new()));
         let early_frames: Arc<Mutex<EarlyFrameBuffer>> =
             Arc::new(Mutex::new(EarlyFrameBuffer::default()));
@@ -317,7 +317,7 @@ impl HerdrClient {
                         } else {
                             // Hold channels.read across early_r.lock so register_channel (channels.write -> early_r.lock) is atomic.
                             let ch_guard = channels_r.read().await;
-                            if let Some(ch_tx) = ch_guard.get(&frame.channel) {
+                            if let Some((_, ch_tx)) = ch_guard.get(&frame.channel) {
                                 let _ = ch_tx.send(frame);
                             } else {
                                 let mut early = early_r.lock().await;
@@ -455,6 +455,14 @@ impl HerdrClient {
         &self,
         channel: u32,
     ) -> Result<mpsc::UnboundedReceiver<Frame>, HerdrError> {
+        self.register_channel_with_token(channel, 0).await
+    }
+
+    pub async fn register_channel_with_token(
+        &self,
+        channel: u32,
+        token: u64,
+    ) -> Result<mpsc::UnboundedReceiver<Frame>, HerdrError> {
         let active = self
             .conn
             .read()
@@ -475,13 +483,38 @@ impl HerdrClient {
                 let _ = tx.send(f);
             }
         }
-        ch_guard.insert(channel, tx);
+        ch_guard.insert(channel, (token, tx));
         Ok(rx)
     }
 
     pub async fn unregister_channel(&self, channel: u32) {
         if let Some(active) = self.conn.read().await.clone() {
             active.channels.write().await.remove(&channel);
+            let mut early = active.early_frames.lock().await;
+            early.pending.remove(&channel);
+            early.pending_bytes.remove(&channel);
+            if !early.closed.contains(&channel) {
+                if early.closed.len() >= 64 {
+                    early.closed.pop_front();
+                }
+                early.closed.push_back(channel);
+            }
+        }
+    }
+
+    /// Unregister a channel only if it is still owned by `token`.
+    /// Prevents a finishing old attach task from evicting a newer attach that reused the same channel ID.
+    pub async fn unregister_channel_if_token(&self, channel: u32, token: u64) {
+        if let Some(active) = self.conn.read().await.clone() {
+            let mut ch_guard = active.channels.write().await;
+            let matches_owner = ch_guard
+                .get(&channel)
+                .map(|(cur_tok, _)| *cur_tok == token)
+                .unwrap_or(false);
+            if !matches_owner {
+                return;
+            }
+            ch_guard.remove(&channel);
             let mut early = active.early_frames.lock().await;
             early.pending.remove(&channel);
             early.pending_bytes.remove(&channel);

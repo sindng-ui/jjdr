@@ -1,0 +1,47 @@
+=== JJDR 5대 안정성/UX 개선 전수 검증 결과 (2026-12-14) ===
+
+1. 계획서 및 구 문서 아카이빙
+- 계획서: docs/five_stability_ux_fixes_plan_2026-12-14.md
+- `npm run docs:archive`: PASS (exit 0, 7일 초과 plan 문서 없음)
+
+2. 프론트엔드 단위 테스트 (`npm run test`)
+- 결과: PASS — Test Files 74 passed (74), Tests 352 passed (352)
+- 신규/강화 테스트:
+  * src/utils/xtermImeBridge.test.ts (8 tests): 한글 조합 1회 전송·textarea 누적 중복 차단, trailing Space 전달, 정상 keydown(32) 중복 차단, keydown(229, Enter) 22ms 단발 제출 및 keydown(13) 중복 취소, 비조합 keydown(229, Enter) 폴백, Shift+Enter 및 비한글(한자) 후보 엔터 보호
+  * src/utils/xtermRecovery.test.ts (5 tests): 빈 뷰포트 판별, WebGL 컨텍스트 소실/0x0 캔버스 감지, DOM 폴백/리프레시 복구, 1회 자가복구 판정
+  * src/utils/xtermRevealGate.test.ts (5 tests): 120ms rAF 스로틀링 폴백 워치독 포함
+  * src/utils/xtermInputQueue.test.ts (4 tests): Codex 제출 간격(getSubmitGapMs) 페이싱 및 무한지연 방지 포함
+  * src/utils/xtermPaste.test.ts (4 tests): AI CLI 2자 이상 단줄/다줄 자동 Bracketed Paste 래핑
+  * src/utils/radarAutoReview.test.ts (5 tests): cleaning_up/acked 연속 표시 유지 + resolveAutoReviewRowStatus 전 단계 상태 배지
+  * src/utils/teamReviews.test.ts (8 tests): gh_missing -> "GH 미등록" 배지 포함
+
+3. 성능 가드레일 (`npm run check:perf`)
+- 결과: PASS — Test Files 6 passed (6), Tests 46 passed (46)
+- 주요 확인:
+  * 전 소스 파일 900줄 상한 준수 (최대 수정 파일: useXtermSession.ts 878줄, monitor.rs 877줄, useAppStore.ts 869줄)
+  * Zero-Blur 준수 (backdrop-blur / filter: blur 없음)
+  * [data-jjdr-idle='true'] 무한 CSS 애니메이션 일시정지 준수
+  * 전체 맵 구독 금지(ackingAutoReviewPaths[normWtPath] 원자적 boolean 구독), 유계 캐시(ackingAutoReviewPaths<=64, selfHealedAddrRef<=64, comment_missing_grace/comment_nudge_attempts<=128), 언마운트 타이머/리스너 정리 완료
+
+4. APP_MAP 무결성 검증 (`npm run check:map`)
+- 결과: PASS — Mapped entries: 382 | 0 issues
+- 업데이트 파일:
+  * docs/app_map/frontend_views.md (xtermImeBridge.ts, xtermRecovery.ts 신규 등록 + 10개 항목 갱신)
+  * docs/app_map/frontend_core.md (tauriTeamBridge.ts, appStoreHelpers.ts, useAppStore.ts, useHerdrSync.ts, radarAutoReview.ts, quickReply.ts, sessionAck.ts 갱신)
+  * docs/app_map/frontend_team.md (teamReviews.ts, ZenIncomingReviewsColumn.tsx, ZenIncomingReviewCard.tsx 갱신)
+  * docs/app_map/backend_core.md (client.rs, attach_mgr.rs, attach.rs 갱신)
+  * docs/app_map/backend_team.md (github_api.rs, jobs.rs, completion.rs, monitor.rs, lifecycle.rs, recovery.rs, commands/team.rs 갱신)
+
+5. 시나리오·동반 문서 3축 동기화
+- docs/UI_SCENARIOS.md: S2-4, S4-4, S6-1, S6-3, S6-7 갱신
+- docs/INTERACTION_AND_SHORTCUT_SPEC.md, docs/FAILURE_MODES_AND_RECOVERY.md, docs/STATE_AND_PERSISTENCE_SCHEMA.md, docs/TEST_COVERAGE_MATRIX.md 갱신
+
+6. TypeScript & 프로덕션 번들 빌드 (`npm run build`)
+- 결과: PASS — `tsc && vite build` 0 errors (3446 modules transformed, built in 17.96s)
+
+7. Rust 전체 단위 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+- 결과: PASS — 246 passed, 0 failed, 0 ignored (25.39s)
+- 신규/강화 테스트 포함:
+  * herdr::attach_mgr::tests::cleanup_channel_maps_if_token_ignores_stale_task_after_channel_reuse
+  * team::completion::tests (gh_ok=false 시 CommentMissing 반환, has_pending_draft_review)
+  * team::jobs::tests (gh_missing 최후순위 Evict 보존)

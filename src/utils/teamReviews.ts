@@ -80,11 +80,11 @@ export interface AssignmentChipInfo {
 
 export interface CompletionEvidenceBadge {
   label: string;
-  tone: "ready" | "warn";
+  tone: "ready" | "warn" | "action";
   tooltip: string;
 }
 
-/** Format verified completion evidence badge (`GH Posted` vs `Local MD`) for Incoming Review cards. */
+/** Format verified completion evidence badge (`GH Posted` vs `Local MD` vs `GH 미등록`) for Incoming Review cards. */
 export function formatCompletionEvidenceBadge(
   evidence?: string | null
 ): CompletionEvidenceBadge | null {
@@ -106,6 +106,13 @@ export function formatCompletionEvidenceBadge(
         label: "Local MD",
         tone: "warn",
         tooltip: "로컬 마크다운 리포트는 생성되었으나 GitHub 리뷰 제출이 아직 확인되지 않았습니다",
+      };
+    case "gh_missing":
+      return {
+        label: "GH 미등록",
+        tone: "action",
+        tooltip:
+          "GitHub PR 코멘트가 등록되지 않아 완료 처리되지 않았으며 Worktree가 보존되었습니다",
       };
     default:
       return null;

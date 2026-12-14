@@ -128,31 +128,37 @@ export function useXtermWriteQueue({
     const forceBottom = Date.now() < justAttachedUntilRef.current;
 
     inFlightWritesRef.current += 1;
-    term.write(merged, () => {
+    try {
+      term.write(merged, () => {
+        if (writeGen === attachGenRef.current) {
+          inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+        }
+        if (forceBottom && writeGen === attachGenRef.current) {
+          term.scrollToBottom();
+        }
+        reportConsumedBytes(writeGen, consumedLen);
+        const hasRemaining = writeQueueHeadRef.current < writeQueueRef.current.length;
+        const hasPending = hasRemaining || inFlightWritesRef.current > 0;
+        revealGateRef.current?.onWriteParsed(writeGen, hasPending);
+        if (
+          hasRemaining &&
+          inFlightWritesRef.current < 2 &&
+          rafIdRef.current === null &&
+          flushTimerRef.current === null
+        ) {
+          if (document.hidden || bgPausedRef.current) {
+            flushTimerRef.current = setTimeout(flushWriteQueue, 300);
+          } else {
+            rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+            flushTimerRef.current = setTimeout(flushWriteQueue, 200);
+          }
+        }
+      });
+    } catch {
       if (writeGen === attachGenRef.current) {
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       }
-      if (forceBottom && writeGen === attachGenRef.current) {
-        term.scrollToBottom();
-      }
-      reportConsumedBytes(writeGen, consumedLen);
-      const hasRemaining = writeQueueHeadRef.current < writeQueueRef.current.length;
-      const hasPending = hasRemaining || inFlightWritesRef.current > 0;
-      revealGateRef.current?.onWriteParsed(writeGen, hasPending);
-      if (
-        hasRemaining &&
-        inFlightWritesRef.current < 2 &&
-        rafIdRef.current === null &&
-        flushTimerRef.current === null
-      ) {
-        if (document.hidden || bgPausedRef.current) {
-          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-        } else {
-          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
-        }
-      }
-    });
+    }
 
     if (
       writeQueueHeadRef.current < writeQueueRef.current.length &&

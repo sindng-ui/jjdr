@@ -316,7 +316,7 @@ impl AutoReviewOrchestrator {
     }
 
     async fn create_worktree_for_job(
-        &self,
+        self: &Arc<Self>,
         app: &AppHandle,
         job: &mut AutoReviewJob,
     ) -> Result<String, String> {

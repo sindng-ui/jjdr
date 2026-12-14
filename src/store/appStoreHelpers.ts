@@ -83,13 +83,13 @@ export function indexAutoReviewJobsByWorktree(
   jobs: readonly AutoReviewJob[]
 ): Record<string, AutoReviewJob> {
   const byWt: Record<string, AutoReviewJob> = {};
-  for (const j of jobs) {
-    if (!j.worktree_path) continue;
-    const key = normalizePath(j.worktree_path);
+  const put = (rawPath: string | null | undefined, j: AutoReviewJob) => {
+    if (!rawPath) return;
+    const key = normalizePath(rawPath);
     const prev = byWt[key];
     if (!prev) {
       byWt[key] = j;
-      continue;
+      return;
     }
     const prevAcked = prev.phase === "acked";
     const curAcked = j.phase === "acked";
@@ -97,6 +97,12 @@ export function indexAutoReviewJobsByWorktree(
       byWt[key] = j;
     } else if (prevAcked === curAcked && j.updated_ms >= prev.updated_ms) {
       byWt[key] = j;
+    }
+  };
+  for (const j of jobs) {
+    put(j.worktree_path, j);
+    if (!j.worktree_path && j.cleanup_worktree_path) {
+      put(j.cleanup_worktree_path, j);
     }
   }
   return byWt;
@@ -121,7 +127,9 @@ export function isSameAutoReviewJobs(
       x.resume_attempts !== y.resume_attempts ||
       x.completion_evidence !== y.completion_evidence ||
       x.fallback_used !== y.fallback_used ||
-      x.requested_tier !== y.requested_tier
+      x.requested_tier !== y.requested_tier ||
+      x.cleanup_stage !== y.cleanup_stage ||
+      x.cleanup_worktree_path !== y.cleanup_worktree_path
     ) {
       return false;
     }
@@ -555,4 +563,14 @@ export function applyElapsedDeltaToComputed(
     globalCounts: prev.globalCounts,
     groups: prev.groups,
   };
+}
+
+export function omitRecordKey<T>(
+  record: Record<string, T>,
+  key: string
+): Record<string, T> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
 }

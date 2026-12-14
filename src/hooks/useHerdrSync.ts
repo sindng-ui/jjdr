@@ -29,6 +29,7 @@ import {
   updateTraySummary,
 } from "../services/tauriBridge";
 import { listenWorktreeBatchTeardownResult } from "../services/tauriMaintenanceBridge";
+import { listenTeamWorktreeRemoved } from "../services/tauriTeamBridge";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
@@ -413,6 +414,8 @@ export function useHerdrSync() {
     let unlistenMyOpenPrs: (() => void) | null = null;
     let unlistenJobs: (() => void) | null = null;
     let unlistenDirty: (() => void) | null = null;
+    let unlistenWtRemoved: (() => void) | null = null;
+    const removalTimers = new Set<ReturnType<typeof setTimeout>>();
 
     void listenTeamStateChanged((snapshot) => {
       if (!active) return;
@@ -462,6 +465,16 @@ export function useHerdrSync() {
         if (wts) {
           lastWorktreesJsonRef.current = JSON.stringify(wts);
           app.setWorktreesByProject(wts);
+          // Prune any optimistic acking markers whose worktree is already gone
+          const livePaths = new Set<string>();
+          for (const list of Object.values(wts)) {
+            for (const wt of list) livePaths.add(normalizePath(wt.path));
+          }
+          for (const ackPath of Object.keys(app.ackingAutoReviewPaths)) {
+            if (!livePaths.has(ackPath)) {
+              app.clearAutoReviewAcking(ackPath);
+            }
+          }
         }
         if (bundle?.ui_state?.worktree_meta) {
           app.mergeWorktreeMeta(bundle.ui_state.worktree_meta);
@@ -489,14 +502,34 @@ export function useHerdrSync() {
       else fn();
     });
 
+    // Immediate exit-animation + store removal when backend finishes deleting an auto-review worktree
+    void listenTeamWorktreeRemoved((ev) => {
+      if (!active || !ev?.worktree_path) return;
+      const normWt = normalizePath(ev.worktree_path);
+      useUiStore.getState().markWorktreesExiting([normWt]);
+      const timer = setTimeout(() => {
+        removalTimers.delete(timer);
+        if (!active) return;
+        useUiStore.getState().clearWorktreesExiting([normWt]);
+        useAppStore.getState().removeWorktreeByPath(ev.project_id, normWt);
+      }, 220);
+      removalTimers.add(timer);
+    }).then((fn) => {
+      if (active) unlistenWtRemoved = fn;
+      else fn();
+    });
+
     return () => {
       active = false;
       if (teamDirtyTimer !== null) clearTimeout(teamDirtyTimer);
+      for (const timer of removalTimers) clearTimeout(timer);
+      removalTimers.clear();
       if (unlistenTeam) unlistenTeam();
       if (unlistenAuthored) unlistenAuthored();
       if (unlistenMyOpenPrs) unlistenMyOpenPrs();
       if (unlistenJobs) unlistenJobs();
       if (unlistenDirty) unlistenDirty();
+      if (unlistenWtRemoved) unlistenWtRemoved();
     };
   }, []);
 

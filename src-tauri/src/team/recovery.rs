@@ -74,11 +74,30 @@ impl AutoReviewOrchestrator {
                 | StartupReconcileAction::PreserveReadyForAck
                 | StartupReconcileAction::KeepQueued => {}
                 StartupReconcileAction::PromoteToReadyForAck => {
-                    let mut done_job = job.clone();
-                    done_job.phase = AutoReviewJobPhase::ReadyForAck;
-                    done_job.updated_ms = Utc::now().timestamp_millis();
-                    if let Ok(mut g) = self.jobs.lock() {
-                        g.upsert(done_job);
+                    // Verify GitHub comment was actually posted before promoting on reboot;
+                    // local MD alone must NEVER promote to Completed or delete the worktree.
+                    let team_cfg = self.store.get_settings().await.team;
+                    match self.check_github_review_evidence(job, &team_cfg).await {
+                        Ok(probe) if probe.matched.is_some() => {
+                            let mut done_job = job.clone();
+                            done_job.phase = AutoReviewJobPhase::ReadyForAck;
+                            done_job.review_verified = Some(true);
+                            done_job.completion_evidence = Some("gh_and_md".to_string());
+                            done_job.updated_ms = Utc::now().timestamp_millis();
+                            if let Ok(mut g) = self.jobs.lock() {
+                                g.upsert(done_job);
+                            }
+                        }
+                        Ok(probe) => {
+                            let mut msg = "재부팅 복구 확인 결과 로컬 리포트는 있으나 GitHub PR 코멘트가 등록되지 않았습니다.".to_string();
+                            if probe.has_pending_draft {
+                                msg.push_str(" (GitHub에 미제출 PENDING 드래프트 리뷰가 남아있습니다 — Submit 필요)");
+                            }
+                            self.fail_job_comment_missing(app, job, msg).await;
+                        }
+                        Err(_) => {
+                            // Transient network/auth error on boot -> preserve job & worktree safely
+                        }
                     }
                 }
                 StartupReconcileAction::ResumeReview => {

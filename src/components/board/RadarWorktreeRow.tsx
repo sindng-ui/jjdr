@@ -7,6 +7,7 @@ import {
   Terminal,
 } from "lucide-react";
 import type {
+  AutoReviewJob,
   EnrichedSession,
   ProjectConfig,
   WorktreeInfo,
@@ -25,7 +26,11 @@ import {
   launchSession,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
-import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import {
+  isAutoReviewWorktreePath,
+  resolveAutoReviewRowStatus,
+  type AutoReviewRowStatus,
+} from "../../utils/radarAutoReview";
 import {
   releaseWorktreeLaunch,
   tryAcquireWorktreeLaunch,
@@ -41,6 +46,50 @@ interface RadarWorktreeRowProps {
   shouldSuppressClick?: () => boolean;
   showProjectBadge?: boolean;
   unreorderable?: boolean;
+  autoReviewJob?: AutoReviewJob | null;
+}
+
+function renderAutoReviewStatusPill(status: AutoReviewRowStatus) {
+  const palette =
+    status.tone === "action"
+      ? {
+          bg: "var(--action-soft)",
+          border: "1px solid var(--action-border)",
+          fg: "var(--action-fg)",
+        }
+      : status.tone === "warn"
+      ? {
+          bg: "var(--action-soft)",
+          border: "1px solid var(--action-border)",
+          fg: "var(--action-fg)",
+        }
+      : status.tone === "run"
+      ? {
+          bg: "var(--run-soft)",
+          border: "1px solid var(--run-border)",
+          fg: "var(--run-fg)",
+        }
+      : {
+          bg: "var(--pill-bg)",
+          border: "1px solid var(--pill-border)",
+          fg: "var(--text-secondary)",
+        };
+  return (
+    <span
+      title={status.tooltip}
+      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0"
+      style={{
+        background: palette.bg,
+        border: palette.border,
+        color: palette.fg,
+      }}
+    >
+      {status.spinning && (
+        <span className="jjdr-run-spinner shrink-0" aria-hidden="true" />
+      )}
+      <span>{status.label}</span>
+    </span>
+  );
 }
 
 /**
@@ -59,6 +108,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   shouldSuppressClick,
   showProjectBadge = false,
   unreorderable = false,
+  autoReviewJob = null,
 }: RadarWorktreeRowProps) {
   const normWtPath = normalizePath(worktree.path);
   const cardKey = `wt::${project.id}::${normWtPath}`;
@@ -102,6 +152,9 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   }, []);
 
   const cardMeta = useAppStore((s) => s.worktreeMeta[normWtPath]);
+  const isAutoReviewAcking = useAppStore((s) =>
+    Boolean(s.ackingAutoReviewPaths[normWtPath])
+  );
   const myOpenPr = useAppStore((s) => {
     if (worktree.is_main || !worktree.branch) return undefined;
     return s.myOpenPrByProjectBranch[`${project.id}::${worktree.branch}`];
@@ -110,6 +163,10 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const attachTarget = pickPreferredWorktreeSession(sessions, rememberedAddr);
   const isTargetLive = attachTarget?.terminal.state === "live";
   const isLive = session?.terminal.state === "live";
+  const autoReviewStatus = showProjectBadge
+    ? resolveAutoReviewRowStatus(autoReviewJob, isAutoReviewAcking, Boolean(isLive))
+    : null;
+  const isAutoReviewCleaning = Boolean(autoReviewStatus?.isCleaning);
 
   const bucket = session?.bucket ?? "idle";
   const isStandby = !session || bucket === "idle";
@@ -334,12 +391,20 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           )}
           <span
             className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-              isNeedsYou || isReady || isRunning ? "jjdr-dot-pulse" : ""
+              !isAutoReviewCleaning && (isNeedsYou || isReady || isRunning)
+                ? "jjdr-dot-pulse"
+                : ""
             }`}
             style={{
-              backgroundColor: dotColor,
-              opacity: isStandby ? 0.4 : 1,
-              boxShadow: isNeedsYou
+              backgroundColor: isAutoReviewCleaning
+                ? autoReviewStatus?.tone === "action" || autoReviewStatus?.tone === "warn"
+                  ? "var(--action-fg)"
+                  : "var(--text-muted)"
+                : dotColor,
+              opacity: isStandby && !isAutoReviewCleaning ? 0.4 : 1,
+              boxShadow: isAutoReviewCleaning
+                ? undefined
+                : isNeedsYou
                 ? "0 0 0 3px var(--action-soft)"
                 : isReady
                 ? "0 0 0 3px var(--ready-soft)"
@@ -460,7 +525,9 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           data-no-drag="true"
           className="flex items-center gap-1.5 shrink-0"
         >
-          {canQuickApprove && session ? (
+          {autoReviewStatus && isAutoReviewCleaning ? (
+            renderAutoReviewStatusPill(autoReviewStatus)
+          ) : canQuickApprove && session ? (
             <button
               type="button"
               onClick={() => void approveTerminal(session.address)}
@@ -501,6 +568,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
                   : "확인"}
               </span>
             </button>
+          ) : autoReviewStatus && autoReviewStatus.tone === "action" ? (
+            renderAutoReviewStatusPill(autoReviewStatus)
           ) : isReady && session ? (
             <button
               type="button"
@@ -539,6 +608,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             >
               {session.agentLabel} · {formatElapsed(session.elapsedMs)}
             </span>
+          ) : autoReviewStatus ? (
+            renderAutoReviewStatusPill(autoReviewStatus)
           ) : null}
 
           {isAttached && (

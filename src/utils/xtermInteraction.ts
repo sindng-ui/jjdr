@@ -11,6 +11,10 @@ import {
   SHIFT_ENTER_SEQUENCE,
 } from "./xtermHelpers";
 import { createImeShiftEnterCoordinator } from "./xtermImeShiftEnter";
+import {
+  createXtermImeBridge,
+  isCodexTerminalInfo,
+} from "./xtermImeBridge";
 import { createTerminalInputQueue } from "./xtermInputQueue";
 import { buildTerminalPastePayload, isAiCliTerminal } from "./xtermPaste";
 
@@ -43,36 +47,95 @@ export function attachXtermInteractionHandlers({
   let lastOsc52At = 0;
   let typedLineBuf = "";
   let typedLineAddr: string | null = null;
-  let isComposing = false;
-  let textareaTrimTimer: ReturnType<typeof setTimeout> | null = null;
   const imeShiftEnter = createImeShiftEnterCoordinator();
-  const inputQueue = createTerminalInputQueue(writeTerminalInput);
+  const inputQueue = createTerminalInputQueue(writeTerminalInput, {
+    getSubmitGapMs: (_ch, prevChunk, nextChunk, sinceLastSendMs) => {
+      if (nextChunk !== "\r") return 0;
+      const addr = getActiveAddress();
+      if (!addr) return 0;
+      const termInfo = useAppStore.getState().terminals[addr];
+      if (!isCodexTerminalInfo(termInfo)) return 0;
+      const isBurstPrev =
+        prevChunk.startsWith("\x1b[200~") ||
+        prevChunk.length >= 2 ||
+        sinceLastSendMs < 65;
+      if (!isBurstPrev) return 0;
+      const remaining = 55 - sinceLastSendMs;
+      return remaining > 2 ? remaining : 0;
+    },
+  });
 
-  const onCompositionStart = () => {
-    isComposing = true;
-    if (textareaTrimTimer !== null) {
-      clearTimeout(textareaTrimTimer);
-      textareaTrimTimer = null;
+  const trackPromptInput = (data: string) => {
+    const addr = getActiveAddress();
+    if (!addr || !data) return;
+    if (typedLineAddr !== addr) {
+      typedLineAddr = addr;
+      typedLineBuf = "";
     }
-    imeShiftEnter.onCompositionStart();
-    onCompositionChange?.(true);
-  };
-  const onCompositionEnd = () => {
-    isComposing = false;
-    imeShiftEnter.onCompositionEnd();
-    onCompositionChange?.(false);
-    // Prevent xterm.js CompositionHelper textarea.value offset drift on long sessions
-    if (textareaTrimTimer !== null) clearTimeout(textareaTrimTimer);
-    textareaTrimTimer = setTimeout(() => {
-      textareaTrimTimer = null;
-      if (!isComposing && term.textarea && term.textarea.value.length > 128) {
-        term.textarea.value = "";
+
+    if (data.startsWith("\x1b[200~")) {
+      // Bracketed paste: never treat embedded newlines as prompt submissions.
+      const stripped = data
+        .replace(/^\x1b\[200~/, "")
+        .replace(/\x1b\[201~$/, "")
+        .replace(/[\r\n]+/g, " ");
+      if (typedLineBuf.length < 512) {
+        typedLineBuf = (typedLineBuf + stripped).slice(0, 512);
       }
-    }, 40);
+      return;
+    }
+    if (data.startsWith("\x1b")) {
+      return;
+    }
+
+    let submittedPrompt: string | null = null;
+    for (let i = 0; i < data.length; i++) {
+      const ch = data[i];
+      const code = data.charCodeAt(i);
+      if (ch === "\r" || ch === "\n") {
+        if (isRealPromptSubmission(typedLineBuf)) {
+          submittedPrompt = typedLineBuf;
+        }
+        typedLineBuf = "";
+      } else if (code === 0x7f || code === 0x08) {
+        typedLineBuf = typedLineBuf.slice(0, -1);
+      } else if (code === 0x03 || code === 0x15) {
+        typedLineBuf = "";
+      } else if (code >= 0x20) {
+        if (typedLineBuf.length < 512) {
+          typedLineBuf += ch;
+        }
+      }
+    }
+    if (submittedPrompt !== null) {
+      useUiStore.getState().recordTerminalSubmit(addr);
+      const app = useAppStore.getState();
+      app.recordTerminalPromptMission(addr, submittedPrompt);
+      const liveTerm = app.terminals[addr];
+      if (liveTerm && liveTerm.turn > 0) {
+        app.acknowledgeTurn(addr, liveTerm.turn);
+      }
+    }
   };
-  const imeTarget: EventTarget = term.textarea ?? hostEl;
-  imeTarget.addEventListener("compositionstart", onCompositionStart, true);
-  imeTarget.addEventListener("compositionend", onCompositionEnd, true);
+
+  const imeBridge = createXtermImeBridge({
+    term,
+    hostEl,
+    getActiveChannel,
+    sendData: (ch, data) => {
+      const appendShiftEnter = imeShiftEnter.consumePendingAfterData(ch);
+      inputQueue.enqueue(ch, data);
+      if (appendShiftEnter) {
+        inputQueue.enqueue(ch, SHIFT_ENTER_SEQUENCE);
+      }
+    },
+    onCompositionChange: (composing) => {
+      if (composing) imeShiftEnter.onCompositionStart();
+      else imeShiftEnter.onCompositionEnd();
+      onCompositionChange?.(composing);
+    },
+    onPromptText: trackPromptInput,
+  });
 
   const rememberSelection = (raw: string) => {
     if (raw && raw.length > 0) {
@@ -139,7 +202,9 @@ export function attachXtermInteractionHandlers({
   });
 
   term.attachCustomKeyEventHandler((ev) => {
-    if (ev.isComposing || ev.keyCode === 229) return true;
+    if (imeBridge.handleCustomKeyDown(ev, getActiveChannel()) === "block_xterm") {
+      return false;
+    }
     if (isReservedGlobalShortcut(ev)) return false;
 
     // Forward Shift+Enter as Kitty CSI-u (\x1b[13;2u) across all key phases so xterm.js
@@ -299,68 +364,14 @@ export function attachXtermInteractionHandlers({
         inputQueue.enqueue(channel, SHIFT_ENTER_SEQUENCE);
       }
     }
-    const addr = getActiveAddress();
-    if (!addr || !data) return;
-    if (typedLineAddr !== addr) {
-      typedLineAddr = addr;
-      typedLineBuf = "";
-    }
-
-    if (data.startsWith("\x1b[200~")) {
-      // Bracketed paste: never treat embedded newlines as prompt submissions.
-      const stripped = data
-        .replace(/^\x1b\[200~/, "")
-        .replace(/\x1b\[201~$/, "")
-        .replace(/[\r\n]+/g, " ");
-      if (typedLineBuf.length < 512) {
-        typedLineBuf = (typedLineBuf + stripped).slice(0, 512);
-      }
-      return;
-    }
-    if (data.startsWith("\x1b")) {
-      return;
-    }
-
-    let submittedPrompt: string | null = null;
-    for (let i = 0; i < data.length; i++) {
-      const ch = data[i];
-      const code = data.charCodeAt(i);
-      if (ch === "\r" || ch === "\n") {
-        if (isRealPromptSubmission(typedLineBuf)) {
-          submittedPrompt = typedLineBuf;
-        }
-        typedLineBuf = "";
-      } else if (code === 0x7f || code === 0x08) {
-        typedLineBuf = typedLineBuf.slice(0, -1);
-      } else if (code === 0x03 || code === 0x15) {
-        typedLineBuf = "";
-      } else if (code >= 0x20) {
-        if (typedLineBuf.length < 512) {
-          typedLineBuf += ch;
-        }
-      }
-    }
-    if (submittedPrompt !== null) {
-      useUiStore.getState().recordTerminalSubmit(addr);
-      const app = useAppStore.getState();
-      app.recordTerminalPromptMission(addr, submittedPrompt);
-      const liveTerm = app.terminals[addr];
-      if (liveTerm && liveTerm.turn > 0) {
-        app.acknowledgeTurn(addr, liveTerm.turn);
-      }
-    }
+    trackPromptInput(data);
   });
 
   return () => {
     hostEl.removeEventListener("mousedown", onMouseDownTrack, true);
     window.removeEventListener("mouseup", onMouseUpTrack, true);
     window.removeEventListener("blur", onMouseUpTrack);
-    imeTarget.removeEventListener("compositionstart", onCompositionStart, true);
-    imeTarget.removeEventListener("compositionend", onCompositionEnd, true);
-    if (textareaTrimTimer !== null) {
-      clearTimeout(textareaTrimTimer);
-      textareaTrimTimer = null;
-    }
+    imeBridge.dispose();
     imeShiftEnter.dispose();
     inputQueue.dispose();
     hostEl.removeEventListener("paste", onPasteCapture, true);

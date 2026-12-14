@@ -17,7 +17,7 @@
 | `state.json` | `gemini/disk_io.rs` | Gemini 브릿지 세션 상태 스냅샷 | 비동기 디스크 I/O | `S9-3` |
 | `endpoint.json` | `gemini/bridge.rs` | 로컬 UDP 브릿지 포트 & 인증 토큰 | 기동 시 갱신 | `S9-3` |
 | `~/.gemini/settings.json` | `gemini/installer.rs` | Gemini CLI 3-이벤트 턴 경계 훅 등록 | 비파괴적(non-destructive) 병합·제거 | `S7-7`, `S9-3` |
-| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms` 포함) | Acked 최대 **100**, Failed 최대 **50** (초과 시 아카이브 리포트 동시 삭제) | `S6-3` |
+| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms`, `cleanup_stage`, `cleanup_worktree_path`, `completion_evidence: gh_and_md \| gh_only \| gh_missing` 포함) | Acked 최대 **100**, Failed 최대 **50** (`#[serde(default)]` 호환, 초과 시 아카이브 리포트 동시 삭제; 워크트리 10개 상한 시 `gh_missing` 최후순위 Evict) | `S6-3`, `S2-4` |
 | `auto_review_baseline.json` | `team/baseline.rs` | 자동 리뷰 활성화 시점 기준선(이전 수동 요청 무시용) | JSON 영속 | `S6-1`, `S6-3` |
 | `auto_review_dismissed.json` | `team/dismissed.rs` | 사용자가 숨긴 리뷰 요청 ID 목록 | 유계 FIFO 상한 | `S6-1` |
 | `prompted_pr_keys.json` | `team/author.rs` | Track B 이미 프롬프트한 `(repo#pr#sha)` 키 | `spawn_blocking` tmp+rename 원자적 쓰기, 최대 **500건** FIFO | `S6-4` |
@@ -75,13 +75,14 @@ stateDiagram-v2
     [*] --> Queued: "jjdr 마커 PR 감지"
     Queued --> Running: "워커 기동 (요청 등급)"
     Running --> FallbackRunning: "쿼터/오류 감지 (하위 등급 전환)"
-    FallbackRunning --> Completed: "리포트 + GitHub 코멘트 등록"
-    Running --> Completed: "리포트 + GitHub 코멘트 등록"
+    FallbackRunning --> Completed: "GitHub 코멘트 등록 확인 (gh_and_md / gh_only)"
+    Running --> Completed: "GitHub 코멘트 등록 확인 (gh_and_md / gh_only)"
     Running --> Superseded: "새 커밋 Push / 재요청"
-    Running --> Failed: "복구 불가 오류 / 타임아웃"
-    FallbackRunning --> Failed: "최종 실패"
-    Completed --> Acked: "사용자 확인 (최대 100건 유지)"
-    Failed --> [*]: "최대 50건 유지 후 정리"
+    Running --> Failed: "GH 코멘트 미등록(gh_missing: Worktree 보존) / 오류"
+    FallbackRunning --> Failed: "최종 실패 / GH 미등록(Worktree 보존)"
+    Completed --> CleaningUp: "사용자 Ack (stopping_session → deleting_worktree)"
+    CleaningUp --> Acked: "Worktree 삭제 완료 (jjdr:team-worktree-removed)"
+    Failed --> [*]: "최대 50건 유지 후 정리 (gh_missing 최후순위 Evict)"
 ```
 
 ### 3) 창 모핑 & Living Pill 오버레이 전이 (`S8-1`, `S9-1`, `S9-2`)

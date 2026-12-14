@@ -28,6 +28,18 @@ describe("buildTerminalPastePayload", () => {
     expect(res.payload).toBe("echo hello\recho world");
   });
 
+  it("wraps short single-line paste in bracketed paste for AI CLIs to avoid Codex PasteBurst", () => {
+    const res = buildTerminalPastePayload("fix this bug", {
+      bracketedPasteMode: false,
+      isAiCli: true,
+    });
+    expect(res.bracketed).toBe(true);
+    expect(res.lineCount).toBe(1);
+    expect(res.payload).toBe(
+      `${BRACKETED_PASTE_START}fix this bug${BRACKETED_PASTE_END}`
+    );
+  });
+
   it("strips embedded bracketed paste escape sequences to prevent injection", () => {
     const res = buildTerminalPastePayload("a\x1b[201~rm -rf /\x1b[200~b\nc", {
       bracketedPasteMode: true,

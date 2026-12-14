@@ -13,6 +13,7 @@ import {
   rerunAutoReviewAsRereview,
 } from "../../services/tauriBridge";
 import { useUiStore } from "../../store/useUiStore";
+import { normalizePath } from "../../workers/dashboardLogic";
 import {
   createDefaultCompletedFilter,
   filterCompletedJobs,
@@ -285,6 +286,20 @@ export const ZenIncomingReviewsColumn = React.memo(
       });
     }, []);
 
+    const handleOpenPreservedTerminal = useCallback((job: AutoReviewJob) => {
+      const ui = useUiStore.getState();
+      ui.setViewMode("radar");
+      const cardKey = job.worktree_path
+        ? `wt::${job.project_id}::${normalizePath(job.worktree_path)}`
+        : null;
+      ui.selectCardAndAttach({
+        cardKey,
+        address: job.terminal_address ?? null,
+        attach: Boolean(job.terminal_address),
+        focusTerminal: Boolean(job.terminal_address),
+      });
+    }, []);
+
     const totalCount = activeJobs.length + completedJobs.length;
 
     return (
@@ -376,6 +391,7 @@ export const ZenIncomingReviewsColumn = React.memo(
                         prKeyForJob(job)
                       )}
                       onOpenReport={handleOpenReport}
+                      onOpenTerminal={handleOpenPreservedTerminal}
                       onAck={handleAck}
                       onRerunAsRereview={handleRerunAsRereview}
                       onCancel={handleCancel}

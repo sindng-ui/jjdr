@@ -26,6 +26,113 @@ export interface RadarAutoReviewItem {
   job: AutoReviewJob | null;
 }
 
+export interface AutoReviewRowStatus {
+  label: string;
+  tone: "run" | "warn" | "action" | "muted";
+  spinning: boolean;
+  tooltip: string;
+  /** True when the row is actively cleaning up / removing and should hide the `[완료]` CTA. */
+  isCleaning: boolean;
+}
+
+/**
+ * Resolves a clear Korean status badge explaining what an auto-review worktree row is doing
+ * during preparation, cleanup/deletion, lock-retry, missing GitHub comment, or transient sync.
+ */
+export function resolveAutoReviewRowStatus(
+  job: AutoReviewJob | null,
+  isOptimisticAcking: boolean,
+  hasLiveSession = false
+): AutoReviewRowStatus | null {
+  const stage = job?.cleanup_stage ?? null;
+
+  if (stage === "deleting_worktree") {
+    return {
+      label: "Worktree 삭제 중",
+      tone: "warn",
+      spinning: true,
+      tooltip: "리뷰 완료 후 임시 Worktree를 삭제하고 있습니다",
+      isCleaning: true,
+    };
+  }
+  if (stage === "retrying_delete") {
+    return {
+      label: "삭제 재시도 중",
+      tone: "warn",
+      spinning: true,
+      tooltip: "파일 잠금 해제 대기 후 임시 Worktree 삭제를 자동으로 재시도 중입니다",
+      isCleaning: true,
+    };
+  }
+  if (stage === "delete_failed") {
+    return {
+      label: "삭제 실패",
+      tone: "action",
+      spinning: false,
+      tooltip:
+        "자동 삭제에 실패했습니다 — 우클릭 메뉴에서 수동 삭제하거나 열린 프로세스/폴더를 확인하세요",
+      isCleaning: true,
+    };
+  }
+  if (stage === "stopping_session" || job?.phase === "cleaning_up" || isOptimisticAcking) {
+    return {
+      label: "세션 종료 중",
+      tone: "muted",
+      spinning: true,
+      tooltip: "자동 리뷰 AI 세션을 종료하고 임시 Worktree 정리를 준비 중입니다",
+      isCleaning: true,
+    };
+  }
+  if (job?.phase === "acked") {
+    return {
+      label: "정리 동기화 중",
+      tone: "muted",
+      spinning: true,
+      tooltip: "Worktree 정리 완료 후 목록을 동기화하고 있습니다",
+      isCleaning: true,
+    };
+  }
+  if (job?.phase === "failed" && job.completion_evidence === "gh_missing") {
+    return {
+      label: "GH 미등록",
+      tone: "action",
+      spinning: false,
+      tooltip:
+        job.last_error ||
+        "GitHub PR 코멘트가 등록되지 않아 완료 처리되지 않았으며 Worktree가 보존되었습니다",
+      isCleaning: false,
+    };
+  }
+  if (job?.phase === "creating_wt") {
+    return {
+      label: "워크트리 준비 중",
+      tone: "run",
+      spinning: true,
+      tooltip: "PR 자동 리뷰용 임시 Worktree를 준비하고 있습니다",
+      isCleaning: false,
+    };
+  }
+  if (job?.phase === "queued") {
+    return {
+      label: "리뷰 대기 중",
+      tone: "muted",
+      spinning: false,
+      tooltip: "동시 실행 상한에 따라 자동 리뷰 순서를 대기 중입니다",
+      isCleaning: false,
+    };
+  }
+  if (job === null && !hasLiveSession) {
+    return {
+      label: "정리 대기 중",
+      tone: "muted",
+      spinning: false,
+      tooltip: "임시 자동 리뷰 Worktree가 남아 있습니다 — 동기화 중이거나 우클릭으로 삭제할 수 있습니다",
+      isCleaning: false,
+    };
+  }
+  return null;
+}
+
 export interface PartitionedRadarLanes {
   autoReviewItems: RadarAutoReviewItem[];
   userLanes: MatrixProjectLane[];
@@ -131,9 +238,8 @@ export function partitionRadarLanesForAutoReview(
 
       if (isAutoReview) {
         laneModified = true;
-        if (job && (job.phase === "acked" || job.phase === "cleaning_up")) {
-          continue;
-        }
+        // Keep auto-review worktree visible continuously through `cleaning_up` / `acked`
+        // until the worktree is actually removed from `worktreesByProject` (zero disappear/reappear blink).
         autoReviewItems.push({
           project: lane.project,
           cell,

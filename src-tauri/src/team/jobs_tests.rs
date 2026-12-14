@@ -47,6 +47,8 @@ fn mk_job(
         actual_tier: ReviewModelTier::Medium,
         review_started_ms: None,
         review_duration_ms: None,
+        cleanup_stage: None,
+        cleanup_worktree_path: None,
     }
 }
 
@@ -337,5 +339,34 @@ fn worktree_cap_counts_creating_wt_jobs_toward_limit() {
     assert_eq!(
         targets,
         vec![("done-1".to_string(), AutoReviewJobPhase::ReadyForAck)]
+    );
+}
+
+#[test]
+fn worktree_cap_protects_gh_missing_failed_worktrees_until_ready_for_ack_evicted() {
+    let mut jobs = Vec::new();
+    // Oldest job is a `gh_missing` Failed job (worktree must be preserved as last resort)
+    let mut missing = mk_job("missing-1", "p1", 1, "sha1", AutoReviewJobPhase::Failed, 100);
+    missing.completion_evidence = Some("gh_missing".to_string());
+    missing.worktree_path = Some("K:/repo-rev-pr1-missing".to_string());
+    jobs.push(missing);
+
+    for i in 2..=10 {
+        let mut j = mk_job(
+            &format!("ready-{i}"),
+            "p1",
+            i as u64,
+            "sha",
+            AutoReviewJobPhase::ReadyForAck,
+            i as i64 * 100,
+        );
+        j.worktree_path = Some(format!("K:/repo-rev-pr{i}-ready"));
+        jobs.push(j);
+    }
+
+    let targets = select_worktree_eviction_targets(&jobs, MAX_AUTO_REVIEW_WORKTREES, 1, None);
+    assert_eq!(
+        targets,
+        vec![("ready-2".to_string(), AutoReviewJobPhase::ReadyForAck)]
     );
 }

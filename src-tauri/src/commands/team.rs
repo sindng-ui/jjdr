@@ -125,8 +125,7 @@ pub async fn ack_auto_review_job(
     state: State<'_, AppState>,
     request_id: String,
 ) -> Result<(), String> {
-    state.auto_review.ack_job(&app, &request_id).await;
-    Ok(())
+    state.auto_review.ack_job(&app, &request_id).await
 }
 
 #[tauri::command]

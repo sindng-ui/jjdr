@@ -133,29 +133,21 @@ pub async fn attach_terminal(
     }
 
     let mut rx = stream_client
-        .register_channel(channel)
+        .register_channel_with_token(channel, my_gen)
         .await
         .map_err(|e| e.to_string())?;
 
     let (credit_tx, mut credit_rx) = mpsc::unbounded_channel::<u32>();
     state
         .attach
-        .active_channels
-        .lock()
-        .await
-        .insert(channel, address.clone());
-    state
-        .attach
-        .credit_txs
-        .lock()
-        .await
-        .insert(channel, credit_tx);
-    state
-        .attach
-        .last_sizes
-        .lock()
-        .await
-        .insert(channel, (norm_cols, norm_rows));
+        .register_channel_maps(
+            channel,
+            my_gen,
+            address.clone(),
+            credit_tx,
+            (norm_cols, norm_rows),
+        )
+        .await;
 
     let client = stream_client.clone();
     let attach_mgr = state.attach.clone();
@@ -229,7 +221,9 @@ pub async fn attach_terminal(
                                 if !buf.is_empty() {
                                     let _ = send_binary_chunk(&on_data, &mut buf);
                                 }
-                                let _ = app.emit_to("main", TERM_CLOSED_EVENT, TermClosedEvent { channel, address: addr_clone.clone() });
+                                if attach_mgr.is_channel_token_current(channel, my_gen).await {
+                                    let _ = app.emit_to("main", TERM_CLOSED_EVENT, TermClosedEvent { channel, address: addr_clone.clone() });
+                                }
                                 break;
                             }
                             _ => {}
@@ -238,7 +232,9 @@ pub async fn attach_terminal(
                             if !buf.is_empty() {
                                 let _ = send_binary_chunk(&on_data, &mut buf);
                             }
-                            let _ = app.emit_to("main", TERM_CLOSED_EVENT, TermClosedEvent { channel, address: addr_clone.clone() });
+                            if attach_mgr.is_channel_token_current(channel, my_gen).await {
+                                let _ = app.emit_to("main", TERM_CLOSED_EVENT, TermClosedEvent { channel, address: addr_clone.clone() });
+                            }
                             break;
                         }
                     }
@@ -293,8 +289,9 @@ pub async fn attach_terminal(
                 }
             }
         }
-        attach_mgr.cleanup_channel_maps(channel).await;
-        client.unregister_channel(channel).await;
+        if attach_mgr.cleanup_channel_maps_if_token(channel, my_gen).await {
+            client.unregister_channel_if_token(channel, my_gen).await;
+        }
     });
 
     Ok(attach_res)
@@ -459,4 +456,30 @@ pub async fn focus_terminal(
         .send_frame(Frame::focus(channel, focused))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Sends a lightweight 1-column resize nudge (`cols-1 -> cols`) to force interactive TUIs
+/// (Codex/Claude/Gemini) to repaint if an initial attach replayed zero bytes.
+#[tauri::command]
+pub async fn nudge_terminal_redraw(
+    state: State<'_, AppState>,
+    channel: u32,
+) -> Result<(), String> {
+    let size_opt = state.attach.last_sizes.lock().await.get(&channel).copied();
+    let Some((cols, rows)) = size_opt else {
+        return Ok(());
+    };
+    let nudge_cols = cols.saturating_sub(1).max(20);
+    let _ = state
+        .stream_herdr
+        .send_frame(Frame::resize(channel, nudge_cols, rows))
+        .await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    if state.attach.address_for_channel(channel).await.is_some() {
+        let _ = state
+            .stream_herdr
+            .send_frame(Frame::resize(channel, cols, rows))
+            .await;
+    }
+    Ok(())
 }

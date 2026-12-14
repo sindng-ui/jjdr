@@ -24,7 +24,7 @@
 | `S2-1` | Radar 빈 상태 & 필터 0건 | `dashboardLogic.test.ts` | — | `dashboardIncremental.test.ts` | **Full** | 검색 0건 후 `Esc` 복귀 |
 | `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
 | `S2-3` | Project Nest / Solo / ROOT | `dashboardLogic.test.ts`, `useUiStore.test.ts` | — | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기 유지 |
-| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts` | — | `performanceContracts.test.ts` | **Full** | 자동 리뷰 진행 시 Nest 자동 분리 |
+| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `sessionAck.test.ts` | — | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, 완료 시 연속 삭제 상태 배지 및 즉시 퇴장 |
 | `S2-5` | Worktree Row 탐색 · 교환 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts` | — | `performanceContracts.test.ts` | **Full** | 포인터 드래그 & `Ctrl+Shift+Alt+Arrow` 교환 |
 | `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제 |
 | `S2-7` | 좌우 패인 리사이즈 & Glance Stage | — | — | `performanceContracts.test.ts` | **Manual** | 분할선 60fps 드래그 & 0ms Glance 전환 |
@@ -33,7 +33,7 @@
 | `S4-1` | 터미널 드로어 열기/리사이즈 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 경계 드래그 & 30초 유예 언마운트 |
 | `S4-2` | 워크스페이스 탭 & 프리셋 바 | `worktreeSessions.test.ts`, `quickReply.test.ts` | — | `useAppStore.test.ts` | **Full** | `Ctrl+Tab` 탭 순환 & `+Shell`/`+AI` |
 | `S4-3` | 세로/가로 배타적 Shell 분할 | `terminalSplit.test.ts`, `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+S`/`H` 분할 & `Alt+Arrow` 포커스 |
-| `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 대량 폭주 로그 출력 + 드래그 복사 + 한글 IME |
+| `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermImeBridge.test.ts`, `xtermRecovery.test.ts`, `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermInputQueue.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `herdr::attach_mgr`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 한글 IME 단발 엔터/중복 방지 + Codex PasteBurst + 빈 화면 자동 복구 |
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
 | `S5-2` | Zen Inbox Hero Card 결재 | `zenQueue.test.ts`, `zenSimulation.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Enter` 결재 / `Ctrl+N` 스킵 |
 | `S5-3` | Zen Dispatch 3-Step 고용·배정 | `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `workerPersona.test.ts` | — | — | **Full** | `Ctrl+Up` 검색 → `Esc` 단계별 복귀 |
@@ -42,7 +42,7 @@
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,remotes,types}::tests` | — | **Full** | Outgoing/Incoming 목록 & Completed 검색·그룹핑·필터 |
 | `S6-2` | Outgoing PR & 자동 재리뷰 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts` | `team::rereview::tests` | — | **Full** | Push 후 자동 재리뷰 트리거 |
-| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | 3-Tier 폴백, 소요시간 코멘트 자동 첨부 및 리포트 아카이브 |
+| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | GH 코멘트 엄격 검증·1회 넛지·`PENDING` 경고·워크트리 보존 & 리포트 아카이브 |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
 | `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |

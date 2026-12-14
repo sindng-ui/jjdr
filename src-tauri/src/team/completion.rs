@@ -18,6 +18,12 @@ pub enum TerminalCompletionOutcome {
         allow_immediate_ack: bool,
         warning: Option<String>,
     },
+    /// AI wrote a local report (or finished/errored) without posting a GitHub PR review/comment.
+    /// Must NEVER transition to Completed (`ReadyForAck`/`Acked`) or delete the worktree.
+    CommentMissing {
+        has_local_report: bool,
+        reason: String,
+    },
     Failed {
         reason: String,
     },
@@ -78,17 +84,15 @@ pub fn find_latest_gh_review_evidence<'a>(
             if !same_user || !substantive {
                 return None;
             }
-            let same_sha = r
-                .commit_id
-                .as_deref()
-                .map(|c| c.eq_ignore_ascii_case(head_sha))
-                .unwrap_or(false);
+            let commit_trimmed = r.commit_id.as_deref().map(str::trim).unwrap_or("");
+            let same_sha = !commit_trimmed.is_empty() && commit_trimmed.eq_ignore_ascii_case(head_sha);
             let ts = r
                 .submitted_at
                 .as_deref()
                 .and_then(parse_rfc3339_ms)
                 .unwrap_or(0);
-            if same_sha && (since_ms <= 0 || ts >= floor_ms) {
+            let matched_commit = same_sha || (since_ms > 0 && ts >= floor_ms && commit_trimmed.is_empty());
+            if matched_commit && (since_ms <= 0 || ts >= floor_ms) {
                 Some((ts, r))
             } else {
                 None
@@ -142,6 +146,23 @@ pub fn find_latest_gh_issue_comment_evidence<'a>(
         .map(|(_, c)| c)
 }
 
+/// Returns true if `my_github_id` has an unsubmitted `PENDING` draft PR review on GitHub
+/// (which remains invisible to the PR author until explicitly submitted).
+pub fn has_pending_draft_review(reviews: &[GhRestReview], my_github_id: &str) -> bool {
+    let Some(my_norm) = normalize_github_id(my_github_id) else {
+        return false;
+    };
+    reviews.iter().any(|r| {
+        let same_user = r
+            .user
+            .as_ref()
+            .and_then(|u| normalize_github_id(&u.login))
+            .as_deref()
+            == Some(my_norm.as_str());
+        same_user && r.state.trim().eq_ignore_ascii_case("PENDING")
+    })
+}
+
 /// Returns true if `my_github_id` posted a PR issue comment (`gh pr comment`) at/after `since_ms`.
 pub fn has_gh_issue_comment_evidence(
     comments: &[GhRestIssueComment],
@@ -170,25 +191,45 @@ pub fn classify_terminal_outcome(
 
     if is_error_state || nonzero_exit {
         let snippet = extract_error_snippet(status_msg, preview_lines);
-        if github_posted || report_substantive {
-            let evidence = match (github_posted, report_substantive) {
-                (true, true) => "gh_and_md",
-                (true, false) => "gh_only",
-                (false, true) => "md_only",
-                (false, false) => unreachable!(),
+        if github_posted {
+            let evidence = if report_substantive {
+                "gh_and_md"
+            } else {
+                "gh_only"
             };
             let warn_msg = if let Some(code) = exit_code.filter(|&c| c != 0) {
                 format!(
-                    "AI 프로세스가 종료 코드 {}로 종료되었으나 리뷰 산출물이 확인되었습니다.",
+                    "AI 프로세스가 종료 코드 {}로 종료되었으나 GitHub 리뷰 코멘트가 확인되었습니다.",
                     code
                 )
             } else {
-                "AI 세션이 오류 상태로 종료되었으나 리뷰 산출물이 확인되었습니다.".to_string()
+                "AI 세션이 오류 상태로 종료되었으나 GitHub 리뷰 코멘트가 확인되었습니다."
+                    .to_string()
             };
             return TerminalCompletionOutcome::VerifiedComplete {
                 evidence,
                 allow_immediate_ack: false,
                 warning: Some(warn_msg),
+            };
+        }
+
+        if report_substantive {
+            let base = if let Some(code) = exit_code.filter(|&c| c != 0) {
+                format!(
+                    "로컬 리뷰 리포트는 작성되었으나 GitHub 코멘트가 등록되지 않은 채 종료되었습니다 (exit code {})",
+                    code
+                )
+            } else {
+                "로컬 리뷰 리포트는 작성되었으나 GitHub 코멘트가 등록되지 않은 채 오류로 종료되었습니다."
+                    .to_string()
+            };
+            let reason = match snippet {
+                Some(s) => format!("{}: {}", base, s),
+                None => base,
+            };
+            return TerminalCompletionOutcome::CommentMissing {
+                has_local_report: true,
+                reason,
             };
         }
 
@@ -222,10 +263,10 @@ pub fn classify_terminal_outcome(
             allow_immediate_ack: true,
             warning: None,
         },
-        (false, true) => TerminalCompletionOutcome::VerifiedComplete {
-            evidence: "md_only",
-            allow_immediate_ack: true,
-            warning: None,
+        (false, true) => TerminalCompletionOutcome::CommentMissing {
+            has_local_report: true,
+            reason: "로컬 리뷰 리포트는 작성되었으나 GitHub PR에 코멘트가 등록되지 않았습니다."
+                .to_string(),
         },
         (false, false) => {
             let snippet = extract_error_snippet(status_msg, preview_lines);
@@ -334,14 +375,22 @@ mod tests {
                 warning: None,
             }
         );
-        assert_eq!(
+        assert!(matches!(
             classify_terminal_outcome(false, None, None, "done", None, &[], 30_000, true, false),
-            TerminalCompletionOutcome::VerifiedComplete {
-                evidence: "md_only",
-                allow_immediate_ack: true,
-                warning: None,
+            TerminalCompletionOutcome::CommentMissing {
+                has_local_report: true,
+                ..
             }
-        );
+        ));
+
+        // Nonzero exit with local MD only must also be CommentMissing (never VerifiedComplete)
+        assert!(matches!(
+            classify_terminal_outcome(true, Some(1), None, "error", None, &[], 30_000, true, false),
+            TerminalCompletionOutcome::CommentMissing {
+                has_local_report: true,
+                ..
+            }
+        ));
 
         let partial =
             classify_terminal_outcome(true, Some(1), None, "error", None, &[], 30_000, false, true);
@@ -353,6 +402,38 @@ mod tests {
                 warning: Some(_),
             }
         ));
+    }
+
+    #[test]
+    fn detects_pending_draft_review_for_reviewer_only() {
+        let reviews = vec![
+            GhRestReview {
+                id: 10,
+                user: Some(GhRestUser {
+                    login: "Bob".into(),
+                    name: None,
+                    avatar_url: None,
+                }),
+                state: "PENDING".into(),
+                body: Some("draft".into()),
+                commit_id: Some("sha_v1".into()),
+                submitted_at: None,
+            },
+            GhRestReview {
+                id: 11,
+                user: Some(GhRestUser {
+                    login: "charlie".into(),
+                    name: None,
+                    avatar_url: None,
+                }),
+                state: "COMMENTED".into(),
+                body: None,
+                commit_id: Some("sha_v1".into()),
+                submitted_at: Some("2026-12-02T10:02:00Z".into()),
+            },
+        ];
+        assert!(has_pending_draft_review(&reviews, "bob"));
+        assert!(!has_pending_draft_review(&reviews, "charlie"));
     }
 
     #[test]

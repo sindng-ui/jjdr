@@ -10,6 +10,7 @@ use super::protocol::Frame;
 /// Manages per-channel stream state and Flow-Control credit pipes for attached PTYs.
 pub struct AttachManager {
     pub active_channels: Mutex<HashMap<u32, String>>,
+    pub channel_tokens: Mutex<HashMap<u32, u64>>,
     pub credit_txs: Mutex<HashMap<u32, mpsc::UnboundedSender<u32>>>,
     pub last_sizes: Mutex<HashMap<u32, (u16, u16)>>,
     pub last_focus: Mutex<HashMap<u32, bool>>,
@@ -30,6 +31,7 @@ impl AttachManager {
     pub fn new() -> Self {
         Self {
             active_channels: Mutex::new(HashMap::new()),
+            channel_tokens: Mutex::new(HashMap::new()),
             credit_txs: Mutex::new(HashMap::new()),
             last_sizes: Mutex::new(HashMap::new()),
             last_focus: Mutex::new(HashMap::new()),
@@ -119,6 +121,7 @@ impl AttachManager {
         let keys: Vec<u32> = guard.keys().copied().collect();
         guard.clear();
         drop(guard);
+        self.channel_tokens.lock().await.clear();
         self.credit_txs.lock().await.clear();
         self.last_sizes.lock().await.clear();
         self.last_focus.lock().await.clear();
@@ -132,12 +135,48 @@ impl AttachManager {
         client.unregister_channel(channel).await;
     }
 
+    pub async fn register_channel_maps(
+        &self,
+        channel: u32,
+        token: u64,
+        address: String,
+        credit_tx: mpsc::UnboundedSender<u32>,
+        size: (u16, u16),
+    ) {
+        self.channel_tokens.lock().await.insert(channel, token);
+        self.active_channels.lock().await.insert(channel, address);
+        self.credit_txs.lock().await.insert(channel, credit_tx);
+        self.last_sizes.lock().await.insert(channel, size);
+    }
+
+    pub async fn is_channel_token_current(&self, channel: u32, token: u64) -> bool {
+        self.channel_tokens.lock().await.get(&channel).copied() == Some(token)
+    }
+
     pub async fn cleanup_channel_maps(&self, channel: u32) {
+        self.channel_tokens.lock().await.remove(&channel);
         self.active_channels.lock().await.remove(&channel);
         self.credit_txs.lock().await.remove(&channel);
         self.last_sizes.lock().await.remove(&channel);
         self.last_focus.lock().await.remove(&channel);
         self.typed_prompt_chars.lock().await.remove(&channel);
+    }
+
+    /// Cleanup channel state maps only when `token` still owns `channel`.
+    /// Prevents a stale reader task exiting asynchronously from wiping a reused channel ID.
+    pub async fn cleanup_channel_maps_if_token(&self, channel: u32, token: u64) -> bool {
+        let mut tokens = self.channel_tokens.lock().await;
+        if tokens.get(&channel).copied() != Some(token) {
+            return false;
+        }
+        tokens.remove(&channel);
+        drop(tokens);
+        self.active_channels.lock().await.remove(&channel);
+        self.credit_txs.lock().await.remove(&channel);
+        self.last_sizes.lock().await.remove(&channel);
+        self.last_focus.lock().await.remove(&channel);
+        self.typed_prompt_chars.lock().await.remove(&channel);
+        true
     }
 
     pub async fn acknowledge_bytes(&self, channel: u32, bytes: u32) {
@@ -223,5 +262,28 @@ mod tests {
         assert_eq!(s1, 1);
         assert_eq!(mgr.current_slot_generation(false), 2);
         assert_eq!(mgr.current_slot_generation(true), 1);
+    }
+
+    #[tokio::test]
+    async fn cleanup_channel_maps_if_token_ignores_stale_task_after_channel_reuse() {
+        let mgr = AttachManager::new();
+        let (tx1, _rx1) = mpsc::unbounded_channel::<u32>();
+        let (tx2, _rx2) = mpsc::unbounded_channel::<u32>();
+
+        mgr.register_channel_maps(1, 10, "addr-old".into(), tx1, (80, 24))
+            .await;
+        // Simulate channel ID 1 being reused by a newer attach (token=11)
+        mgr.register_channel_maps(1, 11, "addr-new".into(), tx2, (120, 40))
+            .await;
+
+        // Stale task with token=10 exits late -> must NOT wipe channel 1
+        assert!(!mgr.cleanup_channel_maps_if_token(1, 10).await);
+        assert_eq!(mgr.address_for_channel(1).await.as_deref(), Some("addr-new"));
+        assert!(mgr.credit_txs.lock().await.contains_key(&1));
+
+        // Current owner with token=11 cleans up cleanly
+        assert!(mgr.cleanup_channel_maps_if_token(1, 11).await);
+        assert!(mgr.address_for_channel(1).await.is_none());
+        assert!(!mgr.credit_txs.lock().await.contains_key(&1));
     }
 }

@@ -371,6 +371,56 @@ impl GithubApiClient {
         }
     }
 
+    /// One-shot fetch of PR issue comments created/updated at or after `since_rfc3339`.
+    /// Uses GitHub's `since` query filter so even PRs with 300+ older comments detect
+    /// freshly posted review comments in a single API call.
+    pub async fn fetch_pr_issue_comments_since(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+        since_rfc3339: &str,
+    ) -> Result<Vec<GhRestIssueComment>, String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let encoded_since = percent_encode_query_value(since_rfc3339);
+        let page1_url = format!(
+            "{}/repos/{}/{}/issues/{}/comments?since={}&per_page=100",
+            base, owner, repo, pr_number, encoded_since
+        );
+        let mut all = match self
+            .get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &page1_url, false)
+            .await?
+        {
+            EtagFetch::Modified(list) => list,
+            EtagFetch::NotModified => Vec::new(),
+        };
+
+        if all.len() == 100 {
+            for page in 2..=3u8 {
+                let page_url = format!(
+                    "{}/repos/{}/{}/issues/{}/comments?since={}&per_page=100&page={}",
+                    base, owner, repo, pr_number, encoded_since, page
+                );
+                match self
+                    .get_json_with_etag::<Vec<GhRestIssueComment>>(&host, &page_url, false)
+                    .await
+                {
+                    Ok(EtagFetch::Modified(mut extra)) => {
+                        let count = extra.len();
+                        all.append(&mut extra);
+                        if count < 100 {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+
+        Ok(all)
+    }
+
     pub async fn fetch_collaborators_or_assignees(
         &self,
         norm_repo: &str,

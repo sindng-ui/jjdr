@@ -97,9 +97,9 @@
 
 ### `S2-4` PR Auto-Review 전용 Nest
 - **진입 트리거**: 진행 중·완료된 팀 자동 PR 리뷰 세션 존재 시 자동 분리 표시
-- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지.
-- **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarBoardView.tsx`
-- **성능·UX 불변식**: 변경 없는 원본 `lane` 참조 보존 및 빈 상태 `EMPTY_AUTO_REVIEW_ITEMS` 상수 재사용.
+- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지. `[완료]` 클릭 시 카드가 사라졌다 다시 나타나지 않고 즉시 `세션 종료 중 → Worktree 삭제 중 → (재시도 시 삭제 재시도 중 / 실패 시 삭제 실패) → 정리 동기화 중` 실시간 상태 배지를 연속 표시하며(정리 중 `[완료]` 버튼 비활성화), 백엔드 실제 삭제 완료(`jjdr:team-worktree-removed`) 시 220ms 퇴장 애니메이션 후 즉시 제거. GitHub 코멘트 미등록(`gh_missing`) 항목은 초록 `[완료]` 대신 `GH 미등록` 경고 배지를 표시하고 워크트리를 보존.
+- **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarAutoReviewNest.tsx`, `src/components/board/RadarWorktreeRow.tsx`, `src/hooks/useHerdrSync.ts`, `src/utils/sessionAck.ts`, `src-tauri/src/team/lifecycle.rs`
+- **성능·UX 불변식**: 변경 없는 원본 `lane` 참조 보존, 빈 상태 `EMPTY_AUTO_REVIEW_ITEMS` 상수 재사용, `ackingAutoReviewPaths[normWtPath]` 원자적 boolean 구독 및 64건 캡.
 
 ### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환
 - **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경
@@ -159,9 +159,9 @@
 
 ### `S4-4` XTerm 스트리밍 · Reveal Gate · IME · WebGL
 - **진입 트리거**: 세션 부착 시 바이너리 `tauri::ipc::Channel` 스트리밍 시작
-- **핵심 흐름**: 초기 256KB 버스트 + `Reveal Gate`로 깜빡임 없는 화면 표시, 한글 IME 조합 및 `Shift+Enter` 줄바꿈 안전 처리, 드래그 복사 시 `onSelectionChange` 억제.
-- **연관 핵심 파일**: `src/hooks/useXtermSession.ts`, `src/utils/xtermInteraction.ts`, `src/utils/xtermRevealGate.ts`, `src/utils/xtermImeShiftEnter.ts`, `src-tauri/src/commands/attach.rs`
-- **성능·UX 불변식**: O(1) 헤드 커서 dequeue(`writeQueueHeadRef`), `inFlightWritesRef < 2` 백프레셔 게이트, 프레임당 128KB 청크 캡, 200ms 워치독.
+- **핵심 흐름**: 초기 256KB 버스트 + `Reveal Gate`(120ms rAF 스로틀링 폴백 워치독 포함)로 깜빡임·투명 고착 없는 화면 표시. Windows 한국어 IME는 캡처 단계 `createXtermImeBridge`가 `@xterm/xterm@5.5.0`의 중복 누적 버그를 우회하고 `keydown(229, Enter)` 단발 제출(22ms 관측 창)·비한글 후보 엔터 보호·정상 키다운 중복 방어를 처리하며, Codex 터미널은 단·다줄 자동 Bracketed Paste 및 55ms 제출 간격(`getSubmitGapMs`)으로 `PasteBurst` 오인식을 방지. 채널 소유권 토큰(`register_channel_with_token`/`cleanup_channel_maps_if_token`)으로 재사용 채널 오삭제를 차단하고, 가시성 복귀 시 WebGL 컨텍스트 소실·0×0 캔버스 감지(`recoverXtermSurface`) 및 850ms 무바이트 빈 화면 1회 자동 자가복구(`nudge_terminal_redraw` → `reset_stream`) 수행.
+- **연관 핵심 파일**: `src/hooks/useXtermSession.ts`, `src/hooks/useXtermWriteQueue.ts`, `src/utils/xtermImeBridge.ts`, `src/utils/xtermRecovery.ts`, `src/utils/xtermInteraction.ts`, `src/utils/xtermInputQueue.ts`, `src/utils/xtermPaste.ts`, `src/utils/xtermRevealGate.ts`, `src/utils/xtermImeShiftEnter.ts`, `src-tauri/src/commands/attach.rs`, `src-tauri/src/herdr/{client,attach_mgr}.rs`
+- **성능·UX 불변식**: O(1) 헤드 커서 dequeue(`writeQueueHeadRef`), `inFlightWritesRef < 2` 백프레셔 게이트(`term.write` 예외 데드락 방어), 프레임당 128KB 청크 캡, 200ms 워치독, 자가복구 주소 캐시 64건 상한.
 
 ---
 
@@ -209,8 +209,8 @@
 
 ### `S6-1` Zen Reviews 대시보드
 - **진입 트리거**: `Ctrl+4` / `Ctrl+Shift+R` 또는 좌측 레일 Reviews 아이콘
-- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침. Incoming `Completed` 섹션은 PR `#번호`/텍스트 다중 토큰 검색, 묶어보기(`시간순`/`PR별`/`등급별`/`작성자별`/`프로젝트별`, PR별 `최신순`/`많이 온 순` 및 `Hot ×3+`·평균 소요시간 표시), 기간(`전체`/`오늘`/`7일`)·속성(`Fallback 동작` 패턴 분석·`재리뷰 2회+`·`로컬 MD만`) 퀵 필터, `[Copy MD]` 마크다운 요약 복사, `[Clear Filtered]`를 지원.
-- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,incomingCompletedFilter}.ts`, `src-tauri/src/team/poller.rs`
+- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침. GitHub 코멘트가 미등록된 리뷰(`gh_missing`)는 `Completed`가 아닌 Active/Failed 영역에 `GH 미등록` 배지·보존된 Worktree·`[터미널 보기]` 버튼과 함께 표시. Incoming `Completed` 섹션은 PR `#번호`/텍스트 다중 토큰 검색, 묶어보기(`시간순`/`PR별`/`등급별`/`작성자별`/`프로젝트별`, PR별 `최신순`/`많이 온 순` 및 `Hot ×3+`·평균 소요시간 표시), 기간(`전체`/`오늘`/`7일`)·속성(`Fallback 동작` 패턴 분석·`재리뷰 2회+`·`로컬 MD만`) 퀵 필터, `[Copy MD]` 마크다운 요약 복사, `[Clear Filtered]`를 지원.
+- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingReviewCard.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,teamReviews,incomingCompletedFilter}.ts`, `src-tauri/src/team/poller.rs`
 - **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화, `Completed` 접힘 시 필터/그룹 연산 0-cost 스킵.
 
 ### `S6-2` Outgoing PR & Push 후 자동 재리뷰
@@ -221,9 +221,9 @@
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션
 - **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
-- **핵심 흐름**: 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → 리포트 아카이브 및 GitHub 코멘트 등록 → 완료 시 소요시간(`review_duration_ms`) 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->`) 멱등 자동 첨부 → 완료/실패 모니터링.
-- **연관 핵심 파일**: `src-tauri/src/team/{orchestrator,monitor,reject,report_archive,completion,comment_footer}.rs`
-- **성능·UX 불변식**: `idle_with_report` 미캐시 체크 지수 백오프(`15s→30s→60s`), `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한.
+- **핵심 흐름**: 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → `?since=` 1-call 이슈 코멘트·PR 리뷰 조회로 실제 GitHub 코멘트 등록 여부 엄격 검증(`VerifiedComplete`는 실제 GH 코멘트 등록 시에만 전이) → 완료 시 소요시간(`review_duration_ms`) 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->`) 멱등 자동 첨부. 로컬 MD만 존재하고 GitHub 코멘트가 누락된 경우 8초 전파 유예 → 라이브 터미널 1회 자동 등록 넛지(미제출 `PENDING` 드래프트 감지 시 Submit 유도) → 최종 미등록 시 `Failed(gh_missing)`로 전이해 워커 슬롯은 즉시 해제하되 Worktree·리포트·터미널을 보존(재부팅 복구 및 수동 `ack_job`·원격 취소에서도 GH 미등록 완료 전이/삭제 차단, 워크트리 10개 상한 정리 시 `gh_missing` 최후순위 Evict).
+- **연관 핵심 파일**: `src-tauri/src/team/{orchestrator,monitor,lifecycle,recovery,github_api,reject,report_archive,completion,comment_footer,jobs}.rs`
+- **성능·UX 불변식**: `idle_with_report`·API 일시 오류 지수 백오프, `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한.
 
 ### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
 - **진입 트리거**: `[수동 리뷰 요청]` 버튼(`ManualPrReviewModal`) 또는 내 PR Push 감지 시 하단 `PrReviewPromptBar`
@@ -245,7 +245,7 @@
 
 ### `S6-7` 최상위 리뷰 코멘트 / 1시간 타임아웃 알림 모달
 - **진입 트리거**: `useReviewCommentNotifier` / `useAutoReviewTimeoutNotifier` 이벤트 감지
-- **핵심 흐름**: 현재 뷰와 무관하게 최상위(`z-[100]` / `z-[105]`) 팝업 표시. `[AI에게 수정 지시 전달]`은 어느 화면에서나 `GlobalQuickDispatchPopover`(전체 리뷰어 다중 자동 재리뷰 체크박스 포함, 터미널 미오픈)로 통일 실행.
+- **핵심 흐름**: 현재 뷰와 무관하게 최상위(`z-[100]` / `z-[105]`) 팝업 표시. `[AI에게 수정 지시 전달]`은 어느 화면에서나 `GlobalQuickDispatchPopover`(전체 리뷰어 다중 자동 재리뷰 체크박스 포함, 터미널 미오픈)로 통일 실행. 1시간 타임아웃 알림은 GitHub 코멘트가 실제로 등록되지 않은 진행 중 리뷰에만 발생하며, 미등록 종료 시 `gh_missing` 상태로 보존되어 알림·카드에서 보존된 터미널을 바로 열어 확인할 수 있음.
 - **연관 핵심 파일**: `src/components/team/ReviewCommentAlertModal.tsx`, `src/components/team/AutoReviewTimeoutAlertModal.tsx`, `src/App.tsx` (`AppAlerts`)
 - **성능·UX 불변식**: 알림 0건 시 `AppAlerts` 조건부 언마운트(훅 0개).
 

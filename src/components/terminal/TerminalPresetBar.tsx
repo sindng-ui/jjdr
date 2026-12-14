@@ -8,6 +8,7 @@ import {
 } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { isCodexTerminalInfo } from "../../utils/xtermImeBridge";
 
 interface TerminalPresetBarProps {
   presets: PromptPreset[];
@@ -29,20 +30,24 @@ async function dispatchPresetToTerminal(
   const clean = prompt.replace(/\r\n/g, "\n").trim();
   if (!clean) return;
 
+  const term = useAppStore.getState().terminals[address];
+  const submitDelayMs =
+    isCodexTerminalInfo(term) || clean.length > 200 ? 140 : 90;
+
   if (channel !== null) {
     // Use bracketed paste for multiline prompts so TUI apps don't prematurely submit mid-text
     const payload = clean.includes("\n")
       ? `\x1b[200~${clean}\x1b[201~`
       : clean;
     await writeTerminalInput(channel, payload);
-    await new Promise<void>((resolve) => setTimeout(resolve, 90));
+    await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
     await writeTerminalInput(channel, "\r");
     return;
   }
 
   // Fallback when stream channel is still attaching: force=true so herdr-core never silently rejects
   await sendTerminalText(address, clean, true);
-  await new Promise<void>((resolve) => setTimeout(resolve, 90));
+  await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
   await sendTerminalKeys(address, ["enter"]);
 }
 

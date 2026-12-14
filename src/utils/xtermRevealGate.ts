@@ -54,6 +54,7 @@ export function createXtermRevealGate(
   let capTimer: ReturnType<typeof setTimeout> | null = null;
   let emptyTimer: ReturnType<typeof setTimeout> | null = null;
   let hardTimer: ReturnType<typeof setTimeout> | null = null;
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null;
   let rafId: number | null = null;
 
   const clearSettle = () => {
@@ -77,6 +78,10 @@ export function createXtermRevealGate(
       clearTimeout(hardTimer);
       hardTimer = null;
     }
+    if (revealFallbackTimer !== null) {
+      clearTimeout(revealFallbackTimer);
+      revealFallbackTimer = null;
+    }
     if (rafId !== null) {
       cancelRaf(rafId);
       rafId = null;
@@ -88,12 +93,31 @@ export function createXtermRevealGate(
     revealed = true;
     clearTimers();
     options.onBeforeReveal();
-    rafId = scheduleRaf(() => {
-      rafId = null;
+    let shown = false;
+    const showOnce = () => {
+      if (shown) return;
+      shown = true;
+      if (revealFallbackTimer !== null) {
+        clearTimeout(revealFallbackTimer);
+        revealFallbackTimer = null;
+      }
+      if (rafId !== null) {
+        cancelRaf(rafId);
+        rafId = null;
+      }
       if (gen === activeGen && revealed) {
         options.onShow();
       }
+    };
+    rafId = scheduleRaf(() => {
+      rafId = null;
+      showOnce();
     });
+    // Safety watchdog so WebView2 background/hidden rAF throttling can never leave opacity:0 stuck
+    revealFallbackTimer = setTimeout(() => {
+      revealFallbackTimer = null;
+      showOnce();
+    }, 120);
   };
 
   return {
