@@ -1,5 +1,6 @@
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
+import { usePrBadgePopoverStore } from "../store/prBadgePopoverStore";
 import { handleDocSplitEscape } from "./docSplitWorkspace";
 import { cancelKeyboardCardGrab, readBoardCardNodes } from "./shortcutActions";
 
@@ -27,6 +28,10 @@ export function handleGlobalEscapeKey(
   }
   if (ui.contextMenu) {
     ui.setContextMenu(null);
+    return true;
+  }
+  if (usePrBadgePopoverStore.getState().target) {
+    usePrBadgePopoverStore.getState().close();
     return true;
   }
   if (ui.quickDispatchTarget) {

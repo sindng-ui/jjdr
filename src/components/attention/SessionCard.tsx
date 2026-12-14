@@ -29,7 +29,11 @@ import {
   killTerminal,
   popoutExternalTerminal,
 } from "../../services/tauriBridge";
-import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import {
+  resolveWorktreePrBadge,
+  selectWorktreeMatchedOpenPr,
+} from "../../utils/worktreePrBadge";
+import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 
 interface SessionCardProps {
   session: EnrichedSession;
@@ -82,12 +86,16 @@ export const SessionCard = React.memo(function SessionCard({
     : cardKeyForSession(session);
   const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
   const cardMeta = useAppStore((s) => s.worktreeMeta[cardWt]);
-  const myOpenPr = useAppStore((s) => {
-    if (!session.projectId || !session.branch || session.worktree?.is_main) {
-      return undefined;
-    }
-    return s.myOpenPrByProjectBranch[`${session.projectId}::${session.branch}`];
-  });
+  const matchedOpenPr = useAppStore((s) =>
+    selectWorktreeMatchedOpenPr(
+      Boolean(session.worktree?.is_main),
+      session.projectId,
+      session.branch,
+      s.worktreeMeta[cardWt],
+      s.myOpenPrs,
+      s.myOpenPrByProjectBranch
+    )
+  );
 
   // Single shallow boolean subscription so moving focus or attaching only re-renders affected cards
   const { selected, attached } = useUiStore(
@@ -120,6 +128,13 @@ export const SessionCard = React.memo(function SessionCard({
   const { terminal, worktree, bucket } = session;
   const isLive = terminal.state === "live";
   const displayName = cardMeta?.display_name?.trim() || "";
+  const prBadge = resolveWorktreePrBadge({
+    isMain: Boolean(worktree?.is_main),
+    worktreePath: session.worktreePath,
+    titleText: displayName || session.branch,
+    cardMeta,
+    matchedOpenPr,
+  });
   const tabCount = session.worktreeSessionCount ?? 1;
 
   const lastSummary =
@@ -220,22 +235,36 @@ export const SessionCard = React.memo(function SessionCard({
               ROOT
             </span>
           )}
-          {myOpenPr &&
-            !isAutoReviewWorktreePath(session.worktreePath) &&
-            !(displayName || session.branch).startsWith(`#${myOpenPr.pr_number}`) &&
-            !/^PR\s*#?\d+/i.test(displayName || session.branch) && (
-              <span
-                className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold"
-                style={{
-                  background: "var(--accent-soft)",
-                  border: "1px solid var(--accent-border)",
-                  color: "var(--accent)",
-                }}
-                title={`내 PR #${myOpenPr.pr_number}${myOpenPr.pr_title ? ` · ${myOpenPr.pr_title}` : ""}`}
-              >
-                #{myOpenPr.pr_number}
-              </span>
-            )}
+          {prBadge && session.projectId && (
+            <button
+              type="button"
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                usePrBadgePopoverStore.getState().open({
+                  x: rect.left,
+                  y: rect.bottom + 6,
+                  projectId: session.projectId!,
+                  projectName: session.projectName,
+                  worktreePath: session.worktreePath,
+                  branch: session.branch,
+                });
+              }}
+              className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold cursor-pointer transition-opacity hover:opacity-80"
+              style={{
+                background: "var(--accent-soft)",
+                border:
+                  prBadge.source === "manual"
+                    ? "1px dashed var(--accent)"
+                    : "1px solid var(--accent-border)",
+                color: "var(--accent)",
+              }}
+              title={prBadge.tooltip}
+            >
+              #{prBadge.prNumber}
+            </button>
+          )}
           <span
             className="text-[13px] font-mono-code font-bold"
             style={{ color: "var(--text-primary)" }}

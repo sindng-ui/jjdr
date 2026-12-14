@@ -21,6 +21,7 @@ import { RadarBoardView } from "./components/board/RadarBoardView";
 import { RadarProjectDock } from "./components/board/RadarProjectDock";
 import { ZenModeView } from "./components/zen/ZenModeView";
 import { WorktreeContextMenu } from "./components/board/WorktreeContextMenu";
+import { WorktreePrBadgePopover } from "./components/board/WorktreePrBadgePopover";
 import { CommandPalette } from "./components/modals/CommandPalette";
 import { EditWorktreeModal } from "./components/modals/EditWorktreeModal";
 import { LaunchSessionModal } from "./components/modals/LaunchSessionModal";
@@ -292,6 +293,7 @@ const AppModals = React.memo(function AppModals() {
   return (
     <>
       {contextMenu && <WorktreeContextMenu />}
+      <WorktreePrBadgePopover />
       {commandPaletteOpen && <CommandPalette />}
       {quickFileOpen && (
         <Suspense fallback={null}>

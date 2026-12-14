@@ -25,7 +25,7 @@
 | `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
 | `S2-3` | Project Nest / Solo / ROOT | `dashboardLogic.test.ts`, `useUiStore.test.ts` | — | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기 유지 |
 | `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `sessionAck.test.ts` | — | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, 완료 시 연속 삭제 상태 배지 및 즉시 퇴장 |
-| `S2-5` | Worktree Row 탐색 · 교환 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts` | — | `performanceContracts.test.ts` | **Full** | 포인터 드래그 & `Ctrl+Shift+Alt+Arrow` 교환 |
+| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 뱃지 수정 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts` | `store::projects` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR` 뱃지 클릭 팝오버 수동/숨김/복원 |
 | `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제 |
 | `S2-7` | 좌우 패인 리사이즈 & Glance Stage | — | — | `performanceContracts.test.ts` | **Manual** | 분할선 60fps 드래그 & 0ms Glance 전환 |
 | `S2-8` | 독립 Shell Tray & 컨텍스트 메뉴 | `shellFavorites.test.ts`, `modalGuard.test.ts` | — | — | **Partial** | `Alt+Enter` 메뉴 키보드 탐색 |

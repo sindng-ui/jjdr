@@ -478,6 +478,8 @@ export interface WorktreeCardMeta {
   mission_kind?: MissionKind | null;
   pr_number?: number | null;
   pr_url?: string | null;
+  /** When true, suppresses auto-detected PR `#xxx` prefix badge on this worktree card. */
+  pr_badge_hidden?: boolean | null;
 }
 
 export interface AutoMissionInfo {

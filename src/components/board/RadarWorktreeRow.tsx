@@ -27,10 +27,14 @@ import {
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
 import {
-  isAutoReviewWorktreePath,
   resolveAutoReviewRowStatus,
   type AutoReviewRowStatus,
 } from "../../utils/radarAutoReview";
+import {
+  resolveWorktreePrBadge,
+  selectWorktreeMatchedOpenPr,
+} from "../../utils/worktreePrBadge";
+import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import {
   releaseWorktreeLaunch,
   tryAcquireWorktreeLaunch,
@@ -155,10 +159,16 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const isAutoReviewAcking = useAppStore((s) =>
     Boolean(s.ackingAutoReviewPaths[normWtPath])
   );
-  const myOpenPr = useAppStore((s) => {
-    if (worktree.is_main || !worktree.branch) return undefined;
-    return s.myOpenPrByProjectBranch[`${project.id}::${worktree.branch}`];
-  });
+  const matchedOpenPr = useAppStore((s) =>
+    selectWorktreeMatchedOpenPr(
+      worktree.is_main,
+      project.id,
+      worktree.branch,
+      s.worktreeMeta[normWtPath],
+      s.myOpenPrs,
+      s.myOpenPrByProjectBranch
+    )
+  );
 
   const attachTarget = pickPreferredWorktreeSession(sessions, rememberedAddr);
   const isTargetLive = attachTarget?.terminal.state === "live";
@@ -180,13 +190,14 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const displayName = cardMeta?.display_name?.trim() || "";
   const branchText = worktree.branch || "(detached)";
   const titleText = displayName || branchText;
-  const showMyPrPrefix = Boolean(
-    myOpenPr &&
-      !showProjectBadge &&
-      !isAutoReviewWorktreePath(worktree.path) &&
-      !titleText.startsWith(`#${myOpenPr.pr_number}`) &&
-      !/^PR\s*#?\d+/i.test(titleText)
-  );
+  const prBadge = resolveWorktreePrBadge({
+    isMain: worktree.is_main,
+    worktreePath: worktree.path,
+    titleText,
+    cardMeta,
+    matchedOpenPr,
+    showProjectBadge,
+  });
 
   const openOrLaunch = async () => {
     const ui = useUiStore.getState();
@@ -440,18 +451,37 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             </span>
           )}
 
-          {showMyPrPrefix && myOpenPr && (
-            <span
-              className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold"
+          {prBadge && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                usePrBadgePopoverStore.getState().open({
+                  x: rect.left,
+                  y: rect.bottom + 6,
+                  projectId: project.id,
+                  projectName: project.name,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                });
+              }}
+              className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold cursor-pointer transition-opacity hover:opacity-80"
               style={{
                 background: "var(--accent-soft)",
-                border: "1px solid var(--accent-border)",
+                border:
+                  prBadge.source === "manual"
+                    ? "1px dashed var(--accent)"
+                    : "1px solid var(--accent-border)",
                 color: "var(--accent)",
               }}
-              title={`내 PR #${myOpenPr.pr_number}${myOpenPr.pr_title ? ` · ${myOpenPr.pr_title}` : ""}`}
+              title={prBadge.tooltip}
             >
-              #{myOpenPr.pr_number}
-            </span>
+              #{prBadge.prNumber}
+            </button>
           )}
 
           <span

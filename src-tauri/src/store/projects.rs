@@ -46,6 +46,8 @@ pub struct WorktreeCardMeta {
     pub pr_number: Option<u32>,
     #[serde(default)]
     pub pr_url: Option<String>,
+    #[serde(default)]
+    pub pr_badge_hidden: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -625,5 +627,19 @@ mod tests {
         normalize_settings_performance(&mut s);
         assert_eq!(s.terminal_scrollback_lines, MAX_TERMINAL_SCROLLBACK_LINES);
         assert_eq!(s.terminal_attach_history_lines, MIN_TERMINAL_ATTACH_HISTORY_LINES);
+    }
+
+    #[test]
+    fn worktree_card_meta_deserializes_legacy_and_pr_badge_hidden() {
+        let legacy: WorktreeCardMeta =
+            serde_json::from_str(r#"{"display_name":"login","pr_number":123}"#).unwrap();
+        assert_eq!(legacy.display_name.as_deref(), Some("login"));
+        assert_eq!(legacy.pr_number, Some(123));
+        assert_eq!(legacy.pr_badge_hidden, None);
+
+        let hidden: WorktreeCardMeta =
+            serde_json::from_str(r#"{"pr_badge_hidden":true}"#).unwrap();
+        assert_eq!(hidden.pr_badge_hidden, Some(true));
+        assert_eq!(hidden.pr_number, None);
     }
 }

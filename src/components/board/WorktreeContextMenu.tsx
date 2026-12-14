@@ -12,6 +12,7 @@ import {
   Copy,
   FileDiff,
   FolderOpen,
+  GitPullRequest,
   Pencil,
   Plus,
   Terminal,
@@ -19,6 +20,8 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 import {
   killTerminal,
   launchSession,
@@ -227,6 +230,32 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
           });
         },
       },
+      ...(!worktree.is_main && !isAutoReviewWorktreePath(worktree.path)
+        ? [
+            {
+              id: "edit-pr-badge",
+              label: "PR 번호 설정 / 숨김…",
+              icon: (
+                <GitPullRequest
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+              ),
+              onSelect: () => {
+                const { x, y } = menu;
+                close();
+                usePrBadgePopoverStore.getState().open({
+                  x,
+                  y,
+                  projectId: project.id,
+                  projectName: project.name,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                });
+              },
+            } satisfies MenuActionItem,
+          ]
+        : []),
       {
         id: "view-diff",
         label: "Git Diff 보기",

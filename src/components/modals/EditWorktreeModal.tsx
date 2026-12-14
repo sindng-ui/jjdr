@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { GitBranch, Pencil, X } from "lucide-react";
+import { EyeOff, GitBranch, Pencil, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { MissionKind } from "../../types/domain";
@@ -13,6 +13,7 @@ import {
   normalizeMissionKind,
   normalizePrNumber,
 } from "../../utils/missionDetector";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 import { MissionTagPicker } from "../shared/MissionBadges";
 
 function worktreeBasename(path: string): string {
@@ -33,11 +34,17 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
   const autoMission = useAppStore((s) =>
     normPath ? s.autoMissionByWorktree[normPath] : undefined
   );
+  const autoOpenPr = useAppStore((s) =>
+    target && !target.isMain && target.branch
+      ? s.myOpenPrByProjectBranch[`${target.projectId}::${target.branch}`]
+      : undefined
+  );
 
   const [displayName, setDisplayName] = useState("");
   const [note, setNote] = useState("");
   const [missionKind, setMissionKind] = useState<MissionKind | null>(null);
   const [prNumberText, setPrNumberText] = useState("");
+  const [prBadgeHidden, setPrBadgeHidden] = useState(false);
   const [branchName, setBranchName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +58,7 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
     setPrNumberText(
       existingMeta?.pr_number ? String(existingMeta.pr_number) : ""
     );
+    setPrBadgeHidden(Boolean(existingMeta?.pr_badge_hidden));
     setBranchName(target.branch || "");
     setError(null);
   }, [target, existingMeta]);
@@ -87,9 +95,21 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
       }
 
       const nextPr = normalizePrNumber(prNumberText);
+      const matchedOpenPr =
+        nextPr !== null
+          ? useAppStore
+              .getState()
+              .myOpenPrs.find(
+                (p) =>
+                  p.pr_number === nextPr &&
+                  p.project_ids.includes(target.projectId)
+              )
+          : undefined;
       const preservedUrl =
-        nextPr !== null && existingMeta?.pr_number === nextPr
-          ? existingMeta.pr_url ?? null
+        nextPr !== null
+          ? existingMeta?.pr_number === nextPr
+            ? existingMeta.pr_url ?? matchedOpenPr?.pr_url ?? null
+            : matchedOpenPr?.pr_url ?? null
           : null;
 
       const trimmedName = displayName.trim();
@@ -112,6 +132,7 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
         mission_kind: missionKind,
         pr_number: nextPr,
         pr_url: preservedUrl,
+        pr_badge_hidden: nextPr === null && prBadgeHidden ? true : null,
       });
 
       showToast("Worktree 카드가 업데이트되었습니다.", "success");
@@ -207,14 +228,21 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
               kind={missionKind}
               prNumberText={prNumberText}
               onKindChange={setMissionKind}
-              onPrNumberChange={setPrNumberText}
+              onPrNumberChange={(next) => {
+                setPrNumberText(next);
+                if (next.trim()) setPrBadgeHidden(false);
+              }}
               autoHint={
-                autoMission && (autoMission.kind || autoMission.prNumber)
+                autoOpenPr || (autoMission && (autoMission.kind || autoMission.prNumber))
                   ? `Auto detected: ${[
-                      autoMission.kind
+                      autoMission?.kind
                         ? MISSION_KIND_META[autoMission.kind].label
                         : null,
-                      autoMission.prNumber
+                      autoOpenPr
+                        ? `내 PR #${autoOpenPr.pr_number}${
+                            autoOpenPr.pr_title ? ` (${autoOpenPr.pr_title})` : ""
+                          }`
+                        : autoMission?.prNumber
                         ? `PR #${autoMission.prNumber}`
                         : null,
                     ]
@@ -223,6 +251,45 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
                   : null
               }
             />
+            {!target.isMain && !isAutoReviewWorktreePath(target.worktreePath) && (
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextHidden = !prBadgeHidden;
+                    setPrBadgeHidden(nextHidden);
+                    if (nextHidden) setPrNumberText("");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={
+                    prBadgeHidden
+                      ? {
+                          background: "var(--accent-soft)",
+                          border: "1px solid var(--accent-border)",
+                          color: "var(--accent)",
+                        }
+                      : {
+                          background: "var(--input-bg)",
+                          border: "1px solid var(--input-border)",
+                          color: "var(--text-muted)",
+                        }
+                  }
+                >
+                  <EyeOff className="w-3 h-3" />
+                  <span>
+                    {prBadgeHidden
+                      ? "카드 왼쪽 #PR 뱃지 숨김 중"
+                      : "카드 왼쪽 #PR 뱃지 숨기기"}
+                  </span>
+                </button>
+                <span
+                  className="text-[10px]"
+                  style={{ color: "var(--text-faint)" }}
+                >
+                  번호 입력 시 수동 고정
+                </span>
+              </div>
+            )}
           </div>
 
           <div>

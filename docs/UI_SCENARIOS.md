@@ -101,11 +101,11 @@
 - **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarAutoReviewNest.tsx`, `src/components/board/RadarWorktreeRow.tsx`, `src/hooks/useHerdrSync.ts`, `src/utils/sessionAck.ts`, `src-tauri/src/team/lifecycle.rs`
 - **성능·UX 불변식**: 변경 없는 원본 `lane` 참조 보존, 빈 상태 `EMPTY_AUTO_REVIEW_ITEMS` 상수 재사용, `ackingAutoReviewPaths[normWtPath]` 원자적 boolean 구독 및 64건 캡.
 
-### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환
-- **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경
-- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장.
-- **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
-- **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드.
+### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환 · `#PR` 뱃지 수동 수정
+- **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경, 카드 왼쪽 `#PR` 뱃지 클릭(또는 우클릭 → `PR 번호 설정 / 숨김…`)
+- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장. 왼쪽 `#PR` 뱃지 클릭 시 인라인 팝오버(`WorktreePrBadgePopover`)에서 PR 번호 수동 입력·현재 프로젝트 내 오픈 PR 원클릭 선택·GitHub 열기·자동 감지 복원·뱃지 숨김(`pr_badge_hidden`)을 즉시 전환(Attention Queue `SessionCard` 및 `EditWorktreeModal`과 동일 상태 동기화).
+- **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/components/board/WorktreePrBadgePopover.tsx`, `src/utils/worktreePrBadge.ts`, `src/store/prBadgePopoverStore.ts`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
+- **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드. 팝오버 닫힘 시 0-cost·Zero-Blur, `selectWorktreeMatchedOpenPr` 단일 PR 참조 구독으로 타 PR 변경 시 무-리렌더.
 
 ### `S2-6` 다중 정리 (Bulk Select & Batch Teardown)
 - **진입 트리거**: Radar 다중 선택 모드 진입 → 워크트리 체크 → `[일괄 삭제]`
@@ -121,7 +121,7 @@
 
 ### `S2-8` 독립 Shell Tray & 컨텍스트 메뉴
 - **진입 트리거**: 독립 Shell 트레이 클릭 / 카드 우클릭 또는 `Alt+Enter`
-- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, VS Code에서 프로젝트 열기, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색 및 전역 `Ctrl+Shift+P`로 현재 Worktree(또는 Root) VS Code 바로 열기.
+- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, 카드 편집, PR 번호 설정/숨김 팝오버, VS Code에서 프로젝트 열기, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색 및 전역 `Ctrl+Shift+P`로 현재 Worktree(또는 Root) VS Code 바로 열기.
 - **연관 핵심 파일**: `src/components/board/WorktreeContextMenu.tsx`, `src/components/modals/StandaloneShellFavoriteModal.tsx`
 - **성능·UX 불변식**: `Escape` 최상위 우선순위로 닫힘.
 

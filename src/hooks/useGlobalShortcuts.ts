@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useUiStore } from "../store/useUiStore";
+import { usePrBadgePopoverStore } from "../store/prBadgePopoverStore";
 import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
 import { handleGlobalEscapeKey } from "../utils/escapeCascade";
 import { openWorktreeInVscode } from "../utils/openWorktreeVscode";
@@ -636,7 +637,15 @@ export function useGlobalShortcuts() {
         }
       }
 
-      if (inInput || inXterm || ui.contextMenu || ui.docTerminalSplitMode) return;
+      if (
+        inInput ||
+        inXterm ||
+        ui.contextMenu ||
+        ui.docTerminalSplitMode ||
+        usePrBadgePopoverStore.getState().target
+      ) {
+        return;
+      }
 
       // 6. Plain navigation (when board/queue has focus)
       const drawerActive = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);

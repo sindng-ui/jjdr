@@ -16,11 +16,12 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 | `src/components/board/RadarAutoReviewNest.tsx` | Radar 최상단 전용 PR 자동 리뷰 Worktree 그룹 컨테이너 (활성 0개 시 완전 숨김, 1개+ 시 최상단 표시·소속 프로젝트 배지 및 `autoReviewJob` 전달) | `RadarAutoReviewNest` |
 | `src/components/board/RadarFilterBanner.tsx` | `RadarBoardView` 분리 검색/그룹/프로젝트 필터 활성 상태 요약 및 원클릭 초기화 배너 (`React.memo`) | `RadarFilterBanner` |
 | `src/components/board/RadarBulkActionBar.tsx` | `RadarBoardView` 분리 다중 정리(Bulk Select) 하단 일괄 삭제/취소 액션 바 (`React.memo`) | `RadarBulkActionBar` |
-| `src/components/board/RadarWorktreeRow.tsx` | 고시인성 컴팩트 1줄 Worktree 행: Atomic Boolean Selector 단일 포커스/그랩 링·`ackingAutoReviewPaths` 구독, 본인 작성 오픈 PR O(1) `#PR` 번호 배지(`myOpenPrByProjectBranch`), 14px 굵은 작업명 + 상태 링 도트 + Running 스피너(`jjdr-run-spinner`), 자동 리뷰 정리·삭제 진행 배지(`세션 종료 중`/`Worktree 삭제 중`/`삭제 재시도 중`/`삭제 실패`/`정리 동기화 중`/`GH 미등록`, 정리 중 `[완료]` 클릭 차단), `permission` 원클릭 `승인` 버튼, `ready` 원클릭 Zen 도장 `완료` 버튼(`acknowledgeReadySession`), 미니멀 `⋯` 단일 메뉴/우클릭 컨텍스트 메뉴 | `RadarWorktreeRow` |
+| `src/components/board/RadarWorktreeRow.tsx` | 고시인성 컴팩트 1줄 Worktree 행: Atomic Boolean Selector 단일 포커스/그랩 링·`ackingAutoReviewPaths` 구독, `resolveWorktreePrBadge` 기반 3상태(자동/수동/숨김) 클릭 편집 가능 `#PR` 뱃지(`WorktreePrBadgePopover` 연동), 14px 굵은 작업명 + 상태 링 도트 + Running 스피너(`jjdr-run-spinner`), 자동 리뷰 정리·삭제 진행 배지(`세션 종료 중`/`Worktree 삭제 중`/`삭제 재시도 중`/`삭제 실패`/`정리 동기화 중`/`GH 미등록`, 정리 중 `[완료]` 클릭 차단), `permission` 원클릭 `승인` 버튼, `ready` 원클릭 Zen 도장 `완료` 버튼(`acknowledgeReadySession`), 미니멀 `⋯` 단일 메뉴/우클릭 컨텍스트 메뉴 | `RadarWorktreeRow` |
 | `src/components/board/RadarGlanceStage.tsx` | 우측 0ms 경량 글랜스 브리핑 스테이지(`xterm.js` 0개, 선택된 Worktree/외부 세션/원시 시그니처 `mergedWorktreeSigs`·단건 메타/미션/리뷰 조회로 타 카드 변화 시 무-리렌더 격리): 큰 작업명·상태 배지, 원클릭 `완료 확인` 도장 CTA, 최근 출력 8줄 프리뷰, 머지 완료 Worktree 정리 배너, 조건부 메모/Overlap/PR 리뷰/열린 세션 표시 | `RadarGlanceStage` |
 | `src/components/board/RadarFleetGlance.tsx` | `RadarGlanceStage` 분리 보조 뷰: 독립 Shell 글랜스(`RadarExternalGlance`) 및 미선택 시 전체 함대 상태·머지 완료 정리 브리핑(`RadarFleetOverview`) | `RadarExternalGlance`, `RadarFleetOverview`, `MergedWorktreeCandidate` |
 | `src/components/board/ExternalShellTray.tsx` | 외부 `hc` / 독립 PowerShell 세션 통합 둥지(0개일 때도 컴팩트 헤더 유지, 즐겨찾기 선택/관리 모달 연결, `ExternalShellRow` Atomic Boolean Selector 및 `완료` 도장 버튼 분리) | `ExternalShellTray` |
-| `src/components/board/WorktreeContextMenu.tsx` | Worktree 카드 우클릭 및 `Alt+Enter` 키보드 풀 제어 컨텍스트 메뉴 (`↑↓/j/k/Home/End/Enter/Esc` 지원, 터미널/AI 시작, 새 세션 추가, PowerShell 열기, 카드 편집, Diff, 탐색기 폴더 열기, VS Code에서 프로젝트 열기, 경로 복사, 삭제/세션 종료) | `WorktreeContextMenu` |
+| `src/components/board/WorktreeContextMenu.tsx` | Worktree 카드 우클릭 및 `Alt+Enter` 키보드 풀 제어 컨텍스트 메뉴 (`↑↓/j/k/Home/End/Enter/Esc` 지원, 터미널/AI 시작, 새 세션 추가, PowerShell 열기, 카드 편집, PR 번호 설정/숨김 팝오버 열기, Diff, 탐색기 폴더 열기, VS Code에서 프로젝트 열기, 경로 복사, 삭제/세션 종료) | `WorktreeContextMenu` |
+| `src/components/board/WorktreePrBadgePopover.tsx` | Worktree 카드 `#PR` 뱃지 클릭·우클릭 메뉴 연동 Zero-Blur 인라인 편집 팝오버 (수동 PR 번호 입력, 현재 프로젝트 내 오픈 PR 원클릭 선택, GitHub PR 바로 열기, 자동 감지 복원/뱃지 숨김, 닫힘 시 0-cost) | `WorktreePrBadgePopover` |
 
 ---
 
@@ -28,7 +29,7 @@ Radar v2 보드(`Ctrl+1`), Attention Queue 인박스(`Ctrl+2`), 우측 하이브
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/attention/SessionCard.tsx` | Queue 뷰 전용 Worktree 단위 상태 카드 (내부 Atomic Boolean Selector 및 `terminals[addr]` O(1) 매칭으로 선택/Attach 변경 시 영향받는 2장만 리렌더, 본인 작성 오픈 PR `#PR` 배지, `ROOT` 배지, 커스텀 이름, 다중 탭 `+N` 배지, `permission` 전용 '승인' 버튼, 다중 세션 안전 Teardown) | `SessionCard` |
+| `src/components/attention/SessionCard.tsx` | Queue 뷰 전용 Worktree 단위 상태 카드 (내부 Atomic Boolean Selector 및 `terminals[addr]` O(1) 매칭으로 선택/Attach 변경 시 영향받는 2장만 리렌더, `resolveWorktreePrBadge` 기반 클릭 편집 가능 `#PR` 배지, `ROOT` 배지, 커스텀 이름, 다중 탭 `+N` 배지, `permission` 전용 '승인' 버튼, 다중 세션 안전 Teardown) | `SessionCard` |
 | `src/components/attention/AttentionBoard.tsx` | 4-Tier 우선순위 할 일 인박스 (`Ctrl+2`, Worktree 카드 단위 중복 제거, 선택/Attach 구독 분리) | `AttentionBoard` |
 
 ---

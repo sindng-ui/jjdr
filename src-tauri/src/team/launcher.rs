@@ -127,6 +127,7 @@ impl AutoReviewOrchestrator {
             mission_kind: Some("review".to_string()),
             pr_number: Some(job.pr_number as u32),
             pr_url: Some(job.pr_url.clone()),
+            pr_badge_hidden: None,
         };
         self.save_worktree_meta(norm_wt.clone(), Some(meta)).await;
 

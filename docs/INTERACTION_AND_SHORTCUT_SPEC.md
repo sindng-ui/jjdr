@@ -66,7 +66,7 @@
 `Escape` 키는 항상 **가장 상위의 일시적 상태 1개만** 해제합니다 (`useGlobalShortcuts.ts:536-710`):
 
 1. `cardGrabState` 취소 (`cancelKeyboardCardGrab`)
-2. `contextMenu` 닫기
+2. `contextMenu` 닫기 → `prBadgePopoverStore.target` 닫기
 3. `quickDispatchTarget` 닫기
 4. `recapModalOpen` 닫기
 5. `manualReviewModalOpen` 닫기

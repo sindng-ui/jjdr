@@ -191,7 +191,15 @@ export function normalizeWorktreeMetaEntry(
   const cleanedKind = normalizeMissionKind(meta.mission_kind);
   const cleanedPr = normalizePrNumber(meta.pr_number);
   const cleanedUrl = normalizePrUrl(meta.pr_url);
-  if (!cleanedName && !cleanedNote && !cleanedKind && cleanedPr === null && !cleanedUrl) {
+  const cleanedHidden = cleanedPr === null && meta.pr_badge_hidden === true ? true : null;
+  if (
+    !cleanedName &&
+    !cleanedNote &&
+    !cleanedKind &&
+    cleanedPr === null &&
+    !cleanedUrl &&
+    !cleanedHidden
+  ) {
     return null;
   }
   return {
@@ -200,6 +208,7 @@ export function normalizeWorktreeMetaEntry(
     mission_kind: cleanedKind,
     pr_number: cleanedPr,
     pr_url: cleanedUrl,
+    ...(cleanedHidden ? { pr_badge_hidden: true } : {}),
   };
 }
 
