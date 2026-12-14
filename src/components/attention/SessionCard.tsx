@@ -254,10 +254,7 @@ export const SessionCard = React.memo(function SessionCard({
               className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold cursor-pointer transition-opacity hover:opacity-80"
               style={{
                 background: "var(--accent-soft)",
-                border:
-                  prBadge.source === "manual"
-                    ? "1px dashed var(--accent)"
-                    : "1px solid var(--accent-border)",
+                border: "1px solid var(--accent-border)",
                 color: "var(--accent)",
               }}
               title={prBadge.tooltip}
