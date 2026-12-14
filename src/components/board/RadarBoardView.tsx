@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderPlus, X } from "lucide-react";
+import { FolderPlus } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import {
+  useActiveAppStore,
+  useActiveUiStore,
+} from "../../hooks/useActiveStoreValue";
 import { RadarProjectNest } from "./RadarProjectNest";
 import { RadarAutoReviewNest } from "./RadarAutoReviewNest";
 import { ExternalShellTray } from "./ExternalShellTray";
 import { RadarGlanceStage } from "./RadarGlanceStage";
+import { RadarFilterBanner } from "./RadarFilterBanner";
+import { RadarBulkActionBar } from "./RadarBulkActionBar";
 import { partitionRadarLanesForAutoReview } from "../../utils/radarAutoReview";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
@@ -16,6 +22,10 @@ import {
 import { usePointerReorder } from "../../hooks/usePointerReorder";
 import { reorderProjects } from "../../services/tauriBridge";
 
+interface RadarBoardViewProps {
+  isActive?: boolean;
+}
+
 /**
  * Radar v2 ("Calm Command Nest") 2-Pane Body:
  * - Left pane (fixed resizable width `radarNavWidthPx`): unified Project + Worktree nests
@@ -23,27 +33,37 @@ import { reorderProjects } from "../../services/tauriBridge";
  *   when terminal drawer opens, App.tsx mounts AttachedTerminalDrawer in the exact same right space
  *   with zero horizontal layout shift.
  */
-export const RadarBoardView = React.memo(function RadarBoardView() {
-  const matrixLanes = useAppStore((s) => s.computed.matrixLanes);
-  const unassigned = useAppStore((s) => s.computed.unassignedSessions);
-  const projects = useAppStore((s) => s.projects);
-  const rootCardMode = useAppStore(
+export const RadarBoardView = React.memo(function RadarBoardView({
+  isActive = true,
+}: RadarBoardViewProps) {
+  const matrixLanes = useActiveAppStore(isActive, (s) => s.computed.matrixLanes);
+  const unassigned = useActiveAppStore(
+    isActive,
+    (s) => s.computed.unassignedSessions
+  );
+  const hasAnyProjects = useActiveAppStore(isActive, (s) => s.projects.length > 0);
+  const rootCardMode = useActiveAppStore(
+    isActive,
     (s) => s.settings.root_card_mode ?? "header_chip"
   );
+  const autoReviewJobsByWorktree = useActiveAppStore(
+    isActive,
+    (s) => s.autoReviewJobsByWorktree
+  );
+  const removingWorktreePaths = useActiveAppStore(
+    isActive,
+    (s) => s.removingWorktreePaths
+  );
 
-  const radarNavWidthPx = useUiStore((s) => s.radarNavWidthPx);
-  const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
-  const selectedProjectId = useUiStore((s) => s.selectedProjectId);
-  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
-  const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
-  const searchQuery = useUiStore((s) => s.searchQuery);
-  const activeGroup = useUiStore((s) => s.activeGroup);
-  const clearFilters = useUiStore((s) => s.clearFilters);
-  const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const showToast = useUiStore((s) => s.showToast);
+  const radarNavWidthPx = useActiveUiStore(isActive, (s) => s.radarNavWidthPx);
+  const selectedProjectId = useActiveUiStore(isActive, (s) => s.selectedProjectId);
+  const hasSelectedCard = useActiveUiStore(isActive, (s) =>
+    Boolean(s.selectedCardKey)
+  );
+  const isDrawerOpen = useActiveUiStore(
+    isActive,
+    (s) => s.terminalDrawerOpen || Boolean(s.attachedAddress)
+  );
 
   const [resizingNav, setResizingNav] = useState(false);
   const navPaneRef = useRef<HTMLDivElement>(null);
@@ -79,10 +99,10 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
         useAppStore.getState().setProjects(persisted);
       } catch (e) {
         useAppStore.getState().setProjects(prev);
-        showToast(`프로젝트 순서 저장 실패: ${String(e)}`, "error");
+        useUiStore.getState().showToast(`프로젝트 순서 저장 실패: ${String(e)}`, "error");
       }
     },
-    [showToast]
+    []
   );
 
   const handleReorderProjectsSync = useCallback(
@@ -105,17 +125,6 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
     itemAttribute: "data-project-reorder-id",
     allowSelfButton: true,
   });
-
-  const isDrawerOpen = terminalDrawerOpen || Boolean(attachedAddress);
-  const bulkSelectMode = useUiStore((s) => s.radarBulkSelectMode);
-  const bulkSelectedKeys = useUiStore((s) => s.radarSelectedWorktreeKeys);
-  const setRadarBulkWorktrees = useUiStore((s) => s.setRadarBulkWorktrees);
-  const clearRadarBulkSelection = useUiStore((s) => s.clearRadarBulkSelection);
-  const openBatchTeardownModal = useUiStore((s) => s.openBatchTeardownModal);
-  const autoReviewJobsByWorktree = useAppStore(
-    (s) => s.autoReviewJobsByWorktree
-  );
-  const removingWorktreePaths = useAppStore((s) => s.removingWorktreePaths);
 
   const { autoReviewItems, userLanes } = useMemo(
     () =>
@@ -156,11 +165,27 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
   }, [autoReviewItems, userLanes, unassigned, rootCardMode]);
 
   useEffect(() => {
-    if (!selectedCardKey && firstCardInfo) {
-      setSelectedCardKey(firstCardInfo.key);
-      setSelectedAddress(firstCardInfo.addr);
+    if (!isActive || !firstCardInfo) return;
+    const ui = useUiStore.getState();
+    const curKey = ui.selectedCardKey;
+    if (!curKey) {
+      ui.selectCardAndAttach({
+        cardKey: firstCardInfo.key,
+        address: firstCardInfo.addr,
+      });
+      return;
     }
-  }, [selectedCardKey, firstCardInfo, setSelectedCardKey, setSelectedAddress]);
+    // When a project filter is active, re-align stale card selection from another project
+    if (selectedProjectId && curKey.startsWith("wt::")) {
+      const prefix = `wt::${selectedProjectId}::`;
+      if (!curKey.startsWith(prefix)) {
+        ui.selectCardAndAttach({
+          cardKey: firstCardInfo.key,
+          address: firstCardInfo.addr,
+        });
+      }
+    }
+  }, [isActive, hasSelectedCard, selectedProjectId, firstCardInfo]);
 
   // Double-click a project header: Solo-expand that project and collapse all others (or restore all).
   // Reads `matrixLanes` imperatively so callback identity stays stable and preserves `React.memo` on every `RadarProjectNest`.
@@ -225,7 +250,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
           cancelAnimationFrame(rafId);
           rafId = null;
         }
-        setRadarNavWidthPx(latest);
+        useUiStore.getState().setRadarNavWidthPx(latest);
         setResizingNav(false);
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
@@ -241,15 +266,10 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
       window.addEventListener("pointercancel", onPointerUp);
       window.addEventListener("blur", onPointerUp);
     },
-    [radarNavWidthPx, setRadarNavWidthPx]
+    [radarNavWidthPx]
   );
 
-  const hasFilter =
-    Boolean(selectedProjectId) ||
-    searchQuery.trim().length > 0 ||
-    (activeGroup !== "" && activeGroup !== "All");
-
-  if (projects.length === 0 && unassigned.length === 0) {
+  if (!hasAnyProjects && unassigned.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
         <div
@@ -276,7 +296,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
         </p>
         <button
           type="button"
-          onClick={() => setProjectModalProject("new")}
+          onClick={() => useUiStore.getState().setProjectModalProject("new")}
           className="jjdr-primary-btn mt-5 px-5 py-2.5 rounded-full text-sm font-bold shadow-sm transition-opacity cursor-pointer"
         >
           + Git 프로젝트 추가
@@ -295,44 +315,13 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
       <div
         ref={navPaneRef}
         data-jjdr-radar-nav="true"
-        style={{ width: `${radarNavWidthPx}px` }}
+        style={{
+          width: `${radarNavWidthPx}px`,
+          maxWidth: isDrawerOpen ? undefined : "calc(100% - 380px)",
+        }}
         className="shrink-0 h-full min-h-0 flex flex-col overflow-hidden"
       >
-        {hasFilter && (
-          <div className="px-3.5 pt-3 pb-1 shrink-0">
-            <div
-              className="flex items-center justify-between gap-2 px-3.5 py-1.5 rounded-full text-xs"
-              style={{
-                background: "var(--pill-bg)",
-                border: "1px solid var(--pill-border)",
-              }}
-            >
-              <span
-                className="truncate"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                필터
-                {selectedProjectId
-                  ? ` · ${
-                      projects.find((p) => p.id === selectedProjectId)?.name ??
-                      ""
-                    }`
-                  : ""}
-                {searchQuery.trim() ? ` · "${searchQuery.trim()}"` : ""}
-                {activeGroup !== "All" ? ` · ${activeGroup}` : ""}
-              </span>
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="inline-flex items-center gap-1 hover:underline text-xs font-bold cursor-pointer shrink-0"
-                style={{ color: "var(--accent)" }}
-              >
-                <X className="w-3 h-3" />
-                초기화
-              </button>
-            </div>
-          </div>
-        )}
+        <RadarFilterBanner />
 
         <div
           ref={lanesListRef}
@@ -371,83 +360,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
           )}
         </div>
 
-        {bulkSelectMode && (() => {
-          const deletableCells = matrixLanes.flatMap((lane) =>
-            lane.cells
-              .filter((c) => !c.worktree.is_main)
-              .map((c) => ({
-                cardKey: `wt::${lane.project.id}::${normalizePath(c.worktree.path)}`,
-                projectId: lane.project.id,
-                worktree: c.worktree,
-                sessions: c.sessions,
-              }))
-          );
-          const mergedKeys = deletableCells
-            .filter((item) => item.worktree.is_merged)
-            .map((item) => item.cardKey);
-          const selectedItems = deletableCells.filter(
-            (item) => Boolean(bulkSelectedKeys[item.cardKey])
-          );
-          return (
-            <div
-              className="px-3.5 py-2.5 shrink-0 flex items-center justify-between gap-2 flex-wrap"
-              style={{
-                borderTop: "1px solid var(--action-border)",
-                background: "var(--surface-1)",
-              }}
-            >
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span
-                  className="text-xs font-bold font-mono-code"
-                  style={{ color: "var(--action-fg)" }}
-                >
-                  {selectedItems.length}개 선택
-                </span>
-                {mergedKeys.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setRadarBulkWorktrees(mergedKeys)}
-                    className="jjdr-pill px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
-                    style={{ color: "var(--ready-fg)" }}
-                  >
-                    머지됨 선택 ({mergedKeys.length})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={clearRadarBulkSelection}
-                  className="jjdr-pill px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  취소
-                </button>
-              </div>
-              <button
-                type="button"
-                disabled={selectedItems.length === 0}
-                onClick={() =>
-                  openBatchTeardownModal(
-                    selectedItems.map((item) => ({
-                      projectId: item.projectId,
-                      worktreePath: item.worktree.path,
-                      branch: item.worktree.branch,
-                      isMerged: item.worktree.is_merged,
-                      dirtyCount: item.worktree.dirty_count,
-                      terminalAddresses: item.sessions.map((s) => s.address),
-                    }))
-                  )
-                }
-                className="px-3 py-1 rounded-full text-xs font-bold cursor-pointer disabled:opacity-40"
-                style={{
-                  background: "var(--action-fg)",
-                  color: "#fff",
-                }}
-              >
-                {selectedItems.length}개 삭제…
-              </button>
-            </div>
-          );
-        })()}
+        <RadarBulkActionBar matrixLanes={matrixLanes} />
       </div>
 
       {/* Right Stage in Glance Mode (when Terminal Drawer is closed) */}
@@ -455,7 +368,9 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
         <>
           <div
             onPointerDown={handleStartResizeNav}
-            onDoubleClick={() => setRadarNavWidthPx(DEFAULT_RADAR_NAV_WIDTH_PX)}
+            onDoubleClick={() =>
+              useUiStore.getState().setRadarNavWidthPx(DEFAULT_RADAR_NAV_WIDTH_PX)
+            }
             title="드래그하여 좌우 영역 너비 조절 · 더블클릭 기본 폭 복원"
             className="group w-2.5 flex items-center justify-center cursor-col-resize shrink-0 select-none"
             style={{ borderLeft: "1px solid var(--divider)" }}
@@ -471,7 +386,7 @@ export const RadarBoardView = React.memo(function RadarBoardView() {
             />
           </div>
 
-          <RadarGlanceStage />
+          <RadarGlanceStage isActive={isActive} />
         </>
       )}
     </div>

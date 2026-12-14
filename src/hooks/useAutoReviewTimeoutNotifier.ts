@@ -82,15 +82,29 @@ export function useAutoReviewTimeoutNotifier(): void {
         nowMs,
         AUTO_REVIEW_TIMEOUT_MS
       );
-      for (const alert of timedOut) {
-        const key = `${alert.requestId}:${alert.startedMs}`;
-        notified.add(key);
-        if (notified.size > MAX_NOTIFIED_KEYS) {
-          const oldest = notified.values().next().value;
-          if (oldest) notified.delete(oldest);
+      if (timedOut.length > 0) {
+        for (const alert of timedOut) {
+          const key = `${alert.requestId}:${alert.startedMs}`;
+          notified.add(key);
+          if (notified.size > MAX_NOTIFIED_KEYS) {
+            const oldest = notified.values().next().value;
+            if (oldest) notified.delete(oldest);
+          }
+          void sendBackgroundTimeoutOsNotification(alert);
         }
-        useUiStore.getState().pushAutoReviewTimeoutAlert(alert);
-        void sendBackgroundTimeoutOsNotification(alert);
+        useUiStore.setState((s) => {
+          const existingIds = new Set(
+            s.autoReviewTimeoutAlerts.map((a) => a.id)
+          );
+          const additions = timedOut.filter((a) => !existingIds.has(a.id));
+          if (additions.length === 0) return s;
+          return {
+            autoReviewTimeoutAlerts: [
+              ...s.autoReviewTimeoutAlerts,
+              ...additions,
+            ].slice(-12),
+          };
+        });
       }
 
       // Prune notified keys for jobs that no longer exist

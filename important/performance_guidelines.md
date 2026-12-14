@@ -29,8 +29,18 @@
 
 ## ADE-Zero-Impact & Code-Intel/Team 가드레일 (2026-12-10 추가)
 
-1. **ADE-Zero-Impact 격리**: `zen`/`radar`/`queue`/`rail`/`terminal` 상시 뷰는 코드뷰어·검색·심볼 브릿지 정적 `import` 금지 (`performanceContracts.test.ts` 검증).
+1. **ADE-Zero-Impact 격리**: `zen`/`board`/`attention`/`rail`/`terminal` 상시 뷰는 코드뷰어·검색·심볼 브릿지 정적 `import` 금지 (`performanceContracts.test.ts` 검증).
 2. **심볼 인덱스 15분 유휴 RAM 해제**: `SymbolIndexStore::evict_idle_projects(15m)`를 5분 주기 청소기로 실행 (미사용 시 0-cost).
-3. **공유 Foreground 타이머**: `useRelativeTimeTick`은 단일 ref-counted 60초 타이머로 통합, 백그라운드 시 자동 정지.
-4. **Rust 동기 `git` 금지**: `src-tauri/src/commands/`, `src-tauri/src/symbols/`에서 `std::process::Command::new("git")` 금지 → `run_git_with_semaphore` 사용.
+3. **공유 Foreground 타이머**: `useRelativeTimeTick`은 단일 ref-counted 60초 타이머로 통합, 비활성 시 상수 `DISABLED_SNAPSHOT = () => 0` 반환(티어링 차단) 및 백그라운드 시 자동 정지.
+4. **Rust 동기 `git` 금지**: `src-tauri/src/commands/`, `src-tauri/src/symbols/`에서 `std::process::Command::new("git")` 금지 → `run_git_with_semaphore` 사용. `git/inspect.rs::run_git`은 20초 타임아웃 + `kill_on_drop(true)` 유지.
 5. **`.liveDigest !== undefined`**: `??` 폴백으로 인한 메인 스레드 중복 파싱 방지.
+
+---
+
+## 전 시나리오 성능 하드닝 가드레일 (2026-12-14 추가)
+
+1. **2-Stage 즉시 터미널 전환 (Idea #1)**: 단독/동일 워크트리 탭 전환 0ms·고속 연타 55ms 적응형 디바운스 + Stage 1 350줄 단일 IPC(`prev_channel` 동기 detach+attach, `12ms` 초기 버스트) + 슬롯별(`primary`/`split`) 독립 세대 토큰 + 스크롤 상단 도달 시(일반 버퍼 전용) 자동 Stage 2 전체 히스토리 업그레이드. 모든 드로어 닫힘 경로 30초 CSS-hidden 유예 유지.
+2. **Radar/Queue Keep-Alive & 비활성 구독 동결 (Idea #3)**: 최초 방문 이후 `display: contents`/`hidden` + `data-jjdr-view-active`로 DOM을 보존하고 `useActiveStoreValue`로 비활성 뷰의 리렌더를 동결. Companion 전환 60초 후 자동 언마운트로 RAM 회수.
+3. **대용량 Markdown(`>=32KB`) Web Worker 오프로드 (Idea #4)**: `markdownCompileCore.ts` + `markdownWorker.ts`(60초 유휴 자동 종료)로 메인 스레드 파싱 블로킹 제거, 메인 스레드 `DOMPurify` 사후 정화 + Mermaid/로컬 이미지 `IntersectionObserver` 지연 로드.
+4. **모니터 OFF·오버레이 RAM·Rust 동시성 상한**: `main.tsx`는 `./App`을 `React.lazy`로 분리(`?overlay=1` 번들 격리), `overlay.rs`는 `is_display_off_or_locked()`로 모니터 OFF/잠금 시 오버레이 차단, `preview.rs`는 `Semaphore(3)`·1.5초 타임아웃·`>8KB` `spawn_blocking`, `ensure_daemon` 10초 타임아웃 + `kill_on_drop(true)` 유지.
+5. **PerfProfilerHud INP & Long-Frame 계측 (Idea #2)**: `Ctrl+Shift+Alt+P` HUD 오픈 시에만 `perfHudProbes.ts` 패시브 `keydown`→이중 rAF INP(p50/p95/last) 및 `>50ms` Long-Frame 프로브 활성화(닫힘 시 0-cost).

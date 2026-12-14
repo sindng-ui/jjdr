@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { listDirtyWorktreeFiles } from "../../services/tauriSymbolSearchBridge";
+import { getDirtyWorktreeFilesCached } from "../../utils/dirtyFilesCache";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { isMarkdownFile } from "../../utils/fileTypes";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
@@ -82,7 +82,13 @@ const DocPickerRow = React.memo(function DocPickerRow({
   );
 });
 
-const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
+const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker({
+  isActive,
+}: {
+  isActive: boolean;
+}) {
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
   const attachedAddress = useUiStore((s) => s.attachedAddress);
   const selectedCardKey = useUiStore((s) => s.selectedCardKey);
   const openQuickOpen = useUiStore((s) => s.openQuickOpen);
@@ -133,7 +139,7 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
       .slice(0, 10);
     setRecentPaths(mru);
 
-    void listDirtyWorktreeFiles(scopeWorktreePath)
+    void getDirtyWorktreeFilesCached(scopeWorktreePath)
       .then((list) => {
         if (!cancelled) setDirtyPaths(list.slice(0, 10));
       })
@@ -145,7 +151,7 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
     return () => {
       cancelled = true;
     };
-  }, [scopeProjectId, scopeWorktreePath]);
+  }, [scopeProjectId, scopeWorktreePath, isActive]);
 
   const handleOpenRelativeFile = useCallback(
     (relPath: string) => {
@@ -203,11 +209,11 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
 
   // Move focus to workspace home container on entry, Esc return, or search modal dismissal
   useEffect(() => {
-    if (quickFileOpen || workspaceSearchOpen) return;
+    if (!isActive || quickFileOpen || workspaceSearchOpen) return;
     if (!hasBlockingModalOpen(useUiStore.getState())) {
       pickerContainerRef.current?.focus({ preventScroll: true });
     }
-  }, [quickFileOpen, workspaceSearchOpen]);
+  }, [isActive, quickFileOpen, workspaceSearchOpen]);
 
   const activeIdxRef = useRef(activeIdx);
   activeIdxRef.current = activeIdx;
@@ -219,6 +225,7 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
   // Keyboard list navigation (ArrowUp/ArrowDown + Enter) registered once per mount
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isActiveRef.current) return;
       if (e.isComposing || e.keyCode === 229) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       if (hasBlockingModalOpen(useUiStore.getState())) return;
@@ -429,26 +436,31 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker() {
 
 /**
  * Lazy-loaded left pane for Alt+W Document | Terminal split workspace mode.
- * Subscribes only to boolean viewer-open flags and lazy-loads Markdown/Code
- * viewers on demand, unmounting the home picker while a document is open.
+ * Keeps `DocWorkspaceHomePicker` CSS-hidden while an inline doc is open so
+ * returning via Esc is 0ms without re-mounting or re-running git status.
  */
 export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
   const hasMarkdownDoc = useUiStore((s) => s.markdownViewerTarget !== null);
   const hasCodeDoc = useUiStore((s) => s.codeViewerTarget !== null);
+  const isDocOpen = hasMarkdownDoc || hasCodeDoc;
 
-  if (hasMarkdownDoc) {
-    return (
-      <Suspense fallback={null}>
-        <MarkdownViewerModal inlineMode />
-      </Suspense>
-    );
-  }
-  if (hasCodeDoc) {
-    return (
-      <Suspense fallback={null}>
-        <CodeViewerModal inlineMode />
-      </Suspense>
-    );
-  }
-  return <DocWorkspaceHomePicker />;
+  return (
+    <>
+      <div
+        className={isDocOpen ? "hidden" : "contents"}
+        aria-hidden={isDocOpen}
+      >
+        <DocWorkspaceHomePicker isActive={!isDocOpen} />
+      </div>
+      {hasMarkdownDoc ? (
+        <Suspense fallback={null}>
+          <MarkdownViewerModal inlineMode />
+        </Suspense>
+      ) : hasCodeDoc ? (
+        <Suspense fallback={null}>
+          <CodeViewerModal inlineMode />
+        </Suspense>
+      ) : null}
+    </>
+  );
 });

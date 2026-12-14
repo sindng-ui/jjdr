@@ -1,6 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { buildCodeFindRegex } from "../utils/codeLineHighlights";
 
+const EMPTY_MATCH_INDICES: number[] = [];
+const EMPTY_MATCH_SET = new Set<number>();
+
 export function useCodeViewerFind(
   lines: string[],
   onScrollToIndex: (index: number) => void
@@ -15,36 +18,42 @@ export function useCodeViewerFind(
   const deferredFindQuery = useDeferredValue(findQuery);
   const { regex: findRegex, error: findRegexError } = useMemo(
     () =>
-      buildCodeFindRegex(deferredFindQuery, {
-        useRegex: findRegexMode,
-        caseSensitive: findCase,
-        wholeWord: findWord,
-      }),
-    [deferredFindQuery, findRegexMode, findCase, findWord]
+      findOpen
+        ? buildCodeFindRegex(deferredFindQuery, {
+            useRegex: findRegexMode,
+            caseSensitive: findCase,
+            wholeWord: findWord,
+          })
+        : { regex: null, error: null },
+    [findOpen, deferredFindQuery, findRegexMode, findCase, findWord]
   );
 
   const matchLineIndices = useMemo(() => {
-    if (!findRegex || lines.length === 0) return [];
+    if (!findOpen || !findRegex || lines.length === 0) return EMPTY_MATCH_INDICES;
     const out: number[] = [];
     for (let i = 0; i < lines.length; i++) {
       findRegex.lastIndex = 0;
       if (findRegex.test(lines[i])) out.push(i);
     }
     return out;
-  }, [lines, findRegex]);
+  }, [findOpen, lines, findRegex]);
 
-  const matchLineSet = useMemo(() => new Set(matchLineIndices), [matchLineIndices]);
+  const matchLineSet = useMemo(
+    () => (matchLineIndices.length === 0 ? EMPTY_MATCH_SET : new Set(matchLineIndices)),
+    [matchLineIndices]
+  );
   const activeMatchLine =
     matchLineIndices.length > 0
       ? matchLineIndices[findCursor % matchLineIndices.length]
       : -1;
 
   useEffect(() => {
+    if (!findOpen) return;
     setFindCursor(0);
     if (matchLineIndices.length > 0) {
       onScrollToIndex(matchLineIndices[0]);
     }
-  }, [deferredFindQuery, matchLineIndices, onScrollToIndex]);
+  }, [findOpen, deferredFindQuery, matchLineIndices, onScrollToIndex]);
 
   const handleCloseFind = useCallback(() => setFindOpen(false), []);
   const handleToggleFindCase = useCallback(() => setFindCase((v) => !v), []);

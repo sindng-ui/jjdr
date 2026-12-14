@@ -24,10 +24,8 @@ import {
   type TextFileContent,
 } from "../../services/tauriBridge";
 import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
-import {
-  renderMarkdownDocument,
-  type MarkdownRenderResult,
-} from "../../utils/markdownRenderer";
+import { type MarkdownRenderResult } from "../../utils/markdownRenderer";
+import { renderMarkdownDocumentAsync } from "../../utils/markdownWorkerClient";
 import {
   applyFindHighlights,
   clearFindHighlights,
@@ -103,14 +101,19 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
   inlineMode = false,
 }: MarkdownViewerModalProps) {
   const target = useUiStore((s) => s.markdownViewerTarget);
-  const setTarget = useUiStore((s) => s.setMarkdownViewerTarget);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const openQuickOpen = useUiStore((s) => s.openQuickOpen);
-  const showToast = useUiStore((s) => s.showToast);
 
-  const { widthPx, resizing, startResize, resetWidth } = useResizableModalWidth();
+  const modalCardRef = useRef<HTMLDivElement>(null);
+  const { widthPx, resizing, startResize, resetWidth } =
+    useResizableModalWidth(modalCardRef);
 
   const [fileData, setFileData] = useState<TextFileContent | null>(null);
+  const [rendered, setRendered] = useState<MarkdownRenderResult>({
+    html: "",
+    mermaidBlocks: [],
+    headings: [],
+  });
+  const [rendering, setRendering] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -130,25 +133,34 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
   const scrollBodyRef = useRef<HTMLDivElement>(null);
   const mdBodyRef = useRef<HTMLDivElement>(null);
   const localImgCacheRef = useRef<Map<string, string>>(new Map());
+  const loadGenRef = useRef(0);
 
   const loadFile = useCallback(async (absPath: string) => {
+    const gen = ++loadGenRef.current;
     setLoading(true);
     setError(null);
     try {
       const data = await readTextFile(absPath);
+      if (gen !== loadGenRef.current) return;
       setFileData(data);
     } catch (err) {
+      if (gen !== loadGenRef.current) return;
       setError(String(err));
       setFileData(null);
     } finally {
-      setLoading(false);
+      if (gen === loadGenRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     localImgCacheRef.current.clear();
     if (!target) {
+      loadGenRef.current += 1;
       setFileData(null);
+      setRendered({ html: "", mermaidBlocks: [], headings: [] });
+      setRendering(false);
       setFindOpen(false);
       setFindQuery("");
       setMatchCount(0);
@@ -161,46 +173,112 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
     void loadFile(target.absolutePath);
   }, [target, loadFile]);
 
-  const rendered = useMemo<MarkdownRenderResult>(
-    () =>
-      fileData
-        ? renderMarkdownDocument(fileData.content)
-        : { html: "", mermaidBlocks: [], headings: [] },
-    [fileData]
-  );
+  // Compile & sanitize Markdown (sync for <32KB, offloaded to Web Worker for >=32KB)
+  useEffect(() => {
+    if (!fileData) {
+      setRendered({ html: "", mermaidBlocks: [], headings: [] });
+      setRendering(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setRendering(true);
+    void renderMarkdownDocumentAsync(fileData.content, ctrl.signal)
+      .then((res) => {
+        if (ctrl.signal.aborted) return;
+        setRendered(res);
+        setRendering(false);
+      })
+      .catch((err) => {
+        if (ctrl.signal.aborted) return;
+        setError(String(err));
+        setRendering(false);
+      });
+    return () => {
+      ctrl.abort();
+    };
+  }, [fileData]);
 
-  // Resolve local relative images (./assets/...) asynchronously via Rust data URL reader
+  // Resolve local relative images lazily via IntersectionObserver + bounded concurrency (4)
   useEffect(() => {
     if (!target || !mdBodyRef.current || !rendered.html) return;
     let cancelled = false;
-    const imgs = mdBodyRef.current.querySelectorAll<HTMLImageElement>(
-      "img[data-local-img-src]"
+    const imgs = Array.from(
+      mdBodyRef.current.querySelectorAll<HTMLImageElement>(
+        "img[data-local-img-src]"
+      )
     );
-    imgs.forEach((img) => {
-      const relSrc = img.dataset.localImgSrc;
-      if (!relSrc) return;
-      const cacheKey = `${target.absolutePath}::${relSrc}`;
-      const cached = localImgCacheRef.current.get(cacheKey);
-      if (cached) {
-        img.src = cached;
-        return;
+    if (imgs.length === 0) return;
+
+    const MAX_CONCURRENT = 4;
+    let activeCount = 0;
+    const queue: HTMLImageElement[] = [];
+    const queuedSet = new WeakSet<HTMLImageElement>();
+
+    const pump = () => {
+      while (!cancelled && activeCount < MAX_CONCURRENT && queue.length > 0) {
+        const img = queue.shift()!;
+        const relSrc = img.dataset.localImgSrc;
+        if (!relSrc) continue;
+        const cacheKey = `${target.absolutePath}::${relSrc}`;
+        const cached = localImgCacheRef.current.get(cacheKey);
+        if (cached) {
+          img.src = cached;
+          continue;
+        }
+        activeCount += 1;
+        void readLocalImageDataUrl(target.absolutePath, relSrc, target.rootPath)
+          .then((dataUrl) => {
+            if (cancelled || !dataUrl) return;
+            if (localImgCacheRef.current.size >= 40) {
+              const oldest = localImgCacheRef.current.keys().next().value;
+              if (oldest !== undefined) localImgCacheRef.current.delete(oldest);
+            }
+            localImgCacheRef.current.set(cacheKey, dataUrl);
+            img.src = dataUrl;
+          })
+          .catch(() => {
+            // Keep alt text cleanly if local image does not exist
+          })
+          .finally(() => {
+            activeCount = Math.max(0, activeCount - 1);
+            pump();
+          });
       }
-      void readLocalImageDataUrl(target.absolutePath, relSrc, target.rootPath)
-        .then((dataUrl) => {
-          if (cancelled || !dataUrl) return;
-          if (localImgCacheRef.current.size >= 40) {
-            const oldest = localImgCacheRef.current.keys().next().value;
-            if (oldest !== undefined) localImgCacheRef.current.delete(oldest);
+    };
+
+    const enqueueImg = (img: HTMLImageElement) => {
+      if (queuedSet.has(img)) return;
+      queuedSet.add(img);
+      queue.push(img);
+      pump();
+    };
+
+    if (typeof IntersectionObserver === "undefined") {
+      imgs.forEach(enqueueImg);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const img = entry.target as HTMLImageElement;
+            observer.unobserve(img);
+            enqueueImg(img);
           }
-          localImgCacheRef.current.set(cacheKey, dataUrl);
-          img.src = dataUrl;
-        })
-        .catch(() => {
-          // Keep alt text cleanly if local image does not exist
-        });
-    });
+        }
+      },
+      {
+        root: scrollBodyRef.current,
+        rootMargin: "240px 0px",
+      }
+    );
+    imgs.forEach((img) => observer.observe(img));
     return () => {
       cancelled = true;
+      observer.disconnect();
     };
   }, [rendered, target]);
 
@@ -233,14 +311,17 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
     setActiveFindMark(marksRef.current, idx, true);
   }, [activeMatchIdx, findOpen]);
 
-  const jumpFind = useCallback(
-    (delta: 1 | -1) => {
-      const total = marksRef.current.length;
-      if (total === 0) return;
-      setActiveMatchIdx((prev) => (prev + delta + total) % total);
-    },
-    []
-  );
+  const jumpFind = useCallback((delta: 1 | -1) => {
+    const total = marksRef.current.length;
+    if (total === 0) return;
+    setActiveMatchIdx((prev) => (prev + delta + total) % total);
+  }, []);
+
+  const handleToggleCase = useCallback(() => setCaseSensitive((v) => !v), []);
+  const handlePrevFind = useCallback(() => jumpFind(-1), [jumpFind]);
+  const handleNextFind = useCallback(() => jumpFind(1), [jumpFind]);
+  const handleCloseFind = useCallback(() => setFindOpen(false), []);
+  const handleCloseToc = useCallback(() => setTocOpen(false), []);
 
   const jumpToHeadingId = useCallback((rawId: string) => {
     const body = mdBodyRef.current;
@@ -314,7 +395,9 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
           await sendTerminalText(attachedAddress, payload, false);
           useUiStore.getState().setTerminalDrawerOpen(true);
           useUiStore.getState().requestTerminalFocus();
-          showToast(`AI 터미널에 전달됨 (@${target.relativePath})`, "success", 1600);
+          useUiStore
+            .getState()
+            .showToast(`AI 터미널에 전달됨 (@${target.relativePath})`, "success", 1600);
           return;
         } catch {
           // fallback to clipboard
@@ -322,8 +405,10 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
       }
     }
     await navigator.clipboard.writeText(payload).catch(() => {});
-    showToast(`클립보드에 복사됨 (@${target.relativePath})`, "info", 1600);
-  }, [target, attachedAddress, showToast]);
+    useUiStore
+      .getState()
+      .showToast(`클립보드에 복사됨 (@${target.relativePath})`, "info", 1600);
+  }, [target, attachedAddress]);
 
   if (!target) return null;
 
@@ -357,13 +442,16 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
       }
       if (/^https?:\/\//i.test(href)) {
         e.preventDefault();
-        void openExternalUrl(href).catch((err) => showToast(String(err), "error"));
+        void openExternalUrl(href).catch((err) =>
+          useUiStore.getState().showToast(String(err), "error")
+        );
       }
     }
   };
 
   const innerCard = (
     <div
+      ref={modalCardRef}
       data-md-find-open={findOpen ? "true" : undefined}
       tabIndex={-1}
       style={inlineMode ? undefined : { width: `${widthPx}px`, maxWidth: "96vw" }}
@@ -448,7 +536,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
             {inlineMode && (
               <button
                 type="button"
-                onClick={() => openQuickOpen("files")}
+                onClick={() => useUiStore.getState().openQuickOpen("files")}
                 title="다른 파일로 변경 (Ctrl+P)"
                 className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
                 style={{ color: "var(--accent)" }}
@@ -520,7 +608,9 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
                 void navigator.clipboard
                   .writeText(fileData.content)
                   .then(() =>
-                    showToast("Markdown 원문이 복사되었습니다.", "success")
+                    useUiStore
+                      .getState()
+                      .showToast("Markdown 원문이 복사되었습니다.", "success")
                   );
               }}
               title="원문 복사"
@@ -534,7 +624,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
               type="button"
               onClick={() =>
                 void openWithDefaultApp(target.absolutePath).catch((err) =>
-                  showToast(String(err), "error")
+                  useUiStore.getState().showToast(String(err), "error")
                 )
               }
               title="기본 앱으로 열기"
@@ -548,7 +638,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
               type="button"
               onClick={() =>
                 void openInVsCode(target.absolutePath).catch((err) =>
-                  showToast(String(err), "error")
+                  useUiStore.getState().showToast(String(err), "error")
                 )
               }
               title="VS Code에서 열기"
@@ -572,7 +662,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
             )}
             <button
               type="button"
-              onClick={() => setTarget(null)}
+              onClick={() => useUiStore.getState().setMarkdownViewerTarget(null)}
               title={inlineMode ? "파일 목록으로 돌아가기 (Esc)" : "닫기 (Esc)"}
               className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
               style={{ color: "var(--text-muted)" }}
@@ -591,10 +681,10 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
             matchCount={matchCount}
             activeIndex={activeMatchIdx}
             onChangeQuery={setFindQuery}
-            onToggleCase={() => setCaseSensitive((v) => !v)}
-            onPrev={() => jumpFind(-1)}
-            onNext={() => jumpFind(1)}
-            onClose={() => setFindOpen(false)}
+            onToggleCase={handleToggleCase}
+            onPrev={handlePrevFind}
+            onNext={handleNextFind}
+            onClose={handleCloseFind}
           />
         )}
 
@@ -605,7 +695,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
               headings={rendered.headings}
               activeId={activeHeadingId}
               onJumpHeading={jumpToHeadingId}
-              onClose={() => setTocOpen(false)}
+              onClose={handleCloseToc}
             />
           )}
 
@@ -624,12 +714,12 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
               >
                 {error}
               </div>
-            ) : loading && !fileData ? (
+            ) : (loading && !fileData) || (rendering && !rendered.html) ? (
               <div
                 className="py-12 text-center text-xs"
                 style={{ color: "var(--text-muted)" }}
               >
-                불러오는 중...
+                {rendering ? "대용량 문서 렌더링 중..." : "불러오는 중..."}
               </div>
             ) : (
               <article className="w-full max-w-none">

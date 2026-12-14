@@ -57,10 +57,14 @@ pub fn build_git_command(cwd: &Path) -> Command {
 }
 
 pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let output = build_git_command(cwd)
-        .args(args)
-        .output()
+    let mut cmd = build_git_command(cwd);
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
         .await
+        .map_err(|_| "git command timed out".to_string())?
         .map_err(|e| format!("Failed to spawn git: {}", e))?;
 
     if !output.status.success() {

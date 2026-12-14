@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
@@ -10,6 +11,31 @@ use crate::update::installer::{
     UpdateProgressEvent,
 };
 
+static CHECK_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static DOWNLOAD_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn shared_check_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(c) = CHECK_HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let created = build_http_client(10)?;
+    let _ = CHECK_HTTP_CLIENT.set(created);
+    CHECK_HTTP_CLIENT
+        .get()
+        .ok_or_else(|| "Failed to initialize update check HTTP client".to_string())
+}
+
+fn shared_download_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(c) = DOWNLOAD_HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let created = build_http_client(180)?;
+    let _ = DOWNLOAD_HTTP_CLIENT.set(created);
+    DOWNLOAD_HTTP_CLIENT
+        .get()
+        .ok_or_else(|| "Failed to initialize update download HTTP client".to_string())
+}
+
 #[tauri::command]
 pub fn get_app_version(app: AppHandle) -> String {
     resolve_current_version(&app.package_info().version.to_string())
@@ -18,8 +44,8 @@ pub fn get_app_version(app: AppHandle) -> String {
 #[tauri::command]
 pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let current = resolve_current_version(&app.package_info().version.to_string());
-    let client = build_http_client(10)?;
-    check_latest_release(&client, &current).await
+    let client = shared_check_client()?;
+    check_latest_release(client, &current).await
 }
 
 #[tauri::command]
@@ -28,17 +54,18 @@ pub async fn download_and_install_update(
     download_url: String,
     asset_name: String,
 ) -> Result<DownloadOutcome, String> {
-    let client = build_http_client(180)?;
+    let client = shared_download_client()?;
     let dest_dir = std::env::temp_dir().join("jjdr-updates");
     let app_for_progress = app.clone();
 
     let (file_path, bytes_written) = download_asset_to_dir(
-        &client,
+        client,
         &download_url,
         &asset_name,
         &dest_dir,
         move |downloaded_bytes, total_bytes, percent| {
-            let _ = app_for_progress.emit(
+            let _ = app_for_progress.emit_to(
+                "main",
                 "jjdr:update-progress",
                 UpdateProgressEvent {
                     stage: "downloading".into(),
@@ -52,7 +79,8 @@ pub async fn download_and_install_update(
     )
     .await
     .map_err(|err| {
-        let _ = app.emit(
+        let _ = app.emit_to(
+            "main",
             "jjdr:update-progress",
             UpdateProgressEvent {
                 stage: "error".into(),
@@ -69,7 +97,8 @@ pub async fn download_and_install_update(
     let file_path_str = file_path.to_string_lossy().to_string();
 
     if dry_run {
-        let _ = app.emit(
+        let _ = app.emit_to(
+            "main",
             "jjdr:update-progress",
             UpdateProgressEvent {
                 stage: "done".into(),
@@ -86,7 +115,8 @@ pub async fn download_and_install_update(
         });
     }
 
-    let _ = app.emit(
+    let _ = app.emit_to(
+        "main",
         "jjdr:update-progress",
         UpdateProgressEvent {
             stage: "launching".into(),

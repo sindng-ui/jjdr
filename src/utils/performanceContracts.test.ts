@@ -273,8 +273,8 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
   it("enforces ADE-Zero-Impact: always-live ADE surfaces must not statically import code-intel/search/modal bridges", () => {
     const adeDirs = [
       "src/components/zen",
-      "src/components/radar",
-      "src/components/queue",
+      "src/components/board",
+      "src/components/attention",
       "src/components/rail",
       "src/components/terminal",
     ];
@@ -319,5 +319,30 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  it("enforces tearing-free disabled snapshot in useRelativeTimeTick.ts", () => {
+    const code = stripComments(readUtf8("src/hooks/useRelativeTimeTick.ts"));
+    expect(code).toMatch(/DISABLED_SNAPSHOT\s*=\s*\(\s*\)\s*=>\s*0/);
+    expect(code).not.toMatch(/DISABLED_SNAPSHOT\s*=\s*\(\s*\)\s*=>\s*Date\.now\(\)/);
+    const hookBody = code.slice(code.indexOf("export function useRelativeTimeTick"));
+    expect(hookBody).not.toContain("Date.now()");
+  });
+
+  it("enforces lazy App loading in main.tsx so overlay window never imports main bundle eagerly", () => {
+    const code = stripComments(readUtf8("src/main.tsx"));
+    expect(code).toMatch(/lazy\s*\(\s*\(\s*\)\s*=>\s*import\(\s*["']\.\/App["']\s*\)/);
+    expect(code).not.toMatch(/^\s*import\s+App\s+from\s+["']\.\/App["']/m);
+  });
+
+  it("enforces monitor-off/locked guard in Rust overlay.rs", () => {
+    const code = stripComments(readUtf8("src-tauri/src/commands/overlay.rs"));
+    expect(code).toContain("is_display_off_or_locked()");
+  });
+
+  it("enforces timeout and kill_on_drop(true) in Rust git/inspect.rs run_git", () => {
+    const code = stripComments(readUtf8("src-tauri/src/git/inspect.rs"));
+    expect(code).toMatch(/tokio::time::timeout|timeout\(/);
+    expect(code).toContain("kill_on_drop(true)");
   });
 });

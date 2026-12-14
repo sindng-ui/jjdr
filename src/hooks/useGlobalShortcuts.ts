@@ -1,8 +1,7 @@
 import { useEffect } from "react";
-import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
-import { handleDocSplitEscape } from "../utils/docSplitWorkspace";
+import { handleGlobalEscapeKey } from "../utils/escapeCascade";
 import { openWorktreeInVscode } from "../utils/openWorktreeVscode";
 import {
   setUiZoom,
@@ -192,7 +191,7 @@ export function useGlobalShortcuts() {
       if (e.key === "F11" && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        void windowToggleMaximize();
+        if (!e.repeat) void windowToggleMaximize();
         return;
       }
 
@@ -204,7 +203,7 @@ export function useGlobalShortcuts() {
       if (isTerminalToggle) {
         e.preventDefault();
         e.stopPropagation();
-        void toggleSelectedTerminal(inXterm);
+        if (!e.repeat) void toggleSelectedTerminal(inXterm);
         return;
       }
 
@@ -319,10 +318,16 @@ export function useGlobalShortcuts() {
         !ui.editWorktreeTarget &&
         !ui.launchTarget &&
         !ui.teardownTarget &&
+        !(ui.batchTeardownTargets && ui.batchTeardownTargets.length > 0) &&
         !ui.diffTarget &&
         !ui.settingsOpen &&
         !ui.updateModalOpen
       ) {
+        if (e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (openContextMenuForSelectedCard()) {
           e.preventDefault();
           e.stopPropagation();
@@ -366,6 +371,11 @@ export function useGlobalShortcuts() {
         ui.viewMode === "radar"
       ) {
         const digit = Number(e.code.slice(5));
+        if (e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (selectRadarProjectByIndex(digit)) {
           e.preventDefault();
           e.stopPropagation();
@@ -399,25 +409,25 @@ export function useGlobalShortcuts() {
         if (k === "s" || e.code === "KeyS") {
           e.preventDefault();
           e.stopPropagation();
-          void toggleActiveTabSplit("vertical");
+          if (!e.repeat) void toggleActiveTabSplit("vertical");
           return;
         }
         if (k === "h" || e.code === "KeyH") {
           e.preventDefault();
           e.stopPropagation();
-          void toggleActiveTabSplit("horizontal");
+          if (!e.repeat) void toggleActiveTabSplit("horizontal");
           return;
         }
         if (k === "t" || e.code === "KeyT") {
           e.preventDefault();
           e.stopPropagation();
-          void spawnShellTabInAttachedWorktree();
+          if (!e.repeat) void spawnShellTabInAttachedWorktree();
           return;
         }
         if (k === "a" || e.code === "KeyA") {
           e.preventDefault();
           e.stopPropagation();
-          openAiLauncherForAttachedWorktree();
+          if (!e.repeat) openAiLauncherForAttachedWorktree();
           return;
         }
       }
@@ -459,6 +469,7 @@ export function useGlobalShortcuts() {
         if (k === "r" || e.code === "KeyR") {
           e.preventDefault();
           e.stopPropagation();
+          if (e.repeat) return;
           if (ui.viewMode === "reviews") {
             ui.returnToZenInbox();
           } else {
@@ -470,10 +481,8 @@ export function useGlobalShortcuts() {
         if (k === "d" || e.code === "KeyD") {
           e.preventDefault();
           e.stopPropagation();
-          if (ui.viewMode !== "zen") {
-            ui.setViewMode("zen");
-            ui.returnToZenInbox();
-          } else if (ui.zenModeTab === "dispatch") {
+          if (e.repeat) return;
+          if (ui.viewMode !== "zen" || ui.zenModeTab === "dispatch") {
             ui.returnToZenInbox();
           } else {
             ui.openZenDispatch();
@@ -484,7 +493,7 @@ export function useGlobalShortcuts() {
         if (k === "p" || e.code === "KeyP") {
           e.preventDefault();
           e.stopPropagation();
-          void openWorktreeInVscode();
+          if (!e.repeat) void openWorktreeInVscode();
           return;
         }
       }
@@ -495,6 +504,7 @@ export function useGlobalShortcuts() {
         if (k === "n" || e.code === "KeyN") {
           e.preventDefault();
           e.stopPropagation();
+          if (e.repeat) return;
           if (ui.companionMode) {
             if (ui.viewMode !== "radar") ui.setViewMode("radar");
             jumpToNextActionable();
@@ -552,12 +562,13 @@ export function useGlobalShortcuts() {
         if (k === "k" || e.code === "KeyK") {
           e.preventDefault();
           e.stopPropagation();
-          ui.setCommandPaletteOpen(!ui.commandPaletteOpen);
+          if (!e.repeat) ui.setCommandPaletteOpen(!ui.commandPaletteOpen);
           return;
         }
         if (k === "p" || e.code === "KeyP") {
           e.preventDefault();
           e.stopPropagation();
+          if (e.repeat) return;
           if (ui.quickFileOpen) {
             ui.setQuickFileOpen(false);
           } else {
@@ -569,36 +580,46 @@ export function useGlobalShortcuts() {
         if (k === "m" || e.code === "KeyM") {
           e.preventDefault();
           e.stopPropagation();
-          ui.toggleViewMode();
-          expandIfCompanion();
+          if (!e.repeat) {
+            ui.toggleViewMode();
+            expandIfCompanion();
+          }
           return;
         }
         if (k === "1" || e.code === "Digit1") {
           e.preventDefault();
           e.stopPropagation();
-          ui.setViewMode("radar");
-          expandIfCompanion();
+          if (!e.repeat) {
+            ui.setViewMode("radar");
+            expandIfCompanion();
+          }
           return;
         }
         if (k === "2" || e.code === "Digit2") {
           e.preventDefault();
           e.stopPropagation();
-          ui.setViewMode("queue");
-          expandIfCompanion();
+          if (!e.repeat) {
+            ui.setViewMode("queue");
+            expandIfCompanion();
+          }
           return;
         }
         if (k === "3" || e.code === "Digit3") {
           e.preventDefault();
           e.stopPropagation();
-          ui.setViewMode("zen");
-          expandIfCompanion();
+          if (!e.repeat) {
+            ui.setViewMode("zen");
+            expandIfCompanion();
+          }
           return;
         }
         if (k === "4" || e.code === "Digit4") {
           e.preventDefault();
           e.stopPropagation();
-          ui.openZenReviews();
-          expandIfCompanion();
+          if (!e.repeat) {
+            ui.openZenReviews();
+            expandIfCompanion();
+          }
           return;
         }
       }
@@ -608,190 +629,9 @@ export function useGlobalShortcuts() {
         return;
       }
 
-      // 5. Escape: card grab -> context menu -> modals -> input blur -> close terminal -> clear search -> clear project filter (#9)
+      // 5. Escape: 19-tier prioritized cascade
       if (e.key === "Escape") {
-        if (ui.cardGrabState) {
-          e.preventDefault();
-          cancelKeyboardCardGrab();
-          return;
-        }
-        if (ui.shortcutGuideOpen) {
-          ui.setShortcutGuideOpen(false);
-          return;
-        }
-        if (ui.contextMenu) {
-          ui.setContextMenu(null);
-          return;
-        }
-        if (ui.quickDispatchTarget) {
-          ui.closeQuickDispatch();
-          return;
-        }
-        if (ui.recapModalOpen) {
-          ui.setRecapModalOpen(false);
-          return;
-        }
-        if (ui.manualReviewModalOpen) {
-          ui.setManualReviewModalOpen(false);
-          return;
-        }
-        if (ui.reviewPickerTarget) {
-          return;
-        }
-        if (ui.workspaceSearchOpen) {
-          ui.setWorkspaceSearchOpen(false);
-          return;
-        }
-        if (ui.quickFileOpen) {
-          ui.setQuickFileOpen(false);
-          return;
-        }
-        if (ui.markdownViewerTarget && !ui.docTerminalSplitMode) {
-          if (
-            document.querySelector(
-              "[data-md-mermaid-zoom='true'], [data-md-find-open='true']"
-            )
-          ) {
-            return;
-          }
-          ui.setMarkdownViewerTarget(null);
-          return;
-        }
-        if (ui.codeViewerTarget && !ui.docTerminalSplitMode) {
-          if (
-            document.querySelector(
-              "[data-code-viewer-suboverlay='true'], [data-viewer-find-open='true']"
-            )
-          ) {
-            return;
-          }
-          ui.setCodeViewerTarget(null);
-          return;
-        }
-        if (ui.commandPaletteOpen) {
-          ui.setCommandPaletteOpen(false);
-          return;
-        }
-        if (ui.diffTarget) {
-          ui.setDiffTarget(null);
-          return;
-        }
-        if (ui.teardownTarget) {
-          ui.setTeardownTarget(null);
-          return;
-        }
-        if (ui.projectModalProject) {
-          ui.setProjectModalProject(null);
-          return;
-        }
-        if (ui.createWorktreeProjectId) {
-          ui.setCreateWorktreeProjectId(null);
-          return;
-        }
-        if (ui.editWorktreeTarget) {
-          ui.setEditWorktreeTarget(null);
-          return;
-        }
-        if (ui.launchTarget) {
-          ui.setLaunchTarget(null);
-          return;
-        }
-        if (ui.settingsOpen) {
-          ui.setSettingsOpen(false);
-          return;
-        }
-        if (inInput && !inXterm && target) {
-          e.preventDefault();
-          if (target.dataset.jjdrDispatchSearch === "true") {
-            target.dispatchEvent(
-              new CustomEvent("jjdr:dispatch-search-close", {
-                detail: { clear: true },
-              })
-            );
-            target.blur();
-            requestAnimationFrame(() => {
-              useUiStore.getState().requestTerminalFocus();
-            });
-            return;
-          }
-          if (target.dataset.jjdrSearchInput === "true") {
-            ui.setSearchQuery("");
-            target.blur();
-            requestAnimationFrame(() => {
-              const latestUi = useUiStore.getState();
-              if (latestUi.viewMode === "radar") {
-                const cards = readBoardCardNodes();
-                const targetCard =
-                  cards.find((c) => c.key === latestUi.selectedCardKey) ??
-                  cards[0] ??
-                  null;
-                if (targetCard) {
-                  latestUi.setSelectedCardKey(targetCard.key);
-                  latestUi.setSelectedAddress(targetCard.addr);
-                  targetCard.el.scrollIntoView({
-                    block: "nearest",
-                    behavior: "smooth",
-                  });
-                }
-              } else {
-                const sessions = useAppStore.getState().computed.sessions;
-                const match =
-                  sessions.find(
-                    (s) => s.address === latestUi.selectedAddress
-                  ) ??
-                  sessions[0] ??
-                  null;
-                if (match) latestUi.setSelectedAddress(match.address);
-              }
-            });
-            return;
-          }
-          target.blur();
-          return;
-        }
-        if (!inXterm && ui.docTerminalSplitMode) {
-          const outcome = handleDocSplitEscape();
-          if (outcome !== "yield_suboverlay") {
-            e.preventDefault();
-          }
-          return;
-        }
-        if (!inXterm && ui.viewMode === "reviews") {
-          e.preventDefault();
-          if (ui.zenReviewSettingsOpen) {
-            ui.setZenReviewSettingsOpen(false);
-          } else {
-            ui.returnToZenInbox();
-          }
-          return;
-        }
-        if (!inXterm && ui.viewMode === "zen" && ui.zenModeTab === "dispatch") {
-          e.preventDefault();
-          if (ui.zenDispatchStep === "browse_worker") {
-            ui.closeTerminalDrawer();
-            ui.setZenDispatchStep("pick_action");
-          } else if (ui.zenDispatchStep === "pick_action") {
-            ui.setZenDispatchStep("pick_project");
-            ui.setZenDispatchProjectId(null);
-          } else {
-            ui.returnToZenInbox();
-          }
-          return;
-        }
-        if (!inXterm && (ui.terminalDrawerOpen || ui.attachedAddress)) {
-          e.preventDefault();
-          ui.closeTerminalDrawer();
-          return;
-        }
-        if (!inXterm && ui.searchQuery.trim().length > 0) {
-          e.preventDefault();
-          ui.setSearchQuery("");
-          return;
-        }
-        // #9: Press Esc to clear single-project filter and show all projects again
-        if (!inXterm && ui.selectedProjectId !== null) {
-          e.preventDefault();
-          ui.setSelectedProjectId(null);
+        if (handleGlobalEscapeKey(e, target, Boolean(inInput), Boolean(inXterm))) {
           return;
         }
       }
@@ -819,6 +659,10 @@ export function useGlobalShortcuts() {
         }
 
         if (e.key === "Enter") {
+          if (e.repeat) {
+            e.preventDefault();
+            return;
+          }
           const cards = readBoardCardNodes();
           const current =
             cards.find((c) => c.key === ui.selectedCardKey) ?? cards[0] ?? null;
@@ -844,7 +688,7 @@ export function useGlobalShortcuts() {
         moveQueueSelection(-1, drawerActive);
       } else if (e.key === "Enter" && ui.selectedAddress) {
         e.preventDefault();
-        void openOrLaunchCard(null, ui.selectedAddress);
+        if (!e.repeat) void openOrLaunchCard(null, ui.selectedAddress);
       }
     };
 

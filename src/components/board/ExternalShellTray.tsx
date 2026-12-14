@@ -1,4 +1,5 @@
 import React from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Check, Plus, Star, Terminal, Trash2 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
@@ -17,13 +18,12 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
   session: EnrichedSession;
 }) {
   const extKey = `ext::${session.address}`;
-  const isSelected = useUiStore((s) => s.selectedCardKey === extKey);
-  const isAttached = useUiStore((s) => s.attachedAddress === session.address);
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
+  const { isSelected, isAttached } = useUiStore(
+    useShallow((s) => ({
+      isSelected: s.selectedCardKey === extKey,
+      isAttached: s.attachedAddress === session.address,
+    }))
+  );
 
   const isNeedsYou = session.bucket === "needs_you";
   const isReady = session.bucket === "ready";
@@ -40,23 +40,24 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
       data-jjdr-card={extKey}
       data-jjdr-session-addr={session.address}
       onClick={() => {
-        setSelectedCardKey(extKey);
-        setSelectedAddress(session.address);
         const ui = useUiStore.getState();
-        if (
-          (ui.terminalDrawerOpen || ui.attachedAddress) &&
-          session.terminal.state === "live"
-        ) {
-          setAttachedAddress(session.address);
-        }
+        const shouldAttach =
+          (ui.terminalDrawerOpen || Boolean(ui.attachedAddress)) &&
+          session.terminal.state === "live";
+        ui.selectCardAndAttach({
+          cardKey: extKey,
+          address: session.address,
+          attach: shouldAttach,
+        });
       }}
       onDoubleClick={() => {
-        setSelectedCardKey(extKey);
-        setSelectedAddress(session.address);
-        if (session.terminal.state === "live") {
-          setAttachedAddress(session.address);
-          requestTerminalFocus();
-        }
+        const live = session.terminal.state === "live";
+        useUiStore.getState().selectCardAndAttach({
+          cardKey: extKey,
+          address: session.address,
+          attach: live,
+          focusTerminal: live,
+        });
       }}
       className="group rounded-[14px] px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none min-w-0 transition-colors"
       style={{
@@ -73,7 +74,7 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
           ? "1.5px solid var(--ready-border)"
           : isSelected
           ? "1.5px solid var(--accent-border)"
-          : "1px solid transparent",
+          : "1.5px solid transparent",
         ...(isNeedsYou
           ? { borderLeft: "3px solid var(--action-fg)" }
           : isReady
@@ -146,7 +147,7 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
           type="button"
           onClick={() => {
             void killTerminal(session.address, true);
-            if (isAttached) detachToEmptyDrawer();
+            if (isAttached) useUiStore.getState().detachToEmptyDrawer();
           }}
           title="터미널 종료"
           className="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-black/15 cursor-pointer transition-opacity"

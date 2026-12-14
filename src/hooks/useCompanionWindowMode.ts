@@ -42,6 +42,10 @@ export function useCompanionWindowMode(): void {
       const prev = useUiStore.getState().companionMode;
       const next = resolveCompanionMode(w, prev);
       if (next !== prev) {
+        if (saveTimer) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+        }
         useUiStore.getState().setCompanionMode(next);
         syncPinForMode(next);
       }

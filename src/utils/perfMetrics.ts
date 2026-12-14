@@ -19,11 +19,18 @@ export interface PerfMetricsSnapshot {
   workerPreviewAvgMs: number;
   xtermActiveCount: number;
   xtermQueuedBytes: number;
+  inpLastMs: number;
+  inpP50Ms: number;
+  inpP95Ms: number;
+  inpCount: number;
+  longFrameCount: number;
+  maxFrameMs: number;
   jsHeapUsedMb: number | null;
   jsHeapLimitMb: number | null;
 }
 
 const MAX_SAMPLES = 30;
+const MAX_INP_SAMPLES = 64;
 const HZ_WINDOW_MS = 5_000;
 
 let active = false;
@@ -40,6 +47,12 @@ let previewSamples: number[] = [];
 
 let xtermActiveCount = 0;
 let xtermQueuedBytes = 0;
+
+let inpSamples: number[] = [];
+let inpLastMs = 0;
+let inpCount = 0;
+let longFrameCount = 0;
+let maxFrameMs = 0;
 
 export function isPerfHudActive(): boolean {
   return active;
@@ -95,6 +108,27 @@ export function recordXtermMetrics(activeCountDelta: number, queuedBytes?: numbe
   }
 }
 
+export function recordShortcutInputToPaint(durationMs: number): void {
+  if (!active) return;
+  const clamped = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+  inpLastMs = Math.round(clamped * 10) / 10;
+  inpCount += 1;
+  inpSamples.push(clamped);
+  if (inpSamples.length > MAX_INP_SAMPLES) {
+    inpSamples.shift();
+  }
+}
+
+export function recordLongFrame(frameMs: number): void {
+  if (!active) return;
+  const clamped = Math.max(0, Number.isFinite(frameMs) ? frameMs : 0);
+  longFrameCount += 1;
+  const rounded = Math.round(clamped * 10) / 10;
+  if (rounded > maxFrameMs) {
+    maxFrameMs = rounded;
+  }
+}
+
 function avg(arr: number[]): number {
   if (arr.length === 0) return 0;
   let sum = 0;
@@ -102,10 +136,10 @@ function avg(arr: number[]): number {
   return Math.round((sum / arr.length) * 10) / 10;
 }
 
-function p95(arr: number[]): number {
+function percentile(arr: number[], q: number): number {
   if (arr.length === 0) return 0;
   const sorted = [...arr].sort((a, b) => a - b);
-  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+  const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * q));
   return Math.round(sorted[idx] * 10) / 10;
 }
 
@@ -139,10 +173,16 @@ export function getPerfMetricsSnapshot(nowMs = Date.now()): PerfMetricsSnapshot 
     workerElapsedDeltaCount,
     workerNoopCount,
     workerFullAvgMs: avg(fullSamples),
-    workerFullP95Ms: p95(fullSamples),
+    workerFullP95Ms: percentile(fullSamples, 0.95),
     workerPreviewAvgMs: avg(previewSamples),
     xtermActiveCount,
     xtermQueuedBytes,
+    inpLastMs,
+    inpP50Ms: percentile(inpSamples, 0.5),
+    inpP95Ms: percentile(inpSamples, 0.95),
+    inpCount,
+    longFrameCount,
+    maxFrameMs,
     jsHeapUsedMb,
     jsHeapLimitMb,
   };
@@ -158,4 +198,9 @@ export function resetPerfMetrics(): void {
   fullSamples = [];
   previewSamples = [];
   xtermQueuedBytes = 0;
+  inpSamples = [];
+  inpLastMs = 0;
+  inpCount = 0;
+  longFrameCount = 0;
+  maxFrameMs = 0;
 }

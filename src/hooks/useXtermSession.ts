@@ -5,23 +5,22 @@ import type { WebglAddon } from "@xterm/addon-webgl";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import {
-  ackTerminalBytes,
-  attachTerminal,
   detachTerminal,
   focusTerminal,
   listenTermClosed,
   resizeTerminal,
 } from "../services/tauriBridge";
+import { attachTerminalV2 } from "../services/tauriAttachBridge";
 import { getThemePreset } from "../utils/themes";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import {
   attachWebglWithRecovery,
-  concatBytes,
   isSameWorktreeSwitch,
 } from "../utils/xtermHelpers";
 import { attachXtermInteractionHandlers } from "../utils/xtermInteraction";
 import {
   computeSplitScrollbackLines,
+  normalizeAttachHistoryLines,
   normalizeScrollbackLines,
 } from "../utils/performanceSettings";
 import {
@@ -29,6 +28,13 @@ import {
   type XtermRevealGate,
 } from "../utils/xtermRevealGate";
 import { fitXtermSafely } from "../utils/xtermFit";
+import {
+  computeSwitchDebounceMs,
+  resolveStage1HistoryLines,
+  shouldAutoUpgradeFullHistory,
+  STAGE1_FAST_HISTORY_LINES,
+} from "../utils/xtermStageSwitch";
+import { useXtermWriteQueue } from "./useXtermWriteQueue";
 
 export interface UseXtermSessionOptions {
   /** Keep other active terminal channels open when attaching (required for split top/bottom terminals). */
@@ -39,6 +45,8 @@ export interface UseXtermSessionOptions {
   scrollback?: number;
   /** Auto-focus xterm right after attaching a new stream (default true). */
   autoFocusOnAttach?: boolean;
+  /** True while the drawer stays mounted CSS-hidden during its 30s grace period. */
+  hiddenGrace?: boolean;
   /** Invoked when the attached terminal is already finished or not found on attach. */
   onTerminalUnavailable?: () => void;
   /** Invoked whenever this xterm receives user focus. */
@@ -76,14 +84,14 @@ export function useXtermSession(
   const companionMode = useUiStore((s) => s.companionMode);
   const terminalFontSize = useUiStore((s) => s.terminalFontSize);
   const uiZoomFactor = useUiStore((s) => s.uiZoomFactor);
-  const bgPaused = (bgPowerSave && mainInBackground) || companionMode;
+  const hiddenGrace = options?.hiddenGrace ?? false;
+  const bgPaused =
+    (bgPowerSave && mainInBackground) || companionMode || hiddenGrace;
   const bgPausedRef = useRef(bgPaused);
   bgPausedRef.current = bgPaused;
   const focusNonce = useUiStore((s) =>
     slot === "split" ? s.splitFocusNonce : s.terminalFocusNonce
   );
-  const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
-  const showToast = useUiStore((s) => s.showToast);
 
   const keepExistingRef = useRef(keepExisting);
   keepExistingRef.current = keepExisting;
@@ -104,173 +112,40 @@ export function useXtermSession(
   const detachedChannelsRef = useRef<Set<number>>(new Set());
   const lastSentSizeRef = useRef<{ ch: number; cols: number; rows: number } | null>(null);
   const lastSentFocusRef = useRef<{ ch: number; focused: boolean } | null>(null);
-  const hasEverAttachedRef = useRef(false);
+  const lastSwitchAtRef = useRef(0);
   const justAttachedUntilRef = useRef(0);
   const revealGateRef = useRef<XtermRevealGate | null>(null);
-  const inFlightWritesRef = useRef(0);
-  const writeQueueRef = useRef<Uint8Array[]>([]);
-  const writeQueueHeadRef = useRef(0);
-  const hadOutputWhileHiddenRef = useRef(false);
-  const rafIdRef = useRef<number | null>(null);
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingAckRef = useRef<{ gen: number; bytes: number }>({ gen: 0, bytes: 0 });
-  const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoRetryCountRef = useRef(0);
   const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const imeFitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingResetStreamRef = useRef(false);
   const useSafeDomRendererRef = useRef(false);
-  const pendingDetachRef = useRef<Promise<void>>(Promise.resolve());
   const isComposingRef = useRef(false);
   const pendingFitAfterImeRef = useRef(false);
+  const fullHistoryRequestedForRef = useRef<string | null>(null);
+  const isStage1TruncatedRef = useRef(false);
 
   const [statusText, setStatusText] = useState<string>("Ready");
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const [rendererMode, setRendererMode] = useState<"webgl" | "dom">("webgl");
+  const [isStage1Truncated, setIsStage1Truncated] = useState(false);
 
-  const flushPendingAck = useCallback(() => {
-    if (ackTimerRef.current !== null) {
-      clearTimeout(ackTimerRef.current);
-      ackTimerRef.current = null;
-    }
-    const ch = activeChannelRef.current;
-    const pending = pendingAckRef.current;
-    if (ch === null || pending.gen !== attachGenRef.current || pending.bytes <= 0) {
-      return;
-    }
-    const bytes = pending.bytes;
-    pending.bytes = 0;
-    void ackTerminalBytes(ch, bytes).catch(() => {});
-  }, []);
-
-  const reportConsumedBytes = useCallback(
-    (gen: number, byteLen: number) => {
-      if (gen !== attachGenRef.current || byteLen <= 0) return;
-      const pending = pendingAckRef.current;
-      if (pending.gen !== gen) {
-        pending.gen = gen;
-        pending.bytes = byteLen;
-      } else {
-        pending.bytes += byteLen;
-      }
-      if (activeChannelRef.current === null) {
-        // Channel id is not yet returned from attach_terminal; flushed immediately once resolved.
-        return;
-      }
-      if (pending.bytes >= 16384) {
-        flushPendingAck();
-      } else if (ackTimerRef.current === null) {
-        ackTimerRef.current = setTimeout(flushPendingAck, 24);
-      }
-    },
-    [flushPendingAck]
-  );
-
-  const flushWriteQueue = useCallback(() => {
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-    if (flushTimerRef.current !== null) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    const term = termRef.current;
-    const queue = writeQueueRef.current;
-    if (!term || writeQueueHeadRef.current >= queue.length) return;
-    // Backpressure gate: wait for xterm parser to drain in-flight writes before feeding another 128KB chunk
-    if (inFlightWritesRef.current >= 2) return;
-
-    // Cap per-frame write payload at 128KB so massive attach-history or burst dumps never freeze UI
-    const MAX_FRAME_BYTES = 131_072;
-    const batch: Uint8Array[] = [];
-    let batchBytes = 0;
-    while (writeQueueHeadRef.current < queue.length) {
-      const next = queue[writeQueueHeadRef.current];
-      if (batch.length > 0 && batchBytes + next.byteLength > MAX_FRAME_BYTES) {
-        break;
-      }
-      writeQueueHeadRef.current += 1;
-      batch.push(next);
-      batchBytes += next.byteLength;
-    }
-    if (writeQueueHeadRef.current >= queue.length) {
-      queue.length = 0;
-      writeQueueHeadRef.current = 0;
-    } else if (
-      writeQueueHeadRef.current > 64 &&
-      writeQueueHeadRef.current * 2 >= queue.length
-    ) {
-      queue.splice(0, writeQueueHeadRef.current);
-      writeQueueHeadRef.current = 0;
-    }
-    const merged = concatBytes(batch);
-    const consumedLen = merged.byteLength;
-    const writeGen = attachGenRef.current;
-    const forceBottom = Date.now() < justAttachedUntilRef.current;
-
-    inFlightWritesRef.current += 1;
-    term.write(merged, () => {
-      inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
-      if (forceBottom && writeGen === attachGenRef.current) {
-        term.scrollToBottom();
-      }
-      reportConsumedBytes(writeGen, consumedLen);
-      const hasRemaining = writeQueueHeadRef.current < writeQueueRef.current.length;
-      const hasPending = hasRemaining || inFlightWritesRef.current > 0;
-      revealGateRef.current?.onWriteParsed(writeGen, hasPending);
-      if (
-        hasRemaining &&
-        inFlightWritesRef.current < 2 &&
-        rafIdRef.current === null &&
-        flushTimerRef.current === null
-      ) {
-        if (document.hidden || bgPausedRef.current) {
-          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-        } else {
-          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
-        }
-      }
-    });
-
-    if (
-      writeQueueHeadRef.current < writeQueueRef.current.length &&
-      inFlightWritesRef.current < 2
-    ) {
-      if (document.hidden || bgPausedRef.current) {
-        flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-      } else {
-        rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-        flushTimerRef.current = setTimeout(flushWriteQueue, 200);
-      }
-    }
-  }, [reportConsumedBytes]);
-
-  const enqueueBytes = useCallback(
-    (bytes: Uint8Array) => {
-      if (document.hidden) {
-        hadOutputWhileHiddenRef.current = true;
-      }
-      revealGateRef.current?.onBytesQueued(attachGenRef.current);
-      writeQueueRef.current.push(bytes);
-      if (
-        inFlightWritesRef.current < 2 &&
-        rafIdRef.current === null &&
-        flushTimerRef.current === null
-      ) {
-        // When hidden or in background power-save, coalesce at 300ms (~3.3Hz) to save CPU/GPU
-        // while keeping PTY credit flow alive. In foreground, pair rAF with a 200ms watchdog so
-        // DWM VSync stalls (monitor power-off without document.hidden) can never deadlock PTY credits.
-        if (document.hidden || bgPausedRef.current) {
-          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-        } else {
-          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
-        }
-      }
-    },
-    [flushWriteQueue]
-  );
+  const {
+    enqueueBytes,
+    flushWriteQueue,
+    flushPendingAck,
+    resetQueue,
+    hasQueuedBytes,
+    pauseRafForHidden,
+    consumeHadOutputWhileHidden,
+  } = useXtermWriteQueue({
+    termRef,
+    activeChannelRef,
+    attachGenRef,
+    bgPausedRef,
+    justAttachedUntilRef,
+    revealGateRef,
+  });
 
   const sendFocusIfChanged = useCallback((channel: number, focused: boolean) => {
     const prev = lastSentFocusRef.current;
@@ -383,16 +258,36 @@ export function useXtermSession(
       hostEl,
       getActiveChannel: () => activeChannelRef.current,
       getActiveAddress: () => activeAddressRef.current,
-      showToast,
+      showToast: (m, k, d) => useUiStore.getState().showToast(m, k, d),
       onCompositionChange: (composing) => {
         isComposingRef.current = composing;
         if (!composing && pendingFitAfterImeRef.current) {
           pendingFitAfterImeRef.current = false;
-          setTimeout(() => {
+          if (imeFitTimerRef.current !== null) clearTimeout(imeFitTimerRef.current);
+          imeFitTimerRef.current = setTimeout(() => {
+            imeFitTimerRef.current = null;
             if (!isComposingRef.current) fitNow();
           }, 40);
         }
       },
+    });
+
+    const scrollSub = term.onScroll(() => {
+      if (!isStage1TruncatedRef.current || !activeAddressRef.current) return;
+      const buf = term.buffer.active;
+      if (
+        shouldAutoUpgradeFullHistory({
+          isStage1Truncated: isStage1TruncatedRef.current,
+          bufferType: buf.type,
+          baseY: buf.baseY,
+          viewportY: buf.viewportY,
+        })
+      ) {
+        isStage1TruncatedRef.current = false;
+        setIsStage1Truncated(false);
+        fullHistoryRequestedForRef.current = activeAddressRef.current;
+        setReconnectNonce((n) => n + 1);
+      }
     });
 
     const onFocusIn = () => {
@@ -419,16 +314,7 @@ export function useXtermSession(
       if (disposed) return;
       if (document.hidden) {
         term.options.cursorBlink = false;
-        if (rafIdRef.current !== null) {
-          cancelAnimationFrame(rafIdRef.current);
-          rafIdRef.current = null;
-          if (
-            flushTimerRef.current === null &&
-            writeQueueHeadRef.current < writeQueueRef.current.length
-          ) {
-            flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-          }
-        }
+        pauseRafForHidden();
       } else {
         const appSettings = useAppStore.getState().settings;
         const shouldBlink = !(
@@ -437,9 +323,8 @@ export function useXtermSession(
             useUiStore.getState().mainInBackground)
         );
         term.options.cursorBlink = shouldBlink;
-        const hadHiddenOutput = hadOutputWhileHiddenRef.current;
-        hadOutputWhileHiddenRef.current = false;
-        if (writeQueueHeadRef.current < writeQueueRef.current.length) {
+        const hadHiddenOutput = consumeHadOutputWhileHidden();
+        if (hasQueuedBytes()) {
           flushWriteQueue();
         }
         if (hadHiddenOutput) {
@@ -513,6 +398,9 @@ export function useXtermSession(
     });
 
     const revealGate = createXtermRevealGate({
+      settleMs: 16,
+      maxWaitMs: 110,
+      emptyMs: 50,
       onHide: () => {
         if (containerRef.current) {
           containerRef.current.style.opacity = "0";
@@ -534,29 +422,18 @@ export function useXtermSession(
       disposed = true;
       revealGate.dispose();
       revealGateRef.current = null;
-      inFlightWritesRef.current = 0;
       hostEl.style.opacity = "1";
       if (unlistenClosed) unlistenClosed();
       attachGenRef.current += 1;
-      if (rafIdRef.current !== null) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      if (flushTimerRef.current !== null) {
-        clearTimeout(flushTimerRef.current);
-        flushTimerRef.current = null;
-      }
-      if (ackTimerRef.current !== null) {
-        clearTimeout(ackTimerRef.current);
-        ackTimerRef.current = null;
-      }
+      resetQueue(0);
       if (autoRetryTimerRef.current !== null) {
         clearTimeout(autoRetryTimerRef.current);
         autoRetryTimerRef.current = null;
       }
-      pendingAckRef.current = { gen: 0, bytes: 0 };
-      writeQueueRef.current = [];
-      writeQueueHeadRef.current = 0;
+      if (imeFitTimerRef.current !== null) {
+        clearTimeout(imeFitTimerRef.current);
+        imeFitTimerRef.current = null;
+      }
       detachedChannelsRef.current.clear();
       lastSentSizeRef.current = null;
       lastSentFocusRef.current = null;
@@ -565,6 +442,7 @@ export function useXtermSession(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       hostEl.removeEventListener("focusin", onFocusIn);
       hostEl.removeEventListener("focusout", onFocusOut);
+      scrollSub.dispose();
       disposeInteraction();
       if (activeChannelRef.current !== null) {
         const ch = activeChannelRef.current;
@@ -587,7 +465,16 @@ export function useXtermSession(
         // ignore WebGL/XTerm unmount disposal race on WebView2
       }
     };
-  }, [containerRef, fitNow, flushWriteQueue, sendFocusIfChanged, showToast]);
+  }, [
+    consumeHadOutputWhileHidden,
+    containerRef,
+    fitNow,
+    flushWriteQueue,
+    hasQueuedBytes,
+    pauseRafForHidden,
+    resetQueue,
+    sendFocusIfChanged,
+  ]);
 
   // 2. Live theme & scrollback sync without recreating XTerm
   useEffect(() => {
@@ -624,71 +511,70 @@ export function useXtermSession(
     return () => cancelAnimationFrame(raf);
   }, [uiZoomFactor, fitNow]);
 
-  // Pause 530ms cursorBlink interval & switch write queue to low-power cadence in background/low-power mode
+  const prevHiddenGraceRef = useRef(hiddenGrace);
   useEffect(() => {
+    const wasHidden = prevHiddenGraceRef.current;
+    prevHiddenGraceRef.current = hiddenGrace;
     const term = termRef.current;
     if (!term) return;
     const shouldBlink = !(document.hidden || bgPaused || lowPowerAnims);
     term.options.cursorBlink = shouldBlink;
-    if (
-      !bgPaused &&
-      !document.hidden &&
-      writeQueueHeadRef.current < writeQueueRef.current.length
-    ) {
+    if (!bgPaused && !document.hidden && hasQueuedBytes()) {
       flushWriteQueue();
     }
-  }, [bgPaused, lowPowerAnims, flushWriteQueue]);
+    if (wasHidden && !hiddenGrace) {
+      const raf = requestAnimationFrame(() => {
+        if (termRef.current !== term) return;
+        try {
+          term.refresh(0, Math.max(0, term.rows - 1));
+        } catch {
+          // ignore
+        }
+        fitNow();
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [bgPaused, hiddenGrace, lowPowerAnims, flushWriteQueue, hasQueuedBytes, fitNow]);
 
-  // 2b. Explicit focus requests (e.g. Ctrl+Arrow card switch, Ctrl+N jump, Alt+Up/Down split jump, or Zen card rise)
+  // 2b. Explicit focus requests (single rAF + 1 fallback timer)
   useEffect(() => {
     if (focusNonce === 0 || !attachedAddress) return;
     const raf = requestAnimationFrame(() => focusNow());
-    const t1 = setTimeout(() => focusNow(), 70);
-    const t2 = setTimeout(() => focusNow(), 180);
+    const t1 = setTimeout(() => focusNow(), 90);
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(t1);
-      clearTimeout(t2);
     };
   }, [focusNonce, attachedAddress, focusNow]);
 
-  // 3. Switch attached stream smoothly without blank-screen flashing
+  // 3. Switch attached stream smoothly with 2-Stage Instant History & single-IPC detach+attach
   useEffect(() => {
     const gen = ++attachGenRef.current;
     const prevAddr = prevAddressRef.current;
     prevAddressRef.current = attachedAddress;
     activeAddressRef.current = attachedAddress;
 
-    writeQueueRef.current = [];
-    writeQueueHeadRef.current = 0;
-    inFlightWritesRef.current = 0;
-    pendingAckRef.current = { gen, bytes: 0 };
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
-    }
-    if (flushTimerRef.current !== null) {
-      clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
-    if (ackTimerRef.current !== null) {
-      clearTimeout(ackTimerRef.current);
-      ackTimerRef.current = null;
-    }
+    resetQueue(gen);
 
-    if (activeChannelRef.current !== null) {
-      const prevCh = activeChannelRef.current;
+    const prevCh = activeChannelRef.current;
+    if (prevCh !== null) {
       activeChannelRef.current = null;
       lastSentSizeRef.current = null;
       lastSentFocusRef.current = null;
       if (detachedChannelsRef.current.size > 32) {
-        detachedChannelsRef.current.clear();
+        const oldest = detachedChannelsRef.current.values().next().value;
+        if (oldest !== undefined) detachedChannelsRef.current.delete(oldest);
       }
       detachedChannelsRef.current.add(prevCh);
-      pendingDetachRef.current = detachTerminal(prevCh).catch(() => {});
     }
 
     if (!attachedAddress) {
+      if (prevCh !== null) {
+        void detachTerminal(prevCh).catch(() => {});
+      }
+      isStage1TruncatedRef.current = false;
+      setIsStage1Truncated(false);
+      fullHistoryRequestedForRef.current = null;
       try {
         termRef.current?.reset();
       } catch {
@@ -699,40 +585,53 @@ export function useXtermSession(
       return;
     }
 
-    // Immediately hide surface and wipe previous buffer so stale Zen/card lines
-    // never linger or visually animate out while the next stream attaches.
+    const configuredHistory = normalizeAttachHistoryLines(
+      useAppStore.getState().settings.terminal_attach_history_lines
+    );
+    const fullRequested = fullHistoryRequestedForRef.current === attachedAddress;
+    if (!fullRequested) {
+      fullHistoryRequestedForRef.current = null;
+    }
+    const historyLines = resolveStage1HistoryLines(
+      configuredHistory,
+      fullRequested
+    );
+    const truncated =
+      !fullRequested && configuredHistory > STAGE1_FAST_HISTORY_LINES;
+    isStage1TruncatedRef.current = truncated;
+    setIsStage1Truncated(truncated);
+
     revealGateRef.current?.beginSwitch(gen);
     try {
       termRef.current?.reset();
     } catch {
       // ignore
     }
-    justAttachedUntilRef.current = Date.now() + 700;
+    justAttachedUntilRef.current = Date.now() + 500;
 
     let cancelled = false;
-    const timers: Array<ReturnType<typeof setTimeout>> = [];
     let rafAttachId: number | null = null;
+    let fallbackFitTimer: ReturnType<typeof setTimeout> | null = null;
     let receivedAnyBytes = false;
 
-    setStatusText("Switching...");
-
-    // Same-worktree tab switches (Ctrl+Tab) & first open attach immediately (0ms);
-    // cross-card rapid arrow flips debounce 100ms to prevent Gemini CLI stalls.
+    const nowMs = Date.now();
     const sameWt = isSameWorktreeSwitch(prevAddr, attachedAddress);
-    const delayMs = !hasEverAttachedRef.current || sameWt ? 0 : 100;
-    hasEverAttachedRef.current = true;
+    const delayMs = computeSwitchDebounceMs(sameWt, lastSwitchAtRef.current, nowMs);
+    lastSwitchAtRef.current = nowMs;
 
     const timer = setTimeout(() => {
       const connectStream = async () => {
-        await pendingDetachRef.current;
-        if (cancelled || gen !== attachGenRef.current) return;
+        if (cancelled || gen !== attachGenRef.current) {
+          if (prevCh !== null) void detachTerminal(prevCh).catch(() => {});
+          return;
+        }
         const currentTerm = termRef.current;
-        if (!currentTerm) return;
+        if (!currentTerm) {
+          if (prevCh !== null) void detachTerminal(prevCh).catch(() => {});
+          return;
+        }
 
         try {
-          if (cancelled || gen !== attachGenRef.current) return;
-
-          // Ensure exact viewport cols/rows right before attaching so PTY never overflows bottom lines
           try {
             const host = containerRef.current;
             if (host && fitAddonRef.current && host.clientWidth >= 40 && host.clientHeight >= 40) {
@@ -746,30 +645,32 @@ export function useXtermSession(
           const attachRows = Math.max(5, currentTerm.rows || 30);
           const resetStream = pendingResetStreamRef.current;
           pendingResetStreamRef.current = false;
-          const res = await attachTerminal(
-            attachedAddress,
-            attachCols,
-            attachRows,
-            keepExistingRef.current,
-            (bytes) => {
+          const res = await attachTerminalV2({
+            address: attachedAddress,
+            cols: attachCols,
+            rows: attachRows,
+            keepExisting: keepExistingRef.current,
+            slot,
+            prevChannel: prevCh,
+            historyLinesOverride: historyLines,
+            resetStream,
+            onData: (bytes) => {
               if (cancelled || gen !== attachGenRef.current) return;
               if (bytes.byteLength === 0) return;
               receivedAnyBytes = true;
               autoRetryCountRef.current = 0;
               enqueueBytes(bytes);
             },
-            resetStream
-          );
+          });
 
           if (cancelled || gen !== attachGenRef.current) {
             detachedChannelsRef.current.add(res.channel);
-            void detachTerminal(res.channel);
+            void detachTerminal(res.channel).catch(() => {});
             return;
           }
 
           detachedChannelsRef.current.delete(res.channel);
           activeChannelRef.current = res.channel;
-          // Flush any credits accumulated from initial frames that arrived before invoke resolved
           flushPendingAck();
           lastSentSizeRef.current = {
             ch: res.channel,
@@ -777,10 +678,9 @@ export function useXtermSession(
             rows: attachRows,
           };
           lastSentFocusRef.current = null;
-          justAttachedUntilRef.current = Date.now() + 700;
+          justAttachedUntilRef.current = Date.now() + 500;
           setStatusText(`ch ${res.channel}`);
 
-          // Re-sync PTY size after headers/tabs settle and immediately hand keyboard focus to the prompt
           rafAttachId = requestAnimationFrame(() => {
             rafAttachId = null;
             if (cancelled || gen !== attachGenRef.current) return;
@@ -788,38 +688,30 @@ export function useXtermSession(
             termRef.current?.scrollToBottom();
             if (autoFocusOnAttachRef.current) focusNow();
           });
-          timers.push(
-            setTimeout(() => {
-              if (!cancelled && gen === attachGenRef.current) {
-                fitNow();
-                termRef.current?.scrollToBottom();
-                if (autoFocusOnAttachRef.current) focusNow();
-              }
-            }, 140)
-          );
-          timers.push(
-            setTimeout(() => {
-              if (!cancelled && gen === attachGenRef.current) {
-                termRef.current?.scrollToBottom();
-              }
-            }, 320)
-          );
+          fallbackFitTimer = setTimeout(() => {
+            fallbackFitTimer = null;
+            if (!cancelled && gen === attachGenRef.current) {
+              termRef.current?.scrollToBottom();
+              if (autoFocusOnAttachRef.current) focusNow();
+            }
+          }, 140);
 
           revealGateRef.current?.onAttachResolved(gen, receivedAnyBytes);
         } catch (err) {
           if (!cancelled && gen === attachGenRef.current) {
             revealGateRef.current?.showImmediately();
             const msg = String(err);
+            const ui = useUiStore.getState();
             if (msg.includes("has finished") || msg.includes("not_found")) {
               if (onUnavailableRef.current) {
                 onUnavailableRef.current();
               } else {
-                detachToEmptyDrawer();
+                ui.detachToEmptyDrawer();
               }
-              showToast("종료된 세션입니다. 새 세션을 시작하세요.", "info");
+              ui.showToast("종료된 세션입니다. 새 세션을 시작하세요.", "info");
             } else {
               setStatusText("Error");
-              showToast(`Attach failed: ${msg}`, "error");
+              ui.showToast(`Attach failed: ${msg}`, "error");
             }
           }
         }
@@ -832,19 +724,28 @@ export function useXtermSession(
       cancelled = true;
       clearTimeout(timer);
       if (rafAttachId !== null) cancelAnimationFrame(rafAttachId);
-      for (const t of timers) clearTimeout(t);
+      if (fallbackFitTimer !== null) clearTimeout(fallbackFitTimer);
     };
   }, [
     attachedAddress,
     containerRef,
-    detachToEmptyDrawer,
     enqueueBytes,
     fitNow,
     flushPendingAck,
     focusNow,
     reconnectNonce,
-    showToast,
+    resetQueue,
+    slot,
   ]);
+
+  const loadFullHistory = useCallback(() => {
+    const addr = activeAddressRef.current;
+    if (!addr || !isStage1TruncatedRef.current) return;
+    isStage1TruncatedRef.current = false;
+    setIsStage1Truncated(false);
+    fullHistoryRequestedForRef.current = addr;
+    setReconnectNonce((n) => n + 1);
+  }, []);
 
   const forceRefresh = useCallback(() => {
     const term = termRef.current;
@@ -874,14 +775,18 @@ export function useXtermSession(
     pendingResetStreamRef.current = true;
     autoRetryCountRef.current = 0;
     setReconnectNonce((n) => n + 1);
-    showToast("안전 DOM 렌더러 전환 + 스트림 재연결로 복구 중...", "info", 1800);
-  }, [containerRef, showToast]);
+    useUiStore
+      .getState()
+      .showToast("안전 DOM 렌더러 전환 + 스트림 재연결로 복구 중...", "info", 1800);
+  }, [containerRef]);
 
   const getActiveChannel = useCallback(() => activeChannelRef.current, []);
 
   return {
     statusText,
     rendererMode,
+    isStage1Truncated,
+    loadFullHistory,
     fitNow,
     focusNow,
     forceRefresh,

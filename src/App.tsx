@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useAppStore } from "./store/useAppStore";
 import { useHerdrSync } from "./hooks/useHerdrSync";
 import { useGlobalShortcuts } from "./hooks/useGlobalShortcuts";
@@ -322,24 +322,66 @@ const AppModals = React.memo(function AppModals() {
       {launchTarget && <LaunchSessionModal />}
       {teardownTarget && <TeardownModal />}
       {pendingPrReviewPrompt && <PrReviewPromptBar />}
-      <Suspense fallback={null}>
-        {projectModalProject !== null && <ProjectModal />}
-        {createWorktreeProjectId !== null && <CreateWorktreeModal />}
-        {batchTeardownTargets && <BatchTeardownModal />}
-        {diffTarget && <DiffPreviewModal />}
-        {settingsOpen && <SettingsModal />}
-        {reviewPickerTarget && <ReviewerPickerModal />}
-        {manualReviewModalOpen && (
+      {projectModalProject !== null && (
+        <Suspense fallback={null}>
+          <ProjectModal />
+        </Suspense>
+      )}
+      {createWorktreeProjectId !== null && (
+        <Suspense fallback={null}>
+          <CreateWorktreeModal />
+        </Suspense>
+      )}
+      {batchTeardownTargets && (
+        <Suspense fallback={null}>
+          <BatchTeardownModal />
+        </Suspense>
+      )}
+      {diffTarget && (
+        <Suspense fallback={null}>
+          <DiffPreviewModal />
+        </Suspense>
+      )}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal />
+        </Suspense>
+      )}
+      {reviewPickerTarget && (
+        <Suspense fallback={null}>
+          <ReviewerPickerModal />
+        </Suspense>
+      )}
+      {manualReviewModalOpen && (
+        <Suspense fallback={null}>
           <ManualPrReviewModal onClose={handleCloseManualReviewModal} />
-        )}
-        {standaloneShellModalMode && <StandaloneShellFavoriteModal />}
-        {quickDispatchTarget && <GlobalQuickDispatchPopover />}
-        {recapModalOpen && (
+        </Suspense>
+      )}
+      {standaloneShellModalMode && (
+        <Suspense fallback={null}>
+          <StandaloneShellFavoriteModal />
+        </Suspense>
+      )}
+      {quickDispatchTarget && (
+        <Suspense fallback={null}>
+          <GlobalQuickDispatchPopover />
+        </Suspense>
+      )}
+      {recapModalOpen && (
+        <Suspense fallback={null}>
           <ZenRecapModal open={recapModalOpen} onClose={handleCloseRecapModal} />
-        )}
-        {updateModalOpen && <UpdateModal />}
-        {perfHudOpen && <PerfProfilerHud />}
-      </Suspense>
+        </Suspense>
+      )}
+      {updateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateModal />
+        </Suspense>
+      )}
+      {perfHudOpen && (
+        <Suspense fallback={null}>
+          <PerfProfilerHud />
+        </Suspense>
+      )}
     </>
   );
 });
@@ -403,17 +445,14 @@ export function App() {
       s.viewMode !== "reviews" &&
       (s.docTerminalSplitMode || s.terminalDrawerOpen || Boolean(s.attachedAddress))
   );
-  // Keep AttachedTerminalDrawer mounted (CSS-hidden) for 30s when collapsing into Companion
-  // so quick Full <-> Companion toggles return at 0ms without destroying WebGL/PTY streams,
-  // while long Companion stays still unmount cleanly and reclaim 100% of XTerm RAM.
+  const showDrawerVisible = !companionMode && drawerActive;
+  // Keep AttachedTerminalDrawer mounted (CSS-hidden) for 30s on any drawer close
+  // (Ctrl+`, Esc, Reviews, Companion) so quick re-opens skip WebGL/XTerm recreation,
+  // while long stays still unmount cleanly and reclaim 100% of XTerm RAM.
   const [drawerGraceKeepAlive, setDrawerGraceKeepAlive] = useState(false);
 
   useEffect(() => {
-    if (!drawerActive) {
-      setDrawerGraceKeepAlive(false);
-      return;
-    }
-    if (!companionMode) {
+    if (showDrawerVisible) {
       setDrawerGraceKeepAlive(true);
       return;
     }
@@ -422,11 +461,45 @@ export function App() {
       setDrawerGraceKeepAlive(false);
     }, 30_000);
     return () => clearTimeout(timer);
-  }, [companionMode, drawerActive, drawerGraceKeepAlive]);
+  }, [showDrawerVisible, drawerGraceKeepAlive]);
 
-  const showDrawerVisible = !companionMode && drawerActive;
-  const mountDrawer = showDrawerVisible || (drawerActive && drawerGraceKeepAlive);
+  const handleResetDrawer = useCallback(() => {
+    setDrawerGraceKeepAlive(false);
+    useUiStore.getState().closeTerminalDrawer();
+  }, []);
+
+  const mountDrawer = showDrawerVisible || drawerGraceKeepAlive;
   const showDocSplit = startupReady && !companionMode && docTerminalSplitMode;
+
+  const radarVisible =
+    startupReady && !companionMode && !showDocSplit && viewMode === "radar";
+  const queueVisible =
+    startupReady && !companionMode && !showDocSplit && viewMode === "queue";
+
+  // Keep-Alive primary views (Radar & Queue) once visited so Ctrl+1/2/3 switches
+  // happen in 0ms without re-mounting DOM trees; reclaim RAM after 60s in Companion mode.
+  const [visitedRadar, setVisitedRadar] = useState(false);
+  const [visitedQueue, setVisitedQueue] = useState(false);
+
+  useEffect(() => {
+    if (radarVisible && !visitedRadar) setVisitedRadar(true);
+  }, [radarVisible, visitedRadar]);
+
+  useEffect(() => {
+    if (queueVisible && !visitedQueue) setVisitedQueue(true);
+  }, [queueVisible, visitedQueue]);
+
+  useEffect(() => {
+    if (!companionMode || (!visitedRadar && !visitedQueue)) return;
+    const timer = setTimeout(() => {
+      setVisitedRadar(false);
+      setVisitedQueue(false);
+    }, 60_000);
+    return () => clearTimeout(timer);
+  }, [companionMode, visitedRadar, visitedQueue]);
+
+  const mountRadar = startupReady && (radarVisible || visitedRadar);
+  const mountQueue = startupReady && (queueVisible || visitedQueue);
 
   return (
     <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">
@@ -438,8 +511,13 @@ export function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden px-3 pb-3 gap-2.5">
         {startupReady && !companionMode && leftNavRailOpen && <LeftNavRail />}
         <main className="jjdr-stage flex-1 rounded-[22px] flex flex-col min-w-0 min-h-0 overflow-hidden">
-          {startupReady && !companionMode && !showDocSplit && viewMode === "radar" && (
-            <RadarProjectDock />
+          {mountRadar && (
+            <div
+              className={radarVisible ? "contents" : "hidden"}
+              aria-hidden={!radarVisible}
+            >
+              <RadarProjectDock isActive={radarVisible} />
+            </div>
           )}
           <div className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
             {!startupReady ? (
@@ -454,18 +532,34 @@ export function App() {
                   <DocTerminalLeftPane />
                 </Suspense>
               </div>
-            ) : viewMode === "radar" ? (
-              <RadarBoardView />
-            ) : viewMode === "queue" ? (
-              <AttentionBoard />
             ) : viewMode === "reviews" ? (
               <div className="flex-1 h-full min-h-0 overflow-hidden flex flex-col px-6 py-4 min-w-0">
                 <Suspense fallback={null}>
                   <ZenReviewsView />
                 </Suspense>
               </div>
-            ) : (
+            ) : viewMode === "zen" ? (
               <ZenModeView />
+            ) : null}
+
+            {mountRadar && (
+              <div
+                className={radarVisible ? "contents" : "hidden"}
+                data-jjdr-view-active={radarVisible ? "true" : undefined}
+                aria-hidden={!radarVisible}
+              >
+                <RadarBoardView isActive={radarVisible} />
+              </div>
+            )}
+
+            {mountQueue && (
+              <div
+                className={queueVisible ? "contents" : "hidden"}
+                data-jjdr-view-active={queueVisible ? "true" : undefined}
+                aria-hidden={!queueVisible}
+              >
+                <AttentionBoard isActive={queueVisible} />
+              </div>
             )}
             {startupReady && mountDrawer && (
               <div
@@ -495,9 +589,9 @@ export function App() {
                 >
                   <AppErrorBoundary
                     scope="drawer"
-                    onReset={() => useUiStore.getState().closeTerminalDrawer()}
+                    onReset={handleResetDrawer}
                   >
-                    <AttachedTerminalDrawer />
+                    <AttachedTerminalDrawer hiddenGrace={!showDrawerVisible} />
                   </AppErrorBoundary>
                 </Suspense>
               </div>

@@ -287,10 +287,18 @@ fn position_overlay_window(
 }
 
 pub fn hide_overlay_window(app: &AppHandle) {
+    let mut already_hidden = false;
     if let Ok(mut applied) = app.state::<AppState>().bg_overlay_applied.lock() {
         if let Some(prev) = applied.as_mut() {
-            prev.visible = false;
+            if !prev.visible {
+                already_hidden = true;
+            } else {
+                prev.visible = false;
+            }
         }
+    }
+    if already_hidden {
+        return;
     }
     if let Some(win) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
         // Clear payload in overlay webview so CSS animations stop running while hidden
@@ -363,6 +371,12 @@ pub async fn show_bg_overlay(
 ) -> Result<bool, String> {
     let _op_guard = state.bg_overlay_op_lock.lock().await;
     let preview = force_preview.unwrap_or(false) || payload.is_preview;
+
+    // Never spawn or update Living Pill while display is off or OS session is locked
+    if !preview && crate::commands::window_bounds::is_display_off_or_locked() {
+        hide_overlay_window(&app);
+        return Ok(false);
+    }
 
     // Never show notifications while main app is visible on screen (unless explicit settings preview)
     if !preview && is_main_visible_to_user(&app).await {

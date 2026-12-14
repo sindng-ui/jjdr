@@ -31,7 +31,9 @@ const selectedWorktreeMapCache = new WeakMap<
  */
 export function useDrawerWorkspaceSlots() {
   const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
+  const selectedCardKey = useUiStore((s) =>
+    s.attachedAddress ? null : s.selectedCardKey
+  );
   const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
 
   // Subscribe via a compact primitive signature with WeakMap cache on
@@ -54,7 +56,7 @@ export function useDrawerWorkspaceSlots() {
         : tabs
             .map(
               (t) =>
-                `${t.address}|${t.bucket}|${t.isStuck ? 1 : 0}|${t.terminal.state}|${t.terminal.status?.state ?? ""}|${t.terminal.status?.msg ?? ""}|${t.terminal.title}|${t.terminal.turn}|${t.agentLabel}|${t.queuedCount}|${t.branch}|${t.projectId ?? ""}|${t.worktreePath}|${t.worktree?.dirty_count ?? 0}|${t.worktree?.branch ?? ""}`
+                `${t.address}|${t.bucket}|${t.isStuck ? 1 : 0}|${t.terminal.state}|${t.terminal.status?.state ?? ""}|${t.agentLabel}|${t.queuedCount}|${t.branch}|${t.projectId ?? ""}|${t.worktreePath}|${t.worktree?.dirty_count ?? 0}|${t.worktree?.branch ?? ""}`
             )
             .join("\n");
     perComputed.set(attachedAddress, sig);

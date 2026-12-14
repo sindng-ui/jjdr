@@ -123,6 +123,19 @@ export function usePointerReorder({
       const invalidateRects = () => {
         cachedRects = null;
       };
+      const onScrollInvalidate = (ev: Event) => {
+        const container = containerRef.current;
+        if (!container) return;
+        const target = ev.target;
+        if (
+          target === document ||
+          target === window ||
+          (target instanceof Node &&
+            (target === container || target.contains(container)))
+        ) {
+          cachedRects = null;
+        }
+      };
 
       const readCachedRects = (): CachedReorderRect[] => {
         if (cachedRects) return cachedRects;
@@ -213,7 +226,7 @@ export function usePointerReorder({
         window.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("blur", onCancel);
         window.removeEventListener("resize", invalidateRects);
-        window.removeEventListener("scroll", invalidateRects, true);
+        window.removeEventListener("scroll", onScrollInvalidate, true);
         document.body.style.userSelect = "";
         document.body.style.cursor = "";
         if (cleanupRef.current === cleanup) {
@@ -257,7 +270,7 @@ export function usePointerReorder({
       window.addEventListener("pointercancel", onCancel);
       window.addEventListener("blur", onCancel);
       window.addEventListener("resize", invalidateRects);
-      window.addEventListener("scroll", invalidateRects, {
+      window.addEventListener("scroll", onScrollInvalidate, {
         capture: true,
         passive: true,
       });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   FolderOpen,
@@ -47,6 +47,8 @@ export const StandaloneShellFavoriteModal = React.memo(
     const [pathDraft, setPathDraft] = useState("");
     const [labelDraft, setLabelDraft] = useState("");
     const [selectedIdx, setSelectedIdx] = useState(0);
+    const selectedIdxRef = useRef(0);
+    selectedIdxRef.current = selectedIdx;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -249,7 +251,7 @@ export const StandaloneShellFavoriteModal = React.memo(
           setSelectedIdx((idx) => (idx - 1 + favorites.length) % favorites.length);
         } else if (e.key === "Enter") {
           e.preventDefault();
-          const target = favorites[selectedIdx];
+          const target = favorites[selectedIdxRef.current];
           if (target) void launchStandaloneAt(target.path, target.label);
         } else if (/^[1-9]$/.test(e.key)) {
           const idx = Number(e.key) - 1;
@@ -267,7 +269,6 @@ export const StandaloneShellFavoriteModal = React.memo(
       mode,
       subView,
       favorites,
-      selectedIdx,
       closeModal,
       launchStandaloneAt,
     ]);

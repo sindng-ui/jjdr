@@ -24,8 +24,8 @@ const BASE_TTL: Duration = Duration::from_secs(90);
 const DELTA_TTL: Duration = Duration::from_secs(25);
 
 pub struct WorktreeDelta {
-    pub added: Vec<String>,
-    pub removed: HashSet<String>,
+    pub added: Arc<Vec<String>>,
+    pub removed: Arc<HashSet<String>>,
     updated_at: Instant,
 }
 
@@ -39,11 +39,12 @@ struct ProjectFileCacheEntry {
 
 /// Memory-efficient LRU file index:
 /// - Lazily warms only projects the user has actually focused.
-/// - Stores one shared `base_files` list per project and only tiny `added/removed` deltas
-///   for sibling worktrees of the same project.
+/// - Stores one shared `base_files` list per project and `Arc`-shared `added/removed` deltas
+///   for sibling worktrees of the same project (zero per-keystroke clones).
 pub struct FileIndexStore {
     entries: RwLock<HashMap<String, ProjectFileCacheEntry>>,
     inflight: Mutex<HashSet<String>>,
+    base_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl FileIndexStore {
@@ -51,7 +52,19 @@ impl FileIndexStore {
         Self {
             entries: RwLock::new(HashMap::new()),
             inflight: Mutex::new(HashSet::new()),
+            base_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    async fn project_base_lock(&self, project_id: &str) -> Arc<Mutex<()>> {
+        let mut guard = self.base_locks.lock().await;
+        if guard.len() > 64 && !guard.contains_key(project_id) {
+            guard.retain(|_, v| Arc::strong_count(v) > 1);
+        }
+        guard
+            .entry(project_id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
     }
 
     pub fn warm_background(
@@ -125,7 +138,11 @@ impl FileIndexStore {
         };
 
         let mut from_cache = false;
-        let snapshot: Option<(Arc<Vec<String>>, Option<(Vec<String>, HashSet<String>)>, bool)> = {
+        let snapshot: Option<(
+            Arc<Vec<String>>,
+            Option<(Arc<Vec<String>>, Arc<HashSet<String>>)>,
+            bool,
+        )> = {
             let guard = self.entries.read().await;
             if let Some(entry) = guard.get(project_id) {
                 entry.last_accessed.store(now_epoch_ms(), Ordering::Relaxed);
@@ -185,7 +202,10 @@ impl FileIndexStore {
         let limit = limit.clamp(1, 200);
         let query_owned = query.to_string();
         let collected = tokio::task::spawn_blocking(move || {
-            score_and_collect(&base_files, delta_opt.as_ref(), &query_owned, limit, use_regex)
+            let delta_ref = delta_opt
+                .as_ref()
+                .map(|(a, r)| (a.as_slice(), r.as_ref()));
+            score_and_collect(&base_files, delta_ref, &query_owned, limit, use_regex)
         })
         .await
         .map_err(|e| format!("File search worker failed: {}", e))?;
@@ -236,20 +256,44 @@ impl FileIndexStore {
         };
 
         if need_base {
-            let files = scan_directory_files(repo_path).await?;
-            let now = Instant::now();
-            let mut guard = self.entries.write().await;
-            guard.insert(
-                project_id.to_string(),
-                ProjectFileCacheEntry {
-                    repo_path: repo_path.to_string(),
-                    base_files: Arc::new(files),
-                    updated_at: now,
-                    last_accessed: AtomicU64::new(now_epoch_ms()),
-                    worktree_deltas: HashMap::new(),
-                },
-            );
-            evict_lru_if_needed(&mut guard, project_id);
+            let base_lock = self.project_base_lock(project_id).await;
+            let _base_guard = base_lock.lock().await;
+            let still_need_base = {
+                let guard = self.entries.read().await;
+                guard
+                    .get(project_id)
+                    .map(|e| {
+                        e.updated_at.elapsed() >= BASE_TTL
+                            || normalize_path(&e.repo_path) != norm_repo
+                    })
+                    .unwrap_or(true)
+            };
+            if still_need_base {
+                let files = scan_directory_files(repo_path).await?;
+                let now = Instant::now();
+                let mut guard = self.entries.write().await;
+                let preserved_deltas = guard
+                    .remove(project_id)
+                    .filter(|prev| normalize_path(&prev.repo_path) == norm_repo)
+                    .map(|prev| {
+                        prev.worktree_deltas
+                            .into_iter()
+                            .filter(|(_, d)| d.updated_at.elapsed() < DELTA_TTL)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                guard.insert(
+                    project_id.to_string(),
+                    ProjectFileCacheEntry {
+                        repo_path: repo_path.to_string(),
+                        base_files: Arc::new(files),
+                        updated_at: now,
+                        last_accessed: AtomicU64::new(now_epoch_ms()),
+                        worktree_deltas: preserved_deltas,
+                    },
+                );
+                evict_lru_if_needed(&mut guard, project_id);
+            }
         }
 
         if let Some(wt_path) = worktree_path.filter(|s| !s.trim().is_empty()) {
@@ -326,8 +370,8 @@ pub fn compute_worktree_delta(
         }
     }
     WorktreeDelta {
-        added,
-        removed,
+        added: Arc::new(added),
+        removed: Arc::new(removed),
         updated_at: Instant::now(),
     }
 }
@@ -348,7 +392,7 @@ mod tests {
             "src/new_feature.ts".into(),
         ];
         let delta = compute_worktree_delta(&base, wt);
-        assert_eq!(delta.added, vec!["src/new_feature.ts"]);
+        assert_eq!(delta.added.as_slice(), &["src/new_feature.ts".to_string()]);
         assert!(delta.removed.contains("src/old.ts"));
         assert_eq!(delta.removed.len(), 1);
     }

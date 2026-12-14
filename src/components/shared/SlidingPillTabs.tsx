@@ -67,6 +67,12 @@ function SlidingPillTabsInner<T extends string>({
 
   const padCls = size === "xs" ? "px-2.5 py-0.5 text-[11px]" : "px-2.5 py-1 text-xs";
 
+  const reducedMotion =
+    lowPower ||
+    (typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
   return (
     <div
       ref={containerRef}
@@ -79,9 +85,9 @@ function SlidingPillTabsInner<T extends string>({
           style={{
             width: `${indicator.width}px`,
             transform: `translateX(${indicator.left}px)`,
-            transition: lowPower
+            transition: reducedMotion
               ? "none"
-              : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1), width 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+              : "transform 160ms cubic-bezier(0.22, 1, 0.36, 1)",
           }}
         />
       )}

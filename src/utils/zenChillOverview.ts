@@ -141,6 +141,9 @@ const ACTIVE_AUTO_JOB_PHASES = new Set<string>([
 interface CachedChillMission {
   cardMeta: WorktreeCardMeta | undefined;
   autoMission: AutoMissionInfo | undefined;
+  branch: string;
+  statusMsg: string;
+  lastPreviewLine: string;
   normWt: string;
   mission: EffectiveMission;
 }
@@ -152,7 +155,7 @@ interface CachedChillWorkingItem {
   item: ClassifiedWorkingItem;
 }
 
-const chillMissionCache = new WeakMap<EnrichedSession, CachedChillMission>();
+const chillMissionCacheByAddr = new Map<string, CachedChillMission>();
 const chillWorkingItemCache = new WeakMap<
   EnrichedSession,
   CachedChillWorkingItem
@@ -189,27 +192,42 @@ export function classifyChillWorkingSessions(
   const autoReview: ClassifiedWorkingItem[] = [];
   const other: ClassifiedWorkingItem[] = [];
 
+  if (chillMissionCacheByAddr.size > 128) {
+    chillMissionCacheByAddr.clear();
+  }
+
   for (const session of runningCards) {
-    const cachedMission = chillMissionCache.get(session);
+    const cachedMission = chillMissionCacheByAddr.get(session.address);
     const normWt = cachedMission?.normWt ?? normalizePath(session.worktreePath);
     const cardMeta = worktreeMeta[normWt];
     const autoMission = autoMissionByWorktree[normWt];
+    const statusMsg = session.terminal.status?.msg ?? "";
+    const lastPreviewLine =
+      session.previewLines.length > 0
+        ? session.previewLines[session.previewLines.length - 1]
+        : "";
     let mission: EffectiveMission;
     if (
       cachedMission &&
       cachedMission.cardMeta === cardMeta &&
-      cachedMission.autoMission === autoMission
+      cachedMission.autoMission === autoMission &&
+      cachedMission.branch === session.branch &&
+      cachedMission.statusMsg === statusMsg &&
+      cachedMission.lastPreviewLine === lastPreviewLine
     ) {
       mission = cachedMission.mission;
     } else {
       mission = resolveEffectiveMission(cardMeta, autoMission, {
         branch: session.branch,
-        statusMsg: session.terminal.status?.msg,
+        statusMsg,
         previewLines: session.previewLines,
       });
-      chillMissionCache.set(session, {
+      chillMissionCacheByAddr.set(session.address, {
         cardMeta,
         autoMission,
+        branch: session.branch,
+        statusMsg,
+        lastPreviewLine,
         normWt,
         mission,
       });

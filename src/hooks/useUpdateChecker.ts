@@ -69,6 +69,16 @@ export function useUpdateChecker() {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    let unsubApp: (() => void) | null = null;
+    let unsubUi: (() => void) | null = null;
+
+    const detachSubs = () => {
+      unsubApp?.();
+      unsubApp = null;
+      unsubUi?.();
+      unsubUi = null;
+    };
+
     const maybeRun = () => {
       if (
         checkedRef.current ||
@@ -78,6 +88,7 @@ export function useUpdateChecker() {
         return;
       }
       checkedRef.current = true;
+      detachSubs();
       timer = setTimeout(() => {
         timer = null;
         void checkForUpdate()
@@ -98,14 +109,15 @@ export function useUpdateChecker() {
     };
 
     maybeRun();
-    const unsubApp = useAppStore.subscribe(maybeRun);
-    const unsubUi = useUiStore.subscribe(maybeRun);
+    if (!checkedRef.current) {
+      unsubApp = useAppStore.subscribe(maybeRun);
+      unsubUi = useUiStore.subscribe(maybeRun);
+    }
 
     return () => {
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
-      unsubApp();
-      unsubUi();
+      detachSubs();
     };
   }, []);
 }

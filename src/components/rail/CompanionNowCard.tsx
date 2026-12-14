@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
@@ -74,7 +74,6 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const topCustomName = useAppStore((s) =>
     topNormPath ? s.worktreeMeta[topNormPath]?.display_name?.trim() || "" : ""
   );
-  const previewBoxRef = useRef<HTMLDivElement>(null);
 
   const previewTail = useMemo(
     () =>
@@ -92,13 +91,6 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
     if (!topAddress) return;
     void requestPreviewRefresh(topAddress).catch(() => {});
   }, [topAddress]);
-
-  useEffect(() => {
-    const el = previewBoxRef.current;
-    if (el && previewTail) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [previewTail]);
 
   const handleOpenTopTerminal = useCallback(() => {
     if (!topAddress) return;
@@ -400,7 +392,6 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
       {/* 3-line Preview Snippet */}
       {previewTail && (
         <div
-          ref={previewBoxRef}
           className="rounded-xl px-2.5 py-2 text-[11px] leading-snug font-mono-code whitespace-pre-wrap break-words max-h-20 overflow-y-auto"
           style={{
             background: "var(--input-bg)",

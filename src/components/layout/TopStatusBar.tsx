@@ -188,7 +188,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
       const addr = firstCard.dataset.jjdrSessionAddr || null;
       if (cardKey) ui.setSelectedCardKey(cardKey);
       ui.setSelectedAddress(addr);
-      firstCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      firstCard.scrollIntoView({ block: "nearest", behavior: "auto" });
       if (ui.attachedAddress && addr && app.terminals[addr]?.state === "live") {
         ui.setAttachedAddress(addr);
       }

@@ -33,12 +33,24 @@ export const ZenWorkerSearchBar = React.memo(function ZenWorkerSearchBar({
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+
+  // Debounce worker search filtering (80ms) while keeping empty clear instant
+  useEffect(() => {
+    if (!query) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedQuery(query), 80);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   // Reset search state whenever switching to a different project
   useEffect(() => {
     setQuery("");
+    setDebouncedQuery("");
     setOpen(false);
     setHighlightIdx(0);
   }, [projectId]);
@@ -48,12 +60,12 @@ export const ZenWorkerSearchBar = React.memo(function ZenWorkerSearchBar({
       open
         ? filterDispatchWorkers(
             deck,
-            query,
+            debouncedQuery,
             worktreeMeta,
             autoMissionByWorktree
           ).slice(0, 30)
         : [],
-    [open, deck, query, worktreeMeta, autoMissionByWorktree]
+    [open, deck, debouncedQuery, worktreeMeta, autoMissionByWorktree]
   );
 
   // Keep highlight index clamped to current match list

@@ -122,3 +122,14 @@
 - **공유 Foreground 전용 타이머**: `useRelativeTimeTick`은 컴포넌트별 `setInterval` 대신 참조 카운팅 단일 60초 타이머(`useSyncExternalStore`)를 공유하며 `mainInBackground`/`document.hidden` 시 자동 정지한다.
 - **Rust Git 비동기 세마포어 강제**: `src-tauri/src/commands/` 및 `src-tauri/src/symbols/` 내 동기 `std::process::Command::new("git")` 호출을 금지하고 `run_git_with_semaphore`를 사용한다(`performanceContracts.test.ts` 자동 검증).
 - **`.liveDigest` 엄격 판별**: 빈 문자열(`""`) 다이제스트 보존 및 워커 사전 계산 재사용을 위해 `.liveDigest ??` 대신 `!== undefined`를 사용한다(`performanceContracts.test.ts` 자동 검증).
+
+---
+
+## 8. 전 시나리오 성능 하드닝 (2026-12-14 추가)
+
+- **2-Stage 즉시 터미널 전환 (`xtermStageSwitch.ts`, `attach_mgr.rs`, `commands/attach.rs`)**: 단독/동일 워크트리 탭 전환은 0ms, 140ms 내 고속 카드 연타 시에만 55ms 디바운스를 적용한다. Stage 1은 350줄 히스토리를 단일 IPC(`prev_channel` 동기 detach+attach, `12ms` 초기 버스트)로 즉시 표시하며, 일반 버퍼 상단 스크롤 또는 헤더 `[전체 히스토리]` 클릭 시 Stage 2 전체 히스토리로 업그레이드한다. `primary`/`split` 슬롯은 독립 세대 토큰으로 상호 취소를 방지한다.
+- **Radar / Queue Keep-Alive (`App.tsx`, `useActiveStoreValue.ts`)**: 최초 방문 후 `display: contents` / `hidden` + `data-jjdr-view-active="true"`로 DOM을 유지해 `Ctrl+1/2` 뷰 전환 시 0ms 복귀를 보장하고, 비활성 뷰는 `useActiveStoreValue` 훅으로 스토어 구독을 동결한다. Companion 모드 60초 지속 시 비활성 Keep-Alive 뷰를 언마운트해 RAM을 회수한다.
+- **대용량 Markdown Web Worker 오프로드 (`markdownCompileCore.ts`, `markdownWorker.ts`, `markdownWorkerClient.ts`)**: `>= 32KB` 문서는 지연 생성 Web Worker(60초 유휴 자동 종료)에서 `Marked` + 구문 강조를 실행하고 메인 스레드에서 `DOMPurify`만 수행한다. Mermaid 블록과 로컬 이미지는 `IntersectionObserver`로 뷰포트 진입 시에만 로드한다.
+- **모니터 OFF · 오버레이 격리 · Rust 타임아웃/세마포어**: `src/main.tsx`는 `./App`을 `React.lazy`로 분리해 `?overlay=1` 보조 창이 메인 번들을 평가하지 않도록 격리하고, `commands/overlay.rs`는 `is_display_off_or_locked()`로 모니터 OFF/잠금 중 오버레이 재노출을 원천 차단한다. `git/inspect.rs::run_git`(20초), `herdr/client.rs::ensure_daemon`(10초), `store/file_matcher.rs`(15초)는 모두 타임아웃 + `kill_on_drop(true)`를 적용하며, `herdr/preview.rs`는 `Semaphore(3)`·1.5초 타임아웃·`>8KB` `spawn_blocking`으로 Tokio 코어를 보호한다.
+- **PerfProfilerHud INP & Long-Frame 계측 (`perfMetrics.ts`, `perfHudProbes.ts`, `PerfProfilerHud.tsx`)**: HUD가 열려 있을 때만 패시브 `keydown`→이중 rAF Input→Paint(최근 64샘플 p50/p95/last)와 `>50ms` Long-Frame 탐지기를 구동하며, 닫힘 시 리스너·rAF·할당 0을 유지한다.
+- **워커 동기화·티어링·필터 응답성 (`useDashboardWorkerSync.ts`, `useRelativeTimeTick.ts`)**: 검색/필터 변경은 0ms 즉시 Worker에 전송하고, `latestStructuralReqId`로 30초 경과 틱이 구조 변경 응답을 덮어쓰지 않도록 보호한다. `useRelativeTimeTick` 비활성 분기는 `DISABLED_SNAPSHOT = () => 0` 상수를 반환해 `useSyncExternalStore` 티어링을 차단한다.

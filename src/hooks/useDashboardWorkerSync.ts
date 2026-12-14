@@ -13,6 +13,7 @@ import { isPerfHudActive, recordWorkerRoundTrip } from "../utils/perfMetrics";
 const STRUCTURAL_THROTTLE_MS = 80;
 const BG_STRUCTURAL_THROTTLE_MS = 1_000;
 const PREVIEW_ONLY_THROTTLE_MS = 280;
+const MANUAL_ACK_SAVE_DEBOUNCE_MS = 250;
 const UI_STATE_SAVE_DEBOUNCE_MS = 2_000;
 
 interface SentWorkerSnapshot {
@@ -66,6 +67,8 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     );
 
     let reqId = 0;
+    let latestStructuralReqId = 0;
+    let appliedStructuralReqId = 0;
     let lastReqStartMs = 0;
     let lastSent: SentWorkerSnapshot | null = null;
     let lastStructuralDispatchMs = 0;
@@ -102,18 +105,36 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     };
 
     worker.onmessage = (e: MessageEvent<DashboardWorkerResponse>) => {
-      if (e.data.id !== reqId) return;
+      const msg = e.data;
+      if (msg.kind === "noop") return;
+      if (msg.kind === "preview_delta" || msg.kind === "elapsed_delta") {
+        // Ignore stale incremental deltas superseded by a newer structural request
+        if (
+          msg.id < latestStructuralReqId ||
+          appliedStructuralReqId < latestStructuralReqId
+        ) {
+          return;
+        }
+        if (isPerfHudActive() && lastReqStartMs > 0) {
+          recordWorkerRoundTrip(msg.kind, performance.now() - lastReqStartMs);
+        }
+        if (msg.kind === "preview_delta") {
+          useAppStore.getState().applyComputedPreviewDelta(msg.updates);
+        } else {
+          useAppStore.getState().applyComputedElapsedDelta(msg.updates);
+        }
+        onComputedRef.current?.();
+        return;
+      }
+
+      // Structural full/delta result: accept as long as no newer structural request exists
+      // (so a 30s tick_elapsed never silently drops a structural recompute).
+      if (msg.id < latestStructuralReqId) return;
+      appliedStructuralReqId = msg.id;
       if (isPerfHudActive() && lastReqStartMs > 0) {
-        recordWorkerRoundTrip(e.data.kind, performance.now() - lastReqStartMs);
+        recordWorkerRoundTrip(msg.kind, performance.now() - lastReqStartMs);
       }
-      if (e.data.kind === "noop") return;
-      if (e.data.kind === "preview_delta") {
-        useAppStore.getState().applyComputedPreviewDelta(e.data.updates);
-      } else if (e.data.kind === "elapsed_delta") {
-        useAppStore.getState().applyComputedElapsedDelta(e.data.updates);
-      } else {
-        useAppStore.getState().setComputed(e.data.result);
-      }
+      useAppStore.getState().setComputed(msg.result);
       onComputedRef.current?.();
     };
 
@@ -126,6 +147,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       lastPreviewDispatchMs = nowMs;
 
       const id = ++reqId;
+      latestStructuralReqId = id;
       if (isPerfHudActive()) lastReqStartMs = performance.now();
       const prev = lastSent;
 
@@ -290,6 +312,12 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       const isBgPowerThrottled =
         bgPowerSave && ui.mainInBackground && !overlayEnabled && !companionVisiblyPinned;
 
+      const userFilterChanged =
+        Boolean(prev) &&
+        (prev!.selectedProjectId !== ui.selectedProjectId ||
+          prev!.activeGroup !== ui.activeGroup ||
+          (prev!.searchQuery !== debouncedSearch && debouncedSearch === ""));
+
       if (structuralChanged) {
         if (previewTimer) {
           clearTimeout(previewTimer);
@@ -299,10 +327,11 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           clearTimeout(structuralTimer);
           structuralTimer = null;
         }
-        const effectiveStructuralThrottle =
-          prev && isBgPowerThrottled
-            ? BG_STRUCTURAL_THROTTLE_MS
-            : STRUCTURAL_THROTTLE_MS;
+        const effectiveStructuralThrottle = userFilterChanged
+          ? 0
+          : prev && isBgPowerThrottled
+          ? BG_STRUCTURAL_THROTTLE_MS
+          : STRUCTURAL_THROTTLE_MS;
         const elapsed = Date.now() - lastStructuralDispatchMs;
         if (elapsed >= effectiveStructuralThrottle) {
           dispatchFullOrDelta(debouncedSearch);
@@ -365,6 +394,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       terminalWidthPx: initUi.terminalWidthPx,
       ackTurns: initApp.ackTurns,
       ackedSnapshots: initApp.ackedSnapshots,
+      manualAckSeq: initApp.manualAckSeq,
       queuedPrompts: initApp.queuedPrompts,
       lastAgentByWorktree: initApp.lastAgentByWorktree,
       worktreeMeta: initApp.worktreeMeta,
@@ -388,6 +418,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           terminalWidthPx: ui.terminalWidthPx,
           ackTurns: app.ackTurns,
           ackedSnapshots: app.ackedSnapshots,
+          manualAckSeq: app.manualAckSeq,
           queuedPrompts: app.queuedPrompts,
           lastAgentByWorktree: app.lastAgentByWorktree,
           worktreeMeta: app.worktreeMeta,
@@ -396,7 +427,9 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         return;
       }
 
+      const manualAckChanged = prevUiPersistRefs.manualAckSeq !== app.manualAckSeq;
       const ackChanged =
+        manualAckChanged ||
         prevUiPersistRefs.ackTurns !== app.ackTurns ||
         prevUiPersistRefs.ackedSnapshots !== app.ackedSnapshots;
       const changed =
@@ -421,6 +454,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         terminalWidthPx: ui.terminalWidthPx,
         ackTurns: app.ackTurns,
         ackedSnapshots: app.ackedSnapshots,
+        manualAckSeq: app.manualAckSeq,
         queuedPrompts: app.queuedPrompts,
         lastAgentByWorktree: app.lastAgentByWorktree,
         worktreeMeta: app.worktreeMeta,
@@ -442,22 +476,39 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         void saveUiState(payload).catch(() => {});
       };
 
-      // Flush manual foreground acks immediately; debounce background auto-prune churn
-      if (ackChanged && !ui.mainInBackground && !document.hidden) {
-        flushNow();
-        return;
-      }
+      // Use 250ms debounce for explicit user acks (keeps Zen stamp frames 0ms-blocked)
+      // and 2000ms debounce for automatic working-transition prunes / general UI state.
+      const delayMs =
+        manualAckChanged && !ui.mainInBackground && !document.hidden
+          ? MANUAL_ACK_SAVE_DEBOUNCE_MS
+          : UI_STATE_SAVE_DEBOUNCE_MS;
 
       if (uiSaveTimer) {
         clearTimeout(uiSaveTimer);
       }
-      uiSaveTimer = setTimeout(flushNow, UI_STATE_SAVE_DEBOUNCE_MS);
+      uiSaveTimer = setTimeout(flushNow, delayMs);
     };
 
     // Initial computation on mount
     dispatchFullOrDelta(debouncedSearch);
 
-    const unsubApp = useAppStore.subscribe((state) => {
+    const unsubApp = useAppStore.subscribe((state, prev) => {
+      const relevantChanged =
+        state.terminals !== prev.terminals ||
+        state.previews !== prev.previews ||
+        state.projects !== prev.projects ||
+        state.worktreesByProject !== prev.worktreesByProject ||
+        state.ackTurns !== prev.ackTurns ||
+        state.ackedSnapshots !== prev.ackedSnapshots ||
+        state.manualAckSeq !== prev.manualAckSeq ||
+        state.queuedPrompts !== prev.queuedPrompts ||
+        state.lastAgentByWorktree !== prev.lastAgentByWorktree ||
+        state.worktreeMeta !== prev.worktreeMeta ||
+        state.worktreeOrderByProject !== prev.worktreeOrderByProject ||
+        state.settings !== prev.settings ||
+        state.hydrated !== prev.hydrated;
+      if (!relevantChanged) return;
+
       const overlayEnabled = state.settings.bg_overlay_enabled ?? false;
       if (overlayEnabled !== prevOverlayForPreviewDefer) {
         prevOverlayForPreviewDefer = overlayEnabled;
@@ -470,7 +521,19 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       scheduleUiPersistIfChanged();
     });
 
-    const unsubUi = useUiStore.subscribe((ui) => {
+    const unsubUi = useUiStore.subscribe((ui, prev) => {
+      const relevantChanged =
+        ui.companionMode !== prev.companionMode ||
+        ui.mainInBackground !== prev.mainInBackground ||
+        ui.searchQuery !== prev.searchQuery ||
+        ui.activeGroup !== prev.activeGroup ||
+        ui.selectedProjectId !== prev.selectedProjectId ||
+        ui.viewMode !== prev.viewMode ||
+        ui.selectedAddress !== prev.selectedAddress ||
+        ui.attachedAddress !== prev.attachedAddress ||
+        ui.terminalWidthPx !== prev.terminalWidthPx;
+      if (!relevantChanged) return;
+
       if (ui.companionMode !== prevCompanionForPreviewDefer) {
         prevCompanionForPreviewDefer = ui.companionMode;
         if (ui.companionMode && deferredPreviewsWhileBg) {
@@ -507,9 +570,10 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       scheduleUiPersistIfChanged();
     });
 
-    // Dedicated 30s elapsed / stuck refresh timer (lightweight elapsed_delta, skips when hidden/background or empty)
+    // Dedicated 30s elapsed / stuck refresh timer (lightweight elapsed_delta, skips when hidden/background, empty, or structural compute in-flight)
     const tick = setInterval(() => {
       if (document.hidden || useUiStore.getState().mainInBackground) return;
+      if (appliedStructuralReqId < latestStructuralReqId) return;
       if (Object.keys(useAppStore.getState().terminals).length === 0) return;
       if (!lastSent) {
         dispatchFullOrDelta(debouncedSearch);

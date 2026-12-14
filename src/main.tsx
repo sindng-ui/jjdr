@@ -1,9 +1,10 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
 import { BgOverlayToast } from "./components/overlay/BgOverlayToast";
 import { AppErrorBoundary } from "./components/shared/AppErrorBoundary";
 import "./index.css";
+
+const App = lazy(() => import("./App"));
 
 const isOverlayWindow =
   typeof window !== "undefined" &&
@@ -12,7 +13,13 @@ const isOverlayWindow =
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <AppErrorBoundary scope="app">
-      {isOverlayWindow ? <BgOverlayToast /> : <App />}
+      {isOverlayWindow ? (
+        <BgOverlayToast />
+      ) : (
+        <Suspense fallback={null}>
+          <App />
+        </Suspense>
+      )}
     </AppErrorBoundary>
   </React.StrictMode>
 );

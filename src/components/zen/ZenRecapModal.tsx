@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -50,6 +50,16 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [format, setFormat] = useState<RecapMarkdownFormat>("standup");
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Refresh selectedDate & live diff snapshot whenever opened
   useEffect(() => {
@@ -151,7 +161,11 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
         `Copied ${format === "standup" ? "Standup" : "Compact"} Markdown for ${selectedDate}`,
         "success"
       );
-      setTimeout(() => setCopied(false), 1800);
+      if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     } catch (err) {
       showToast(`Clipboard copy failed: ${String(err)}`, "error");
     }

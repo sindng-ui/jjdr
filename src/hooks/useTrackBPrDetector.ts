@@ -40,6 +40,10 @@ export function useTrackBPrDetector() {
     let prevHydrated = useAppStore.getState().hydrated;
     let prevTeamEnabled = useAppStore.getState().settings.team?.enabled ?? false;
     const prevSessionByAddr = new Map<string, (typeof prevAllSessions)[number]>();
+    const prevPreviewByAddr = new Map<
+      string,
+      { lines: string[]; msg: string | null | undefined }
+    >();
 
     const scanSessions = () => {
       const app = useAppStore.getState();
@@ -50,10 +54,13 @@ export function useTrackBPrDetector() {
       if (allSessions.length === 0) {
         lastCheckedSigRef.current.clear();
         prevSessionByAddr.clear();
+        prevPreviewByAddr.clear();
         return;
       }
 
-      const needsPrune = lastCheckedSigRef.current.size > allSessions.length;
+      const needsPrune =
+        lastCheckedSigRef.current.size > allSessions.length ||
+        prevPreviewByAddr.size > allSessions.length;
       const activeAddrs = needsPrune ? new Set<string>() : null;
 
       for (const session of allSessions) {
@@ -65,6 +72,19 @@ export function useTrackBPrDetector() {
           continue;
         }
         prevSessionByAddr.set(session.address, session);
+
+        const prevSnap = prevPreviewByAddr.get(session.address);
+        if (
+          prevSnap &&
+          prevSnap.lines === session.previewLines &&
+          prevSnap.msg === session.terminal.status?.msg
+        ) {
+          continue;
+        }
+        prevPreviewByAddr.set(session.address, {
+          lines: session.previewLines,
+          msg: session.terminal.status?.msg,
+        });
 
         const tail = session.previewLines[session.previewLines.length - 1] ?? "";
         const sig = `${session.terminal.turn}|${session.terminal.status?.msg ?? ""}|${session.previewLines.length}|${tail}`;
@@ -120,10 +140,21 @@ export function useTrackBPrDetector() {
           });
       }
 
-      if (activeAddrs && lastCheckedSigRef.current.size > activeAddrs.size) {
+      if (
+        activeAddrs &&
+        (lastCheckedSigRef.current.size > activeAddrs.size ||
+          prevPreviewByAddr.size > activeAddrs.size)
+      ) {
         for (const addr of lastCheckedSigRef.current.keys()) {
           if (!activeAddrs.has(addr)) {
             lastCheckedSigRef.current.delete(addr);
+            prevSessionByAddr.delete(addr);
+            prevPreviewByAddr.delete(addr);
+          }
+        }
+        for (const addr of prevPreviewByAddr.keys()) {
+          if (!activeAddrs.has(addr)) {
+            prevPreviewByAddr.delete(addr);
             prevSessionByAddr.delete(addr);
           }
         }

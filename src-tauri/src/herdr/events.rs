@@ -533,7 +533,7 @@ impl TerminalStateHub {
                 if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val) {
                     let sync_tick = self.sync_cycle_counter.fetch_add(1, Ordering::Relaxed);
                     let mut preview_targets: Vec<String> = Vec::new();
-                    let should_notify = {
+                    let (mut should_notify, expired_addrs) = {
                         let mut map = self.terminals.write().await;
                         let mut dirty = self.dirty_terminals.write().await;
                         let mut engine = self.gemini_state.write().await;
@@ -610,37 +610,31 @@ impl TerminalStateHub {
                                 dirty.insert(addr.clone());
                             }
                         }
-                        // Only acquire eviction write locks when expired finished terminals actually exist
-                        let has_expired = map.values().any(|t| {
-                            t.state != "live"
-                                && t.finished_ms
-                                    .map(|ms| now.saturating_sub(ms) >= FINISHED_TERMINAL_RETENTION_MS)
-                                    .unwrap_or(false)
-                        });
-                        let evicted = if has_expired {
-                            let mut prev_map = self.previews.write().await;
-                            let mut codex_guard = self.codex_state.write().await;
-                            let mut removed = self.removed_terminals.write().await;
-                            let cnt = evict_expired_finished_in_maps(
-                                &mut map,
-                                &mut prev_map,
-                                &mut engine,
-                                &mut codex_guard,
-                                &mut dirty,
-                                &mut removed,
-                                now,
-                            );
-                            if cnt > 0 {
-                                if let Ok(mut fr) = self.force_recheck_previews.lock() {
-                                    fr.retain(|a| map.contains_key(a));
-                                }
-                            }
-                            cnt
-                        } else {
-                            0
-                        };
-                        evicted > 0 || !dirty.is_empty()
+                        // Collect & remove expired finished terminals here, then clean secondary maps after releasing primary locks
+                        let expired: Vec<String> = map
+                            .iter()
+                            .filter(|(_, t)| {
+                                t.state != "live"
+                                    && t.finished_ms
+                                        .map(|ms| now.saturating_sub(ms) >= FINISHED_TERMINAL_RETENTION_MS)
+                                        .unwrap_or(false)
+                            })
+                            .map(|(a, _)| a.clone())
+                            .collect();
+                        for addr in &expired {
+                            map.remove(addr);
+                            dirty.remove(addr);
+                            engine.remove_terminal(addr);
+                        }
+                        (!dirty.is_empty(), expired)
                     };
+                    if !expired_addrs.is_empty() {
+                        { let mut p = self.previews.write().await; for a in &expired_addrs { p.remove(a); } }
+                        { let mut c = self.codex_state.write().await; for a in &expired_addrs { c.remove_terminal(a); } }
+                        if let Ok(mut fr) = self.force_recheck_previews.lock() { for a in &expired_addrs { fr.remove(a); } }
+                        self.removed_terminals.write().await.extend(expired_addrs);
+                        should_notify = true;
+                    }
                     for addr in preview_targets {
                         self.request_preview(addr);
                     }

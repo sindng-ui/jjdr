@@ -2,12 +2,12 @@ import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { launchSession } from "../services/tauriBridge";
 import { normalizePath } from "../workers/dashboardLogic";
-import {
-  findNextCardInDirection,
-  type CardRect,
-  type NavDirection,
-} from "./spatialNav";
-import { swapIds } from "../hooks/usePointerReorder";
+import type { CardRect, NavDirection } from "./spatialNav";
+export {
+  cancelKeyboardCardGrab,
+  commitKeyboardCardGrab,
+  stepKeyboardCardGrab,
+} from "./keyboardCardGrab";
 import {
   cardKeyForSession,
   countWorktreeLiveShells,
@@ -33,12 +33,30 @@ export interface DomBoardCardNode {
 
 export interface DomBoardCard extends CardRect, DomBoardCardNode {}
 
+const launchingWorktrees = new Set<string>();
+
+export function tryAcquireWorktreeLaunch(key: string): boolean {
+  if (!key || launchingWorktrees.has(key)) return false;
+  launchingWorktrees.add(key);
+  return true;
+}
+
+export function releaseWorktreeLaunch(key: string): void {
+  launchingWorktrees.delete(key);
+}
+
 /**
  * Zero-reflow board card reader (does NOT call `getBoundingClientRect()`).
- * Use for 1D linear navigation, Enter, context menu, and drawer actions.
+ * Scopes to `[data-jjdr-view-active='true']` when Keep-Alive view wrappers are mounted.
  */
 export function readBoardCardNodes(): DomBoardCardNode[] {
-  const nodes = document.querySelectorAll<HTMLElement>("[data-jjdr-card]");
+  const hasViewWrapper =
+    document.querySelector("[data-jjdr-view-active]") !== null;
+  const nodes = hasViewWrapper
+    ? document.querySelectorAll<HTMLElement>(
+        "[data-jjdr-view-active='true'] [data-jjdr-card]"
+      )
+    : document.querySelectorAll<HTMLElement>("[data-jjdr-card]");
   const out: DomBoardCardNode[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const el = nodes[i];
@@ -94,9 +112,13 @@ export async function openOrLaunchCard(
   if (addr) {
     const term = app.terminals[addr];
     if (term && term.state === "live") {
-      ui.setSelectedAddress(addr);
-      ui.setAttachedAddress(addr);
-      ui.requestTerminalFocus();
+      ui.selectCardAndAttach({
+        cardKey: card?.key,
+        address: addr,
+        attach: true,
+        focusTerminal: true,
+        remember: Boolean(card?.key),
+      });
       return;
     }
   }
@@ -104,6 +126,8 @@ export async function openOrLaunchCard(
   if (card?.projectId && card.worktreePath) {
     const proj = app.projects.find((p) => p.id === card.projectId);
     if (!proj) return;
+    const lockKey = `${proj.id}::${normalizePath(card.worktreePath)}`;
+    if (!tryAcquireWorktreeLaunch(lockKey)) return;
     try {
       const defaultCmd = proj.default_agent || "agy";
       const argv = defaultCmd.split(/\s+/).filter(Boolean);
@@ -117,13 +141,18 @@ export async function openOrLaunchCard(
       });
       app.recordLastAgent(normalizePath(card.worktreePath), argv);
       if (newAddr) {
-        ui.setSelectedCardKey(card.key);
-        ui.setSelectedAddress(newAddr);
-        ui.setAttachedAddress(newAddr);
-        ui.rememberCardSession(card.key, newAddr);
+        ui.selectCardAndAttach({
+          cardKey: card.key,
+          address: newAddr,
+          attach: true,
+          focusTerminal: true,
+          remember: true,
+        });
       }
     } catch (err) {
       ui.showToast(`AI 시작 실패: ${String(err)}`, "error");
+    } finally {
+      releaseWorktreeLaunch(lockKey);
     }
   }
 }
@@ -226,31 +255,24 @@ export function moveRadarSpatial(
   const nextCard = cards[nextIdx];
   if (!nextCard) return;
 
-  ui.setSelectedCardKey(nextCard.key);
-  ui.setSelectedAddress(nextCard.addr);
+  const shouldSync = syncAttachedPane && (drawerOpen || focusTerminalPane);
+  const targetLive = Boolean(
+    nextCard.addr &&
+      useAppStore.getState().terminals[nextCard.addr]?.state === "live"
+  );
+
+  ui.selectCardAndAttach({
+    cardKey: nextCard.key,
+    address: nextCard.addr,
+    attach: shouldSync && targetLive,
+    detachToEmpty: shouldSync && !targetLive && drawerOpen,
+    focusTerminal: shouldSync && targetLive && focusTerminalPane,
+  });
   nextCard.el.scrollIntoView({
     block: "nearest",
     inline: "nearest",
-    behavior: "smooth",
+    behavior: "auto",
   });
-
-  const shouldSync = syncAttachedPane && (drawerOpen || focusTerminalPane);
-
-  if (shouldSync) {
-    if (nextCard.addr) {
-      const term = useAppStore.getState().terminals[nextCard.addr];
-      if (term && term.state === "live") {
-        ui.setAttachedAddress(nextCard.addr);
-        if (focusTerminalPane) {
-          ui.requestTerminalFocus();
-        }
-        return;
-      }
-    }
-    if (drawerOpen) {
-      ui.detachToEmptyDrawer();
-    }
-  }
 }
 
 export interface ActionableCardItem {
@@ -382,15 +404,22 @@ export function jumpToNextActionable(
       : (curIdx + delta + actionable.length) % actionable.length;
   const next = actionable[nextIdx];
 
-  if (ui.selectedProjectId && next.projectId !== ui.selectedProjectId) {
-    ui.setSelectedProjectId(null);
-  }
-  ui.setSelectedCardKey(next.cardKey);
-  ui.setSelectedAddress(next.address);
+  const shouldAttach = Boolean(
+    (ui.terminalDrawerOpen || ui.attachedAddress) && next.isLive
+  );
+  ui.selectCardAndAttach({
+    clearProjectFilter: Boolean(
+      ui.selectedProjectId && next.projectId !== ui.selectedProjectId
+    ),
+    cardKey: next.cardKey,
+    address: next.address,
+    attach: shouldAttach,
+    focusTerminal: shouldAttach,
+  });
 
   if (ui.viewMode === "radar") {
     const syncRadarCard = () => {
-      const cards = readBoardCards();
+      const cards = readBoardCardNodes();
       const match =
         cards.find((c) => c.key === next.cardKey) ??
         cards.find((c) => c.addr === next.address);
@@ -399,7 +428,7 @@ export function jumpToNextActionable(
         match.el.scrollIntoView({
           block: "nearest",
           inline: "nearest",
-          behavior: "smooth",
+          behavior: "auto",
         });
         return true;
       }
@@ -410,10 +439,6 @@ export function jumpToNextActionable(
         syncRadarCard();
       });
     }
-  }
-  if ((ui.terminalDrawerOpen || ui.attachedAddress) && next.isLive) {
-    ui.setAttachedAddress(next.address);
-    ui.requestTerminalFocus();
   }
 }
 
@@ -433,20 +458,22 @@ export function moveQueueSelection(
         : sessions.length - 1
       : (curIdx + delta + sessions.length) % sessions.length;
   const next = sessions[nextIdx];
-  ui.setSelectedCardKey(cardKeyForSession(next));
-  ui.setSelectedAddress(next.address);
-
   const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
-  if (
+  const shouldAttach =
     syncAttachedPane &&
     (drawerOpen || focusTerminalPane) &&
-    next.terminal.state === "live"
-  ) {
-    ui.setAttachedAddress(next.address);
-    if (focusTerminalPane) {
-      ui.requestTerminalFocus();
-    }
-  }
+    next.terminal.state === "live";
+  ui.selectCardAndAttach({
+    cardKey: cardKeyForSession(next),
+    address: next.address,
+    attach: shouldAttach,
+    focusTerminal: shouldAttach && focusTerminalPane,
+  });
+  const escapedAddr = next.address.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const queueEl = document.querySelector<HTMLElement>(
+    `[data-jjdr-view-active='true'] [data-jjdr-queue-addr="${escapedAddr}"], [data-jjdr-queue-addr="${escapedAddr}"]`
+  );
+  queueEl?.scrollIntoView({ block: "nearest", behavior: "auto" });
 }
 
 export function cycleCurrentWorktreeTab(delta: 1 | -1) {
@@ -464,13 +491,13 @@ export function cycleCurrentWorktreeTab(delta: 1 | -1) {
     ui.attachedAddress;
   const nextSlot = getCycledWorkspaceTab(slots, primaryAddr, delta);
   if (nextSlot) {
-    ui.setSelectedAddress(nextSlot.primary.address);
-    ui.setAttachedAddress(nextSlot.primary.address);
+    ui.selectCardAndAttach({
+      cardKey: cardKeyForSession(nextSlot.primary),
+      address: nextSlot.primary.address,
+      attach: true,
+      remember: true,
+    });
     ui.setFocusedTerminalSlot("primary");
-    ui.rememberCardSession(
-      cardKeyForSession(nextSlot.primary),
-      nextSlot.primary.address
-    );
   } else if (current.projectId) {
     ui.showToast("열린 탭이 1개입니다 · Ctrl+Shift+S로 Shell 분할 추가", "info");
   }
@@ -619,7 +646,7 @@ export async function spawnShellTabInAttachedWorktree() {
   let cardKey = current ? cardKeyForSession(current) : ui.selectedCardKey;
 
   if (!cwd && ui.selectedCardKey) {
-    const card = readBoardCards().find((c) => c.key === ui.selectedCardKey);
+    const card = readBoardCardNodes().find((c) => c.key === ui.selectedCardKey);
     if (card?.worktreePath) {
       projectId = card.projectId ?? undefined;
       cwd = card.worktreePath;
@@ -683,7 +710,7 @@ export function openAiLauncherForAttachedWorktree() {
   }
 
   if (ui.selectedCardKey) {
-    const card = readBoardCards().find((c) => c.key === ui.selectedCardKey);
+    const card = readBoardCardNodes().find((c) => c.key === ui.selectedCardKey);
     if (card?.worktreePath) {
       const proj = card.projectId
         ? app.projects.find((p) => p.id === card.projectId)
@@ -770,111 +797,4 @@ export function openContextMenuForSelectedCard(): boolean {
     }
   }
   return false;
-}
-
-/**
- * Keyboard card grab-and-swap (Ctrl+Shift+Alt+Arrow):
- * First press grabs the selected worktree card and previews the neighbor in `dir` within the same project.
- * Subsequent arrow presses while holding modifiers keep moving the target slot.
- */
-export function stepKeyboardCardGrab(dir: NavDirection): boolean {
-  const ui = useUiStore.getState();
-  if (ui.viewMode !== "radar") return false;
-
-  const allCards = readBoardCards();
-  if (allCards.length === 0) return false;
-
-  const existing = ui.cardGrabState;
-
-  if (!existing) {
-    const source =
-      allCards.find((c) => c.key === ui.selectedCardKey) ?? allCards[0] ?? null;
-    if (!source || !source.projectId || !source.worktreePath || source.unreorderable) {
-      return false;
-    }
-
-    const projectCards = allCards.filter(
-      (c) =>
-        c.projectId === source.projectId &&
-        Boolean(c.worktreePath) &&
-        !c.unreorderable
-    );
-    if (projectCards.length <= 1) return false;
-
-    const nextKey = findNextCardInDirection(projectCards, source.key, dir);
-    const target =
-      (nextKey ? projectCards.find((c) => c.key === nextKey) : null) ?? source;
-
-    ui.setCardGrabState({
-      projectId: source.projectId,
-      sourceKey: source.key,
-      sourceNormPath: normalizePath(source.worktreePath),
-      targetKey: target.key,
-      targetNormPath: normalizePath(target.worktreePath!),
-    });
-    target.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    return true;
-  }
-
-  const projectCards = allCards.filter(
-    (c) =>
-      c.projectId === existing.projectId &&
-      Boolean(c.worktreePath) &&
-      !c.unreorderable
-  );
-  if (projectCards.length <= 1) return false;
-
-  const nextKey = findNextCardInDirection(projectCards, existing.targetKey, dir);
-  if (!nextKey) return true;
-
-  const target = projectCards.find((c) => c.key === nextKey);
-  if (!target || !target.worktreePath) return true;
-
-  ui.setCardGrabState({
-    ...existing,
-    targetKey: target.key,
-    targetNormPath: normalizePath(target.worktreePath),
-  });
-  target.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  return true;
-}
-
-/**
- * Commit the 1:1 card swap when the user releases Ctrl/Shift/Alt after keyboard grabbing.
- */
-export function commitKeyboardCardGrab(): boolean {
-  const ui = useUiStore.getState();
-  const grab = ui.cardGrabState;
-  if (!grab) return false;
-
-  ui.setCardGrabState(null);
-
-  if (grab.sourceNormPath === grab.targetNormPath) {
-    return false;
-  }
-
-  const app = useAppStore.getState();
-  const lane = app.computed.matrixLanes.find(
-    (l) => l.project.id === grab.projectId
-  );
-  if (!lane) return false;
-
-  const currentNormPaths = lane.cells.map((c) =>
-    normalizePath(c.worktree.path)
-  );
-  const swapped = swapIds(
-    currentNormPaths,
-    grab.sourceNormPath,
-    grab.targetNormPath
-  );
-  app.setProjectWorktreeOrder(grab.projectId, swapped);
-  ui.setSelectedCardKey(grab.sourceKey);
-  ui.showToast("카드 위치 1:1 교환됨", "success", 1300);
-  return true;
-}
-
-export function cancelKeyboardCardGrab() {
-  if (useUiStore.getState().cardGrabState) {
-    useUiStore.getState().setCardGrabState(null);
-  }
 }

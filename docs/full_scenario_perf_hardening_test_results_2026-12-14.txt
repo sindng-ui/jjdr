@@ -1,0 +1,90 @@
+==============================================================================
+JJDR Full-Scenario Performance Hardening Verification Results (2026-12-14)
+==============================================================================
+Plan: docs/full_scenario_perf_hardening_plan_2026-12-14.md
+Scope: All 42 UI scenarios (S0-1 ~ S9-3, S7-8 ~ S7-12) + Advanced Ideas #1 ~ #4
+  - Idea #1: 2-Stage Instant Terminal Switch (0ms/55ms adaptive debounce,
+             350-line Stage 1 single-IPC detach+attach, slot-isolated Rust
+             generations, scroll-top & button Stage 2 full history upgrade)
+  - Idea #2: PerfProfilerHud real-time Input->Paint (INP p50/p95/last) &
+             Long-Frame (>50ms) probes (0-cost when HUD closed)
+  - Idea #3: Radar & Queue Primary Views Keep-Alive + useActiveStoreValue
+             inactive store freeze (with 60s Companion unmount reclamation)
+  - Idea #4: Large Markdown (>= 32KB) Web Worker parsing offload
+             (60s idle auto-terminate) + main-thread DOMPurify + IO lazy load
+
+------------------------------------------------------------------------------
+1. Frontend Unit & Static Architecture Contracts (Vitest)
+------------------------------------------------------------------------------
+Command : node ./node_modules/vitest/vitest.mjs run
+Result  : PASS (Exit 0)
+Summary : Test Files 72 passed (72) | Tests 333 passed (333) | Duration 3.98s
+New / Extended Tests:
+  - src/utils/performanceContracts.test.ts (14/14 passed)
+      * Zero-Blur across all src/*.{ts,tsx,css}
+      * Strict <= 900 lines ceiling across all src/ & src-tauri/src/
+      * Whole-collection store subscription ban in always-live views/hooks/App
+      * ADE-Zero-Impact updated to src/components/{board,attention,zen,rail,terminal}
+      * useRelativeTimeTick DISABLED_SNAPSHOT = () => 0 (no tearing)
+      * main.tsx lazy("./App") overlay bundle isolation
+      * overlay.rs is_display_off_or_locked() monitor-off/lock guard
+      * git/inspect.rs run_git timeout + kill_on_drop(true)
+  - src/utils/xtermStageSwitch.test.ts (4/4 passed)
+  - src/utils/markdownWorkerClient.test.ts (4/4 passed)
+  - src/hooks/useRelativeTimeTick.test.ts (2/2 passed)
+  - src/utils/perfMetrics.test.ts (4/4 passed)
+
+------------------------------------------------------------------------------
+2. TypeScript Typecheck
+------------------------------------------------------------------------------
+Command : node ./node_modules/typescript/bin/tsc --noEmit
+Result  : PASS (Exit 0, 0 errors)
+
+------------------------------------------------------------------------------
+3. Vite Production Bundle Build
+------------------------------------------------------------------------------
+Command : node ./node_modules/vite/bin/vite.js build
+Result  : PASS (Exit 0, built in 23.73s, 3444 modules transformed)
+Key Split Chunks Verified:
+  - dist/assets/App-VTBOm_uA.js              473.13 kB (gzip 123.09 kB)
+  - dist/assets/AttachedTerminalDrawer-*.js  447.69 kB (gzip 116.36 kB)
+  - dist/assets/markdownWorker-CSgpyKVx.js    67.46 kB (dedicated Worker)
+  - dist/assets/dashboardWorker-C_gPaCLD.js   12.82 kB (dedicated Worker)
+  - dist/assets/PerfProfilerHud-ByvQhm3B.js    6.41 kB (gzip   2.22 kB)
+
+------------------------------------------------------------------------------
+4. Rust Unit Test Suite
+------------------------------------------------------------------------------
+Command : cargo test --manifest-path src-tauri/Cargo.toml
+Result  : PASS (Exit 0)
+Summary : 243 passed; 0 failed; 0 ignored (finished in 8.76s)
+Notable : herdr::attach_mgr slot-isolated primary/split generation tests passed.
+
+------------------------------------------------------------------------------
+5. Rust Production Compilation Check (includes #[cfg(not(test))] commands/)
+------------------------------------------------------------------------------
+Command : cargo check --manifest-path src-tauri/Cargo.toml
+Result  : PASS (Exit 0, finished in 7.64s, 0 errors)
+
+------------------------------------------------------------------------------
+6. APP_MAP Integrity, Coverage & Size Verification
+------------------------------------------------------------------------------
+Command : node scripts/check-app-map.mjs
+Result  : PASS (Exit 0, 380 mapped entries, 0 issues, 62ms)
+  - APP_MAP.md                                 80 lines   11.2 KB
+  - docs/app_map/backend_core.md               93 lines   21.3 KB
+  - docs/app_map/backend_gemini.md             33 lines    5.8 KB
+  - docs/app_map/backend_symbols.md            39 lines    6.1 KB
+  - docs/app_map/backend_team.md               70 lines   22.9 KB
+  - docs/app_map/frontend_core.md             119 lines   28.4 KB
+  - docs/app_map/frontend_modals_viewers.md   111 lines   20.2 KB
+  - docs/app_map/frontend_team.md              71 lines   16.5 KB
+  - docs/app_map/frontend_views.md             71 lines   12.2 KB
+  - docs/app_map/frontend_zen.md               71 lines   17.1 KB
+
+------------------------------------------------------------------------------
+7. Old Plan Archival Check (>= 7 days)
+------------------------------------------------------------------------------
+Command : node scripts/archive-old-plans.mjs
+Result  : PASS (Moved 7 plan docs older than 7 days to docs/history/)
+==============================================================================

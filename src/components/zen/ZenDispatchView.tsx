@@ -46,7 +46,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
 }: ZenDispatchViewProps) {
   const projects = useAppStore((s) => s.projects);
   const dispatchLanesSig = useAppStore((s) =>
-    computeDispatchLanesSig(s.computed)
+    computeDispatchLanesSig(s.computed, s.computedStructureToken)
   );
   const matrixLanes = useMemo(
     () => useAppStore.getState().computed.matrixLanes,
@@ -113,6 +113,29 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const pullLiftRef = useRef<HTMLDivElement>(null);
   const wakingCardKeyRef = useRef<string | null>(null);
   const lastSyncRef = useRef<string | null>(null);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const rafsRef = useRef<Set<number>>(new Set());
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
+    return id;
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    const rafs = rafsRef.current;
+    return () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      for (const id of rafs) cancelAnimationFrame(id);
+      rafs.clear();
+      animatingRef.current = false;
+    };
+  }, []);
 
   const summaryOptions = useMemo(
     () => ({
@@ -241,13 +264,13 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     playZenStampSfx(sfxEnabled);
     triggerFloat(`${persona.name} joined!`, "var(--ready-fg)");
 
-    setTimeout(() => {
+    scheduleTimeout(() => {
       setThumpActive(false);
       setStampLabel(null);
       animatingRef.current = false;
       confirmZenHiredSolo();
     }, 360);
-  }, [hiredSolo, soloWorker, sfxEnabled, triggerFloat, confirmZenHiredSolo]);
+  }, [hiredSolo, soloWorker, sfxEnabled, triggerFloat, confirmZenHiredSolo, scheduleTimeout]);
 
   /** Fires DISPATCHED! stamp slam and returns to Zen Inbox (or All Clear). */
   const triggerDispatched = useCallback(
@@ -282,12 +305,12 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
           "",
       });
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setThumpActive(false);
         setExitAnimClass(
           styleMode === "desk_stamp" ? "zen-exit-roll" : "zen-exit-fly-right"
         );
-        setTimeout(() => {
+        scheduleTimeout(() => {
           setStampLabel(null);
           setExitAnimClass("");
           setLaunchingCard(null);
@@ -296,7 +319,15 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         }, 250);
       }, 320);
     },
-    [styleMode, sfxEnabled, worktreeMeta, triggerFloat, returnToZenInbox, resetTracking]
+    [
+      styleMode,
+      sfxEnabled,
+      worktreeMeta,
+      triggerFloat,
+      returnToZenInbox,
+      resetTracking,
+      scheduleTimeout,
+    ]
   );
 
   // Trigger DISPATCHED! when monitor confirms a real task deployment
@@ -412,7 +443,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       }
       if (deck.length <= 1) {
         setThumpActive(true);
-        setTimeout(() => setThumpActive(false), 220);
+        scheduleTimeout(() => setThumpActive(false), 220);
         triggerFloat("Only standby worker in this project", "var(--text-secondary)");
         return;
       }
@@ -425,7 +456,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       const nextIdx = stepDispatchIndex(activeIndex, deck.length, delta);
       const nextWorker = deck[nextIdx];
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         setExitAnimClass("");
         resetTracking(nextWorker);
         setActiveCardKey(nextWorker.cardKey);
@@ -434,7 +465,19 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         animatingRef.current = false;
       }, 220);
     },
-    [step, zenHiringState, hiredSolo, activeWorker, activeIndex, deck, styleMode, sfxEnabled, triggerFloat, resetTracking]
+    [
+      step,
+      zenHiringState,
+      hiredSolo,
+      activeWorker,
+      activeIndex,
+      deck,
+      styleMode,
+      sfxEnabled,
+      triggerFloat,
+      resetTracking,
+      scheduleTimeout,
+    ]
   );
 
   const handleJumpToIndex = useCallback(
@@ -451,9 +494,11 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   );
 
   const handleReturnToTerminal = useCallback(() => {
-    requestAnimationFrame(() => {
+    const id = requestAnimationFrame(() => {
+      rafsRef.current.delete(id);
       requestTerminalFocus();
     });
+    rafsRef.current.add(id);
   }, [requestTerminalFocus]);
 
   const handleWakeAi = useCallback(async () => {

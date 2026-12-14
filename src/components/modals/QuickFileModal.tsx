@@ -16,10 +16,8 @@ import {
   warmProjectSymbolIndex,
   type FileMatchItem,
 } from "../../services/tauriBridge";
-import {
-  listDirtyWorktreeFiles,
-  searchWorkspaceSymbols,
-} from "../../services/tauriSymbolSearchBridge";
+import { searchWorkspaceSymbols } from "../../services/tauriSymbolSearchBridge";
+import { getDirtyWorktreeFilesCached } from "../../utils/dirtyFilesCache";
 import type { SymbolIndexStatus } from "../../types/domain";
 import type {
   SymbolKindFilterGroup,
@@ -222,7 +220,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
       .map((r) => r.relativePath)
       .slice(0, 10);
     setRecentPaths(mru);
-    void listDirtyWorktreeFiles(activeWorktreePath)
+    void getDirtyWorktreeFilesCached(activeWorktreePath)
       .then((list) => {
         if (!cancelled) setDirtyPaths(list.slice(0, 12));
       })
@@ -279,7 +277,9 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
       setLoading(false);
       return;
     }
-    const delayMs = fileQuery.trim().length === 0 ? 0 : 80;
+    // Slight 45ms settle on empty query avoids duplicate initial search before cached dirtyPaths resolves;
+    // crisp 35ms debounce while typing keeps Ctrl+P instantaneous.
+    const delayMs = fileQuery.trim().length === 0 ? 45 : 35;
 
     const timer = setTimeout(() => {
       setLoading(true);
@@ -302,7 +302,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
           if (gen !== reqGenRef.current) return;
           setMatches([]);
           setRegexError(null);
-          showToast(`파일 검색 실패: ${String(err)}`, "error");
+          useUiStore.getState().showToast(`파일 검색 실패: ${String(err)}`, "error");
         })
         .finally(() => {
           if (gen === reqGenRef.current) setLoading(false);
@@ -321,7 +321,6 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     useRegex,
     dirtyPaths.length,
     recentPaths.length,
-    showToast,
   ]);
 
   // 1) Subscribe to symbol index status & progress events (no churn when typing query)
@@ -357,15 +356,13 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
     };
   }, [open, activeProjectId, symbolIndexEnabled]);
 
-  // 2) Lazy per-project symbol warm trigger: 800ms debounce on initial open/scope switch,
-  //    or immediate once user starts typing a query.
-  const hasTypedQuery = query.trim().length > 0;
+  // 2) Lazy per-project symbol warm trigger ONLY when user actually enters `#symbol` mode
+  //    (never burn CPU/disk warming symbol index during plain Ctrl+P file search).
   useEffect(() => {
-    if (!open || !activeProjectId || !symbolIndexEnabled) return;
+    if (!open || !activeProjectId || !symbolIndexEnabled || !isSymbolMode) return;
     let cancelled = false;
     const pid = activeProjectId;
     const wtPath = activeWorktreePath;
-    const delayMs = hasTypedQuery ? 0 : 800;
 
     const warmTimer = setTimeout(() => {
       if (cancelled) return;
@@ -374,13 +371,13 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
           if (!cancelled && st) setSymbolStatus(st);
         })
         .catch(() => {});
-    }, delayMs);
+    }, 120);
 
     return () => {
       cancelled = true;
       clearTimeout(warmTimer);
     };
-  }, [open, activeProjectId, activeWorktreePath, symbolIndexEnabled, hasTypedQuery]);
+  }, [open, activeProjectId, activeWorktreePath, symbolIndexEnabled, isSymbolMode]);
 
   // Keep active row scrolled into view on keyboard navigation only (avoid layout reflow on hover)
   useEffect(() => {

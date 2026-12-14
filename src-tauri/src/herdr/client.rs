@@ -87,10 +87,11 @@ impl HerdrClient {
     /// Check whether `hc` exists and attempt to ensure herdr-core daemon is running.
     pub async fn ensure_daemon(&self) -> Result<(), HerdrError> {
         let mut status_cmd = build_hc_command();
-        status_cmd.args(["server", "status", "--json"]);
-        let output = match status_cmd.output().await {
-            Ok(out) => out,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+        status_cmd.args(["server", "status", "--json"]).kill_on_drop(true);
+        let output = match tokio::time::timeout(Duration::from_secs(10), status_cmd.output()).await
+        {
+            Ok(Ok(out)) => out,
+            Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => {
                 self.set_health(HerdrHealth {
                     connected: false,
                     hc_found: false,
@@ -101,7 +102,8 @@ impl HerdrClient {
                 .await;
                 return Err(HerdrError::HcNotFound);
             }
-            Err(err) => return Err(HerdrError::Io(err)),
+            Ok(Err(err)) => return Err(HerdrError::Io(err)),
+            Err(_) => return Err(HerdrError::Timeout),
         };
 
         if output.status.success() {
@@ -127,8 +129,8 @@ impl HerdrClient {
 
         info!("herdr-core daemon not active; attempting `hc server start`");
         let mut start_cmd = build_hc_command();
-        start_cmd.args(["server", "start"]);
-        let _ = start_cmd.output().await;
+        start_cmd.args(["server", "start"]).kill_on_drop(true);
+        let _ = tokio::time::timeout(Duration::from_secs(10), start_cmd.output()).await;
         Ok(())
     }
 

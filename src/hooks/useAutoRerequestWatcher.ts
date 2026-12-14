@@ -329,13 +329,33 @@ export function useAutoRerequestWatcher() {
         checkAuthoredReviews();
       }
       if (state.terminals !== prevState.terminals) {
+        const pendingItems = Object.values(
+          useUiStore.getState().pendingAutoRerequests
+        );
+        const allHaveExplicitAddr =
+          pendingItems.length > 0 &&
+          pendingItems.every((it) => Boolean(it.terminalAddress));
+
         const changedOnly: Record<string, TerminalInfo> = {};
         let anyChanged = false;
-        for (const [addr, term] of Object.entries(state.terminals)) {
-          if (prevTermObjects.get(addr) !== term) {
-            prevTermObjects.set(addr, term);
-            changedOnly[addr] = term;
-            anyChanged = true;
+        if (allHaveExplicitAddr) {
+          for (const it of pendingItems) {
+            const addr = it.terminalAddress;
+            if (!addr) continue;
+            const term = state.terminals[addr];
+            if (term && prevTermObjects.get(addr) !== term) {
+              prevTermObjects.set(addr, term);
+              changedOnly[addr] = term;
+              anyChanged = true;
+            }
+          }
+        } else {
+          for (const [addr, term] of Object.entries(state.terminals)) {
+            if (prevTermObjects.get(addr) !== term) {
+              prevTermObjects.set(addr, term);
+              changedOnly[addr] = term;
+              anyChanged = true;
+            }
           }
         }
         if (prevTermObjects.size > 300) {

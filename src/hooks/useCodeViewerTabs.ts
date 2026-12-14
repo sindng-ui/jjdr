@@ -1,6 +1,15 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { CodeViewerTarget } from "../store/useUiStore";
 import type { TextFileContent } from "../services/tauriBridge";
+import type { OutlineSymbol } from "../types/domain";
+import type { FileDiffGutterResult } from "../types/codeIntelligence";
+
+export interface CachedCodeFileEntry {
+  data: TextFileContent;
+  lines: string[];
+  outline?: OutlineSymbol[];
+  gutter?: FileDiffGutterResult | null;
+}
 
 export interface CodeViewerTab {
   id: string;
@@ -88,7 +97,7 @@ export function closeCodeTab(
 
 export function useCodeViewerTabs() {
   const [tabs, setTabs] = useState<CodeViewerTab[]>([]);
-  const contentCacheRef = useRef<Map<string, TextFileContent>>(new Map());
+  const contentCacheRef = useRef<Map<string, CachedCodeFileEntry>>(new Map());
 
   const openOrFocusTab = useCallback((target: CodeViewerTarget) => {
     setTabs((prev) => upsertCodeTab(prev, target));
@@ -102,33 +111,71 @@ export function useCodeViewerTabs() {
     });
   }, []);
 
-  const getCachedContent = useCallback((absPath: string): TextFileContent | null => {
-    const map = contentCacheRef.current;
-    const hit = map.get(absPath);
-    if (!hit) return null;
-    // Refresh LRU order
-    map.delete(absPath);
-    map.set(absPath, hit);
-    return hit;
-  }, []);
+  const getCachedEntry = useCallback(
+    (absPath: string): CachedCodeFileEntry | null => {
+      const map = contentCacheRef.current;
+      const hit = map.get(absPath);
+      if (!hit) return null;
+      // Refresh LRU order
+      map.delete(absPath);
+      map.set(absPath, hit);
+      return hit;
+    },
+    []
+  );
 
-  const putCachedContent = useCallback((absPath: string, data: TextFileContent) => {
-    const map = contentCacheRef.current;
-    map.delete(absPath);
-    map.set(absPath, data);
-    let totalBytes = 0;
-    for (const v of map.values()) totalBytes += v.size_bytes;
-    while (
-      map.size > MAX_CACHED_FILE_CONTENTS ||
-      (totalBytes > MAX_CACHED_CONTENT_TOTAL_BYTES && map.size > 1)
-    ) {
-      const oldestKey = map.keys().next().value;
-      if (oldestKey === undefined) break;
-      const oldestVal = map.get(oldestKey);
-      if (oldestVal) totalBytes -= oldestVal.size_bytes;
-      map.delete(oldestKey);
-    }
-  }, []);
+  const getCachedContent = useCallback(
+    (absPath: string): TextFileContent | null => getCachedEntry(absPath)?.data ?? null,
+    [getCachedEntry]
+  );
+
+  const putCachedContent = useCallback(
+    (absPath: string, data: TextFileContent): CachedCodeFileEntry => {
+      const map = contentCacheRef.current;
+      const prev = map.get(absPath);
+      map.delete(absPath);
+      const lines = data.is_binary
+        ? []
+        : data.content.replace(/\r\n/g, "\n").split("\n");
+      const entry: CachedCodeFileEntry = {
+        data,
+        lines,
+        outline: prev?.outline,
+        gutter: prev?.gutter,
+      };
+      map.set(absPath, entry);
+      let totalBytes = 0;
+      for (const v of map.values()) totalBytes += v.data.content.length;
+      while (
+        map.size > MAX_CACHED_FILE_CONTENTS ||
+        (totalBytes > MAX_CACHED_CONTENT_TOTAL_BYTES && map.size > 1)
+      ) {
+        const oldestKey = map.keys().next().value;
+        if (oldestKey === undefined) break;
+        const oldestVal = map.get(oldestKey);
+        if (oldestVal) totalBytes -= oldestVal.data.content.length;
+        map.delete(oldestKey);
+      }
+      return entry;
+    },
+    []
+  );
+
+  const putCachedOutline = useCallback(
+    (absPath: string, outline: OutlineSymbol[]) => {
+      const hit = contentCacheRef.current.get(absPath);
+      if (hit) hit.outline = outline;
+    },
+    []
+  );
+
+  const putCachedGutter = useCallback(
+    (absPath: string, gutter: FileDiffGutterResult | null) => {
+      const hit = contentCacheRef.current.get(absPath);
+      if (hit) hit.gutter = gutter;
+    },
+    []
+  );
 
   const invalidateCachedContent = useCallback((absPath: string) => {
     contentCacheRef.current.delete(absPath);
@@ -145,8 +192,11 @@ export function useCodeViewerTabs() {
       setTabs,
       openOrFocusTab,
       updateTabLine,
+      getCachedEntry,
       getCachedContent,
       putCachedContent,
+      putCachedOutline,
+      putCachedGutter,
       invalidateCachedContent,
       resetTabs,
     }),
@@ -154,8 +204,11 @@ export function useCodeViewerTabs() {
       tabs,
       openOrFocusTab,
       updateTabLine,
+      getCachedEntry,
       getCachedContent,
       putCachedContent,
+      putCachedOutline,
+      putCachedGutter,
       invalidateCachedContent,
       resetTabs,
     ]

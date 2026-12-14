@@ -40,7 +40,11 @@
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/utils/markdownRenderer.ts` | `marked` + `DOMPurify` 기반 상용급 GitHub Flavored Markdown(GFM) 렌더러 (중첩 리스트/체크박스, 안전 HTML `<a>`/`<details>`/`<kbd>`, 구문 강조 코드블록, Alerts, Mermaid 슬롯 분리, TOC 헤딩 추출, 로컬 이미지 마킹, XSS 방어) | `renderMarkdownDocument`, `renderMarkdownToHtml`, `isMarkdownFile`, `escapeHtml`, `MarkdownHeading`, `MarkdownRenderResult` |
+| `src/utils/markdownCompileCore.ts` | Worker-safe 순수 `marked` + 코드 구문 강조 + Alert/Mermaid/TOC/로컬 이미지 마킹 컴파일러(DOM 의존 0, 메인 스레드·Web Worker 공용) | `compileMarkdownRaw`, `isDangerousMarkdownScheme`, `isRemoteOrDataImage`, `MarkdownHeading`, `RawMarkdownCompileResult` |
+| `src/workers/markdownWorker.ts` | 대용량(`>=32KB`) Markdown 전용 Web Worker 호스트(`compileMarkdownRaw` 오프로드) | `MarkdownWorkerRequest`, `MarkdownWorkerResponse` |
+| `src/utils/markdownWorkerClient.ts` | `<32KB` 동기 / `>=32KB` 지연 Web Worker(60초 유휴 자동 종료 + `AbortSignal` 취소) 하이브리드 Markdown 렌더 클라이언트 (+ `markdownWorkerClient.test.ts`) | `MARKDOWN_WORKER_THRESHOLD_BYTES`, `renderMarkdownDocumentAsync`, `terminateMarkdownWorker` |
+| `src/utils/markdownRenderer.ts` | `markdownCompileCore` + `DOMPurify` 기반 상용급 GFM 렌더러 및 Worker 출력 메인 스레드 Sanitizer(`finalizeRenderedMarkdown`) | `renderMarkdownDocument`, `finalizeRenderedMarkdown`, `renderMarkdownToHtml`, `isMarkdownFile`, `escapeHtml`, `MarkdownHeading`, `MarkdownRenderResult` |
+| `src/utils/dirtyFilesCache.ts` | `QuickFileModal`·`DocTerminalLeftPane` 공용 Worktree Dirty 파일 목록 12초 TTL 인메모리 캐시(중복 `git status` IPC 차단) | `getCachedDirtyWorktreeFiles`, `invalidateDirtyWorktreeFiles` |
 | `src/utils/markdownFind.ts` | DOM `TreeWalker` 기반 Markdown 문서 내 `Ctrl+F` 텍스트 검색·`<mark>` 하이라이트·활성 매치 중앙 스크롤 엔진 (+ `markdownFind.test.ts`) | `findMatchRangesInText`, `applyFindHighlights`, `clearFindHighlights`, `setActiveFindMark` |
 | `src/styles/githubMarkdown.css` | 4종 테마 CSS 토큰 연동 GitHub 스타일 Markdown 뷰어 전용 스타일시트 | `.jjdr-md-body` |
 | `src/components/modals/MarkdownViewerModal.tsx` | `React.lazy` 넓은 폭·좌우 드래그 리사이즈(`localStorage` 저장)·`inlineMode`(`Alt+W` 좌문서 도킹, `[Ctrl+P]`/`[AI 전송]`/`[Alt+W]` 헤더 칩, XTerm 포커스 중 단축키 격리)·외부 클릭 닫힘 차단 지원 상용급 GitHub Markdown 뷰어 (`Ctrl+F` 문서 내 검색, TOC 사이드바, 동적 Mermaid 다이어그램, 로컬 이미지 상한 40건 캐시) | `MarkdownViewerModal` |

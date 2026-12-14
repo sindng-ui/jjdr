@@ -35,6 +35,7 @@ import {
 } from "../utils/autoRerequest";
 import type { UiStoreState, ViewMode } from "./uiStoreTypes";
 import {
+  buildSelectCardAndAttachPatch,
   capRecordEntries,
   readDismissedAuthoredIds,
   transitionBoardFocus,
@@ -261,29 +262,42 @@ export const useUiStore = create<UiStoreState>((set) => ({
       }
       return { ...focusPatch, viewMode: next, zenReviewSettingsOpen: false };
     }),
-  setActiveGroup: (activeGroup) => set({ activeGroup }),
-  setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
+  setActiveGroup: (activeGroup) =>
+    set((s) => (s.activeGroup === activeGroup ? s : { activeGroup })),
+  setSelectedProjectId: (selectedProjectId) =>
+    set((s) =>
+      s.selectedProjectId === selectedProjectId ? s : { selectedProjectId }
+    ),
   toggleSelectedProjectId: (id) =>
     set((s) => ({ selectedProjectId: s.selectedProjectId === id ? null : id })),
   clearFilters: () =>
-    set({ selectedProjectId: null, searchQuery: "", activeGroup: "All" }),
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
-  setSelectedCardKey: (selectedCardKey) => set({ selectedCardKey }),
-  setSelectedAddress: (selectedAddress) => set({ selectedAddress }),
-  setHoveredAddress: (hoveredAddress) => set({ hoveredAddress }),
+    set((s) =>
+      s.selectedProjectId === null && s.searchQuery === "" && s.activeGroup === "All"
+        ? s
+        : { selectedProjectId: null, searchQuery: "", activeGroup: "All" }
+    ),
+  setSearchQuery: (searchQuery) =>
+    set((s) => (s.searchQuery === searchQuery ? s : { searchQuery })),
+  setSelectedCardKey: (selectedCardKey) =>
+    set((s) => (s.selectedCardKey === selectedCardKey ? s : { selectedCardKey })),
+  setSelectedAddress: (selectedAddress) =>
+    set((s) => (s.selectedAddress === selectedAddress ? s : { selectedAddress })),
+  setHoveredAddress: (hoveredAddress) =>
+    set((s) => (s.hoveredAddress === hoveredAddress ? s : { hoveredAddress })),
   setAttachedAddress: (attachedAddress) =>
     set((s) => {
       if (attachedAddress !== null && s.viewMode === "reviews") {
-        return {
-          attachedAddress: null,
-          terminalDrawerOpen: false,
-        };
+        return s.attachedAddress === null && !s.terminalDrawerOpen
+          ? s
+          : { attachedAddress: null, terminalDrawerOpen: false };
       }
-      return {
-        attachedAddress,
-        terminalDrawerOpen: attachedAddress !== null,
-      };
+      const nextOpen = attachedAddress !== null;
+      return s.attachedAddress === attachedAddress && s.terminalDrawerOpen === nextOpen
+        ? s
+        : { attachedAddress, terminalDrawerOpen: nextOpen };
     }),
+  selectCardAndAttach: (patch) =>
+    set((s) => buildSelectCardAndAttachPatch(s, patch) ?? s),
   setTerminalDrawerOpen: (terminalDrawerOpen) =>
     set((s) => {
       if (terminalDrawerOpen && s.viewMode === "reviews") {
@@ -315,7 +329,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
       attachedAddress: null,
       terminalDrawerOpen: false,
     }),
-  setTerminalWidthPx: (terminalWidthPx) => set({ terminalWidthPx }),
+  setTerminalWidthPx: (terminalWidthPx) =>
+    set((s) => (s.terminalWidthPx === terminalWidthPx ? s : { terminalWidthPx })),
   requestTerminalFocus: () =>
     set((s) => ({
       terminalFocusNonce: s.terminalFocusNonce + 1,
@@ -326,7 +341,10 @@ export const useUiStore = create<UiStoreState>((set) => ({
       splitFocusNonce: s.splitFocusNonce + 1,
       focusedTerminalSlot: "split",
     })),
-  setFocusedTerminalSlot: (focusedTerminalSlot) => set({ focusedTerminalSlot }),
+  setFocusedTerminalSlot: (focusedTerminalSlot) =>
+    set((s) =>
+      s.focusedTerminalSlot === focusedTerminalSlot ? s : { focusedTerminalSlot }
+    ),
   setSplitPaneRatio: (ratio) => {
     const clamped = clampSplitPaneRatio(ratio);
     writeStoredSplitRatioDebounced(clamped);
@@ -466,13 +484,19 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   toggleProjectCollapsed: (projectId) =>
     set((s) => ({
-      collapsedProjects: {
-        ...s.collapsedProjects,
-        [projectId]: !s.collapsedProjects[projectId],
-      },
+      collapsedProjects: capRecordEntries(
+        {
+          ...s.collapsedProjects,
+          [projectId]: !s.collapsedProjects[projectId],
+        },
+        100
+      ),
     })),
   toggleIdleCollapsed: () => set((s) => ({ idleCollapsed: !s.idleCollapsed })),
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setCommandPaletteOpen: (commandPaletteOpen) =>
+    set((s) =>
+      s.commandPaletteOpen === commandPaletteOpen ? s : { commandPaletteOpen }
+    ),
   setQuickFileOpen: (quickFileOpen) =>
     set((s) => ({
       quickFileOpen,
@@ -655,9 +679,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
   togglePerfHud: () => set((s) => ({ perfHudOpen: !s.perfHudOpen })),
   openQuickOpen: (mode = "files") =>
     set({ quickOpenInitialMode: mode, quickFileOpen: true, workspaceSearchOpen: false }),
-  setShortcutGuideOpen: (shortcutGuideOpen) => set({ shortcutGuideOpen }),
+  setShortcutGuideOpen: (shortcutGuideOpen) =>
+    set((s) =>
+      s.shortcutGuideOpen === shortcutGuideOpen ? s : { shortcutGuideOpen }
+    ),
   openShortcutGuide: (tab = "code") => set({ shortcutGuideTab: tab, shortcutGuideOpen: true }),
-  setCodeViewerDocked: (codeViewerDocked) => set({ codeViewerDocked }),
+  setCodeViewerDocked: (codeViewerDocked) =>
+    set((s) =>
+      s.codeViewerDocked === codeViewerDocked ? s : { codeViewerDocked }
+    ),
   toggleCodeViewerDocked: () => set((s) => ({ codeViewerDocked: !s.codeViewerDocked })),
   setDocTerminalSplitMode: (docTerminalSplitMode) =>
     set((s) => ({

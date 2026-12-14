@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tracing::warn;
 
 use crate::git::bootstrap::BootstrapConfig;
@@ -254,6 +254,7 @@ pub struct PersistenceStore {
     ui_state: RwLock<PersistedUiState>,
     settings: RwLock<AppSettings>,
     doc_versions: RwLock<HashMap<String, u64>>,
+    ui_save_lock: Mutex<()>,
 }
 
 impl PersistenceStore {
@@ -275,6 +276,7 @@ impl PersistenceStore {
             ui_state: RwLock::new(ui_state),
             settings: RwLock::new(settings),
             doc_versions: RwLock::new(HashMap::new()),
+            ui_save_lock: Mutex::new(()),
         }
     }
 
@@ -399,6 +401,7 @@ impl PersistenceStore {
     }
 
     pub async fn save_ui_state(&self, client: &Arc<HerdrClient>, state: PersistedUiState) {
+        let _save_guard = self.ui_save_lock.lock().await;
         *self.ui_state.write().await = state.clone();
         write_local_json_async(&self.local_dir.join("ui_state.json"), &state).await;
         self.doc_set_cached(client, DOC_UI_STATE_KEY, json!(state))
@@ -411,6 +414,7 @@ impl PersistenceStore {
         norm_worktree_path: String,
         meta: Option<WorktreeCardMeta>,
     ) {
+        let _save_guard = self.ui_save_lock.lock().await;
         let snapshot = {
             let mut guard = self.ui_state.write().await;
             match meta {
@@ -520,8 +524,21 @@ fn read_local_json<T: for<'de> Deserialize<'de>>(path: &PathBuf) -> Option<T> {
 }
 
 async fn write_local_json_async<T: Serialize>(path: &PathBuf, value: &T) {
-    if let Ok(text) = serde_json::to_string_pretty(value) {
-        let _ = tokio::fs::write(path, text).await;
+    let Ok(text) = serde_json::to_string_pretty(value) else {
+        return;
+    };
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("json.tmp.{}.{}", std::process::id(), nanos));
+    if tokio::fs::write(&tmp, &text).await.is_ok() {
+        if tokio::fs::rename(&tmp, path).await.is_err() {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            let _ = tokio::fs::write(path, &text).await;
+        }
+    } else {
+        let _ = tokio::fs::write(path, &text).await;
     }
 }
 

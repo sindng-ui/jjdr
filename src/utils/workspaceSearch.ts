@@ -22,7 +22,7 @@ function escapeRegexLiteral(raw: string): string {
   return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function buildHighlightRegex(
+export function compileWorkspaceHighlightRegex(
   query: string,
   opts: WorkspaceSearchHighlightOptions
 ): RegExp | null {
@@ -40,18 +40,16 @@ function buildHighlightRegex(
 }
 
 /**
- * Split a preview line into matched/unmatched segments for inline highlighting.
- * Bounded segment cap guarantees zero UI freeze even on adversarial patterns.
+ * Splits a preview line using a pre-compiled RegExp (compiled once at list level).
  */
-export function splitHighlightSegments(
+export function splitHighlightSegmentsWithRegex(
   lineText: string,
-  query: string,
-  opts: WorkspaceSearchHighlightOptions
+  re: RegExp | null
 ): WorkspaceHighlightSegment[] {
   if (!lineText) return [{ text: "", matched: false }];
-  const re = buildHighlightRegex(query, opts);
   if (!re) return [{ text: lineText, matched: false }];
 
+  re.lastIndex = 0;
   const segments: WorkspaceHighlightSegment[] = [];
   let lastIndex = 0;
   let count = 0;
@@ -76,4 +74,19 @@ export function splitHighlightSegments(
     segments.push({ text: lineText.slice(lastIndex), matched: false });
   }
   return segments.length > 0 ? segments : [{ text: lineText, matched: false }];
+}
+
+/**
+ * Split a preview line into matched/unmatched segments for inline highlighting.
+ * Bounded segment cap guarantees zero UI freeze even on adversarial patterns.
+ */
+export function splitHighlightSegments(
+  lineText: string,
+  query: string,
+  opts: WorkspaceSearchHighlightOptions
+): WorkspaceHighlightSegment[] {
+  return splitHighlightSegmentsWithRegex(
+    lineText,
+    compileWorkspaceHighlightRegex(query, opts)
+  );
 }

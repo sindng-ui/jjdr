@@ -136,12 +136,36 @@ function computeRunningWorktreeSig(
 
 export const ZenModeView = React.memo(function ZenModeView() {
   const zenModeTab = useUiStore((s) => s.zenModeTab);
+  const dismissedStamps = useUiStore((s) => s.zenDismissedStamps);
   const needsYouSessions = useAppStore((s) => s.computed.byBucket.needs_you);
   const readySessions = useAppStore((s) => s.computed.byBucket.ready);
+
+  // Filter out cards the user explicitly stamped "결재 완료" at the exact same turn/status_ms
+  const visibleNeedsYou = useMemo(
+    () =>
+      needsYouSessions.filter((s) => {
+        const ck = cardKeyForSession(s);
+        return dismissedStamps[ck] !== computeSessionReadyStamp(s);
+      }),
+    [needsYouSessions, dismissedStamps]
+  );
+
+  const visibleReady = useMemo(
+    () =>
+      readySessions.filter((s) => {
+        const ck = cardKeyForSession(s);
+        return dismissedStamps[ck] !== computeSessionReadyStamp(s);
+      }),
+    [readySessions, dismissedStamps]
+  );
+
+  const needsRunningList =
+    zenModeTab === "inbox" &&
+    visibleNeedsYou.length === 0 &&
+    visibleReady.length === 0;
+
   const runningSessions = useAppStore((s) =>
-    zenModeTab === "inbox"
-      ? s.computed.byBucket.running
-      : EMPTY_RUNNING_SESSIONS
+    needsRunningList ? s.computed.byBucket.running : EMPTY_RUNNING_SESSIONS
   );
   const idleCount = useAppStore((s) => s.computed.byBucket.idle.length);
   const dispatchLanesSig = useAppStore((s) =>
@@ -166,7 +190,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
     (s) => s.dismissedAuthoredReviewIds
   );
   const recordZenAcked = useUiStore((s) => s.recordZenAcked);
-  const dismissedStamps = useUiStore((s) => s.zenDismissedStamps);
   const dismissZenCardStamp = useUiStore((s) => s.dismissZenCardStamp);
   const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
@@ -217,6 +240,23 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
   // Store action callbacks for child panels & Zen shortcuts hook
   const animatingRef = useRef(false);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
+    return id;
+  }, []);
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+      animatingRef.current = false;
+    };
+  }, []);
   const pullLiftRef = useRef<HTMLDivElement>(null);
   const handlePullProgress = useCallback((ratio: number) => {
     const el = pullLiftRef.current;
@@ -286,25 +326,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
       return next;
     });
   }, []);
-
-  // Filter out cards the user explicitly stamped "결재 완료" at the exact same turn/status_ms
-  const visibleNeedsYou = useMemo(
-    () =>
-      needsYouSessions.filter((s) => {
-        const ck = cardKeyForSession(s);
-        return dismissedStamps[ck] !== computeSessionReadyStamp(s);
-      }),
-    [needsYouSessions, dismissedStamps]
-  );
-
-  const visibleReady = useMemo(
-    () =>
-      readySessions.filter((s) => {
-        const ck = cardKeyForSession(s);
-        return dismissedStamps[ck] !== computeSessionReadyStamp(s);
-      }),
-    [readySessions, dismissedStamps]
-  );
 
   const actionablePool = useMemo(
     () => [...visibleNeedsYou, ...visibleReady],
@@ -532,7 +553,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
         setDialAngle((a) => a + 180);
       }
       setThumpActive(true);
-      setTimeout(() => setThumpActive(false), 240);
+      scheduleTimeout(() => setThumpActive(false), 240);
       triggerFloat("Last card in queue!", "var(--text-secondary)");
       return;
     }
@@ -555,7 +576,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
       skippedKeys
     );
 
-    setTimeout(() => {
+    scheduleTimeout(() => {
       setExitAnimClass("");
       setSkippedKeys(nextSkippedKeys);
       setLockedCardKey(nextKey);
@@ -572,6 +593,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     sfxEnabled,
     showToast,
     triggerFloat,
+    scheduleTimeout,
   ]);
 
   // Primary Boss Stamp Action (Approve permission or Acknowledge/Clear Ready card)
@@ -619,11 +641,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
     }
     lastLockedSessionRef.current = null;
 
-    setTimeout(() => {
+    scheduleTimeout(() => {
       setThumpActive(false);
       setExitAnimClass(isDeskStamp ? "zen-exit-roll" : "zen-exit-fly-right");
 
-      setTimeout(() => {
+      scheduleTimeout(() => {
         const nextCount = incrementTodayClearedCount();
         setClearedToday(nextCount);
         setStampLabel(null);
@@ -665,6 +687,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
     recordZenAcked,
     showToast,
     triggerFloat,
+    scheduleTimeout,
   ]);
 
   manualNextRef.current = handleManualNext;

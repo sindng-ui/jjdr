@@ -15,42 +15,35 @@ import { TerminalEmptyState } from "./TerminalEmptyState";
 import { SplitShellPane } from "./SplitShellPane";
 import { useXtermSession } from "../../hooks/useXtermSession";
 import { useDrawerWorkspaceSlots } from "../../hooks/useDrawerWorkspaceSlots";
+import { useDrawerResize } from "../../hooks/useDrawerResize";
 import {
   cardKeyForSession,
   countWorktreeLiveShells,
   MAX_SHELLS_PER_WORKTREE,
 } from "../../utils/worktreeSessions";
-import {
-  computeEffectiveMaxRadarNavWidthPx,
-  DEFAULT_RADAR_NAV_WIDTH_PX,
-  DEFAULT_SPLIT_HORIZONTAL_RATIO,
-  DEFAULT_SPLIT_PANE_RATIO,
-  MIN_RADAR_NAV_WIDTH_PX,
-  type SplitDirection,
-} from "../../utils/terminalSplit";
+import type { SplitDirection } from "../../utils/terminalSplit";
 import { normalizePath } from "../../workers/dashboardLogic";
 
 import type { PromptPreset } from "../../types/domain";
 
-const MIN_DRAWER_WIDTH_PX = 360;
-const MAX_DRAWER_RATIO = 0.78;
 const EMPTY_PRESETS: PromptPreset[] = [];
 
+interface AttachedTerminalDrawerProps {
+  hiddenGrace?: boolean;
+}
+
 export const AttachedTerminalDrawer = React.memo(
-  function AttachedTerminalDrawer() {
+  function AttachedTerminalDrawer({
+    hiddenGrace = false,
+  }: AttachedTerminalDrawerProps) {
     const viewMode = useUiStore((s) => s.viewMode);
     const docTerminalSplitMode = useUiStore((s) => s.docTerminalSplitMode);
     const terminalDrawerOpen = useUiStore((s) => s.terminalDrawerOpen);
     const terminalWidthPx = useUiStore((s) => s.terminalWidthPx);
-    const setTerminalWidthPx = useUiStore((s) => s.setTerminalWidthPx);
-    const radarNavWidthPx = useUiStore((s) => s.radarNavWidthPx);
-    const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
     const setTabSplit = useUiStore((s) => s.setTabSplit);
     const clearTabSplit = useUiStore((s) => s.clearTabSplit);
     const splitPaneRatio = useUiStore((s) => s.splitPaneRatio);
-    const setSplitPaneRatio = useUiStore((s) => s.setSplitPaneRatio);
     const splitHorizontalRatio = useUiStore((s) => s.splitHorizontalRatio);
-    const setSplitHorizontalRatio = useUiStore((s) => s.setSplitHorizontalRatio);
     const focusedTerminalSlot = useUiStore((s) => s.focusedTerminalSlot);
     const setFocusedTerminalSlot = useUiStore((s) => s.setFocusedTerminalSlot);
     const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
@@ -80,23 +73,12 @@ export const AttachedTerminalDrawer = React.memo(
     } = useDrawerWorkspaceSlots();
 
     const isHorizontalSplit = activeSplitDirection === "horizontal";
-    const activeSplitRatio = isHorizontalSplit
-      ? splitHorizontalRatio
-      : splitPaneRatio;
 
     const drawerRef = useRef<HTMLElement>(null);
     const bodyRef = useRef<HTMLDivElement>(null);
+    const primaryPaneRef = useRef<HTMLDivElement>(null);
     const primaryContainerRef = useRef<HTMLDivElement>(null);
     const [spawningShell, setSpawningShell] = useState(false);
-    const [resizingWidth, setResizingWidth] = useState(false);
-    const [resizingSplit, setResizingSplit] = useState(false);
-    const activeDragCleanupRef = useRef<(() => void) | null>(null);
-
-    useEffect(() => {
-      return () => {
-        activeDragCleanupRef.current?.();
-      };
-    }, []);
 
     const handleFocusPrimary = useCallback(() => {
       setFocusedTerminalSlot("primary");
@@ -109,6 +91,8 @@ export const AttachedTerminalDrawer = React.memo(
     const {
       statusText,
       rendererMode,
+      isStage1Truncated,
+      loadFullHistory,
       fitNow,
       focusNow,
       forceRefresh,
@@ -116,11 +100,29 @@ export const AttachedTerminalDrawer = React.memo(
     } = useXtermSession(primaryContainerRef, primaryStreamAddr, {
         keepExisting: true,
         slot: "primary",
-        autoFocusOnAttach: focusedTerminalSlot !== "split" && !docTerminalSplitMode,
+        hiddenGrace,
+        autoFocusOnAttach:
+          !hiddenGrace && focusedTerminalSlot !== "split" && !docTerminalSplitMode,
         onFocused: handleFocusPrimary,
       });
 
     const isRadarMode = viewMode === "radar" && !docTerminalSplitMode;
+
+    const {
+      resizingWidth,
+      resizingSplit,
+      handleStartResizeWidth,
+      handleResetWidth,
+      handleStartResizeSplit,
+      handleResetSplitRatio,
+    } = useDrawerResize({
+      drawerRef,
+      bodyRef,
+      primaryPaneRef,
+      isRadarMode,
+      isHorizontalSplit,
+      fitNow,
+    });
 
     // Re-fit primary XTerm cleanly after split/drawer visibility transitions
     // (ResizeObserver inside useXtermSession handles smooth width/ratio drags without timer churn)
@@ -153,181 +155,6 @@ export const AttachedTerminalDrawer = React.memo(
         setFocusedTerminalSlot("primary");
       }
     }, [activeSplitOpen, focusedTerminalSlot, setFocusedTerminalSlot]);
-
-    // Drag-to-resize left edge (in Radar: adjusts shared left nav width; in Queue/Zen: adjusts drawer width)
-    const handleStartResizeWidth = useCallback(
-      (e: React.PointerEvent<HTMLDivElement>) => {
-        e.preventDefault();
-        activeDragCleanupRef.current?.();
-        const sectionEl = drawerRef.current;
-        if (!sectionEl) return;
-        // Skip display:contents wrappers (e.g. App's grace keep-alive container) whose clientWidth is 0
-        let containerEl: HTMLElement | null = sectionEl.parentElement;
-        while (containerEl && containerEl.clientWidth === 0) {
-          containerEl = containerEl.parentElement;
-        }
-        if (!containerEl) return;
-
-        const startX = e.clientX;
-        const startNavWidth = radarNavWidthPx;
-        const startDrawerWidth = sectionEl.getBoundingClientRect().width;
-        const maxDrawerWidth = Math.max(
-          MIN_DRAWER_WIDTH_PX,
-          Math.floor(containerEl.clientWidth * MAX_DRAWER_RATIO)
-        );
-
-        setResizingWidth(true);
-        document.body.style.cursor = "col-resize";
-        document.body.style.userSelect = "none";
-
-        let rafId: number | null = null;
-        let latestValue = isRadarMode ? startNavWidth : startDrawerWidth;
-
-        const onPointerMove = (moveEv: PointerEvent) => {
-          const deltaX = moveEv.clientX - startX;
-          if (isRadarMode) {
-            const maxNav = computeEffectiveMaxRadarNavWidthPx(containerEl.clientWidth);
-            latestValue = Math.max(MIN_RADAR_NAV_WIDTH_PX, Math.min(maxNav, Math.round(startNavWidth + deltaX)));
-          } else {
-            latestValue = Math.round(
-              Math.max(
-                MIN_DRAWER_WIDTH_PX,
-                Math.min(maxDrawerWidth, startDrawerWidth - deltaX)
-              )
-            );
-          }
-          if (rafId === null) {
-            rafId = requestAnimationFrame(() => {
-              rafId = null;
-              if (isRadarMode) {
-                setRadarNavWidthPx(latestValue);
-              } else {
-                setTerminalWidthPx(latestValue);
-              }
-            });
-          }
-        };
-
-        const onPointerUp = () => {
-          activeDragCleanupRef.current = null;
-          if (rafId !== null) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-          }
-          if (isRadarMode) {
-            setRadarNavWidthPx(latestValue);
-          } else {
-            setTerminalWidthPx(latestValue);
-          }
-          setResizingWidth(false);
-          document.body.style.cursor = "";
-          document.body.style.userSelect = "";
-          window.removeEventListener("pointermove", onPointerMove);
-          window.removeEventListener("pointerup", onPointerUp);
-          window.removeEventListener("pointercancel", onPointerUp);
-          window.removeEventListener("blur", onPointerUp);
-          requestAnimationFrame(() => fitNow());
-        };
-
-        activeDragCleanupRef.current = onPointerUp;
-        window.addEventListener("pointermove", onPointerMove);
-        window.addEventListener("pointerup", onPointerUp);
-        window.addEventListener("pointercancel", onPointerUp);
-        window.addEventListener("blur", onPointerUp);
-      },
-      [
-        isRadarMode,
-        radarNavWidthPx,
-        setRadarNavWidthPx,
-        setTerminalWidthPx,
-        fitNow,
-      ]
-    );
-
-    const handleResetWidth = useCallback(() => {
-      if (isRadarMode) {
-        setRadarNavWidthPx(DEFAULT_RADAR_NAV_WIDTH_PX);
-      } else {
-        setTerminalWidthPx(null);
-      }
-      requestAnimationFrame(() => fitNow());
-    }, [isRadarMode, setRadarNavWidthPx, setTerminalWidthPx, fitNow]);
-
-    // Drag-to-resize divider between Primary AI and companion Shell (vertical or horizontal)
-    const handleStartResizeSplit = useCallback(
-      (e: React.PointerEvent<HTMLDivElement>) => {
-        e.preventDefault();
-        activeDragCleanupRef.current?.();
-        const bodyEl = bodyRef.current;
-        if (!bodyEl) return;
-
-        const rect = bodyEl.getBoundingClientRect();
-        const horiz = isHorizontalSplit;
-        const axisSpan = horiz ? rect.width : rect.height;
-        if (axisSpan < 160) return;
-
-        const applyRatio = horiz ? setSplitHorizontalRatio : setSplitPaneRatio;
-        let latestRatio = horiz ? splitHorizontalRatio : splitPaneRatio;
-
-        setResizingSplit(true);
-        document.body.style.cursor = horiz ? "col-resize" : "row-resize";
-        document.body.style.userSelect = "none";
-
-        let rafId: number | null = null;
-
-        const onPointerMove = (moveEv: PointerEvent) => {
-          latestRatio = horiz
-            ? (moveEv.clientX - rect.left) / rect.width
-            : (moveEv.clientY - rect.top) / rect.height;
-          if (rafId === null) {
-            rafId = requestAnimationFrame(() => {
-              rafId = null;
-              applyRatio(latestRatio);
-            });
-          }
-        };
-
-        const onPointerUp = () => {
-          activeDragCleanupRef.current = null;
-          if (rafId !== null) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-          }
-          applyRatio(latestRatio);
-          setResizingSplit(false);
-          document.body.style.cursor = "";
-          document.body.style.userSelect = "";
-          window.removeEventListener("pointermove", onPointerMove);
-          window.removeEventListener("pointerup", onPointerUp);
-          window.removeEventListener("pointercancel", onPointerUp);
-          window.removeEventListener("blur", onPointerUp);
-          requestAnimationFrame(() => fitNow());
-        };
-
-        activeDragCleanupRef.current = onPointerUp;
-        window.addEventListener("pointermove", onPointerMove);
-        window.addEventListener("pointerup", onPointerUp);
-        window.addEventListener("pointercancel", onPointerUp);
-        window.addEventListener("blur", onPointerUp);
-      },
-      [
-        isHorizontalSplit,
-        splitPaneRatio,
-        splitHorizontalRatio,
-        setSplitPaneRatio,
-        setSplitHorizontalRatio,
-        fitNow,
-      ]
-    );
-
-    const handleResetSplitRatio = useCallback(() => {
-      if (isHorizontalSplit) {
-        setSplitHorizontalRatio(DEFAULT_SPLIT_HORIZONTAL_RATIO);
-      } else {
-        setSplitPaneRatio(DEFAULT_SPLIT_PANE_RATIO);
-      }
-      requestAnimationFrame(() => fitNow());
-    }, [isHorizontalSplit, setSplitHorizontalRatio, setSplitPaneRatio, fitNow]);
 
     const handleSelectTab = useCallback(
       (primaryAddr: string) => {
@@ -683,7 +510,9 @@ export const AttachedTerminalDrawer = React.memo(
       if (primaryStreamAddr) clearTabSplit(primaryStreamAddr);
     }, [clearTabSplit, primaryStreamAddr]);
 
-    if (!terminalDrawerOpen && !attachedAddress && !docTerminalSplitMode) return null;
+    if (!hiddenGrace && !terminalDrawerOpen && !attachedAddress && !docTerminalSplitMode) {
+      return null;
+    }
 
     const canSpawnInWorktree = Boolean(session?.projectId && session.worktreePath);
 
@@ -738,6 +567,8 @@ export const AttachedTerminalDrawer = React.memo(
             statusText={statusText}
             rendererMode={rendererMode}
             isRadarMode={isRadarMode}
+            isStage1Truncated={isStage1Truncated}
+            onLoadFullHistory={primaryStreamAddr ? loadFullHistory : undefined}
             onForceRefresh={primaryStreamAddr ? forceRefresh : undefined}
             onOpenDiff={handleOpenDiff}
             onPopout={handlePopout}
@@ -781,6 +612,7 @@ export const AttachedTerminalDrawer = React.memo(
           >
             {/* Primary XTerm slot stays mounted while drawer stays open for 0ms WebGL reuse */}
             <div
+              ref={primaryPaneRef}
               onMouseDown={handleFocusPrimary}
               style={
                 primaryStreamAddr && activeSplitOpen
@@ -874,7 +706,6 @@ export const AttachedTerminalDrawer = React.memo(
                   direction={activeSplitDirection}
                   isFocused={focusedTerminalSlot === "split"}
                   label={activeSplitShell.agentLabel || "PowerShell"}
-                  ratioKey={activeSplitRatio}
                   onFocusSlot={handleFocusSplit}
                   onHideSplit={handleHideSplit}
                   onCloseShell={handleCloseSplitShellVoid}

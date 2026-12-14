@@ -67,6 +67,8 @@ interface AppStoreState {
   settings: AppSettings;
   ackTurns: Record<string, number>;
   ackedSnapshots: Record<string, AckedSessionSnapshot>;
+  /** Incremented only on explicit user acknowledgements (never on automatic working-state prunes). */
+  manualAckSeq: number;
   queuedPrompts: Record<string, string[]>;
   lastAgentByWorktree: Record<string, string[]>;
   worktreeMeta: Record<string, WorktreeCardMeta>;
@@ -158,6 +160,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   ackTurns: {},
   ackedSnapshots: {},
+  manualAckSeq: 0,
   queuedPrompts: {},
   lastAgentByWorktree: {},
   worktreeMeta: {},
@@ -295,7 +298,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           }
           const lastScanAt = lastMissionScanAtByAddr.get(addr) ?? 0;
           if (
-            term.status?.state === "working" &&
             lastScanAt > 0 &&
             now - lastScanAt < MISSION_PREVIEW_SCAN_THROTTLE_MS
           ) {
@@ -673,6 +675,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         { ...state.ackTurns, [address]: Math.max(state.ackTurns[address] ?? 0, turn) },
         300
       ),
+      manualAckSeq: state.manualAckSeq + 1,
     })),
 
   acknowledgeSession: (address, turn, digest) =>
@@ -691,6 +694,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         },
         300
       ),
+      manualAckSeq: state.manualAckSeq + 1,
     })),
 
   clearAckedSnapshot: (address) =>

@@ -1,6 +1,7 @@
 import React from "react";
 import { Sparkles, Terminal } from "lucide-react";
-import type { DashboardWorkerResult, EnrichedSession } from "../../types/domain";
+import type { EnrichedSession } from "../../types/domain";
+import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { formatElapsed, shortPath } from "../../utils/format";
 
@@ -88,14 +89,13 @@ export const RadarExternalGlance = React.memo(function RadarExternalGlance({
 });
 
 interface RadarFleetOverviewProps {
-  globalCounts: DashboardWorkerResult["globalCounts"];
   mergedWorktrees: MergedWorktreeCandidate[];
 }
 
 export const RadarFleetOverview = React.memo(function RadarFleetOverview({
-  globalCounts,
   mergedWorktrees,
 }: RadarFleetOverviewProps) {
+  const globalCounts = useAppStore((s) => s.computed.globalCounts);
   const setTeardownTarget = useUiStore((s) => s.setTeardownTarget);
 
   return (

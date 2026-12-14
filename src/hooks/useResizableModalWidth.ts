@@ -50,14 +50,19 @@ function writeStoredWidth(width: number | null) {
 
 /**
  * Shared drag-to-resize modal width hook for built-in Markdown & Code viewers.
- * Persists user-chosen width to localStorage and clamps gracefully on window resize.
+ * Updates `targetElRef.current.style.width` directly via rAF during drag (0 React re-renders),
+ * committing width state & localStorage once on `pointerup`.
  */
-export function useResizableModalWidth() {
+export function useResizableModalWidth(
+  targetElRef?: React.RefObject<HTMLElement | null>
+) {
   const [widthPx, setWidthPx] = useState<number>(
     () => readStoredWidth() ?? computeDefaultWidth()
   );
   const [resizing, setResizing] = useState(false);
   const activeCleanupRef = useRef<(() => void) | null>(null);
+  const widthRef = useRef(widthPx);
+  widthRef.current = widthPx;
 
   useEffect(() => {
     const onWindowResize = () => {
@@ -77,7 +82,7 @@ export function useResizableModalWidth() {
       activeCleanupRef.current?.();
 
       const startX = e.clientX;
-      const startWidth = widthPx;
+      const startWidth = widthRef.current;
       let latest = startWidth;
       let rafId: number | null = null;
 
@@ -93,7 +98,12 @@ export function useResizableModalWidth() {
         if (rafId === null) {
           rafId = requestAnimationFrame(() => {
             rafId = null;
-            setWidthPx(latest);
+            const el = targetElRef?.current;
+            if (el) {
+              el.style.width = `${latest}px`;
+            } else {
+              setWidthPx(latest);
+            }
           });
         }
       };
@@ -121,7 +131,7 @@ export function useResizableModalWidth() {
       window.addEventListener("pointercancel", onUp);
       window.addEventListener("blur", onUp);
     },
-    [widthPx]
+    [targetElRef]
   );
 
   const resetWidth = useCallback(() => {

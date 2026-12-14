@@ -1,10 +1,7 @@
 import React, { useMemo } from "react";
 import { Code2, ExternalLink } from "lucide-react";
 import type { WorkspaceTextMatch } from "../../../types/domain";
-import {
-  splitHighlightSegments,
-  type WorkspaceSearchHighlightOptions,
-} from "../../../utils/workspaceSearch";
+import { splitHighlightSegmentsWithRegex } from "../../../utils/workspaceSearch";
 
 interface WorkspaceSearchRowProps {
   match: WorkspaceTextMatch;
@@ -12,8 +9,7 @@ interface WorkspaceSearchRowProps {
   isActive: boolean;
   size: number;
   start: number;
-  query: string;
-  searchOpts: WorkspaceSearchHighlightOptions;
+  highlightRegex: RegExp | null;
   onHover: (idx: number) => void;
   onOpen: (match: WorkspaceTextMatch, isShift: boolean) => void;
   onOpenVsCode: (match: WorkspaceTextMatch) => void;
@@ -25,15 +21,14 @@ export const WorkspaceSearchRow = React.memo(function WorkspaceSearchRow({
   isActive,
   size,
   start,
-  query,
-  searchOpts,
+  highlightRegex,
   onHover,
   onOpen,
   onOpenVsCode,
 }: WorkspaceSearchRowProps) {
   const segments = useMemo(
-    () => splitHighlightSegments(match.line_text, query, searchOpts),
-    [match.line_text, query, searchOpts]
+    () => splitHighlightSegmentsWithRegex(match.line_text, highlightRegex),
+    [match.line_text, highlightRegex]
   );
 
   return (

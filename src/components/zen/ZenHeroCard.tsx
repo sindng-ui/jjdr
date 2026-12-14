@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import { Check, FileDiff, FileText, GitMerge, Home, Trash2, Users } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import type { ZenCardStyle } from "../../utils/zenQueue";
@@ -146,6 +146,15 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const sheenRef = useRef<HTMLDivElement>(null);
   const tiltRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tiltRafRef.current !== null) {
+        cancelAnimationFrame(tiltRafRef.current);
+        tiltRafRef.current = null;
+      }
+    };
+  }, []);
 
   const { terminal, worktree, bucket } = session;
   const isApproval = isPermissionApprovalPending(terminal);

@@ -26,6 +26,7 @@ export type BlockingModalState = Pick<
   shortcutGuideOpen?: UiStoreState["shortcutGuideOpen"];
   codeViewerDocked?: UiStoreState["codeViewerDocked"];
   docTerminalSplitMode?: UiStoreState["docTerminalSplitMode"];
+  batchTeardownTargets?: UiStoreState["batchTeardownTargets"];
 };
 
 /**
@@ -48,6 +49,7 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.editWorktreeTarget ||
       ui.launchTarget ||
       ui.teardownTarget ||
+      (ui.batchTeardownTargets && ui.batchTeardownTargets.length > 0) ||
       ui.diffTarget ||
       (!ui.docTerminalSplitMode && ui.markdownViewerTarget) ||
       (!ui.docTerminalSplitMode && ui.codeViewerTarget && !ui.codeViewerDocked) ||

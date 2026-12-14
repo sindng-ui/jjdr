@@ -292,12 +292,14 @@ pub fn spawn_herdr_supervisor(
                         .await;
                     store.clear_doc_versions().await;
                     *hub_sup.full_sync_pending.write().await = true;
+                    hub_sup.notify_dirty();
                 }
                 Err(err) => {
                     warn!("herdr connect attempt failed: {}", err);
                     permanent_err = matches!(err, HerdrError::HcNotFound)
                         || matches!(&err, HerdrError::Protocol(msg) if msg.contains("os error 5") || msg.contains("elevated"));
                     *hub_sup.full_sync_pending.write().await = true;
+                    hub_sup.notify_dirty();
                     hub_sup.mark_reconnect_attempt();
                 }
             }
@@ -366,6 +368,9 @@ async fn run_subscribe_session(
                 }
                 if read_pos > 0 {
                     line_buf.drain(..read_pos);
+                    if line_buf.is_empty() && line_buf.capacity() > 262_144 {
+                        line_buf.shrink_to(16_384);
+                    }
                 }
 
                 if uncredited_bytes >= 4096 {

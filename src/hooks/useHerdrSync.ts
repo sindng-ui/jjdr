@@ -446,8 +446,13 @@ export function useHerdrSync() {
       else fn();
     });
 
-    void listenTeamWorktreesDirty(() => {
+    let lastTeamDirtyMs = 0;
+    let teamDirtyTimer: ReturnType<typeof setTimeout> | null = null;
+    const TEAM_DIRTY_COOLDOWN_MS = 5_000;
+
+    const runTeamDirtyRefresh = () => {
       if (!active) return;
+      lastTeamDirtyMs = Date.now();
       void Promise.all([
         listAllWorktrees().catch(() => null),
         loadPersistedBundle().catch(() => null),
@@ -462,6 +467,23 @@ export function useHerdrSync() {
           app.mergeWorktreeMeta(bundle.ui_state.worktree_meta);
         }
       });
+    };
+
+    void listenTeamWorktreesDirty(() => {
+      if (!active) return;
+      const elapsed = Date.now() - lastTeamDirtyMs;
+      if (elapsed >= TEAM_DIRTY_COOLDOWN_MS) {
+        if (teamDirtyTimer !== null) {
+          clearTimeout(teamDirtyTimer);
+          teamDirtyTimer = null;
+        }
+        runTeamDirtyRefresh();
+      } else if (teamDirtyTimer === null) {
+        teamDirtyTimer = setTimeout(() => {
+          teamDirtyTimer = null;
+          runTeamDirtyRefresh();
+        }, TEAM_DIRTY_COOLDOWN_MS - elapsed);
+      }
     }).then((fn) => {
       if (active) unlistenDirty = fn;
       else fn();
@@ -469,6 +491,7 @@ export function useHerdrSync() {
 
     return () => {
       active = false;
+      if (teamDirtyTimer !== null) clearTimeout(teamDirtyTimer);
       if (unlistenTeam) unlistenTeam();
       if (unlistenAuthored) unlistenAuthored();
       if (unlistenMyOpenPrs) unlistenMyOpenPrs();
@@ -477,14 +500,28 @@ export function useHerdrSync() {
     };
   }, []);
 
-  // 4. Keep system tray summary in sync with global (unfiltered) counts via imperative subscribe (0 re-renders)
+  // 4. Keep system tray summary in sync with global (unfiltered) counts via throttled imperative subscribe (0 re-renders)
   useEffect(() => {
+    const TRAY_THROTTLE_MS = 500;
     let prev = useAppStore.getState().computed.globalCounts;
-    const syncTray = (counts: typeof prev) => {
-      void updateTraySummary(counts.needsYou, counts.ready, counts.running).catch(() => {});
+    let lastSentAt = 0;
+    let trayTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushTray = () => {
+      if (trayTimer !== null) {
+        clearTimeout(trayTimer);
+        trayTimer = null;
+      }
+      lastSentAt = Date.now();
+      const latest = useAppStore.getState().computed.globalCounts;
+      prev = latest;
+      void updateTraySummary(
+        latest.needsYou,
+        latest.ready,
+        latest.running
+      ).catch(() => {});
     };
-    syncTray(prev);
-    return useAppStore.subscribe((state) => {
+    flushTray();
+    const unsub = useAppStore.subscribe((state) => {
       const next = state.computed.globalCounts;
       if (
         next.needsYou !== prev.needsYou ||
@@ -492,9 +529,18 @@ export function useHerdrSync() {
         next.running !== prev.running
       ) {
         prev = next;
-        syncTray(next);
+        const elapsed = Date.now() - lastSentAt;
+        if (elapsed >= TRAY_THROTTLE_MS) {
+          flushTray();
+        } else if (trayTimer === null) {
+          trayTimer = setTimeout(flushTray, TRAY_THROTTLE_MS - elapsed);
+        }
       }
     });
+    return () => {
+      if (trayTimer !== null) clearTimeout(trayTimer);
+      unsub();
+    };
   }, []);
 
   // 4b. Track foreground/background state & overlay interaction events
@@ -505,7 +551,7 @@ export function useHerdrSync() {
 
     let bgDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const markBg = (inBg: boolean) => {
+    const markBg = (inBg: boolean, forceFromNative = false) => {
       if (!active) return;
       if (bgDebounceTimer) {
         clearTimeout(bgDebounceTimer);
@@ -518,6 +564,13 @@ export function useHerdrSync() {
           worktreesDirtyWhileBgRef.current = false;
           scheduleWorktreesRefreshRef.current?.();
         }
+        return;
+      }
+      // Authoritative OS events (Display OFF / Session Lock / native focus-loss)
+      // must bypass `document.hasFocus()` which remains true while the monitor is off.
+      if (forceFromNative) {
+        isMainInBackgroundRef.current = true;
+        useUiStore.getState().setMainInBackground(true);
         return;
       }
       // Small debounce prevents false notifications during brief internal focus flickers
@@ -578,7 +631,7 @@ export function useHerdrSync() {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     void Promise.all([
-      listenMainBgChanged((inBg) => markBg(inBg)),
+      listenMainBgChanged((inBg) => markBg(inBg, true)),
       listenAutoApproveStatus((st) => {
         useUiStore.getState().setAutoApproveStatus(st);
       }),

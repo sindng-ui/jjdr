@@ -71,7 +71,9 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
     (s) => s.settings.symbol_index_enabled ?? false
   );
 
-  const { widthPx, resizing, startResize, resetWidth } = useResizableModalWidth();
+  const modalContainerRef = useRef<HTMLDivElement>(null);
+  const { widthPx, resizing, startResize, resetWidth } =
+    useResizableModalWidth(modalContainerRef);
   const navHistory = useCodeNavigationHistory();
   const { reset: resetNavHistory } = navHistory;
   const {
@@ -79,13 +81,16 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
     setTabs,
     openOrFocusTab,
     updateTabLine,
-    getCachedContent,
+    getCachedEntry,
     putCachedContent,
+    putCachedOutline,
+    putCachedGutter,
     invalidateCachedContent,
     resetTabs,
   } = useCodeViewerTabs();
 
   const [fileData, setFileData] = useState<TextFileContent | null>(null);
+  const [lines, setLines] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wordWrap, setWordWrap] = useState(false);
@@ -101,7 +106,6 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
   const scrollToRowIndex = useCallback((idx: number) => {
     bodyRef.current?.scrollToIndex(idx, { align: "center" });
   }, []);
-  const modalContainerRef = useRef<HTMLDivElement>(null);
   const fileReqGenRef = useRef(0);
   const appliedInitialJumpRef = useRef<string | null>(null);
   const targetRef = useRef(target);
@@ -137,11 +141,6 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
   );
   const isCppFile = Boolean(target && CPP_EXT_RE.test(target.relativePath));
 
-  const lines = useMemo(() => {
-    if (!fileData || fileData.is_binary) return [];
-    return fileData.content.replace(/\r\n/g, "\n").split("\n");
-  }, [fileData]);
-
   const {
     findOpen,
     setFindOpen,
@@ -168,10 +167,11 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
     async (absPath: string, forceReload = false, reqGen?: number) => {
       const gen = reqGen ?? ++fileReqGenRef.current;
       if (!forceReload) {
-        const cached = getCachedContent(absPath);
+        const cached = getCachedEntry(absPath);
         if (cached) {
           if (gen !== fileReqGenRef.current) return;
-          setFileData(cached);
+          setFileData(cached.data);
+          setLines(cached.lines);
           setError(null);
           setLoading(false);
           lastLoadedPathRef.current = absPath;
@@ -185,20 +185,22 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
       try {
         const data = await readTextFile(absPath);
         if (gen !== fileReqGenRef.current) return;
-        putCachedContent(absPath, data);
-        setFileData(data);
+        const entry = putCachedContent(absPath, data);
+        setFileData(entry.data);
+        setLines(entry.lines);
         lastLoadedPathRef.current = absPath;
       } catch (err) {
         if (gen !== fileReqGenRef.current) return;
         setError(String(err));
         setFileData(null);
+        setLines([]);
       } finally {
         if (gen === fileReqGenRef.current) {
           setLoading(false);
         }
       }
     },
-    [getCachedContent, invalidateCachedContent, putCachedContent]
+    [getCachedEntry, invalidateCachedContent, putCachedContent]
   );
 
   // Invalidate any in-flight file/outline/gutter requests on unmount
@@ -208,12 +210,38 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
     };
   }, []);
 
+  const loadSidecars = useCallback(
+    (absPath: string, relPath: string, rootPath: string, gen: number, force = false) => {
+      const cached = force ? null : getCachedEntry(absPath);
+      if (cached?.outline !== undefined) {
+        setOutlineSymbols(cached.outline);
+        setOutlineLoading(false);
+      } else {
+        setOutlineSymbols([]);
+        setOutlineLoading(true);
+        void getFileSymbolOutline(absPath, relPath)
+          .then((syms) => { putCachedOutline(absPath, syms); if (gen === fileReqGenRef.current) setOutlineSymbols(syms); })
+          .catch(() => { if (gen === fileReqGenRef.current) setOutlineSymbols([]); })
+          .finally(() => { if (gen === fileReqGenRef.current) setOutlineLoading(false); });
+      }
+      if (cached?.gutter !== undefined) {
+        setDiffGutter(cached.gutter);
+      } else {
+        void getFileDiffGutter(rootPath, relPath)
+          .then((g) => { putCachedGutter(absPath, g); if (gen === fileReqGenRef.current) setDiffGutter(g); })
+          .catch(() => { if (gen === fileReqGenRef.current) setDiffGutter(null); });
+      }
+    },
+    [getCachedEntry, putCachedOutline, putCachedGutter]
+  );
+
   // Sync target -> tabs, file content, outline, and git diff gutter
   useEffect(() => {
     if (!target) {
       fileReqGenRef.current += 1;
       appliedInitialJumpRef.current = null;
       setFileData(null);
+      setLines([]);
       lastLoadedPathRef.current = null;
       resetFind();
       setGotoOpen(false);
@@ -232,38 +260,14 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
     if (lastLoadedPathRef.current !== target.absolutePath) {
       const gen = ++fileReqGenRef.current;
       appliedInitialJumpRef.current = null;
-      setOutlineSymbols([]);
       setSelectedWord(null);
       cancelHover();
       void loadFile(target.absolutePath, false, gen);
-      setOutlineLoading(true);
-      void getFileSymbolOutline(target.absolutePath, target.relativePath)
-        .then((syms) => {
-          if (gen === fileReqGenRef.current) setOutlineSymbols(syms);
-        })
-        .catch(() => {
-          if (gen === fileReqGenRef.current) setOutlineSymbols([]);
-        })
-        .finally(() => {
-          if (gen === fileReqGenRef.current) setOutlineLoading(false);
-        });
-      void getFileDiffGutter(target.rootPath, target.relativePath)
-        .then((g) => {
-          if (gen === fileReqGenRef.current) setDiffGutter(g);
-        })
-        .catch(() => {
-          if (gen === fileReqGenRef.current) setDiffGutter(null);
-        });
+      loadSidecars(target.absolutePath, target.relativePath, target.rootPath, gen);
     }
   }, [
-    target,
-    loadFile,
-    openOrFocusTab,
-    resetNavHistory,
-    resetTabs,
-    resetAnalysis,
-    resetFind,
-    cancelHover,
+    target, loadFile, loadSidecars, openOrFocusTab,
+    resetNavHistory, resetTabs, resetAnalysis, resetFind, cancelHover,
   ]);
 
   // Subscribe to symbol index status
@@ -609,8 +613,11 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
   );
   const handleReload = useCallback(() => {
     const cur = targetRef.current;
-    if (cur) void loadFile(cur.absolutePath, true);
-  }, [loadFile]);
+    if (!cur) return;
+    const gen = ++fileReqGenRef.current;
+    void loadFile(cur.absolutePath, true, gen);
+    loadSidecars(cur.absolutePath, cur.relativePath, cur.rootPath, gen, true);
+  }, [loadFile, loadSidecars]);
   const handleCopyAll = useCallback(() => {
     const fd = fileDataRef.current;
     if (!fd) return;

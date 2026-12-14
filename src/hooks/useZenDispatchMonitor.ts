@@ -13,6 +13,9 @@ import {
 } from "../utils/zenDispatch";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 
+const EMPTY_TERMINALS: Record<string, TerminalInfo> = {};
+const EMPTY_PREVIEWS: Record<string, TerminalPreview> = {};
+
 interface UseZenDispatchMonitorParams {
   step: ZenDispatchStep;
   hasHiringState: boolean;
@@ -62,6 +65,7 @@ export function useZenDispatchMonitor({
 
   const terminals = useAppStore(
     useShallow((s) => {
+      if (watchedAddrs.length === 0) return EMPTY_TERMINALS;
       const picked: Record<string, TerminalInfo> = {};
       for (const addr of watchedAddrs) {
         const term = s.terminals[addr];
@@ -73,6 +77,7 @@ export function useZenDispatchMonitor({
 
   const previews = useAppStore(
     useShallow((s) => {
+      if (watchedAddrs.length === 0) return EMPTY_PREVIEWS;
       const picked: Record<string, TerminalPreview> = {};
       for (const addr of watchedAddrs) {
         const prev = s.previews[addr];

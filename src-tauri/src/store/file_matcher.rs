@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use regex::{Regex, RegexBuilder};
 use serde::Serialize;
 
-use crate::git::inspect::run_git;
+use crate::git::inspect::run_git_with_semaphore;
 
 pub const MAX_FILES_PER_PROJECT: usize = 30_000;
 
@@ -26,13 +26,14 @@ pub struct FileSearchResult {
 
 pub async fn scan_directory_files(root_path: &str) -> Result<Vec<String>, String> {
     let root = PathBuf::from(root_path);
-    if !root.exists() {
+    if !tokio::fs::try_exists(&root).await.unwrap_or(false) {
         return Err(format!("Directory does not exist: {}", root_path));
     }
 
-    if let Ok(out) = run_git(
+    if let Ok(out) = run_git_with_semaphore(
         &root,
         &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        std::time::Duration::from_secs(15),
     )
     .await
     {
@@ -324,13 +325,13 @@ fn score_glob_tokens(path: &str, tokens: &[CompiledToken]) -> Option<i32> {
 
 pub fn score_and_collect(
     base_files: &[String],
-    delta: Option<&(Vec<String>, HashSet<String>)>,
+    delta: Option<(&[String], &HashSet<String>)>,
     query: &str,
     limit: usize,
     use_regex: bool,
 ) -> MatchCollection {
     let removed_opt = delta.map(|(_, r)| r);
-    let added_slice: &[String] = delta.map(|(a, _)| a.as_slice()).unwrap_or(&[]);
+    let added_slice: &[String] = delta.map(|(a, _)| a).unwrap_or(&[]);
 
     let total_indexed = base_files
         .len()
@@ -515,9 +516,8 @@ mod tests {
         ];
         let mut removed = HashSet::new();
         removed.insert("src/old.ts".to_string());
-        let delta = (vec!["docs/guide.md".to_string()], removed);
-
-        let res = score_and_collect(&base, Some(&delta), "md", 20, false);
+        let added = vec!["docs/guide.md".to_string()];
+        let res = score_and_collect(&base, Some((&added, &removed)), "md", 20, false);
         assert_eq!(res.total_indexed, 3);
         assert_eq!(res.match_mode, "fuzzy");
         let paths: Vec<&str> = res.matches.iter().map(|m| m.path.as_str()).collect();

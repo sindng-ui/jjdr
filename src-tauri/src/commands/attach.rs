@@ -22,6 +22,7 @@ pub const TERM_CLOSED_EVENT: &str = "jjdr:term-closed";
 pub const ATTACH_HISTORY_LINES: u32 = DEFAULT_TERMINAL_ATTACH_HISTORY_LINES;
 const INITIAL_BURST_CHUNK_LIMIT: usize = 262_144;
 const STEADY_STREAM_CHUNK_LIMIT: usize = 16_384;
+const INITIAL_BURST_FLUSH_MS: u64 = 12;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TermClosedEvent {
@@ -38,15 +39,22 @@ pub async fn attach_terminal(
     rows: u16,
     keep_existing: Option<bool>,
     reset_stream: Option<bool>,
+    slot: Option<String>,
+    prev_channel: Option<u32>,
+    history_lines_override: Option<u32>,
     on_data: Channel<InvokeResponseBody>,
 ) -> Result<AttachResult, String> {
+    let is_split = matches!(slot.as_deref(), Some("split"));
     let my_gen = state.attach.next_generation();
+    let my_slot_gen = state.attach.next_slot_generation(is_split);
     let stream_client = state.stream_herdr.clone();
     let should_reset_stream = reset_stream.unwrap_or(false);
 
     if should_reset_stream {
         state.attach.detach_all(&stream_client).await;
         stream_client.disconnect().await;
+    } else if let Some(old_ch) = prev_channel {
+        state.attach.detach(&stream_client, old_ch).await;
     } else if !keep_existing.unwrap_or(false) {
         state.attach.detach_all_background(&stream_client).await;
     }
@@ -63,13 +71,17 @@ pub async fn attach_terminal(
         .get_settings()
         .await
         .terminal_attach_history_lines;
-    let history_lines = if configured_history == 0 {
+    let clamped_history = if configured_history == 0 {
         ATTACH_HISTORY_LINES
     } else {
         configured_history.clamp(
             MIN_TERMINAL_ATTACH_HISTORY_LINES,
             MAX_TERMINAL_ATTACH_HISTORY_LINES,
         )
+    };
+    let history_lines = match history_lines_override {
+        Some(h) if h > 0 => h.min(clamped_history).max(100),
+        _ => clamped_history,
     };
     let attach_params = json!({
         "terminal": address,
@@ -109,13 +121,14 @@ pub async fn attach_terminal(
     let attach_res: AttachResult = serde_json::from_value(val).map_err(|e| e.to_string())?;
     let channel = attach_res.channel;
 
-    // Drop stale attach if the user already flipped to a newer card.
-    if !keep_existing.unwrap_or(false) && state.attach.current_generation() != my_gen {
-        let client_bg = stream_client.clone();
-        tokio::spawn(async move {
-            let _ = client_bg.send_frame(Frame::close(channel)).await;
-            client_bg.unregister_channel(channel).await;
-        });
+    // Drop stale attach synchronously if a newer attach superseded this slot
+    // (works even when keep_existing == true so Ctrl+Tab spamming never floods the pipe).
+    let slot_superseded = state.attach.current_slot_generation(is_split) != my_slot_gen;
+    let legacy_superseded =
+        !keep_existing.unwrap_or(false) && state.attach.current_generation() != my_gen;
+    if slot_superseded || legacy_superseded {
+        let _ = stream_client.send_frame(Frame::close(channel)).await;
+        stream_client.unregister_channel(channel).await;
         return Ok(attach_res);
     }
 
@@ -202,9 +215,9 @@ pub async fn attach_terminal(
                                         let delay = if first_paint_done {
                                             Duration::from_millis(16)
                                         } else {
-                                            let target = started_at + Duration::from_millis(32);
+                                            let target = started_at + Duration::from_millis(INITIAL_BURST_FLUSH_MS);
                                             let now = tokio::time::Instant::now();
-                                            if target > now { target - now } else { Duration::from_millis(16) }
+                                            if target > now { target - now } else { Duration::from_millis(8) }
                                         };
                                         flush_deadline = Some(tokio::time::Instant::now() + delay);
                                     }
@@ -255,14 +268,14 @@ pub async fn attach_terminal(
                 } => {
                     flush_deadline = None;
                     if !buf.is_empty() {
-                        // Allow up to 32ms for initial screen burst to coalesce into a single paint
-                        if first_paint_done || started_at.elapsed() >= Duration::from_millis(32) {
+                        // Allow up to INITIAL_BURST_FLUSH_MS (12ms) for initial screen burst to coalesce cleanly
+                        if first_paint_done || started_at.elapsed() >= Duration::from_millis(INITIAL_BURST_FLUSH_MS) {
                             if !send_binary_chunk(&on_data, &mut buf) {
                                 break;
                             }
                             first_paint_done = true;
                         } else {
-                            flush_deadline = Some(started_at + Duration::from_millis(32));
+                            flush_deadline = Some(started_at + Duration::from_millis(INITIAL_BURST_FLUSH_MS));
                         }
                     }
                 }

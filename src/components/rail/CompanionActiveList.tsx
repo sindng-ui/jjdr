@@ -69,16 +69,19 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
     () => (isExpanded ? s.previewLines.slice(-8) : []),
     [isExpanded, s.previewLines]
   );
-  const previewTailKey = useMemo(() => previewTail.join("\n"), [previewTail]);
   const previewBoxRef = useRef<HTMLDivElement>(null);
 
+  // Scroll to bottom once via rAF when accordion opens (avoids forced scrollHeight reflow on 280ms preview ticks)
   useEffect(() => {
     if (!isExpanded) return;
-    const el = previewBoxRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [isExpanded, previewTailKey]);
+    const raf = requestAnimationFrame(() => {
+      const el = previewBoxRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isExpanded]);
 
   return (
     <div
@@ -130,15 +133,16 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
           </div>
         </div>
 
-        {/* Thin progress bar */}
+        {/* Thin progress bar (GPU scaleX, zero layout reflow) */}
         <div
           className="h-1 rounded-full overflow-hidden"
           style={{ background: "var(--input-bg)" }}
         >
           <div
-            className="h-full rounded-full"
+            className="h-full w-full rounded-full"
             style={{
-              width: `${progress.percent}%`,
+              transform: `scaleX(${Math.max(0, Math.min(1, progress.percent / 100))})`,
+              transformOrigin: "left center",
               backgroundColor: progress.color,
             }}
           />

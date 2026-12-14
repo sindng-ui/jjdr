@@ -98,11 +98,19 @@ export const MermaidBlock = React.memo(function MermaidBlock({
   const [showSource, setShowSource] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
   const [copied, setCopied] = useState(false);
+  const [isNearViewport, setIsNearViewport] = useState(
+    () => typeof IntersectionObserver === "undefined"
+  );
+  const cardHostRef = useRef<HTMLDivElement>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Fullscreen inspect lightbox inside modal
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lbZoom, setLbZoom] = useState(100);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const lightboxSvgRef = useRef<HTMLDivElement>(null);
+  const panRafRef = useRef<number | null>(null);
+  const latestPanRef = useRef({ x: 0, y: 0 });
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -111,6 +119,35 @@ export const MermaidBlock = React.memo(function MermaidBlock({
   } | null>(null);
 
   useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+      if (panRafRef.current !== null) cancelAnimationFrame(panRafRef.current);
+    };
+  }, []);
+
+  // Lazy-trigger Mermaid compilation only once block nears viewport
+  useEffect(() => {
+    if (isNearViewport) return;
+    const el = cardHostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setIsNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setIsNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "250px 0px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isNearViewport]);
+
+  useEffect(() => {
+    if (!isNearViewport) return;
     let cancelled = false;
     setErrorMsg(null);
     void renderMermaidSvg(code, isLight)
@@ -129,7 +166,7 @@ export const MermaidBlock = React.memo(function MermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [code, isLight]);
+  }, [code, isLight, isNearViewport]);
 
   useEffect(() => {
     if (!lightboxOpen) return;
@@ -147,18 +184,23 @@ export const MermaidBlock = React.memo(function MermaidBlock({
   const handleCopy = useCallback(() => {
     void navigator.clipboard.writeText(code).then(() => {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
+      if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1200);
     });
   }, [code]);
 
   const openLightbox = useCallback(() => {
     setLbZoom(115);
+    latestPanRef.current = { x: 0, y: 0 };
     setPan({ x: 0, y: 0 });
     setLightboxOpen(true);
   }, []);
 
   return (
-    <div className="md-mermaid-card">
+    <div ref={cardHostRef} className="md-mermaid-card">
       <div className="md-mermaid-toolbar">
         <span className="md-code-lang">mermaid</span>
         <div className="flex items-center gap-1">
@@ -363,6 +405,7 @@ export const MermaidBlock = React.memo(function MermaidBlock({
               }}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
+                latestPanRef.current = { x: pan.x, y: pan.y };
                 dragRef.current = {
                   startX: e.clientX,
                   startY: e.clientY,
@@ -372,21 +415,44 @@ export const MermaidBlock = React.memo(function MermaidBlock({
               }}
               onPointerMove={(e) => {
                 if (!dragRef.current) return;
-                setPan({
+                latestPanRef.current = {
                   x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
                   y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
-                });
+                };
+                if (panRafRef.current === null) {
+                  panRafRef.current = requestAnimationFrame(() => {
+                    panRafRef.current = null;
+                    const el = lightboxSvgRef.current;
+                    if (el) {
+                      const p = latestPanRef.current;
+                      el.style.transform = `translate(${p.x}px, ${p.y}px) scale(${lbZoom / 100})`;
+                    }
+                  });
+                }
               }}
               onPointerUp={() => {
+                if (!dragRef.current) return;
                 dragRef.current = null;
+                if (panRafRef.current !== null) {
+                  cancelAnimationFrame(panRafRef.current);
+                  panRafRef.current = null;
+                }
+                setPan({ ...latestPanRef.current });
               }}
               onPointerCancel={() => {
+                if (!dragRef.current) return;
                 dragRef.current = null;
+                if (panRafRef.current !== null) {
+                  cancelAnimationFrame(panRafRef.current);
+                  panRafRef.current = null;
+                }
+                setPan({ ...latestPanRef.current });
               }}
               className="flex-1 min-h-0 overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing select-none p-6"
               style={{ background: "var(--input-bg)" }}
             >
               <div
+                ref={lightboxSvgRef}
                 style={{
                   transform: `translate(${pan.x}px, ${pan.y}px) scale(${lbZoom / 100})`,
                   transformOrigin: "center center",

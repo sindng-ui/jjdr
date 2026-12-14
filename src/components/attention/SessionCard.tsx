@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
   Check,
@@ -37,35 +38,48 @@ interface SessionCardProps {
 // 1-entry module cache so N mounted SessionCards don't each run normalizePath() on every useUiStore tick
 let cachedAttachedAddr: string | null = null;
 let cachedAttachedTermRef: unknown = null;
-let cachedAttachedProj: string | undefined;
-let cachedAttachedWt = "";
+let cachedAttachedResult: {
+  labeledProj: string | undefined;
+  attachedWt: string;
+} | null = null;
 
 function resolveAttachedTarget(attachedAddress: string): {
   labeledProj: string | undefined;
   attachedWt: string;
 } | null {
   const term = useAppStore.getState().terminals[attachedAddress];
-  if (!term) return null;
-  if (cachedAttachedAddr === attachedAddress && cachedAttachedTermRef === term) {
-    return { labeledProj: cachedAttachedProj, attachedWt: cachedAttachedWt };
+  if (!term) {
+    cachedAttachedAddr = null;
+    cachedAttachedTermRef = null;
+    cachedAttachedResult = null;
+    return null;
+  }
+  if (
+    cachedAttachedAddr === attachedAddress &&
+    cachedAttachedTermRef === term &&
+    cachedAttachedResult
+  ) {
+    return cachedAttachedResult;
   }
   cachedAttachedAddr = attachedAddress;
   cachedAttachedTermRef = term;
-  cachedAttachedProj = term.labels["jjdr.project"];
-  cachedAttachedWt = normalizePath(
-    term.labels["jjdr.worktree"] || term.cwd || ""
-  );
-  return { labeledProj: cachedAttachedProj, attachedWt: cachedAttachedWt };
+  cachedAttachedResult = {
+    labeledProj: term.labels["jjdr.project"],
+    attachedWt: normalizePath(term.labels["jjdr.worktree"] || term.cwd || ""),
+  };
+  return cachedAttachedResult;
 }
 
 export const SessionCard = React.memo(function SessionCard({
   session,
 }: SessionCardProps) {
-  const cardKey = cardKeyForSession(session);
   const cardWt = useMemo(
     () => normalizePath(session.worktreePath),
     [session.worktreePath]
   );
+  const cardKey = session.projectId
+    ? `wt::${session.projectId}::${cardWt}`
+    : cardKeyForSession(session);
   const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
   const cardMeta = useAppStore((s) => s.worktreeMeta[cardWt]);
   const myOpenPr = useAppStore((s) => {
@@ -75,34 +89,33 @@ export const SessionCard = React.memo(function SessionCard({
     return s.myOpenPrByProjectBranch[`${session.projectId}::${session.branch}`];
   });
 
-  // Atomic boolean selectors so moving focus or attaching only re-renders the 2 affected cards
-  const selected = useUiStore(
-    (s) => s.selectedCardKey === cardKey || s.selectedAddress === session.address
+  // Single shallow boolean subscription so moving focus or attaching only re-renders affected cards
+  const { selected, attached } = useUiStore(
+    useShallow((s) => {
+      let isAtt = false;
+      if (s.attachedAddress) {
+        if (s.attachedAddress === session.address) {
+          isAtt = true;
+        } else if (session.projectId && cardWt) {
+          const target = resolveAttachedTarget(s.attachedAddress);
+          if (
+            target &&
+            (!target.labeledProj || target.labeledProj === session.projectId) &&
+            Boolean(target.attachedWt) &&
+            (target.attachedWt === cardWt ||
+              target.attachedWt.startsWith(`${cardWt}/`))
+          ) {
+            isAtt = true;
+          }
+        }
+      }
+      return {
+        selected:
+          s.selectedCardKey === cardKey || s.selectedAddress === session.address,
+        attached: isAtt,
+      };
+    })
   );
-  const attached = useUiStore((s) => {
-    if (!s.attachedAddress) return false;
-    if (s.attachedAddress === session.address) return true;
-    // External sessions without a registered project are keyed per-address (`ext::addr`)
-    if (!session.projectId || !cardWt) return false;
-    const target = resolveAttachedTarget(s.attachedAddress);
-    if (!target) return false;
-    if (target.labeledProj && target.labeledProj !== session.projectId) {
-      return false;
-    }
-    return (
-      Boolean(target.attachedWt) &&
-      (target.attachedWt === cardWt || target.attachedWt.startsWith(`${cardWt}/`))
-    );
-  });
-
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const closeTerminalDrawer = useUiStore((s) => s.closeTerminalDrawer);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const setDiffTarget = useUiStore((s) => s.setDiffTarget);
-  const setTeardownTarget = useUiStore((s) => s.setTeardownTarget);
-  const showToast = useUiStore((s) => s.showToast);
 
   const { terminal, worktree, bucket } = session;
   const isLive = terminal.state === "live";
@@ -116,12 +129,13 @@ export const SessionCard = React.memo(function SessionCard({
       : terminal.title || "Standby");
 
   const handleKill = async () => {
+    const ui = useUiStore.getState();
     try {
       await killTerminal(session.address, true);
-      if (attached) setAttachedAddress(null);
-      showToast(`Closed session ${session.address}`, "info");
+      if (attached) ui.setAttachedAddress(null);
+      ui.showToast(`Closed session ${session.address}`, "info");
     } catch (err) {
-      showToast(`Failed to close session: ${String(err)}`, "error");
+      ui.showToast(`Failed to close session: ${String(err)}`, "error");
     }
   };
 
@@ -156,21 +170,24 @@ export const SessionCard = React.memo(function SessionCard({
 
   return (
     <div
+      data-jjdr-queue-addr={session.address}
       onClick={() => {
-        setSelectedCardKey(cardKey);
-        setSelectedAddress(session.address);
-        if (useUiStore.getState().attachedAddress && isLive) {
-          setAttachedAddress(session.address);
-          requestTerminalFocus();
-        }
+        const ui = useUiStore.getState();
+        const shouldAttach = Boolean(ui.attachedAddress) && isLive;
+        ui.selectCardAndAttach({
+          cardKey,
+          address: session.address,
+          attach: shouldAttach,
+          focusTerminal: shouldAttach,
+        });
       }}
       onDoubleClick={() => {
-        setSelectedCardKey(cardKey);
-        setSelectedAddress(session.address);
-        if (isLive) {
-          setAttachedAddress(session.address);
-          requestTerminalFocus();
-        }
+        useUiStore.getState().selectCardAndAttach({
+          cardKey,
+          address: session.address,
+          attach: isLive,
+          focusTerminal: isLive,
+        });
       }}
       style={cardStyle}
       className="jjdr-card-lift group relative rounded-[18px] p-4 cursor-pointer select-none flex flex-col gap-2.5"
@@ -267,7 +284,7 @@ export const SessionCard = React.memo(function SessionCard({
             </button>
           )}
 
-          <div className="hidden group-hover:inline-flex items-center gap-0.5">
+          <div className="inline-flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto transition-opacity">
             {worktree &&
               (worktree.added_lines > 0 ||
                 worktree.deleted_lines > 0 ||
@@ -275,7 +292,7 @@ export const SessionCard = React.memo(function SessionCard({
                 <button
                   onClick={() => {
                     if (session.projectId) {
-                      setDiffTarget({
+                      useUiStore.getState().setDiffTarget({
                         projectId: session.projectId,
                         worktreePath: worktree.path,
                         branch: worktree.branch,
@@ -316,7 +333,7 @@ export const SessionCard = React.memo(function SessionCard({
                     useAppStore.getState().computed.allSessions,
                     session
                   );
-                  setTeardownTarget({
+                  useUiStore.getState().setTeardownTarget({
                     projectId: session.projectId!,
                     worktreePath: worktree.path,
                     branch: worktree.branch,
@@ -349,13 +366,16 @@ export const SessionCard = React.memo(function SessionCard({
           {isLive && (
             <button
               onClick={() => {
+                const ui = useUiStore.getState();
                 if (attached) {
-                  closeTerminalDrawer();
+                  ui.closeTerminalDrawer();
                 } else {
-                  setSelectedCardKey(cardKey);
-                  setSelectedAddress(session.address);
-                  setAttachedAddress(session.address);
-                  requestTerminalFocus();
+                  ui.selectCardAndAttach({
+                    cardKey,
+                    address: session.address,
+                    attach: true,
+                    focusTerminal: true,
+                  });
                 }
               }}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-sans font-semibold transition-colors cursor-pointer ${

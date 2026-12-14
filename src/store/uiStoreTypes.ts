@@ -134,6 +134,16 @@ export interface ReviewCommentAlert {
 
 export type SettingsTabId = "appearance" | "general" | "team" | "integrations";
 
+export interface SelectCardAndAttachPatch {
+  cardKey?: string | null;
+  address?: string | null;
+  attach?: boolean;
+  detachToEmpty?: boolean;
+  focusTerminal?: boolean;
+  remember?: boolean;
+  clearProjectFilter?: boolean;
+}
+
 export interface BoardFocusSnapshot {
   selectedCardKey: string | null;
   selectedAddress: string | null;
@@ -240,6 +250,7 @@ export interface UiStoreState {
   setSelectedAddress: (addr: string | null) => void;
   setHoveredAddress: (addr: string | null) => void;
   setAttachedAddress: (addr: string | null) => void;
+  selectCardAndAttach: (patch: SelectCardAndAttachPatch) => void;
   setTerminalDrawerOpen: (open: boolean) => void;
   detachToEmptyDrawer: () => void;
   closeTerminalDrawer: () => void;

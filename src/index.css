@@ -390,7 +390,7 @@ body,
 }
 
 .jjdr-card-lift {
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease, border-color 160ms ease, background-color 160ms ease;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), border-color 120ms ease;
 }
 
 .jjdr-card-lift:hover {
@@ -444,7 +444,6 @@ body,
   border-top-color: var(--run-fg);
   border-right-color: var(--run-fg);
   animation: jjdr-spin 0.85s linear infinite;
-  will-change: transform;
 }
 
 html.jjdr-overlay-root,

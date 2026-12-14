@@ -167,6 +167,14 @@ export class ChillSoundscapeEngine {
   private lastSyncMs = 0;
   private fadeTimer: ReturnType<typeof setInterval> | null = null;
 
+  private needsAudioContext(profile: PixelAudioProfile | null): boolean {
+    return (
+      profile === "coastal_train" ||
+      profile === "alpine_chalet" ||
+      profile === "glacier_express"
+    );
+  }
+
   private acquireAudioHold(): void {
     if (!this.holdingAudioCtx) {
       this.holdingAudioCtx = true;
@@ -441,7 +449,7 @@ export class ChillSoundscapeEngine {
     if (this.activeProfile === profile) {
       // Resume audio elements if unlocked after gesture
       if (!this.paused) {
-        if (profile !== "resort_beach") {
+        if (this.needsAudioContext(profile)) {
           this.acquireAudioHold();
         }
         if (this.primaryTrack?.audio.paused) {
@@ -464,7 +472,8 @@ export class ChillSoundscapeEngine {
       return true;
     }
 
-    this.destroyImmediate(true);
+    const nextNeedsCtx = this.needsAudioContext(profile);
+    this.destroyImmediate(nextNeedsCtx);
     if (typeof window === "undefined") {
       this.releaseAudioHold();
       return false;
@@ -472,7 +481,7 @@ export class ChillSoundscapeEngine {
 
     this.activeProfile = profile;
     this.lastVolume = volume;
-    if (!this.paused && profile !== "resort_beach") {
+    if (!this.paused && nextNeedsCtx) {
       this.acquireAudioHold();
     }
 
@@ -520,8 +529,10 @@ export class ChillSoundscapeEngine {
       this.releaseAudioHold();
       suspendSharedZenAudioContext();
     } else if (this.activeProfile) {
-      this.acquireAudioHold();
-      void getSharedZenAudioContext();
+      if (this.needsAudioContext(this.activeProfile)) {
+        this.acquireAudioHold();
+        void getSharedZenAudioContext();
+      }
       void this.primaryTrack?.audio.play().catch(() => {});
       if (this.secondaryTrack && this.secondaryTrack.targetVol > 0) {
         void this.secondaryTrack.audio.play().catch(() => {});

@@ -37,28 +37,17 @@ let lastAutoRefreshMs = 0;
 
 export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const projects = useAppStore((s) => s.projects);
-  const settings = useAppStore((s) => s.settings);
-  const teamEnabled = settings.team?.enabled ?? false;
+  const teamSettings = useAppStore((s) => s.settings.team);
+  const teamEnabled = teamSettings?.enabled ?? false;
   const needsYouCount = useAppStore((s) => s.computed.globalCounts.needsYou);
-  const setSettings = useAppStore((s) => s.setSettings);
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
-  const setTeamSnapshot = useAppStore((s) => s.setTeamSnapshot);
   const authoredReviews = useAppStore((s) => s.authoredReviews);
-  const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
-  const setAutoReviewJobs = useAppStore((s) => s.setAutoReviewJobs);
 
-  const setManualModalOpen = useUiStore((s) => s.setManualReviewModalOpen);
   const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
-  const setZenReviewSettingsOpen = useUiStore(
-    (s) => s.setZenReviewSettingsOpen
-  );
   const dismissedAuthoredReviewIds = useUiStore(
     (s) => s.dismissedAuthoredReviewIds
   );
-  const openSettingsAt = useUiStore((s) => s.openSettingsAt);
-  const returnToZenInbox = useUiStore((s) => s.returnToZenInbox);
-  const showToast = useUiStore((s) => s.showToast);
 
   const [refreshing, setRefreshing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(() => readReviewsHistoryOpen());
@@ -72,9 +61,9 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     });
   }, []);
 
-  const isPaused = settings.team?.auto_review_paused ?? false;
+  const isPaused = teamSettings?.auto_review_paused ?? false;
   const pollIntervalSecs =
-    teamSnapshot?.poll_interval_secs ?? settings.team?.poll_interval_secs ?? 60;
+    teamSnapshot?.poll_interval_secs ?? teamSettings?.poll_interval_secs ?? 60;
   const watchedCount = teamSnapshot?.watched_repos.length ?? 0;
   const etagHits = teamSnapshot?.etag_hit_count ?? 0;
   const hasError = teamSnapshot?.state === "error";
@@ -102,29 +91,27 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       (sortedOutgoing.length > 0 || autoReviewJobs.length > 0)
   );
 
-  const handleRefresh = useCallback(
-    async (force = true) => {
-      const now = Date.now();
-      if (!force && now - lastAutoRefreshMs < AUTO_REFRESH_COOLDOWN_MS) {
-        return;
-      }
-      lastAutoRefreshMs = now;
-      setRefreshing(true);
-      try {
-        const snap = await pollGithubReviewsNow(force).catch(() => null);
-        if (snap) setTeamSnapshot(snap);
-        const [authored, jobs] = await Promise.all([
-          listAuthoredTeamReviews().catch(() => null),
-          listAutoReviewJobs().catch(() => null),
-        ]);
-        if (authored) setAuthoredReviews(authored);
-        if (jobs) setAutoReviewJobs(jobs);
-      } finally {
-        setRefreshing(false);
-      }
-    },
-    [setTeamSnapshot, setAuthoredReviews, setAutoReviewJobs]
-  );
+  const handleRefresh = useCallback(async (force = true) => {
+    const now = Date.now();
+    if (!force && now - lastAutoRefreshMs < AUTO_REFRESH_COOLDOWN_MS) {
+      return;
+    }
+    lastAutoRefreshMs = now;
+    setRefreshing(true);
+    try {
+      const app = useAppStore.getState();
+      const snap = await pollGithubReviewsNow(force).catch(() => null);
+      if (snap) app.setTeamSnapshot(snap);
+      const [authored, jobs] = await Promise.all([
+        listAuthoredTeamReviews().catch(() => null),
+        listAutoReviewJobs().catch(() => null),
+      ]);
+      if (authored) app.setAuthoredReviews(authored);
+      if (jobs) app.setAutoReviewJobs(jobs);
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   // Cooldown-guarded one-shot ETag refresh when entering Reviews view (only when team mode is ON)
   useEffect(() => {
@@ -133,15 +120,17 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   }, [teamEnabled, handleRefresh]);
 
   const handleOpenManualModal = useCallback(() => {
-    setManualModalOpen(true);
-  }, [setManualModalOpen]);
+    useUiStore.getState().setManualReviewModalOpen(true);
+  }, []);
 
   const handleTogglePause = useCallback(async () => {
-    const prevSettings = settings;
-    const normalized = normalizeTeamSettings(settings.team);
+    const app = useAppStore.getState();
+    const ui = useUiStore.getState();
+    const prevSettings = app.settings;
+    const normalized = normalizeTeamSettings(prevSettings.team);
     const nextPaused = !normalized.auto_review_paused;
     const nextSettings = {
-      ...settings,
+      ...prevSettings,
       team: {
         ...normalized,
         auto_review_paused: nextPaused,
@@ -150,10 +139,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           : Date.now(),
       },
     };
-    setSettings(nextSettings);
+    app.setSettings(nextSettings);
     try {
       await saveSettings(nextSettings);
-      showToast(
+      ui.showToast(
         nextPaused
           ? "자동 리뷰 수신 꺼짐 (Receiving OFF · 리뷰 요청만 사용)"
           : "자동 리뷰 수신 켜짐 (Receiving ON · 지금부터 새 요청만 수신)",
@@ -161,15 +150,15 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         2200
       );
     } catch (err) {
-      setSettings(prevSettings);
-      showToast(`설정 저장 실패: ${String(err)}`, "error");
+      app.setSettings(prevSettings);
+      ui.showToast(`설정 저장 실패: ${String(err)}`, "error");
     }
-  }, [settings, setSettings, showToast]);
+  }, []);
 
   const hasTierWarning = useMemo(() => {
-    const norm = normalizeTeamSettings(settings.team);
+    const norm = normalizeTeamSettings(teamSettings);
     return analyzeModelTierWarnings(norm).some((w) => w.severity === "warn");
-  }, [settings.team]);
+  }, [teamSettings]);
 
   if (!teamEnabled) {
     return (
@@ -209,7 +198,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           <div className="flex items-center justify-center gap-2 pt-1">
             <button
               type="button"
-              onClick={() => openSettingsAt("team")}
+              onClick={() => useUiStore.getState().openSettingsAt("team")}
               className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
@@ -254,7 +243,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => returnToZenInbox()}
+              onClick={() => useUiStore.getState().returnToZenInbox()}
               className="jjdr-primary-btn px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
             >
               Zen Inbox에서 처리 →
@@ -282,7 +271,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
-            onClick={() => setManualModalOpen(true)}
+            onClick={() => useUiStore.getState().setManualReviewModalOpen(true)}
             title="내 오픈 PR 목록 또는 PR 번호로 GitHub 리뷰어 지정 및 리뷰 요청"
             className="jjdr-primary-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
           >
@@ -395,7 +384,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           {/* 1-Click Full-Width Auto-Review Settings Entry */}
           <button
             type="button"
-            onClick={() => setZenReviewSettingsOpen(true)}
+            onClick={() => useUiStore.getState().setZenReviewSettingsOpen(true)}
             className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
             style={{ color: "var(--text-primary)" }}
             title="AI 모델(고급/중급/하급 Fallback), 프롬프트, 로컬 필터 및 진단 로그 설정"

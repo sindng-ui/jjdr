@@ -20,6 +20,8 @@ interface TerminalDrawerHeaderProps {
   statusText: string;
   rendererMode?: "webgl" | "dom";
   isRadarMode?: boolean;
+  isStage1Truncated?: boolean;
+  onLoadFullHistory?: () => void;
   onForceRefresh?: () => void;
   onOpenDiff?: () => void;
   onPopout?: () => void;
@@ -35,6 +37,8 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   statusText,
   rendererMode = "webgl",
   isRadarMode = false,
+  isStage1Truncated = false,
+  onLoadFullHistory,
   onForceRefresh,
   onOpenDiff,
   onPopout,
@@ -89,6 +93,16 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {attachedAddress && isStage1Truncated && onLoadFullHistory && (
+          <button
+            type="button"
+            onClick={onLoadFullHistory}
+            title="빠른 전환을 위해 최근 350줄만 먼저 불러왔습니다 · 클릭하거나 맨 위로 스크롤하면 전체 히스토리를 불러옵니다"
+            className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-white/8 hover:bg-white/15 text-slate-300 hover:text-white transition-colors cursor-pointer"
+          >
+            +전체 히스토리
+          </button>
+        )}
         {attachedAddress && terminalFontSize !== DEFAULT_TERMINAL_FONT_SIZE && (
           <button
             type="button"

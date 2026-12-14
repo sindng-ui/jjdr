@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { SendHorizontal, Terminal } from "lucide-react";
-import type { EnrichedSession } from "../../types/domain";
+import type { EnrichedSession, PromptPreset } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
@@ -8,6 +8,8 @@ import {
   extractSmartReplyChips,
   type SmartReplyChip,
 } from "../../utils/quickReply";
+
+const EMPTY_PRESETS: PromptPreset[] = [];
 
 interface QuickReplyBarProps {
   session: EnrichedSession;
@@ -26,8 +28,7 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
   onSent,
   onOpenTerminal,
 }: QuickReplyBarProps) {
-  const presets = useAppStore((s) => s.settings.prompt_presets);
-  const showToast = useUiStore((s) => s.showToast);
+  const presets = useAppStore((s) => s.settings.prompt_presets) ?? EMPTY_PRESETS;
 
   const [draft, setDraft] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -37,9 +38,25 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
     setDraft("");
   }, [session.address]);
 
+  const statusState = session.terminal.status?.state ?? "";
+  const statusKind = session.terminal.status?.kind ?? "";
+  const statusMsg = session.terminal.status?.msg ?? "";
+  const termState = session.terminal.state;
+  const previewTailSig = session.previewLines.slice(-15).join("\n");
+
   const chips = useMemo(
-    () => extractSmartReplyChips(session, presets ?? []),
-    [session, presets]
+    () => extractSmartReplyChips(session, presets),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      session.address,
+      session.bucket,
+      termState,
+      statusState,
+      statusKind,
+      statusMsg,
+      previewTailSig,
+      presets,
+    ]
   );
 
   const handleChipClick = useCallback(
@@ -48,15 +65,15 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
       setBusyId(chip.id);
       try {
         await dispatchQuickReply(session.address, chip.text, chip.keys);
-        showToast(`전송됨: ${chip.label}`, "success", 1200);
+        useUiStore.getState().showToast(`전송됨: ${chip.label}`, "success", 1200);
         onSent?.();
       } catch (err) {
-        showToast(`전송 실패: ${String(err)}`, "error");
+        useUiStore.getState().showToast(`전송 실패: ${String(err)}`, "error");
       } finally {
         setBusyId(null);
       }
     },
-    [busyId, session.address, showToast, onSent]
+    [busyId, session.address, onSent]
   );
 
   const handleSubmit = useCallback(async () => {
@@ -66,14 +83,14 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
     try {
       await dispatchQuickReply(session.address, clean);
       setDraft("");
-      showToast("지시 전송 완료", "success", 1100);
+      useUiStore.getState().showToast("지시 전송 완료", "success", 1100);
       onSent?.();
     } catch (err) {
-      showToast(`전송 실패: ${String(err)}`, "error");
+      useUiStore.getState().showToast(`전송 실패: ${String(err)}`, "error");
     } finally {
       setBusyId(null);
     }
-  }, [draft, busyId, session.address, showToast, onSent]);
+  }, [draft, busyId, session.address, onSent]);
 
   if (session.terminal.state !== "live") return null;
 

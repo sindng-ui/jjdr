@@ -104,7 +104,7 @@ export function subscribeTicker(intervalMs: number, listener: () => void): () =>
 }
 
 const NOOP_SUBSCRIBE = () => () => {};
-const FALLBACK_SNAPSHOT = () => Date.now();
+const DISABLED_SNAPSHOT = () => 0;
 
 /**
  * Shared ref-counted foreground-only relative time ticker (default 60s).
@@ -121,8 +121,8 @@ export function useRelativeTimeTick(
     [enabled, intervalMs]
   );
   const getSnapshot = useCallback(
-    () => (enabled ? getOrCreateTicker(intervalMs).nowMs : FALLBACK_SNAPSHOT()),
+    () => (enabled ? getOrCreateTicker(intervalMs).nowMs : DISABLED_SNAPSHOT()),
     [enabled, intervalMs]
   );
-  return useSyncExternalStore(subscribe, getSnapshot, FALLBACK_SNAPSHOT);
+  return useSyncExternalStore(subscribe, getSnapshot, DISABLED_SNAPSHOT);
 }

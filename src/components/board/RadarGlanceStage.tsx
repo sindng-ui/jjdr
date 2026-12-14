@@ -1,5 +1,4 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
   Bot,
@@ -16,6 +15,11 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import {
+  useActiveAppStore,
+  useActiveAppStoreShallow,
+  useActiveUiStoreShallow,
+} from "../../hooks/useActiveStoreValue";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import {
   isPermissionApprovalPending,
@@ -42,77 +46,111 @@ import {
   type MergedWorktreeCandidate,
 } from "./RadarFleetGlance";
 
+import type { EnrichedSession, ProjectConfig, WorktreeInfo } from "../../types/domain";
+
 const EMPTY_MERGED_SIGS: string[] = [];
+const EMPTY_PREVIEW_LINES: string[] = [];
 const glanceMergedSigsCache = new WeakMap<object, string[]>();
+
+interface ResolvedWorktreeEntry {
+  key: string;
+  normPath: string;
+  project: ProjectConfig;
+  worktree: WorktreeInfo;
+  sessions: EnrichedSession[];
+}
+
+const worktreeLookupCache = new WeakMap<
+  object,
+  Map<string, ResolvedWorktreeEntry>
+>();
+
+function getWorktreeLookupMap(
+  token: object,
+  matrixLanes: ReturnType<typeof useAppStore.getState>["computed"]["matrixLanes"]
+): Map<string, ResolvedWorktreeEntry> {
+  let map = worktreeLookupCache.get(token);
+  if (!map) {
+    map = new Map();
+    for (const lane of matrixLanes) {
+      for (const cell of lane.cells) {
+        const normPath = normalizePath(cell.worktree.path);
+        const key = `wt::${lane.project.id}::${normPath}`;
+        map.set(key, {
+          key,
+          normPath,
+          project: lane.project,
+          worktree: cell.worktree,
+          sessions: cell.sessions,
+        });
+      }
+    }
+    worktreeLookupCache.set(token, map);
+  }
+  return map;
+}
+
+interface RadarGlanceStageProps {
+  isActive?: boolean;
+}
 
 /**
  * 0ms Right-Side Quick Glance Stage (zero xterm DOM nodes):
  * displays big, high-contrast status, live preview snippet, and one-click actions
  * (including 1-click AI + Shell vertical split launch) as the user moves across worktrees.
  */
-export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
-  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
-  const rememberedSessionAddr = useUiStore((s) =>
-    selectedCardKey ? s.lastSessionByCardKey[selectedCardKey] ?? null : null
-  );
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const rememberCardSession = useUiStore((s) => s.rememberCardSession);
-  const setTabSplit = useUiStore((s) => s.setTabSplit);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const requestSplitFocus = useUiStore((s) => s.requestSplitFocus);
-  const setDiffTarget = useUiStore((s) => s.setDiffTarget);
-  const setEditWorktreeTarget = useUiStore((s) => s.setEditWorktreeTarget);
-  const setLaunchTarget = useUiStore((s) => s.setLaunchTarget);
-  const setTeardownTarget = useUiStore((s) => s.setTeardownTarget);
-  const showToast = useUiStore((s) => s.showToast);
-
-  const globalCounts = useAppStore((s) => s.computed.globalCounts);
-  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const showOverlap = useAppStore((s) => s.settings.show_merge_overlap);
-
-  // Subscribe ONLY to the currently selected worktree cell or external session
-  const resolvedWorktree = useAppStore(
-    useShallow((s) => {
-      if (!selectedCardKey || !selectedCardKey.startsWith("wt::")) return null;
-      for (const lane of s.computed.matrixLanes) {
-        for (const cell of lane.cells) {
-          const normPath = normalizePath(cell.worktree.path);
-          const key = `wt::${lane.project.id}::${normPath}`;
-          if (key === selectedCardKey) {
-            return {
-              key,
-              normPath,
-              project: lane.project,
-              worktree: cell.worktree,
-              sessions: cell.sessions,
-            };
-          }
-        }
-      }
-      return null;
+export const RadarGlanceStage = React.memo(function RadarGlanceStage({
+  isActive = true,
+}: RadarGlanceStageProps) {
+  const { selectedCardKey, rememberedSessionAddr } = useActiveUiStoreShallow(
+    isActive,
+    (s) => ({
+      selectedCardKey: s.selectedCardKey,
+      rememberedSessionAddr: s.selectedCardKey
+        ? s.lastSessionByCardKey[s.selectedCardKey] ?? null
+        : null,
     })
   );
 
+  const teamEnabled = useActiveAppStore(
+    isActive,
+    (s) => s.settings.team?.enabled ?? false
+  );
+  const showOverlap = useActiveAppStore(
+    isActive,
+    (s) => s.settings.show_merge_overlap
+  );
+
+  // O(1) lookup via `computedStructureToken`-keyed WeakMap so `j`/`k` and store ticks skip O(P*W) scans.
+  const resolvedWorktree = useActiveAppStore(isActive, (s) => {
+    if (!selectedCardKey || !selectedCardKey.startsWith("wt::")) return null;
+    return (
+      getWorktreeLookupMap(
+        s.computedStructureToken,
+        s.computed.matrixLanes
+      ).get(selectedCardKey) ?? null
+    );
+  });
+
   const activeNormPath = resolvedWorktree?.normPath ?? null;
   const activeBranch = resolvedWorktree?.worktree.branch ?? "";
-  const cardMeta = useAppStore((s) =>
+  const cardMeta = useActiveAppStore(isActive, (s) =>
     activeNormPath ? s.worktreeMeta[activeNormPath] : undefined
   );
-  const autoMission = useAppStore((s) =>
+  const autoMission = useActiveAppStore(isActive, (s) =>
     activeNormPath ? s.autoMissionByWorktree[activeNormPath] : undefined
   );
-  const isAutoReviewWt = useAppStore((s) =>
+  const isAutoReviewWt = useActiveAppStore(isActive, (s) =>
     activeNormPath ? Boolean(s.autoReviewJobsByWorktree[activeNormPath]) : false
   );
   const activePrNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
-  const candidateReviews = useAppStore((s) => {
+  const candidateReviews = useActiveAppStore(isActive, (s) => {
     if (!teamEnabled || isAutoReviewWt || !activeNormPath) return undefined;
     if (activePrNumber !== null) return s.authoredReviewsByPr[activePrNumber];
     return activeBranch ? s.authoredReviewsByBranch[activeBranch] : undefined;
   });
 
-  const resolvedExternal = useAppStore((s) => {
+  const resolvedExternal = useActiveAppStore(isActive, (s) => {
     if (!selectedCardKey || !selectedCardKey.startsWith("ext::")) return null;
     const addr = selectedCardKey.slice(5);
     return s.computed.unassignedSessions.find((item) => item.address === addr) ?? null;
@@ -120,27 +158,25 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
 
   // Return primitive signature strings with WeakMap cache on `computedStructureToken`
   // so 30ms applyBatch & 280ms preview ticks hit 100% O(1) cache.
-  const mergedWorktreeSigs = useAppStore(
-    useShallow((s) => {
-      if (resolvedWorktree || resolvedExternal) return EMPTY_MERGED_SIGS;
-      const cached = glanceMergedSigsCache.get(s.computedStructureToken);
-      if (cached) return cached;
-      const sigs: string[] = [];
-      for (const lane of s.computed.matrixLanes) {
-        for (const cell of lane.cells) {
-          if (cell.worktree.is_merged && !cell.worktree.is_main) {
-            const addrs = cell.sessions.map((item) => item.address).join(",");
-            sigs.push(
-              `${lane.project.id}\0${lane.project.name}\0${lane.project.color}\0${cell.worktree.path}\0${cell.worktree.branch || "(detached)"}\0${cell.worktree.dirty_count}\0${addrs}`
-            );
-          }
+  const mergedWorktreeSigs = useActiveAppStoreShallow(isActive, (s) => {
+    if (resolvedWorktree || resolvedExternal) return EMPTY_MERGED_SIGS;
+    const cached = glanceMergedSigsCache.get(s.computedStructureToken);
+    if (cached) return cached;
+    const sigs: string[] = [];
+    for (const lane of s.computed.matrixLanes) {
+      for (const cell of lane.cells) {
+        if (cell.worktree.is_merged && !cell.worktree.is_main) {
+          const addrs = cell.sessions.map((item) => item.address).join(",");
+          sigs.push(
+            `${lane.project.id}\0${lane.project.name}\0${lane.project.color}\0${cell.worktree.path}\0${cell.worktree.branch || "(detached)"}\0${cell.worktree.dirty_count}\0${addrs}`
+          );
         }
       }
-      const finalSigs = sigs.length === 0 ? EMPTY_MERGED_SIGS : sigs;
-      glanceMergedSigsCache.set(s.computedStructureToken, finalSigs);
-      return finalSigs;
-    })
-  );
+    }
+    const finalSigs = sigs.length === 0 ? EMPTY_MERGED_SIGS : sigs;
+    glanceMergedSigsCache.set(s.computedStructureToken, finalSigs);
+    return finalSigs;
+  });
 
   const mergedWorktrees = useMemo<MergedWorktreeCandidate[]>(() => {
     return mergedWorktreeSigs.map((sig) => {
@@ -167,20 +203,15 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
 
   const [busyAction, setBusyAction] = useState(false);
 
-  const openSessionInTerminal = useCallback(
-    (cardKey: string, addr: string) => {
-      setSelectedAddress(addr);
-      setAttachedAddress(addr);
-      rememberCardSession(cardKey, addr);
-      requestTerminalFocus();
-    },
-    [
-      setSelectedAddress,
-      setAttachedAddress,
-      rememberCardSession,
-      requestTerminalFocus,
-    ]
-  );
+  const openSessionInTerminal = useCallback((cardKey: string, addr: string) => {
+    useUiStore.getState().selectCardAndAttach({
+      cardKey,
+      address: addr,
+      attach: true,
+      remember: true,
+      focusTerminal: true,
+    });
+  }, []);
 
   const activeCardKeyForReply = resolvedWorktree?.key ?? "";
   const preferredPrimary = useMemo(
@@ -192,6 +223,20 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
           )
         : null,
     [resolvedWorktree, rememberedSessionAddr]
+  );
+  const liveSessions = useMemo(
+    () =>
+      resolvedWorktree
+        ? resolvedWorktree.sessions.filter((s) => s.terminal.state === "live")
+        : [],
+    [resolvedWorktree]
+  );
+  const previewLines = useMemo(
+    () =>
+      preferredPrimary && preferredPrimary.previewLines.length > 0
+        ? preferredPrimary.previewLines.slice(-8)
+        : EMPTY_PREVIEW_LINES,
+    [preferredPrimary]
   );
   const activePrimaryAddrForReply = preferredPrimary?.address ?? "";
 
@@ -212,18 +257,12 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
 
   // Fleet Overview Glance when no specific worktree is selected
   if (!resolvedWorktree) {
-    return (
-      <RadarFleetOverview
-        globalCounts={globalCounts}
-        mergedWorktrees={mergedWorktrees}
-      />
-    );
+    return <RadarFleetOverview mergedWorktrees={mergedWorktrees} />;
   }
 
   // Worktree Quick Glance
   const { key: cardKey, normPath, project, worktree, sessions } = resolvedWorktree;
   const primary = preferredPrimary;
-  const liveSessions = sessions.filter((s) => s.terminal.state === "live");
   const isLive = Boolean(primary && primary.terminal.state === "live");
   const bucket = primary?.bucket ?? "idle";
   const isNeedsYou = bucket === "needs_you";
@@ -249,7 +288,6 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
         })
       : null;
 
-  const previewLines = primary?.previewLines.slice(-8) ?? [];
   const statusBannerText = primary?.terminal.status?.msg || "";
   const hasGitChanges =
     worktree.dirty_count > 0 ||
@@ -318,7 +356,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
           : false;
 
         if (existingShellLive && existingSplit?.shellAddress) {
-          setTabSplit(primaryAddr, {
+          useUiStore.getState().setTabSplit(primaryAddr, {
             shellAddress: existingSplit.shellAddress,
             open: true,
           });
@@ -337,27 +375,34 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
               name: `${project.name}-${worktree.branch || "main"}-sh`,
             });
             if (shellAddr) {
-              setTabSplit(primaryAddr, { shellAddress: shellAddr, open: true });
+              useUiStore
+                .getState()
+                .setTabSplit(primaryAddr, { shellAddress: shellAddr, open: true });
             }
           } else {
-            showToast(
-              `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
-              "info"
-            );
+            useUiStore
+              .getState()
+              .showToast(
+                `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
+                "info"
+              );
           }
         }
       }
 
-      setSelectedAddress(primaryAddr);
-      setAttachedAddress(primaryAddr);
-      rememberCardSession(cardKey, primaryAddr);
+      const ui = useUiStore.getState();
+      ui.selectCardAndAttach({
+        cardKey,
+        address: primaryAddr,
+        attach: true,
+        remember: true,
+        focusTerminal: !withSplitShell,
+      });
       if (withSplitShell) {
-        requestSplitFocus();
-      } else {
-        requestTerminalFocus();
+        ui.requestSplitFocus();
       }
     } catch (err) {
-      showToast(`세션 시작 실패: ${String(err)}`, "error");
+      useUiStore.getState().showToast(`세션 시작 실패: ${String(err)}`, "error");
     } finally {
       setBusyAction(false);
     }
@@ -371,10 +416,12 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
       project.id
     );
     if (curShells >= MAX_SHELLS_PER_WORKTREE) {
-      showToast(
-        `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
-        "info"
-      );
+      useUiStore
+        .getState()
+        .showToast(
+          `한 Worktree당 Shell은 최대 ${MAX_SHELLS_PER_WORKTREE}개까지 열 수 있습니다.`,
+          "info"
+        );
       return;
     }
     setBusyAction(true);
@@ -390,7 +437,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
         openSessionInTerminal(cardKey, shellAddr);
       }
     } catch (err) {
-      showToast(`Shell 시작 실패: ${String(err)}`, "error");
+      useUiStore.getState().showToast(`Shell 시작 실패: ${String(err)}`, "error");
     } finally {
       setBusyAction(false);
     }
@@ -400,7 +447,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
     try {
       await openInExplorer(worktree.path);
     } catch (err) {
-      showToast(`폴더 열기 실패: ${String(err)}`, "error");
+      useUiStore.getState().showToast(`폴더 열기 실패: ${String(err)}`, "error");
     }
   };
 
@@ -592,7 +639,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
               <button
                 type="button"
                 onClick={() =>
-                  setDiffTarget({
+                  useUiStore.getState().setDiffTarget({
                     projectId: project.id,
                     worktreePath: worktree.path,
                     branch: worktree.branch,
@@ -621,7 +668,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
             <button
               type="button"
               onClick={() =>
-                setEditWorktreeTarget({
+                useUiStore.getState().setEditWorktreeTarget({
                   projectId: project.id,
                   worktreePath: worktree.path,
                   branch: worktree.branch,
@@ -638,7 +685,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
             <button
               type="button"
               onClick={() =>
-                setLaunchTarget({
+                useUiStore.getState().setLaunchTarget({
                   projectId: project.id,
                   cwd: worktree.path,
                   branch: worktree.branch,
@@ -672,7 +719,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage() {
             <button
               type="button"
               onClick={() =>
-                setTeardownTarget({
+                useUiStore.getState().setTeardownTarget({
                   projectId: project.id,
                   worktreePath: worktree.path,
                   branch: worktree.branch,

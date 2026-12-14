@@ -1,8 +1,12 @@
 import React, { useCallback, useMemo, useRef } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { CheckSquare, Eye, EyeOff, Layers, Plus } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import {
+  useActiveAppStore,
+  useActiveAppStoreShallow,
+  useActiveUiStoreShallow,
+} from "../../hooks/useActiveStoreValue";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 
 type DockAppState = ReturnType<typeof useAppStore.getState>;
@@ -24,31 +28,33 @@ interface ProjectPulseStats {
   totalWorktrees: number;
 }
 
+interface RadarProjectDockProps {
+  isActive?: boolean;
+}
+
 /**
  * Top 1-row Project Pulse Dock for Radar v2:
  * shows every project's live pulse dots at a glance, supports 1-click project filtering
  * (Alt+0..9), drag-to-reorder persistence, Quiet Standby toggle, and +Project CTA.
  */
-export const RadarProjectDock = React.memo(function RadarProjectDock() {
-  const projects = useAppStore((s) => s.projects);
+export const RadarProjectDock = React.memo(function RadarProjectDock({
+  isActive = true,
+}: RadarProjectDockProps) {
+  const projects = useActiveAppStore(isActive, (s) => s.projects);
 
-  const selectedProjectId = useUiStore((s) => s.selectedProjectId);
-  const setSelectedProjectId = useUiStore((s) => s.setSelectedProjectId);
-  const toggleSelectedProjectId = useUiStore((s) => s.toggleSelectedProjectId);
-  const radarQuietStandby = useUiStore((s) => s.radarQuietStandby);
-  const toggleRadarQuietStandby = useUiStore((s) => s.toggleRadarQuietStandby);
-  const radarBulkSelectMode = useUiStore((s) => s.radarBulkSelectMode);
-  const toggleRadarBulkSelectMode = useUiStore((s) => s.toggleRadarBulkSelectMode);
-  const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
-  const showToast = useUiStore((s) => s.showToast);
+  const { selectedProjectId, radarQuietStandby, radarBulkSelectMode } =
+    useActiveUiStoreShallow(isActive, (s) => ({
+      selectedProjectId: s.selectedProjectId,
+      radarQuietStandby: s.radarQuietStandby,
+      radarBulkSelectMode: s.radarBulkSelectMode,
+    }));
 
   const dockListRef = useRef<HTMLDivElement>(null);
   const projectIds = useMemo(() => projects.map((p) => p.id), [projects]);
 
   // Subscribe only to compact per-project pulse counts with WeakMap caching on
   // `computedStructureToken` so 30ms applyBatch & 280ms preview ticks hit 100% O(1) cache.
-  const pulseSignatures = useAppStore(
-    useShallow((s) => {
+  const pulseSignatures = useActiveAppStoreShallow(isActive, (s) => {
       const hit = dockPulseCache.get(s.computedStructureToken);
       if (
         hit &&
@@ -109,8 +115,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
         sigs,
       });
       return sigs;
-    })
-  );
+    });
 
   const statsByProject = useMemo(() => {
     const map = new Map<string, ProjectPulseStats>();
@@ -139,10 +144,10 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
         useAppStore.getState().setProjects(persisted);
       } catch (e) {
         useAppStore.getState().setProjects(prev);
-        showToast(`프로젝트 순서 저장 실패: ${String(e)}`, "error");
+        useUiStore.getState().showToast(`프로젝트 순서 저장 실패: ${String(e)}`, "error");
       }
     },
-    [showToast]
+    []
   );
 
   const { draggingId, overId, startDrag, shouldSuppressClick } =
@@ -164,7 +169,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
       <div className="flex-1 flex items-center gap-2 overflow-x-auto min-w-0 py-0.5">
         <button
           type="button"
-          onClick={() => setSelectedProjectId(null)}
+          onClick={() => useUiStore.getState().setSelectedProjectId(null)}
           title="전체 프로젝트 보기 (Alt+0)"
           className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[13px] font-bold transition-colors shrink-0 cursor-pointer ${
             selectedProjectId === null ? "jjdr-pill-active" : "jjdr-pill"
@@ -217,12 +222,12 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
                 onPointerDown={(e) => startDrag(proj.id, e)}
                 onClick={() => {
                   if (shouldSuppressClick()) return;
-                  toggleSelectedProjectId(proj.id);
+                  useUiStore.getState().toggleSelectedProjectId(proj.id);
                 }}
                 title={`${proj.name}${
                   idx < 9 ? ` (Alt+${idx + 1})` : ""
                 } · 클릭 필터 / 드래그 순서 변경`}
-                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[13px] transition-all shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[13px] transition-colors shrink-0 cursor-pointer ${
                   isSelected ? "jjdr-pill-active font-bold" : "jjdr-pill font-semibold"
                 }`}
                 style={{
@@ -278,7 +283,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
 
         <button
           type="button"
-          onClick={() => setProjectModalProject("new")}
+          onClick={() => useUiStore.getState().setProjectModalProject("new")}
           title="새 Git 프로젝트 등록"
           aria-label="새 Git 프로젝트 등록"
           className="jjdr-pill w-7 h-7 inline-flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
@@ -292,7 +297,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
-          onClick={toggleRadarBulkSelectMode}
+          onClick={() => useUiStore.getState().toggleRadarBulkSelectMode()}
           title="여러 Worktree를 체크박스로 한 번에 선택해 일괄 삭제"
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
             radarBulkSelectMode ? "jjdr-pill-active" : "jjdr-pill"
@@ -313,7 +318,7 @@ export const RadarProjectDock = React.memo(function RadarProjectDock() {
 
         <button
           type="button"
-          onClick={toggleRadarQuietStandby}
+          onClick={() => useUiStore.getState().toggleRadarQuietStandby()}
           title={
             radarQuietStandby
               ? "대기(Standby) Worktree 자동 접힘 켜짐 · 클릭하면 모두 펼치기"

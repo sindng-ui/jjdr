@@ -16,7 +16,7 @@
 | `Ctrl+=` / `Ctrl++` | UI 배율 확대 | `S1-3` | `setUiZoom` + 토스트 |
 | `Ctrl+-` | UI 배율 축소 | `S1-3` | `setUiZoom` + 토스트 |
 | `Ctrl+0` | UI 배율 100% 초기화 | `S1-3` | `DEFAULT_UI_ZOOM` |
-| `Ctrl+Shift+Alt+P` | 내장 성능 프로파일러 HUD 토글 | `S1-3` | 닫힘 시 0-cost |
+| `Ctrl+Shift+Alt+P` | 내장 성능 프로파일러 HUD 토글 (INP p50/p95 · Long Frames `>50ms` · Worker/Heap/Rust 실시간 표시) | `S1-3` | 닫힘 시 0-cost |
 | `F11` | 안전 최대화 토글 (`windowToggleMaximize`) | `S1-1` | WebView2 독점 전체화면 차단 |
 | `Ctrl+\`` (Backquote) | 우측 터미널 드로어 토글 | `S4-1` | 어디서나 토글 |
 | `Ctrl+\` 또는 `Alt+Esc` | 터미널 드로어 즉시 분리(Detach) & 블러 | `S4-1` | XTerm 내부 탈출용 |
@@ -26,7 +26,7 @@
 | `Alt+Arrow` | Primary AI ↔ Split Shell 포커스 전환 | `S4-3` | 분할 활성 시 |
 | `Alt+0..9` | Radar Project Pulse Dock 프로젝트 즉시 필터 | `S2-2` | Radar 뷰 전용 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 현재 워크트리 내 AI/Shell 탭 순환 | `S4-2` | `attachedAddress` 존재 시 |
-| `Alt+W` | 좌문서 \| 우터미널 워크스페이스 모드 토글 | `S7-12` | XTerm 내부 포함 어디서나 동작, 재진입 시 항상 워크스페이스 홈으로 진입 |
+| `Alt+W` | 좌문서 \| 우터미널 워크스페이스 모드 토글 | `S7-12` | XTerm 내부 포함 어디서나 동작(단 `WorkspaceSearchModal` 열림 시 Whole-Word 토글에 양보), 재진입 시 항상 워크스페이스 홈으로 진입 |
 
 ### 2) 드로어 · 뷰 · 모달 전역 단축키
 | 단축키 | 동작 | 연계 시나리오 | 비고 |
@@ -76,7 +76,7 @@
 9. `markdownViewerTarget` 닫기 *(단, `[data-md-mermaid-zoom='true']` 또는 `[data-md-find-open='true']` 서브오버레이 존재 시 내부 핸들러에 양보)*
 10. `codeViewerTarget` 닫기 *(단, `[data-code-viewer-suboverlay='true']` 또는 `[data-viewer-find-open='true']` 존재 시 내부 핸들러에 양보)*
 11. `commandPaletteOpen` 닫기
-12. `diffTarget` → `teardownTarget` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기
+12. `diffTarget` → `batchTeardownTargets` → `teardownTarget` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기 (`escapeCascade.ts`)
 13. 포커스된 `INPUT`/`TEXTAREA` 블러 *(Dispatch 검색창·상단 검색창은 검색어 초기화 + 포커스 복원 포함)*
 14. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
 15. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*

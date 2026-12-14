@@ -17,7 +17,9 @@ export function handleCodeIntelligenceGlobalShortcut(
   const ui = useUiStore.getState();
 
   // Alt+W: toggle Document (left) | Terminal (right) split workspace mode anywhere (including inside xterm)
+  // Yield to WorkspaceSearchModal when open so Alt+W toggles whole-word search inside that modal.
   if (
+    !ui.workspaceSearchOpen &&
     e.altKey &&
     !e.ctrlKey &&
     !e.metaKey &&
@@ -41,6 +43,7 @@ export function handleCodeIntelligenceGlobalShortcut(
   ) {
     e.preventDefault();
     e.stopPropagation();
+    if (e.repeat) return true;
     if (ui.quickFileOpen && ui.quickOpenInitialMode === "symbols") {
       ui.setQuickFileOpen(false);
     } else {
@@ -59,10 +62,11 @@ export function handleCodeIntelligenceGlobalShortcut(
   ) {
     e.preventDefault();
     e.stopPropagation();
+    if (e.repeat) return true;
     if (ui.shortcutGuideOpen) {
       ui.setShortcutGuideOpen(false);
     } else {
-      ui.openShortcutGuide(ui.codeViewerTarget ? "code" : "code");
+      ui.openShortcutGuide(ui.codeViewerTarget ? "code" : "control");
       expandIfCompanion();
     }
     return true;
@@ -79,8 +83,10 @@ export function handleCodeIntelligenceGlobalShortcut(
   ) {
     e.preventDefault();
     e.stopPropagation();
-    ui.openShortcutGuide(ui.codeViewerTarget ? "code" : "code");
-    expandIfCompanion();
+    if (!e.repeat) {
+      ui.openShortcutGuide(ui.codeViewerTarget ? "code" : "control");
+      expandIfCompanion();
+    }
     return true;
   }
 

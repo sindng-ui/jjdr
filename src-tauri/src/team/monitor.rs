@@ -98,6 +98,9 @@ impl AutoReviewOrchestrator {
                     .lock()
                     .ok()
                     .map(|mut map| {
+                        if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                            map.clear();
+                        }
                         let first_seen = map
                             .entry(job.request_id.clone())
                             .or_insert_with(Instant::now);
@@ -178,6 +181,9 @@ impl AutoReviewOrchestrator {
                     .lock()
                     .ok()
                     .map(|mut map| {
+                        if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                            map.clear();
+                        }
                         let entry = map
                             .entry(job.request_id.clone())
                             .or_insert((0, Instant::now() - Duration::from_secs(30)));
@@ -230,6 +236,14 @@ impl AutoReviewOrchestrator {
             let elapsed_ms = Utc::now()
                 .timestamp_millis()
                 .saturating_sub(job.updated_ms.max(job.created_ms));
+            // Check cheap terminal state BEFORE touching disk for report file verification
+            let needs_report_check = is_finished
+                || status_state.eq_ignore_ascii_case("error")
+                || (status_state == "done" && elapsed_ms >= MIN_LIVE_DONE_AGE_MS)
+                || (status_state == "idle" && elapsed_ms >= 20_000);
+            if !needs_report_check {
+                continue;
+            }
             let report_ok = report_file_is_substantive_async(job.report_path.as_deref()).await;
             let idle_with_report =
                 status_state == "idle" && report_ok && elapsed_ms >= 20_000;
@@ -485,6 +499,16 @@ impl AutoReviewOrchestrator {
         matched_gh: Option<MatchedGhEvidence>,
         team: &crate::store::team_settings::TeamOrchestrationSettings,
     ) {
+        if let Ok(mut map) = self.trust_attempts.lock() {
+            map.remove(&job.request_id);
+        }
+        if let Ok(mut map) = self.missing_terminal_since.lock() {
+            map.remove(&job.request_id);
+        }
+        if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+            map.remove(&job.request_id);
+        }
+
         let now_ms = Utc::now().timestamp_millis();
         let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
         let end_ms = matched_gh

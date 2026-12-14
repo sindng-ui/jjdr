@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Bot,
   ChevronLeft,
@@ -85,6 +85,15 @@ export const ZenWorkerCard = React.memo(function ZenWorkerCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const sheenRef = useRef<HTMLDivElement>(null);
   const tiltRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tiltRafRef.current !== null) {
+        cancelAnimationFrame(tiltRafRef.current);
+        tiltRafRef.current = null;
+      }
+    };
+  }, []);
 
   const { project, worktree, aiSession, readiness } = worker;
   const persona = useMemo(

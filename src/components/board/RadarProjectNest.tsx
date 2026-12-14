@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   ChevronDown,
   ChevronRight,
@@ -41,28 +42,16 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
 }: RadarProjectNestProps) {
   const { project, cells } = lane;
 
-  const collapsed = useUiStore((s) => Boolean(s.collapsedProjects[project.id]));
-  const radarQuietStandby = useUiStore((s) => s.radarQuietStandby);
-  const toggleProjectCollapsed = useUiStore((s) => s.toggleProjectCollapsed);
-  const selectedProjectId = useUiStore((s) => s.selectedProjectId);
-  const setSelectedProjectId = useUiStore((s) => s.setSelectedProjectId);
-  const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
-  const setCreateWorktreeProjectId = useUiStore(
-    (s) => s.setCreateWorktreeProjectId
+  const { collapsed, radarQuietStandby } = useUiStore(
+    useShallow((s) => ({
+      collapsed: Boolean(s.collapsedProjects[project.id]),
+      radarQuietStandby: s.radarQuietStandby,
+    }))
   );
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
-  const rememberCardSession = useUiStore((s) => s.rememberCardSession);
-  const setContextMenu = useUiStore((s) => s.setContextMenu);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const showToast = useUiStore((s) => s.showToast);
 
   const rootCardMode = useAppStore(
     (s) => s.settings.root_card_mode ?? "header_chip"
   );
-  const setProjectWorktreeOrder = useAppStore((s) => s.setProjectWorktreeOrder);
 
   const [standbyExpanded, setStandbyExpanded] = useState(false);
 
@@ -114,11 +103,13 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
   const rootCardKey = rootCell
     ? `wt::${project.id}::${normalizePath(rootCell.worktree.path)}`
     : null;
-  const isRootSelected = useUiStore((s) =>
-    Boolean(rootCardKey && s.selectedCardKey === rootCardKey)
-  );
-  const rootRememberedAddr = useUiStore((s) =>
-    rootCardKey ? s.lastSessionByCardKey[rootCardKey] ?? null : null
+  const { isRootSelected, rootRememberedAddr } = useUiStore(
+    useShallow((s) => ({
+      isRootSelected: Boolean(rootCardKey && s.selectedCardKey === rootCardKey),
+      rootRememberedAddr: rootCardKey
+        ? s.lastSessionByCardKey[rootCardKey] ?? null
+        : null,
+    }))
   );
   const rootAttachTarget = useMemo(
     () =>
@@ -136,17 +127,19 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
 
   const handleReorder = useCallback(
     (nextVisibleNorms: string[]) => {
+      const nextSet = new Set(nextVisibleNorms);
       const fullNorms = listCells.map((c) => normalizePath(c.worktree.path));
-      const hiddenNorms = fullNorms.filter((p) => !nextVisibleNorms.includes(p));
+      const hiddenNorms = fullNorms.filter((p) => !nextSet.has(p));
       const merged = [...nextVisibleNorms, ...hiddenNorms];
+      const setOrder = useAppStore.getState().setProjectWorktreeOrder;
       if ((collapseRootToHeader || hideRootCompletely) && rootCell) {
         const rootNorm = normalizePath(rootCell.worktree.path);
-        setProjectWorktreeOrder(project.id, [
+        setOrder(project.id, [
           rootNorm,
           ...merged.filter((p) => p !== rootNorm),
         ]);
       } else {
-        setProjectWorktreeOrder(project.id, merged);
+        setOrder(project.id, merged);
       }
     },
     [
@@ -155,7 +148,6 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       hideRootCompletely,
       rootCell,
       project.id,
-      setProjectWorktreeOrder,
     ]
   );
 
@@ -174,29 +166,18 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       rootCell.sessions,
       rootRememberedAddr
     );
-    setSelectedCardKey(rootCardKey);
-    setSelectedAddress(target?.address ?? null);
-    const { terminalDrawerOpen, attachedAddress } = useUiStore.getState();
-    if (terminalDrawerOpen || attachedAddress) {
-      if (target && target.terminal.state === "live") {
-        setAttachedAddress(target.address);
-        rememberCardSession(rootCardKey, target.address);
-        requestTerminalFocus();
-      } else {
-        detachToEmptyDrawer();
-      }
-    }
-  }, [
-    rootCell,
-    rootCardKey,
-    rootRememberedAddr,
-    setSelectedCardKey,
-    setSelectedAddress,
-    setAttachedAddress,
-    rememberCardSession,
-    requestTerminalFocus,
-    detachToEmptyDrawer,
-  ]);
+    const ui = useUiStore.getState();
+    const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
+    const live = Boolean(target && target.terminal.state === "live");
+    ui.selectCardAndAttach({
+      cardKey: rootCardKey,
+      address: target?.address ?? null,
+      attach: drawerOpen && live,
+      detachToEmpty: drawerOpen && !live,
+      remember: drawerOpen && live,
+      focusTerminal: drawerOpen && live,
+    });
+  }, [rootCell, rootCardKey, rootRememberedAddr]);
 
   const handleDoubleClickRootChip = useCallback(async () => {
     if (!rootCell || !rootCardKey) return;
@@ -204,14 +185,18 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       rootCell.sessions,
       rootRememberedAddr
     );
-    setSelectedCardKey(rootCardKey);
+    const ui = useUiStore.getState();
     if (target && target.terminal.state === "live") {
-      setSelectedAddress(target.address);
-      setAttachedAddress(target.address);
-      rememberCardSession(rootCardKey, target.address);
-      requestTerminalFocus();
+      ui.selectCardAndAttach({
+        cardKey: rootCardKey,
+        address: target.address,
+        attach: true,
+        remember: true,
+        focusTerminal: true,
+      });
       return;
     }
+    ui.setSelectedCardKey(rootCardKey);
     try {
       const defaultCmd = project.default_agent || "agy";
       const argv = defaultCmd.split(/\s+/).filter(Boolean);
@@ -227,26 +212,18 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
         .getState()
         .recordLastAgent(normalizePath(rootCell.worktree.path), argv);
       if (addr) {
-        setSelectedAddress(addr);
-        setAttachedAddress(addr);
-        rememberCardSession(rootCardKey, addr);
-        requestTerminalFocus();
+        useUiStore.getState().selectCardAndAttach({
+          cardKey: rootCardKey,
+          address: addr,
+          attach: true,
+          remember: true,
+          focusTerminal: true,
+        });
       }
     } catch (err) {
-      showToast(`AI 시작 실패: ${String(err)}`, "error");
+      useUiStore.getState().showToast(`AI 시작 실패: ${String(err)}`, "error");
     }
-  }, [
-    rootCell,
-    rootCardKey,
-    rootRememberedAddr,
-    project,
-    setSelectedCardKey,
-    setSelectedAddress,
-    setAttachedAddress,
-    rememberCardSession,
-    requestTerminalFocus,
-    showToast,
-  ]);
+  }, [rootCell, rootCardKey, rootRememberedAddr, project]);
 
   const handleDeleteProject = useCallback(async () => {
     if (
@@ -259,21 +236,30 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
     try {
       const next = await deleteProject(project.id);
       useAppStore.getState().setProjects(next);
-      if (selectedProjectId === project.id) setSelectedProjectId(null);
-      showToast(`프로젝트 ${project.name} 제거됨`, "info");
+      const ui = useUiStore.getState();
+      if (ui.selectedProjectId === project.id) ui.setSelectedProjectId(null);
+      ui.showToast(`프로젝트 ${project.name} 제거됨`, "info");
     } catch (e) {
-      showToast(`프로젝트 제거 실패: ${String(e)}`, "error");
+      useUiStore.getState().showToast(`프로젝트 제거 실패: ${String(e)}`, "error");
     }
-  }, [project.id, project.name, selectedProjectId, setSelectedProjectId, showToast]);
+  }, [project.id, project.name]);
 
-  const needsCount = cells.filter((c) => c.topBucket === "needs_you").length;
-  const readyCount = cells.filter((c) => c.topBucket === "ready").length;
-  const runCount = cells.filter((c) => c.topBucket === "running").length;
+  const { needsCount, readyCount, runCount } = useMemo(() => {
+    let needs = 0;
+    let ready = 0;
+    let run = 0;
+    for (const c of cells) {
+      if (c.topBucket === "needs_you") needs += 1;
+      else if (c.topBucket === "ready") ready += 1;
+      else if (c.topBucket === "running") run += 1;
+    }
+    return { needsCount: needs, readyCount: ready, runCount: run };
+  }, [cells]);
 
   return (
     <section
       data-project-reorder-id={project.id}
-      className="jjdr-tray rounded-[20px] p-3 transition-all select-none min-w-0"
+      className="jjdr-tray rounded-[20px] p-3 transition-colors select-none min-w-0"
       style={{
         opacity: isProjectDragging ? 0.5 : 1,
         border: isProjectDropTarget
@@ -299,7 +285,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
           }
           onClick={() => {
             if (shouldSuppressProjectClick?.()) return;
-            toggleProjectCollapsed(project.id);
+            useUiStore.getState().toggleProjectCollapsed(project.id);
           }}
           onDoubleClick={(e) => {
             if (shouldSuppressProjectClick?.()) return;
@@ -390,10 +376,10 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
 
         {/* Right Header Controls: Hover Edit/Delete + ROOT Chip + Add Worktree */}
         <div className="flex items-center gap-1 shrink-0">
-          <div className="hidden group-hover/hdr:inline-flex items-center gap-0.5">
+          <div className="inline-flex items-center gap-0.5 opacity-0 pointer-events-none group-hover/hdr:opacity-100 group-hover/hdr:pointer-events-auto transition-opacity">
             <button
               type="button"
-              onClick={() => setProjectModalProject(project)}
+              onClick={() => useUiStore.getState().setProjectModalProject(project)}
               title="프로젝트 설정 수정"
               className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
               style={{ color: "var(--text-muted)" }}
@@ -429,9 +415,12 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
                   rootCell.sessions,
                   rootRememberedAddr
                 );
-                setSelectedCardKey(rootCardKey);
-                setSelectedAddress(target?.address ?? null);
-                setContextMenu({
+                const ui = useUiStore.getState();
+                ui.selectCardAndAttach({
+                  cardKey: rootCardKey,
+                  address: target?.address ?? null,
+                });
+                ui.setContextMenu({
                   x: e.clientX,
                   y: e.clientY,
                   cardKey: rootCardKey,
@@ -488,7 +477,9 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
 
           <button
             type="button"
-            onClick={() => setCreateWorktreeProjectId(project.id)}
+            onClick={() =>
+              useUiStore.getState().setCreateWorktreeProjectId(project.id)
+            }
             title="새 Worktree 추가"
             className="jjdr-pill w-7 h-7 rounded-full inline-flex items-center justify-center transition-colors cursor-pointer"
             style={{ color: "var(--text-primary)" }}

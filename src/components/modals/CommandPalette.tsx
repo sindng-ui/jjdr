@@ -52,12 +52,12 @@ export const CommandPalette = React.memo(function CommandPalette() {
     if (!open) return;
     setQuery("");
     setIdx(0);
-    const timer = setTimeout(() => inputRef.current?.focus(), 10);
-    return () => clearTimeout(timer);
+    const raf = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
   }, [open]);
 
-  const items = useMemo<PaletteItem[]>(() => {
-    const sessions = useAppStore.getState().computed.allSessions;
+  const staticAndProjectItems = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
     const ui = useUiStore.getState();
     const expandIfCompanion = () => {
       if (useUiStore.getState().companionMode) {
@@ -252,7 +252,18 @@ export const CommandPalette = React.memo(function CommandPalette() {
         run: () => ui.setCreateWorktreeProjectId(p.id),
       });
     }
+    return list;
+  }, [open, projects]);
 
+  const sessionItems = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
+    const sessions = useAppStore.getState().computed.allSessions;
+    const expandIfCompanion = () => {
+      if (useUiStore.getState().companionMode) {
+        void toggleCompanionWindowMode(false).catch(() => {});
+      }
+    };
+    const list: PaletteItem[] = [];
     for (const s of sessions) {
       list.push({
         id: `attach-${s.address}`,
@@ -276,14 +287,22 @@ export const CommandPalette = React.memo(function CommandPalette() {
         },
       });
     }
+    return list;
+  }, [open, structureToken]);
 
+  const items = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
+    const combined =
+      sessionItems.length === 0
+        ? staticAndProjectItems
+        : [...staticAndProjectItems, ...sessionItems];
     const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
+    if (!q) return combined;
+    return combined.filter(
       (i) =>
         i.label.toLowerCase().includes(q) || i.detail.toLowerCase().includes(q)
     );
-  }, [open, projects, structureToken, query]);
+  }, [open, staticAndProjectItems, sessionItems, query]);
 
   if (!open) return null;
 

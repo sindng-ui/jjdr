@@ -152,10 +152,13 @@ mod win_bounds {
             return;
         }
         if let Some(app) = MAIN_APP_HANDLE.get() {
-            app.state::<AppState>()
-                .hub
-                .set_main_in_background(effective_bg);
-            let _ = app.emit_to("main", "jjdr:main-bg-changed", effective_bg);
+            let state = app.state::<AppState>();
+            state.hub.set_main_in_background(effective_bg);
+            state.team_poller.set_main_in_background(effective_bg);
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = app_clone.emit_to("main", "jjdr:main-bg-changed", effective_bg);
+            });
         }
     }
 

@@ -8,6 +8,7 @@ import {
   setPerfHudActive,
   type PerfMetricsSnapshot,
 } from "../../utils/perfMetrics";
+import { startPerfHudProbes } from "../../utils/perfHudProbes";
 import { isTauriRuntime } from "../../services/tauriBridge";
 import { getRuntimePerfStats } from "../../services/tauriMaintenanceBridge";
 import type { RuntimePerfStats } from "../../types/domain";
@@ -52,6 +53,7 @@ export const PerfProfilerHud = React.memo(function PerfProfilerHud() {
 
   useEffect(() => {
     setPerfHudActive(true);
+    const stopProbes = startPerfHudProbes();
     let cancelled = false;
 
     const refreshFe = () => {
@@ -77,6 +79,7 @@ export const PerfProfilerHud = React.memo(function PerfProfilerHud() {
 
     return () => {
       cancelled = true;
+      stopProbes();
       clearInterval(feTimer);
       clearInterval(rustTimer);
       setPerfHudActive(false);
@@ -193,6 +196,20 @@ export const PerfProfilerHud = React.memo(function PerfProfilerHud() {
           <span style={{ color: "var(--text-muted)" }}>XTerm Active</span>
           <span>
             {metrics.xtermActiveCount} (Q {Math.round(metrics.xtermQueuedBytes / 1024)} KB)
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span style={{ color: "var(--text-muted)" }}>Input→Paint</span>
+          <span>
+            {metrics.inpCount > 0
+              ? `${metrics.inpLastMs}ms (p50 ${metrics.inpP50Ms} / p95 ${metrics.inpP95Ms} · #${metrics.inpCount})`
+              : "—"}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span style={{ color: "var(--text-muted)" }}>Long Frames</span>
+          <span>
+            {metrics.longFrameCount} (&gt;50ms · max {metrics.maxFrameMs}ms)
           </span>
         </div>
         {rustStats && (

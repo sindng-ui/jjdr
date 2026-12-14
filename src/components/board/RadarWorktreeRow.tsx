@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   Check,
   Home,
@@ -25,6 +26,10 @@ import {
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import {
+  releaseWorktreeLaunch,
+  tryAcquireWorktreeLaunch,
+} from "../../utils/shortcutActions";
 
 interface RadarWorktreeRowProps {
   project: ProjectConfig;
@@ -59,34 +64,33 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   const cardKey = `wt::${project.id}::${normWtPath}`;
   const session = sessions[0] ?? null;
 
-  const isSelected = useUiStore((s) => s.selectedCardKey === cardKey);
-  const bulkSelectMode = useUiStore((s) => s.radarBulkSelectMode);
-  const isBulkChecked = useUiStore((s) =>
-    Boolean(s.radarSelectedWorktreeKeys[cardKey])
-  );
-  const toggleRadarBulkWorktree = useUiStore((s) => s.toggleRadarBulkWorktree);
-  const isGrabSource = useUiStore(
-    (s) => s.cardGrabState?.sourceKey === cardKey
-  );
-  const isGrabTarget = useUiStore(
-    (s) =>
-      s.cardGrabState?.targetKey === cardKey &&
-      s.cardGrabState?.sourceKey !== cardKey
-  );
-  const isAttached = useUiStore((s) =>
-    Boolean(
-      s.attachedAddress &&
-        sessions.some((item) => item.address === s.attachedAddress)
-    )
-  );
-  const rememberedAddr = useUiStore(
-    (s) => s.lastSessionByCardKey[cardKey] ?? null
-  );
-  const isExiting = useUiStore((s) =>
-    Boolean(s.exitingWorktreePaths[normWtPath])
-  );
-  const isRecentlyAdded = useUiStore((s) =>
-    Boolean(s.recentlyAddedWorktrees[normWtPath])
+  const {
+    isSelected,
+    bulkSelectMode,
+    isBulkChecked,
+    isGrabSource,
+    isGrabTarget,
+    isAttached,
+    rememberedAddr,
+    isExiting,
+    isRecentlyAdded,
+  } = useUiStore(
+    useShallow((s) => ({
+      isSelected: s.selectedCardKey === cardKey,
+      bulkSelectMode: s.radarBulkSelectMode,
+      isBulkChecked: Boolean(s.radarSelectedWorktreeKeys[cardKey]),
+      isGrabSource: s.cardGrabState?.sourceKey === cardKey,
+      isGrabTarget:
+        s.cardGrabState?.targetKey === cardKey &&
+        s.cardGrabState?.sourceKey !== cardKey,
+      isAttached: Boolean(
+        s.attachedAddress &&
+          sessions.some((item) => item.address === s.attachedAddress)
+      ),
+      rememberedAddr: s.lastSessionByCardKey[cardKey] ?? null,
+      isExiting: Boolean(s.exitingWorktreePaths[normWtPath]),
+      isRecentlyAdded: Boolean(s.recentlyAddedWorktrees[normWtPath]),
+    }))
   );
   const [ackFlash, setAckFlash] = useState(false);
   const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -102,15 +106,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     if (worktree.is_main || !worktree.branch) return undefined;
     return s.myOpenPrByProjectBranch[`${project.id}::${worktree.branch}`];
   });
-
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const detachToEmptyDrawer = useUiStore((s) => s.detachToEmptyDrawer);
-  const rememberCardSession = useUiStore((s) => s.rememberCardSession);
-  const setContextMenu = useUiStore((s) => s.setContextMenu);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const showToast = useUiStore((s) => s.showToast);
 
   const attachTarget = pickPreferredWorktreeSession(sessions, rememberedAddr);
   const isTargetLive = attachTarget?.terminal.state === "live";
@@ -137,14 +132,20 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   );
 
   const openOrLaunch = async () => {
-    setSelectedCardKey(cardKey);
+    const ui = useUiStore.getState();
     if (attachTarget && isTargetLive) {
-      setSelectedAddress(attachTarget.address);
-      setAttachedAddress(attachTarget.address);
-      rememberCardSession(cardKey, attachTarget.address);
-      requestTerminalFocus();
+      ui.selectCardAndAttach({
+        cardKey,
+        address: attachTarget.address,
+        attach: true,
+        remember: true,
+        focusTerminal: true,
+      });
       return;
     }
+    ui.setSelectedCardKey(cardKey);
+    const lockKey = `${project.id}::${normWtPath}`;
+    if (!tryAcquireWorktreeLaunch(lockKey)) return;
     try {
       const defaultCmd = project.default_agent || "agy";
       const argv = defaultCmd.split(/\s+/).filter(Boolean);
@@ -158,20 +159,28 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       });
       useAppStore.getState().recordLastAgent(normWtPath, argv);
       if (addr) {
-        setSelectedAddress(addr);
-        setAttachedAddress(addr);
-        rememberCardSession(cardKey, addr);
-        requestTerminalFocus();
+        useUiStore.getState().selectCardAndAttach({
+          cardKey,
+          address: addr,
+          attach: true,
+          remember: true,
+          focusTerminal: true,
+        });
       }
     } catch (err) {
-      showToast(`AI 시작 실패: ${String(err)}`, "error");
+      useUiStore.getState().showToast(`AI 시작 실패: ${String(err)}`, "error");
+    } finally {
+      releaseWorktreeLaunch(lockKey);
     }
   };
 
   const openMenuAt = (x: number, y: number) => {
-    setSelectedCardKey(cardKey);
-    setSelectedAddress(attachTarget?.address ?? session?.address ?? null);
-    setContextMenu({
+    const ui = useUiStore.getState();
+    ui.selectCardAndAttach({
+      cardKey,
+      address: attachTarget?.address ?? session?.address ?? null,
+    });
+    ui.setContextMenu({
       x,
       y,
       cardKey,
@@ -196,7 +205,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     let background = isSelected ? "var(--card-hover-bg)" : "var(--card-bg)";
     let border = isSelected
       ? "1.5px solid var(--accent-border)"
-      : "1px solid var(--card-border)";
+      : "1.5px solid var(--card-border)";
     let borderLeft: string | undefined;
 
     if (isNeedsYou) {
@@ -215,12 +224,12 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       background = isSelected ? "var(--run-bg)" : "var(--card-bg)";
       border = isSelected
         ? "1.5px solid var(--run-fg)"
-        : "1px solid var(--run-border)";
+        : "1.5px solid var(--run-border)";
     } else if (isStandby) {
       background = isSelected ? "var(--card-bg)" : "var(--card-idle-bg)";
       border = isSelected
         ? "1.5px solid var(--accent-border)"
-        : "1px solid transparent";
+        : "1.5px solid transparent";
     }
 
     if (isGrabSource) {
@@ -244,12 +253,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     };
   })();
 
-  return (
-    <div
-      className="jjdr-wt-exit-wrap min-w-0"
-      data-exiting={isExiting ? "true" : undefined}
-    >
-      <div className="jjdr-wt-exit-inner min-w-0">
+  const rowEl = (
     <div
       data-jjdr-card={cardKey}
       data-reorder-id={normWtPath}
@@ -268,27 +272,25 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       }}
       onClick={(e) => {
         if (shouldSuppressClick?.()) return;
+        const ui = useUiStore.getState();
         if (bulkSelectMode) {
           if (!worktree.is_main) {
-            toggleRadarBulkWorktree(cardKey);
+            ui.toggleRadarBulkWorktree(cardKey);
           }
           return;
         }
-        setSelectedCardKey(cardKey);
-        setSelectedAddress(attachTarget?.address ?? session?.address ?? null);
+        const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
+        ui.selectCardAndAttach({
+          cardKey,
+          address: attachTarget?.address ?? session?.address ?? null,
+          attach: drawerOpen && Boolean(attachTarget && isTargetLive),
+          detachToEmpty: drawerOpen && !(attachTarget && isTargetLive),
+          remember: drawerOpen && Boolean(attachTarget && isTargetLive),
+        });
         e.currentTarget.scrollIntoView({
           block: "nearest",
-          behavior: "smooth",
+          behavior: "auto",
         });
-        const { terminalDrawerOpen, attachedAddress } = useUiStore.getState();
-        if (terminalDrawerOpen || attachedAddress) {
-          if (attachTarget && isTargetLive) {
-            setAttachedAddress(attachTarget.address);
-            rememberCardSession(cardKey, attachTarget.address);
-          } else {
-            detachToEmptyDrawer();
-          }
-        }
       }}
       onDoubleClick={() => {
         if (shouldSuppressClick?.()) return;
@@ -322,7 +324,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               checked={isBulkChecked}
               disabled={worktree.is_main}
               onChange={() => {
-                if (!worktree.is_main) toggleRadarBulkWorktree(cardKey);
+                if (!worktree.is_main)
+                  useUiStore.getState().toggleRadarBulkWorktree(cardKey);
               }}
               onClick={(e) => e.stopPropagation()}
               title={worktree.is_main ? "ROOT 저장소는 삭제할 수 없습니다" : "삭제 대상 선택"}
@@ -564,7 +567,12 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         </div>
       </div>
     </div>
-      </div>
+  );
+
+  if (!isExiting) return rowEl;
+  return (
+    <div className="jjdr-wt-exit-wrap min-w-0" data-exiting="true">
+      <div className="jjdr-wt-exit-inner min-w-0">{rowEl}</div>
     </div>
   );
 });

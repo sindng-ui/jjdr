@@ -18,6 +18,7 @@ import {
 } from "../utils/bgOverlay";
 
 const PILL_UPDATE_THROTTLE_MS = 1_500;
+const SUPPRESSED_BY_VISIBLE_MAIN_BACKOFF_MS = 2_500;
 
 /**
  * Lightweight pre-signature computed before `buildLivingPillPayload` so high-frequency
@@ -73,6 +74,7 @@ export function useLivingPillSync(): void {
   const lastSigRef = useRef<string | null>(null);
   const lastPreSigRef = useRef<string | null>(null);
   const wasEnabledRef = useRef<boolean>(false);
+  const suppressedByVisibleMainUntilRef = useRef<number>(0);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -114,6 +116,7 @@ export function useLivingPillSync(): void {
         sessionHiddenRef.current = false;
         lastSigRef.current = null;
         lastPreSigRef.current = null;
+        suppressedByVisibleMainUntilRef.current = 0;
         return;
       }
 
@@ -122,6 +125,7 @@ export function useLivingPillSync(): void {
         const wasShown = lastSigRef.current !== null;
         lastSigRef.current = null;
         lastPreSigRef.current = null;
+        suppressedByVisibleMainUntilRef.current = 0;
         if (wasShown) {
           void hideBgOverlay(false).catch(() => {});
         }
@@ -129,6 +133,10 @@ export function useLivingPillSync(): void {
       }
 
       if (sessionHiddenRef.current) {
+        return;
+      }
+
+      if (Date.now() < suppressedByVisibleMainUntilRef.current) {
         return;
       }
 
@@ -183,12 +191,16 @@ export function useLivingPillSync(): void {
         void showBgOverlay(payload, false)
           .then((shown) => {
             if (!shown && lastSigRef.current === sig) {
+              suppressedByVisibleMainUntilRef.current =
+                Date.now() + SUPPRESSED_BY_VISIBLE_MAIN_BACKOFF_MS;
               lastSigRef.current = null;
               lastPreSigRef.current = null;
             }
           })
           .catch(() => {
             if (lastSigRef.current === sig) {
+              suppressedByVisibleMainUntilRef.current =
+                Date.now() + SUPPRESSED_BY_VISIBLE_MAIN_BACKOFF_MS;
               lastSigRef.current = null;
               lastPreSigRef.current = null;
             }
@@ -306,6 +318,9 @@ export function useLivingPillSync(): void {
         ui.autoApproveEnabled === prevAutoApprove
       ) {
         return;
+      }
+      if (ui.mainInBackground !== prevBg) {
+        suppressedByVisibleMainUntilRef.current = 0;
       }
       prevBg = ui.mainInBackground;
       prevTimeouts = ui.autoReviewTimeoutAlerts;

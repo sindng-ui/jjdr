@@ -43,15 +43,71 @@ function bucketPriority(cell: MatrixWorktreeCell): number {
 
 const EMPTY_AUTO_REVIEW_ITEMS: RadarAutoReviewItem[] = [];
 
+interface PartitionMemoEntry {
+  lanes: MatrixProjectLane[];
+  autoReviewJobsByWorktree: Record<string, AutoReviewJob>;
+  removingWorktreePaths: Record<string, true>;
+  result: PartitionedRadarLanes;
+}
+
+let lastPartitionMemo: PartitionMemoEntry | null = null;
+
+function sameAutoReviewItems(
+  prev: RadarAutoReviewItem[],
+  next: RadarAutoReviewItem[]
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (
+      prev[i].project !== next[i].project ||
+      prev[i].cell !== next[i].cell ||
+      prev[i].job !== next[i].job
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameCellsArray(
+  prev: MatrixWorktreeCell[],
+  next: MatrixWorktreeCell[]
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (prev[i] !== next[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Separates incoming PR auto-review worktrees out of user project lanes so Radar can render
  * them in a dedicated top-level group above user projects (hidden when 0 items exist).
+ * Reuses prior unchanged `lane` and `autoReviewItems` references across 280ms preview ticks.
  */
 export function partitionRadarLanesForAutoReview(
   lanes: MatrixProjectLane[],
   autoReviewJobsByWorktree: Record<string, AutoReviewJob>,
   removingWorktreePaths: Record<string, true>
 ): PartitionedRadarLanes {
+  if (
+    lastPartitionMemo &&
+    lastPartitionMemo.lanes === lanes &&
+    lastPartitionMemo.autoReviewJobsByWorktree === autoReviewJobsByWorktree &&
+    lastPartitionMemo.removingWorktreePaths === removingWorktreePaths
+  ) {
+    return lastPartitionMemo.result;
+  }
+
+  const prevUserLaneById = new Map<string, MatrixProjectLane>();
+  if (lastPartitionMemo) {
+    for (const prevLane of lastPartitionMemo.result.userLanes) {
+      prevUserLaneById.set(prevLane.project.id, prevLane);
+    }
+  }
+
   const autoReviewItems: RadarAutoReviewItem[] = [];
   const userLanes: MatrixProjectLane[] = [];
 
@@ -88,16 +144,23 @@ export function partitionRadarLanesForAutoReview(
       }
     }
 
-    // Preserve original `lane` object reference when unchanged so `React.memo(RadarProjectNest)`
-    // skips re-rendering untouched projects on every 280ms preview tick.
-    userLanes.push(
-      laneModified
-        ? {
-            ...lane,
-            cells: remainingCells,
-          }
-        : lane
-    );
+    if (!laneModified) {
+      userLanes.push(lane);
+    } else {
+      const prevLane = prevUserLaneById.get(lane.project.id);
+      if (
+        prevLane &&
+        prevLane.project === lane.project &&
+        sameCellsArray(prevLane.cells, remainingCells)
+      ) {
+        userLanes.push(prevLane);
+      } else {
+        userLanes.push({
+          ...lane,
+          cells: remainingCells,
+        });
+      }
+    }
   }
 
   autoReviewItems.sort((a, b) => {
@@ -109,9 +172,27 @@ export function partitionRadarLanesForAutoReview(
     return tb - ta;
   });
 
-  return {
-    autoReviewItems:
-      autoReviewItems.length === 0 ? EMPTY_AUTO_REVIEW_ITEMS : autoReviewItems,
+  let finalAutoReviewItems =
+    autoReviewItems.length === 0 ? EMPTY_AUTO_REVIEW_ITEMS : autoReviewItems;
+  if (
+    lastPartitionMemo &&
+    sameAutoReviewItems(
+      lastPartitionMemo.result.autoReviewItems,
+      finalAutoReviewItems
+    )
+  ) {
+    finalAutoReviewItems = lastPartitionMemo.result.autoReviewItems;
+  }
+
+  const result: PartitionedRadarLanes = {
+    autoReviewItems: finalAutoReviewItems,
     userLanes,
   };
+  lastPartitionMemo = {
+    lanes,
+    autoReviewJobsByWorktree,
+    removingWorktreePaths,
+    result,
+  };
+  return result;
 }

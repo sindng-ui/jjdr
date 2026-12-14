@@ -14,7 +14,7 @@
 - **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json`을 단일 버전 소스로 사용(`tauri.conf.json`과 `src-tauri/build.rs`가 직접 참조). `master`/`main` 푸시 시 `package.json` 버전 변경을 감지(또는 수동 `workflow_dispatch`)해 테스트/빌드 → `scripts/generate-release-notes.mjs`로 직전 태그 이후 실제 커밋·`CHANGELOG.md` 기반 What's New 릴리즈 노트 자동 생성 → Windows 인스톨러(`.exe`/`.msi`)를 GitHub Release(`v<version>`)로 자동 배포.
 - **외부 `herdr-core` / `hc` 연동**: `hc connect` 프로세스의 `stdin/stdout` 위에서 공식 바이너리 Framed 프로토콜(`[channel u32 LE][kind u8][len u32 LE][payload]`)로 통신.
 - **세션 영속성**: 모든 AI CLI는 `outlive_parent: true`, `no_parent: true`, `keep: true`로 기동하며, 앱 종료 시 `hc connect`만 Detach하여 백그라운드 세션을 유지. 재실행 시 `events.subscribe` 스냅샷 + `labels` + `cwd` 경로 매칭 + `doc.get("jjdr.*")`로 자동 복원.
-- **방식 C+ (재사용 하이브리드 터미널)**: 평소 관제는 DOM에 `xterm.js` 0개 + 경량 상태 카드/프리뷰로 유지하고, 드로어가 열리면 `React.lazy` 단일 `xterm.js` + WebGL 인스턴스를 유지하며 세션 전환 시 `term.reset()` + 110ms 디바운스 + 세대 토큰으로 GPU 재생성 지연(0ms 전환)과 Gemini CLI 고속 출력 프리징을 원천 차단.
+- **방식 C+ (재사용 하이브리드 터미널 + 2-Stage 즉시 전환)**: 평소 관제는 DOM에 `xterm.js` 0개 + 경량 상태 카드/프리뷰로 유지하고, 드로어가 열리면 `React.lazy` 단일 `xterm.js` + WebGL 인스턴스를 유지하며 세션 전환 시 적응형 디바운스(단독 0ms/고속 55ms)·Stage 1 고속 350줄 단일 IPC detach+attach·슬롯별 독립 세대 토큰·스크롤 상단 자동 전체 히스토리 업그레이드로 <35ms 즉시 전환을 달성.
 - **논블로킹 워커 구조**: Rust Tokio 워커(프로토콜 I/O, Git 병렬 워커, 16~30ms 이벤트 배치) + Frontend Web Worker(`dashboardWorker.ts`: 정렬/그룹핑/검색/Stuck 감지/커스텀 순서) + Zustand Atomic Boolean Selector + `React.memo` + Pointer Events 기반 WebView2 호환 드래그 순서 변경 + **4-Theme Floating Canvas & Squircle Zero-Blur 디자인 시스템**.
 
 ---
@@ -28,7 +28,7 @@
 | `src-tauri/src/symbols/*`, `commands/symbols.rs` | [docs/app_map/backend_symbols.md](docs/app_map/backend_symbols.md) |
 | `src-tauri/src/team/*`, `store/team_settings.rs`, `commands/team*.rs` | [docs/app_map/backend_team.md](docs/app_map/backend_team.md) |
 | `src/{main,App}.tsx`, `index.css`, `types/*`, `services/*`, `workers/*`, `store/*`, 공용 `hooks/*`, 공용 `utils/*`, `components/{layout,shared,overlay}/*` | [docs/app_map/frontend_core.md](docs/app_map/frontend_core.md) |
-| `src/components/{board,attention,terminal}/*` | [docs/app_map/frontend_views.md](docs/app_map/frontend_views.md) |
+| `src/components/{board,attention,terminal}/*`, `services/tauriAttachBridge.ts`, `hooks/{useXterm*,useDrawer*}.ts`, `utils/xterm*.ts` | [docs/app_map/frontend_views.md](docs/app_map/frontend_views.md) |
 | `src/components/zen/*` (`Zen*Review*` 제외), `hooks/useZen*`, `utils/{zen*,workerPersona}.ts` (`zenReviews.ts` 제외), `styles/zenMode.css` | [docs/app_map/frontend_zen.md](docs/app_map/frontend_zen.md) |
 | `src/components/modals/*` (`settings/Team*` 제외), `utils/{markdown*,codeHighlighter,symbolClickTarget}.ts`, `hooks/useCodeNavigationHistory.ts`, `styles/{githubMarkdown,codeViewer}.css` | [docs/app_map/frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) |
 | `src/components/team/*`, `components/zen/Zen*Review*.tsx`, `components/modals/settings/Team*.tsx`, `hooks/useTrackBPrDetector.ts`, `utils/{teamSettings,teamReviews,zenReviews}.ts` | [docs/app_map/frontend_team.md](docs/app_map/frontend_team.md) |

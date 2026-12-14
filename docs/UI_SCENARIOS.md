@@ -111,7 +111,7 @@
 - **진입 트리거**: Radar 다중 선택 모드 진입 → 워크트리 체크 → `[일괄 삭제]`
 - **핵심 흐름**: `BatchTeardownModal`에서 `force`/`delete_branch` 옵션 선택 후 `teardown_worktrees_batch`로 병렬 비동기 삭제.
 - **연관 핵심 파일**: `src/components/modals/BatchTeardownModal.tsx`, `src-tauri/src/commands/worktrees.rs`
-- **성능·UX 불변식**: 삭제 시 `file_index`/`symbol_index` Evict 및 `pruneTabSplits` 동시 정리.
+- **성능·UX 불변식**: 삭제 시 `file_index`/`symbol_index` Evict 및 단일 `pruneTabSplits` 동시 정리. `BatchTeardownModal` 오픈 시 `Esc`로 닫히며 전역 보드 단축키·터미널 포커스를 안전하게 차단(`hasBlockingModalOpen`).
 
 ### `S2-7` 좌우 패인 리사이즈 & 0ms Glance Stage
 - **진입 트리거**: Radar 중앙 분할선 드래그 / 드로어 닫힌 상태에서 워크트리 선택
@@ -133,7 +133,7 @@
 - **진입 트리거**: `Ctrl+2` 또는 좌측 레일 Queue 아이콘
 - **핵심 흐름**: 전체 세션을 `Needs Attention`(권한/질문/에러) → `Done`(완료) → `Running`(진행 중) → `Idle`(유휴, 접기 가능) 4단계 버킷으로 정렬. `↑↓`/`jk`/`Enter`로 즉시 터미널 부착 및 빠른 답장.
 - **연관 핵심 파일**: `src/components/attention/AttentionBoard.tsx`, `src/components/attention/SessionCard.tsx`, `src/workers/dashboardLogic.ts`
-- **성능·UX 불변식**: `AttentionBoard`는 boolean `hasNoProjects`만 구독. `SessionCard` 1-entry `resolveAttachedTarget` 캐시.
+- **성능·UX 불변식**: `AttentionBoard`는 개별 버킷 셀렉터 + 메모이제이션 `IdleSection` + Keep-Alive(`display: contents`/`hidden`, `useActiveStoreValue` 비활성 동결, Companion 60초 회수). `SessionCard` 1-entry `resolveAttachedTarget` 캐시.
 
 ---
 
@@ -143,7 +143,7 @@
 - **진입 트리거**: 카드 클릭/`Enter`, `Ctrl+\`` 토글, `Ctrl+\` 또는 `Alt+Esc` 분리
 - **핵심 흐름**: 우측 `AttachedTerminalDrawer`가 열리며 마지막 선택 세션 자동 부착. 경계 드래그로 너비 조절.
 - **연관 핵심 파일**: `src/components/terminal/AttachedTerminalDrawer.tsx`, `src/App.tsx`
-- **성능·UX 불변식**: `React.lazy` 단일 XTerm+WebGL 인스턴스 재사용(세션 전환 0ms). Full↔Companion 전환 시 30초 CSS-hidden 유예 후 언마운트.
+- **성능·UX 불변식**: `React.lazy` 단일 XTerm+WebGL 인스턴스 재사용 + **2-Stage 즉시 전환**(단독 0ms/연타 55ms 적응형 디바운스, Stage 1 350줄 단일 IPC detach+attach, 스크롤 상단·버튼 Stage 2 전체 히스토리 업그레이드, `primary`/`split` 독립 세대 토큰). 모든 드로어 닫힘 경로 30초 CSS-hidden 유예 후 언마운트.
 
 ### `S4-2` 워크스페이스 탭 & 프리셋 바
 - **진입 트리거**: 드로어 상단 탭 클릭, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Ctrl+Shift+T`(+Shell), `Ctrl+Shift+A`(+AI 세션)
@@ -281,7 +281,7 @@
 - **진입 트리거**: `.md` 파일 선택
 - **핵심 흐름**: GFM 마크다운 + KaTeX 수식 + 로컬 상대 이미지 안전 Data URL(8MB 제한) + Mermaid 다이어그램 렌더링/라이트박스 줌 + 문서 내 검색(`Ctrl+F`).
 - **연관 핵심 파일**: `src/components/modals/MarkdownViewerModal.tsx`, `src/components/modals/markdownViewer/MermaidBlock.tsx`, `src/utils/markdownFind.ts`
-- **성능·UX 불변식**: `React.lazy`, Mermaid SVG 캐시 32건/4MB 상한, `TreeWalker` `FILTER_REJECT` 서브트리 스킵 + O(1) 활성 마크 토글.
+- **성능·UX 불변식**: `React.lazy`, `>=32KB` 대용량 문서 Web Worker 오프로드(`markdownWorkerClient.ts`, 60초 유휴 자동 종료) + 메인 스레드 `DOMPurify`, Mermaid/로컬 이미지 `IntersectionObserver` 지연 로드(동시 4건 상한), Mermaid SVG 캐시 32건/4MB 상한, `TreeWalker` `FILTER_REJECT` 서브트리 스킵 + O(1) 활성 마크 토글.
 
 ### `S7-6` Diff · Project · Worktree · Session · Shell 관리 모달군
 - **진입 트리거**: 컨텍스트 메뉴 / 버튼 / 단축키
@@ -325,7 +325,7 @@
 - **진입 트리거**: 메인 창이 가려지거나 최소화된 상태에서 긴급/완료 이벤트 발생 (`useLivingPillSync`)
 - **핵심 흐름**: 투명 항상 위 보조 WebView2(`bg-overlay`)가 우하단 등에 `pill` 형태로 등장, 클릭 시 메인 창 포커스 또는 직접 답장(`overlay_quick_reply`). 숨김 후 5분 유휴 시 보조 WebView2 자동 파괴(`schedule_overlay_idle_destroy`).
 - **연관 핵심 파일**: `src/components/overlay/BgOverlayToast.tsx`, `src/hooks/useLivingPillSync.ts`, `src/utils/bgOverlay.ts`, `src-tauri/src/commands/overlay.rs`
-- **성능·UX 불변식**: `bg_overlay_op_lock` 직렬화, rect 교차 선검사 + 500ms TTL 가시성 캐시, Zero-Blur.
+- **성능·UX 불변식**: `bg_overlay_op_lock` 직렬화, `is_display_off_or_locked()` 모니터 OFF/잠금 차단 가드, `main.tsx` `React.lazy("./App")` 오버레이 번들 격리, rect 교차 선검사 + 500ms TTL 가시성 캐시, Zero-Blur.
 
 ### `S9-3` 백그라운드 감시 훅 5종 (`AppSyncControllers`)
 - **진입 트리거**: 앱 실행 중 상시 백그라운드 동작

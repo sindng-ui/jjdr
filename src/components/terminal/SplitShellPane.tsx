@@ -9,7 +9,6 @@ interface SplitShellPaneProps {
   direction: SplitDirection;
   isFocused: boolean;
   label?: string;
-  ratioKey: number;
   onFocusSlot: () => void;
   onHideSplit: () => void;
   onCloseShell: () => void;
@@ -25,7 +24,6 @@ export const SplitShellPane = React.memo(function SplitShellPane({
   direction,
   isFocused,
   label = "Shell",
-  ratioKey: _ratioKey,
   onFocusSlot,
   onHideSplit,
   onCloseShell,

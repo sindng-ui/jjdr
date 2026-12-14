@@ -1,8 +1,11 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { WorkspaceTextMatch } from "../../../types/domain";
-import type { WorkspaceSearchHighlightOptions } from "../../../utils/workspaceSearch";
+import {
+  compileWorkspaceHighlightRegex,
+  type WorkspaceSearchHighlightOptions,
+} from "../../../utils/workspaceSearch";
 import { WorkspaceSearchRow } from "./WorkspaceSearchRow";
 
 export type WorkspaceSearchVirtualItem =
@@ -51,6 +54,10 @@ export const WorkspaceSearchResultsList = React.memo(
       ref
     ) {
       const listRef = useRef<HTMLDivElement>(null);
+      const highlightRegex = useMemo(
+        () => compileWorkspaceHighlightRegex(appliedQuery, appliedSearchOpts),
+        [appliedQuery, appliedSearchOpts]
+      );
       const rowVirtualizer = useVirtualizer({
         count: flatItems.length,
         getScrollElement: () => listRef.current,
@@ -174,8 +181,7 @@ export const WorkspaceSearchResultsList = React.memo(
                     isActive={item.matchIdx === activeIdx}
                     size={vRow.size}
                     start={vRow.start}
-                    query={appliedQuery}
-                    searchOpts={appliedSearchOpts}
+                    highlightRegex={highlightRegex}
                     onHover={onHoverIdx}
                     onOpen={onOpen}
                     onOpenVsCode={onOpenVsCode}

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -33,6 +33,8 @@ interface ZenIncomingCompletedGroupsProps {
   onCancel: (job: AutoReviewJob) => void;
 }
 
+const INITIAL_COMPLETED_PAGE_SIZE = 30;
+
 function prKeyForJob(job: AutoReviewJob): string {
   return `${job.repo_url.toLowerCase()}#${job.pr_number}`;
 }
@@ -55,6 +57,11 @@ export const ZenIncomingCompletedGroups = React.memo(
     const [toggleOverrides, setToggleOverrides] = useState<
       Record<string, boolean>
     >({});
+    const [visibleLimit, setVisibleLimit] = useState(INITIAL_COMPLETED_PAGE_SIZE);
+
+    useEffect(() => {
+      setVisibleLimit(INITIAL_COMPLETED_PAGE_SIZE);
+    }, [groupBy, prSort]);
 
     const toggleGroup = useCallback((scopedKey: string, currentOpen: boolean) => {
       setToggleOverrides((prev) => ({
@@ -96,32 +103,50 @@ export const ZenIncomingCompletedGroups = React.memo(
       );
     }
 
-    const renderJobCards = (list: readonly AutoReviewJob[]) => (
-      <div className="space-y-2">
-        {list.map((job) => (
-          <ZenIncomingReviewCard
-            key={job.request_id}
-            job={job}
-            isBusy={busyId === job.request_id || clearingHistory}
-            isRerunning={rerunningId === job.request_id}
-            hasInFlightForSamePr={inFlightPrKeys.has(prKeyForJob(job))}
-            onOpenReport={onOpenReport}
-            onAck={onAck}
-            onRerunAsRereview={onRerunAsRereview}
-            onCancel={onCancel}
-          />
-        ))}
-      </div>
-    );
+    const renderJobCards = (list: readonly AutoReviewJob[]) => {
+      const visible = list.slice(0, visibleLimit);
+      const remaining = list.length - visible.length;
+      return (
+        <div className="space-y-2">
+          {visible.map((job) => (
+            <ZenIncomingReviewCard
+              key={job.request_id}
+              job={job}
+              isBusy={busyId === job.request_id || clearingHistory}
+              isRerunning={rerunningId === job.request_id}
+              hasInFlightForSamePr={inFlightPrKeys.has(prKeyForJob(job))}
+              onOpenReport={onOpenReport}
+              onAck={onAck}
+              onRerunAsRereview={onRerunAsRereview}
+              onCancel={onCancel}
+            />
+          ))}
+          {remaining > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleLimit((n) => n + INITIAL_COMPLETED_PAGE_SIZE)
+              }
+              className="w-full py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer jjdr-pill"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              더 보기 (+{Math.min(INITIAL_COMPLETED_PAGE_SIZE, remaining)} / 남은 {remaining}건)
+            </button>
+          )}
+        </div>
+      );
+    };
 
     if (groupBy === "timeline") {
       return renderJobCards(jobs);
     }
 
     if (groupBy === "pr") {
+      const visibleGroups = prGroups.slice(0, visibleLimit);
+      const remainingGroups = prGroups.length - visibleGroups.length;
       return (
         <div className="space-y-2">
-          {prGroups.map((g, idx) => {
+          {visibleGroups.map((g, idx) => {
             const scopedKey = `pr::${g.key}`;
             const open = isGroupOpen(scopedKey, idx === 0);
             const avgLabel = formatReviewDurationShort(g.avgDurationMs);
@@ -281,6 +306,18 @@ export const ZenIncomingCompletedGroups = React.memo(
               </div>
             );
           })}
+          {remainingGroups > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setVisibleLimit((n) => n + INITIAL_COMPLETED_PAGE_SIZE)
+              }
+              className="w-full py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer jjdr-pill"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              PR 그룹 더 보기 (+{Math.min(INITIAL_COMPLETED_PAGE_SIZE, remainingGroups)} / 남은 {remainingGroups}개)
+            </button>
+          )}
         </div>
       );
     }

@@ -1,8 +1,9 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
+use tokio::sync::Semaphore;
 use tracing::debug;
 
 use super::client::HerdrClient;
@@ -14,6 +15,9 @@ use super::types::ReadResult;
 const URGENT_COOLDOWN_MS: u64 = 500;
 const NORMAL_COOLDOWN_MS: u64 = 3000;
 const MAX_HASH_CACHE_ENTRIES: usize = 200;
+const PREVIEW_CONCURRENCY_LIMIT: usize = 3;
+const PREVIEW_FETCH_TIMEOUT_MS: u64 = 1_500;
+const LARGE_ANSI_OFFLOAD_BYTES: usize = 8_192;
 
 /// Evicts the oldest half of entries instead of wiping the entire cache at cap,
 /// avoiding sudden all-terminal re-parse spikes when crossing `MAX_HASH_CACHE_ENTRIES`.
@@ -34,16 +38,19 @@ fn evict_oldest_half_entries(
 }
 
 /// Background worker that fetches lightweight screen previews for live terminals.
-/// Separates urgent status transitions from background polling (`biased; select!`)
-/// and skips ANSI/Gemini parsing completely when the raw screen hash is unchanged.
+/// Uses bounded concurrency (`Semaphore(3)`), 1.5s timeout, `biased; select!` priority,
+/// and offloads large (>8KB) ANSI stripping to `spawn_blocking`.
 pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>) {
     tauri::async_runtime::spawn(async move {
         let Some((mut urgent_rx, mut normal_rx)) = hub.take_preview_rxs().await else {
             return;
         };
 
-        let mut last_fetched: HashMap<String, u64> = HashMap::new();
-        let mut last_raw_sig: HashMap<String, (usize, u64)> = HashMap::new();
+        let caches = Arc::new(Mutex::new((
+            HashMap::<String, u64>::new(),
+            HashMap::<String, (usize, u64)>::new(),
+        )));
+        let sem = Arc::new(Semaphore::new(PREVIEW_CONCURRENCY_LIMIT));
 
         loop {
             let (addr, is_urgent) = tokio::select! {
@@ -66,55 +73,90 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
             } else {
                 NORMAL_COOLDOWN_MS
             };
-            if let Some(&prev) = last_fetched.get(&addr) {
-                let elapsed = now.saturating_sub(prev);
-                if elapsed < cooldown {
-                    if is_urgent {
-                        // Never sleep inline inside the single worker loop; reschedule non-blocking so other terminals never starve
-                        hub.schedule_delayed_preview(addr, (cooldown - elapsed).max(50));
-                    }
+            {
+                let Ok(mut guard) = caches.lock() else {
                     continue;
-                }
-            }
-            if last_fetched.len() > MAX_HASH_CACHE_ENTRIES {
-                evict_oldest_half_entries(&mut last_fetched, &mut last_raw_sig);
-            }
-            last_fetched.insert(addr.clone(), now);
-
-            let read_fut = client.call(
-                "terminal.read",
-                json!({ "terminal": addr, "lines": PREVIEW_READ_LINES }),
-            );
-            match tokio::time::timeout(Duration::from_secs(3), read_fut).await {
-                Ok(Ok(val)) => {
-                    if let Ok(read_res) = serde_json::from_value::<ReadResult>(val) {
-                        let sig = (read_res.text.len(), fnv1a_64(read_res.text.as_bytes()));
-                        let force_recheck = hub.take_preview_force_recheck(&addr);
-                        if !force_recheck
-                            && should_skip_unchanged_screen(last_raw_sig.get(&addr).copied(), sig)
-                        {
-                            continue;
+                };
+                let (ref mut last_fetched, ref mut last_raw_sig) = *guard;
+                if let Some(&prev) = last_fetched.get(&addr) {
+                    let elapsed = now.saturating_sub(prev);
+                    if elapsed < cooldown {
+                        if is_urgent {
+                            hub.schedule_delayed_preview(addr, (cooldown - elapsed).max(50));
                         }
-                        if last_raw_sig.len() > MAX_HASH_CACHE_ENTRIES {
-                            evict_oldest_half_entries(&mut last_fetched, &mut last_raw_sig);
-                        }
-                        last_raw_sig.insert(addr.clone(), sig);
-
-                        // Strip ANSI once and reuse across Gemini, Codex, and preview extraction outside write locks
-                        let clean = strip_ansi(&read_res.text);
-                        hub.apply_gemini_screen_fallback_clean(&addr, &clean).await;
-                        hub.apply_codex_screen_fallback_clean(&addr, &clean).await;
-                        let lines = extract_smart_preview_lines_from_clean(&clean, 16);
-                        hub.update_preview_if_changed(addr, lines).await;
+                        continue;
                     }
                 }
-                Ok(Err(e)) => {
-                    debug!("preview fetch skipped for {}: {}", addr, e);
+                if last_fetched.len() > MAX_HASH_CACHE_ENTRIES {
+                    evict_oldest_half_entries(last_fetched, last_raw_sig);
                 }
-                Err(_) => {
-                    debug!("preview fetch timed out for {}", addr);
-                }
+                last_fetched.insert(addr.clone(), now);
             }
+
+            let Ok(permit) = sem.clone().acquire_owned().await else {
+                break;
+            };
+            let hub_c = hub.clone();
+            let client_c = client.clone();
+            let caches_c = caches.clone();
+            tauri::async_runtime::spawn(async move {
+                let _permit = permit;
+                let read_fut = client_c.call(
+                    "terminal.read",
+                    json!({ "terminal": addr, "lines": PREVIEW_READ_LINES }),
+                );
+                match tokio::time::timeout(Duration::from_millis(PREVIEW_FETCH_TIMEOUT_MS), read_fut).await {
+                    Ok(Ok(val)) => {
+                        if let Ok(read_res) = serde_json::from_value::<ReadResult>(val) {
+                            let sig = (read_res.text.len(), fnv1a_64(read_res.text.as_bytes()));
+                            let force_recheck = hub_c.take_preview_force_recheck(&addr);
+                            {
+                                let Ok(mut guard) = caches_c.lock() else {
+                                    return;
+                                };
+                                let (ref mut last_fetched, ref mut last_raw_sig) = *guard;
+                                if !force_recheck
+                                    && should_skip_unchanged_screen(last_raw_sig.get(&addr).copied(), sig)
+                                {
+                                    return;
+                                }
+                                if last_raw_sig.len() > MAX_HASH_CACHE_ENTRIES {
+                                    evict_oldest_half_entries(last_fetched, last_raw_sig);
+                                }
+                                last_raw_sig.insert(addr.clone(), sig);
+                            }
+
+                            let (clean, lines) = if read_res.text.len() > LARGE_ANSI_OFFLOAD_BYTES {
+                                let raw = read_res.text;
+                                match tokio::task::spawn_blocking(move || {
+                                    let c = strip_ansi(&raw);
+                                    let l = extract_smart_preview_lines_from_clean(&c, 16);
+                                    (c, l)
+                                })
+                                .await
+                                {
+                                    Ok(pair) => pair,
+                                    Err(_) => return,
+                                }
+                            } else {
+                                let c = strip_ansi(&read_res.text);
+                                let l = extract_smart_preview_lines_from_clean(&c, 16);
+                                (c, l)
+                            };
+
+                            hub_c.apply_gemini_screen_fallback_clean(&addr, &clean).await;
+                            hub_c.apply_codex_screen_fallback_clean(&addr, &clean).await;
+                            hub_c.update_preview_if_changed(addr, lines).await;
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        debug!("preview fetch skipped for {}: {}", addr, e);
+                    }
+                    Err(_) => {
+                        debug!("preview fetch timed out for {}", addr);
+                    }
+                }
+            });
         }
     });
 }

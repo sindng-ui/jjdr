@@ -1,22 +1,28 @@
 import React from "react";
 import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
-import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { useActiveAppStore } from "../../hooks/useActiveStoreValue";
 import { SessionCard } from "./SessionCard";
 import { cardKeyForSession } from "../../utils/worktreeSessions";
 import type { EnrichedSession } from "../../types/domain";
 
-export const AttentionBoard = React.memo(function AttentionBoard() {
-  const byBucket = useAppStore((s) => s.computed.byBucket);
-  const total = useAppStore((s) => s.computed.counts.total);
-  const globalTotal = useAppStore((s) => s.computed.globalCounts.total);
-  const hasNoProjects = useAppStore((s) => s.projects.length === 0);
+interface AttentionBoardProps {
+  isActive?: boolean;
+}
 
-  const idleCollapsed = useUiStore((s) => s.idleCollapsed);
-  const toggleIdleCollapsed = useUiStore((s) => s.toggleIdleCollapsed);
-  const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
-  const setViewMode = useUiStore((s) => s.setViewMode);
-  const clearFilters = useUiStore((s) => s.clearFilters);
+export const AttentionBoard = React.memo(function AttentionBoard({
+  isActive = true,
+}: AttentionBoardProps) {
+  const needsYou = useActiveAppStore(isActive, (s) => s.computed.byBucket.needs_you);
+  const ready = useActiveAppStore(isActive, (s) => s.computed.byBucket.ready);
+  const running = useActiveAppStore(isActive, (s) => s.computed.byBucket.running);
+  const idle = useActiveAppStore(isActive, (s) => s.computed.byBucket.idle);
+  const total = useActiveAppStore(isActive, (s) => s.computed.counts.total);
+  const globalTotal = useActiveAppStore(
+    isActive,
+    (s) => s.computed.globalCounts.total
+  );
+  const hasNoProjects = useActiveAppStore(isActive, (s) => s.projects.length === 0);
 
   if (total === 0) {
     return (
@@ -50,21 +56,21 @@ export const AttentionBoard = React.memo(function AttentionBoard() {
         <div className="mt-5 flex items-center gap-2">
           {globalTotal > 0 ? (
             <button
-              onClick={clearFilters}
+              onClick={() => useUiStore.getState().clearFilters()}
               className="jjdr-primary-btn px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
             >
               Reset Filters ({globalTotal})
             </button>
           ) : hasNoProjects ? (
             <button
-              onClick={() => setProjectModalProject("new")}
+              onClick={() => useUiStore.getState().setProjectModalProject("new")}
               className="jjdr-primary-btn px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
             >
               + Add Git Project
             </button>
           ) : (
             <button
-              onClick={() => setViewMode("radar")}
+              onClick={() => useUiStore.getState().setViewMode("radar")}
               className="jjdr-primary-btn px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
             >
               Open Radar View
@@ -80,45 +86,47 @@ export const AttentionBoard = React.memo(function AttentionBoard() {
       <Section
         title="Action Required"
         dotColor="var(--action-fg)"
-        items={byBucket.needs_you}
+        items={needsYou}
       />
 
-      <Section
-        title="Ready"
-        dotColor="var(--ready-fg)"
-        items={byBucket.ready}
-      />
+      <Section title="Ready" dotColor="var(--ready-fg)" items={ready} />
 
-      <Section
-        title="Running"
-        dotColor="var(--run-fg)"
-        items={byBucket.running}
-      />
+      <Section title="Running" dotColor="var(--run-fg)" items={running} />
 
-      {byBucket.idle.length > 0 && (
-        <section className="space-y-3">
-          <button
-            onClick={toggleIdleCollapsed}
-            className="flex items-center gap-2 text-xs font-semibold cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {idleCollapsed ? (
-              <ChevronRight className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
-            )}
-            <span>Standby ({byBucket.idle.length})</span>
-          </button>
-          {!idleCollapsed && (
-            <div className="space-y-3">
-              {byBucket.idle.map((s) => (
-                <SessionCard key={cardKeyForSession(s)} session={s} />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      <IdleSection items={idle} />
     </div>
+  );
+});
+
+const IdleSection = React.memo(function IdleSection({
+  items,
+}: {
+  items: EnrichedSession[];
+}) {
+  const idleCollapsed = useUiStore((s) => s.idleCollapsed);
+  if (items.length === 0) return null;
+  return (
+    <section className="space-y-3">
+      <button
+        onClick={() => useUiStore.getState().toggleIdleCollapsed()}
+        className="flex items-center gap-2 text-xs font-semibold cursor-pointer"
+        style={{ color: "var(--text-muted)" }}
+      >
+        {idleCollapsed ? (
+          <ChevronRight className="w-3.5 h-3.5" />
+        ) : (
+          <ChevronDown className="w-3.5 h-3.5" />
+        )}
+        <span>Standby ({items.length})</span>
+      </button>
+      {!idleCollapsed && (
+        <div className="space-y-3">
+          {items.map((s) => (
+            <SessionCard key={cardKeyForSession(s)} session={s} />
+          ))}
+        </div>
+      )}
+    </section>
   );
 });
 

@@ -119,6 +119,7 @@ export function attachXtermInteractionHandlers({
   };
   hostEl.addEventListener("mousedown", onMouseDownTrack, true);
   window.addEventListener("mouseup", onMouseUpTrack, true);
+  window.addEventListener("blur", onMouseUpTrack);
 
   const selSub = term.onSelectionChange(() => {
     if (isPointerSelecting) return;
@@ -353,6 +354,7 @@ export function attachXtermInteractionHandlers({
   return () => {
     hostEl.removeEventListener("mousedown", onMouseDownTrack, true);
     window.removeEventListener("mouseup", onMouseUpTrack, true);
+    window.removeEventListener("blur", onMouseUpTrack);
     imeTarget.removeEventListener("compositionstart", onCompositionStart, true);
     imeTarget.removeEventListener("compositionend", onCompositionEnd, true);
     if (textareaTrimTimer !== null) {

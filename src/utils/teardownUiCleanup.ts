@@ -59,26 +59,29 @@ export function cleanupUiForRemovedWorktrees(
   const attachedMatches =
     Boolean(ui.attachedAddress) && addrSet.has(ui.attachedAddress!);
 
+  const uiPatch: Partial<ReturnType<typeof useUiStore.getState>> = {};
   if (attachedMatches || (selectedCardMatches && ui.terminalDrawerOpen)) {
-    ui.closeTerminalDrawer();
+    uiPatch.attachedAddress = null;
+    uiPatch.terminalDrawerOpen = false;
   }
   if (ui.selectedAddress && addrSet.has(ui.selectedAddress)) {
-    ui.setSelectedAddress(null);
+    uiPatch.selectedAddress = null;
   }
   if (selectedCardMatches) {
-    ui.setSelectedCardKey(null);
+    uiPatch.selectedCardKey = null;
   }
-
-  // Clear any split shell mappings tied to removed terminals
-  for (const [primaryAddr, entry] of Object.entries(ui.tabSplitsByPrimary)) {
-    if (addrSet.has(primaryAddr) || (entry?.shellAddress && addrSet.has(entry.shellAddress))) {
-      ui.clearTabSplit(primaryAddr);
-    }
-  }
-
   if (ui.cardGrabState && cardKeys.has(ui.cardGrabState.sourceKey)) {
-    ui.setCardGrabState(null);
+    uiPatch.cardGrabState = null;
+  }
+  if (Object.keys(uiPatch).length > 0) {
+    useUiStore.setState(uiPatch);
   }
 
-  return Array.from(addrSet);
+  // Batch-prune any split shell mappings tied to removed terminals (1 store update + 1 localStorage write)
+  const removedAddrs = Array.from(addrSet);
+  if (removedAddrs.length > 0) {
+    ui.pruneTabSplits(removedAddrs);
+  }
+
+  return removedAddrs;
 }

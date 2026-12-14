@@ -16,6 +16,8 @@ pub struct AttachManager {
     pub typed_prompt_chars: Mutex<HashMap<u32, usize>>,
     pub input_write_lock: Mutex<()>,
     generation: AtomicU64,
+    primary_generation: AtomicU64,
+    split_generation: AtomicU64,
 }
 
 impl Default for AttachManager {
@@ -34,6 +36,8 @@ impl AttachManager {
             typed_prompt_chars: Mutex::new(HashMap::new()),
             input_write_lock: Mutex::new(()),
             generation: AtomicU64::new(0),
+            primary_generation: AtomicU64::new(0),
+            split_generation: AtomicU64::new(0),
         }
     }
 
@@ -43,6 +47,22 @@ impl AttachManager {
 
     pub fn current_generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn next_slot_generation(&self, is_split: bool) -> u64 {
+        if is_split {
+            self.split_generation.fetch_add(1, Ordering::SeqCst) + 1
+        } else {
+            self.primary_generation.fetch_add(1, Ordering::SeqCst) + 1
+        }
+    }
+
+    pub fn current_slot_generation(&self, is_split: bool) -> u64 {
+        if is_split {
+            self.split_generation.load(Ordering::SeqCst)
+        } else {
+            self.primary_generation.load(Ordering::SeqCst)
+        }
     }
 
     pub async fn active_stream_count(&self) -> usize {
@@ -186,5 +206,22 @@ mod tests {
         assert_eq!(mgr.last_sizes.lock().await.get(&2).copied(), Some((80, 24)));
         assert_eq!(mgr.last_focus.lock().await.get(&2).copied(), Some(false));
         assert_eq!(mgr.typed_prompt_chars.lock().await.get(&2).copied(), Some(3));
+    }
+
+    #[test]
+    fn slot_generations_increment_independently_for_primary_and_split() {
+        let mgr = AttachManager::new();
+        assert_eq!(mgr.current_slot_generation(false), 0);
+        assert_eq!(mgr.current_slot_generation(true), 0);
+
+        let p1 = mgr.next_slot_generation(false);
+        let p2 = mgr.next_slot_generation(false);
+        let s1 = mgr.next_slot_generation(true);
+
+        assert_eq!(p1, 1);
+        assert_eq!(p2, 2);
+        assert_eq!(s1, 1);
+        assert_eq!(mgr.current_slot_generation(false), 2);
+        assert_eq!(mgr.current_slot_generation(true), 1);
     }
 }

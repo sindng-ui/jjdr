@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -51,18 +51,36 @@ export const ZenIncomingReviewsColumn = React.memo(
     onToggleHistory,
     receivingOff = false,
   }: ZenIncomingReviewsColumnProps) {
-    const showToast = useUiStore((s) => s.showToast);
-    const setMarkdownViewerTarget = useUiStore((s) => s.setMarkdownViewerTarget);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [rerunningId, setRerunningId] = useState<string | null>(null);
     const [clearingHistory, setClearingHistory] = useState(false);
     const [completedFilter, setCompletedFilter] = useState<CompletedFilterState>(
       () => createDefaultCompletedFilter()
     );
+    const [debouncedQuery, setDebouncedQuery] = useState("");
     const [viewPrefs, setViewPrefs] = useState(() => readCompletedViewPrefs());
+
+    // Debounce completed search text (120ms) while keeping empty clear instant
+    useEffect(() => {
+      if (!completedFilter.query) {
+        setDebouncedQuery("");
+        return;
+      }
+      const timer = setTimeout(() => setDebouncedQuery(completedFilter.query), 120);
+      return () => clearTimeout(timer);
+    }, [completedFilter.query]);
+
+    const effectiveCompletedFilter = useMemo(
+      () =>
+        debouncedQuery === completedFilter.query
+          ? completedFilter
+          : { ...completedFilter, query: debouncedQuery },
+      [completedFilter, debouncedQuery]
+    );
 
     const handleResetCompletedFilter = useCallback(() => {
       setCompletedFilter(createDefaultCompletedFilter());
+      setDebouncedQuery("");
     }, []);
 
     const handleChangeGroupBy = useCallback((groupBy: CompletedGroupBy) => {
@@ -90,10 +108,10 @@ export const ZenIncomingReviewsColumn = React.memo(
       if (!historyOpen || !completedSummary) return completedJobs;
       return filterCompletedJobs(
         completedJobs,
-        completedFilter,
+        effectiveCompletedFilter,
         completedSummary.prCountsByKey
       );
-    }, [historyOpen, completedJobs, completedFilter, completedSummary]);
+    }, [historyOpen, completedJobs, effectiveCompletedFilter, completedSummary]);
 
     const completedIsFiltered = useMemo(
       () => hasActiveCompletedFilter(completedFilter),
@@ -114,72 +132,71 @@ export const ZenIncomingReviewsColumn = React.memo(
       return set;
     }, [activeJobs]);
 
-    const handleAck = useCallback(
-      async (job: AutoReviewJob) => {
-        setBusyId(job.request_id);
-        try {
-          await ackAutoReviewJob(job.request_id);
-          showToast(
+    const handleAck = useCallback(async (job: AutoReviewJob) => {
+      setBusyId(job.request_id);
+      try {
+        await ackAutoReviewJob(job.request_id);
+        useUiStore
+          .getState()
+          .showToast(
             `PR #${job.pr_number} 리뷰 결재 완료 · 임시 Worktree 정리 중`,
             "success",
             2200
           );
-        } catch (err) {
-          showToast(`결재 실패: ${String(err)}`, "error");
-        } finally {
-          setBusyId(null);
-        }
-      },
-      [showToast]
-    );
+      } catch (err) {
+        useUiStore.getState().showToast(`결재 실패: ${String(err)}`, "error");
+      } finally {
+        setBusyId(null);
+      }
+    }, []);
 
-    const handleRerunAsRereview = useCallback(
-      async (job: AutoReviewJob) => {
-        setBusyId(job.request_id);
-        setRerunningId(job.request_id);
-        try {
-          const started = await rerunAutoReviewAsRereview(job.request_id);
-          const round = started.review_round ?? 2;
-          const spec = started.model
-            ? `${started.agent_id} · ${started.model}`
-            : started.agent_id;
-          showToast(
+    const handleRerunAsRereview = useCallback(async (job: AutoReviewJob) => {
+      setBusyId(job.request_id);
+      setRerunningId(job.request_id);
+      try {
+        const started = await rerunAutoReviewAsRereview(job.request_id);
+        const round = started.review_round ?? 2;
+        const spec = started.model
+          ? `${started.agent_id} · ${started.model}`
+          : started.agent_id;
+        useUiStore
+          .getState()
+          .showToast(
             started.is_rereview
               ? `PR #${started.pr_number} 재-리뷰 #${round} 시작 (${spec})`
               : `PR #${started.pr_number} 1회차 리뷰 재시도 시작 (${spec})`,
             "success",
             2600
           );
-        } catch (err) {
-          showToast(`재-리뷰 실행 실패: ${String(err)}`, "error", 2800);
-        } finally {
-          setBusyId(null);
-          setRerunningId(null);
-        }
-      },
-      [showToast]
-    );
+      } catch (err) {
+        useUiStore
+          .getState()
+          .showToast(`재-리뷰 실행 실패: ${String(err)}`, "error", 2800);
+      } finally {
+        setBusyId(null);
+        setRerunningId(null);
+      }
+    }, []);
 
-    const handleCancel = useCallback(
-      async (job: AutoReviewJob) => {
-        setBusyId(job.request_id);
-        try {
-          await cancelAutoReviewJob(job.request_id);
-          showToast(
+    const handleCancel = useCallback(async (job: AutoReviewJob) => {
+      setBusyId(job.request_id);
+      try {
+        await cancelAutoReviewJob(job.request_id);
+        useUiStore
+          .getState()
+          .showToast(
             job.phase === "acked" || job.phase === "failed"
               ? `PR #${job.pr_number} 리뷰 이력을 삭제했습니다`
               : `PR #${job.pr_number} 자동 리뷰를 취소했습니다`,
             "info",
             1800
           );
-        } catch (err) {
-          showToast(`삭제 실패: ${String(err)}`, "error");
-        } finally {
-          setBusyId(null);
-        }
-      },
-      [showToast]
-    );
+      } catch (err) {
+        useUiStore.getState().showToast(`삭제 실패: ${String(err)}`, "error");
+      } finally {
+        setBusyId(null);
+      }
+    }, []);
 
     const handleClearCompleted = async (e: React.MouseEvent) => {
       e.stopPropagation();
@@ -188,19 +205,34 @@ export const ZenIncomingReviewsColumn = React.memo(
       setClearingHistory(true);
       try {
         const ids = targets.map((j) => j.request_id);
-        const results = await Promise.allSettled(
-          ids.map((id) => cancelAutoReviewJob(id))
+        let succeeded = 0;
+        let failed = 0;
+        let cursor = 0;
+        const CONCURRENCY = 4;
+        const workers = Array.from(
+          { length: Math.min(CONCURRENCY, ids.length) },
+          async () => {
+            while (cursor < ids.length) {
+              const id = ids[cursor++];
+              try {
+                await cancelAutoReviewJob(id);
+                succeeded += 1;
+              } catch {
+                failed += 1;
+              }
+            }
+          }
         );
-        const succeeded = results.filter((r) => r.status === "fulfilled").length;
-        const failed = results.length - succeeded;
+        await Promise.all(workers);
+        const ui = useUiStore.getState();
         if (failed > 0) {
-          showToast(
+          ui.showToast(
             `완료 이력 ${succeeded}건 삭제 (${failed}건 실패)`,
             "error",
             2200
           );
         } else {
-          showToast(
+          ui.showToast(
             completedIsFiltered
               ? `필터된 완료 이력 ${succeeded}건을 삭제했습니다`
               : `완료된 자동 리뷰 이력 ${succeeded}건을 삭제했습니다`,
@@ -227,30 +259,31 @@ export const ZenIncomingReviewsColumn = React.memo(
       void navigator.clipboard
         .writeText(md)
         .then(() => {
-          showToast(
-            "완료된 리뷰 요약 마크다운을 클립보드에 복사했습니다",
-            "success",
-            2000
-          );
+          useUiStore
+            .getState()
+            .showToast(
+              "완료된 리뷰 요약 마크다운을 클립보드에 복사했습니다",
+              "success",
+              2000
+            );
         })
         .catch((err) => {
-          showToast(`클립보드 복사 실패: ${String(err)}`, "error");
+          useUiStore
+            .getState()
+            .showToast(`클립보드 복사 실패: ${String(err)}`, "error");
         });
-    }, [completedFilter.period, filteredCompletedJobs, showToast]);
+    }, [completedFilter.period, filteredCompletedJobs]);
 
-    const handleOpenReport = useCallback(
-      (job: AutoReviewJob) => {
-        if (!job.report_path) return;
-        const root = job.worktree_path || job.repo_path;
-        setMarkdownViewerTarget({
-          absolutePath: job.report_path,
-          relativePath: `.jjdr-review-pr${job.pr_number}.md`,
-          projectName: `${job.project_name} · PR #${job.pr_number} Review`,
-          rootPath: root,
-        });
-      },
-      [setMarkdownViewerTarget]
-    );
+    const handleOpenReport = useCallback((job: AutoReviewJob) => {
+      if (!job.report_path) return;
+      const root = job.worktree_path || job.repo_path;
+      useUiStore.getState().setMarkdownViewerTarget({
+        absolutePath: job.report_path,
+        relativePath: `.jjdr-review-pr${job.pr_number}.md`,
+        projectName: `${job.project_name} · PR #${job.pr_number} Review`,
+        rootPath: root,
+      });
+    }, []);
 
     const totalCount = activeJobs.length + completedJobs.length;
 
