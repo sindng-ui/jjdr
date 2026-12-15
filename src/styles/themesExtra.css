@@ -73,6 +73,7 @@
   --input-bg: #121018;
   --input-border: rgba(232, 220, 245, 0.14);
   --divider: rgba(232, 220, 245, 0.09);
+  --ghost-hover: rgba(232, 220, 245, 0.08);
 
   --scrollbar-thumb: rgba(232, 220, 245, 0.17);
   --scrollbar-thumb-hover: rgba(232, 220, 245, 0.30);
@@ -150,6 +151,7 @@
   --input-bg: #13110f;
   --input-border: rgba(240, 228, 214, 0.14);
   --divider: rgba(240, 228, 214, 0.09);
+  --ghost-hover: rgba(240, 228, 214, 0.08);
 
   --scrollbar-thumb: rgba(240, 228, 214, 0.17);
   --scrollbar-thumb-hover: rgba(240, 228, 214, 0.30);
@@ -227,6 +229,7 @@
   --input-bg: #f4f1ea;
   --input-border: rgba(42, 38, 32, 0.16);
   --divider: rgba(42, 38, 32, 0.10);
+  --ghost-hover: rgba(42, 38, 32, 0.07);
 
   --scrollbar-thumb: rgba(42, 38, 32, 0.18);
   --scrollbar-thumb-hover: rgba(42, 38, 32, 0.32);

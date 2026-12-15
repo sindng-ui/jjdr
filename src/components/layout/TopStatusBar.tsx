@@ -19,14 +19,13 @@ import {
   Settings,
   Sparkles,
   Square,
+  TextSearch,
   X,
-  Zap,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { shouldShowUpdatePopup } from "../../utils/updatePolicy";
 import { BrandMascotIcon } from "../shared/StartupSplash";
-import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import {
   listAllWorktrees,
   setUiZoom,
@@ -95,21 +94,25 @@ const TOP_VIEW_OPTIONS: ReadonlyArray<SlidingPillOption<ViewMode>> = [
 ];
 
 export const TopStatusBar = React.memo(function TopStatusBar() {
-  const counts = useAppStore((s) => s.computed.globalCounts);
+  const companionMode = useUiStore((s) => s.companionMode);
+  const companionCounts = useAppStore((s) =>
+    companionMode ? s.computed.globalCounts : null
+  );
   const groups = useAppStore((s) => s.computed.groups);
   const health = useAppStore((s) => s.health);
   const skippedUpdateVersion = useAppStore(
     (s) => s.settings.skipped_update_version
   );
 
-  const viewMode = useUiStore((s) => s.viewMode);
+  const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
+  const fallbackViewMode = useUiStore((s) =>
+    leftNavRailOpen ? "radar" : s.viewMode
+  );
   const setViewMode = useUiStore((s) => s.setViewMode);
   const openZenReviews = useUiStore((s) => s.openZenReviews);
-  const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
   const toggleLeftNavRail = useUiStore((s) => s.toggleLeftNavRail);
   const openQuickDispatch = useUiStore((s) => s.openQuickDispatch);
   const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
-  const companionMode = useUiStore((s) => s.companionMode);
   const alwaysOnTop = useUiStore((s) => s.alwaysOnTop);
   const setAlwaysOnTop = useUiStore((s) => s.setAlwaysOnTop);
   const activeGroup = useUiStore((s) => s.activeGroup);
@@ -204,7 +207,6 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
     }
   };
 
-  const hasActionable = counts.needsYou > 0 || counts.ready > 0;
   const showUpdatePill = shouldShowUpdatePopup(
     updateInfo,
     skippedUpdateVersion,
@@ -277,13 +279,19 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
             jjdr
           </span>
           <div className="flex items-center gap-1.5 text-[11px] font-mono-code tabular-nums">
-            {counts.needsYou > 0 && (
-              <span style={{ color: "var(--action-fg)" }}>● {counts.needsYou}</span>
+            {(companionCounts?.needsYou ?? 0) > 0 && (
+              <span style={{ color: "var(--action-fg)" }}>
+                ● {companionCounts?.needsYou}
+              </span>
             )}
-            {counts.ready > 0 && (
-              <span style={{ color: "var(--ready-fg)" }}>● {counts.ready}</span>
+            {(companionCounts?.ready ?? 0) > 0 && (
+              <span style={{ color: "var(--ready-fg)" }}>
+                ● {companionCounts?.ready}
+              </span>
             )}
-            <span style={{ color: "var(--run-fg)" }}>● {counts.running}</span>
+            <span style={{ color: "var(--run-fg)" }}>
+              ● {companionCounts?.running ?? 0}
+            </span>
           </div>
         </div>
 
@@ -333,10 +341,10 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
     <header
       onPointerDown={handleHeaderPointerDown}
       onDoubleClick={handleHeaderDoubleClick}
-      className="h-14 pl-3.5 pr-2.5 flex items-center justify-between gap-3 shrink-0 select-none"
+      className="h-12 pl-3.5 pr-2.5 flex items-center justify-between gap-3 shrink-0 select-none"
     >
-      {/* Left: Expand Rail (when collapsed) + Squircle Brand + Split Status Capsule */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      {/* Left: Expand Rail (when collapsed) + Refined Brand + Zero-Free Status Capsule + Ghost Auto-Approve */}
+      <div className="flex items-center gap-2 min-w-0">
         {!leftNavRailOpen && (
           <button
             type="button"
@@ -344,81 +352,78 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
             onClick={toggleLeftNavRail}
             title="좌측 네비게이션 레일 펼치기"
             aria-label="Expand Navigation Rail"
-            className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0"
+            className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer shrink-0"
             style={{ color: "var(--text-secondary)" }}
           >
             <PanelLeftOpen className="w-3.5 h-3.5" />
           </button>
         )}
 
-        <div className="flex items-center gap-2 pr-1.5">
+        <div
+          className="flex items-center gap-2 pr-1"
+          title={
+            health.connected
+              ? `Connected to herdr-core ${health.version ?? ""}`
+              : "Disconnected from herdr-core"
+          }
+        >
           <div
-            className="w-7 h-7 rounded-[10px] flex items-center justify-center shadow-sm shrink-0"
-            style={{
-              background: "var(--brand-bg)",
-            }}
+            className="w-6 h-6 rounded-[8px] flex items-center justify-center shrink-0"
+            style={{ background: "var(--brand-bg)" }}
           >
-            <BrandMascotIcon size={21} />
+            <BrandMascotIcon size={17} />
           </div>
-          <div className="flex flex-col leading-none">
+          <span
+            className="font-semibold text-[13px] tracking-[-0.02em]"
+            style={{ color: "var(--text-primary)" }}
+          >
+            jjdr
+          </span>
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{
+              background: health.connected
+                ? "var(--ready-fg)"
+                : "var(--action-fg)",
+              opacity: health.connected ? 0.85 : 1,
+            }}
+          />
+          {!health.connected && (
             <span
-              className="font-bold text-[13px] tracking-tight"
-              style={{ color: "var(--text-primary)" }}
+              className="text-[10.5px] font-medium"
+              style={{ color: "var(--action-fg)" }}
             >
-              jjdr
+              offline
             </span>
-            <span
-              title={
-                health.connected
-                  ? `Connected to herdr-core ${health.version ?? ""}`
-                  : "Disconnected"
-              }
-              className="text-[10px] mt-0.5 inline-flex items-center gap-1"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-full"
-                style={{
-                  background: health.connected
-                    ? "var(--ready-fg)"
-                    : "var(--action-fg)",
-                }}
-              />
-              <span>{health.connected ? "live" : "offline"}</span>
-            </span>
-          </div>
+          )}
         </div>
 
-        {/* Split Interactive Status Capsule (Action / Ready / Run Popover) + Auto-Approve Toggle */}
+        <div
+          className="w-px h-3.5 shrink-0"
+          style={{ background: "var(--divider)" }}
+        />
+
         <TopBarStatusCapsule />
         <AutoApproveTogglePill />
-
-        {hasActionable && (
-          <button
-            onClick={() =>
-              viewMode === "zen"
-                ? useUiStore.getState().requestZenSkip()
-                : jumpToNextActionable()
-            }
-            className="jjdr-primary-btn hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-sm transition-colors cursor-pointer"
-            title="다음 확인 필요한 세션으로 점프 (Ctrl+N)"
-          >
-            <Zap className="w-3 h-3" />
-            <span>Next</span>
-            <kbd className="text-[10px] opacity-80 font-mono-code">Ctrl+N</kbd>
-          </button>
-        )}
       </div>
 
-      {/* Center: Group Filter Pill + Organic Search Pill + Quick File Search Button */}
-      <div className="flex items-center gap-2 flex-1 max-w-lg">
+      {/* Center: Optional Group Filter + Single Unified Quiet Command Capsule */}
+      <div className="flex items-center gap-2 flex-1 max-w-[460px] min-w-[180px]">
         {groups.length > 1 && (
-          <div className="jjdr-pill flex items-center rounded-full p-0.5 text-xs">
+          <div
+            data-no-drag="true"
+            className="flex items-center rounded-full p-0.5 text-[11.5px] h-8 shrink-0"
+            style={{
+              background: "var(--card-idle-bg)",
+              border: "1px solid var(--divider)",
+            }}
+          >
             {groups.map((g) => (
               <button
                 key={g}
+                type="button"
                 onClick={() => setActiveGroup(g)}
-                className={`px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                className={`px-2.5 py-0.5 rounded-full transition-colors cursor-pointer ${
                   activeGroup === g ? "jjdr-pill-active font-semibold" : ""
                 }`}
                 style={
@@ -431,10 +436,13 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           </div>
         )}
 
-        <div className="relative flex-1">
+        <div
+          data-no-drag="true"
+          className="jjdr-unified-bar h-8 rounded-full flex items-center pl-3 pr-1 gap-1.5 flex-1 min-w-0"
+        >
           <Search
-            className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            style={{ color: "var(--text-muted)" }}
+            className="w-3.5 h-3.5 shrink-0 pointer-events-none"
+            style={{ color: "var(--text-faint)" }}
           />
           <input
             data-jjdr-search-input="true"
@@ -442,116 +450,103 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Search projects, branches, agents..."
-            className="jjdr-pill w-full h-9 pl-9 pr-14 text-xs rounded-full focus:outline-none transition-colors"
+            placeholder="Search projects, branches..."
+            title="필터 검색 (Ctrl+F)"
+            className="flex-1 min-w-0 bg-transparent text-[12px] focus:outline-none"
             style={{ color: "var(--text-primary)" }}
           />
-          {searchQuery ? (
+          {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery("")}
               title="Clear search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+              aria-label="Clear search"
+              className="jjdr-ghost-btn h-5 w-5 rounded-full inline-flex items-center justify-center cursor-pointer shrink-0"
               style={{ color: "var(--text-muted)" }}
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3 h-3" />
             </button>
-          ) : (
-            <kbd
-              className="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono-code pointer-events-none opacity-55"
+          )}
+          <div
+            className="flex items-center gap-0.5 shrink-0 pl-1"
+            style={{ borderLeft: "1px solid var(--divider)" }}
+          >
+            <button
+              type="button"
+              onClick={() => openQuickOpen("files")}
+              title="Quick File & Symbol Open (Ctrl+P · 심볼 검색 Ctrl+T)"
+              className="jjdr-ghost-btn h-6 px-1.5 rounded-full inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
-              Ctrl+F
-            </kbd>
-          )}
+              <FileSearch className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Files</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceSearchOpen(true)}
+              title="프로젝트 전체 텍스트/정규식 검색 (Ctrl+Shift+F)"
+              className="jjdr-ghost-btn h-6 px-1.5 rounded-full inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <TextSearch className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Grep</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Command Palette (Ctrl+K)"
+              className="jjdr-ghost-btn h-6 px-2 rounded-full inline-flex items-center gap-0.5 text-[10px] font-mono-code cursor-pointer"
+              style={{ color: "var(--text-faint)" }}
+            >
+              <Command className="w-3 h-3" />
+              <span>K</span>
+            </button>
+          </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => openQuickOpen("files")}
-          title="Quick File & Symbol Open (Ctrl+P · 심볼 검색 Ctrl+T)"
-          className="jjdr-pill inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <FileSearch className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Files</span>
-          <kbd className="text-[10px] font-mono-code opacity-75">Ctrl+P</kbd>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setWorkspaceSearchOpen(true)}
-          title="프로젝트 전체 텍스트/정규식 검색 (Ctrl+Shift+F)"
-          className="jjdr-pill inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer shrink-0"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <Search className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Grep</span>
-          <kbd className="text-[10px] font-mono-code opacity-75">Ctrl+Shift+F</kbd>
-        </button>
       </div>
 
-      {/* Right: Fallback View Switch (when rail collapsed) + Circular Controls + Soft Frameless Window Controls */}
-      <div data-no-drag="true" className="flex items-center gap-1.5">
+      {/* Right: Fallback View Switch (when rail collapsed) + Borderless Ghost Utilities + Window Controls */}
+      <div data-no-drag="true" className="flex items-center gap-0.5 shrink-0">
         {!leftNavRailOpen && (
-          <>
+          <div className="flex items-center gap-1 mr-1">
             <SlidingPillTabs
               options={TOP_VIEW_OPTIONS}
-              value={viewMode}
+              value={fallbackViewMode}
               onChange={handleSelectViewMode}
+              size="xs"
             />
-
             <button
               type="button"
               onClick={() => openQuickDispatch()}
               title="새 AI 작업 즉시 출동 (Quick Dispatch)"
-              className="jjdr-primary-btn h-8 w-8 inline-flex items-center justify-center rounded-full cursor-pointer"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer transition-opacity hover:opacity-90"
+              style={{
+                background: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
-
             <button
               type="button"
               onClick={() => setRecapModalOpen(true)}
               title="Daily Recap · 오늘의 업무 일보"
-              className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
+              className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
               <ClipboardList className="w-3.5 h-3.5" />
             </button>
-          </>
+          </div>
         )}
-
-        <button
-          type="button"
-          onClick={() => setCommandPaletteOpen(true)}
-          className="jjdr-pill inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium transition-colors cursor-pointer"
-          style={{ color: "var(--text-secondary)" }}
-          title="Command Palette (Ctrl+K)"
-        >
-          <Command className="w-3.5 h-3.5" />
-          <kbd className="text-[10px] font-mono-code opacity-75">Ctrl+K</kbd>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void handleRefreshGit()}
-          title="Refresh Git worktrees & diff stats"
-          className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-        </button>
 
         {showUpdatePill && updateInfo && (
           <button
             type="button"
             onClick={() => openUpdateModal(updateInfo)}
             title={`새 버전 v${updateInfo.latest_version} 업데이트 보기`}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[11px] font-mono-code font-bold transition-opacity hover:opacity-90 cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[10.5px] font-mono-code font-semibold transition-opacity hover:opacity-90 cursor-pointer shrink-0 mr-1"
             style={{
               background: "var(--accent-soft)",
-              border: "1px solid var(--accent-border)",
               color: "var(--accent)",
             }}
           >
@@ -569,7 +564,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
               showToast("UI 배율 100% 초기화", "info", 1100);
             }}
             title="클릭하여 UI 배율 100% 초기화 (Ctrl+0 · 확대 Ctrl++ · 축소 Ctrl+-)"
-            className="jjdr-pill inline-flex items-center h-8 px-2.5 rounded-full text-[11px] font-mono-code font-semibold tabular-nums transition-colors cursor-pointer shrink-0"
+            className="jjdr-ghost-btn inline-flex items-center h-7 px-2 rounded-full text-[10.5px] font-mono-code font-semibold tabular-nums cursor-pointer shrink-0 mr-0.5"
             style={{ color: "var(--accent)" }}
           >
             {formatUiZoomPercent(uiZoomFactor)}
@@ -578,12 +573,22 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
 
         <button
           type="button"
+          onClick={() => void handleRefreshGit()}
+          title="Refresh Git worktrees & diff stats"
+          className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => void handleToggleAlwaysOnTop()}
           title={alwaysOnTop ? "항상 위 해제" : "창 항상 위 고정"}
-          className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
+          className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
           style={{
-            color: alwaysOnTop ? "var(--accent)" : "var(--text-secondary)",
-            borderColor: alwaysOnTop ? "var(--accent-border)" : undefined,
+            color: alwaysOnTop ? "var(--accent)" : "var(--text-muted)",
+            background: alwaysOnTop ? "var(--accent-soft)" : undefined,
           }}
         >
           <Pin className="w-3.5 h-3.5" />
@@ -597,8 +602,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
               ? "원래 크기로 확장 (Ctrl+Shift+M)"
               : "슬림 컴패니언 레일로 축소 (Ctrl+Shift+M)"
           }
-          className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-          style={{ color: "var(--text-secondary)" }}
+          className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
+          style={{ color: "var(--text-muted)" }}
         >
           {companionMode ? (
             <Maximize2 className="w-3.5 h-3.5" />
@@ -613,8 +618,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
               type="button"
               onClick={() => openShortcutGuide("code")}
               title="단축키 & 코드 탐색 가이드 (Ctrl+/)"
-              className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
+              className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </button>
@@ -622,8 +627,8 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               title="Settings, Themes & Prompt Presets"
-              className="jjdr-pill h-8 w-8 inline-flex items-center justify-center rounded-full transition-colors cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
+              className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
@@ -632,7 +637,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
 
         {/* Subtle divider + Soft Circular Frameless Window Controls */}
         <div
-          className="w-px h-4 mx-1"
+          className="w-px h-3.5 mx-1"
           style={{ background: "var(--divider)" }}
         />
 
@@ -641,7 +646,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
             type="button"
             onClick={() => void windowMinimize()}
             title="Minimize"
-            className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-black/15 transition-colors cursor-pointer"
+            className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
             <Minus className="w-3.5 h-3.5" />
@@ -650,7 +655,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
             type="button"
             onClick={() => void windowToggleMaximize()}
             title="Maximize / Restore"
-            className="h-7 w-7 inline-flex items-center justify-center rounded-full hover:bg-black/15 transition-colors cursor-pointer"
+            className="jjdr-ghost-btn h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
             <Square className="w-3 h-3" />

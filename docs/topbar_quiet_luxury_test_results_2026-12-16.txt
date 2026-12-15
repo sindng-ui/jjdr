@@ -1,0 +1,35 @@
+=== TopStatusBar Quiet Luxury (Proposal A) Redesign Test Results (2026-12-16 · v0.7.26) ===
+
+1. npm run test (Vitest)
+   - Result: PASS (exit code 0)
+   - Test Files: 75 passed (75)
+   - Tests: 361 passed (361)
+
+2. npm run check:perf (Performance Architecture Contracts)
+   - Result: PASS (exit code 0)
+   - Test Files: 6 passed (6)
+   - Tests: 46 passed (46)
+   - Verified: Zero-Blur, 900-line ceiling, atomic store subscription isolation, [data-jjdr-idle="true"] animation pause, .liveDigest !== undefined compliance, ADE-Zero-Impact.
+
+3. npm run check:map (APP_MAP & docs/app_map Integrity)
+   - Result: PASS (exit code 0)
+   - Mapped entries: 396 | Checked in 23ms
+   - docs/app_map/frontend_core.md: 122 lines / 29.2 KB (within 150 lines / 30 KB limit)
+
+4. npm run build (TypeScript + Vite Production Bundle)
+   - Result: PASS (exit code 0)
+   - Built cleanly in 18.40s (jjdr@0.7.26)
+
+5. Final Performance Audit Optimizations Applied (v0.7.26)
+   - Full-mode TopStatusBar no longer subscribes to `computed.globalCounts` (gated strictly to `companionMode`), eliminating top-bar re-renders when session counts update.
+   - Gated `TopStatusBar` `viewMode` subscription to collapsed-rail mode only (`leftNavRailOpen ? "radar" : s.viewMode`), eliminating TopStatusBar re-renders on Ctrl+1/2/3/4 view switches while the left rail is open.
+   - Removed `viewMode` subscription from `TopBarStatusCapsule` (now read on-demand via `useUiStore.getState().viewMode` inside click handlers), eliminating StatusCapsule re-renders on view switches.
+   - Preserved `data-jjdr-search-input="true"` (Ctrl+F focus) and `data-no-drag="true"` (frameless drag & double-click maximize).
+   - Added `--ghost-hover` token across all 7 themes (including light `kyoto_paper`) with Zero-Blur `.jjdr-ghost-btn` & `.jjdr-unified-bar`.
+   - Archived 7-day-old `docs/gui_polish_plan.md` -> `docs/history/gui_polish_plan.md`.
+   - File Line Counts (all <= 900):
+     - src/index.css: 567 lines
+     - src/styles/themesExtra.css: 452 lines
+     - src/components/layout/TopStatusBar.tsx: 676 lines
+     - src/components/layout/TopBarStatusCapsule.tsx: 413 lines
+     - src/components/layout/AutoApproveTogglePill.tsx: 180 lines

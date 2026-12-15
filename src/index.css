@@ -78,6 +78,7 @@
   --input-bg: #0e1017;
   --input-border: rgba(226, 232, 248, 0.14);
   --divider: rgba(226, 232, 248, 0.09);
+  --ghost-hover: rgba(226, 232, 248, 0.08);
 
   --scrollbar-thumb: rgba(226, 232, 248, 0.17);
   --scrollbar-thumb-hover: rgba(226, 232, 248, 0.30);
@@ -155,6 +156,7 @@
   --input-bg: #121317;
   --input-border: rgba(232, 226, 220, 0.14);
   --divider: rgba(232, 226, 220, 0.09);
+  --ghost-hover: rgba(232, 226, 220, 0.08);
 
   --scrollbar-thumb: rgba(232, 226, 220, 0.17);
   --scrollbar-thumb-hover: rgba(232, 226, 220, 0.30);
@@ -232,6 +234,7 @@
   --input-bg: #15161a;
   --input-border: rgba(240, 242, 246, 0.15);
   --divider: rgba(240, 242, 246, 0.10);
+  --ghost-hover: rgba(240, 242, 246, 0.08);
 
   --scrollbar-thumb: rgba(240, 242, 246, 0.18);
   --scrollbar-thumb-hover: rgba(240, 242, 246, 0.32);
@@ -309,6 +312,7 @@
   --input-bg: #111517;
   --input-border: rgba(212, 232, 230, 0.14);
   --divider: rgba(212, 232, 230, 0.09);
+  --ghost-hover: rgba(212, 232, 230, 0.08);
 
   --scrollbar-thumb: rgba(212, 232, 230, 0.17);
   --scrollbar-thumb-hover: rgba(212, 232, 230, 0.30);
@@ -378,6 +382,31 @@ body,
 .jjdr-pill-active {
   background: var(--pill-active-bg);
   color: var(--pill-active-fg);
+}
+
+.jjdr-ghost-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.jjdr-ghost-btn:hover {
+  background: var(--ghost-hover);
+}
+
+.jjdr-unified-bar {
+  background: var(--card-idle-bg);
+  border: 1px solid var(--divider);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.jjdr-unified-bar:hover {
+  border-color: var(--pill-border);
+}
+
+.jjdr-unified-bar:focus-within {
+  border-color: var(--accent-border);
+  background: var(--pill-bg);
 }
 
 .jjdr-primary-btn {

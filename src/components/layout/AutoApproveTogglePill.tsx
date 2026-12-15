@@ -107,8 +107,8 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
             ? "자동승인 OFF (범위: 전체 세션) · 클릭하면 자동 승인 및 PC 자동 절전 방지를 켭니다"
             : "자동승인 OFF (범위: 자동 리뷰 전용) · 클릭하면 PR 자동 리뷰 자동 승인 및 PC 자동 절전 방지를 켭니다"
       }
-      className={`relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs transition-colors cursor-pointer shrink-0 disabled:opacity-60 ${
-        enabled ? "font-bold" : "jjdr-pill font-medium"
+      className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11.5px] transition-colors cursor-pointer shrink-0 disabled:opacity-60 ${
+        enabled ? "font-semibold" : "jjdr-ghost-btn font-medium"
       } ${burstActive && enabled ? "jjdr-auto-approve-burst" : ""}`}
       style={
         enabled
@@ -117,7 +117,7 @@ export const AutoApproveTogglePill = React.memo(function AutoApproveTogglePill()
               border: "1px solid var(--warn-border)",
               color: "var(--warn-fg)",
             }
-          : { color: "var(--text-secondary)" }
+          : { color: "var(--text-muted)" }
       }
     >
       {enabled && (

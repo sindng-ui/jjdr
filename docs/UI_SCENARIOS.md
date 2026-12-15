@@ -51,9 +51,9 @@
 
 ### `S1-1` 프레임리스 상단바 & Status Capsule
 - **진입 트리거**: 메인 창 상시 노출 (`TopStatusBar`, `TopBarStatusCapsule`)
-- **핵심 흐름**: 프레임리스 창 드래그, 최소화/안전 최대화(`toggle_maximize_safe`)/닫기, 전역 검색창(`Ctrl+F`), 활성 세션 수·긴급(Needs Attention) 배지 캡슐 클릭 시 다음 처리 대상(`jumpToNextActionable`)으로 즉시 점프. `Run ▾` 팝오버는 필터 미적용 전체 Running 목록(`globalRunning`)을 표시(프로젝트명·커스텀 카드명·최신 Git 브랜치·Auto-Review `#PR`·`liveDigest`)하고 클릭 시 가려진 필터를 자동 해제해 해당 터미널로 이동.
+- **핵심 흐름**: `48px` Quiet Luxury 프레임리스 타이틀바(창 드래그·최소화/안전 최대화 `toggle_maximize_safe`/닫기, 투명 고스트 유틸리티 아이콘), 중앙 **단일 통합 커맨드 캡슐**(`Ctrl+F` 인라인 검색 + 우측 내부 `Files Ctrl+P` · `Grep Ctrl+Shift+F` · `⌘K` 원클릭 트리거), 좌측 **Zero-Free 스마트 상태 캡슐**(평화 시 `All clear ▾`, 활성 시 0 제외 `Action`/`Ready`/`Run ▾` 및 인라인 `Next →` 점프). `Run ▾`/`All clear ▾` 팝오버는 필터 미적용 전체 Running 목록(`globalRunning`)을 표시하고 클릭 시 가려진 필터를 자동 해제해 해당 터미널로 이동.
 - **연관 핵심 파일**: `src/components/layout/TopStatusBar.tsx`, `src/components/layout/TopBarStatusCapsule.tsx`, `src-tauri/src/commands/window_bounds.rs`
-- **성능·UX 불변식**: `liveDigest !== undefined` 검사로 메인 스레드 정규식 재실행 차단. 멀티모니터 Work-Area 안전 클램핑.
+- **성능·UX 불변식**: Full 모드 `TopStatusBar`는 `globalCounts`를 구독하지 않고 `TopBarStatusCapsule`로 격리, `liveDigest !== undefined` 검사로 메인 스레드 정규식 재실행 차단, Zero-Blur 및 멀티모니터 Work-Area 안전 클램핑.
 
 ### `S1-2` 퇴근 자동승인 모드 토글 (`Auto-Approve`) 및 대상 범위 설정
 - **진입 트리거**: 상단바 자동승인 토글 버튼(`AutoApproveTogglePill`) 클릭 또는 설정(일반 탭) → `자동승인 대상 범위` 선택

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, X } from "lucide-react";
+import { ArrowRight, ChevronDown, X } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -38,7 +38,7 @@ const RunningWorkerPopoverRow = React.memo(function RunningWorkerPopoverRow({
     <button
       type="button"
       onClick={() => onSelect(session)}
-      className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-white/[0.05] transition-colors cursor-pointer space-y-0.5"
+      className="w-full text-left px-2.5 py-2 rounded-xl transition-opacity hover:opacity-95 cursor-pointer space-y-0.5"
       style={{
         background: "var(--input-bg)",
         border: "1px solid var(--divider)",
@@ -158,7 +158,7 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
 
   return (
     <div
-      className="absolute left-0 top-10 z-50 w-80 rounded-[18px] p-3 space-y-2 shadow-xl"
+      className="absolute left-0 top-full mt-1.5 z-50 w-80 rounded-[18px] p-3 space-y-2 shadow-xl"
       style={{
         background: "var(--modal-bg)",
         border: "1px solid var(--modal-border)",
@@ -166,7 +166,7 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
     >
       <div className="flex items-center justify-between gap-2">
         <span
-          className="text-xs font-extrabold"
+          className="text-xs font-semibold"
           style={{ color: "var(--text-primary)" }}
         >
           Running Workers ({runningSessions.length})
@@ -174,7 +174,7 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
         <button
           type="button"
           onClick={onClose}
-          className="p-1 rounded-full hover:bg-black/15 cursor-pointer"
+          className="p-1 rounded-full jjdr-ghost-btn cursor-pointer"
           style={{ color: "var(--text-muted)" }}
         >
           <X className="w-3.5 h-3.5" />
@@ -211,7 +211,6 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
  */
 export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
   const counts = useAppStore((s) => s.computed.globalCounts);
-  const viewMode = useUiStore((s) => s.viewMode);
 
   const [runOpen, setRunOpen] = useState(false);
   const [allClearFlash, setAllClearFlash] = useState(false);
@@ -257,95 +256,156 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [runOpen]);
 
-  return (
-    <div
-      ref={containerRef}
-      data-no-drag="true"
-      className={`relative jjdr-pill flex items-center rounded-full p-0.5 text-xs tabular-nums ${
-        allClearFlash ? "jjdr-all-clear-breath" : ""
-      }`}
-    >
+  const isAllCalm =
+    counts.needsYou === 0 && counts.ready === 0 && counts.running === 0;
+  const hasActionable = counts.needsYou > 0 || counts.ready > 0;
+
+  const segments: React.ReactNode[] = [];
+
+  if (counts.needsYou > 0) {
+    segments.push(
       <button
+        key="action"
         type="button"
         onClick={() => {
           setRunOpen(false);
-          if (viewMode === "zen") {
-            useUiStore.getState().requestZenSkip();
+          const ui = useUiStore.getState();
+          if (ui.viewMode === "zen") {
+            ui.requestZenSkip();
           } else {
             jumpToNextActionable(1, "needs_you");
           }
         }}
         title="승인/확인 필요한 세션으로 즉시 이동 (Action)"
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition-colors cursor-pointer"
-        style={{
-          color: counts.needsYou > 0 ? "var(--action-fg)" : "var(--text-faint)",
-          fontWeight: counts.needsYou > 0 ? 600 : 400,
-        }}
+        className="jjdr-ghost-btn inline-flex items-center gap-1.5 px-2 py-1 rounded-full cursor-pointer font-semibold"
+        style={{ color: "var(--action-fg)" }}
       >
         <span
-          className={`w-1.5 h-1.5 rounded-full ${
-            counts.needsYou > 0 ? "jjdr-dot-pulse" : ""
-          }`}
-          style={{
-            background:
-              counts.needsYou > 0 ? "var(--action-fg)" : "var(--text-faint)",
-          }}
+          className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse"
+          style={{ background: "var(--action-fg)" }}
         />
         <span>{counts.needsYou}</span>
-        <span className="hidden sm:inline text-[11px] opacity-85">Action</span>
+        <span className="hidden sm:inline text-[11px] font-medium">Action</span>
       </button>
+    );
+  }
 
-      <span style={{ color: "var(--text-faint)", opacity: 0.35 }}>·</span>
-
+  if (counts.ready > 0) {
+    segments.push(
       <button
+        key="ready"
         type="button"
         onClick={() => {
           setRunOpen(false);
           jumpToNextActionable(1, "ready");
         }}
         title="완료된 세션으로 즉시 이동 (Ready)"
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition-colors cursor-pointer"
-        style={{
-          color: counts.ready > 0 ? "var(--ready-fg)" : "var(--text-faint)",
-          fontWeight: counts.ready > 0 ? 600 : 400,
-        }}
+        className="jjdr-ghost-btn inline-flex items-center gap-1.5 px-2 py-1 rounded-full cursor-pointer font-semibold"
+        style={{ color: "var(--ready-fg)" }}
       >
         <span
           className="w-1.5 h-1.5 rounded-full"
-          style={{
-            background:
-              counts.ready > 0 ? "var(--ready-fg)" : "var(--text-faint)",
-          }}
+          style={{ background: "var(--ready-fg)" }}
         />
         <span>{counts.ready}</span>
-        <span className="hidden sm:inline text-[11px] opacity-85">Ready</span>
+        <span className="hidden sm:inline text-[11px] font-medium">Ready</span>
       </button>
+    );
+  }
 
-      <span style={{ color: "var(--text-faint)", opacity: 0.35 }}>·</span>
-
+  if (counts.running > 0) {
+    segments.push(
       <button
+        key="run"
         type="button"
         onClick={() => setRunOpen((v) => !v)}
         title="실행 중 AI 워커 1줄 라이브 요약 보기 (Run)"
-        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full hover:bg-white/[0.06] transition-colors cursor-pointer"
-        style={{
-          color: counts.running > 0 ? "var(--run-fg)" : "var(--text-faint)",
-          fontWeight: counts.running > 0 ? 500 : 400,
-        }}
+        className="jjdr-ghost-btn inline-flex items-center gap-1 px-2 py-1 rounded-full cursor-pointer font-medium"
+        style={{ color: "var(--run-fg)" }}
       >
         <span
-          className={`w-1.5 h-1.5 rounded-full ${
-            counts.running > 0 ? "jjdr-dot-pulse" : ""
-          }`}
-          style={{
-            background:
-              counts.running > 0 ? "var(--run-fg)" : "var(--text-faint)",
-          }}
+          className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse"
+          style={{ background: "var(--run-fg)" }}
         />
         <span>{counts.running}</span>
-        <span className="hidden sm:inline text-[11px] opacity-85">Run</span>
+        <span className="hidden sm:inline text-[11px]">Run</span>
         <ChevronDown className="w-3 h-3 opacity-70" />
       </button>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      data-no-drag="true"
+      className={`relative flex items-center rounded-full p-0.5 text-xs tabular-nums ${
+        allClearFlash ? "jjdr-all-clear-breath" : ""
+      }`}
+      style={{
+        background: "var(--card-idle-bg)",
+        border: "1px solid var(--divider)",
+      }}
+    >
+      {isAllCalm ? (
+        <button
+          type="button"
+          onClick={() => setRunOpen((v) => !v)}
+          title="모든 세션 대기 중 · 클릭하여 실행 중 워커 확인"
+          className="jjdr-ghost-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full cursor-pointer text-[11.5px]"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full"
+            style={{ background: "var(--ready-fg)", opacity: 0.85 }}
+          />
+          <span>All clear</span>
+          <ChevronDown className="w-3 h-3 opacity-65" />
+        </button>
+      ) : (
+        segments.map((node, idx) => (
+          <React.Fragment key={idx}>
+            {idx > 0 && (
+              <span
+                className="text-[10px]"
+                style={{ color: "var(--text-faint)", opacity: 0.35 }}
+              >
+                ·
+              </span>
+            )}
+            {node}
+          </React.Fragment>
+        ))
+      )}
+
+      {hasActionable && (
+        <>
+          <span
+            className="w-px h-3 mx-0.5 shrink-0"
+            style={{ background: "var(--divider)" }}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setRunOpen(false);
+              const ui = useUiStore.getState();
+              if (ui.viewMode === "zen") {
+                ui.requestZenSkip();
+              } else {
+                jumpToNextActionable();
+              }
+            }}
+            title="다음 확인 필요한 세션으로 점프 (Ctrl+N)"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
+            style={{
+              background: "var(--accent-soft)",
+              color: "var(--accent)",
+            }}
+          >
+            <span>Next</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </>
+      )}
 
       {runOpen && <RunningWorkersPopover onClose={handleCloseRun} />}
     </div>
