@@ -1,29 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ExternalLink,
-  GitPullRequest,
-  MessageSquareText,
-  Plus,
-  RefreshCw,
-  Terminal,
-  X,
-} from "lucide-react";
-import type { EnrichedSession, ReviewModelTier } from "../../types/domain";
-import type {
-  ChillOutgoingSummary,
-  ChillOutgoingSummaryItem,
-} from "../../utils/zenChillOverview";
-import { REVIEW_MODEL_TIER_META } from "../../utils/teamReviews";
-import {
-  listAuthoredTeamReviews,
-  openExternalUrl,
-  rerequestAuthoredTeamReview,
-} from "../../services/tauriBridge";
-import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
-import { useAppStore } from "../../store/useAppStore";
-import { useUiStore } from "../../store/useUiStore";
+import { GitPullRequest, Plus } from "lucide-react";
+import type { EnrichedSession } from "../../types/domain";
+import type { ChillOutgoingSummary } from "../../utils/zenChillOverview";
 import { formatCompactElapsed } from "../../utils/format";
-import { buildReviewFixQuickDispatchTargetFromPr } from "../../utils/prWorktreeActions";
+import { ZenOutgoingPrPopover } from "./ZenOutgoingPrPopover";
 
 interface ZenChillOutgoingStripProps {
   summary: ChillOutgoingSummary;
@@ -108,9 +88,8 @@ function getToneColors(
 }
 
 /**
- * Ultra-calm single-strip summary of Outgoing PR auto-review requests inside Time to Chill.
- * Displays core info (#PR + @reviewer status) with a Zero-Blur micro-popover for quick actions
- * without leaving Time to Chill.
+ * Ultra-calm single-strip summary of Outgoing PR auto-review requests inside Scenic Time to Chill.
+ * Displays core info (#PR + @reviewer status) with a shared Zero-Blur micro-popover for quick actions.
  */
 export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   summary,
@@ -121,13 +100,11 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   onOpenReviews,
   onOpenManualReview,
 }: ZenChillOutgoingStripProps) {
-  const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
-  const showToast = useUiStore((s) => s.showToast);
-
   const [openRequestId, setOpenRequestId] = useState<string | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const effectiveNowMs = nowMs ?? Date.now();
+
+  const handleClosePopover = useCallback(() => setOpenRequestId(null), []);
 
   useEffect(() => {
     if (!openRequestId) return;
@@ -146,91 +123,6 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [openRequestId]);
-
-  const handleRerequest = useCallback(
-    async (item: ChillOutgoingSummaryItem, reviewerId: string) => {
-      const key = `${item.review.request.request_id}:${reviewerId}`;
-      setBusyKey(key);
-      try {
-        await rerequestAuthoredTeamReview(
-          item.review.request.repo_url,
-          item.prNumber,
-          reviewerId,
-          null
-        );
-        useUiStore
-          .getState()
-          .undismissAuthoredReviewByPr(
-            item.review.request.repo_url,
-            item.prNumber
-          );
-        const refreshed = await listAuthoredTeamReviews();
-        setAuthoredReviews(refreshed);
-        showToast(
-          `PR #${item.prNumber} · @${reviewerId} 리뷰 재요청 완료`,
-          "success",
-          2000
-        );
-      } catch (err) {
-        showToast(`재요청 실패: ${String(err)}`, "error", 3000);
-      } finally {
-        setBusyKey(null);
-      }
-    },
-    [setAuthoredReviews, showToast]
-  );
-
-  const handleRerequestAll = useCallback(
-    async (item: ChillOutgoingSummaryItem) => {
-      if (item.reviewers.length === 0) return;
-      const key = `${item.review.request.request_id}:__all__`;
-      setBusyKey(key);
-      try {
-        const reviewerIds = item.reviewers.map((r) => r.reviewerId);
-        const tiers: Record<string, ReviewModelTier> = {};
-        for (const r of item.reviewers) {
-          if (r.requestedTier) tiers[r.reviewerId] = r.requestedTier;
-        }
-        await rerequestAuthoredTeamReviews(
-          item.review.request.repo_url,
-          item.prNumber,
-          reviewerIds,
-          Object.keys(tiers).length > 0 ? tiers : null
-        );
-        useUiStore
-          .getState()
-          .undismissAuthoredReviewByPr(
-            item.review.request.repo_url,
-            item.prNumber
-          );
-        const refreshed = await listAuthoredTeamReviews();
-        setAuthoredReviews(refreshed);
-        showToast(
-          `PR #${item.prNumber} · ${reviewerIds.map((id) => `@${id}`).join(", ")} 전원 재요청 완료`,
-          "success",
-          2200
-        );
-      } catch (err) {
-        showToast(`전원 재요청 실패: ${String(err)}`, "error", 3000);
-      } finally {
-        setBusyKey(null);
-      }
-    },
-    [setAuthoredReviews, showToast]
-  );
-
-  const handleRequestCommentFix = useCallback((item: ChillOutgoingSummaryItem) => {
-    const app = useAppStore.getState();
-    const { target } = buildReviewFixQuickDispatchTargetFromPr(
-      item.review,
-      app.projects,
-      app.computed.matrixLanes,
-      app.computed.allSessions,
-      app.settings.team?.comment_fix_prompt_template
-    );
-    useUiStore.getState().openQuickDispatch(target);
-    setOpenRequestId(null);
-  }, []);
 
   if (summary.totalCount === 0) return null;
 
@@ -313,7 +205,9 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                 {item.hasAttention && (
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ background: isScenic ? "#f87171" : "var(--action-fg)" }}
+                    style={{
+                      background: isScenic ? "#f87171" : "var(--action-fg)",
+                    }}
                   />
                 )}
                 <span
@@ -352,209 +246,15 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
               </button>
 
               {isOpen && (
-                <div
-                  className={`jjdr-modal absolute left-0 z-40 w-[320px] rounded-2xl p-3 space-y-2.5 text-left ${
-                    popoverDirection === "up"
-                      ? "bottom-full mb-1.5"
-                      : "top-full mt-1.5"
-                  }`}
-                  style={{
-                    background: "var(--modal-bg)",
-                    border: "1px solid var(--modal-border)",
-                  }}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-mono-code">
-                        <span
-                          className="font-extrabold"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          PR #{item.prNumber}
-                        </span>
-                        <span style={{ color: "var(--text-muted)" }}>
-                          {item.repoShort}
-                        </span>
-                        {reqElapsed && (
-                          <span style={{ color: "var(--text-faint)" }}>
-                            · {reqElapsed}
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="text-xs font-bold mt-0.5 truncate"
-                        style={{ color: "var(--text-primary)" }}
-                        title={item.prTitle}
-                      >
-                        {item.prTitle}
-                      </div>
-                      <div
-                        className="text-[10px] font-mono-code truncate"
-                        style={{ color: "var(--text-faint)" }}
-                      >
-                        {item.review.request.head_branch} →{" "}
-                        {item.review.request.base_branch}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setOpenRequestId(null)}
-                      className="p-1 rounded-full cursor-pointer hover:bg-black/10"
-                      style={{ color: "var(--text-muted)" }}
-                      aria-label="Close popover"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {item.reviewers.map((r) => {
-                      const tc = getToneColors(r.tone, false);
-                      const tierMeta = r.requestedTier
-                        ? REVIEW_MODEL_TIER_META[r.requestedTier]
-                        : null;
-                      const isBusy =
-                        busyKey ===
-                        `${item.review.request.request_id}:${r.reviewerId}`;
-                      return (
-                        <div
-                          key={r.reviewerId}
-                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl text-[11px]"
-                          style={{
-                            background: "var(--input-bg)",
-                            border: "1px solid var(--divider)",
-                          }}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className="font-mono-code font-bold truncate"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              @{r.reviewerId}
-                            </span>
-                            {tierMeta && (
-                              <span
-                                className="px-1.5 py-0.2 rounded-full text-[9.5px] font-bold"
-                                style={{
-                                  background: tierMeta.bg,
-                                  color: tierMeta.fg,
-                                }}
-                              >
-                                {tierMeta.label}
-                              </span>
-                            )}
-                            <span
-                              className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold"
-                              style={{
-                                background: tc.bg,
-                                color: tc.fg,
-                              }}
-                            >
-                              {r.koLabel}
-                            </span>
-                            {r.requestedAtMs > 0 && (
-                              <span
-                                className="text-[10px] font-mono-code shrink-0"
-                                style={{ color: "var(--text-faint)" }}
-                              >
-                                {formatCompactElapsed(
-                                  effectiveNowMs - r.requestedAtMs
-                                )}
-                              </span>
-                            )}
-                          </div>
-                          {r.canRerequest && (
-                            <button
-                              type="button"
-                              disabled={busyKey !== null}
-                              onClick={() => void handleRerequest(item, r.reviewerId)}
-                              title={`@${r.reviewerId}에게 현재 등급 그대로 리뷰 재요청`}
-                              className="jjdr-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40"
-                              style={{ color: "var(--accent)" }}
-                            >
-                              <RefreshCw
-                                className={`w-2.5 h-2.5 ${
-                                  isBusy ? "animate-spin" : ""
-                                }`}
-                              />
-                              <span>Re-req</span>
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center justify-end gap-1.5 pt-0.5 flex-wrap">
-                    {item.hasActionableComment && (
-                      <button
-                        type="button"
-                        onClick={() => handleRequestCommentFix(item)}
-                        className="jjdr-primary-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold cursor-pointer"
-                      >
-                        <MessageSquareText className="w-3 h-3" />
-                        <span>AI 코멘트 반영</span>
-                      </button>
-                    )}
-                    {item.reviewers.length > 1 && (
-                      <button
-                        type="button"
-                        disabled={busyKey !== null}
-                        onClick={() => void handleRerequestAll(item)}
-                        title="이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
-                        className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <RefreshCw
-                          className={`w-3 h-3 ${
-                            busyKey === `${item.review.request.request_id}:__all__`
-                              ? "animate-spin"
-                              : ""
-                          }`}
-                        />
-                        <span>전원 재요청</span>
-                      </button>
-                    )}
-                    {item.linkedWorkingSession && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onPeekSession(item.linkedWorkingSession!);
-                          setOpenRequestId(null);
-                        }}
-                        className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
-                        style={{ color: "var(--run-fg)" }}
-                      >
-                        <Terminal className="w-3 h-3" />
-                        <span>터미널 Peek</span>
-                      </button>
-                    )}
-                    {item.prUrl && (
-                      <button
-                        type="button"
-                        onClick={() => void openExternalUrl(item.prUrl)}
-                        className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        <ExternalLink className="w-3 h-3" />
-                        <span>GitHub 열기</span>
-                      </button>
-                    )}
-                    {onOpenReviews && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenRequestId(null);
-                          onOpenReviews();
-                        }}
-                        className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <span>Reviews 상세</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <ZenOutgoingPrPopover
+                  item={item}
+                  effectiveNowMs={effectiveNowMs}
+                  direction={popoverDirection}
+                  align="left"
+                  onClose={handleClosePopover}
+                  onPeekSession={onPeekSession}
+                  onOpenReviews={onOpenReviews}
+                />
               )}
             </div>
           );

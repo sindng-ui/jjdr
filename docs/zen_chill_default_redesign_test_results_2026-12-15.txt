@@ -1,0 +1,38 @@
+=== Default Theme "Time to chill" Quiet Lounge Redesign Test Results (2026-12-15 · v0.7.25) ===
+
+1. npm run test (Vitest)
+   - Result: PASS (exit code 0)
+   - Test Files: 75 passed (75)
+   - Tests: 361 passed (361)
+   - Including: src/utils/zenChillOverview.test.ts (6 tests, buildChillQuietSubtitle full state matrix PASS)
+
+2. npm run check:perf (Performance Architecture Contracts)
+   - Result: PASS (exit code 0)
+   - Test Files: 6 passed (6)
+   - Tests: 46 passed (46)
+   - Verified: Zero-Blur, 900-line ceiling, store subscription isolation, [data-jjdr-idle="true"] pause for .zen-chill-breath & .zen-chill-orbit-slow, .liveDigest !== undefined compliance, ADE-Zero-Impact.
+
+3. npm run check:map (APP_MAP & docs/app_map Integrity)
+   - Result: PASS (exit code 0)
+   - Mapped entries: 396 | Checked cleanly
+   - docs/app_map/frontend_zen.md: 74 lines / 18.5 KB (within 150 lines / 30 KB limit)
+
+4. npm run build (TypeScript + Vite Production Bundle)
+   - Result: PASS (exit code 0)
+   - Built cleanly in 21.18s (jjdr@0.7.25)
+
+5. Final Performance Audit Optimizations Applied (v0.7.25)
+   - Bucketed ZenChillClassicReviews `nowMs` prop to 1-minute granularity (`reviewMinuteNowMs`) so 15s Working progress ticks never invalidate `React.memo` on the Reviews section.
+   - Removed unused `autoMissionByWorktree` prop from `ZenChillClassicWorking` so unrelated worktree mission updates never invalidate `React.memo` on the Working list (`item.mission` is already WeakMap-cached in `workingBuckets`).
+   - Verified `ZenOutgoingPrPopover` mounts only while open (0-cost when closed) with atomic store action selectors.
+
+6. File Line Counts Audit (All <= 900 lines)
+   - src/utils/zenChillOverview.ts: 804 lines
+   - src/utils/zenChillOverview.test.ts: 615 lines
+   - src/styles/zenMode.css: 273 lines
+   - src/components/zen/ZenOutgoingPrPopover.tsx: 347 lines (NEW)
+   - src/components/zen/ZenChillOutgoingStrip.tsx: 290 lines (reduced from 590)
+   - src/components/zen/ZenChillClassicReviews.tsx: 326 lines (NEW)
+   - src/components/zen/ZenChillClassicWorking.tsx: 594 lines (NEW)
+   - src/components/zen/ZenEmptyBriefing.tsx: 488 lines (reduced from 621)
+   - Untouched Scenic & View files: ZenModeView.tsx (870), ZenScenicEmptyHud.tsx, ZenChillWorkingBoard.tsx, ZenRunningMissionCard.tsx

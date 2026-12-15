@@ -701,3 +701,104 @@ export function buildChillHeaderHighlights(
 
   return chips.slice(0, 3);
 }
+
+export type ChillQuietSubtitleTone = "ready" | "run" | "warn";
+
+export interface ChillQuietSubtitle {
+  text: string;
+  tone: ChillQuietSubtitleTone;
+}
+
+export interface BuildChillQuietSubtitleInput {
+  runningCount: number;
+  pendingAutoReviewCount: number;
+  outgoingTotalCount: number;
+  outgoingActiveCount: number;
+  outgoingAttentionCount: number;
+}
+
+/**
+ * Builds a single calm, context-aware subtitle line and visual tone for the
+ * Default ("Quiet Lounge") Time to Chill hero without repeating zero counters.
+ */
+export function buildChillQuietSubtitle(
+  input: BuildChillQuietSubtitleInput
+): ChillQuietSubtitle {
+  const {
+    runningCount,
+    pendingAutoReviewCount,
+    outgoingTotalCount,
+    outgoingActiveCount,
+    outgoingAttentionCount,
+  } = input;
+  const prWord = (n: number) => (n === 1 ? "PR" : "PRs");
+  const needsVerb = (n: number) => (n === 1 ? "needs" : "need");
+
+  if (runningCount === 0 && pendingAutoReviewCount === 0) {
+    if (outgoingAttentionCount > 0) {
+      return {
+        text: `All clear · ${outgoingAttentionCount} ${prWord(outgoingAttentionCount)} ${needsVerb(outgoingAttentionCount)} feedback`,
+        tone: "warn",
+      };
+    }
+    if (outgoingActiveCount > 0) {
+      return {
+        text: `All clear · ${outgoingActiveCount} ${prWord(outgoingActiveCount)} waiting`,
+        tone: "ready",
+      };
+    }
+    if (outgoingTotalCount > 0) {
+      return {
+        text: `All clear · ${outgoingTotalCount} ${prWord(outgoingTotalCount)} reviewed`,
+        tone: "ready",
+      };
+    }
+    return {
+      text: "All clear · Everything is settled",
+      tone: "ready",
+    };
+  }
+
+  if (runningCount === 0 && pendingAutoReviewCount > 0) {
+    const base = `${pendingAutoReviewCount} auto-${
+      pendingAutoReviewCount === 1 ? "review" : "reviews"
+    } queued`;
+    if (outgoingAttentionCount > 0) {
+      return {
+        text: `${base} · ${outgoingAttentionCount} ${prWord(outgoingAttentionCount)} ${needsVerb(outgoingAttentionCount)} feedback`,
+        tone: "warn",
+      };
+    }
+    if (outgoingActiveCount > 0) {
+      return {
+        text: `${base} · ${outgoingActiveCount} ${prWord(outgoingActiveCount)} waiting`,
+        tone: "run",
+      };
+    }
+    return { text: base, tone: "run" };
+  }
+
+  const workPart = `${runningCount} working`;
+  if (outgoingAttentionCount > 0) {
+    return {
+      text: `${workPart} · ${outgoingAttentionCount} ${prWord(outgoingAttentionCount)} ${needsVerb(outgoingAttentionCount)} feedback`,
+      tone: "warn",
+    };
+  }
+  if (outgoingActiveCount > 0) {
+    return {
+      text: `${workPart} · ${outgoingActiveCount} ${prWord(outgoingActiveCount)} waiting`,
+      tone: "run",
+    };
+  }
+  if (pendingAutoReviewCount > 0) {
+    return {
+      text: `${workPart} · ${pendingAutoReviewCount} queued`,
+      tone: "run",
+    };
+  }
+  return {
+    text: `${workPart} · Cards surface automatically when ready`,
+    tone: "run",
+  };
+}

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GitPullRequest, Radar, Send } from "lucide-react";
+import { Radar, Send } from "lucide-react";
 import type {
   AutoMissionInfo,
   AutoReviewJob,
@@ -11,6 +11,7 @@ import type { ZenDispatchProjectSummary } from "../../utils/zenDispatch";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
 import {
   buildChillOutgoingSummary,
+  buildChillQuietSubtitle,
   classifyChillWorkingSessions,
   readStoredChillHudDensity,
   writeStoredChillHudDensity,
@@ -21,8 +22,8 @@ import {
 } from "../../utils/zenChillOverview";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { ZenChillOutgoingStrip } from "./ZenChillOutgoingStrip";
-import { ZenChillWorkingBoard } from "./ZenChillWorkingBoard";
+import { ZenChillClassicReviews } from "./ZenChillClassicReviews";
+import { ZenChillClassicWorking } from "./ZenChillClassicWorking";
 import { ZenScenicEmptyHud } from "./ZenScenicEmptyHud";
 
 const EMPTY_AUTO_BY_WORKTREE: Record<string, AutoReviewJob> = {};
@@ -78,8 +79,9 @@ interface ZenEmptyBriefingProps {
 }
 
 /**
- * Calm, joyful GUI briefing shown in Zen Mode when 0 actionable cards remain.
- * Zero-Blur SVG visuals + live briefing of Running vs All-Idle status + one-click Worker Dispatch.
+ * Calm, Quiet Lounge GUI briefing shown in Zen Mode when 0 actionable cards remain.
+ * Default (`none`) backdrop renders an open, box-free single-axis sanctuary with
+ * Outgoing Reviews prioritized above Working rows; Scenic backdrops delegate to ZenScenicEmptyHud.
  */
 export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   runningCards,
@@ -198,6 +200,24 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     [teamEnabled, visibleAuthoredReviews, stableMyPr, localDayAnchorMs]
   );
 
+  const quietSubtitle = useMemo(
+    () =>
+      buildChillQuietSubtitle({
+        runningCount,
+        pendingAutoReviewCount: workingBuckets.pendingAutoReviewJobs.length,
+        outgoingTotalCount: outgoingSummary.totalCount,
+        outgoingActiveCount: outgoingSummary.active.length,
+        outgoingAttentionCount: outgoingSummary.attentionCount,
+      }),
+    [
+      runningCount,
+      workingBuckets.pendingAutoReviewJobs.length,
+      outgoingSummary.totalCount,
+      outgoingSummary.active.length,
+      outgoingSummary.attentionCount,
+    ]
+  );
+
   const workingClockNeeded =
     hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen);
   const outgoingClockNeeded =
@@ -258,362 +278,209 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     );
   }
 
-  const hasWideContent =
-    hasRunning ||
-    workingBuckets.pendingAutoReviewJobs.length > 0 ||
-    (teamEnabled && outgoingSummary.totalCount > 0);
   const hasWorkingSection =
     hasRunning || workingBuckets.pendingAutoReviewJobs.length > 0;
   const hasOutgoingSection = teamEnabled && outgoingSummary.totalCount > 0;
+  // Bucket review clock to 1-minute resolution so 15s Working ticks never re-render ZenChillClassicReviews
+  const reviewMinuteNowMs = Math.floor(nowMs / 60_000) * 60_000;
+  const widthClass =
+    (hasWorkingSection && hasOutgoingSection) || runningCount >= 4
+      ? "max-w-[700px]"
+      : hasOutgoingSection || hasWorkingSection
+      ? "max-w-[580px]"
+      : "max-w-md";
+
+  const auraColor =
+    quietSubtitle.tone === "warn"
+      ? "var(--warn-soft)"
+      : quietSubtitle.tone === "run"
+      ? "var(--run-soft)"
+      : "var(--ready-soft)";
 
   return (
-    <div className="flex-1 h-full min-h-0 overflow-y-auto flex items-center justify-center p-6">
+    <div className="flex-1 h-full min-h-0 overflow-y-auto flex flex-col items-center px-6 py-8 relative">
       <div
-        className={`zen-anim-rise w-full ${
-          hasWideContent ? "max-w-4xl" : "max-w-xl"
-        } rounded-[24px] p-6 text-left space-y-5`}
-        style={{
-          background: "var(--card-bg)",
-          border: "1px solid var(--card-border)",
-          boxShadow: "var(--stage-shadow)",
-        }}
+        className={`zen-anim-rise my-auto w-full ${widthClass} flex flex-col items-center gap-6`}
       >
-        {/* Compact Top Header Bar: Status + Headline on left, Slim Inline Counters & Recap on right */}
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative flex items-center justify-center shrink-0">
-              {celebrating && (
-                <svg
-                  key={celebrateNonce}
-                  width="110"
-                  height="110"
-                  viewBox="-70 -70 140 140"
-                  aria-hidden="true"
-                  className="pointer-events-none absolute overflow-visible"
-                >
-                  {BURST_PARTICLES.map((p, idx) => (
-                    <circle
-                      key={idx}
-                      cx="0"
-                      cy="0"
-                      r={p.r}
-                      fill={p.color}
-                      className="zen-burst-dot"
-                      style={
-                        {
-                          "--bx": p.bx,
-                          "--by": p.by,
-                        } as React.CSSProperties
-                      }
-                    />
-                  ))}
-                </svg>
-              )}
-              {hasRunning ? (
-                <svg width="36" height="36" viewBox="0 0 72 72" aria-hidden="true">
-                  <circle
-                    cx="36"
-                    cy="36"
-                    r="28"
-                    fill="none"
-                    stroke="var(--run-border)"
-                    strokeWidth="3"
-                  />
-                  <g className="zen-orbit-spin">
-                    <circle cx="36" cy="8" r="6" fill="var(--run-fg)" />
-                  </g>
-                  <circle
-                    cx="36"
-                    cy="36"
-                    r="10"
-                    fill="var(--run-soft)"
-                    stroke="var(--run-fg)"
-                    strokeWidth="2.5"
-                  />
-                </svg>
-              ) : (
-                <svg width="36" height="36" viewBox="0 0 68 68" aria-hidden="true">
-                  <circle
-                    cx="34"
-                    cy="34"
-                    r="28"
-                    fill="var(--ready-soft)"
-                    stroke="var(--ready-border)"
-                    strokeWidth="2.5"
-                  />
-                  <path
-                    d="M22 34.5l8 8L46.5 26"
-                    fill="none"
-                    stroke="var(--ready-fg)"
-                    strokeWidth="4.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              )}
-            </div>
+        {/* Quiet Lounge Centered Hero (Open Canvas, Zero-Blur Radial Aura) */}
+        <header className="relative flex flex-col items-center text-center pt-1 select-none">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-9 w-[360px] h-[170px]"
+            style={{
+              background: `radial-gradient(ellipse at center, ${auraColor} 0%, transparent 72%)`,
+            }}
+          />
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2
-                  className="text-base font-black tracking-tight truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {hasRunning
-                    ? `Time to chill · ${runningCount} working`
-                    : "All clear · Time to chill"}
-                </h2>
-              </div>
-              <p
-                className="text-[11.5px] truncate mt-0.5"
-                style={{ color: "var(--text-muted)" }}
+          <div className="relative flex items-center justify-center">
+            {celebrating && (
+              <svg
+                key={celebrateNonce}
+                width="110"
+                height="110"
+                viewBox="-70 -70 140 140"
+                aria-hidden="true"
+                className="pointer-events-none absolute overflow-visible"
               >
-                {hasRunning
-                  ? "New cards will rise automatically when a worker finishes or needs approval."
-                  : outgoingSummary.attentionCount > 0
-                  ? `${outgoingSummary.attentionCount} outgoing PR ${
-                      outgoingSummary.attentionCount === 1 ? "needs" : "need"
-                    } attention — review feedback below.`
-                  : "No pending approvals · Dispatch a worker or switch to Radar."}
-              </p>
-            </div>
+                {BURST_PARTICLES.map((p, idx) => (
+                  <circle
+                    key={idx}
+                    cx="0"
+                    cy="0"
+                    r={p.r}
+                    fill={p.color}
+                    className="zen-burst-dot"
+                    style={
+                      {
+                        "--bx": p.bx,
+                        "--by": p.by,
+                      } as React.CSSProperties
+                    }
+                  />
+                ))}
+              </svg>
+            )}
+
+            {hasWorkingSection ? (
+              <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
+                <circle
+                  cx="26"
+                  cy="26"
+                  r="22"
+                  fill="none"
+                  stroke="var(--run-border)"
+                  strokeWidth="1.25"
+                  opacity="0.65"
+                />
+                <g className="zen-chill-orbit-slow">
+                  <circle cx="26" cy="4" r="3.2" fill="var(--run-fg)" />
+                </g>
+                <circle
+                  cx="26"
+                  cy="26"
+                  r="7"
+                  fill="var(--run-soft)"
+                  stroke="var(--run-fg)"
+                  strokeWidth="1.5"
+                />
+              </svg>
+            ) : (
+              <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
+                <circle
+                  cx="26"
+                  cy="26"
+                  r="23"
+                  fill="none"
+                  stroke="var(--ready-border)"
+                  strokeWidth="1.25"
+                  className="zen-chill-breath"
+                />
+                <circle
+                  cx="26"
+                  cy="26"
+                  r="17"
+                  fill="var(--ready-soft)"
+                  stroke="var(--ready-border)"
+                  strokeWidth="1.5"
+                />
+                <path
+                  d="M19.5 26.5l4.2 4.2 9-9.5"
+                  fill="none"
+                  stroke="var(--ready-fg)"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
           </div>
 
-          {/* Slim Inline Status Chips (High-signal working, PR, and daily recap counters) */}
-          <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-            <div
-              className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-[11px] font-mono-code tabular-nums"
-              style={{
-                background: "var(--input-bg)",
-                border: "1px solid var(--divider)",
-                color: "var(--text-muted)",
-              }}
-            >
-              <span className="inline-flex items-center gap-1">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    hasRunning ? "jjdr-dot-pulse" : ""
-                  }`}
-                  style={{
-                    background: hasRunning
-                      ? "var(--run-fg)"
-                      : "var(--text-faint)",
-                  }}
-                />
-                <span
-                  className="font-bold"
-                  style={{
-                    color: hasRunning ? "var(--run-fg)" : "var(--text-faint)",
-                  }}
-                >
-                  {runningCount}
-                </span>
-                <span className="font-sans text-[10.5px]">Working</span>
-              </span>
-              {outgoingSummary.attentionCount > 0 ? (
-                <>
-                  <span style={{ opacity: 0.35 }}>·</span>
-                  <button
-                    type="button"
-                    onClick={onOpenReviews}
-                    disabled={!onOpenReviews}
-                    className="inline-flex items-center gap-1 cursor-pointer hover:underline"
-                    title={`수정 요청/확인이 필요한 내 PR ${outgoingSummary.attentionCount}건`}
-                  >
-                    <span className="font-bold text-amber-400">
-                      {outgoingSummary.attentionCount}
-                    </span>
-                    <span className="font-sans text-[10.5px] text-amber-300">
-                      PR req
-                    </span>
-                  </button>
-                </>
-              ) : outgoingSummary.active.length > 0 ? (
-                <>
-                  <span style={{ opacity: 0.35 }}>·</span>
-                  <button
-                    type="button"
-                    onClick={onOpenReviews}
-                    disabled={!onOpenReviews}
-                    className="inline-flex items-center gap-1 cursor-pointer hover:underline"
-                    title={`리뷰 대기 중인 내 PR ${outgoingSummary.active.length}건`}
-                  >
-                    <span
-                      className="font-bold"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {outgoingSummary.active.length}
-                    </span>
-                    <span className="font-sans text-[10.5px]">PR waiting</span>
-                  </button>
-                </>
-              ) : null}
-            </div>
+          <h2
+            className="mt-3.5 text-[21px] font-semibold tracking-[-0.025em]"
+            style={{ color: "var(--text-primary)" }}
+          >
+            Time to chill
+          </h2>
 
+          {quietSubtitle.tone === "warn" && onOpenReviews ? (
             <button
               type="button"
-              onClick={onOpenRecap}
-              title="View Daily Work Recap & copy Standup Markdown"
-              className="jjdr-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
-              style={{ color: "var(--ready-fg)" }}
+              onClick={onOpenReviews}
+              className="mt-1 inline-flex items-center gap-1.5 text-[13px] cursor-pointer hover:underline"
+              style={{ color: "var(--warn-fg)" }}
             >
-              <span className="font-mono-code font-extrabold tabular-nums">
-                {clearedToday}
-              </span>
-              <span className="text-[10.5px]" style={{ color: "var(--text-secondary)" }}>
-                Cleared · Recap
-              </span>
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ background: "var(--warn-fg)" }}
+              />
+              <span>{quietSubtitle.text}</span>
             </button>
-          </div>
-        </div>
+          ) : (
+            <p
+              className="mt-1 text-[13px]"
+              style={{
+                color:
+                  quietSubtitle.tone === "warn"
+                    ? "var(--warn-fg)"
+                    : "var(--text-muted)",
+              }}
+            >
+              {quietSubtitle.text}
+            </p>
+          )}
+        </header>
 
-        {/* Core Briefing Zone: Outgoing Reviews & Active Working Missions */}
+        {/* Unified Single-Axis Briefing Stack: Outgoing Reviews FIRST, Working SECOND */}
         {(hasOutgoingSection || hasWorkingSection) && (
-          <div className="space-y-3.5">
+          <div className="w-full space-y-5">
             {hasOutgoingSection && (
-              <div
-                className="rounded-2xl px-3.5 py-2.5"
-                style={{
-                  background: "var(--input-bg)",
-                  border: "1px solid var(--divider)",
-                }}
-              >
-                <ZenChillOutgoingStrip
-                  summary={outgoingSummary}
-                  nowMs={nowMs}
-                  variant="classic"
-                  popoverDirection="down"
-                  onPeekSession={onPeekSession}
-                  onOpenReviews={onOpenReviews}
-                  onOpenManualReview={onOpenManualReview}
-                />
-              </div>
+              <ZenChillClassicReviews
+                summary={outgoingSummary}
+                reviewSummary={reviewSummary}
+                nowMs={reviewMinuteNowMs}
+                onPeekSession={onPeekSession}
+                onOpenReviews={onOpenReviews}
+                onOpenManualReview={onOpenManualReview}
+              />
             )}
 
             {hasWorkingSection && (
-              <div
-                className="rounded-2xl p-3"
-                style={{
-                  background: "var(--input-bg)",
-                  border: "1px solid var(--divider)",
-                }}
-              >
-                <ZenChillWorkingBoard
-                  buckets={workingBuckets}
-                  worktreeMeta={worktreeMeta}
-                  autoMissionByWorktree={autoMissionByWorktree}
-                  nowMs={nowMs}
-                  peekingAddress={peekingAddress}
-                  variant="classic"
-                  activeFilter={classicFilter}
-                  onChangeFilter={setClassicFilter}
-                  onPeekSession={onPeekSession}
-                  onEditSession={onEditSession}
-                />
-              </div>
+              <ZenChillClassicWorking
+                buckets={workingBuckets}
+                worktreeMeta={worktreeMeta}
+                nowMs={nowMs}
+                peekingAddress={peekingAddress}
+                activeFilter={classicFilter}
+                onChangeFilter={setClassicFilter}
+                onPeekSession={onPeekSession}
+                onEditSession={onEditSession}
+              />
             )}
           </div>
         )}
 
-        {/* Unified Bottom Action Dock: Quick Project Dispatch + Navigation */}
-        <div
-          className="pt-3.5 flex items-center justify-between gap-3 flex-wrap"
-          style={{ borderTop: "1px solid var(--divider)" }}
-        >
-          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-            {projectSummaries.length > 0 && (
-              <>
-                <span
-                  className="text-[10.5px] font-semibold mr-0.5 shrink-0"
-                  style={{ color: "var(--text-faint)" }}
-                >
-                  Dispatch:
-                </span>
-                {projectSummaries.map((sum) => (
-                  <button
-                    key={sum.project.id}
-                    type="button"
-                    onClick={() => onStartDispatch(sum.project.id)}
-                    className="jjdr-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
-                    style={{ color: "var(--text-primary)" }}
-                    title={`${sum.project.name}: ${sum.idleAiCount} AI standby · ${sum.emptyWorktreeCount} empty`}
-                  >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: sum.project.color }}
-                    />
-                    <span className="truncate max-w-[120px]">
-                      {sum.project.name}
-                    </span>
-                    <span
-                      className="text-[10px] font-mono-code"
-                      style={{
-                        color:
-                          sum.idleAiCount > 0
-                            ? "var(--ready-fg)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      {sum.idleAiCount > 0
-                        ? `${sum.idleAiCount}`
-                        : sum.emptyWorktreeCount > 0
-                        ? `${sum.emptyWorktreeCount}`
-                        : "+"}
-                    </span>
-                  </button>
-                ))}
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <button
-              type="button"
-              onClick={() => onStartDispatch(null)}
-              className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[11.5px] font-bold cursor-pointer shadow-sm"
-            >
-              <Send className="w-3 h-3" />
-              <span>Dispatch</span>
-              <kbd className="text-[9.5px] font-mono-code opacity-80">
-                Ctrl+Shift+D
-              </kbd>
-            </button>
-            {teamEnabled && onOpenReviews && (
-              <button
-                type="button"
-                onClick={onOpenReviews}
-                className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-semibold cursor-pointer"
-                style={{
-                  color: reviewSummary?.hasAttention
-                    ? "var(--warn-fg)"
-                    : "var(--accent)",
-                  borderColor: reviewSummary?.hasAttention
-                    ? "var(--warn-border)"
-                    : undefined,
-                }}
-                title="Team PR Reviews Dashboard (Ctrl+Shift+R)"
-              >
-                <GitPullRequest className="w-3 h-3" />
-                <span>
-                  Reviews
-                  {reviewSummary && reviewSummary.totalBadgeCount > 0
-                    ? ` ${reviewSummary.outgoingActive}/${
-                        reviewSummary.incomingReady + reviewSummary.incomingActive
-                      }`
-                    : ""}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenRadar}
-              className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-semibold cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Radar className="w-3 h-3" />
-              <span>Radar</span>
-            </button>
-          </div>
+        {/* Centered Calm Action Pair: Dispatch + Radar */}
+        <div className="pt-1 flex items-center justify-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => onStartDispatch(null)}
+            className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[12px] font-semibold cursor-pointer shadow-sm"
+          >
+            <Send className="w-3 h-3" />
+            <span>Dispatch</span>
+            <kbd className="text-[10px] font-mono-code opacity-80">
+              Ctrl+Shift+D
+            </kbd>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenRadar}
+            className="jjdr-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium cursor-pointer"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <Radar className="w-3 h-3" />
+            <span>Radar</span>
+          </button>
         </div>
       </div>
     </div>

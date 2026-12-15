@@ -187,9 +187,9 @@
 
 ### `S5-4` All Clear / Time to Chill (Classic & Scenic)
 - **진입 트리거**: Zen Inbox 처리 대기 0건 도달
-- **핵심 흐름**: 실행 중 미션 요약 카드(`ZenRunningMissionCard`) 및 상단 Outgoing PR 리뷰 스트립(`ZenChillOutgoingStrip`, 머지 전 모든 오픈 PR 상시 표시·요청 경과 `7m`·팝오버 1클릭 `[AI 코멘트 반영]`/`[전원 재요청]`)과 함께 휴식 화면(`Classic` / `Scenic`) 표시. 기본(`none`) Backdrop은 컴팩트 1줄 헤더·인라인 `Run`/`Standby`/`Cleared · Recap` 칩·구획화된 브리핑·하단 통합 액션 도크로 정돈(Scenic 배경 테마 유지).
-- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/components/zen/ZenChillOutgoingStrip.tsx`, `src/utils/zenChillOverview.ts`
-- **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트).
+- **핵심 흐름**: 기본(`none`) Backdrop은 외곽 박스·중복 카운터·Dispatch 프로젝트 칩을 제거한 **Quiet Lounge 노-박스 오픈 캔버스**로 표시: Zero-Blur 방사형 오라 + 숨쉬는 Zen 링 히어로 + `buildChillQuietSubtitle` 1줄 상태 문구 아래 **① `요청한 리뷰` 상단**(`ZenChillClassicReviews`: 머지 전 모든 오픈 PR 제목·선택적 강조 리뷰어 상태·`+ 요청`·`Reviews →` 일원화, 클릭 시 공용 `ZenOutgoingPrPopover` 1클릭 `[AI 코멘트 반영]`/`[전원 재요청]`/`Re-req`/`터미널 Peek`/`GitHub 열기`) → **② `Working` 하단**(`ZenChillClassicWorking`: 단일 세로 축 헤어라인 리스트 + 헤더 인라인 카테고리 탭 + 2px GPU `scaleX` 진행선 + 5건 초과 `Show N more` + Queued 자동 리뷰 행) → **③ 하단 중앙 `[Dispatch Ctrl+Shift+D]` · `[Radar]` 2버튼**으로 정돈. Scenic 배경 선택 시 기존 `ZenScenicEmptyHud` + `ZenChillOutgoingStrip` + `ZenChillWorkingBoard` + `ZenRunningMissionCard` 구성을 유지.
+- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/components/zen/ZenChillClassicReviews.tsx`, `src/components/zen/ZenChillClassicWorking.tsx`, `src/components/zen/ZenOutgoingPrPopover.tsx`, `src/components/zen/ZenChillOutgoingStrip.tsx`, `src/utils/zenChillOverview.ts`
+- **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트), `liveDigest !== undefined` 준수, `:root[data-jjdr-idle="true"]`에서 `.zen-chill-breath`/`.zen-chill-orbit-slow` 정지.
 
 ### `S5-5` 2D 픽셀/사진 배경 & Chill 사운드
 - **진입 트리거**: Scenic 배경 선택(`ZenChillBackdropPicker`) 및 사운드 토글

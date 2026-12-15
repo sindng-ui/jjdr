@@ -7,6 +7,7 @@ import type {
 import {
   buildChillHeaderHighlights,
   buildChillOutgoingSummary,
+  buildChillQuietSubtitle,
   classifyChillWorkingSessions,
   computeChillColumnLayout,
 } from "./zenChillOverview";
@@ -439,5 +440,176 @@ describe("zenChillOverview", () => {
       clearedToday: 0,
     });
     expect(allClear.map((c) => c.label)).toEqual(["All clear"]);
+  });
+
+  it("buildChillQuietSubtitle produces calm context-aware copy across all chill states", () => {
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 0,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · Everything is settled",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 1,
+        outgoingActiveCount: 1,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR waiting",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 2,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 2 PRs waiting",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 1,
+        outgoingAttentionCount: 1,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR needs feedback",
+      tone: "warn",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 2,
+      })
+    ).toEqual({
+      text: "All clear · 2 PRs need feedback",
+      tone: "warn",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 1,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR reviewed",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 1,
+        outgoingTotalCount: 0,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "1 auto-review queued",
+      tone: "run",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 2,
+        outgoingTotalCount: 1,
+        outgoingActiveCount: 1,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "2 auto-reviews queued · 1 PR waiting",
+      tone: "run",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 1,
+        outgoingTotalCount: 1,
+        outgoingActiveCount: 1,
+        outgoingAttentionCount: 1,
+      })
+    ).toEqual({
+      text: "1 auto-review queued · 1 PR needs feedback",
+      tone: "warn",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 2,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 0,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "2 working · Cards surface automatically when ready",
+      tone: "run",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 3,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 2,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "3 working · 2 PRs waiting",
+      tone: "run",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 3,
+        pendingAutoReviewCount: 1,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 2,
+        outgoingAttentionCount: 1,
+      })
+    ).toEqual({
+      text: "3 working · 1 PR needs feedback",
+      tone: "warn",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 2,
+        pendingAutoReviewCount: 1,
+        outgoingTotalCount: 0,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+      })
+    ).toEqual({
+      text: "2 working · 1 queued",
+      tone: "run",
+    });
   });
 });
