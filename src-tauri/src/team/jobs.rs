@@ -112,6 +112,13 @@ pub struct AutoReviewJob {
     /// `worktree_path` so `Acked` history and `MAX_AUTO_REVIEW_WORKTREES` stay unaffected).
     #[serde(default)]
     pub cleanup_worktree_path: Option<String>,
+    /// Number of automatic backoff retries already scheduled after transient launch/fetch errors.
+    #[serde(default)]
+    pub retry_count: u32,
+    /// Earliest epoch ms when a backoff-deferred `Queued` job may be launched automatically.
+    /// `None` means immediately eligible as soon as a concurrency slot is available.
+    #[serde(default)]
+    pub next_retry_ms: Option<i64>,
 }
 
 /// Deterministic decision when an incoming GitHub review request arrives for `(repo, pr, head_sha)`.
@@ -320,20 +327,21 @@ impl AutoReviewJobStore {
             return None;
         }
         self.jobs[idx].phase = AutoReviewJobPhase::CreatingWt;
+        self.jobs[idx].next_retry_ms = None;
         self.jobs[idx].updated_ms = now_ms;
         let claimed = self.jobs[idx].clone();
         self.persist();
         Some(claimed)
     }
 
-    /// Atomically pick and claim the earliest FIFO `Queued` job that fits under both caps.
+    /// Atomically pick and claim the earliest FIFO `Queued` job that is due at `now_ms` and fits under both caps.
     pub fn try_claim_next_queued(
         &mut self,
         global_cap: u32,
         per_project_cap: u32,
         now_ms: i64,
     ) -> Option<AutoReviewJob> {
-        let next_id = pick_next_queued_job(&self.jobs, global_cap, per_project_cap)
+        let next_id = pick_next_queued_job_at(&self.jobs, global_cap, per_project_cap, now_ms)
             .map(|j| j.request_id.clone())?;
         self.try_claim_for_launch(&next_id, global_cap, per_project_cap, now_ms)
     }
@@ -373,20 +381,33 @@ pub fn can_start_job(
     g_active < g_cap && p_active < p_cap
 }
 
-/// Pick the earliest FIFO `Queued` job whose project has capacity under both caps.
-pub fn pick_next_queued_job<'a>(
+/// Pick the earliest FIFO `Queued` job eligible at `now_ms` whose project has capacity under both caps.
+pub fn pick_next_queued_job_at<'a>(
     jobs: &'a [AutoReviewJob],
     global_cap: u32,
     per_project_cap: u32,
+    now_ms: i64,
 ) -> Option<&'a AutoReviewJob> {
     let mut queued: Vec<&AutoReviewJob> = jobs
         .iter()
-        .filter(|j| j.phase == AutoReviewJobPhase::Queued)
+        .filter(|j| {
+            j.phase == AutoReviewJobPhase::Queued
+                && j.next_retry_ms.map(|due| now_ms >= due).unwrap_or(true)
+        })
         .collect();
     queued.sort_by_key(|j| j.created_ms);
     queued
         .into_iter()
         .find(|j| can_start_job(jobs, &j.project_id, global_cap, per_project_cap))
+}
+
+/// Pick the earliest FIFO `Queued` job whose project has capacity under both caps (ignoring backoff).
+pub fn pick_next_queued_job<'a>(
+    jobs: &'a [AutoReviewJob],
+    global_cap: u32,
+    per_project_cap: u32,
+) -> Option<&'a AutoReviewJob> {
+    pick_next_queued_job_at(jobs, global_cap, per_project_cap, i64::MAX)
 }
 
 /// Count queued jobs currently waiting in local FIFO queue.

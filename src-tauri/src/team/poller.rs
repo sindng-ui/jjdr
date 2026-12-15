@@ -111,6 +111,7 @@ pub struct GithubReviewPoller {
     pub(crate) recent_optimistic_authored: RwLock<HashMap<(String, u64), (u64, Option<ReviewRequestWithAssignments>)>>,
     #[cfg(not(test))]
     verify_poll_gen: AtomicU64,
+    last_system_wakeup_ms: AtomicU64,
     wakeup_tx: watch::Sender<u64>,
     #[allow(dead_code)]
     wakeup_rx: watch::Receiver<u64>,
@@ -166,6 +167,7 @@ impl GithubReviewPoller {
             recent_optimistic_authored: RwLock::new(HashMap::new()),
             #[cfg(not(test))]
             verify_poll_gen: AtomicU64::new(0),
+            last_system_wakeup_ms: AtomicU64::new(0),
             wakeup_tx,
             wakeup_rx,
         })
@@ -229,6 +231,27 @@ impl GithubReviewPoller {
         }
         let next = self.wakeup_tx.borrow().wrapping_add(1);
         let _ = self.wakeup_tx.send(next);
+    }
+
+    /// Cooldown-guarded (5s) immediate poll wakeup triggered on Windows session unlock,
+    /// monitor power-on, or standby resume so pending reviews never wait a full 60s tick.
+    pub fn notify_system_resumed(&self) {
+        const SYSTEM_RESUME_WAKEUP_COOLDOWN_MS: u64 = 5_000;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev = self.last_system_wakeup_ms.load(Ordering::Acquire);
+        if now_ms.saturating_sub(prev) < SYSTEM_RESUME_WAKEUP_COOLDOWN_MS {
+            return;
+        }
+        if self
+            .last_system_wakeup_ms
+            .compare_exchange(prev, now_ms, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            self.notify_wakeup(false);
+        }
     }
 
     pub async fn snapshot(&self) -> TeamStatusSnapshot {
@@ -402,6 +425,14 @@ impl GithubReviewPoller {
         let github_id = match self.resolve_github_id(team, &local_repos).await {
             Ok(id) => id,
             Err(err) => {
+                self.diagnostics.record(
+                    "poller",
+                    "failed",
+                    "github",
+                    0,
+                    "github_id_detect_failed",
+                    Some(err.clone()),
+                );
                 self.update_snapshot_state(
                     app,
                     team,
@@ -525,6 +556,14 @@ impl GithubReviewPoller {
                     }
                     Err(err) => {
                         warn!("GitHub poll error for {}: {}", repo_url, err);
+                        self.diagnostics.record(
+                            "poller",
+                            "failed",
+                            repo_url,
+                            0,
+                            "open_pulls_fetch_failed",
+                            Some(err.clone()),
+                        );
                         last_error = Some(err);
                         (false, false)
                     }
@@ -645,16 +684,27 @@ impl GithubReviewPoller {
                 };
 
                 // Skip safely on transient `/reviews` API error instead of mistaking it for empty
-                let Ok(reviews) = fetch_pr_reviews_with_cache(
+                let reviews = match fetch_pr_reviews_with_cache(
                     &self.api,
                     &self.reviews_cache,
                     repo_url,
                     pr.number,
                 )
                 .await
-                else {
-                    warn!("Skipping PR #{} ({}) this tick due to /reviews fetch error", pr.number, repo_url);
-                    continue;
+                {
+                    Ok(list) => list,
+                    Err(err) => {
+                        warn!("Skipping PR #{} ({}) this tick due to /reviews fetch error: {}", pr.number, repo_url, err);
+                        self.diagnostics.record(
+                            "poller",
+                            "failed",
+                            repo_url,
+                            pr.number,
+                            "pr_reviews_fetch_failed",
+                            Some(err),
+                        );
+                        continue;
+                    }
                 };
 
                 if has_already_reviewed_sha_since(

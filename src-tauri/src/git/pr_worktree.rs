@@ -1,11 +1,43 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Mutex;
 
-use super::inspect::{normalize_path, run_git};
+use super::inspect::{normalize_path, run_git, run_git_with_timeout};
+
+/// Dedicated timeout for network `git fetch` of PR refs/commits (avoids false timeouts on
+/// large monorepos, VPN/corporate GHE bursts, or Windows Defender packfile scanning).
+pub const PR_FETCH_TIMEOUT: Duration = Duration::from_secs(90);
+/// Dedicated timeout for `git worktree add --detach` on large repositories.
+pub const PR_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Returns true only when a `git fetch ... pull/<N>/head` failure looks like a ref/spec error
+/// where falling back to fetching `head_sha` directly makes sense.
+/// Returns false for timeouts, network outages, auth errors, or local git lock errors so we
+/// never waste another full timeout window retrying the same broken transport immediately.
+pub fn should_try_sha_fallback(fetch_err: &str) -> bool {
+    let low = fetch_err.to_ascii_lowercase();
+    let is_transport_or_lock = low.contains("timed out")
+        || low.contains("timeout")
+        || low.contains("authentication failed")
+        || low.contains("could not read username")
+        || low.contains("could not read password")
+        || low.contains("terminal prompts disabled")
+        || low.contains("permission denied")
+        || low.contains("could not resolve host")
+        || low.contains("failed to connect")
+        || low.contains("unable to access")
+        || low.contains("connection reset")
+        || low.contains("connection refused")
+        || low.contains("network is unreachable")
+        || low.contains("ssl ")
+        || low.contains("tls ")
+        || low.contains("index.lock")
+        || low.contains("another git process");
+    !is_transport_or_lock
+}
 
 /// Per-repository mutex serializing concurrent `git fetch` + `git worktree add` operations
 /// so parallel PR reviews in the same repo never race on `.git/FETCH_HEAD` or `.git/index.lock`.
@@ -121,40 +153,89 @@ pub async fn create_detached_pr_worktree(
     let target_dir = resolve_non_colliding_worktree_dir(&root, pr_number, short_id);
     let target_str = target_dir.to_string_lossy().to_string();
 
-    let pr_ref = format!("pull/{}/head", pr_number);
-    let fetched = run_git(&root, &["fetch", "--no-tags", remote_target, &pr_ref]).await;
     let sha = head_sha.trim();
-    if fetched.is_err() {
-        if sha.is_empty() {
-            return Err(fetched.unwrap_err());
-        }
-        run_git(&root, &["fetch", "--no-tags", remote_target, sha])
+    let sha_commit_spec = (!sha.is_empty()).then(|| format!("{}^{{commit}}", sha));
+
+    // Fast path: if the exact target commit SHA is already present in local git objects
+    // (e.g. retry, re-review on same SHA, or recently fetched), skip the network fetch completely.
+    let mut sha_present_locally = if let Some(ref spec) = sha_commit_spec {
+        run_git(&root, &["cat-file", "-e", spec]).await.is_ok()
+    } else {
+        false
+    };
+
+    if !sha_present_locally {
+        let pr_ref = format!("pull/{}/head", pr_number);
+        let fetched = run_git_with_timeout(
+            &root,
+            &[
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=0",
+                "-c",
+                "fetch.recurseSubmodules=false",
+                "fetch",
+                "--no-tags",
+                remote_target,
+                &pr_ref,
+            ],
+            PR_FETCH_TIMEOUT,
+        )
+        .await;
+        if let Err(err1) = fetched {
+            if sha.is_empty() || !should_try_sha_fallback(&err1) {
+                return Err(format!(
+                    "git fetch PR #{} from {} failed: {}",
+                    pr_number, remote_target, err1
+                ));
+            }
+            run_git_with_timeout(
+                &root,
+                &[
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=0",
+                    "-c",
+                    "fetch.recurseSubmodules=false",
+                    "fetch",
+                    "--no-tags",
+                    remote_target,
+                    sha,
+                ],
+                PR_FETCH_TIMEOUT,
+            )
             .await
             .map_err(|e2| {
                 format!(
                     "git fetch PR #{} from {} failed: {}; fallback sha failed: {}",
-                    pr_number,
-                    remote_target,
-                    fetched.unwrap_err(),
-                    e2
+                    pr_number, remote_target, err1, e2
                 )
             })?;
+        }
+        if let Some(ref spec) = sha_commit_spec {
+            sha_present_locally = run_git(&root, &["cat-file", "-e", spec]).await.is_ok();
+        }
     }
 
     // Prefer explicit `head_sha` when available in local git object DB to avoid FETCH_HEAD drift
-    let checkout_ref = if !sha.is_empty()
-        && run_git(&root, &["cat-file", "-e", &format!("{}^{{commit}}", sha)])
-            .await
-            .is_ok()
-    {
-        sha
-    } else {
-        "FETCH_HEAD"
-    };
+    let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
 
-    run_git(
+    run_git_with_timeout(
         &root,
-        &["worktree", "add", "--detach", &target_str, checkout_ref],
+        &[
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=0",
+            "worktree",
+            "add",
+            "--detach",
+            &target_str,
+            checkout_ref,
+        ],
+        PR_WORKTREE_ADD_TIMEOUT,
     )
     .await?;
 
@@ -164,6 +245,17 @@ pub async fn create_detached_pr_worktree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_sha_fallback_on_timeout_network_auth_or_lock_errors() {
+        assert!(!should_try_sha_fallback("git command timed out (90s)"));
+        assert!(!should_try_sha_fallback("fatal: Authentication failed for 'https://github.corp.com/org/repo.git'"));
+        assert!(!should_try_sha_fallback("fatal: could not read Username for 'https://github.corp.com': terminal prompts disabled"));
+        assert!(!should_try_sha_fallback("fatal: unable to access 'https://...': Could not resolve host: github.corp.com"));
+        assert!(!should_try_sha_fallback("fatal: Unable to create '.git/index.lock': File exists."));
+        assert!(should_try_sha_fallback("fatal: couldn't find remote ref pull/343/head"));
+        assert!(should_try_sha_fallback("error: no such remote ref pull/99/head"));
+    }
 
     #[test]
     fn builds_and_recognizes_ephemeral_auto_review_dirs_safely() {

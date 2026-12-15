@@ -129,7 +129,9 @@ export function isSameAutoReviewJobs(
       x.fallback_used !== y.fallback_used ||
       x.requested_tier !== y.requested_tier ||
       x.cleanup_stage !== y.cleanup_stage ||
-      x.cleanup_worktree_path !== y.cleanup_worktree_path
+      x.cleanup_worktree_path !== y.cleanup_worktree_path ||
+      x.retry_count !== y.retry_count ||
+      x.next_retry_ms !== y.next_retry_ms
     ) {
       return false;
     }

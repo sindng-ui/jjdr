@@ -172,7 +172,9 @@ impl AutoReviewOrchestrator {
                 pruned_reports
             );
         }
+        self.sync_review_keep_awake();
         self.emit_jobs(app);
+        self.poll_wakeup.notify_one();
     }
 
     /// Safe orphan cleaner: deletes ONLY `-rev-pr<N>-<id>` worktrees absent from both

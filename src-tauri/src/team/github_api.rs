@@ -34,6 +34,8 @@ impl GithubApiClient {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))
+            .tcp_keepalive(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(6)
             .user_agent(concat!("jjdr/", env!("JJDR_APP_VERSION")))
             .build()

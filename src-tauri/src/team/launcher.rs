@@ -17,13 +17,17 @@ use tracing::{info, warn};
 #[cfg(not(test))]
 use crate::commands::terminals::call_terminal_run_safe;
 #[cfg(not(test))]
+use crate::git::inspect::run_git;
+#[cfg(not(test))]
 use crate::git::worktree::{create_detached_pr_worktree, normalize_path};
 #[cfg(not(test))]
 use crate::store::projects::WorktreeCardMeta;
 #[cfg(not(test))]
+use crate::store::team_settings::{ReviewModelTier, TeamOrchestrationSettings};
+#[cfg(not(test))]
 use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
-use crate::team::model_routing::resolve_worker_spec_for_tier;
+use crate::team::model_routing::{resolve_fallback_worker_spec, resolve_worker_spec_for_tier};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
@@ -82,7 +86,8 @@ impl AutoReviewOrchestrator {
                     match self.create_worktree_for_job(app, &mut job).await {
                         Ok(p) => p,
                         Err(err) => {
-                            self.fail_job(app, &job, err).await;
+                            self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
+                                .await;
                             return;
                         }
                     }
@@ -91,7 +96,8 @@ impl AutoReviewOrchestrator {
                 match self.create_worktree_for_job(app, &mut job).await {
                     Ok(p) => p,
                     Err(err) => {
-                        self.fail_job(app, &job, err).await;
+                        self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
+                            .await;
                         return;
                     }
                 }
@@ -100,7 +106,8 @@ impl AutoReviewOrchestrator {
             match self.create_worktree_for_job(app, &mut job).await {
                 Ok(p) => p,
                 Err(err) => {
-                    self.fail_job(app, &job, err).await;
+                    self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
+                        .await;
                     return;
                 }
             }
@@ -273,10 +280,11 @@ impl AutoReviewOrchestrator {
         let run_res = match call_terminal_run_safe(&self.herdr, params, Some(&raw_name)).await {
             Ok(v) => v,
             Err(err) => {
-                self.fail_job(
+                self.schedule_transient_retry_or_fail(
                     app,
                     &job,
                     format!("Failed to launch review AI session: {}", err),
+                    "terminal_launch",
                 )
                 .await;
                 return;
@@ -296,6 +304,7 @@ impl AutoReviewOrchestrator {
         job.report_path = Some(report_abs);
         job.terminal_address = term_addr;
         job.phase = AutoReviewJobPhase::Reviewing;
+        job.next_retry_ms = None;
         if job.review_started_ms.is_none() {
             job.review_started_ms = Some(now_ms);
         }
@@ -305,6 +314,7 @@ impl AutoReviewOrchestrator {
             guard.upsert(job.clone());
         }
 
+        self.sync_review_keep_awake();
         self.hub.sync_terminals_now(&self.herdr).await;
         self.emit_jobs(app);
         let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
@@ -353,5 +363,115 @@ impl AutoReviewOrchestrator {
             guard.upsert(job.clone());
         }
         Ok(wt)
+    }
+
+    pub(crate) async fn try_fallback_to_low_tier(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        team: &TeamOrchestrationSettings,
+        trigger_code: &str,
+        trigger_detail: &str,
+    ) -> bool {
+        if job.fallback_used {
+            return false;
+        }
+        let project_default_agent = self
+            .store
+            .list_projects()
+            .await
+            .into_iter()
+            .find(|p| p.id == job.project_id)
+            .map(|p| p.default_agent)
+            .unwrap_or_else(|| job.agent_id.clone());
+
+        let Some(low_spec) = resolve_fallback_worker_spec(
+            team,
+            &project_default_agent,
+            job.actual_tier,
+            &job.agent_id,
+            &job.model,
+        ) else {
+            return false;
+        };
+
+        info!(
+            "Auto-review PR #{} ({}) failed on {} ({} {}) via {}; switching to Low fallback ({} {})",
+            job.pr_number,
+            job.request_id,
+            job.actual_tier.as_str(),
+            job.agent_id,
+            job.model,
+            trigger_code,
+            low_spec.agent_id,
+            low_spec.model
+        );
+        self.diagnostics.record(
+            "monitor",
+            "fallback",
+            &job.repo_url,
+            job.pr_number,
+            trigger_code,
+            Some(format!(
+                "{} 실패({}) → 하급 Fallback ({}{}) 자동 전환",
+                job.actual_tier.label_ko(),
+                trigger_detail,
+                low_spec.agent_id,
+                if low_spec.model.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", low_spec.model)
+                }
+            )),
+        );
+        self.trigger_fallback_ai(app, job, &low_spec.agent_id, &low_spec.model)
+            .await;
+        true
+    }
+
+    pub(crate) async fn trigger_fallback_ai(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        job: &AutoReviewJob,
+        fallback_agent: &str,
+        fallback_model: &str,
+    ) {
+        if let Some(ref addr) = job.terminal_address {
+            let _ = self
+                .herdr
+                .call("terminal.kill", json!({ "terminal": addr }))
+                .await;
+            let _ = self
+                .herdr
+                .call("terminal.rm", json!({ "terminal": addr }))
+                .await;
+        }
+        if let Some(ref wt) = job.worktree_path {
+            let _ = run_git(Path::new(wt), &["checkout", "--", "."]).await;
+        }
+        // Remove any partial untracked report left behind by the rate-limited primary AI
+        if let Some(ref report) = job.report_path {
+            let _ = std::fs::remove_file(report);
+        }
+        let mut next = job.clone();
+        next.agent_id = fallback_agent.trim().to_string();
+        next.model = normalize_model_flag_value(fallback_model);
+        next.actual_tier = ReviewModelTier::Low;
+        next.fallback_used = true;
+        next.terminal_address = None;
+        next.updated_ms = Utc::now().timestamp_millis();
+        if let Ok(mut guard) = self.jobs.lock() {
+            guard.upsert(next);
+        }
+        self.sync_review_keep_awake();
+        self.emit_jobs(app);
+
+        self.launch_job(
+            app,
+            &job.request_id,
+            true,
+            Some("Previous AI could not complete the review (quota/error). Check existing comments on this PR first to avoid duplicates, then complete the review."),
+        )
+        .await;
     }
 }

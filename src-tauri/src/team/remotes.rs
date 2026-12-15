@@ -268,8 +268,8 @@ pub async fn list_project_remotes(repo_path: &Path) -> Vec<GitRemoteEntry> {
     }
 
     let mut cmd = build_git_command(repo_path);
-    cmd.args(["remote", "-v"]);
-    let Ok(output) = cmd.output().await else {
+    cmd.args(["remote", "-v"]).kill_on_drop(true);
+    let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(10), cmd.output()).await else {
         return stale_fallback.unwrap_or_default();
     };
     if !output.status.success() {

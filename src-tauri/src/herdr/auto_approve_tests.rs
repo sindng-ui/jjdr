@@ -513,3 +513,63 @@ fn codex_daybreak_auto_continue_caps_at_two_attempts_per_session() {
     assert!(b4.targets.is_empty());
     assert_eq!(b4.next_wakeup_ms, None);
 }
+
+#[test]
+fn review_keep_awake_coordinates_sleep_guard_independently_of_auto_approve_toggle() {
+    let mgr = AutoApproveState::new();
+    assert!(!mgr.status().keep_awake);
+
+    // Active auto-review keeps PC awake even while auto-approve toggle is OFF
+    mgr.set_review_keep_awake(true);
+    assert!(mgr.status().keep_awake);
+
+    // Turning auto-approve ON then OFF still preserves keep_awake while review runs
+    mgr.set_enabled(true);
+    assert!(mgr.status().keep_awake);
+    mgr.set_enabled(false);
+    assert!(mgr.status().keep_awake);
+
+    // Finishing all reviews releases sleep guard
+    mgr.set_review_keep_awake(false);
+    assert!(!mgr.status().keep_awake);
+
+    // Exit always clears both
+    mgr.set_review_keep_awake(true);
+    mgr.release_on_exit();
+    assert!(!mgr.status().keep_awake);
+}
+
+#[test]
+fn reports_exhausted_addr_exactly_once_after_max_attempts_on_same_stamp() {
+    let mgr = AutoApproveState::new();
+    mgr.set_scope(AutoApproveScope::All);
+    mgr.set_enabled(true);
+
+    let mut map = HashMap::new();
+    map.insert(
+        "t1".to_string(),
+        mk_term(
+            "t1",
+            "live",
+            Some("blocked"),
+            Some("permission"),
+            1,
+            Some(100),
+            Some("Allow?"),
+        ),
+    );
+
+    assert_eq!(mgr.collect_due_batch(&map, 10_000).targets.len(), 1);
+    assert_eq!(mgr.collect_due_batch(&map, 16_000).targets.len(), 1);
+    assert_eq!(mgr.collect_due_batch(&map, 22_000).targets.len(), 1);
+
+    // 4th check reports exhausted_addrs exactly once
+    let b4 = mgr.collect_due_batch(&map, 28_000);
+    assert!(b4.targets.is_empty());
+    assert_eq!(b4.exhausted_addrs, vec!["t1".to_string()]);
+
+    // 5th check does NOT spam exhausted_addrs again for the same stamp
+    let b5 = mgr.collect_due_batch(&map, 34_000);
+    assert!(b5.targets.is_empty());
+    assert!(b5.exhausted_addrs.is_empty());
+}

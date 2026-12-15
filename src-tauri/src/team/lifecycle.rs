@@ -475,6 +475,9 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.comment_nudge_attempts.lock() {
             guard.remove(request_id);
         }
+        if let Ok(mut guard) = self.stuck_tracker.lock() {
+            guard.remove(request_id);
+        }
 
         if preserve_as_acked {
             job.phase = AutoReviewJobPhase::Acked;
@@ -520,6 +523,7 @@ impl AutoReviewOrchestrator {
                 guard.remove(request_id);
             }
         }
+        self.sync_review_keep_awake();
         self.emit_jobs(app);
         if let Some(ev) = removed_wt_event {
             let _ = app.emit_to("main", "jjdr:team-worktree-removed", ev);
@@ -572,8 +576,12 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.comment_nudge_attempts.lock() {
             guard.remove(&job.request_id);
         }
+        if let Ok(mut guard) = self.stuck_tracker.lock() {
+            guard.remove(&job.request_id);
+        }
         let mut failed = job.clone();
         failed.phase = AutoReviewJobPhase::Failed;
+        failed.next_retry_ms = None;
         failed.review_verified = Some(false);
         if evidence.is_some() {
             failed.completion_evidence = evidence;
@@ -583,6 +591,7 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(failed);
         }
+        self.sync_review_keep_awake();
         self.emit_jobs(app);
         self.trigger_dispatch_next_queued(app);
     }
@@ -605,6 +614,7 @@ impl AutoReviewOrchestrator {
                 .map(|j| j.request_id)
             });
             if let Some(id) = claimed_id {
+                orch.sync_review_keep_awake();
                 orch.emit_jobs(&app_next);
                 orch.launch_job(&app_next, &id, false, None).await;
             }

@@ -59,10 +59,37 @@ const KIND_META: Record<
     fg: "var(--run-fg)",
     border: "var(--run-border)",
   },
+  retry_scheduled: {
+    label: "Auto Retry",
+    bg: "var(--warn-soft)",
+    fg: "var(--warn-fg)",
+    border: "var(--warn-border)",
+  },
+  stalled: {
+    label: "Stalled",
+    bg: "var(--warn-soft)",
+    fg: "var(--warn-fg)",
+    border: "var(--warn-border)",
+  },
+  system: {
+    label: "System",
+    bg: "var(--pill-bg)",
+    fg: "var(--text-secondary)",
+    border: "var(--pill-border)",
+  },
+  warn: {
+    label: "Warning",
+    bg: "var(--warn-soft)",
+    fg: "var(--warn-fg)",
+    border: "var(--warn-border)",
+  },
 };
 
 const FILTER_OPTIONS = [
   { id: "all", label: "All" },
+  { id: "retry_scheduled", label: "Auto Retry" },
+  { id: "stalled", label: "Stalled" },
+  { id: "system", label: "System" },
   { id: "authored_recovered", label: "Outgoing Healed" },
   { id: "fallback", label: "Fallback" },
   { id: "skipped", label: "Skipped" },
@@ -233,7 +260,7 @@ export const ZenReviewDiagnosticsPanel = React.memo(
                         className="font-mono-code font-semibold"
                         style={{ color: "var(--text-primary)" }}
                       >
-                        {repoShort} #{ev.pr_number}
+                        {ev.pr_number > 0 ? `${repoShort} #${ev.pr_number}` : repoShort}
                       </span>
                       <span
                         className="font-mono-code text-[11px]"

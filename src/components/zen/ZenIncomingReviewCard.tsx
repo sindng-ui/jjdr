@@ -12,6 +12,7 @@ import { openExternalUrl } from "../../services/tauriBridge";
 import { formatCompactElapsed } from "../../utils/format";
 import {
   formatCompletionEvidenceBadge,
+  formatRetryCountdown,
   normalizeReviewModelTier,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
@@ -72,6 +73,7 @@ const PHASE_META: Record<
 
 interface ZenIncomingReviewCardProps {
   job: AutoReviewJob;
+  nowMs?: number;
   isBusy: boolean;
   isRerunning: boolean;
   hasInFlightForSamePr: boolean;
@@ -79,12 +81,14 @@ interface ZenIncomingReviewCardProps {
   onOpenTerminal?: (job: AutoReviewJob) => void;
   onAck: (job: AutoReviewJob) => void;
   onRerunAsRereview: (job: AutoReviewJob) => void;
+  onRetryNow?: (job: AutoReviewJob) => void;
   onCancel: (job: AutoReviewJob) => void;
 }
 
 export const ZenIncomingReviewCard = React.memo(
   function ZenIncomingReviewCard({
     job,
+    nowMs,
     isBusy,
     isRerunning,
     hasInFlightForSamePr,
@@ -92,9 +96,23 @@ export const ZenIncomingReviewCard = React.memo(
     onOpenTerminal,
     onAck,
     onRerunAsRereview,
+    onRetryNow,
     onCancel,
   }: ZenIncomingReviewCardProps) {
-    const meta = PHASE_META[job.phase] ?? PHASE_META.queued;
+    const effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now();
+    const isRetryDeferred =
+      job.phase === "queued" &&
+      typeof job.next_retry_ms === "number" &&
+      job.next_retry_ms > 0;
+    const meta = isRetryDeferred
+      ? {
+          label: `Retry ${job.retry_count ?? 1}/3`,
+          bg: "var(--warn-soft)",
+          border: "var(--warn-border)",
+          fg: "var(--warn-fg)",
+          pulse: true,
+        }
+      : PHASE_META[job.phase] ?? PHASE_META.queued;
     const canRerunAsRereview =
       job.phase === "ready_for_ack" ||
       job.phase === "acked" ||
@@ -151,6 +169,19 @@ export const ZenIncomingReviewCard = React.memo(
                 />
                 {meta.label}
               </span>
+              {isRetryDeferred && job.next_retry_ms && (
+                <span
+                  className="inline-flex items-center text-[10px] font-mono-code font-semibold px-2 py-0.5 rounded-full"
+                  style={{
+                    background: "var(--warn-soft)",
+                    border: "1px solid var(--warn-border)",
+                    color: "var(--warn-fg)",
+                  }}
+                  title="일시적 네트워크/Git 오류로 자동 백오프 재시도를 대기 중입니다"
+                >
+                  {formatRetryCountdown(job.next_retry_ms, effectiveNowMs)}
+                </span>
+              )}
               {evidenceBadge && (
                 <span
                   className="inline-flex items-center text-[10px] font-mono-code font-bold px-2 py-0.5 rounded-full"
@@ -254,7 +285,7 @@ export const ZenIncomingReviewCard = React.memo(
               <span>
                 ·{" "}
                 {formatCompactElapsed(
-                  Date.now() -
+                  effectiveNowMs -
                     (job.requested_at_ms && job.requested_at_ms > 0
                       ? job.requested_at_ms
                       : job.created_ms)
@@ -266,8 +297,12 @@ export const ZenIncomingReviewCard = React.memo(
               <div
                 className="mt-1.5 text-[11px] font-mono-code px-2.5 py-1 rounded-lg"
                 style={{
-                  background: "var(--action-soft)",
-                  color: "var(--action-fg)",
+                  background: isRetryDeferred
+                    ? "var(--warn-soft)"
+                    : "var(--action-soft)",
+                  color: isRetryDeferred
+                    ? "var(--warn-fg)"
+                    : "var(--action-fg)",
                 }}
               >
                 {job.last_error}
@@ -318,6 +353,21 @@ export const ZenIncomingReviewCard = React.memo(
             >
               <FileText className="w-3 h-3" />
               <span>Review MD</span>
+            </button>
+          )}
+          {isRetryDeferred && onRetryNow && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => onRetryNow(job)}
+              title="백오프 타이머를 기다리지 않고 지금 즉시 자동 리뷰를 재시도합니다"
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-40"
+              style={{ color: "var(--warn-fg)" }}
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${isRerunning ? "animate-spin" : ""}`}
+              />
+              <span>지금 재시도</span>
             </button>
           )}
           {canRerunAsRereview && (

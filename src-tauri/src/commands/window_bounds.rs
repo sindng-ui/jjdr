@@ -27,6 +27,8 @@ mod win_bounds {
     const SC_MINIMIZE: usize = 0xF020;
     const SC_MAXIMIZE: usize = 0xF030;
     const SC_RESTORE: usize = 0xF120;
+    const PBT_APMRESUMESUSPEND: usize = 0x0007;
+    const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
     const PBT_POWERSETTINGCHANGE: usize = 0x8013;
     const WTS_SESSION_LOCK: usize = 0x7;
     const WTS_SESSION_UNLOCK: usize = 0x8;
@@ -162,6 +164,33 @@ mod win_bounds {
         }
     }
 
+    fn notify_system_event_async(
+        reason: &'static str,
+        detail: &'static str,
+        trigger_resume_recovery: bool,
+    ) {
+        if let Some(app) = MAIN_APP_HANDLE.get() {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app_clone.state::<AppState>();
+                state.team_diagnostics.record(
+                    "system",
+                    "system",
+                    "os",
+                    0,
+                    reason,
+                    Some(detail.to_string()),
+                );
+                if trigger_resume_recovery {
+                    state.team_poller.notify_system_resumed();
+                    state
+                        .auto_review
+                        .expedite_pending_retries_on_system_wake(&app_clone);
+                }
+            });
+        }
+    }
+
     pub fn report_main_window_focused(focused: bool) -> bool {
         WINDOW_FOCUSED.store(focused, Ordering::Relaxed);
         let effective_bg = !focused
@@ -214,25 +243,52 @@ mod win_bounds {
             let _ = ReleaseCapture();
         }
 
-        if msg == WM_POWERBROADCAST && wparam == PBT_POWERSETTINGCHANGE && lparam != 0 {
-            let pbs = &*(lparam as *const PowerBroadcastSetting);
-            if pbs.power_setting == GUID_CONSOLE_DISPLAY_STATE && pbs.data_length >= 1 {
-                let state = pbs.data[0];
-                if state == 0 {
-                    DISPLAY_OFF.store(true, Ordering::Relaxed);
-                    sync_effective_background_state();
-                } else if state == 1 {
-                    DISPLAY_OFF.store(false, Ordering::Relaxed);
-                    sync_effective_background_state();
+        if msg == WM_POWERBROADCAST {
+            if wparam == PBT_POWERSETTINGCHANGE && lparam != 0 {
+                let pbs = &*(lparam as *const PowerBroadcastSetting);
+                if pbs.power_setting == GUID_CONSOLE_DISPLAY_STATE && pbs.data_length >= 1 {
+                    let state = pbs.data[0];
+                    if state == 0 {
+                        DISPLAY_OFF.store(true, Ordering::Relaxed);
+                        sync_effective_background_state();
+                    } else if state == 1 {
+                        let was_off = DISPLAY_OFF.swap(false, Ordering::AcqRel);
+                        sync_effective_background_state();
+                        if was_off {
+                            notify_system_event_async(
+                                "display_on",
+                                "모니터 켜짐 감지 — 폴러 및 대기 재시도 점검",
+                                true,
+                            );
+                        }
+                    }
                 }
+            } else if wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND {
+                DISPLAY_OFF.store(false, Ordering::Relaxed);
+                sync_effective_background_state();
+                notify_system_event_async(
+                    "power_resumed",
+                    "Windows 절전/대기 복귀 감지 — 폴러 및 대기 재시도 즉시 재개",
+                    true,
+                );
             }
         } else if msg == WM_WTSSESSION_CHANGE {
             if wparam == WTS_SESSION_LOCK {
                 SESSION_LOCKED.store(true, Ordering::Relaxed);
                 sync_effective_background_state();
+                notify_system_event_async(
+                    "session_locked",
+                    "Windows 세션 잠금 감지",
+                    false,
+                );
             } else if wparam == WTS_SESSION_UNLOCK {
                 SESSION_LOCKED.store(false, Ordering::Relaxed);
                 sync_effective_background_state();
+                notify_system_event_async(
+                    "session_unlocked",
+                    "Windows 잠금 해제 감지 — 폴러 및 대기 재시도 즉시 재개",
+                    true,
+                );
             }
         }
 

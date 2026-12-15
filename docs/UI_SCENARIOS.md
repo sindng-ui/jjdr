@@ -221,9 +221,9 @@
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션
 - **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
-- **핵심 흐름**: 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → `?since=` 1-call 이슈 코멘트·PR 리뷰 조회로 실제 GitHub 코멘트 등록 여부 엄격 검증(`VerifiedComplete`는 실제 GH 코멘트 등록 시에만 전이) → 완료 시 소요시간(`review_duration_ms`) 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->`) 멱등 자동 첨부. 로컬 MD만 존재하고 GitHub 코멘트가 누락된 경우 8초 전파 유예 → 라이브 터미널 1회 자동 등록 넛지(미제출 `PENDING` 드래프트 감지 시 Submit 유도) → 최종 미등록 시 `Failed(gh_missing)`로 전이해 워커 슬롯은 즉시 해제하되 Worktree·리포트·터미널을 보존(재부팅 복구 및 수동 `ack_job`·원격 취소에서도 GH 미등록 완료 전이/삭제 차단, 워크트리 10개 상한 정리 시 `gh_missing` 최후순위 Evict).
-- **연관 핵심 파일**: `src-tauri/src/team/{orchestrator,monitor,lifecycle,recovery,github_api,reject,report_archive,completion,comment_footer,jobs}.rs`
-- **성능·UX 불변식**: `idle_with_report`·API 일시 오류 지수 백오프, `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한.
+- **핵심 흐름**: 로컬 SHA 선검사(`cat-file -e`) 및 비인터랙티브(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`)·전용 타임아웃(`fetch 90s`/`worktree add 60s`)·비동기 `spawn(launch_job)`으로 PR 워크트리 준비(일시적 네트워크/타임아웃/락/`herdr` 오류 시 `1분 → 3분 → 10분` 최대 3회 지수 백오프 자동 재시도 + `[지금 재시도]` CTA + OS 잠금 해제/절전 복귀 시 3초 후 즉시 앞당김) → 진행 중 워커 자동 `SystemSleepGuard` 절전 방지 연동 및 10분 무변화 Stuck 감지 강제 재스캔 → 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → `?since=` 1-call 이슈 코멘트·PR 리뷰 조회로 실제 GitHub 코멘트 등록 여부 엄격 검증(`VerifiedComplete`는 실제 GH 코멘트 등록 시에만 전이) → 완료 시 소요시간(`review_duration_ms`) 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->`) 멱등 자동 첨부. 로컬 MD만 존재하고 GitHub 코멘트가 누락된 경우 8초 전파 유예 → 라이브 터미널 1회 자동 등록 넛지(미제출 `PENDING` 드래프트 감지 시 Submit 유도) → 최종 미등록 시 `Failed(gh_missing)`로 전이해 워커 슬롯은 즉시 해제하되 Worktree·리포트·터미널을 보존(재부팅 복구 및 수동 `ack_job`·원격 취소에서도 GH 미등록 완료 전이/삭제 차단, 워크트리 10개 상한 정리 시 `gh_missing` 최후순위 Evict).
+- **연관 핵심 파일**: `src-tauri/src/git/{inspect,pr_worktree}.rs`, `src-tauri/src/team/{orchestrator,launcher,retry,stuck_guard,monitor,lifecycle,recovery,github_api,reject,report_archive,completion,comment_footer,jobs}.rs`, `src/components/zen/{ZenIncomingReviewCard,ZenOutgoingReviewCard,settings/ZenReviewDiagnosticsPanel}.tsx`
+- **성능·UX 불변식**: `idle_with_report`·API 일시 오류·런치 재시도 지수 백오프(유휴 0% CPU), `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한, Outgoing 20분 이상 미응답 `Requested` 칩 지연 힌트(공유 60초 `nowMs` 틱 재사용).
 
 ### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
 - **진입 트리거**: `[수동 리뷰 요청]` 버튼(`ManualPrReviewModal`) 또는 내 PR Push 감지 시 하단 `PrReviewPromptBar`
@@ -315,10 +315,10 @@
 
 ## Phase 9: 백그라운드/모니터 OFF 절전 · Living Pill · 감시 훅
 
-### `S9-1` 백그라운드 · 모니터 OFF · 5분 AFK 절전
-- **진입 트리거**: 창 숨김/최소화, Win32 `GUID_CONSOLE_DISPLAY_STATE`(모니터 OFF), `WTS_SESSION_LOCK`(잠금), 5분 무입력 AFK
-- **핵심 흐름**: `:root[data-jjdr-idle="true"]` 적용(CSS 무한 애니메이션 정지), 백엔드 폴링 `8s → 30s`, XTerm `cursorBlink` 정지 및 300ms 저빈도 플러시, Chill 오디오/캔버스 일시정지. 복귀 시 3초 쿨다운으로 스파이크 방지.
-- **연관 핵심 파일**: `src/App.tsx` (`AppSyncControllers`), `src/hooks/useXtermSession.ts`, `src-tauri/src/commands/window_bounds.rs`
+### `S9-1` 백그라운드 · 모니터 OFF · 5분 AFK 절전 및 잠금/복귀 회복
+- **진입 트리거**: 창 숨김/최소화, Win32 `GUID_CONSOLE_DISPLAY_STATE`(모니터 OFF/ON), `WTS_SESSION_LOCK`/`UNLOCK`, `PBT_APMRESUMEAUTOMATIC`/`PBT_APMRESUMESUSPEND`, 5분 무입력 AFK
+- **핵심 흐름**: `:root[data-jjdr-idle="true"]` 적용(CSS 무한 애니메이션 정지), 백엔드 폴링 `8s → 30s`, XTerm `cursorBlink` 정지 및 300ms 저빈도 플러시, Chill 오디오/캔버스 일시정지. 잠금 해제·모니터 ON·절전 복귀 시 5초 쿨다운 가드로 `team_poller.notify_system_resumed()` 즉시 폴링 및 백오프 대기 중 자동 리뷰 3초 후 재시도 앞당김 + 진단 로그(`System`) 기록. 복귀 시 3초 쿨다운으로 스파이크 방지.
+- **연관 핵심 파일**: `src/App.tsx` (`AppSyncControllers`), `src/hooks/useXtermSession.ts`, `src-tauri/src/commands/window_bounds.rs`, `src-tauri/src/team/{poller,retry}.rs`
 - **성능·UX 불변식**: AFK 리스너 5초 스로틀, 절전 중 CPU 사용률 최소화.
 
 ### `S9-2` Living Pill 항상 위 오버레이 (`?overlay=1`)

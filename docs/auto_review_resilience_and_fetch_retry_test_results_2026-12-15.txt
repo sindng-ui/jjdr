@@ -1,0 +1,85 @@
+================================================================================
+JJDR 자동 리뷰 부재/잠금 복원력 & Git Fetch 백오프 자동 재시도 검증 결과
+작성일: 2026-12-15
+관련 계획서: docs/auto_review_resilience_and_fetch_retry_plan_2026-12-15.md
+================================================================================
+
+1. 검증 커맨드 및 최종 결과 요약
+--------------------------------------------------------------------------------
+[PASS] Rust 프로덕션 컴파일 체크 (cd src-tauri && cargo check)
+       - 결과: 0 errors, 0 warnings (Finished dev profile in 4.22s)
+
+[PASS] Rust 단위 테스트 (cd src-tauri && cargo test)
+       - 결과: 278 passed, 0 failed, 0 ignored (25.40s)
+       - 신규 추가 테스트:
+         * git::pr_worktree::tests::skips_sha_fallback_on_timeout_network_auth_or_lock_errors
+         * team::retry::tests::classifies_transient_vs_permanent_launch_errors
+         * team::retry::tests::computes_exponential_backoff_delays_and_due_timers
+         * team::stuck_guard::tests::detects_stalled_preview_after_10_minutes_and_resets_on_activity
+         * team::jobs::tests::pick_next_queued_job_at_defers_backoff_jobs_until_due_time_and_allows_others
+         * herdr::auto_approve::tests::exhausted_prompt_reports_only_once_per_stamp_and_resets_on_new_prompt
+         * herdr::auto_approve::tests::review_keep_awake_holds_sleep_guard_independently_of_auto_approve_toggle
+         * team::poller_authored::tests::fetches_issue_comments_in_bg_only_while_a_reviewer_is_still_requested
+
+[PASS] APP_MAP 무결성 검증 (npm run check:map)
+       - 결과: Mapped entries 393 | PASS (링크·경로·커버리지·용량 기준 충족)
+
+[PASS] 성능 계약 정적/단위 가드레일 (npm run check:perf)
+       - 결과: 6 test files passed, 46 tests passed (1.38s)
+       - 검증 항목: Zero-Blur, 전 파일 900줄 상한(FE+Rust), 스토어 구독 격리, idle 애니메이션 정지, bounded map 상한
+
+[PASS] 프론트엔드 전체 단위 테스트 (npm run test)
+       - 결과: 75 test files passed, 360 tests passed, 0 failed
+       - 신규 추가 테스트 (src/utils/teamReviews.test.ts):
+         * isRequestedAssignmentStale (20분 임계치 및 상태별 분기)
+         * formatRetryCountdown (백오프 카운트다운 포맷)
+
+[PASS] 프론트엔드 프로덕션 빌드 (npm run build -> tsc && vite build)
+       - 결과: 0 TypeScript errors, 3450 modules transformed, built in 19.88s
+
+[PASS] 7일 경과 docs/ 계획서 자동 아카이브 (node scripts/archive-old-plans.mjs)
+       - docs/full_scenario_perf_opt_plan_2026-12-08.md -> docs/history/
+       - docs/perf_v0_7_10_deep_audit_fixes_plan_2026-12-08.md -> docs/history/
+       - docs/search_fix_and_completed_reviews_plan_2026-12-08.md -> docs/history/
+
+2. 성능·회귀 최종 체크리스트
+--------------------------------------------------------------------------------
+- [x] 모든 신규/수정 파일 900줄 이하 유지 (monitor.rs 리팩토링 912 -> 792줄; 최대 events.rs 879줄)
+- [x] Zero-Blur 위반 없음 (performanceContracts.test.ts 통과)
+- [x] 비대화형 git 서브프로세스(stdin null, GIT_TERMINAL_PROMPT=0, GCM_INTERACTIVE=never, kill_on_drop) 적용
+- [x] PR fetch 90s / worktree add 60s / remotes.rs 10s / inspect 20s 분리 및 로컬 SHA fast-path 적용
+- [x] handle_incoming_review 내 launch_job 비동기 spawn으로 단일 느린 fetch의 이벤트 루프 블로킹 제거
+- [x] 오케스트레이터 모니터 루프 유휴 시 0% CPU 대기, 일시정지 중 백오프 도래 시 30초 저전력 슬립
+- [x] StuckPreviewTracker 최대 128건 상한, TeamDiagnosticLog 40건 상한 유지
+- [x] 프론트엔드 신규 setInterval 0개 (공유 60초 useRelativeTimeTick 재사용 + 백오프 재시도 카드에만 조건부 nowMs 전달로 비재시도 카드 0 리렌더)
+- [x] 기존 AutoReviewJobPhase enum 호환성 유지 (Queued + next_retry_ms 재사용)
+
+3. 주요 변경 파일 목록
+--------------------------------------------------------------------------------
+[Rust 신규]
+- src-tauri/src/team/retry.rs
+- src-tauri/src/team/stuck_guard.rs
+
+[Rust 수정]
+- src-tauri/src/git/inspect.rs
+- src-tauri/src/git/pr_worktree.rs
+- src-tauri/src/team/jobs.rs, jobs_tests.rs, mod.rs, orchestrator.rs, launcher.rs, monitor.rs, lifecycle.rs, recovery.rs, comment_footer.rs, rereview.rs, manual_rereview.rs
+- src-tauri/src/team/github_api.rs, remotes.rs, poller.rs, poller_authored.rs
+- src-tauri/src/herdr/auto_approve.rs, auto_approve_tests.rs, smart_approve.rs, events.rs, supervisor.rs
+- src-tauri/src/commands/team.rs, window_bounds.rs
+- src-tauri/src/lib.rs
+
+[Frontend 수정]
+- src/types/domain.ts
+- src/store/appStoreHelpers.ts
+- src/services/tauriTeamBridge.ts
+- src/utils/teamReviews.ts, teamReviews.test.ts
+- src/components/zen/ZenReviewsView.tsx, ZenIncomingReviewsColumn.tsx, ZenIncomingReviewCard.tsx, ZenOutgoingReviewCard.tsx
+- src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx
+
+[문서 동기화]
+- docs/auto_review_resilience_and_fetch_retry_plan_2026-12-15.md
+- docs/auto_review_resilience_and_fetch_retry_test_results_2026-12-15.txt
+- docs/app_map/backend_core.md, backend_team.md, frontend_core.md, frontend_team.md
+- docs/UI_SCENARIOS.md (S6-3, S9-1), docs/FAILURE_MODES_AND_RECOVERY.md, docs/TEST_COVERAGE_MATRIX.md
+- important/performance_guidelines.md, docs/PERFORMANCE_GUIDELINES.md

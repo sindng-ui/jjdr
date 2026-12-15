@@ -279,6 +279,8 @@ impl AutoReviewOrchestrator {
             review_duration_ms: None,
             cleanup_stage: None,
             cleanup_worktree_path: None,
+            retry_count: 0,
+            next_retry_ms: None,
         };
 
         let claimed_job = {
@@ -371,6 +373,8 @@ mod tests {
             review_duration_ms: None,
             cleanup_stage: None,
             cleanup_worktree_path: None,
+            retry_count: 0,
+            next_retry_ms: None,
         }
     }
 

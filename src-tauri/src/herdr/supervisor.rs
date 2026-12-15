@@ -87,7 +87,7 @@ async fn process_auto_approve_batch(
     if !hub.auto_approve.is_any_automation_enabled() || !client.is_connected().await {
         return None;
     }
-    let (batch, auto_review_addrs) = {
+    let (batch, auto_review_addrs, exhausted_auto_review) = {
         let map = hub.terminals.read().await;
         let b = hub.auto_approve.collect_due_batch(&map, now_ms());
         let ar: std::collections::HashSet<String> = b
@@ -100,8 +100,35 @@ async fn process_auto_approve_batch(
             })
             .map(|t| t.addr.clone())
             .collect();
-        (b, ar)
+        let exh: Vec<(String, String)> = b
+            .exhausted_addrs
+            .iter()
+            .filter_map(|addr| {
+                let term = map.get(addr)?;
+                if !super::auto_approve::is_auto_review_terminal(term) {
+                    return None;
+                }
+                let msg = term
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.msg.clone())
+                    .unwrap_or_else(|| "blocked prompt".to_string());
+                Some((addr.clone(), msg))
+            })
+            .collect();
+        (b, ar, exh)
     };
+    for (addr, msg) in exhausted_auto_review {
+        warn!("auto-approve attempts exhausted on auto-review terminal {}: {}", addr, msg);
+        team_diagnostics.record(
+            "auto_approve",
+            "warn",
+            &addr,
+            0,
+            "auto_approve_exhausted",
+            Some(format!("동일 승인 프롬프트 3회 시도 후 미해제: {}", msg)),
+        );
+    }
     let mut next_wakeup = batch.next_wakeup_ms;
     if batch.targets.is_empty() {
         return next_wakeup;

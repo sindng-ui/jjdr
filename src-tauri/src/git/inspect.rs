@@ -48,7 +48,10 @@ pub struct RepoInspectInfo {
 
 pub fn build_git_command(cwd: &Path) -> Command {
     let mut cmd = Command::new("git");
-    cmd.current_dir(cwd);
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never");
     #[cfg(windows)]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -56,15 +59,19 @@ pub fn build_git_command(cwd: &Path) -> Command {
     cmd
 }
 
-pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+pub async fn run_git_with_timeout(
+    cwd: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
     let mut cmd = build_git_command(cwd);
     cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
+    let output = tokio::time::timeout(timeout, cmd.output())
         .await
-        .map_err(|_| "git command timed out".to_string())?
+        .map_err(|_| format!("git command timed out ({}s)", timeout.as_secs()))?
         .map_err(|e| format!("Failed to spawn git: {}", e))?;
 
     if !output.status.success() {
@@ -73,6 +80,10 @@ pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
         return Err(if !stderr.is_empty() { stderr } else { stdout });
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    run_git_with_timeout(cwd, args, std::time::Duration::from_secs(20)).await
 }
 
 /// Run `git` under the shared global `git_inspect_semaphore()` (`Semaphore(4)`) with timeout + kill_on_drop.

@@ -42,7 +42,7 @@
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,authored_tracker,github_api,remotes,types}::tests` | — | **Full** | Outgoing 보존·자가 치유/Incoming 목록 & Completed 검색·그룹핑·필터 |
 | `S6-2` | Outgoing PR & 자동 재리뷰 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `teamReviews.test.ts` | `team::{authored_tracker,poller_authored,poller_classifier,rereview}::tests` | — | **Full** | Outgoing 마커 유실 복원·동시성 세대 병합·Push 후 자동 재리뷰 트리거 |
-| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts` | `team::{orchestrator,monitor,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | GH 코멘트 엄격 검증·1회 넛지·`PENDING` 경고·워크트리 보존 & 리포트 아카이브 |
+| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts` | `git::pr_worktree::tests`, `team::{orchestrator,monitor,retry,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | `git fetch` 90s/비인터랙티브·`1분→3분→10분` 백오프 재시도·10m Stuck 강제 재스캔·GH 코멘트 엄격 검증·워크트리 보존 & 리포트 아카이브 |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
 | `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |

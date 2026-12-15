@@ -14,6 +14,7 @@ import type {
 import { openExternalUrl } from "../../services/tauriBridge";
 import {
   formatAssignmentChip,
+  isRequestedAssignmentStale,
   resolveAssignmentRequestedMs,
   resolvePrLatestRequestedMs,
   REVIEW_MODEL_TIER_META,
@@ -232,7 +233,19 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
         <div className="flex flex-wrap gap-1.5">
           {assignments.map((a) => {
             const chip = formatAssignmentChip(a);
-            const tone = TONE_STYLE[chip.tone];
+            const reqMs = resolveAssignmentRequestedMs(
+              a,
+              request.updated_ms ?? request.created_ms
+            );
+            const isStaleRequested = isRequestedAssignmentStale(
+              a,
+              effectiveNowMs,
+              request.updated_ms ?? request.created_ms
+            );
+            const tone = TONE_STYLE[isStaleRequested ? "warn" : chip.tone];
+            const chipTooltip = isStaleRequested
+              ? `${chip.tooltip} · 20분 이상 응답 지연 중 (리뷰어 PC 잠금/오프라인 또는 일시 오류 가능 · 필요 시 Re-req)`
+              : chip.tooltip;
             const isBusy =
               busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
               busyKey === `rereq:${request.request_id}:${a.reviewer_id}` ||
@@ -247,7 +260,7 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
             return (
               <div
                 key={`${request.request_id}:${a.reviewer_id}`}
-                title={chip.tooltip}
+                title={chipTooltip}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono-code flex-wrap"
                 style={{
                   background: tone.bg,
@@ -294,17 +307,14 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                 )}
 
                 <span>{chip.shortLabel}</span>
-                {(() => {
-                  const reqMs = resolveAssignmentRequestedMs(
-                    a,
-                    request.updated_ms ?? request.created_ms
-                  );
-                  return reqMs > 0 ? (
-                    <span className="opacity-70 text-[10px]">
-                      · {formatCompactElapsed(effectiveNowMs - reqMs)}
-                    </span>
-                  ) : null;
-                })()}
+                {reqMs > 0 && (
+                  <span className="opacity-70 text-[10px]">
+                    · {formatCompactElapsed(effectiveNowMs - reqMs)}
+                  </span>
+                )}
+                {isStaleRequested && (
+                  <span className="text-[10px] font-sans font-bold">지연</span>
+                )}
 
                 {isTierMenuOpen && (
                   <span

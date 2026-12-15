@@ -4,8 +4,11 @@ import {
   findAuthoredReviewForCard,
   formatAssignmentChip,
   formatCompletionEvidenceBadge,
+  formatRetryCountdown,
+  isRequestedAssignmentStale,
   mergeAndSortReviewerCandidates,
   normalizeRepoKey,
+  REQUESTED_STALE_WARN_MS,
   resolveAssignmentRequestedMs,
   resolveReviewerTiersPayload,
   summarizeOutgoingPrStatus,
@@ -234,5 +237,33 @@ describe("teamReviews utilities", () => {
       label: "GH Posted",
       tone: "ready",
     });
+  });
+
+  it("detects stale unanswered Requested assignments at 20m+ and formats backoff retry countdowns", () => {
+    const base = 1_700_000_000_000;
+    const req = {
+      request_id: "r1",
+      reviewer_id: "bob",
+      status: "requested" as const,
+      updated_ms: base,
+      requested_at_ms: base,
+    };
+    expect(
+      isRequestedAssignmentStale(req, base + REQUESTED_STALE_WARN_MS - 1)
+    ).toBe(false);
+    expect(
+      isRequestedAssignmentStale(req, base + REQUESTED_STALE_WARN_MS)
+    ).toBe(true);
+    expect(
+      isRequestedAssignmentStale(
+        { ...req, status: "commented" },
+        base + REQUESTED_STALE_WARN_MS * 3
+      )
+    ).toBe(false);
+
+    expect(formatRetryCountdown(base + 10_000, base)).toBe("곧 자동 재시도");
+    expect(formatRetryCountdown(base + 55_000, base)).toBe("약 1분 후 자동 재시도");
+    expect(formatRetryCountdown(base + 180_000, base)).toBe("약 3분 후 자동 재시도");
+    expect(formatRetryCountdown(base + 600_000, base)).toBe("약 10분 후 자동 재시도");
   });
 });

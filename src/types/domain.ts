@@ -210,7 +210,15 @@ export interface TeamStatusSnapshot {
 
 export interface TeamDiagnosticEvent {
   ts_ms: number;
-  source: "poller" | "orchestrator" | "monitor" | "author" | string;
+  source:
+    | "poller"
+    | "orchestrator"
+    | "monitor"
+    | "launcher"
+    | "author"
+    | "auto_approve"
+    | "system"
+    | string;
   kind:
     | "skipped"
     | "rerequested"
@@ -219,6 +227,11 @@ export interface TeamDiagnosticEvent {
     | "failed"
     | "fallback"
     | "zombie_recovered"
+    | "authored_recovered"
+    | "retry_scheduled"
+    | "stalled"
+    | "system"
+    | "warn"
     | string;
   repo_url: string;
   pr_number: number;
@@ -287,6 +300,8 @@ export interface AutoReviewJob {
     | string
     | null;
   cleanup_worktree_path?: string | null;
+  retry_count?: number;
+  next_retry_ms?: number | null;
 }
 
 export interface PromptPreset {

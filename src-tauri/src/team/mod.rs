@@ -28,7 +28,9 @@ pub mod reject;
 pub mod remotes;
 pub mod report_archive;
 pub mod rereview;
+pub mod retry;
 pub mod reviewers;
+pub mod stuck_guard;
 pub mod types;
 
 pub use diagnostics::TeamDiagnosticEvent;

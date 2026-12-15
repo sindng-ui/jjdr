@@ -473,6 +473,38 @@ export function resolveReviewerTiersPayload(
   return payload;
 }
 
+/** Threshold (20 minutes) after which an unanswered Outgoing `Requested` reviewer shows a gentle delay hint. */
+export const REQUESTED_STALE_WARN_MS = 20 * 60 * 1000;
+
+/**
+ * Returns true when an Outgoing reviewer assignment has remained in `requested` state
+ * for at least `REQUESTED_STALE_WARN_MS`, signalling possible reviewer PC lock/offline/transient error.
+ */
+export function isRequestedAssignmentStale(
+  a: ReviewAssignmentView,
+  nowMs: number,
+  fallbackMs?: number
+): boolean {
+  if (a.status !== "requested") return false;
+  const reqMs = resolveAssignmentRequestedMs(a, fallbackMs);
+  if (reqMs <= 0) return false;
+  return nowMs - reqMs >= REQUESTED_STALE_WARN_MS;
+}
+
+/**
+ * Formats the remaining wait time until a backoff-deferred auto-review job retries automatically.
+ */
+export function formatRetryCountdown(
+  nextRetryMs: number,
+  nowMs: number
+): string {
+  const remainingMs = nextRetryMs - nowMs;
+  if (remainingMs <= 15_000) return "곧 자동 재시도";
+  const mins = Math.ceil(remainingMs / 60_000);
+  if (mins <= 1) return "약 1분 후 자동 재시도";
+  return `약 ${mins}분 후 자동 재시도`;
+}
+
 /** Resolve when a specific reviewer was last requested via jjdr (epoch ms). */
 export function resolveAssignmentRequestedMs(
   a: ReviewAssignmentView,

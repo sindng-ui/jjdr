@@ -189,6 +189,7 @@ struct ApprovalRecord {
     stamp: String,
     last_ms: u64,
     attempts: u8,
+    exhausted_reported: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -214,12 +215,14 @@ pub struct AutoApproveTarget {
 pub struct AutoApproveDueBatch {
     pub targets: Vec<AutoApproveTarget>,
     pub next_wakeup_ms: Option<u64>,
+    pub exhausted_addrs: Vec<String>,
 }
 
 /// Background auto-approve controller ("퇴근 자동승인 모드").
 /// Persists ON/OFF state to `%APPDATA%/jjdr/auto_approve.json` when toggled by user.
 pub struct AutoApproveState {
     enabled: AtomicBool,
+    review_keep_awake: AtomicBool,
     codex_daybreak_auto_continue: AtomicBool,
     scope: AtomicU8,
     approved_count: AtomicU64,
@@ -239,6 +242,7 @@ impl AutoApproveState {
     pub fn new() -> Self {
         Self {
             enabled: AtomicBool::new(false),
+            review_keep_awake: AtomicBool::new(false),
             codex_daybreak_auto_continue: AtomicBool::new(false),
             scope: AtomicU8::new(AutoApproveScope::AutoReviewOnly.to_u8()),
             approved_count: AtomicU64::new(0),
@@ -246,6 +250,20 @@ impl AutoApproveState {
             records: Mutex::new(HashMap::new()),
             daybreak_records: Mutex::new(HashMap::new()),
             sleep_guard: SystemSleepGuard::new(),
+        }
+    }
+
+    fn sync_sleep_guard(&self) {
+        let should_keep_awake = self.enabled.load(Ordering::Relaxed)
+            || self.review_keep_awake.load(Ordering::Relaxed);
+        self.sleep_guard.set_prevent_sleep(should_keep_awake);
+    }
+
+    /// Keep the PC awake while active auto-review workers are running even if Auto-Approve is OFF.
+    pub fn set_review_keep_awake(&self, active: bool) {
+        let prev = self.review_keep_awake.swap(active, Ordering::AcqRel);
+        if prev != active {
+            self.sync_sleep_guard();
         }
     }
 
@@ -294,7 +312,7 @@ impl AutoApproveState {
 
     pub fn set_enabled(&self, enabled: bool) -> AutoApproveStatus {
         self.enabled.store(enabled, Ordering::Relaxed);
-        self.sleep_guard.set_prevent_sleep(enabled);
+        self.sync_sleep_guard();
         if enabled {
             self.approved_count.store(0, Ordering::Relaxed);
         }
@@ -333,6 +351,7 @@ impl AutoApproveState {
     /// without altering the persisted ON/OFF preference on disk.
     pub fn release_on_exit(&self) {
         self.enabled.store(false, Ordering::Relaxed);
+        self.review_keep_awake.store(false, Ordering::Relaxed);
         self.codex_daybreak_auto_continue
             .store(false, Ordering::Relaxed);
         self.sleep_guard.set_prevent_sleep(false);
@@ -352,6 +371,7 @@ impl AutoApproveState {
         }
 
         let mut due = Vec::new();
+        let mut exhausted_addrs = Vec::new();
         let mut next_wakeup_ms: Option<u64> = None;
         let mut record_wakeup = |delay_ms: u64| {
             let clamped = delay_ms.max(100);
@@ -396,6 +416,9 @@ impl AutoApproveState {
                             } else {
                                 record_wakeup(AUTO_APPROVE_RETRY_DELAY_MS - elapsed + 50);
                             }
+                        } else if !prev.exhausted_reported {
+                            prev.exhausted_reported = true;
+                            exhausted_addrs.push(addr.clone());
                         }
                         continue;
                     }
@@ -410,6 +433,7 @@ impl AutoApproveState {
                         stamp: stamp.clone(),
                         last_ms: now_ms,
                         attempts: 1,
+                        exhausted_reported: false,
                     },
                 );
                 due.push(AutoApproveTarget {
@@ -503,6 +527,7 @@ impl AutoApproveState {
         AutoApproveDueBatch {
             targets: due,
             next_wakeup_ms,
+            exhausted_addrs,
         }
     }
 

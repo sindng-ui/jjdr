@@ -49,6 +49,8 @@ fn mk_job(
         review_duration_ms: None,
         cleanup_stage: None,
         cleanup_worktree_path: None,
+        retry_count: 0,
+        next_retry_ms: None,
     }
 }
 
@@ -368,5 +370,27 @@ fn worktree_cap_protects_gh_missing_failed_worktrees_until_ready_for_ack_evicted
     assert_eq!(
         targets,
         vec![("ready-2".to_string(), AutoReviewJobPhase::ReadyForAck)]
+    );
+}
+
+#[test]
+fn pick_next_queued_job_at_defers_backoff_jobs_until_due_time_and_allows_others() {
+    let mut deferred = mk_job("j-deferred", "p1", 343, "sha1", AutoReviewJobPhase::Queued, 100);
+    deferred.retry_count = 1;
+    deferred.next_retry_ms = Some(60_000);
+
+    let ready = mk_job("j-ready", "p1", 344, "sha2", AutoReviewJobPhase::Queued, 200);
+
+    // Before due time, `j-deferred` is skipped and `j-ready` is picked immediately
+    let pair = [deferred.clone(), ready];
+    let picked = pick_next_queued_job_at(&pair, 3, 3, 20_000);
+    assert_eq!(picked.map(|j| j.request_id.as_str()), Some("j-ready"));
+
+    // Only deferred job present: not eligible before 60_000, eligible at/after 60_000
+    let single = [deferred];
+    assert!(pick_next_queued_job_at(&single, 3, 3, 59_999).is_none());
+    assert_eq!(
+        pick_next_queued_job_at(&single, 3, 3, 60_000).map(|j| j.request_id.as_str()),
+        Some("j-deferred")
     );
 }

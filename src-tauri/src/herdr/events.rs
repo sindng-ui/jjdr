@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Notify, RwLock};
 
 use super::auto_approve::{
-    is_terminal_codex_daybreak_blocked, is_terminal_permission_approval_pending_for_scope,
-    AutoApproveScope, AutoApproveState, AutoApproveStatus,
+    is_auto_review_terminal, is_terminal_codex_daybreak_blocked,
+    is_terminal_permission_approval_pending_for_scope, AutoApproveScope, AutoApproveState,
+    AutoApproveStatus,
 };
 use super::client::HerdrClient;
 use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
@@ -114,6 +115,7 @@ impl TerminalStateHub {
         st
     }
 
+    pub fn set_auto_review_keep_awake(&self, active: bool) { self.auto_approve.set_review_keep_awake(active); }
     pub fn release_auto_approve_on_exit(&self) { self.auto_approve.release_on_exit(); }
     pub fn auto_approve_status(&self) -> AutoApproveStatus { self.auto_approve.status() }
     pub fn is_auto_approve_enabled(&self) -> bool { self.auto_approve.is_enabled() }
@@ -552,6 +554,9 @@ impl TerminalStateHub {
                                     && (is_working
                                         || is_blocked
                                         || (is_idle_or_none && (!has_preview || sync_tick % 3 == 0)));
+                                let needs_auto_review_screen_check = is_live
+                                    && is_auto_review_terminal(&t)
+                                    && (!has_preview || sync_tick % 3 == 0);
                                 map.insert(addr.clone(), t);
                                 if changed {
                                     dirty.insert(addr.clone());
@@ -561,7 +566,8 @@ impl TerminalStateHub {
                                         || is_working
                                         || !has_preview
                                         || needs_gemini_screen_check
-                                        || needs_codex_screen_check)
+                                        || needs_codex_screen_check
+                                        || needs_auto_review_screen_check)
                                 {
                                     preview_targets.push(addr);
                                 }

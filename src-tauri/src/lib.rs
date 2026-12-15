@@ -333,6 +333,7 @@ pub fn run() {
             commands::team::list_auto_review_jobs,
             commands::team::ack_auto_review_job,
             commands::team::cancel_auto_review_job,
+            commands::team::retry_auto_review_now,
             commands::team::rerun_auto_review_as_rereview,
             commands::team_author::inspect_pr_for_review_request,
             commands::team_author::submit_team_review_request,

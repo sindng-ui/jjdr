@@ -6,7 +6,8 @@ use super::client::HerdrClient;
 use super::types::ReadResult;
 
 const SMART_APPROVE_READ_LINES: usize = 40;
-const SMART_APPROVE_READ_TIMEOUT_MS: u64 = 800;
+const SMART_APPROVE_READ_TIMEOUT_MS: u64 = 2_000;
+const SMART_APPROVE_READ_RETRY_DELAY_MS: u64 = 200;
 const SMART_APPROVE_KEYS_TIMEOUT_MS: u64 = 3_000;
 const SMART_APPROVE_NAV_SETTLE_MS: u64 = 140;
 
@@ -325,29 +326,40 @@ pub fn resolve_approve_keys(raw_screen: &str) -> Vec<String> {
     vec!["enter".to_string()]
 }
 
-/// Reads the live terminal tail via `terminal.read` (with a short timeout),
+async fn read_terminal_screen_with_retry(client: &HerdrClient, addr: &str) -> String {
+    for attempt in 0..2 {
+        let read_fut = client.call(
+            "terminal.read",
+            json!({ "terminal": addr, "lines": SMART_APPROVE_READ_LINES }),
+        );
+        if let Ok(Ok(val)) = tokio::time::timeout(
+            Duration::from_millis(SMART_APPROVE_READ_TIMEOUT_MS),
+            read_fut,
+        )
+        .await
+        {
+            if let Ok(read_res) = serde_json::from_value::<ReadResult>(val) {
+                if !read_res.text.trim().is_empty() {
+                    return read_res.text;
+                }
+            }
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(SMART_APPROVE_READ_RETRY_DELAY_MS)).await;
+        }
+    }
+    String::new()
+}
+
+/// Reads the live terminal tail via `terminal.read` (with a 2s timeout + 1 retry on blank/timeout),
 /// resolves the optimal approval key sequence, and sends it via `terminal.keys`.
-/// Separates cursor movement keys from `enter` by 60ms so Ink/React TUIs never
+/// Separates cursor movement keys from `enter` by 140ms so Ink/React TUIs never
 /// process `enter` before updating the selected menu index.
 pub async fn execute_smart_approve(
     client: &HerdrClient,
     addr: &str,
 ) -> Result<Vec<String>, String> {
-    let read_fut = client.call(
-        "terminal.read",
-        json!({ "terminal": addr, "lines": SMART_APPROVE_READ_LINES }),
-    );
-    let screen_text = match tokio::time::timeout(
-        Duration::from_millis(SMART_APPROVE_READ_TIMEOUT_MS),
-        read_fut,
-    )
-    .await
-    {
-        Ok(Ok(val)) => serde_json::from_value::<ReadResult>(val)
-            .map(|r| r.text)
-            .unwrap_or_default(),
-        _ => String::new(),
-    };
+    let screen_text = read_terminal_screen_with_retry(client, addr).await;
 
     let keys = resolve_approve_keys(&screen_text);
     let keys_timeout = Duration::from_millis(SMART_APPROVE_KEYS_TIMEOUT_MS);

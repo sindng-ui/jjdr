@@ -46,3 +46,11 @@
 5. **반복 리스트 · 뷰어 캐시 · 강제 리플로우 금지**: 가상 리스트 행마다 `new RegExp` 생성 금지(리스트 레벨 1회 컴파일 공유), `CodeViewer` `lines`/`outline`/`gutter` 통합 캐시 & Dirty 목록 12초 TTL 캐시(`dirtyFilesCache.ts`) 재사용, 완료 이력 30건 페이지네이션 + 배치 동시성(4) 제한. 280ms 주기 `scrollHeight` 강제 읽기 및 `width` 애니메이션 금지 → GPU `transform: scaleX()` 사용, 언마운트 시 모든 `setTimeout`/`rAF` 정리 및 1회성 훅(`useUpdateChecker`) 완료 후 즉시 `unsubscribe`.
 6. **모니터 OFF · 오버레이 RAM · Rust 락/동시성/메모리 하드닝**: `main.tsx`는 `./App`을 `React.lazy`로 분리(`?overlay=1` 번들 격리), `overlay.rs`는 `is_display_off_or_locked()`로 모니터 OFF/잠금 시 오버레이 차단. `preview.rs`는 `Semaphore(3)`·1.5초 타임아웃·`>8KB` `spawn_blocking`, `run_git`(20초)/`ensure_daemon`(10초)/`file_matcher`(15초)는 타임아웃+`kill_on_drop(true)`. `events.rs` write 락 최소화, `supervisor.rs` 재연결 시 `line_buf.shrink_to(16KB)`, `file_index.rs` 프로젝트별 `base_locks`+`Arc` 델타, `projects.rs` `ui_save_lock`+원자 저장, `update.rs` `OnceLock<reqwest::Client>`+`emit_to("main")`, `team/monitor.rs` 보조 맵 128건 상한+상태 선검사 유지.
 7. **PerfProfilerHud INP & Long-Frame 계측 (Idea #2)**: `Ctrl+Shift+Alt+P` HUD 오픈 시에만 `perfHudProbes.ts` 패시브 `keydown`→이중 rAF INP(p50/p95/last) 및 `>50ms` Long-Frame 프로브 활성화(닫힘 시 0-cost).
+
+---
+
+## 자동 리뷰 복원력 & 비대화형 Git 하드닝 가드레일 (2026-12-15 추가)
+
+1. **비대화형 Git + 작업별 타임아웃 분리 (`inspect.rs`, `pr_worktree.rs`, `remotes.rs`)**: 모든 git 서브프로세스는 `stdin(null)` + `GIT_TERMINAL_PROMPT=0` + `GCM_INTERACTIVE=never` + `kill_on_drop(true)`를 유지하고, 로컬 git(`20s`)·원격 목록(`10s`)·네트워크 `PR fetch`(`90s`, 로컬 `cat-file -e` fast-path + `gc.auto=0`)·`worktree add`(`60s`) 타임아웃을 분리하며 timeout/network/auth/lock 실패 시 중복 `<sha>` fallback fetch를 실행하지 않는다.
+2. **비동기 `launch_job` + 이벤트 기반 백오프 슬립 + 128 상한 (`orchestrator.rs`, `retry.rs`, `stuck_guard.rs`)**: `handle_incoming_review`는 `launch_job`을 `tauri::async_runtime::spawn`으로 격리해 단일 PR fetch 지연이 이벤트 루프를 막지 않게 하고, 대기 중인 백오프 재시도가 없으면 모니터 루프는 0% CPU로 대기(일시정지 중에는 30초 슬립), `StuckPreviewTracker`는 최대 `128`건 상한을 유지한다.
+3. **공유 60초 틱 조건부 전달 (`ZenReviewsView.tsx`, `ZenIncomingReviewsColumn.tsx`)**: `nowMs`는 실제 백오프 재시도 대기 카드(`phase === "queued" && next_retry_ms != null`)가 있을 때만 전달하고 나머지 카드에는 `undefined`를 넘겨 불필요한 60초 주기 리렌더를 차단한다(`effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now()`).

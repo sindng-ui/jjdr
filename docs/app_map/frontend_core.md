@@ -19,7 +19,7 @@
 | `src/services/tauriAutoApproveBridge.ts` | 자동승인 대상 범위 변경(`setAutoApproveScope`) 전용 IPC 브릿지 (`tauriBridge.ts` 900줄 상한 분리) | `setAutoApproveScope` |
 | `src/services/tauriMaintenanceBridge.ts` | 전체 세션 일괄 종료(`killAllTerminals`) 및 Radar 다중 Worktree 배치 삭제(`teardownWorktreesBatch`, `listenWorktreeBatchTeardownResult`) IPC 브릿지 | `killAllTerminals`, `teardownWorktreesBatch`, `listenWorktreeBatchTeardownResult`, `WorktreeBatchTeardownItemResult`, `WorktreeBatchTeardownResultEvent` |
 | `src/services/tauriCompanionBridge.ts` | Companion Rail ↔ Full App 양방향 위치·크기·최대화 복원 전환, 항상 위 제어 및 Living Pill 오버레이 IPC 브릿지 | `WindowBoundsSnapshot`, `windowSetAlwaysOnTop`, `windowGetLogicalSize`, `windowToggleCompanionSize`, `toggleCompanionWindowMode`, `resizeOverlayWindow`, `setOverlayInteractiveFocus`, `overlayQuickReply`, `dismissLivingPillSession`, `listenOverlayActionSent`, `listenLivingPillHidden` |
-| `src/services/tauriTeamBridge.ts` | 동일 PR 다중 리뷰어 원자적 일괄 재요청(`rerequestAuthoredTeamReviews`) 및 자동 리뷰 Worktree 즉시 삭제 완료 이벤트 구독(`listenTeamWorktreeRemoved`) 팀 전용 IPC 브릿지 (`tauriBridge.ts` 900줄 상한 분리) | `rerequestAuthoredTeamReviews`, `TeamWorktreeRemovedEvent`, `listenTeamWorktreeRemoved` |
+| `src/services/tauriTeamBridge.ts` | 동일 PR 다중 리뷰어 원자적 일괄 재요청(`rerequestAuthoredTeamReviews`), 백오프 대기 자동 리뷰 즉시 재시도(`retryAutoReviewNow`), 자동 리뷰 Worktree 즉시 삭제 완료 이벤트 구독(`listenTeamWorktreeRemoved`) 팀 전용 IPC 브릿지 (`tauriBridge.ts` 900줄 상한 분리) | `rerequestAuthoredTeamReviews`, `retryAutoReviewNow`, `TeamWorktreeRemovedEvent`, `listenTeamWorktreeRemoved` |
 
 ---
 

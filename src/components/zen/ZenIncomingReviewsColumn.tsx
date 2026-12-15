@@ -12,6 +12,7 @@ import {
   cancelAutoReviewJob,
   rerunAutoReviewAsRereview,
 } from "../../services/tauriBridge";
+import { retryAutoReviewNow } from "../../services/tauriTeamBridge";
 import { useUiStore } from "../../store/useUiStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
@@ -37,6 +38,7 @@ interface ZenIncomingReviewsColumnProps {
   historyOpen: boolean;
   onToggleHistory: () => void;
   receivingOff?: boolean;
+  nowMs?: number;
 }
 
 function prKeyForJob(job: AutoReviewJob): string {
@@ -51,6 +53,7 @@ export const ZenIncomingReviewsColumn = React.memo(
     historyOpen,
     onToggleHistory,
     receivingOff = false,
+    nowMs,
   }: ZenIncomingReviewsColumnProps) {
     const [busyId, setBusyId] = useState<string | null>(null);
     const [rerunningId, setRerunningId] = useState<string | null>(null);
@@ -196,6 +199,28 @@ export const ZenIncomingReviewsColumn = React.memo(
         useUiStore.getState().showToast(`삭제 실패: ${String(err)}`, "error");
       } finally {
         setBusyId(null);
+      }
+    }, []);
+
+    const handleRetryNow = useCallback(async (job: AutoReviewJob) => {
+      setBusyId(job.request_id);
+      setRerunningId(job.request_id);
+      try {
+        await retryAutoReviewNow(job.request_id);
+        useUiStore
+          .getState()
+          .showToast(
+            `PR #${job.pr_number} 자동 리뷰를 지금 바로 재시도합니다`,
+            "info",
+            2200
+          );
+      } catch (err) {
+        useUiStore
+          .getState()
+          .showToast(`즉시 재시도 실패: ${String(err)}`, "error", 2800);
+      } finally {
+        setBusyId(null);
+        setRerunningId(null);
       }
     }, []);
 
@@ -385,6 +410,11 @@ export const ZenIncomingReviewsColumn = React.memo(
                     <ZenIncomingReviewCard
                       key={job.request_id}
                       job={job}
+                      nowMs={
+                        job.phase === "queued" && job.next_retry_ms != null
+                          ? nowMs
+                          : undefined
+                      }
                       isBusy={busyId === job.request_id || clearingHistory}
                       isRerunning={rerunningId === job.request_id}
                       hasInFlightForSamePr={inFlightPrKeys.has(
@@ -394,6 +424,7 @@ export const ZenIncomingReviewsColumn = React.memo(
                       onOpenTerminal={handleOpenPreservedTerminal}
                       onAck={handleAck}
                       onRerunAsRereview={handleRerunAsRereview}
+                      onRetryNow={handleRetryNow}
                       onCancel={handleCancel}
                     />
                   ))}

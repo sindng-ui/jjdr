@@ -418,6 +418,13 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           historyOpen={historyOpen.incoming}
           onToggleHistory={handleToggleIncomingHistory}
           receivingOff={isPaused}
+          nowMs={
+            incomingPartition.active.some(
+              (j) => j.phase === "queued" && j.next_retry_ms != null
+            )
+              ? nowMs
+              : undefined
+          }
         />
       </div>
     </div>

@@ -26,7 +26,9 @@ use crate::team::poller_cache::{
 };
 #[cfg(not(test))]
 use crate::team::poller_classifier::build_authored_review_entry_with_fallback_marker;
-use crate::team::types::{normalize_github_id, ReviewRequestWithAssignments};
+use crate::team::types::{
+    normalize_github_id, ReviewAssignmentStatus, ReviewRequestWithAssignments,
+};
 
 #[cfg(not(test))]
 const AUTHORED_FORCE_REFRESH_COOLDOWN_MS: i64 = 120_000;
@@ -119,6 +121,39 @@ pub(crate) fn has_unconfirmed_marker_reviewer(
                 == Some(login.as_str())
         });
         if !in_comments {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns true when an Outgoing PR still has an awaiting (`Requested`) reviewer and should
+/// continue ETag-conditional `/issues/{n}/comments` polling even while the main window is in
+/// the background (HTTP 304 costs 0 GitHub rate-limit quota and guarantees `gh pr comment`
+/// reviews trigger immediate author notifications without waiting for window focus).
+pub(crate) fn should_fetch_issue_comments_in_bg(
+    pr: &GhRestPull,
+    marker: Option<&JjdrReviewMarker>,
+    prev_entry: Option<&ReviewRequestWithAssignments>,
+) -> bool {
+    if let Some(prev) = prev_entry {
+        if prev
+            .assignments
+            .iter()
+            .any(|a| a.status == ReviewAssignmentStatus::Requested)
+        {
+            return true;
+        }
+    } else {
+        return true;
+    }
+    if let Some(m) = marker {
+        let has_requested_marker_reviewer = pr.requested_reviewers.iter().any(|u| {
+            normalize_github_id(&u.login)
+                .map(|id| m.includes_reviewer(&id))
+                .unwrap_or(false)
+        });
+        if has_requested_marker_reviewer {
             return true;
         }
     }
@@ -565,12 +600,16 @@ impl GithubReviewPoller {
             None
         };
 
-        let mut issue_comments = if in_bg {
-            self.cached_reviews_and_comments(repo_url, pr.number).await.1
-        } else {
-            self.fetch_pr_issue_comments_cached(repo_url, pr.number, earliest_marker_ts, false)
-                .await
-        };
+        let prev_entry = prev_authored_map.get(&pr_key);
+        let mut issue_comments =
+            if in_bg && !should_fetch_issue_comments_in_bg(pr, effective_marker_ref, prev_entry) {
+                self.needs_fg_authored_reconcile
+                    .store(true, Ordering::Release);
+                self.cached_reviews_and_comments(repo_url, pr.number).await.1
+            } else {
+                self.fetch_pr_issue_comments_cached(repo_url, pr.number, earliest_marker_ts, false)
+                    .await
+            };
 
         // Targeted ETag-bypass self-heal: if any marker reviewer is missing from all three GitHub
         // surfaces in foreground, perform one cooldown-guarded non-ETag refresh of PR detail,
@@ -788,5 +827,31 @@ mod tests {
         assert!(next.iter().all(|e| e.request.pr_number != 20));
         let pr30 = next.iter().find(|e| e.request.pr_number == 30).unwrap();
         assert_eq!(pr30.assignments[0].reviewer_id, "charlie");
+    }
+
+    #[test]
+    fn fetches_issue_comments_in_bg_only_while_a_reviewer_is_still_requested() {
+        let marker = JjdrReviewMarker {
+            v: 2,
+            reviewers: vec!["bob".into()],
+            sha: "abc".into(),
+            ts: 1000,
+            reviewer_ts: std::collections::BTreeMap::new(),
+            reviewer_tiers: std::collections::BTreeMap::new(),
+        };
+        let pr_req = mk_pr("alice", &["bob"]);
+        let entry_req = mk_entry("github.corp.com/org/app", 42, "bob");
+        assert!(should_fetch_issue_comments_in_bg(&pr_req, Some(&marker), Some(&entry_req)));
+
+        let mut entry_done = entry_req.clone();
+        entry_done.assignments[0].status = ReviewAssignmentStatus::Commented;
+        let pr_none_req = mk_pr("alice", &[]);
+        assert!(!should_fetch_issue_comments_in_bg(
+            &pr_none_req,
+            Some(&marker),
+            Some(&entry_done)
+        ));
+        // Still fetches if no previous snapshot exists yet
+        assert!(should_fetch_issue_comments_in_bg(&pr_none_req, Some(&marker), None));
     }
 }

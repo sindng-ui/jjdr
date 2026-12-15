@@ -47,6 +47,10 @@ use crate::team::remotes::match_project_for_repo;
 #[cfg(not(test))]
 use crate::team::rereview::{merge_local_completed_rereview, RereviewAssessment};
 #[cfg(not(test))]
+use crate::team::retry::next_due_retry_delay_ms;
+#[cfg(not(test))]
+use crate::team::stuck_guard::StuckPreviewTracker;
+#[cfg(not(test))]
 use crate::team::types::{normalize_github_id, ReviewRequestPayload};
 
 #[cfg(not(test))]
@@ -71,6 +75,8 @@ pub struct AutoReviewOrchestrator {
     pub(crate) comment_missing_grace: Mutex<HashMap<String, Instant>>,
     /// Per-job counter tracking the 1-time automatic comment-post nudge sent to live AI terminals.
     pub(crate) comment_nudge_attempts: Mutex<HashMap<String, u8>>,
+    /// Bounded preview-stall tracker for detecting silent 10m+ hangs on unattended reviews.
+    pub(crate) stuck_tracker: Mutex<StuckPreviewTracker>,
     /// Serializes 10-worktree cap check + eviction so concurrent workers never exceed the cap or double-evict.
     pub(crate) worktree_cap_lock: tokio::sync::Mutex<()>,
     pub(crate) poll_wakeup: Arc<Notify>,
@@ -107,6 +113,7 @@ impl AutoReviewOrchestrator {
             idle_gh_check_backoff: Mutex::new(HashMap::new()),
             comment_missing_grace: Mutex::new(HashMap::new()),
             comment_nudge_attempts: Mutex::new(HashMap::new()),
+            stuck_tracker: Mutex::new(StuckPreviewTracker::new()),
             worktree_cap_lock: tokio::sync::Mutex::new(()),
             poll_wakeup: Arc::new(Notify::new()),
             event_tx,
@@ -200,24 +207,57 @@ impl AutoReviewOrchestrator {
             });
         }
 
-        // 3. Event-driven monitor loop (0% CPU when no active reviewing jobs exist; 2s polling while reviewing)
+        // 3. Event-driven monitor & retry loop (0% CPU when idle; 2s polling while reviewing;
+        //    exact sleep until earliest backoff retry when only deferred retries are waiting)
         {
             let orch = Arc::clone(self);
             let app_mon = app;
             tauri::async_runtime::spawn(async move {
                 loop {
-                    let has_reviewing = orch
+                    let now_ms = Utc::now().timestamp_millis();
+                    let (has_reviewing, retry_wait_ms) = orch
                         .jobs
                         .lock()
                         .map(|g| {
-                            g.jobs()
+                            let reviewing = g
+                                .jobs()
                                 .iter()
-                                .any(|j| j.phase == AutoReviewJobPhase::Reviewing)
+                                .any(|j| j.phase == AutoReviewJobPhase::Reviewing);
+                            let retry_ms = next_due_retry_delay_ms(g.jobs(), now_ms);
+                            (reviewing, retry_ms)
                         })
-                        .unwrap_or(false);
+                        .unwrap_or((false, None));
                     if !has_reviewing {
-                        orch.poll_wakeup.notified().await;
-                        continue;
+                        match retry_wait_ms {
+                            None => {
+                                orch.poll_wakeup.notified().await;
+                                continue;
+                            }
+                            Some(0) => {
+                                let team = orch.store.get_settings().await.team;
+                                if !team.enabled || team.auto_review_paused {
+                                    tokio::select! {
+                                        _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+                                        _ = orch.poll_wakeup.notified() => {},
+                                    }
+                                    continue;
+                                }
+                                orch.trigger_dispatch_next_queued(&app_mon);
+                                tokio::select! {
+                                    _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                                    _ = orch.poll_wakeup.notified() => {},
+                                }
+                                continue;
+                            }
+                            Some(wait_ms) => {
+                                let sleep_ms = wait_ms.clamp(250, 60_000);
+                                tokio::select! {
+                                    _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {},
+                                    _ = orch.poll_wakeup.notified() => {},
+                                }
+                                continue;
+                            }
+                        }
                     }
                     orch.poll_active_jobs(&app_mon).await;
                     tokio::select! {
@@ -435,6 +475,8 @@ impl AutoReviewOrchestrator {
             review_duration_ms: None,
             cleanup_stage: None,
             cleanup_worktree_path: None,
+            retry_count: 0,
+            next_retry_ms: None,
         };
 
         let claimed_for_launch = {
@@ -455,12 +497,31 @@ impl AutoReviewOrchestrator {
                 false
             }
         };
+        self.sync_review_keep_awake();
         self.emit_jobs(app);
 
         if claimed_for_launch {
-            self.launch_job(app, &effective_request_id, false, None)
-                .await;
+            // Spawn launch asynchronously so a slow network `git fetch` on one PR never stalls
+            // subsequent poller events (other PRs or cancellations) in this dispatcher loop.
+            let orch = Arc::clone(self);
+            let app_launch = app.clone();
+            let req_id_launch = effective_request_id;
+            tauri::async_runtime::spawn(async move {
+                orch.launch_job(&app_launch, &req_id_launch, false, None)
+                    .await;
+            });
         }
+    }
+
+    /// Synchronize the OS sleep-prevention guard with active `CreatingWt` / `Reviewing` jobs
+    /// so unattended reviews keep the PC awake even when the Auto-Approve toggle is OFF.
+    pub(crate) fn sync_review_keep_awake(&self) {
+        let has_active_worker = self
+            .jobs
+            .lock()
+            .map(|g| g.jobs().iter().any(|j| j.phase.occupies_worker_slot()))
+            .unwrap_or(false);
+        self.hub.set_auto_review_keep_awake(has_active_worker);
     }
 
     async fn match_local_project(

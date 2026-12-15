@@ -1,6 +1,4 @@
 #[cfg(not(test))]
-use std::path::Path;
-#[cfg(not(test))]
 use std::sync::Arc;
 #[cfg(not(test))]
 use std::time::{Duration, Instant};
@@ -15,10 +13,6 @@ use tauri::AppHandle;
 use tracing::{info, warn};
 
 #[cfg(not(test))]
-use crate::git::inspect::run_git;
-#[cfg(not(test))]
-use crate::store::team_settings::ReviewModelTier;
-#[cfg(not(test))]
 use crate::team::comment_footer::{
     append_footer_to_local_report_file, append_review_meta_footer, build_review_duration_footer,
 };
@@ -31,17 +25,15 @@ use crate::team::completion::{
 #[cfg(not(test))]
 use crate::team::github_api::{parse_rfc3339_ms, EtagFetch};
 #[cfg(not(test))]
-use crate::team::jobs::{count_queued_jobs, AutoReviewJob, AutoReviewJobPhase};
-#[cfg(not(test))]
-use crate::team::model_routing::resolve_fallback_worker_spec;
+use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
-use crate::team::reject::{
-    detect_folder_trust_prompt, detect_quota_exhausted, normalize_model_flag_value,
-};
+use crate::team::reject::{detect_folder_trust_prompt, detect_quota_exhausted};
 #[cfg(not(test))]
 use crate::team::report_archive::report_file_is_substantive_async;
+#[cfg(not(test))]
+use crate::team::stuck_guard::compute_review_activity_sig;
 
 #[cfg(not(test))]
 const COMMENT_MISSING_GRACE_SECS: u64 = 8;
@@ -258,6 +250,28 @@ impl AutoReviewOrchestrator {
                 );
                 self.fail_job(app, &job, msg).await;
                 continue;
+            }
+
+            // 2b. Unattended stall guard: if preview & status remain frozen for >= 10m while
+            //     neither `done` nor `blocked`, force a fresh screen read & record a diagnostic.
+            let stall_eligible = !is_finished && !matches!(status_state, "done" | "blocked" | "error");
+            let activity_sig = compute_review_activity_sig(status_state, &preview_lines);
+            let stalled_secs = self
+                .stuck_tracker
+                .lock()
+                .ok()
+                .and_then(|mut t| t.observe(&job.request_id, activity_sig, stall_eligible, Instant::now()));
+            if let Some(secs) = stalled_secs {
+                self.hub.mark_preview_force_recheck(addr);
+                self.hub.request_preview_urgent(addr.clone());
+                self.diagnostics.record(
+                    "monitor",
+                    "stalled",
+                    &job.repo_url,
+                    job.pr_number,
+                    "preview_stalled_10m",
+                    Some(format!("{}분 이상 화면 출력 무변화 감지 — 강제 프리뷰 재스캔 수행", secs / 60)),
+                );
             }
 
             // 3. Verify completion when terminal exited, errored, settled into `done`, OR
@@ -559,12 +573,18 @@ impl AutoReviewOrchestrator {
         }
 
         if !team.auto_review_paused {
-            let has_queued = self
+            let now_ms = Utc::now().timestamp_millis();
+            let has_due_queued = self
                 .jobs
                 .lock()
-                .map(|g| count_queued_jobs(g.jobs()) > 0)
+                .map(|g| {
+                    g.jobs().iter().any(|j| {
+                        j.phase == AutoReviewJobPhase::Queued
+                            && j.next_retry_ms.map(|due| now_ms >= due).unwrap_or(true)
+                    })
+                })
                 .unwrap_or(false);
-            if has_queued {
+            if has_due_queued {
                 self.trigger_dispatch_next_queued(app);
             }
         }
@@ -734,6 +754,9 @@ impl AutoReviewOrchestrator {
         if let Ok(mut map) = self.comment_nudge_attempts.lock() {
             map.remove(&job.request_id);
         }
+        if let Ok(mut map) = self.stuck_tracker.lock() {
+            map.remove(&job.request_id);
+        }
 
         let now_ms = Utc::now().timestamp_millis();
         let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
@@ -754,6 +777,7 @@ impl AutoReviewOrchestrator {
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(updated.clone());
         }
+        self.sync_review_keep_awake();
         self.emit_jobs(app);
 
         self.attach_duration_footer_best_effort(&updated, duration_ms, matched_gh)
@@ -764,114 +788,5 @@ impl AutoReviewOrchestrator {
         } else {
             self.trigger_dispatch_next_queued(app);
         }
-    }
-
-    async fn try_fallback_to_low_tier(
-        self: &Arc<Self>,
-        app: &AppHandle,
-        job: &AutoReviewJob,
-        team: &crate::store::team_settings::TeamOrchestrationSettings,
-        trigger_code: &str,
-        trigger_detail: &str,
-    ) -> bool {
-        if job.fallback_used {
-            return false;
-        }
-        let project_default_agent = self
-            .store
-            .list_projects()
-            .await
-            .into_iter()
-            .find(|p| p.id == job.project_id)
-            .map(|p| p.default_agent)
-            .unwrap_or_else(|| job.agent_id.clone());
-
-        let Some(low_spec) = resolve_fallback_worker_spec(
-            team,
-            &project_default_agent,
-            job.actual_tier,
-            &job.agent_id,
-            &job.model,
-        ) else {
-            return false;
-        };
-
-        info!(
-            "Auto-review PR #{} ({}) failed on {} ({} {}) via {}; switching to Low fallback ({} {})",
-            job.pr_number,
-            job.request_id,
-            job.actual_tier.as_str(),
-            job.agent_id,
-            job.model,
-            trigger_code,
-            low_spec.agent_id,
-            low_spec.model
-        );
-        self.diagnostics.record(
-            "monitor",
-            "fallback",
-            &job.repo_url,
-            job.pr_number,
-            trigger_code,
-            Some(format!(
-                "{} 실패({}) → 하급 Fallback ({}{}) 자동 전환",
-                job.actual_tier.label_ko(),
-                trigger_detail,
-                low_spec.agent_id,
-                if low_spec.model.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {}", low_spec.model)
-                }
-            )),
-        );
-        self.trigger_fallback_ai(app, job, &low_spec.agent_id, &low_spec.model)
-            .await;
-        true
-    }
-
-    pub(crate) async fn trigger_fallback_ai(
-        self: &Arc<Self>,
-        app: &AppHandle,
-        job: &AutoReviewJob,
-        fallback_agent: &str,
-        fallback_model: &str,
-    ) {
-        if let Some(ref addr) = job.terminal_address {
-            let _ = self
-                .herdr
-                .call("terminal.kill", json!({ "terminal": addr }))
-                .await;
-            let _ = self
-                .herdr
-                .call("terminal.rm", json!({ "terminal": addr }))
-                .await;
-        }
-        if let Some(ref wt) = job.worktree_path {
-            let _ = run_git(Path::new(wt), &["checkout", "--", "."]).await;
-        }
-        // Remove any partial untracked report left behind by the rate-limited primary AI
-        if let Some(ref report) = job.report_path {
-            let _ = std::fs::remove_file(report);
-        }
-        let mut next = job.clone();
-        next.agent_id = fallback_agent.trim().to_string();
-        next.model = normalize_model_flag_value(fallback_model);
-        next.actual_tier = ReviewModelTier::Low;
-        next.fallback_used = true;
-        next.terminal_address = None;
-        next.updated_ms = Utc::now().timestamp_millis();
-        if let Ok(mut guard) = self.jobs.lock() {
-            guard.upsert(next);
-        }
-        self.emit_jobs(app);
-
-        self.launch_job(
-            app,
-            &job.request_id,
-            true,
-            Some("Previous AI could not complete the review (quota/error). Check existing comments on this PR first to avoid duplicates, then complete the review."),
-        )
-        .await;
     }
 }

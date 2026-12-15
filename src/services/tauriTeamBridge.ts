@@ -38,3 +38,11 @@ export async function rerequestAuthoredTeamReviews(
     reviewerTiers: reviewerTiers ?? null,
   });
 }
+
+/**
+ * Immediately launches a backoff-deferred incoming auto-review job without waiting
+ * for its scheduled exponential backoff timer to expire.
+ */
+export async function retryAutoReviewNow(requestId: string): Promise<void> {
+  return invoke<void>("retry_auto_review_now", { requestId });
+}

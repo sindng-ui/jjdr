@@ -139,6 +139,15 @@ pub async fn cancel_auto_review_job(
 }
 
 #[tauri::command]
+pub async fn retry_auto_review_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+) -> Result<(), String> {
+    state.auto_review.retry_job_now(&app, &request_id).await
+}
+
+#[tauri::command]
 pub async fn rerun_auto_review_as_rereview(
     app: AppHandle,
     state: State<'_, AppState>,
