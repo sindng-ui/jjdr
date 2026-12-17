@@ -288,6 +288,17 @@ impl AutoReviewOrchestrator {
                 .jobs
                 .lock()
                 .map_err(|_| "Auto-review job lock poisoned".to_string())?;
+            let has_other_in_flight = guard.jobs().iter().any(|j| {
+                j.repo_url.eq_ignore_ascii_case(&base_job.repo_url)
+                    && j.pr_number == base_job.pr_number
+                    && j.phase.is_in_flight()
+            });
+            if has_other_in_flight {
+                return Err(format!(
+                    "PR #{}의 자동 리뷰가 이미 진행 중입니다.",
+                    base_job.pr_number
+                ));
+            }
             guard.upsert(new_job.clone());
             guard.try_claim_for_launch(
                 &new_request_id,
@@ -298,6 +309,7 @@ impl AutoReviewOrchestrator {
         };
         let should_launch_now = claimed_job.is_some();
         let returned_job = claimed_job.unwrap_or(new_job);
+        self.sync_review_keep_awake();
         self.emit_jobs(app);
 
         info!(

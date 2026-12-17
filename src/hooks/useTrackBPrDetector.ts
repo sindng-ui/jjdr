@@ -99,9 +99,9 @@ export function useTrackBPrDetector() {
         lastCheckedSigRef.current.set(session.address, sig);
 
         const normWt = normalizePath(session.worktreePath);
-        // Never treat ephemeral reviewer worktrees as authored PR creation
+        // Never treat ephemeral reviewer worktrees (local or repoless `<owner>-<repo>-rev-pr<N>-<id>`) as authored PR creation
         if (autoReviewJobsByWorktree[normWt]) continue;
-        if (normWt.includes("/jjdr-rev-pr")) continue;
+        if (/-rev-pr\d+-[a-z0-9]+(?:\/|$)/i.test(normWt)) continue;
 
         const signal = detectPrCreatedSignal(
           session.previewLines,

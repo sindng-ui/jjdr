@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
-use crate::team::author::PrReviewCandidate;
+use crate::team::author::{assign_pr_reviewers_via_gh, PrReviewCandidate};
 use crate::team::diagnostics::TeamDiagnosticLog;
 use crate::team::duplicate_guard::{partition_reviewers_for_request, DuplicateRequestPartition};
 use crate::team::github_api::{
@@ -188,6 +188,72 @@ pub(crate) fn compute_latest_reviewer_activity_ms(
         }
     }
     latest_ms
+}
+
+/// Reject review requests against closed/merged PRs BEFORE mutating the PR body marker.
+pub(crate) fn ensure_pr_is_open(pr_detail: &GhRestPull, pr_number: u64) -> Result<(), String> {
+    let state = pr_detail.state.trim();
+    if !state.is_empty() && !state.eq_ignore_ascii_case("open") {
+        return Err(format!(
+            "PR #{} is already {} and cannot receive new review requests",
+            pr_number, state
+        ));
+    }
+    Ok(())
+}
+
+/// Compute the effective marker request timestamp (ms) using GitHub-server-aligned time
+/// (`api.estimated_server_now_ms()`) so local machine clock skew cannot cause new review
+/// comments to appear older than the request marker.
+pub(crate) fn compute_effective_request_ts(
+    api: &GithubApiClient,
+    pr_detail: &GhRestPull,
+    reviewers: &[String],
+    cached_reviews: &[GhRestReview],
+    cached_comments: &[GhRestIssueComment],
+) -> i64 {
+    let latest_activity_ms =
+        compute_latest_reviewer_activity_ms(reviewers, cached_reviews, cached_comments);
+    let server_now_ms = api.estimated_server_now_ms();
+    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
+    server_now_ms
+        .max(pr_updated_ms.saturating_add(1_000))
+        .max(if latest_activity_ms > 0 {
+            latest_activity_ms.saturating_add(6_000)
+        } else {
+            0
+        })
+}
+
+/// Assign PR reviewers via REST API with optional `gh pr edit` fallback.
+/// If assignment still fails after the PR body marker was already written, perform a
+/// best-effort rollback of the PR body to `original_body` so phantom markers are not left behind.
+pub(crate) async fn assign_reviewers_with_rollback(
+    api: &GithubApiClient,
+    norm_repo: &str,
+    pr_number: u64,
+    reviewers: &[String],
+    original_body: &str,
+    fallback_repo_path: Option<&str>,
+) -> Result<(), String> {
+    let assign_res = match api.request_pr_reviewers(norm_repo, pr_number, reviewers).await {
+        Ok(()) => Ok(()),
+        Err(api_err) => match fallback_repo_path.filter(|p| !p.trim().is_empty()) {
+            Some(repo_path) => {
+                match assign_pr_reviewers_via_gh(repo_path, norm_repo, pr_number, reviewers).await {
+                    Ok(()) => Ok(()),
+                    Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
+                }
+            }
+            None => Err(api_err),
+        },
+    };
+
+    if let Err(err) = assign_res {
+        let _ = api.update_pr_body(norm_repo, pr_number, original_body).await;
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Apply an optimistic PR body, updated timestamp, and pending `requested_reviewers` onto a

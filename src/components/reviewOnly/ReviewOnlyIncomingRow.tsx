@@ -130,10 +130,19 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
     job.phase === "queued" &&
     typeof job.next_retry_ms === "number" &&
     job.next_retry_ms > 0;
+  const isDeleteFailed =
+    job.phase === "cleaning_up" && job.cleanup_stage === "delete_failed";
 
   const meta = isRetryDeferred
     ? {
         label: `Retry ${job.retry_count ?? 1}/3`,
+        bg: "var(--warn-soft)",
+        border: "var(--warn-border)",
+        fg: "var(--warn-fg)",
+      }
+    : isDeleteFailed
+    ? {
+        label: "삭제 실패",
         bg: "var(--warn-soft)",
         border: "var(--warn-border)",
         fg: "var(--warn-fg)",
@@ -466,9 +475,15 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
           type="button"
           disabled={isBusy}
           onClick={() => onCancel(job)}
-          title={job.phase === "failed" ? "삭제" : "작업 취소 및 정리"}
+          title={
+            isDeleteFailed
+              ? "삭제 실패로 멈춘 항목 강제 제거"
+              : job.phase === "failed"
+              ? "삭제"
+              : "작업 취소 및 정리"
+          }
           className="p-1 rounded-full hover:bg-black/15 cursor-pointer disabled:opacity-40 shrink-0"
-          style={{ color: "var(--text-faint)" }}
+          style={{ color: isDeleteFailed ? "var(--warn-fg)" : "var(--text-faint)" }}
         >
           <X className="w-3 h-3" />
         </button>

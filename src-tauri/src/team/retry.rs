@@ -8,7 +8,7 @@ use tauri::AppHandle;
 #[cfg(not(test))]
 use tracing::{info, warn};
 
-use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
+use crate::team::jobs::{can_start_job, AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 use crate::team::rate_limit::is_rate_limit_error_text;
@@ -120,6 +120,35 @@ pub fn next_due_retry_delay_ms(jobs: &[AutoReviewJob], now_ms: i64) -> Option<u6
     earliest_due.map(|due| due.saturating_sub(now_ms).max(0) as u64)
 }
 
+/// Compute how many milliseconds until the earliest launchable `Queued` job (either immediate
+/// `next_retry_ms == None` or backoff-deferred `next_retry_ms == Some(due)`) can be dispatched
+/// under `(global_cap, per_project_cap)`. Returns `Some(0)` if an immediate or expired queued job
+/// has free capacity now, or `None` when no queued job can make progress (0% CPU sleep).
+pub fn next_due_queued_delay_ms(
+    jobs: &[AutoReviewJob],
+    now_ms: i64,
+    global_cap: u32,
+    per_project_cap: u32,
+) -> Option<u64> {
+    let mut earliest_due: Option<i64> = None;
+    for j in jobs {
+        if j.phase != AutoReviewJobPhase::Queued {
+            continue;
+        }
+        if !can_start_job(jobs, &j.project_id, global_cap, per_project_cap) {
+            continue;
+        }
+        let Some(due_ms) = j.next_retry_ms else {
+            return Some(0);
+        };
+        earliest_due = Some(match earliest_due {
+            Some(prev) => prev.min(due_ms),
+            None => due_ms,
+        });
+    }
+    earliest_due.map(|due| due.saturating_sub(now_ms).max(0) as u64)
+}
+
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
     /// On launch / `git fetch` / worktree failure, automatically schedule a backoff retry
@@ -150,8 +179,33 @@ impl AutoReviewOrchestrator {
                 ));
                 deferred.updated_ms = now_ms;
 
-                if let Ok(mut guard) = self.jobs.lock() {
-                    guard.upsert(deferred);
+                let committed = if let Ok(mut guard) = self.jobs.lock() {
+                    let still_active = guard
+                        .find(&job.request_id)
+                        .map(|cur| {
+                            matches!(
+                                cur.phase,
+                                AutoReviewJobPhase::CreatingWt | AutoReviewJobPhase::Reviewing
+                            )
+                        })
+                        .unwrap_or(false);
+                    if still_active {
+                        guard.upsert(deferred);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !committed {
+                    info!(
+                        "Skipping transient retry scheduling for PR #{} ({}): job was cancelled or superseded",
+                        job.pr_number, job.request_id
+                    );
+                    self.sync_review_keep_awake();
+                    self.trigger_dispatch_next_queued(app);
+                    return;
                 }
                 warn!(
                     "Auto-review PR #{} ({}) hit transient {} error — scheduling retry {}/{} in {}s: {}",
@@ -383,5 +437,15 @@ mod tests {
 
         let no_deferred = vec![mk_queued_job("j0", None)];
         assert_eq!(next_due_retry_delay_ms(&no_deferred, 50_000), None);
+
+        // `next_due_queued_delay_ms` wakes immediately for `Queued(None)` when capacity is free
+        assert_eq!(next_due_queued_delay_ms(&no_deferred, 50_000, 3, 2), Some(0));
+
+        // When worker cap is already occupied by a `CreatingWt` job, returns None (no spin-loop)
+        let mut creating = mk_queued_job("c0", None);
+        creating.phase = AutoReviewJobPhase::CreatingWt;
+        let capped = vec![creating, mk_queued_job("j0", None)];
+        assert_eq!(next_due_queued_delay_ms(&capped, 50_000, 1, 1), None);
+        assert_eq!(next_due_queued_delay_ms(&capped, 50_000, 2, 2), Some(0));
     }
 }

@@ -1,0 +1,42 @@
+=== Review Request & Auto-Review Reliability Hardening Test Results (2026-12-18) ===
+Plan: docs/review_reliability_hardening_plan_2026-12-18.md
+
+1. Rust Unit & Integration Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (297 passed; 0 failed; 0 ignored)
+   - Dev Check (`cargo check --manifest-path src-tauri/Cargo.toml`): PASS (0 warnings, 0 errors)
+   - Newly Added / Extended Contract Tests:
+     * team::github_api::tests::clear_etags_for_pr_uses_exact_pr_number_boundary_and_syncs_server_clock
+     * team::duplicate_guard::tests::allows_retry_after_failed_tier_upgrade_and_checks_comment_review_tier_tag
+     * team::comment_footer::tests::builds_footer_and_appends_idempotently (verifies <!-- jjdr:review-tier --> tag)
+     * team::jobs::tests::cleaning_up_delete_failed_does_not_permanently_block_newer_rerequest
+     * team::retry::tests::computes_exponential_backoff_delays_and_due_timers (next_due_queued_delay_ms + worker caps)
+     * store::team_settings::tests::receiving_off_to_on_advances_cutoff_to_resume_time (monotonic enabled_since_ms guard)
+     * team::poller_classifier::tests::per_reviewer_effective_sha_gates_sticky_issue_comment_and_new_commit_push
+     * team::completion::tests::matches_github_review_and_issue_comment_evidence_by_timestamp (created_at priority + 30s clock skew)
+
+2. Frontend Unit Tests (`npm run test`)
+   - Result: PASS (78 test files / 377 tests passed; 0 failed)
+   - Newly Added Tests:
+     * src/utils/teamReviews.test.ts: collectCompletedCurrentShaReviewers (excludes "Reviewed older commit")
+     * src/utils/teamReviews.test.ts: extractPrUrlHintFromInput (normalizes protocol-less enterprise PR URLs)
+
+3. Performance Contract Guardrails (`npm run check:perf`)
+   - Result: PASS (6 test files / 46 tests passed)
+   - Zero blur / backdrop-filter / drop-shadow added.
+   - Zero idle-loop spinning (`next_due_queued_delay_ms` respects worker caps; 0% CPU when idle or capped).
+   - Zero uncached sub-resource polling regression (`ManualPrReviewModal` keeps ETag cache; `reconcile_missing_authored_prs` checks 304 sub-resources only for pending Requested assignments within 5m cooldown).
+
+4. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS (422 mapped entries, all sub-maps <= 30 KB; backend_team.md 27.9 KB)
+
+5. Production Frontend Build (`npm run build` -> `tsc && vite build`)
+   - Result: PASS (built in 22.94s, 0 TypeScript errors)
+
+6. 900-Line Source File Audit (`src/` and `src-tauri/src/`)
+   - Result: PASS (0 files > 900 lines; largest file: src/store/useUiStore.ts at 897 lines)
+   - Largest modified files:
+     * src/services/tauriBridge.ts: 892 lines
+     * src/hooks/useHerdrSync.ts: 884 lines
+     * src-tauri/src/team/poller_authored.rs: 882 lines
+     * src-tauri/src/commands/team_author.rs: 872 lines
+     * src-tauri/src/team/poller_classifier_tests.rs: 866 lines

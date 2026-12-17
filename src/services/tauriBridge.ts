@@ -69,8 +69,8 @@ export async function saveUiState(uiState: PersistedUiState): Promise<void> {
   return invoke<void>("save_ui_state", { uiState });
 }
 
-export async function saveSettings(settings: AppSettings): Promise<void> {
-  return invoke<void>("save_settings", { settings });
+export async function saveSettings(settings: AppSettings): Promise<AppSettings> {
+  return invoke<AppSettings>("save_settings", { settings });
 }
 
 export async function updateTraySummary(

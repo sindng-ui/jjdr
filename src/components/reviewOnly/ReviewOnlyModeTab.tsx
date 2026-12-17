@@ -37,8 +37,8 @@ export const ReviewOnlyModeTab = React.memo(function ReviewOnlyModeTab({
         ...latest,
         app_mode: "full",
       };
-      await saveSettings(next);
-      useAppStore.getState().setSettings(next);
+      const saved = await saveSettings(next);
+      useAppStore.getState().setSettings(saved);
       useReviewOnlyUiStore.getState().resetReviewOnlyUi();
       await windowApplyReviewOnlyMode(false, readSavedFullWindowBounds());
       showToast("일반 모드(Full Mission Control)로 전환되었습니다", "success", 2000);

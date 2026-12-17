@@ -115,9 +115,9 @@ export const ReviewOnlySettingsView = React.memo(
           app_mode: "review_only",
           team: normDraft,
         };
-        await saveSettings(nextSettings);
-        useAppStore.getState().setSettings(nextSettings);
-        setDraftTeam(normDraft);
+        const saved = await saveSettings(nextSettings);
+        useAppStore.getState().setSettings(saved);
+        setDraftTeam(normalizeTeamSettings(saved.team));
         showToast("자동 리뷰 설정이 저장되었습니다", "success", 1800);
       } catch (e) {
         showToast(`설정 저장 실패: ${String(e)}`, "error");

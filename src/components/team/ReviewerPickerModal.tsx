@@ -24,10 +24,10 @@ import type {
 } from "../../types/domain";
 import { DEFAULT_REVIEW_MODEL_TIER } from "../../utils/teamSettings";
 import {
+  collectCompletedCurrentShaReviewers,
   formatReviewRequestOutcomeToast,
   mergeAndSortReviewerCandidates,
   normalizeGithubHandle,
-  normalizeRepoKey,
   readFavoriteReviewers,
   readRecentReviewers,
   recordRecentReviewers,
@@ -55,29 +55,12 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   );
   const completedCurrentShaKey = useAppStore((s) => {
     if (!target) return "";
-    const candRepo = normalizeRepoKey(target.candidate.repo_url);
-    const candSha = target.candidate.head_sha.trim().toLowerCase();
-    const matched = s.authoredReviews.find(
-      (r) =>
-        r.request.pr_number === target.candidate.pr_number &&
-        normalizeRepoKey(r.request.repo_url) === candRepo
+    return collectCompletedCurrentShaReviewers(
+      s.authoredReviews,
+      target.candidate.repo_url,
+      target.candidate.pr_number,
+      target.candidate.head_sha
     );
-    if (!matched) return "";
-    const reqSha = matched.request.head_sha.trim().toLowerCase();
-    if (candSha && reqSha && candSha !== reqSha) return "";
-    const ids: string[] = [];
-    for (const a of matched.assignments) {
-      if (
-        a.status === "commented" ||
-        a.status === "approved" ||
-        a.status === "changes_requested"
-      ) {
-        ids.push(a.reviewer_id.toLowerCase());
-      }
-    }
-    if (ids.length === 0) return "";
-    ids.sort();
-    return ids.join(",");
   });
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
 
@@ -296,20 +279,14 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     if (selectedIds.length === 0 || submitting) return;
     setSubmitting(true);
     try {
-      if (isReplaceMode && target.replaceReviewerId) {
-        await cancelAuthoredTeamReview(
-          candidate.repo_url,
-          candidate.pr_number,
-          target.replaceReviewerId
-        ).catch(() => {});
-      }
-
       const reviewerTiersPayload = resolveReviewerTiersPayload(
         selectedIds,
         tierByReviewer,
         defaultTier
       );
 
+      // Submit the replacement reviewer FIRST so a failed/skipped request never orphans
+      // the PR with zero assigned reviewers by prematurely cancelling the existing reviewer.
       const res = await submitTeamReviewRequest({
         project_id: candidate.project_id,
         worktree_path: candidate.worktree_path,
@@ -326,6 +303,19 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
 
       const skipped = res.skipped_reviewers ?? [];
       if (res.reviewers_sent.length > 0) {
+        if (isReplaceMode && target.replaceReviewerId) {
+          const oldNorm = normalizeGithubHandle(target.replaceReviewerId);
+          const sentSame = res.reviewers_sent.some(
+            (id) => normalizeGithubHandle(id) === oldNorm
+          );
+          if (!sentSame) {
+            await cancelAuthoredTeamReview(
+              candidate.repo_url,
+              candidate.pr_number,
+              target.replaceReviewerId
+            ).catch(() => {});
+          }
+        }
         recordRecentReviewers(candidate.repo_url, res.reviewers_sent);
         useUiStore
           .getState()

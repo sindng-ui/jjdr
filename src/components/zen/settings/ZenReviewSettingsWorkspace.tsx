@@ -131,9 +131,9 @@ export const ZenReviewSettingsWorkspace = React.memo(
           ...latestSettings,
           team: mergedTeam,
         };
-        await saveSettings(toSave);
-        useAppStore.getState().setSettings(toSave);
-        setDraft(mergedTeam);
+        const saved = await saveSettings(toSave);
+        useAppStore.getState().setSettings(saved);
+        setDraft(normalizeTeamSettings(saved.team));
         showToast("자동 리뷰 세부 설정이 저장되었습니다", "success", 2000);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);

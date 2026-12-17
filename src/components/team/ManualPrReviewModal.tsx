@@ -16,6 +16,7 @@ import {
 } from "../../services/tauriBridge";
 import type { MyOpenPrItem } from "../../types/domain";
 import { parsePrNumberOrUrl } from "../../utils/zenReviews";
+import { extractPrUrlHintFromInput } from "../../utils/teamReviews";
 
 const REMOTE_ALL_PROJECTS_ID = "__remote__";
 
@@ -54,7 +55,7 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
         if (forceRefresh) {
           setLoadingList(true);
           try {
-            const snap = await pollGithubReviewsNow(true);
+            const snap = await pollGithubReviewsNow(false);
             useAppStore.getState().setTeamSnapshot(snap);
           } catch (err) {
             setListError(String(err));
@@ -157,9 +158,7 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
       showToast("PR 번호(예: 3) 또는 GitHub PR URL을 입력해주세요.", "error");
       return;
     }
-    const urlHint = manualInput.trim().startsWith("http")
-      ? manualInput.trim()
-      : null;
+    const urlHint = extractPrUrlHintFromInput(manualInput);
     void openPickerForPr(prNumber, urlHint);
   };
 

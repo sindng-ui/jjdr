@@ -153,7 +153,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     };
     app.setSettings(nextSettings);
     try {
-      await saveSettings(nextSettings);
+      const saved = await saveSettings(nextSettings);
+      app.setSettings(saved);
       ui.showToast(
         nextPaused
           ? "자동 리뷰 수신 꺼짐 (Receiving OFF · 리뷰 요청만 사용)"

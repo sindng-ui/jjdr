@@ -33,6 +33,7 @@ import { listenTeamWorktreeRemoved } from "../services/tauriTeamBridge";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
+import { useReviewOnlyUiStore } from "../store/reviewOnlyUiStore";
 import type { StateBatchPayload } from "../types/domain";
 import {
   isPermissionApprovalPendingForScope,
@@ -738,8 +739,22 @@ export function useHerdrSync() {
           }
         };
         if (card_key?.startsWith("__auto_review_timeout__:")) {
+          const isReviewOnly =
+            useAppStore.getState().settings.app_mode === "review_only";
           if (ui.autoReviewTimeoutAlerts.length === 0) {
-            if (address) {
+            if (isReviewOnly) {
+              const roUi = useReviewOnlyUiStore.getState();
+              roUi.setReviewOnlySettingsOpen(false);
+              if (address) {
+                const reqId =
+                  useAppStore
+                    .getState()
+                    .autoReviewJobs.find((j) => j.terminal_address === address)
+                    ?.request_id ??
+                  card_key.slice("__auto_review_timeout__:".length);
+                roUi.openReviewTerminal(reqId, address);
+              }
+            } else if (address) {
               if (ui.viewMode !== "radar") ui.setViewMode("radar");
               ui.setSelectedAddress(address);
               ui.setAttachedAddress(address);
@@ -754,7 +769,11 @@ export function useHerdrSync() {
         }
         if (card_key?.startsWith("__review_comment__:")) {
           if (ui.reviewCommentAlerts.length === 0) {
-            ui.openZenReviews();
+            if (useAppStore.getState().settings.app_mode === "review_only") {
+              useReviewOnlyUiStore.getState().setReviewOnlySettingsOpen(false);
+            } else {
+              ui.openZenReviews();
+            }
             expandIfCompanion();
           }
           return;

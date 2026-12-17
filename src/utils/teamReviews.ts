@@ -667,3 +667,54 @@ export function formatReviewRequestOutcomeToast(
     durationMs: 2200,
   };
 }
+
+/**
+ * Returns a stable sorted comma-joined key of lowercase reviewer handles that have already
+ * completed a review on the exact current commit SHA (excluding `"Reviewed older commit"`
+ * assignments whose verdict belonged to a prior commit before a new push).
+ */
+export function collectCompletedCurrentShaReviewers(
+  authoredReviews: readonly ReviewRequestWithAssignments[],
+  repoUrl: string,
+  prNumber: number,
+  headSha: string
+): string {
+  const candRepo = normalizeRepoKey(repoUrl);
+  const candSha = headSha.trim().toLowerCase();
+  const matched = authoredReviews.find(
+    (r) =>
+      r.request.pr_number === prNumber &&
+      normalizeRepoKey(r.request.repo_url) === candRepo
+  );
+  if (!matched) return "";
+  const reqSha = matched.request.head_sha.trim().toLowerCase();
+  if (candSha && reqSha && candSha !== reqSha) return "";
+  const ids: string[] = [];
+  for (const a of matched.assignments) {
+    if (a.detail === "Reviewed older commit") continue;
+    if (
+      a.status === "commented" ||
+      a.status === "approved" ||
+      a.status === "changes_requested"
+    ) {
+      ids.push(a.reviewer_id.toLowerCase());
+    }
+  }
+  if (ids.length === 0) return "";
+  ids.sort();
+  return ids.join(",");
+}
+
+/**
+ * Extract a full PR URL hint from manual PR input, normalizing protocol-less GHE/GitHub URLs
+ * such as `github.corp.com/org/repo/pull/42` into `https://github.corp.com/org/repo/pull/42`.
+ */
+export function extractPrUrlHintFromInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\/[^/\s]+\/[^/\s]+\/pull(?:s)?\/\d+/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return null;
+}

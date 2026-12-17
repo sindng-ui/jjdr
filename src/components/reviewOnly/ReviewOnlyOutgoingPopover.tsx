@@ -166,7 +166,7 @@ export const ReviewOnlyOutgoingPopover = React.memo(
             candidate,
             replaceRequestId: replaceReviewerId ? request.request_id : undefined,
             replaceReviewerId,
-            maxReviewers: 4,
+            maxReviewers: replaceReviewerId ? 1 : 4,
           });
         } catch (err) {
           showToast(`리뷰어 선택 열기 실패: ${String(err)}`, "error", 2800);

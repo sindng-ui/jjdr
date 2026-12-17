@@ -514,6 +514,17 @@ impl AutoReviewOrchestrator {
                             .await;
                         self.hub.notify_gemini_user_prompt_submitted(addr).await;
                         self.hub.notify_codex_user_input(addr).await;
+                        // Give the nudged AI CLI 25s to transition back to `working` and post
+                        // the missing GitHub comment before re-evaluating CommentMissing.
+                        if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+                            if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                                map.clear();
+                            }
+                            map.insert(
+                                job.request_id.clone(),
+                                (Instant::now() + Duration::from_secs(25), 0),
+                            );
+                        }
                         self.diagnostics.record(
                             "monitor",
                             "comment_nudge",
@@ -612,7 +623,9 @@ impl AutoReviewOrchestrator {
         let Some(my_id) = self.resolve_effective_github_id(team).await else {
             return Err("GitHub ID not resolved".to_string());
         };
-        let since_ms = job.created_ms;
+        let since_ms = job
+            .created_ms
+            .saturating_add(self.api.server_clock_offset_ms());
         let mut has_pending_draft = false;
         let mut reviews_err: Option<String> = None;
 
@@ -642,9 +655,9 @@ impl AutoReviewOrchestrator {
             }
         }
 
-        // Use `?since=` filter so even large PRs with 300+ older comments detect freshly posted
-        // review comments in a single GitHub API request.
-        let floor_ms = since_ms.saturating_sub(15_000);
+        // Use `?since=` filter with a generous 120s floor so minor clock skew never clips
+        // newly posted comments while still skipping 300+ older comments in a single request.
+        let floor_ms = since_ms.saturating_sub(120_000);
         let comments_res = if let Some(dt) = chrono::DateTime::<Utc>::from_timestamp_millis(floor_ms)
         {
             let since_rfc = dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -665,8 +678,8 @@ impl AutoReviewOrchestrator {
                         matched: Some(MatchedGhEvidence::IssueComment {
                             id: cmt.id,
                             body: cmt.body.clone().unwrap_or_default(),
-                            timestamp_ms: parse_rfc3339_ms(&cmt.updated_at)
-                                .or_else(|| parse_rfc3339_ms(&cmt.created_at)),
+                            timestamp_ms: parse_rfc3339_ms(&cmt.created_at)
+                                .or_else(|| parse_rfc3339_ms(&cmt.updated_at)),
                         }),
                         has_pending_draft,
                     });

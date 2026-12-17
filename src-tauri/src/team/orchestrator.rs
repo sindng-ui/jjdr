@@ -49,7 +49,7 @@ use crate::team::remotes::match_project_for_repo;
 #[cfg(not(test))]
 use crate::team::rereview::{merge_local_completed_rereview, RereviewAssessment};
 #[cfg(not(test))]
-use crate::team::retry::next_due_retry_delay_ms;
+use crate::team::retry::next_due_queued_delay_ms;
 #[cfg(not(test))]
 use crate::team::stuck_guard::StuckPreviewTracker;
 #[cfg(not(test))]
@@ -264,7 +264,7 @@ impl AutoReviewOrchestrator {
             tauri::async_runtime::spawn(async move {
                 loop {
                     let now_ms = Utc::now().timestamp_millis();
-                    let (has_reviewing, retry_wait_ms) = orch
+                    let (has_reviewing, has_queued) = orch
                         .jobs
                         .lock()
                         .map(|g| {
@@ -272,25 +272,40 @@ impl AutoReviewOrchestrator {
                                 .jobs()
                                 .iter()
                                 .any(|j| j.phase == AutoReviewJobPhase::Reviewing);
-                            let retry_ms = next_due_retry_delay_ms(g.jobs(), now_ms);
-                            (reviewing, retry_ms)
+                            let queued = g
+                                .jobs()
+                                .iter()
+                                .any(|j| j.phase == AutoReviewJobPhase::Queued);
+                            (reviewing, queued)
                         })
-                        .unwrap_or((false, None));
+                        .unwrap_or((false, false));
                     if !has_reviewing {
+                        if !has_queued {
+                            orch.poll_wakeup.notified().await;
+                            continue;
+                        }
+                        let team = orch.store.get_settings().await.team;
+                        if !team.enabled || team.auto_review_paused {
+                            tokio::select! {
+                                _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+                                _ = orch.poll_wakeup.notified() => {},
+                            }
+                            continue;
+                        }
+                        let retry_wait_ms = orch.jobs.lock().ok().and_then(|g| {
+                            next_due_queued_delay_ms(
+                                g.jobs(),
+                                now_ms,
+                                team.global_max_auto_review_workers,
+                                team.per_project_max_workers,
+                            )
+                        });
                         match retry_wait_ms {
                             None => {
                                 orch.poll_wakeup.notified().await;
                                 continue;
                             }
                             Some(0) => {
-                                let team = orch.store.get_settings().await.team;
-                                if !team.enabled || team.auto_review_paused {
-                                    tokio::select! {
-                                        _ = tokio::time::sleep(Duration::from_secs(30)) => {},
-                                        _ = orch.poll_wakeup.notified() => {},
-                                    }
-                                    continue;
-                                }
                                 orch.trigger_dispatch_next_queued(&app_mon);
                                 tokio::select! {
                                     _ = tokio::time::sleep(Duration::from_secs(2)) => {},

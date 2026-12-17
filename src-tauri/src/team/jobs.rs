@@ -160,9 +160,24 @@ pub fn decide_incoming_job_action(
         match job.phase {
             AutoReviewJobPhase::Queued
             | AutoReviewJobPhase::CreatingWt
-            | AutoReviewJobPhase::Reviewing
-            | AutoReviewJobPhase::CleaningUp => {
+            | AutoReviewJobPhase::Reviewing => {
                 return IncomingJobDecision::SkipActiveOrReady;
+            }
+            AutoReviewJobPhase::CleaningUp => {
+                // Active cleanup blocks duplicate launch, but a stuck `delete_failed` job
+                // (Windows file-lock) must not permanently block newer re-requests for this PR.
+                if job.cleanup_stage.as_deref() != Some("delete_failed") {
+                    return IncomingJobDecision::SkipActiveOrReady;
+                }
+                let job_req_ts = if job.requested_at_ms > 0 {
+                    job.requested_at_ms
+                } else {
+                    job.created_ms
+                };
+                match latest_terminal {
+                    Some((prev_ts, _)) if prev_ts >= job_req_ts => {}
+                    _ => latest_terminal = Some((job_req_ts, job.phase)),
+                }
             }
             AutoReviewJobPhase::ReadyForAck
             | AutoReviewJobPhase::Acked

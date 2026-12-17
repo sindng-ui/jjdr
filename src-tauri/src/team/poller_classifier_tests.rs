@@ -804,3 +804,63 @@ fn same_round_inline_comment_after_changes_requested_without_rerequest_keeps_cha
         ReviewAssignmentStatus::ChangesRequested
     );
 }
+
+#[test]
+fn per_reviewer_effective_sha_gates_sticky_issue_comment_and_new_commit_push() {
+    use crate::team::github_api::GhRestIssueComment;
+
+    let t0_bob_req = parse_rfc3339_ms("2026-12-01T10:00:00Z").unwrap();
+    let t1_bob_cmt = "2026-12-01T10:05:00Z";
+    let t2_cutoff = parse_rfc3339_ms("2026-12-01T10:10:00Z").unwrap();
+    let t3_carol_req = parse_rfc3339_ms("2026-12-01T10:20:00Z").unwrap();
+
+    // 1. Bob requested on sha_v1, then Carol requested later on sha_v2 (marker global sha becomes sha_v2
+    //    while bob's per-reviewer sha remains sha_v1).
+    let body1 = upsert_jjdr_review_marker("PR body", &["bob".into()], "sha_v1", t0_bob_req);
+    let body2 = upsert_jjdr_review_marker(&body1, &["carol".into()], "sha_v2", t3_carol_req);
+
+    let pr = sample_pull(
+        "alice",
+        &["bob", "carol"],
+        "2026-12-01T10:20:00Z",
+        "sha_v2",
+        Some(body2),
+    );
+    let comments = vec![GhRestIssueComment {
+        id: 21,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        body: Some("Reviewed sha_v1".into()),
+        created_at: t1_bob_cmt.into(),
+        updated_at: t1_bob_cmt.into(),
+    }];
+
+    // Outgoing: bob's sha_v1 issue comment must NOT stay sticky as Commented on sha_v2
+    // while bob is still in requested_reviewers.
+    let outgoing =
+        build_authored_review_entry_with_comments("github.corp.com/org/app", &pr, &[], &comments);
+    let bob_assign = outgoing
+        .assignments
+        .iter()
+        .find(|a| a.reviewer_id == "bob")
+        .expect("bob assignment");
+    assert_eq!(bob_assign.status, ReviewAssignmentStatus::Requested);
+
+    // Incoming: bob's effective_sha_for("bob") == sha_v1 != sha_v2, so new commit push after cutoff
+    // qualifies bob for auto-review even though global marker.sha == sha_v2!
+    let bob_incoming = extract_incoming_request_for_me(
+        "github.corp.com/org/app",
+        &pr,
+        "bob",
+        t3_carol_req + 5_000,
+        Some(t2_cutoff),
+        false,
+    );
+    assert!(
+        bob_incoming.is_some(),
+        "Expected bob to receive incoming auto-review for new commit sha_v2"
+    );
+}

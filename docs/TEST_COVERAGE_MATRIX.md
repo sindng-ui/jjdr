@@ -3,10 +3,10 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-18)**:
-> - `npm run test` (Vitest): **78 files / 375 passed**
+> - `npm run test` (Vitest): **78 files / 377 passed**
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
 > - `npm run check:map` (`APP_MAP` 무결성): **422 entries PASS**
-> - `cargo test` (Rust 백엔드): **291 passed**
+> - `cargo test` (Rust 백엔드): **297 passed**
 
 ---
 

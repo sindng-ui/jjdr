@@ -469,3 +469,49 @@ fn pick_next_queued_job_at_defers_backoff_jobs_until_due_time_and_allows_others(
         Some("j-deferred")
     );
 }
+
+#[test]
+fn cleaning_up_delete_failed_does_not_permanently_block_newer_rerequest() {
+    let mut active_cleanup = mk_job("c-active", "p1", 50, "sha1", AutoReviewJobPhase::CleaningUp, 1_000);
+    active_cleanup.requested_at_ms = 1_000;
+    active_cleanup.cleanup_stage = Some("stopping_session".to_string());
+    assert_eq!(
+        decide_incoming_job_action(
+            &[active_cleanup],
+            "github.corp.com/team/jjdr",
+            50,
+            "sha1",
+            5_000,
+            ReviewModelTier::Medium,
+        ),
+        IncomingJobDecision::SkipActiveOrReady
+    );
+
+    let mut stuck_delete = mk_job("c-stuck", "p1", 50, "sha1", AutoReviewJobPhase::CleaningUp, 1_000);
+    stuck_delete.requested_at_ms = 1_000;
+    stuck_delete.cleanup_stage = Some("delete_failed".to_string());
+    assert_eq!(
+        decide_incoming_job_action(
+            &[stuck_delete.clone()],
+            "github.corp.com/team/jjdr",
+            50,
+            "sha1",
+            1_000,
+            ReviewModelTier::Medium,
+        ),
+        IncomingJobDecision::SkipAlreadyHandled
+    );
+    assert_eq!(
+        decide_incoming_job_action(
+            &[stuck_delete],
+            "github.corp.com/team/jjdr",
+            50,
+            "sha1",
+            5_000,
+            ReviewModelTier::Medium,
+        ),
+        IncomingJobDecision::AcceptSameShaRerequest {
+            prior_phase: AutoReviewJobPhase::CleaningUp
+        }
+    );
+}

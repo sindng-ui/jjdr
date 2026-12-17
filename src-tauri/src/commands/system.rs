@@ -65,23 +65,40 @@ pub async fn save_ui_state(
 
 #[tauri::command]
 pub async fn save_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     mut settings: AppSettings,
-) -> Result<(), String> {
+) -> Result<AppSettings, String> {
     let prev_team = state.store.get_settings().await.team;
     let newly_enabled = crate::store::team_settings::apply_receiving_cutoff_transition(
         &prev_team,
         &mut settings.team,
         chrono::Utc::now().timestamp_millis(),
     );
+    let host_or_id_changed = prev_team.github_host_override.trim()
+        != settings.team.github_host_override.trim()
+        || prev_team.github_id_override.trim() != settings.team.github_id_override.trim();
+    let resumed_or_cap_increased = newly_enabled
+        || (prev_team.auto_review_paused && !settings.team.auto_review_paused)
+        || settings.team.global_max_auto_review_workers > prev_team.global_max_auto_review_workers
+        || settings.team.per_project_max_workers > prev_team.per_project_max_workers;
 
     let symbol_enabled = settings.symbol_index_enabled;
+    let saved = settings.clone();
     state.store.save_settings(&state.herdr, settings).await;
     if !symbol_enabled {
         state.symbol_index.clear_cache(false).await;
     }
-    state.team_poller.notify_wakeup(newly_enabled);
-    Ok(())
+    if host_or_id_changed {
+        state.team_poller.reset_identity_and_discovery_caches().await;
+    }
+    state
+        .team_poller
+        .notify_wakeup(newly_enabled || host_or_id_changed);
+    if saved.team.enabled && !saved.team.auto_review_paused && resumed_or_cap_increased {
+        state.auto_review.trigger_dispatch_next_queued(&app);
+    }
+    Ok(saved)
 }
 
 #[tauri::command]

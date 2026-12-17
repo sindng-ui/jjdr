@@ -67,6 +67,7 @@ pub async fn poll_github_reviews_now(
     if clear_etags.unwrap_or(false) {
         state.team_poller.api().clear_etag_cache();
     }
+    state.team_poller.reset_manual_sync_cooldowns();
     if team.enabled {
         let _ = state
             .team_poller

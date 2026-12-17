@@ -120,7 +120,8 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
     };
     app.setSettings(nextSettings);
     try {
-      await saveSettings(nextSettings);
+      const saved = await saveSettings(nextSettings);
+      app.setSettings(saved);
       showToast(
         nextPaused
           ? "수신 OFF (리뷰 요청만 사용)"

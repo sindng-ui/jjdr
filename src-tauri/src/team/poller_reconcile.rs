@@ -18,6 +18,9 @@ use crate::team::authored_tracker::TrackedAuthoredPr;
 #[cfg(not(test))]
 use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
 #[cfg(not(test))]
+#[cfg(not(test))]
+use crate::team::github_api::parse_rfc3339_ms;
+#[cfg(not(test))]
 use crate::team::github_api::{EtagFetch, GhRestIssueComment, GhRestPull, GhRestReview};
 use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred_github_host};
 #[cfg(not(test))]
@@ -111,6 +114,34 @@ impl GithubReviewPoller {
         if let Ok(mut guard) = self.authored_tracker.lock() {
             guard.untrack(repo_url, pr_number);
         }
+    }
+
+    /// Reset sub-resource and discovery cooldowns for an explicit user-triggered `[Sync]`
+    /// without clearing ETag caches (still gets 304 Not Modified when nothing changed).
+    pub fn reset_manual_sync_cooldowns(&self) {
+        #[cfg(not(test))]
+        {
+            if let Ok(mut g) = self.last_outgoing_sub_check.lock() {
+                g.clear();
+            }
+            if let Ok(mut g) = self.last_missing_reconcile.lock() {
+                g.clear();
+            }
+        }
+        if let Ok(mut d) = self.discovery.lock() {
+            d.reset_cooldown();
+        }
+    }
+
+    /// Clear cached GitHub identity, discovered repo cache, and ETags when the user changes
+    /// `github_host_override` or `github_id_override` so polling immediately targets the new host/ID.
+    pub async fn reset_identity_and_discovery_caches(&self) {
+        *self.detected_github_id.write().await = None;
+        if let Ok(mut d) = self.discovery.lock() {
+            d.clear();
+        }
+        self.api.clear_etag_cache();
+        self.reset_manual_sync_cooldowns();
     }
 
     /// Return any cached PR reviews and issue comments so optimistic updates preserve existing
@@ -278,6 +309,7 @@ impl GithubReviewPoller {
             return;
         }
         let mut seeded_count = 0usize;
+        let cutoff_server_ms = cutoff_ms.saturating_add(self.api.server_clock_offset_ms());
         for pr in pulls {
             let requested_me = pr.requested_reviewers.iter().any(|u| {
                 normalize_github_id(&u.login).as_deref() == Some(github_id)
@@ -285,13 +317,26 @@ impl GithubReviewPoller {
             if !requested_me {
                 continue;
             }
-            let is_clearly_post_enable = pr
+            // Only PRs already carrying a jjdr marker for this reviewer at seed time need
+            // baseline gating; non-jjdr PRs are ignored by extract_incoming_request_for_me
+            // and must not poison baseline if a teammate sends a jjdr request shortly after enable.
+            let Some(marker) = pr
                 .body
                 .as_deref()
                 .and_then(parse_jjdr_review_marker)
-                .map(|m| m.effective_ts_for(github_id) > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS)
-                .unwrap_or(false);
-            if !is_clearly_post_enable {
+                .filter(|m| m.includes_reviewer(github_id))
+            else {
+                continue;
+            };
+            let eff_ts = marker.effective_ts_for(github_id);
+            let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+            let is_post_enable = eff_ts > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS
+                || (eff_ts >= cutoff_ms
+                    && (pr_updated_ms == 0
+                        || pr_updated_ms >= cutoff_server_ms.saturating_sub(1_000)))
+                || (eff_ts >= cutoff_ms - BASELINE_CLOCK_SKEW_GRACE_MS
+                    && pr_updated_ms >= cutoff_server_ms);
+            if !is_post_enable {
                 bl.record_skipped(repo_url, pr.number, &pr.head.sha);
                 seeded_count += 1;
             }
@@ -529,6 +574,43 @@ impl GithubReviewPoller {
             match fetch_res {
                 Ok(EtagFetch::NotModified) => {
                     if let Some(prev) = prev_authored_map.get(&key) {
+                        // A reviewer posting via `gh pr comment` may leave `/pulls/{n}` ETag
+                        // unchanged (304). Still re-check sub-resources once per 5m cooldown
+                        // whenever any reviewer assignment is still `Requested`.
+                        let has_pending = prev.assignments.iter().any(|a| {
+                            a.status == crate::team::types::ReviewAssignmentStatus::Requested
+                        });
+                        if has_pending {
+                            let cached_pr = self
+                                .pulls_by_repo
+                                .read()
+                                .await
+                                .get(&cand_repo)
+                                .and_then(|list| list.iter().find(|p| p.number == cand_pr).cloned());
+                            let pr_for_eval = match cached_pr {
+                                Some(p) => Some(p),
+                                None => self.api.fetch_pr_detail(&cand_repo, cand_pr).await.ok(),
+                            };
+                            if let Some(pr_detail) = pr_for_eval {
+                                let tracked_opt = tracked_authored_map.get(&key);
+                                if let Some(entry) = self
+                                    .evaluate_outgoing_pr(
+                                        &cand_repo,
+                                        &pr_detail,
+                                        tracked_opt,
+                                        true,
+                                        false,
+                                        now_ms,
+                                        prev_authored_map,
+                                    )
+                                    .await
+                                {
+                                    seen_authored_prs.insert(key);
+                                    next_authored.push(entry);
+                                    continue;
+                                }
+                            }
+                        }
                         seen_authored_prs.insert(key);
                         next_authored.push(prev.clone());
                     }

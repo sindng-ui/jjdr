@@ -7,6 +7,59 @@ use crate::team::github_api_types::{
 use crate::team::types::{normalize_github_id, split_normalized_repo, GithubTestResult};
 
 impl GithubApiClient {
+    /// Execute a GitHub/GHE write request with automatic 1-time HTTP 401 token refresh
+    /// (`invalidate_token` + retry), server clock sync, and 403/429 rate-limit circuit breaker updates.
+    async fn send_mutation_json(
+        &self,
+        host: &str,
+        method: reqwest::Method,
+        url: &str,
+        payload: &serde_json::Value,
+        action_label: &str,
+    ) -> Result<(), String> {
+        for attempt in 0..2 {
+            let token = self.resolve_token(host).await?;
+            let resp = self
+                .http_client()
+                .request(method.clone(), url)
+                .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .bearer_auth(&token)
+                .json(payload)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to {}: {}", action_label, e))?;
+
+            let headers = resp.headers().clone();
+            self.update_server_clock_from_headers(&headers);
+            self.update_rate_limit_headers(&headers);
+            let status = resp.status();
+
+            if status == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+                self.invalidate_token(host);
+                continue;
+            }
+            if !status.is_success() {
+                let code = status.as_u16();
+                let text = resp.text().await.unwrap_or_default();
+                if let Some(reason) = self.handle_rate_limit_response(code, &headers, &text, false) {
+                    return Err(format!("{} ({})", reason, action_label));
+                }
+                return Err(format!(
+                    "GitHub HTTP {} ({}): {}",
+                    code,
+                    action_label,
+                    text.chars().take(200).collect::<String>()
+                ));
+            }
+            return Ok(());
+        }
+        Err(format!(
+            "GitHub auth failed for {} while {} (check `gh auth login`)",
+            host, action_label
+        ))
+    }
+
     pub async fn request_pr_reviewers(
         &self,
         norm_repo: &str,
@@ -23,28 +76,14 @@ impl GithubApiClient {
             "{}/repos/{}/{}/pulls/{}/requested_reviewers",
             base, owner, repo, pr_number
         );
-        let token = self.resolve_token(&host).await?;
-        let resp = self
-            .http_client()
-            .post(&url)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .bearer_auth(&token)
-            .json(&serde_json::json!({ "reviewers": reviewers }))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to request PR reviewers: {}", e))?;
-
-        self.update_rate_limit_headers(resp.headers());
-        if !resp.status().is_success() {
-            let code = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "GitHub HTTP {}: {}",
-                code,
-                text.chars().take(200).collect::<String>()
-            ));
-        }
+        self.send_mutation_json(
+            &host,
+            reqwest::Method::POST,
+            &url,
+            &serde_json::json!({ "reviewers": reviewers }),
+            "request PR reviewers",
+        )
+        .await?;
         if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
             self.clear_etag_for_url(&pulls_url);
         }
@@ -67,28 +106,14 @@ impl GithubApiClient {
             "{}/repos/{}/{}/pulls/{}/requested_reviewers",
             base, owner, repo, pr_number
         );
-        let token = self.resolve_token(&host).await?;
-        let resp = self
-            .http_client()
-            .delete(&url)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .bearer_auth(&token)
-            .json(&serde_json::json!({ "reviewers": reviewers }))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to remove PR reviewers: {}", e))?;
-
-        self.update_rate_limit_headers(resp.headers());
-        if !resp.status().is_success() {
-            let code = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "GitHub HTTP {}: {}",
-                code,
-                text.chars().take(200).collect::<String>()
-            ));
-        }
+        self.send_mutation_json(
+            &host,
+            reqwest::Method::DELETE,
+            &url,
+            &serde_json::json!({ "reviewers": reviewers }),
+            "remove PR reviewers",
+        )
+        .await?;
         if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
             self.clear_etag_for_url(&pulls_url);
         }
@@ -138,28 +163,14 @@ impl GithubApiClient {
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
         let base = api_base_url_for_host(&host);
         let url = format!("{}/repos/{}/{}/pulls/{}", base, owner, repo, pr_number);
-        let token = self.resolve_token(&host).await?;
-        let resp = self
-            .http_client()
-            .patch(&url)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .bearer_auth(&token)
-            .json(&serde_json::json!({ "body": body }))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to update PR body marker: {}", e))?;
-
-        self.update_rate_limit_headers(resp.headers());
-        if !resp.status().is_success() {
-            let code = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "GitHub HTTP {} updating PR body: {}",
-                code,
-                text.chars().take(180).collect::<String>()
-            ));
-        }
+        self.send_mutation_json(
+            &host,
+            reqwest::Method::PATCH,
+            &url,
+            &serde_json::json!({ "body": body }),
+            "update PR body marker",
+        )
+        .await?;
         if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
             self.clear_etag_for_url(&pulls_url);
         }
@@ -180,30 +191,14 @@ impl GithubApiClient {
             "{}/repos/{}/{}/pulls/{}/reviews/{}",
             base, owner, repo, pr_number, review_id
         );
-        let token = self.resolve_token(&host).await?;
-        let resp = self
-            .http_client()
-            .put(&url)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .bearer_auth(&token)
-            .json(&serde_json::json!({ "body": body }))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to update PR review body: {}", e))?;
-
-        self.update_rate_limit_headers(resp.headers());
-        if !resp.status().is_success() {
-            let code = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "GitHub HTTP {} updating PR review {}: {}",
-                code,
-                review_id,
-                text.chars().take(180).collect::<String>()
-            ));
-        }
-        Ok(())
+        self.send_mutation_json(
+            &host,
+            reqwest::Method::PUT,
+            &url,
+            &serde_json::json!({ "body": body }),
+            &format!("update PR review {}", review_id),
+        )
+        .await
     }
 
     pub async fn update_issue_comment_body(
@@ -219,30 +214,14 @@ impl GithubApiClient {
             "{}/repos/{}/{}/issues/comments/{}",
             base, owner, repo, comment_id
         );
-        let token = self.resolve_token(&host).await?;
-        let resp = self
-            .http_client()
-            .patch(&url)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .bearer_auth(&token)
-            .json(&serde_json::json!({ "body": body }))
-            .send()
-            .await
-            .map_err(|e| format!("Failed to update PR issue comment body: {}", e))?;
-
-        self.update_rate_limit_headers(resp.headers());
-        if !resp.status().is_success() {
-            let code = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(format!(
-                "GitHub HTTP {} updating issue comment {}: {}",
-                code,
-                comment_id,
-                text.chars().take(180).collect::<String>()
-            ));
-        }
-        Ok(())
+        self.send_mutation_json(
+            &host,
+            reqwest::Method::PATCH,
+            &url,
+            &serde_json::json!({ "body": body }),
+            &format!("update issue comment {}", comment_id),
+        )
+        .await
     }
 
     /// 1-click connection diagnostic from Settings modal: checks token + `/user` + rate limit.

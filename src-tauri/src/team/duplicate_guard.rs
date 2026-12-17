@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use crate::store::team_settings::ReviewModelTier;
-use crate::team::comment_footer::{extract_reviewed_sha_from_comment, JJDR_REVIEW_META_MARKER};
+use crate::team::comment_footer::{
+    extract_reviewed_sha_from_comment, extract_reviewed_tier_from_comment, JJDR_REVIEW_META_MARKER,
+};
 use crate::team::github_api::{parse_rfc3339_ms, GhRestIssueComment, GhRestReview};
 use crate::team::marker::JjdrReviewMarker;
 use crate::team::types::normalize_github_id;
@@ -36,6 +38,25 @@ pub fn has_reviewer_completed_sha(
     comments: &[GhRestIssueComment],
     marker: Option<&JjdrReviewMarker>,
 ) -> bool {
+    has_reviewer_completed_sha_for_tier(reviewer_id, live_head_sha, None, reviews, comments, marker)
+}
+
+/// Returns `true` when `reviewer_id` has ALREADY posted a jjdr-requested PR review or comment
+/// for `live_head_sha` (and matching `requested_tier`, when determinable) after the reviewer's
+/// latest request timestamp:
+/// - If a prior comment/review carries `<!-- jjdr:review-tier <tier> -->` that differs from the
+///   requested tier, it NEVER blocks a tier upgrade/change even when the PR body marker was stripped.
+/// - If `marker` already records a newer `reviewer_ts` for `reviewer_id` (e.g. a tier upgrade or
+///   explicit re-request whose prior run failed without posting), any older review/comment predating
+///   `marker_req_ts - 5s` NEVER blocks re-requesting the failed attempt.
+pub fn has_reviewer_completed_sha_for_tier(
+    reviewer_id: &str,
+    live_head_sha: &str,
+    requested_tier: Option<ReviewModelTier>,
+    reviews: &[GhRestReview],
+    comments: &[GhRestIssueComment],
+    marker: Option<&JjdrReviewMarker>,
+) -> bool {
     let Some(target) = normalize_github_id(reviewer_id) else {
         return false;
     };
@@ -48,6 +69,22 @@ pub fn has_reviewer_completed_sha(
     let marker_req_ts = marker_for_reviewer
         .map(|m| m.effective_ts_for(&target))
         .unwrap_or(0);
+    let effective_target_tier =
+        requested_tier.or_else(|| marker_for_reviewer.map(|m| m.effective_tier_for(&target)));
+
+    let tier_matches = |body: &str| -> bool {
+        match (extract_reviewed_tier_from_comment(body), effective_target_tier) {
+            (Some(done_tier), Some(req_tier)) => done_tier == req_tier,
+            _ => true,
+        }
+    };
+    let after_current_marker_req = |activity_ts: i64| -> bool {
+        if marker_for_reviewer.is_none() || marker_req_ts <= 0 {
+            return true;
+        }
+        activity_ts > 0
+            && activity_ts.saturating_add(LEGACY_COMMENT_CLOCK_SKEW_MS) >= marker_req_ts
+    };
 
     // 1 & 2. PR Reviews API
     for rev in reviews {
@@ -63,6 +100,17 @@ pub fn has_reviewer_completed_sha(
             continue;
         }
         let body = rev.body.as_deref().unwrap_or("");
+        if !tier_matches(body) {
+            continue;
+        }
+        let sub_ts = rev
+            .submitted_at
+            .as_deref()
+            .and_then(parse_rfc3339_ms)
+            .unwrap_or(0);
+        if !after_current_marker_req(sub_ts) {
+            continue;
+        }
         if let Some(tag_sha) = extract_reviewed_sha_from_comment(body) {
             if tag_sha.eq_ignore_ascii_case(clean_sha) {
                 return true;
@@ -82,16 +130,7 @@ pub fn has_reviewer_completed_sha(
         // Standard non-jjdr PR review only blocks if jjdr already requested this reviewer
         // and they submitted the review AFTER that request.
         if marker_for_reviewer.is_some() {
-            let sub_ts = rev
-                .submitted_at
-                .as_deref()
-                .and_then(parse_rfc3339_ms)
-                .unwrap_or(0);
-            if marker_req_ts <= 0
-                || (sub_ts > 0 && sub_ts.saturating_add(LEGACY_COMMENT_CLOCK_SKEW_MS) >= marker_req_ts)
-            {
-                return true;
-            }
+            return true;
         }
     }
 
@@ -104,11 +143,17 @@ pub fn has_reviewer_completed_sha(
         if login.as_deref() != Some(target.as_str()) {
             continue;
         }
-        if let Some(tag_sha) = cmt
-            .body
-            .as_deref()
-            .and_then(extract_reviewed_sha_from_comment)
-        {
+        let body = cmt.body.as_deref().unwrap_or("");
+        if !tier_matches(body) {
+            continue;
+        }
+        let ts = parse_rfc3339_ms(&cmt.created_at)
+            .or_else(|| parse_rfc3339_ms(&cmt.updated_at))
+            .unwrap_or(0);
+        if !after_current_marker_req(ts) {
+            continue;
+        }
+        if let Some(tag_sha) = extract_reviewed_sha_from_comment(body) {
             if tag_sha.eq_ignore_ascii_case(clean_sha) {
                 return true;
             }
@@ -128,13 +173,14 @@ pub fn has_reviewer_completed_sha(
                 if login.as_deref() != Some(target.as_str()) {
                     continue;
                 }
-                if cmt.body.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                let body = cmt.body.as_deref().unwrap_or("");
+                if body.trim().is_empty() || !tier_matches(body) {
                     continue;
                 }
                 let ts = parse_rfc3339_ms(&cmt.created_at)
                     .or_else(|| parse_rfc3339_ms(&cmt.updated_at))
                     .unwrap_or(0);
-                if ts > 0 && ts.saturating_add(LEGACY_COMMENT_CLOCK_SKEW_MS) >= marker_req_ts {
+                if after_current_marker_req(ts) {
                     return true;
                 }
             }
@@ -180,7 +226,14 @@ pub fn partition_reviewers_for_request(
         };
 
         if !tier_changed
-            && has_reviewer_completed_sha(&norm, live_head_sha, reviews, comments, existing_marker)
+            && has_reviewer_completed_sha_for_tier(
+                &norm,
+                live_head_sha,
+                requested_tier,
+                reviews,
+                comments,
+                existing_marker,
+            )
         {
             skipped_already_reviewed.push(norm);
         } else {
@@ -355,5 +408,67 @@ mod tests {
         // bob commented after marker_ts on sha_v1 -> skipped; erin's review was DISMISSED -> allowed
         assert_eq!(res.allowed, vec!["erin"]);
         assert_eq!(res.skipped_already_reviewed, vec!["bob"]);
+    }
+
+    #[test]
+    fn allows_retry_after_failed_tier_upgrade_and_checks_comment_review_tier_tag() {
+        // 1. Medium completed at T1, upgraded to High at T2 > T1, High run failed (no comment after T2).
+        //    Re-requesting High at T3 MUST be allowed (older Medium review must NOT block).
+        let t1_review = mk_review("bob", "COMMENTED", Some("sha_v1")); // 2026-12-18T01:00:00Z
+        let t2_ms = parse_rfc3339_ms("2026-12-18T02:00:00Z").unwrap();
+        let mut high_tiers = BTreeMap::new();
+        high_tiers.insert("bob".into(), ReviewModelTier::High);
+        let body_after_upgrade = upsert_jjdr_review_marker_with_tiers(
+            "PR body",
+            &["bob".into()],
+            Some(&high_tiers),
+            "sha_v1",
+            t2_ms,
+        );
+        let marker_high = parse_jjdr_review_marker(&body_after_upgrade).unwrap();
+
+        let retry_high = partition_reviewers_for_request(
+            &["bob".into()],
+            "sha_v1",
+            Some(&marker_high),
+            Some(&high_tiers),
+            &[t1_review],
+            &[],
+        );
+        assert_eq!(retry_high.allowed, vec!["bob"]);
+        assert!(retry_high.skipped_already_reviewed.is_empty());
+
+        // 2. Even if the PR body marker was manually stripped, `<!-- jjdr:review-tier medium -->`
+        //    inside the review comment blocks duplicate Medium requests while allowing High upgrade.
+        let tagged_comment = mk_comment(
+            "carol",
+            "Review done\n<!-- jjdr:review-meta -->\n<!-- jjdr:review-sha sha_v1 -->\n<!-- jjdr:review-tier medium -->",
+            "2026-12-18T01:05:00Z",
+        );
+        let mut req_med = BTreeMap::new();
+        req_med.insert("carol".into(), ReviewModelTier::Medium);
+        let med_blocked = partition_reviewers_for_request(
+            &["carol".into()],
+            "sha_v1",
+            None,
+            Some(&req_med),
+            &[],
+            std::slice::from_ref(&tagged_comment),
+        );
+        assert!(med_blocked.allowed.is_empty());
+        assert_eq!(med_blocked.skipped_already_reviewed, vec!["carol"]);
+
+        let mut req_high = BTreeMap::new();
+        req_high.insert("carol".into(), ReviewModelTier::High);
+        let high_allowed = partition_reviewers_for_request(
+            &["carol".into()],
+            "sha_v1",
+            None,
+            Some(&req_high),
+            &[],
+            &[tagged_comment],
+        );
+        assert_eq!(high_allowed.allowed, vec!["carol"]);
+        assert!(high_allowed.skipped_already_reviewed.is_empty());
     }
 }

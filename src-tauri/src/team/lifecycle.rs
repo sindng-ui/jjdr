@@ -125,6 +125,47 @@ impl AutoReviewOrchestrator {
             // while a strictly newer author re-request automatically unblocks.
             let dismiss_ts = job.requested_at_ms.max(job.created_ms);
             self.mark_sha_dismissed(&job.repo_url, job.pr_number, &job.head_sha, dismiss_ts);
+
+            // Allow the user to force-dismiss a job stuck in `CleaningUp(delete_failed)`
+            // while kicking off one more best-effort background worktree removal.
+            if job.phase == AutoReviewJobPhase::CleaningUp
+                && job.cleanup_stage.as_deref() == Some("delete_failed")
+            {
+                if let Some(wt_path) = job.cleanup_worktree_path.clone() {
+                    let repo_path = job.repo_path.clone();
+                    let is_remote = job.project_id.starts_with("remote:");
+                    let project_id = job.project_id.clone();
+                    let app_bg = app.clone();
+                    let orch_bg = Arc::clone(self);
+                    tauri::async_runtime::spawn(async move {
+                        let ok = if is_remote {
+                            remove_repoless_workspace(&repo_path, &wt_path).await.is_ok()
+                        } else {
+                            remove_worktree(&repo_path, &wt_path, None, true, false)
+                                .await
+                                .is_ok()
+                        };
+                        if ok {
+                            orch_bg.save_worktree_meta(normalize_path(&wt_path), None).await;
+                            let _ = app_bg.emit_to(
+                                "main",
+                                "jjdr:team-worktree-removed",
+                                TeamWorktreeRemovedEvent {
+                                    project_id,
+                                    worktree_path: wt_path,
+                                },
+                            );
+                        }
+                    });
+                }
+                if let Ok(mut guard) = self.jobs.lock() {
+                    guard.remove(request_id);
+                }
+                self.sync_review_keep_awake();
+                self.emit_jobs(app);
+                self.trigger_dispatch_next_queued(app);
+                return;
+            }
         }
         let is_history_dismiss = matches!(
             existing.as_ref().map(|j| j.phase),
@@ -631,8 +672,33 @@ impl AutoReviewOrchestrator {
         }
         failed.last_error = Some(err);
         failed.updated_ms = Utc::now().timestamp_millis();
-        if let Ok(mut guard) = self.jobs.lock() {
-            guard.upsert(failed);
+        let committed = if let Ok(mut guard) = self.jobs.lock() {
+            let can_fail = guard
+                .find(&job.request_id)
+                .map(|cur| {
+                    !matches!(
+                        cur.phase,
+                        AutoReviewJobPhase::CleaningUp | AutoReviewJobPhase::Acked
+                    )
+                })
+                .unwrap_or(false);
+            if can_fail {
+                guard.upsert(failed);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !committed {
+            info!(
+                "Skipping fail transition for PR #{} ({}): job was already cancelled or acked",
+                job.pr_number, job.request_id
+            );
+            self.sync_review_keep_awake();
+            self.trigger_dispatch_next_queued(app);
+            return;
         }
         self.sync_review_keep_awake();
         self.emit_jobs(app);

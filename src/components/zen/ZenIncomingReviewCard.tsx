@@ -104,6 +104,8 @@ export const ZenIncomingReviewCard = React.memo(
       job.phase === "queued" &&
       typeof job.next_retry_ms === "number" &&
       job.next_retry_ms > 0;
+    const isDeleteFailed =
+      job.phase === "cleaning_up" && job.cleanup_stage === "delete_failed";
     const meta = isRetryDeferred
       ? {
           label: `Retry ${job.retry_count ?? 1}/3`,
@@ -111,6 +113,14 @@ export const ZenIncomingReviewCard = React.memo(
           border: "var(--warn-border)",
           fg: "var(--warn-fg)",
           pulse: true,
+        }
+      : isDeleteFailed
+      ? {
+          label: "Delete Failed",
+          bg: "var(--warn-soft)",
+          border: "var(--warn-border)",
+          fg: "var(--warn-fg)",
+          pulse: false,
         }
       : PHASE_META[job.phase] ?? PHASE_META.queued;
     const canRerunAsRereview =
@@ -308,6 +318,17 @@ export const ZenIncomingReviewCard = React.memo(
                 {job.last_error}
               </div>
             )}
+            {isDeleteFailed && (
+              <div
+                className="mt-1.5 text-[11px] font-mono-code px-2.5 py-1 rounded-lg"
+                style={{
+                  background: "var(--warn-soft)",
+                  color: "var(--warn-fg)",
+                }}
+              >
+                워크트리 삭제 실패(파일 잠금) — 주기적으로 자동 재시도되며, 강제 제거할 수 있습니다.
+              </div>
+            )}
           </div>
 
           {job.pr_url && (
@@ -406,13 +427,16 @@ export const ZenIncomingReviewCard = React.memo(
             job.phase === "reviewing" ||
             job.phase === "creating_wt" ||
             job.phase === "failed" ||
-            job.phase === "acked") && (
+            job.phase === "acked" ||
+            isDeleteFailed) && (
             <button
               type="button"
               disabled={isBusy}
               onClick={() => onCancel(job)}
               title={
-                job.phase === "acked" || job.phase === "failed"
+                isDeleteFailed
+                  ? "삭제 실패로 멈춘 정리 카드를 목록에서 강제 제거합니다"
+                  : job.phase === "acked" || job.phase === "failed"
                   ? "완료된 이력 삭제"
                   : "진행 중 리뷰 취소"
               }
@@ -421,12 +445,16 @@ export const ZenIncomingReviewCard = React.memo(
                 color:
                   job.phase === "acked"
                     ? "var(--text-muted)"
+                    : isDeleteFailed
+                    ? "var(--warn-fg)"
                     : "var(--action-fg)",
               }}
             >
               <X className="w-3 h-3" />
               <span>
-                {job.phase === "acked" || job.phase === "failed"
+                {isDeleteFailed
+                  ? "Force Remove"
+                  : job.phase === "acked" || job.phase === "failed"
                   ? "Delete"
                   : "Cancel"}
               </span>

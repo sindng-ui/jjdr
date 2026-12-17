@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  collectCompletedCurrentShaReviewers,
   detectPrCreatedSignal,
+  extractPrUrlHintFromInput,
   findAuthoredReviewForCard,
   formatAssignmentChip,
   formatCompletionEvidenceBadge,
@@ -295,5 +297,73 @@ describe("teamReviews utilities", () => {
     expect(allSent.tone).toBe("success");
     expect(allSent.message).toContain("PR #42");
     expect(allSent.message).not.toContain("스킵");
+  });
+
+  it("collects only current-SHA completed reviewers and excludes older-commit verdicts", () => {
+    const authored: ReviewRequestWithAssignments[] = [
+      {
+        request: {
+          request_id: "r1",
+          repo_url: "github.corp.com/org/app",
+          pr_number: 77,
+          pr_url: "https://github.corp.com/org/app/pull/77",
+          pr_title: "Fix",
+          base_branch: "main",
+          head_branch: "feat/fix",
+          head_sha: "sha_new",
+          author_id: "alice",
+          created_ms: 1000,
+          updated_ms: 2000,
+        },
+        assignments: [
+          {
+            request_id: "r1",
+            reviewer_id: "bob",
+            status: "commented",
+            updated_ms: 1500,
+            detail: "Reviewed older commit",
+          },
+          {
+            request_id: "r1",
+            reviewer_id: "carol",
+            status: "approved",
+            updated_ms: 1900,
+          },
+          {
+            request_id: "r1",
+            reviewer_id: "dave",
+            status: "requested",
+            updated_ms: 1950,
+          },
+        ],
+      },
+    ];
+    expect(
+      collectCompletedCurrentShaReviewers(
+        authored,
+        "https://github.corp.com/org/app.git",
+        77,
+        "sha_new"
+      )
+    ).toBe("carol");
+    expect(
+      collectCompletedCurrentShaReviewers(
+        authored,
+        "github.corp.com/org/app",
+        77,
+        "sha_newer_not_polled_yet"
+      )
+    ).toBe("");
+  });
+
+  it("extracts full PR URL hints including protocol-less enterprise URLs", () => {
+    expect(
+      extractPrUrlHintFromInput("https://github.com/org/repo/pull/12")
+    ).toBe("https://github.com/org/repo/pull/12");
+    expect(
+      extractPrUrlHintFromInput("github.sec.samsung.net/mobile/jjdr/pull/343")
+    ).toBe("https://github.sec.samsung.net/mobile/jjdr/pull/343");
+    expect(extractPrUrlHintFromInput("343")).toBeNull();
+    expect(extractPrUrlHintFromInput("#343")).toBeNull();
   });
 });

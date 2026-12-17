@@ -10,10 +10,12 @@ use chrono::Utc;
 #[cfg(not(test))]
 use tauri::{AppHandle, Emitter};
 #[cfg(not(test))]
-use tracing::info;
+use tracing::{info, warn};
 
 #[cfg(not(test))]
-use crate::git::repoless_worktree::{remove_repoless_workspace, review_worktrees_root};
+use crate::git::repoless_worktree::{
+    prune_managed_bare_repos, remove_repoless_workspace, review_worktrees_root,
+};
 #[cfg(not(test))]
 use crate::git::worktree::{
     is_auto_review_worktree_dir, list_worktree_paths_only, normalize_path,
@@ -32,6 +34,25 @@ use crate::team::report_archive::prune_orphan_archived_reports;
 impl AutoReviewOrchestrator {
     /// Crash/reboot reconciliation: local journal + herdr-core live sessions + disk report.
     pub(crate) async fn reconcile_on_startup(self: &Arc<Self>, app: &AppHandle) {
+        // Wait up to 20s for herdr-core RPC connection and sync live terminals BEFORE deciding
+        // whether any persisted `Reviewing` job lost its terminal (prevents duplicate launches
+        // or premature aborts of live `outlive_parent` sessions on slow startups).
+        let mut herdr_connected = self.herdr.is_connected().await;
+        if !herdr_connected {
+            for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if self.herdr.is_connected().await {
+                    herdr_connected = true;
+                    break;
+                }
+            }
+        }
+        if herdr_connected {
+            self.hub.sync_terminals_now(&self.herdr).await;
+        } else {
+            warn!("herdr-core still disconnected after 20s startup grace; deferring destructive live-session recovery");
+        }
+
         let jobs_snapshot = self.list_jobs();
         let live_addrs: HashSet<String> = {
             let map = self.hub.terminals.read().await;
@@ -132,6 +153,9 @@ impl AutoReviewOrchestrator {
                     }
                 }
                 StartupReconcileAction::ResumeReview => {
+                    if !herdr_connected {
+                        continue;
+                    }
                     let mut resumed = job.clone();
                     resumed.resume_attempts += 1;
                     resumed.terminal_address = None;
@@ -147,8 +171,15 @@ impl AutoReviewOrchestrator {
                     .await;
                 }
                 StartupReconcileAction::RecreateAndStart => {
+                    if !herdr_connected {
+                        continue;
+                    }
                     if let Some(ref wt) = job.worktree_path {
-                        let _ = remove_worktree(&job.repo_path, wt, None, true, false).await;
+                        if job.project_id.starts_with("remote:") {
+                            let _ = remove_repoless_workspace(&job.repo_path, wt).await;
+                        } else {
+                            let _ = remove_worktree(&job.repo_path, wt, None, true, false).await;
+                        }
                     }
                     let mut reset = job.clone();
                     reset.resume_attempts += 1;
@@ -165,12 +196,21 @@ impl AutoReviewOrchestrator {
                     )
                     .await;
                 }
-                StartupReconcileAction::AbortAndCleanup
-                | StartupReconcileAction::AbortExpiredAfterOffline => {
+                StartupReconcileAction::AbortAndCleanup => {
+                    self.abort_and_cleanup_job(app, &job.request_id, false)
+                        .await;
+                }
+                StartupReconcileAction::AbortExpiredAfterOffline => {
+                    if !herdr_connected {
+                        continue;
+                    }
                     self.abort_and_cleanup_job(app, &job.request_id, false)
                         .await;
                 }
                 StartupReconcileAction::MarkResumeLimitFailed => {
+                    if !herdr_connected {
+                        continue;
+                    }
                     self.fail_job(
                         app,
                         job,
@@ -217,6 +257,63 @@ impl AutoReviewOrchestrator {
         app: &AppHandle,
         min_age_secs: u64,
     ) {
+        // First retry any jobs stuck in `delete_failed` (e.g. released Windows file locks)
+        // so neither `CleaningUp` cards nor stale Acked/Failed worktrees linger until app reboot.
+        let mut retried_jobs_changed = false;
+        let stuck_deletes: Vec<(String, String, String, String)> = self
+            .list_jobs()
+            .into_iter()
+            .filter_map(|j| {
+                if j.cleanup_stage.as_deref() == Some("delete_failed") {
+                    j.cleanup_worktree_path.map(|wt| {
+                        (j.request_id, j.project_id, j.repo_path, wt)
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (req_id, project_id, repo_path, stale_wt) in stuck_deletes {
+            let wt_obj = std::path::Path::new(&stale_wt);
+            let wt_exists = tokio::fs::try_exists(wt_obj).await.unwrap_or(false);
+            let has_git = tokio::fs::try_exists(wt_obj.join(".git"))
+                .await
+                .unwrap_or(false);
+            let res = if !wt_exists {
+                Ok(())
+            } else if project_id.starts_with("remote:") || !has_git {
+                remove_repoless_workspace(&repo_path, &stale_wt).await
+            } else {
+                remove_worktree(&repo_path, &stale_wt, None, true, false).await
+            };
+            if res.is_ok() {
+                self.save_worktree_meta(normalize_path(&stale_wt), None).await;
+                if let Ok(mut g) = self.jobs.lock() {
+                    if let Some(mut updated) = g.find(&req_id).cloned() {
+                        if updated.phase == AutoReviewJobPhase::CleaningUp {
+                            g.remove(&req_id);
+                        } else {
+                            updated.cleanup_stage = None;
+                            updated.cleanup_worktree_path = None;
+                            g.upsert(updated);
+                        }
+                        retried_jobs_changed = true;
+                    }
+                }
+                let _ = app.emit_to(
+                    "main",
+                    "jjdr:team-worktree-removed",
+                    crate::team::lifecycle::TeamWorktreeRemovedEvent {
+                        project_id,
+                        worktree_path: stale_wt,
+                    },
+                );
+            }
+        }
+        if retried_jobs_changed {
+            self.emit_jobs(app);
+        }
+
         let mut tracked_paths: HashSet<String> = HashSet::new();
         for j in self.list_jobs() {
             if let Some(p) = j.worktree_path {
@@ -299,7 +396,8 @@ impl AutoReviewOrchestrator {
                 cleaned_any = true;
             }
         }
-        if cleaned_any {
+        prune_managed_bare_repos(&self.config_dir).await;
+        if cleaned_any || retried_jobs_changed {
             let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
         }
     }

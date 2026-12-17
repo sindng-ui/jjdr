@@ -29,6 +29,7 @@ pub struct GithubApiClient {
     rate_limit: RwLock<RateLimitInfo>,
     rate_limit_blocked_until_ms: AtomicI64,
     search_blocked_until_ms: AtomicI64,
+    server_clock_offset_ms: AtomicI64,
     etag_hits: AtomicU64,
     total_requests: AtomicU64,
 }
@@ -52,8 +53,76 @@ impl GithubApiClient {
             rate_limit: RwLock::new(RateLimitInfo::default()),
             rate_limit_blocked_until_ms: AtomicI64::new(0),
             search_blocked_until_ms: AtomicI64::new(0),
+            server_clock_offset_ms: AtomicI64::new(0),
             etag_hits: AtomicU64::new(0),
             total_requests: AtomicU64::new(0),
+        }
+    }
+
+    /// Estimated `server_now_ms - local_now_ms` derived from recent GitHub HTTP `Date` headers.
+    pub fn server_clock_offset_ms(&self) -> i64 {
+        self.server_clock_offset_ms.load(Ordering::Relaxed)
+    }
+
+    /// Estimated current GitHub server time (epoch ms), compensating for local Windows clock skew.
+    pub fn estimated_server_now_ms(&self) -> i64 {
+        Utc::now()
+            .timestamp_millis()
+            .saturating_add(self.server_clock_offset_ms())
+    }
+
+    pub(crate) fn update_server_clock_from_headers(&self, headers: &reqwest::header::HeaderMap) {
+        let Some(raw_date) = headers
+            .get(reqwest::header::DATE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(raw_date) {
+            let server_ms = dt.timestamp_millis();
+            let local_ms = Utc::now().timestamp_millis();
+            let offset = server_ms.saturating_sub(local_ms);
+            // Ignore absurdly corrupted dates (> 24h drift) to keep timestamps sane.
+            if offset.abs() <= 24 * 60 * 60 * 1_000 {
+                self.server_clock_offset_ms.store(offset, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub(crate) fn handle_rate_limit_response(
+        &self,
+        code: u16,
+        headers: &reqwest::header::HeaderMap,
+        body: &str,
+        is_search: bool,
+    ) -> Option<String> {
+        let retry_after = headers
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        let remaining = headers
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        let reset_secs = headers
+            .get("x-ratelimit-reset")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<i64>().ok());
+        if let Some(decision) = parse_rate_limit_block(
+            code,
+            retry_after,
+            remaining,
+            reset_secs,
+            body,
+            Utc::now().timestamp_millis(),
+            is_search,
+        ) {
+            self.record_rate_limit_block(decision.blocked_until_ms, decision.is_search);
+            Some(decision.reason)
+        } else {
+            None
         }
     }
 
@@ -142,7 +211,14 @@ impl GithubApiClient {
         if let Ok(mut g) = self.etags.write() {
             g.retain(|url, _| {
                 let low = url.to_ascii_lowercase();
-                !(low.contains(&pulls_list) || low.contains(&pr_pull) || low.contains(&pr_issue))
+                let matches_pull_exact = match low.find(&pr_pull) {
+                    Some(idx) => {
+                        let rest = &low[idx + pr_pull.len()..];
+                        rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')
+                    }
+                    None => false,
+                };
+                !(low.contains(&pulls_list) || matches_pull_exact || low.contains(&pr_issue))
             });
         }
     }
@@ -168,7 +244,7 @@ impl GithubApiClient {
         Ok(fetched)
     }
 
-    fn invalidate_token(&self, host: &str) {
+    pub(crate) fn invalidate_token(&self, host: &str) {
         let key = canonical_host_key(host);
         if let Ok(mut guard) = self.tokens.write() {
             guard.remove(&key);
@@ -253,6 +329,7 @@ impl GithubApiClient {
                 .map_err(|e| format!("GitHub API request failed ({}): {}", host, e))?;
 
             let headers = resp.headers().clone();
+            self.update_server_clock_from_headers(&headers);
             let resource_hdr = headers
                 .get("x-ratelimit-resource")
                 .and_then(|v| v.to_str().ok());
@@ -273,30 +350,9 @@ impl GithubApiClient {
 
             if !status.is_success() {
                 let code = status.as_u16();
-                let retry_after = headers
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.trim().parse::<u64>().ok());
-                let remaining = headers
-                    .get("x-ratelimit-remaining")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.trim().parse::<u32>().ok());
-                let reset_secs = headers
-                    .get("x-ratelimit-reset")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.trim().parse::<i64>().ok());
                 let body = resp.text().await.unwrap_or_default();
-                if let Some(decision) = parse_rate_limit_block(
-                    code,
-                    retry_after,
-                    remaining,
-                    reset_secs,
-                    &body,
-                    Utc::now().timestamp_millis(),
-                    is_search,
-                ) {
-                    self.record_rate_limit_block(decision.blocked_until_ms, decision.is_search);
-                    return Err(format!("{}: {}", decision.reason, url));
+                if let Some(reason) = self.handle_rate_limit_response(code, &headers, &body, is_search) {
+                    return Err(format!("{}: {}", reason, url));
                 }
                 let snippet: String = body.chars().take(180).collect();
                 return Err(format!("GitHub HTTP {} ({}): {}", code, url, snippet));

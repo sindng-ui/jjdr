@@ -526,7 +526,17 @@ impl GithubReviewPoller {
 
         let prev_entry = prev_authored_map.get(&pr_key);
         if self.api.is_rate_limited_now().is_some() {
-            return prev_entry.cloned();
+            if let Some(prev) = prev_entry {
+                return Some(prev.clone());
+            }
+            let synthesized = build_authored_review_entry_with_fallback_marker(
+                repo_url,
+                pr,
+                &[],
+                &[],
+                fallback_marker.as_ref(),
+            );
+            return (!synthesized.assignments.is_empty()).then_some(synthesized);
         }
         let has_pending_requested =
             should_fetch_issue_comments_in_bg(pr, effective_marker_ref, prev_entry);

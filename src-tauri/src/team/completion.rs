@@ -7,7 +7,8 @@ pub const MIN_LIVE_DONE_AGE_MS: i64 = 4_000;
 /// Grace period (secs) before treating a vanished terminal (`term == None`) as a zombie session.
 pub const ZOMBIE_MISSING_TERMINAL_SECS: u64 = 10;
 /// Margin (ms) before job creation to match a GitHub review/comment posted during this job run.
-const EVIDENCE_TIME_MARGIN_MS: i64 = 10_000;
+/// Generous 30s tolerance absorbs minor local/server clock skew alongside server-clock alignment.
+const EVIDENCE_TIME_MARGIN_MS: i64 = 30_000;
 
 /// Pure deterministic outcome for evaluating a reviewing job's terminal state at completion.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,8 +134,8 @@ pub fn find_latest_gh_issue_comment_evidence<'a>(
             if !same_user {
                 return None;
             }
-            let ts = parse_rfc3339_ms(&c.updated_at)
-                .or_else(|| parse_rfc3339_ms(&c.created_at))
+            let ts = parse_rfc3339_ms(&c.created_at)
+                .or_else(|| parse_rfc3339_ms(&c.updated_at))
                 .unwrap_or(0);
             if ts >= floor_ms {
                 Some((ts, c))
@@ -476,5 +477,33 @@ mod tests {
             "bob",
             base_ms + 10 * 60_000
         ));
+
+        // Edited old comment (created 10m BEFORE job, updated 2m AFTER job) must NOT match!
+        let edited_old = vec![GhRestIssueComment {
+            id: 3,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            body: Some("Old comment edited".into()),
+            created_at: "2026-12-02T09:50:00Z".into(),
+            updated_at: "2026-12-02T10:02:00Z".into(),
+        }];
+        assert!(!has_gh_issue_comment_evidence(&edited_old, "bob", base_ms));
+
+        // Comment created 20s before `since_ms` matches within the 30s clock-skew margin
+        let skewed_new = vec![GhRestIssueComment {
+            id: 4,
+            user: Some(GhRestUser {
+                login: "bob".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            body: Some("Fresh comment with 20s skew".into()),
+            created_at: "2026-12-02T09:59:40Z".into(),
+            updated_at: "2026-12-02T09:59:40Z".into(),
+        }];
+        assert!(has_gh_issue_comment_evidence(&skewed_new, "bob", base_ms));
     }
 }

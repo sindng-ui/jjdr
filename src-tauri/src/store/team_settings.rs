@@ -390,8 +390,15 @@ pub fn apply_receiving_cutoff_transition(
         next.enabled_since_ms = Some(now_ms);
     } else if !next.enabled {
         next.enabled_since_ms = None;
-    } else if next.enabled_since_ms.is_none() {
-        next.enabled_since_ms = prev.enabled_since_ms.or(Some(now_ms));
+    } else {
+        // Monotonic guard: stale frontend settings snapshots must never rewind `enabled_since_ms`
+        // backward (which would reset `AutoReviewBaselineStore` and replay pre-enable PRs).
+        next.enabled_since_ms = match (prev.enabled_since_ms, next.enabled_since_ms) {
+            (Some(p), Some(n)) => Some(p.max(n)),
+            (Some(p), None) => Some(p),
+            (None, Some(n)) => Some(n),
+            (None, None) => Some(now_ms),
+        };
     }
     newly_enabled
 }
@@ -518,5 +525,17 @@ mod tests {
         turned_off.auto_review_paused = true;
         assert!(!apply_receiving_cutoff_transition(&resumed, &mut turned_off, 12_000));
         assert_eq!(turned_off.enabled_since_ms, Some(9_000));
+
+        // Stale frontend settings snapshot carrying an older `enabled_since_ms` (or None)
+        // must NEVER rewind the authoritative backend cutoff backward.
+        let mut stale_save = resumed.clone();
+        stale_save.enabled_since_ms = Some(1_000);
+        assert!(!apply_receiving_cutoff_transition(&resumed, &mut stale_save, 15_000));
+        assert_eq!(stale_save.enabled_since_ms, Some(9_000));
+
+        let mut stale_none = resumed.clone();
+        stale_none.enabled_since_ms = None;
+        assert!(!apply_receiving_cutoff_transition(&resumed, &mut stale_none, 15_000));
+        assert_eq!(stale_none.enabled_since_ms, Some(9_000));
     }
 }

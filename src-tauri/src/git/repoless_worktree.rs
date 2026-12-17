@@ -158,14 +158,18 @@ async fn run_git_with_ephemeral_auth(
     auth_token: Option<&str>,
 ) -> Result<String, String> {
     let mut cmd = build_git_command(cwd);
+    cmd.kill_on_drop(true);
     cmd.args(args);
     if let Some(tok) = auth_token.map(str::trim).filter(|s| !s.is_empty()) {
         // Inject auth strictly via ephemeral process environment so tokens are NEVER written to disk.
+        // Explicitly clear `credential.helper` so Windows GCM never sends a duplicate Authorization header.
         let basic = base64::engine::general_purpose::STANDARD
             .encode(format!("x-access-token:{}", tok));
-        cmd.env("GIT_CONFIG_COUNT", "1");
-        cmd.env("GIT_CONFIG_KEY_0", format!("http.https://{}/.extraHeader", host));
-        cmd.env("GIT_CONFIG_VALUE_0", format!("Authorization: Basic {}", basic));
+        cmd.env("GIT_CONFIG_COUNT", "2");
+        cmd.env("GIT_CONFIG_KEY_0", "credential.helper");
+        cmd.env("GIT_CONFIG_VALUE_0", "");
+        cmd.env("GIT_CONFIG_KEY_1", format!("http.https://{}/.extraHeader", host));
+        cmd.env("GIT_CONFIG_VALUE_1", format!("Authorization: Basic {}", basic));
     }
 
     let output = tokio::time::timeout(timeout, cmd.output())
@@ -404,6 +408,19 @@ fn collect_managed_bare_repos(root: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// Best-effort `git worktree prune` across all managed bare repos under `%APPDATA%/jjdr/review_repos`
+/// to prevent stale `.git/worktrees/*` admin entries after orphan cleanup.
+pub async fn prune_managed_bare_repos(config_dir: &Path) {
+    let repos_root = review_repos_root(config_dir);
+    if !repos_root.exists() {
+        return;
+    }
+    let repos = collect_managed_bare_repos(&repos_root);
+    for bare in repos {
+        let _ = run_git(&bare, &["worktree", "prune"]).await;
+    }
 }
 
 pub fn get_repoless_cache_stats(config_dir: &Path) -> RepolessCacheStats {

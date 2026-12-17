@@ -351,10 +351,11 @@ pub fn build_authored_review_entry_with_fallback_marker(
                         | ReviewAssignmentStatus::Commented
                 ) && prev.ts > updated_ms
                     && (marker_ts == 0 || prev.ts >= marker_ts);
+                let eff_sha = marker.effective_sha_for(&login);
                 let sticky_issue_comment = prev.is_issue_comment
                     && marker_ts > 0
                     && prev.ts >= marker_ts
-                    && (marker.sha.is_empty() || marker.sha.eq_ignore_ascii_case(&pr.head.sha));
+                    && (eff_sha.is_empty() || eff_sha.eq_ignore_ascii_case(&pr.head.sha));
                 if stale_pr_snapshot || sticky_issue_comment {
                     continue;
                 }
@@ -661,8 +662,9 @@ pub fn extract_incoming_request_for_me(
         let is_fresh_marker = effective_ts >= cutoff_ms
             || (effective_ts >= cutoff_ms - BASELINE_CLOCK_SKEW_GRACE_MS
                 && updated_ms >= cutoff_ms);
-        let is_new_commit_after_enable = !marker.sha.is_empty()
-            && !marker.sha.eq_ignore_ascii_case(&pr.head.sha)
+        let eff_sha = marker.effective_sha_for(my_github_id);
+        let is_new_commit_after_enable = !eff_sha.is_empty()
+            && !eff_sha.eq_ignore_ascii_case(&pr.head.sha)
             && updated_ms >= cutoff_ms;
         if !is_fresh_marker && !is_new_commit_after_enable {
             return None;

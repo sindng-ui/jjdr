@@ -125,7 +125,7 @@ pub struct GithubReviewPoller {
     verify_poll_gen: AtomicU64,
     last_system_wakeup_ms: AtomicU64,
     #[allow(dead_code)]
-    discovery: Mutex<DiscoveryState>,
+    pub(crate) discovery: Mutex<DiscoveryState>,
     wakeup_tx: watch::Sender<u64>,
     #[allow(dead_code)]
     wakeup_rx: watch::Receiver<u64>,
@@ -209,7 +209,7 @@ impl GithubReviewPoller {
 
     pub fn set_main_in_background(&self, in_bg: bool) {
         let prev = self.main_in_background.swap(in_bg, Ordering::AcqRel);
-        if prev && !in_bg && self.needs_fg_authored_reconcile.swap(false, Ordering::AcqRel) {
+        if prev && !in_bg && self.needs_fg_authored_reconcile.load(Ordering::Acquire) {
             self.notify_wakeup(false);
         }
     }
@@ -354,6 +354,14 @@ impl GithubReviewPoller {
         let _cycle_guard = self.poll_mutex.lock().await;
         let cycle_start_gen = self.authored_mutation_gen.load(Ordering::Acquire);
         let in_bg = self.is_main_in_background();
+        if !in_bg && self.needs_fg_authored_reconcile.swap(false, Ordering::AcqRel) {
+            if let Ok(mut g) = self.last_outgoing_sub_check.lock() {
+                g.clear();
+            }
+            if let Ok(mut g) = self.last_missing_reconcile.lock() {
+                g.clear();
+            }
+        }
         let base_interval = if in_bg && team.auto_review_paused {
             team.effective_poll_interval_secs().max(300)
         } else {

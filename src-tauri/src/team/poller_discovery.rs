@@ -35,6 +35,17 @@ pub struct DiscoveryState {
     pub cached_repos: Vec<String>,
 }
 
+impl DiscoveryState {
+    pub fn reset_cooldown(&mut self) {
+        self.last_run_ms = 0;
+    }
+
+    pub fn clear(&mut self) {
+        self.last_run_ms = 0;
+        self.cached_repos.clear();
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GhIssueSearchItem {
     #[serde(default)]
@@ -160,13 +171,13 @@ pub async fn discover_active_pr_repos(
         api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, true),
     );
 
-    let mut any_modified = false;
+    let mut modified_count = 0usize;
     let mut fresh_repos: Vec<String> = Vec::new();
 
     for (label, res) in [("review-requested", res_review), ("author", res_author)] {
         match res {
             Ok(EtagFetch::Modified(payload)) => {
-                any_modified = true;
+                modified_count += 1;
                 for item in payload.items {
                     if let Some(norm) = extract_repo_url_from_search_item(
                         item.repository_url.as_deref(),
@@ -194,9 +205,12 @@ pub async fn discover_active_pr_repos(
         }
     }
 
-    // If one query returned 200 and the other returned 304 (or failed), merge with previous cache
-    // so valid repos from the unchanged side are never dropped prematurely.
-    let next_repos = if any_modified {
+    // When BOTH search queries returned fresh 200 payloads, replace `cached_repos` cleanly so
+    // closed/merged repos are pruned instead of accumulating up to `MAX_DISCOVERED_REPOS` forever.
+    // Only union-merge with `prev_cached` when one side returned 304 NotModified or failed.
+    let next_repos = if modified_count == 2 {
+        fresh_repos
+    } else if modified_count == 1 {
         if prev_cached.is_empty() {
             fresh_repos
         } else {

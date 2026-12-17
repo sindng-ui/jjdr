@@ -19,9 +19,9 @@ use crate::commands::terminals::call_terminal_run_safe;
 #[cfg(not(test))]
 use crate::git::inspect::run_git;
 #[cfg(not(test))]
-use crate::git::repoless_worktree::create_repoless_pr_workspace;
+use crate::git::repoless_worktree::{create_repoless_pr_workspace, remove_repoless_workspace};
 #[cfg(not(test))]
-use crate::git::worktree::{create_detached_pr_worktree, normalize_path};
+use crate::git::worktree::{create_detached_pr_worktree, normalize_path, remove_worktree};
 #[cfg(not(test))]
 use crate::store::projects::WorktreeCardMeta;
 #[cfg(not(test))]
@@ -42,7 +42,33 @@ use crate::team::rereview::render_review_prompt_for_job;
 use crate::team::types::ReviewRequestPayload;
 
 #[cfg(not(test))]
+const ABORTED_DURING_LAUNCH_SENTINEL: &str = "__aborted_during_launch__";
+
+#[cfg(not(test))]
 impl AutoReviewOrchestrator {
+    fn is_job_still_active_for_launch(&self, request_id: &str) -> bool {
+        self.jobs
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.find(request_id).map(|j| {
+                    matches!(
+                        j.phase,
+                        AutoReviewJobPhase::CreatingWt | AutoReviewJobPhase::Reviewing
+                    )
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    async fn cleanup_aborted_launch_worktree(&self, job: &AutoReviewJob, wt_path: &str) {
+        if job.project_id.starts_with("remote:") {
+            let _ = remove_repoless_workspace(&job.repo_path, wt_path).await;
+        } else {
+            let _ = remove_worktree(&job.repo_path, wt_path, None, true, false).await;
+        }
+    }
+
     pub(crate) async fn launch_job(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -96,11 +122,22 @@ impl AutoReviewOrchestrator {
             }
             _ => None,
         };
-        let (wt_path, is_git_checkout) = if let Some(reused) = existing_valid_wt {
-            reused
+        let (wt_path, is_git_checkout, created_new_wt) = if let Some((reused_wt, reused_git)) =
+            existing_valid_wt
+        {
+            (reused_wt, reused_git, false)
         } else {
             match self.create_worktree_for_job(app, &mut job, &team).await {
-                Ok(res) => res,
+                Ok((wt, is_git)) => (wt, is_git, true),
+                Err(err) if err == ABORTED_DURING_LAUNCH_SENTINEL => {
+                    info!(
+                        "Aborted launch for PR #{} ({}) after worktree step: job was cancelled/superseded",
+                        job.pr_number, job.request_id
+                    );
+                    self.sync_review_keep_awake();
+                    self.trigger_dispatch_next_queued(app);
+                    return;
+                }
                 Err(err) => {
                     self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
                         .await;
@@ -285,6 +322,19 @@ impl AutoReviewOrchestrator {
             params["env"] = serde_json::Value::Object(env_map);
         }
 
+        if !self.is_job_still_active_for_launch(&job.request_id) {
+            info!(
+                "Aborting launch of PR #{} ({}) before terminal spawn: job was cancelled/superseded",
+                job.pr_number, job.request_id
+            );
+            if created_new_wt {
+                self.cleanup_aborted_launch_worktree(&job, &wt_path).await;
+            }
+            self.sync_review_keep_awake();
+            self.trigger_dispatch_next_queued(app);
+            return;
+        }
+
         let run_res = match call_terminal_run_safe(&self.herdr, params, Some(&raw_name)).await {
             Ok(v) => v,
             Err(err) => {
@@ -308,7 +358,7 @@ impl AutoReviewOrchestrator {
 
         let now_ms = Utc::now().timestamp_millis();
         job.model = clean_model;
-        job.worktree_path = Some(wt_path);
+        job.worktree_path = Some(wt_path.clone());
         job.report_path = Some(report_abs);
         job.terminal_address = term_addr;
         job.phase = AutoReviewJobPhase::Reviewing;
@@ -318,8 +368,46 @@ impl AutoReviewOrchestrator {
         }
         job.updated_ms = now_ms;
         job.last_error = None;
-        if let Ok(mut guard) = self.jobs.lock() {
-            guard.upsert(job.clone());
+        let committed = if let Ok(mut guard) = self.jobs.lock() {
+            let still_active = guard
+                .find(&job.request_id)
+                .map(|cur| {
+                    matches!(
+                        cur.phase,
+                        AutoReviewJobPhase::CreatingWt | AutoReviewJobPhase::Reviewing
+                    )
+                })
+                .unwrap_or(false);
+            if still_active {
+                guard.upsert(job.clone());
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !committed {
+            warn!(
+                "PR #{} ({}) was cancelled/superseded during terminal spawn; killing orphan session",
+                job.pr_number, job.request_id
+            );
+            if let Some(ref addr) = job.terminal_address {
+                let _ = self
+                    .herdr
+                    .call("terminal.kill", json!({ "terminal": addr }))
+                    .await;
+                let _ = self
+                    .herdr
+                    .call("terminal.rm", json!({ "terminal": addr }))
+                    .await;
+            }
+            if created_new_wt {
+                self.cleanup_aborted_launch_worktree(&job, &wt_path).await;
+            }
+            self.sync_review_keep_awake();
+            self.trigger_dispatch_next_queued(app);
+            return;
         }
 
         self.sync_review_keep_awake();
@@ -388,8 +476,28 @@ impl AutoReviewOrchestrator {
             (wt, true)
         };
         job.worktree_path = Some(wt.clone());
-        if let Ok(mut guard) = self.jobs.lock() {
-            guard.upsert(job.clone());
+        let committed = if let Ok(mut guard) = self.jobs.lock() {
+            let still_active = guard
+                .find(&job.request_id)
+                .map(|cur| {
+                    matches!(
+                        cur.phase,
+                        AutoReviewJobPhase::CreatingWt | AutoReviewJobPhase::Reviewing
+                    )
+                })
+                .unwrap_or(false);
+            if still_active {
+                guard.upsert(job.clone());
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !committed {
+            self.cleanup_aborted_launch_worktree(job, &wt).await;
+            return Err(ABORTED_DURING_LAUNCH_SENTINEL.to_string());
         }
         Ok((wt, is_git_checkout))
     }
@@ -498,7 +606,7 @@ impl AutoReviewOrchestrator {
         self.launch_job(
             app,
             &job.request_id,
-            true,
+            false,
             Some("Previous AI could not complete the review (quota/error). Check existing comments on this PR first to avoid duplicates, then complete the review."),
         )
         .await;

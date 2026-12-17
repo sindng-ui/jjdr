@@ -11,18 +11,17 @@ use tokio::sync::Mutex;
 use crate::commands::team::resolve_my_github_id;
 use crate::commands::team_author_helpers::{
     apply_duplicate_request_guard, apply_optimistic_requested_reviewers,
-    compute_latest_reviewer_activity_ms, fetch_fresh_reviews_and_comments_for_guard,
-    inspect_remote_pr_for_review_request, inspect_worktree_push_status_inner, pr_marker_lock,
-    short_sha_label, RerequestTeamReviewResult,
+    assign_reviewers_with_rollback, compute_effective_request_ts, ensure_pr_is_open,
+    fetch_fresh_reviews_and_comments_for_guard, inspect_remote_pr_for_review_request,
+    inspect_worktree_push_status_inner, pr_marker_lock, short_sha_label,
+    RerequestTeamReviewResult,
 };
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
-    assign_pr_reviewers_via_gh, evaluate_track_b_candidate, fetch_pr_for_author_review,
-    list_my_open_prs_via_gh, make_prompted_pr_key, normalize_selected_reviewers,
-    resolve_project_repo_url, MyOpenPrItem, PrReviewCandidate, SubmitTeamReviewInput,
-    SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
+    evaluate_track_b_candidate, fetch_pr_for_author_review, list_my_open_prs_via_gh,
+    make_prompted_pr_key, normalize_selected_reviewers, resolve_project_repo_url, MyOpenPrItem,
+    PrReviewCandidate, SubmitTeamReviewInput, SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
 };
-use crate::team::github_api::parse_rfc3339_ms;
 use crate::team::marker::{
     remove_reviewer_from_jjdr_marker, upsert_jjdr_review_marker,
     upsert_jjdr_review_marker_with_tiers,
@@ -245,6 +244,7 @@ pub async fn submit_team_review_request(
                 err
             )
         })?;
+    ensure_pr_is_open(&pr_detail, input.pr_number)?;
     let current_body = pr_detail.body.clone().unwrap_or_default();
     let effective_sha = if !pr_detail.head.sha.trim().is_empty() {
         pr_detail.head.sha.clone()
@@ -278,17 +278,14 @@ pub async fn submit_team_review_request(
     }
     selected_tiers.retain(|k, _| reviewers.iter().any(|r| r == k));
 
-    let latest_reviewer_activity_ms =
-        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
     let now_ms = Utc::now().timestamp_millis();
-    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
-    let effective_req_ts_used = now_ms
-        .max(pr_updated_ms.saturating_add(1_000))
-        .max(if latest_reviewer_activity_ms > 0 {
-            latest_reviewer_activity_ms.saturating_add(6_000)
-        } else {
-            0
-        });
+    let effective_req_ts_used = compute_effective_request_ts(
+        state.team_poller.api(),
+        &pr_detail,
+        &reviewers,
+        &cached_reviews,
+        &cached_comments,
+    );
     let next_body = upsert_jjdr_review_marker_with_tiers(
         &current_body,
         &reviewers,
@@ -307,6 +304,21 @@ pub async fn submit_team_review_request(
                 err
             )
         })?;
+
+    // 2. Assign reviewers on GitHub AFTER the marker v2 tier metadata is persisted.
+    // Primary: GitHub REST API (`POST /repos/{o}/{r}/pulls/{n}/requested_reviewers`)
+    // Fallback: `gh pr edit --add-reviewer`. Rolls back PR body marker if assignment fails.
+    assign_reviewers_with_rollback(
+        state.team_poller.api(),
+        &norm_repo,
+        input.pr_number,
+        &reviewers,
+        &current_body,
+        project.as_ref().map(|p| p.repo_path.as_str()),
+    )
+    .await
+    .map_err(|err| format!("GitHub reviewer assignment failed: {}", err))?;
+
     apply_optimistic_requested_reviewers(
         &mut pr_detail,
         &reviewers,
@@ -314,38 +326,6 @@ pub async fn submit_team_review_request(
         effective_req_ts_used,
     );
     let updated_pr_for_cache = Some(pr_detail);
-
-    // 2. Assign reviewers on GitHub AFTER the marker v2 tier metadata is persisted.
-    // Primary: GitHub REST API (`POST /repos/{o}/{r}/pulls/{n}/requested_reviewers`)
-    // Fallback: `gh pr edit --add-reviewer`
-    let assign_res = match state
-        .team_poller
-        .api()
-        .request_pr_reviewers(&norm_repo, input.pr_number, &reviewers)
-        .await
-    {
-        Ok(()) => Ok(()),
-        Err(api_err) => match project.as_ref() {
-            Some(proj) => {
-                match assign_pr_reviewers_via_gh(
-                    &proj.repo_path,
-                    &norm_repo,
-                    input.pr_number,
-                    &reviewers,
-                )
-                .await
-                {
-                    Ok(()) => Ok(()),
-                    Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
-                }
-            }
-            None => Err(api_err),
-        },
-    };
-
-    if let Err(err) = assign_res {
-        return Err(format!("GitHub reviewer assignment failed: {}", err));
-    }
 
     // Guarantee this repo is watched & persist authored PR metadata before optimistic upsert
     state.team_poller.track_authored_pr_with_meta(
@@ -455,6 +435,7 @@ async fn rerequest_authored_team_reviewers_inner(
         .fetch_pr_detail(&norm_repo, pr_number)
         .await
         .map_err(|e| format!("PR 상세 조회 실패: {}", e))?;
+    ensure_pr_is_open(&pr_detail, pr_number)?;
 
     let (cached_reviews, cached_comments) =
         fetch_fresh_reviews_and_comments_for_guard(&state.team_poller, &norm_repo, pr_number).await;
@@ -496,17 +477,14 @@ async fn rerequest_authored_team_reviewers_inner(
         }
     }
 
-    let latest_reviewer_activity_ms =
-        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
     let now_ms = Utc::now().timestamp_millis();
-    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
-    let effective_req_ts = now_ms
-        .max(pr_updated_ms.saturating_add(1_000))
-        .max(if latest_reviewer_activity_ms > 0 {
-            latest_reviewer_activity_ms.saturating_add(6_000)
-        } else {
-            0
-        });
+    let effective_req_ts = compute_effective_request_ts(
+        state.team_poller.api(),
+        &pr_detail,
+        &reviewers,
+        &cached_reviews,
+        &cached_comments,
+    );
     let next_body = if let Some(ref tier_map) = normalized_tiers {
         upsert_jjdr_review_marker_with_tiers(
             &current_body,
@@ -525,12 +503,37 @@ async fn rerequest_authored_team_reviewers_inner(
         .await
         .map_err(|e| format!("PR 마커 갱신 실패: {}", e))?;
 
-    state
+    if let Err(api_err) = state
         .team_poller
         .api()
         .request_pr_reviewers(&norm_repo, pr_number, &reviewers)
         .await
-        .map_err(|e| format!("GitHub 리뷰 재요청 실패: {}", e))?;
+    {
+        let projects = state.store.list_projects().await;
+        let my_gh_id = resolve_my_github_id(&state).await;
+        let fallback_path = match_project_for_repo(&projects, &norm_repo, my_gh_id.as_deref())
+            .await
+            .map(|(p, _)| p.repo_path);
+        let fallback_res = match fallback_path.as_deref() {
+            Some(repo_path) => crate::team::author::assign_pr_reviewers_via_gh(
+                repo_path,
+                &norm_repo,
+                pr_number,
+                &reviewers,
+            )
+            .await
+            .map_err(|gh_err| format!("{} (gh fallback: {})", api_err, gh_err)),
+            None => Err(api_err),
+        };
+        if let Err(err) = fallback_res {
+            let _ = state
+                .team_poller
+                .api()
+                .update_pr_body(&norm_repo, pr_number, &current_body)
+                .await;
+            return Err(format!("GitHub 리뷰 재요청 실패: {}", err));
+        }
+    }
 
     state.team_poller.track_authored_pr_with_meta(
         &norm_repo,

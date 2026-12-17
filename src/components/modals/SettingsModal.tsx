@@ -312,7 +312,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
       skipped_update_version: latestSkipped,
     };
     try {
-      await saveSettings(toSave);
+      const saved = await saveSettings(toSave);
       if (enteringReviewOnly) {
         void hideBgOverlay(true).catch(() => {});
         const prevBounds = await windowApplyReviewOnlyMode(
@@ -324,7 +324,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
         }
         useReviewOnlyUiStore.getState().setPartialWindowApplied(true);
       }
-      useAppStore.getState().setSettings(toSave);
+      useAppStore.getState().setSettings(saved);
       if (!mergedTeam.enabled) {
         useUiStore.getState().setZenReviewSettingsOpen(false);
       }

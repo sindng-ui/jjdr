@@ -1,10 +1,13 @@
 use std::path::Path;
 
+use crate::store::team_settings::ReviewModelTier;
 use crate::team::jobs::AutoReviewJob;
 
 pub const JJDR_REVIEW_META_MARKER: &str = "<!-- jjdr:review-meta -->";
 pub const JJDR_REVIEW_SHA_PREFIX: &str = "<!-- jjdr:review-sha ";
 pub const JJDR_REVIEW_SHA_SUFFIX: &str = " -->";
+pub const JJDR_REVIEW_TIER_PREFIX: &str = "<!-- jjdr:review-tier ";
+pub const JJDR_REVIEW_TIER_SUFFIX: &str = " -->";
 
 /// Extract the hidden `<!-- jjdr:review-sha <sha> -->` marker embedded in a jjdr review comment.
 pub fn extract_reviewed_sha_from_comment(body: &str) -> Option<String> {
@@ -16,6 +19,19 @@ pub fn extract_reviewed_sha_from_comment(body: &str) -> Option<String> {
         None
     } else {
         Some(sha)
+    }
+}
+
+/// Extract the hidden `<!-- jjdr:review-tier <high|medium|low> -->` marker embedded in a jjdr review comment.
+pub fn extract_reviewed_tier_from_comment(body: &str) -> Option<ReviewModelTier> {
+    let start = body.rfind(JJDR_REVIEW_TIER_PREFIX)?;
+    let after = &body[start + JJDR_REVIEW_TIER_PREFIX.len()..];
+    let end = after.find(JJDR_REVIEW_TIER_SUFFIX)?;
+    match after[..end].trim().to_ascii_lowercase().as_str() {
+        "high" => Some(ReviewModelTier::High),
+        "medium" => Some(ReviewModelTier::Medium),
+        "low" => Some(ReviewModelTier::Low),
+        _ => None,
     }
 }
 
@@ -58,15 +74,21 @@ pub fn build_review_duration_footer(job: &AutoReviewJob, duration_ms: i64) -> St
     };
     let round = job.review_round.max(1);
     let clean_sha = job.head_sha.trim().to_ascii_lowercase();
+    let tier_tag = format!(
+        "{}{}{}",
+        JJDR_REVIEW_TIER_PREFIX,
+        job.requested_tier.as_str(),
+        JJDR_REVIEW_TIER_SUFFIX
+    );
 
     if clean_sha.is_empty() {
         format!(
-            "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}",
-            duration_label, tier_label, model_detail, round, JJDR_REVIEW_META_MARKER
+            "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}\n{}",
+            duration_label, tier_label, model_detail, round, JJDR_REVIEW_META_MARKER, tier_tag
         )
     } else {
         format!(
-            "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}\n{}{}{}",
+            "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}\n{}{}{}\n{}",
             duration_label,
             tier_label,
             model_detail,
@@ -74,7 +96,8 @@ pub fn build_review_duration_footer(job: &AutoReviewJob, duration_ms: i64) -> St
             JJDR_REVIEW_META_MARKER,
             JJDR_REVIEW_SHA_PREFIX,
             clean_sha,
-            JJDR_REVIEW_SHA_SUFFIX
+            JJDR_REVIEW_SHA_SUFFIX,
+            tier_tag
         )
     }
 }
@@ -184,7 +207,12 @@ mod tests {
             extract_reviewed_sha_from_comment(&footer).as_deref(),
             Some("abc1234")
         );
+        assert_eq!(
+            extract_reviewed_tier_from_comment(&footer),
+            Some(ReviewModelTier::High)
+        );
         assert_eq!(extract_reviewed_sha_from_comment("plain comment"), None);
+        assert_eq!(extract_reviewed_tier_from_comment("plain comment"), None);
 
         let once = append_review_meta_footer("LGTM!\n", &footer).unwrap();
         assert!(once.starts_with("LGTM!\n\n---"));
