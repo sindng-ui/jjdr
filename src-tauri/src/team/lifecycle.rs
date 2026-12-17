@@ -16,6 +16,8 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 #[cfg(not(test))]
+use crate::git::repoless_worktree::remove_repoless_workspace;
+#[cfg(not(test))]
 use crate::git::worktree::{normalize_path, remove_worktree};
 #[cfg(not(test))]
 use crate::team::jobs::{
@@ -371,7 +373,14 @@ impl AutoReviewOrchestrator {
                 self.emit_jobs(app);
             }
             let norm_wt = normalize_path(wt);
-            if let Err(err) = remove_worktree(&job.repo_path, wt, None, true, false).await {
+            let remove_res = if job.project_id.starts_with("remote:")
+                || !std::path::Path::new(wt).join(".git").exists()
+            {
+                remove_repoless_workspace(&job.repo_path, wt).await
+            } else {
+                remove_worktree(&job.repo_path, wt, None, true, false).await
+            };
+            if let Err(err) = remove_res {
                 retry_cleanup_wt = Some(wt.clone());
                 warn!(
                     "Auto-review worktree removal failed for {} ({}): {} — scheduling background retry",
@@ -400,9 +409,14 @@ impl AutoReviewOrchestrator {
                 tauri::async_runtime::spawn(async move {
                     for delay_secs in [5u64, 15, 45] {
                         tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-                        if remove_worktree(&repo_path_retry, &wt_retry, None, true, false)
-                            .await
-                            .is_ok()
+                        let retry_res = if project_id_retry.starts_with("remote:")
+                            || !std::path::Path::new(&wt_retry).join(".git").exists()
+                        {
+                            remove_repoless_workspace(&repo_path_retry, &wt_retry).await
+                        } else {
+                            remove_worktree(&repo_path_retry, &wt_retry, None, true, false).await
+                        };
+                        if retry_res.is_ok()
                         {
                             info!(
                                 "Auto-review worktree background retry succeeded for PR #{} ({})",

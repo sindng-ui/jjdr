@@ -10,7 +10,8 @@ use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
 use crate::commands::team_author_helpers::{
-    apply_optimistic_requested_reviewers, compute_latest_reviewer_activity_ms, pr_marker_lock,
+    apply_optimistic_requested_reviewers, compute_latest_reviewer_activity_ms,
+    inspect_remote_pr_for_review_request, pr_marker_lock,
 };
 use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
@@ -73,15 +74,20 @@ pub async fn inspect_pr_for_review_request(
         .as_deref()
         .and_then(extract_repo_url_from_pr_url)
     {
-        match_project_for_repo(&projects, &hint_repo, my_github_id.as_deref())
-            .await
-            .map(|(p, _)| p)
-            .ok_or_else(|| {
-                format!(
-                    "등록된 로컬 프로젝트 중 '{}'와 일치하는 레포를 찾지 못했습니다.",
-                    hint_repo
+        match match_project_for_repo(&projects, &hint_repo, my_github_id.as_deref()).await {
+            Some((p, _)) => p,
+            None => {
+                return inspect_remote_pr_for_review_request(
+                    state.team_poller.api(),
+                    pr_url_hint.as_deref().unwrap_or(&hint_repo),
+                    pr_number,
                 )
-            })?
+                .await;
+            }
+        }
+    } else if let Some(hint) = pr_url_hint.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return inspect_remote_pr_for_review_request(state.team_poller.api(), hint, pr_number)
+            .await;
     } else {
         return Err(format!("Project not found: {}", project_id));
     };

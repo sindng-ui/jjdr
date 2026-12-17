@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import {
   readSavedAlwaysOnTop,
@@ -35,8 +36,17 @@ export function useCompanionWindowMode(): void {
         });
     };
 
+    const isReviewOnly = () =>
+      useAppStore.getState().settings.app_mode === "review_only";
+
     const applyWidth = () => {
       rafId = 0;
+      if (isReviewOnly()) {
+        if (useUiStore.getState().companionMode) {
+          useUiStore.getState().setCompanionMode(false);
+        }
+        return;
+      }
       const w = window.innerWidth;
       const h = window.innerHeight;
       const prev = useUiStore.getState().companionMode;
@@ -65,11 +75,24 @@ export function useCompanionWindowMode(): void {
 
     applyWidth();
     window.addEventListener("resize", onResize, { passive: true });
+    const unsubMode = useAppStore.subscribe((s, prev) => {
+      if ((s.settings.app_mode ?? "full") !== (prev.settings.app_mode ?? "full")) {
+        if ((s.settings.app_mode ?? "full") === "full") {
+          applyWidth();
+          syncPinForMode(useUiStore.getState().companionMode);
+        } else if (useUiStore.getState().companionMode) {
+          useUiStore.getState().setCompanionMode(false);
+        }
+      }
+    });
 
     // Restore persisted always-on-top window pin state for the initial mode on app boot
-    syncPinForMode(useUiStore.getState().companionMode);
+    if (!isReviewOnly()) {
+      syncPinForMode(useUiStore.getState().companionMode);
+    }
 
     return () => {
+      unsubMode();
       window.removeEventListener("resize", onResize);
       if (rafId !== 0) window.cancelAnimationFrame(rafId);
       if (saveTimer) clearTimeout(saveTimer);

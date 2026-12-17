@@ -104,6 +104,9 @@ export function createDefaultTeamSettings(): TeamOrchestrationSettings {
     reject_allowed_authors: [],
     reject_blocked_authors: [],
     reject_max_queue_size: 5,
+    watched_repo_urls: [],
+    allow_repoless_auto_review: false,
+    repoless_checkout_mode: "shallow_clone",
   };
 }
 
@@ -219,6 +222,22 @@ export function normalizeTeamSettings(
       20,
       def.reject_max_queue_size
     ),
+    watched_repo_urls: Array.isArray(raw.watched_repo_urls)
+      ? Array.from(
+          new Set(
+            raw.watched_repo_urls
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 32)
+      : [],
+    allow_repoless_auto_review:
+      typeof raw.allow_repoless_auto_review === "boolean"
+        ? raw.allow_repoless_auto_review
+        : false,
+    repoless_checkout_mode:
+      raw.repoless_checkout_mode === "gh_only" ? "gh_only" : "shallow_clone",
   };
 }
 

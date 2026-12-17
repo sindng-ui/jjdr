@@ -1,0 +1,273 @@
+use std::sync::Mutex;
+
+use chrono::Utc;
+use serde::Deserialize;
+use tracing::warn;
+
+use crate::team::github_api::GithubApiClient;
+use crate::team::github_api_types::{
+    api_base_url_for_host, percent_encode_query_value, EtagFetch,
+};
+use crate::team::identity::normalize_github_host;
+use crate::team::remotes::extract_repo_url_from_pr_url;
+use crate::team::types::normalize_repo_url;
+
+pub const MAX_WATCHED_REPO_URLS: usize = 32;
+pub const MAX_DISCOVERED_REPOS: usize = 32;
+pub const DISCOVERY_COOLDOWN_MS: i64 = 180_000;
+
+#[derive(Debug, Default)]
+pub struct DiscoveryState {
+    pub last_run_ms: i64,
+    pub cached_repos: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhIssueSearchItem {
+    #[serde(default)]
+    repository_url: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhIssueSearchResponse {
+    #[serde(default)]
+    items: Vec<GhIssueSearchItem>,
+}
+
+/// Normalize explicit watched repo entries (`owner/repo` shorthand or full GitHub/GHE URLs)
+/// using `preferred_host` when no host is present. Deduplicated and capped at `MAX_WATCHED_REPO_URLS`.
+pub fn normalize_watched_repo_entries(entries: &[String], preferred_host: &str) -> Vec<String> {
+    let host = normalize_github_host(preferred_host).unwrap_or_else(|| "github.com".to_string());
+    let mut out = Vec::new();
+    for raw in entries {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = if trimmed.contains("://") || trimmed.starts_with("git@") {
+            normalize_repo_url(trimmed)
+        } else {
+            let parts: Vec<&str> = trimmed.split('/').filter(|p| !p.is_empty()).collect();
+            if parts.len() == 2 {
+                normalize_repo_url(&format!("{}/{}/{}", host, parts[0], parts[1]))
+            } else {
+                normalize_repo_url(trimmed)
+            }
+        };
+        if let Some(norm) = candidate {
+            if !out.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&norm)) {
+                out.push(norm);
+                if out.len() >= MAX_WATCHED_REPO_URLS {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parse a normalized `host/owner/repo` URL from a GitHub `/search/issues` item.
+/// Handles `https://api.github.com/repos/owner/repo`, GHE `https://host/api/v3/repos/owner/repo`,
+/// and falls back to `html_url` (`https://host/owner/repo/pull/N`).
+pub fn extract_repo_url_from_search_item(
+    repository_url: Option<&str>,
+    html_url: Option<&str>,
+) -> Option<String> {
+    if let Some(raw_repo) = repository_url.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(rest) = raw_repo.strip_prefix("https://api.github.com/repos/") {
+            if let Some(norm) = normalize_repo_url(&format!("github.com/{}", rest)) {
+                return Some(norm);
+            }
+        } else if let Some(rest) = raw_repo.strip_prefix("http://api.github.com/repos/") {
+            if let Some(norm) = normalize_repo_url(&format!("github.com/{}", rest)) {
+                return Some(norm);
+            }
+        } else if let Some(idx) = raw_repo.find("/api/v3/repos/") {
+            let host_part = raw_repo[..idx]
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .trim_end_matches('/');
+            let repo_part = &raw_repo[idx + "/api/v3/repos/".len()..];
+            if !host_part.is_empty() && !repo_part.is_empty() {
+                if let Some(norm) = normalize_repo_url(&format!("{}/{}", host_part, repo_part)) {
+                    return Some(norm);
+                }
+            }
+        }
+    }
+    html_url.and_then(extract_repo_url_from_pr_url)
+}
+
+/// Discover repositories containing open PRs where `github_id` is either the author or a requested
+/// reviewer, enabling Zero-Project auto-review without any local root clone or manual repo list.
+/// Throttled to at most once every `DISCOVERY_COOLDOWN_MS` (3 minutes) unless `force == true`.
+pub async fn discover_active_pr_repos(
+    api: &GithubApiClient,
+    host: &str,
+    github_id: &str,
+    force: bool,
+    state: &Mutex<DiscoveryState>,
+) -> Vec<String> {
+    let clean_id = github_id.trim();
+    if clean_id.is_empty() {
+        return Vec::new();
+    }
+    let now_ms = Utc::now().timestamp_millis();
+    {
+        if let Ok(guard) = state.lock() {
+            if !force
+                && guard.last_run_ms > 0
+                && now_ms.saturating_sub(guard.last_run_ms) < DISCOVERY_COOLDOWN_MS
+            {
+                return guard.cached_repos.clone();
+            }
+        }
+    }
+
+    let base = api_base_url_for_host(host);
+    let q_review = percent_encode_query_value(&format!(
+        "is:pr is:open review-requested:{}",
+        clean_id
+    ));
+    let q_author = percent_encode_query_value(&format!("is:pr is:open author:{}", clean_id));
+    let url_review = format!("{}/search/issues?q={}&per_page=30", base, q_review);
+    let url_author = format!("{}/search/issues?q={}&per_page=30", base, q_author);
+
+    let (res_review, res_author) = tokio::join!(
+        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_review, !force),
+        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, !force),
+    );
+
+    let prev_cached = state
+        .lock()
+        .map(|g| g.cached_repos.clone())
+        .unwrap_or_default();
+
+    let mut any_modified = false;
+    let mut any_ok = false;
+    let mut fresh_repos: Vec<String> = Vec::new();
+
+    for (label, res) in [("review-requested", res_review), ("author", res_author)] {
+        match res {
+            Ok(EtagFetch::Modified(payload)) => {
+                any_ok = true;
+                any_modified = true;
+                for item in payload.items {
+                    if let Some(norm) = extract_repo_url_from_search_item(
+                        item.repository_url.as_deref(),
+                        item.html_url.as_deref(),
+                    ) {
+                        if !fresh_repos
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&norm))
+                        {
+                            fresh_repos.push(norm);
+                            if fresh_repos.len() >= MAX_DISCOVERED_REPOS {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(EtagFetch::NotModified) => {
+                any_ok = true;
+            }
+            Err(err) => {
+                warn!(
+                    "Zero-project PR repo discovery ({}, host={}) failed: {}",
+                    label, host, err
+                );
+            }
+        }
+    }
+
+    // If one query returned 200 and the other returned 304 (or failed), merge with previous cache
+    // so valid repos from the unchanged side are never dropped prematurely.
+    let next_repos = if any_modified {
+        if prev_cached.is_empty() {
+            fresh_repos
+        } else {
+            let mut merged = fresh_repos;
+            for old in prev_cached {
+                if merged.len() >= MAX_DISCOVERED_REPOS {
+                    break;
+                }
+                if !merged.iter().any(|r| r.eq_ignore_ascii_case(&old)) {
+                    merged.push(old);
+                }
+            }
+            merged
+        }
+    } else {
+        prev_cached
+    };
+
+    if any_ok {
+        if let Ok(mut guard) = state.lock() {
+            guard.last_run_ms = now_ms;
+            guard.cached_repos = next_repos.clone();
+        }
+    }
+
+    next_repos
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_shorthand_and_full_watched_repo_urls() {
+        let entries = vec![
+            "org/repo-a".to_string(),
+            "https://github.com/org/repo-a.git".to_string(),
+            "github.sec.samsung.net/team/app/".to_string(),
+            "team/service".to_string(),
+            "   ".to_string(),
+        ];
+        let out = normalize_watched_repo_entries(&entries, "github.sec.samsung.net");
+        assert_eq!(
+            out,
+            vec![
+                "github.sec.samsung.net/org/repo-a".to_string(),
+                "github.com/org/repo-a".to_string(),
+                "github.sec.samsung.net/team/app".to_string(),
+                "github.sec.samsung.net/team/service".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn caps_watched_repo_entries_at_limit() {
+        let entries: Vec<String> = (0..50).map(|i| format!("org/repo-{}", i)).collect();
+        let out = normalize_watched_repo_entries(&entries, "github.com");
+        assert_eq!(out.len(), MAX_WATCHED_REPO_URLS);
+    }
+
+    #[test]
+    fn extracts_repo_url_from_github_and_ghe_search_items() {
+        assert_eq!(
+            extract_repo_url_from_search_item(
+                Some("https://api.github.com/repos/octocat/hello-world"),
+                None,
+            ),
+            Some("github.com/octocat/hello-world".to_string())
+        );
+        assert_eq!(
+            extract_repo_url_from_search_item(
+                Some("https://github.sec.samsung.net/api/v3/repos/mobile/jjdr"),
+                None,
+            ),
+            Some("github.sec.samsung.net/mobile/jjdr".to_string())
+        );
+        assert_eq!(
+            extract_repo_url_from_search_item(
+                None,
+                Some("https://github.sec.samsung.net/mobile/jjdr/pull/42"),
+            ),
+            Some("github.sec.samsung.net/mobile/jjdr".to_string())
+        );
+    }
+}

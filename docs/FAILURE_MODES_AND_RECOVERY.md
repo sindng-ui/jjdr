@@ -1,6 +1,6 @@
 # JJDR 장애 · 엣지케이스 & 복구 플레이북 (`FAILURE_MODES_AND_RECOVERY.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **목적**: 외부 프로세스·네트워크·GPU·OS 절전·대용량 파일 등 실전 장애 상황에서 앱이 먹통·무한루프·데이터 손실 없이 Graceful Fallback 하도록 보장하는 FMEA(고장 모드 영향 분석) 플레이북입니다.
 
@@ -19,6 +19,7 @@
 | **F7** | 대용량/바이너리 파일 열기 / 로컬 이미지 과다 | `S7-4`, `S7-5` | 2MB 텍스트 캡 / NUL 바이너리 감지 / 8MB 이미지 캡 | `read_text_file` 2MB 스트리밍 캡 & 비절단 파일 제로카피 UTF-8. 바이너리 파일 즉시 차단. 로컬 이미지 8MB 제한 + 캐시 40건 상한. Mermaid SVG 32건/4MB 상한 | 절단 안내 배지 또는 안전한 에러 토스트 | `src-tauri/src/commands/files.rs`, `MermaidBlock.tsx`, `MarkdownViewerModal.tsx` |
 | **F8** | 모니터 OFF / 세션 잠금 / 절전 복귀 / 멀티모니터 경계 이탈 | `S1-1`, `S8-1`, `S9-1` | Win32 `GUID_CONSOLE_DISPLAY_STATE` / `WTS_SESSION_LOCK`·`UNLOCK` / `PBT_APMRESUMEAUTOMATIC`·`PBT_APMRESUMESUSPEND` / `WM_GETMINMAXINFO` | 모니터 OFF·잠금·5분 AFK 시 자동 절전(`data-jjdr-idle="true"`). 잠금 해제·모니터 ON·절전 복귀 시 `team_poller.notify_system_resumed()`(5초 쿨다운) + 백오프 대기 자동 리뷰 3초 후 즉시 재시도 앞당김 + 진단 로그 기록. 진행 중 자동 리뷰는 `review_keep_awake`로 `SystemSleepGuard` 자동 유지. `toggle_maximize_safe` 및 `window_toggle_companion_size`가 현재 모니터 Work-Area 내로 안전 클램핑 | 복귀 시 창이 화면 밖으로 사라지거나 CPU 스파이크 없이 대기 리뷰·폴러가 즉시 재개 | `src-tauri/src/commands/window_bounds.rs`, `commands/system.rs`, `herdr/auto_approve.rs`, `team/{poller,retry}.rs` |
 | **F9** | Living Pill 보조 WebView2 좀비화 / 레이스 컨디션 | `S9-2` | 동시 show/hide 호출 / 장시간 숨김 | 모든 조작을 `bg_overlay_op_lock`으로 직렬화. 숨김 전환 시 5분 타이머 예약(`schedule_overlay_idle_destroy`)하여 보조 WebView2 RAM 완전 회수 | 깜빡임 없는 `pill` 축소 및 장기 유휴 RAM 0 | `src-tauri/src/commands/overlay.rs`, `useLivingPillSync.ts` |
+| **F10** | Zero-Project Shallow Clone 인증/타임아웃 실패 · 고아 `review_worktrees` · 터미널 확장 경계 이탈 | `S9-4` | `repoless_worktree.rs` non-interactive `git` 타임아웃·인증 오류 / 부팅 고아 스캔 / 모니터 Work-Area 계산 | `GithubApiClient::resolve_token` 토큰을 프로세스 env(`GIT_CONFIG_COUNT=1` Basic auth header)로만 주입(디스크 무저장), 일시 오류 시 지수 백오프 재시도(`retry.rs`), 대안으로 설정에서 `"gh_only"`(Clone 없음) 즉시 선택 가능. 부팅 시 `%APPDATA%/jjdr/review_worktrees/` 고아 폴더 자동 정리(`recovery.rs`). 터미널 `+580px` 확장 시 `set_max_size(None)` 선해제 + 좌/우 여유공간 Dock-Aware 클램핑, 닫힘 시 원래 Partial 경계 및 `max_width=700` 복원 | 오류 원인 토스트·진단 기록 + `[터미널]` 트러블슈팅 및 `[캐시 비우기]` 제공 | `src-tauri/src/git/repoless_worktree.rs`, `commands/review_window.rs`, `team/{poller_discovery,launcher,lifecycle,recovery}.rs`, `ReviewOnlyConnectionTab.tsx` |
 
 ---
 

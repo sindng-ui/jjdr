@@ -19,6 +19,8 @@ use crate::commands::terminals::call_terminal_run_safe;
 #[cfg(not(test))]
 use crate::git::inspect::run_git;
 #[cfg(not(test))]
+use crate::git::repoless_worktree::create_repoless_pr_workspace;
+#[cfg(not(test))]
 use crate::git::worktree::{create_detached_pr_worktree, normalize_path};
 #[cfg(not(test))]
 use crate::store::projects::WorktreeCardMeta;
@@ -77,14 +79,15 @@ impl AutoReviewOrchestrator {
             job.actual_tier = spec.tier;
         }
 
-        // Step A: Create or reuse detached PR worktree (skip_bootstrap)
-        let wt_path = if resume_existing_wt {
+        // Step A: Create or reuse detached PR worktree (or repo-less workspace)
+        let (wt_path, is_git_checkout) = if resume_existing_wt {
             if let Some(ref existing) = job.worktree_path {
                 if tokio::fs::try_exists(existing).await.unwrap_or(false) {
-                    existing.clone()
+                    let has_git = Path::new(existing).join(".git").exists();
+                    (existing.clone(), has_git)
                 } else {
-                    match self.create_worktree_for_job(app, &mut job).await {
-                        Ok(p) => p,
+                    match self.create_worktree_for_job(app, &mut job, &team).await {
+                        Ok(res) => res,
                         Err(err) => {
                             self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
                                 .await;
@@ -93,8 +96,8 @@ impl AutoReviewOrchestrator {
                     }
                 }
             } else {
-                match self.create_worktree_for_job(app, &mut job).await {
-                    Ok(p) => p,
+                match self.create_worktree_for_job(app, &mut job, &team).await {
+                    Ok(res) => res,
                     Err(err) => {
                         self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
                             .await;
@@ -103,8 +106,8 @@ impl AutoReviewOrchestrator {
                 }
             }
         } else {
-            match self.create_worktree_for_job(app, &mut job).await {
-                Ok(p) => p,
+            match self.create_worktree_for_job(app, &mut job, &team).await {
+                Ok(res) => res,
                 Err(err) => {
                     self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
                         .await;
@@ -158,12 +161,24 @@ impl AutoReviewOrchestrator {
             requested_at_ms: job.requested_at_ms,
             requested_tier: job.requested_tier,
         };
+        let effective_notice_owned: Option<String> = if !is_git_checkout {
+            let gh_note = format!(
+                "No local git checkout is mounted in this workspace (gh_only mode). Use `gh pr view {} --repo {}` and `gh pr diff {} --repo {}` to inspect the PR, post your GitHub review comment, and write the full markdown report to `{}`.",
+                job.pr_number, job.repo_url, job.pr_number, job.repo_url, report_rel
+            );
+            Some(match recovery_notice {
+                Some(existing) if !existing.trim().is_empty() => format!("{}\n{}", existing, gh_note),
+                _ => gh_note,
+            })
+        } else {
+            recovery_notice.map(|s| s.to_string())
+        };
         let prompt = render_review_prompt_for_job(
             &team,
             &req_payload,
             &job.project_name,
             &report_rel,
-            recovery_notice,
+            effective_notice_owned.as_deref(),
         );
         let prompt_rel = format!(".jjdr-review/prompt-{}.md", job.pr_number);
         let prompt_abs = report_dir.join(format!("prompt-{}.md", job.pr_number));
@@ -330,7 +345,8 @@ impl AutoReviewOrchestrator {
         self: &Arc<Self>,
         app: &AppHandle,
         job: &mut AutoReviewJob,
-    ) -> Result<String, String> {
+        team: &TeamOrchestrationSettings,
+    ) -> Result<(String, bool), String> {
         self.enforce_auto_review_worktree_cap(app, 1, Some(&job.request_id))
             .await;
 
@@ -350,19 +366,39 @@ impl AutoReviewOrchestrator {
             .filter(|c| c.is_ascii_alphanumeric())
             .take(6)
             .collect();
-        let wt = create_detached_pr_worktree(
-            &job.repo_path,
-            job.pr_number,
-            &job.head_sha,
-            &short_id,
-            job.fetch_remote.as_deref(),
-        )
-        .await?;
+
+        let (wt, is_git_checkout) = if job.project_id.starts_with("remote:") {
+            let host = crate::team::identity::extract_host_from_normalized_repo(&job.repo_url)
+                .unwrap_or_else(|| "github.com".to_string());
+            let token_opt = self.api.resolve_token(&host).await.ok();
+            let ws = create_repoless_pr_workspace(
+                &self.config_dir,
+                &job.repo_url,
+                job.pr_number,
+                &job.head_sha,
+                &short_id,
+                &team.repoless_checkout_mode,
+                token_opt.as_deref(),
+            )
+            .await?;
+            job.repo_path = ws.bare_repo_path;
+            (ws.worktree_path, ws.is_git_checkout)
+        } else {
+            let wt = create_detached_pr_worktree(
+                &job.repo_path,
+                job.pr_number,
+                &job.head_sha,
+                &short_id,
+                job.fetch_remote.as_deref(),
+            )
+            .await?;
+            (wt, true)
+        };
         job.worktree_path = Some(wt.clone());
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(job.clone());
         }
-        Ok(wt)
+        Ok((wt, is_git_checkout))
     }
 
     pub(crate) async fn try_fallback_to_low_tier(

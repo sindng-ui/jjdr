@@ -333,6 +333,15 @@
 - **연관 핵심 파일**: `src/App.tsx`, `src/hooks/{useHerdrSync,useDashboardWorkerSync,useFileIndexWarmup,useTrackBPrDetector,useAutoRerequestWatcher,useReviewCommentNotifier,useAutoReviewTimeoutNotifier}.ts`
 - **성능·UX 불변식**: 모두 명령형 `useAppStore.subscribe` 사용(비활성 기능 0-cost 스킵), `AppSyncControllers` 리렌더 0회.
 
+### `S9-4` 리뷰 전용 Partial 모드 · Zero-Project 자동 리뷰 · Dock-Aware 터미널 인스펙터
+- **진입 트리거**: Settings `General & HUD → 앱 동작 모드`에서 `Review-Only Mode` 전환 및 영속 재실행 (`app_mode: "review_only"`), 또는 리뷰 전용 `⚙ → 모드·외관`에서 `Full Mode` 복귀
+- **핵심 흐름**:
+  - **Partial 전용 창 & 단일 축 대시보드**: Radar/Queue/Zen/Companion/Living Pill을 완전히 비마운트하고 `460×760`(폭 `380~700px` 제약, 최대화 버튼 제거, 항상 위 Pin 지원) 컴팩트 창으로 전환. 상단바(`+ 요청`, `Sync`, `Pin`, `⚙`) + 상태 히어로(`Receiving ON/OFF`, `Auto-Approve`) + 내가 요청한 Outgoing PR(클립보드 코멘트 프롬프트 복사 지원) + 내 `jjdr`에서 돌고 있는 활성 Incoming 자동 리뷰(행별 Live Digest, 인라인 승인, `[터미널]`) + 기본 접힘 Completed 이력을 한 화면에 표시.
+  - **Zero-Project 자동 리뷰**: 로컬 루트 프로젝트 0개 상태에서도 GitHub/GHE Search 자동 발견(`review-requested:@me`, `author:@me`, 3분 쿨다운+ETag) 및 명시적 `watched_repo_urls`(`owner/repo`), `ManualPrReviewModal` `"__remote__"` 내 오픈 PR 목록/URL 직접 입력으로 리뷰 요청·수신 가능. 수신 시 로컬 프로젝트가 우선이며, 미매칭 시 `%APPDATA%/jjdr/review_repos` 관리형 Shallow Bare Clone 캐시(`"shallow_clone"` 기본, 환경변수 `GIT_CONFIG_COUNT=1` 임시 인증 헤더) 또는 `"gh_only"` 모드로 즉시 AI 리뷰 실행.
+  - **Dock-Aware 터미널 인스펙터**: 자동 리뷰 카드에서 `[터미널]` 클릭 시 창이 모니터 여유 방향으로 `+580px` 임시 확장되어 `React.lazy` `<ReviewTerminalInspector />`(`xterm.js` + `[✓ 승인]`/`[💬 코멘트 넛지]`/`[Ctrl+C]`/`[↻]`/`[↗ Popout]`/`[📁 폴더]` + 1줄 Quick Reply)를 표시하고, 닫기(`Esc`/`×`) 시 원래 Partial 경계로 깔끔히 스냅 복귀(30초 CSS-hidden 유예로 재오픈 0ms).
+- **연관 핵심 파일**: `src/components/reviewOnly/*.tsx`, `src/store/reviewOnlyUiStore.ts`, `src/services/tauriReviewOnlyBridge.ts`, `src/utils/{reviewOnlyLayout,commentFixCopy}.ts`, `src/components/modals/settings/AppModeSettingsSection.tsx`, `src-tauri/src/commands/review_window.rs`, `src-tauri/src/git/repoless_worktree.rs`, `src-tauri/src/team/poller_discovery.rs`
+- **성능·UX 불변식**: Zero-Blur 전면 준수(`performanceContracts.test.ts` `strictDirs` 강제), `ReviewOnlyIncomingRow` 행별 O(1) 터미널/프리뷰 구독, Completed 접힘 시 0-cost, Full 모드 파일인덱스/TrackB/Companion/LivingPill 훅 비활성 격리.
+
 ---
 
 ## Deprecated Scenarios (폐기된 시나리오 이력)

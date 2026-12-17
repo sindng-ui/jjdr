@@ -1,0 +1,57 @@
+================================================================================
+JJDR Review-Only Mode & Zero-Project Auto-Review Verification Results
+(Post-Hardening: Full-Mode Regression & Re-render/CPU/Memory Audit Applied)
+Date: 2026-12-18 (00:01 KST)
+Workspace: k:\Antigravity_Projects\gitbase\jjdr
+Scenario ID: S9-4
+================================================================================
+
+[0] Post-Audit Hardening Changes Verified
+- Full-Mode Zero-Project Opt-In Guard:
+  * allow_repoless_auto_review default changed to `false` (Rust + TS + docs)
+  * Review-Only mode & 0-local-project users always auto-enable Zero-Project discovery/repoless
+  * Full mode users with >= 1 local project incur 0 extra /search/issues calls & skip unregistered repos
+- Window Transition Race Fixes:
+  * SettingsModal captures & saves Full window bounds BEFORE switching store to review_only
+  * ReviewOnlyAppShell avoids duplicate cold-boot IPC via partialWindowApplied flag
+  * ReviewOnlyAppShell skips windowSetReviewTerminalExpanded(false) when leaving review_only for Full mode
+- Re-render / CPU / Memory Hardening:
+  * ReviewOnlyAppShell: atomic boolean selector for receivingOff + stable handleSyncNow prop
+  * ReviewOnlyIncomingSection: imperative reviewTerminalTarget read in callbacks (0 sibling row re-renders)
+  * ReviewTerminalInspector: freezes store subscriptions during 30s hiddenGrace window
+  * ManualPrReviewModal: useMemo for effectiveOpenPrs + collision-free key (pr_url)
+  * useDashboardWorkerSync: skips 280ms preview patches & 30s tick_elapsed in review_only, catches up on Full return
+  * useHerdrSync: instant startupReady on hydration in review_only (0ms splash wait)
+  * modalGuard: includes autoReviewTimeoutAlerts in hasBlockingModalOpen + unit test
+  * ReviewOnlyTopBar: unmount cleanup ref for window drag pointer listeners
+
+[1] APP_MAP Integrity Check (npm run check:map)
+- Status: PASS
+- Mapped entries: 418
+- All links, source coverage, ghost paths, size limits (<= 30KB / <= 150 lines): PASS
+
+[2] Frontend TypeScript & Production Build (npm run build)
+- Status: PASS (exit code 0)
+- tsc: 0 errors
+- vite build: 3,472 modules transformed
+
+[3] Frontend Unit Tests (npm run test)
+- Status: PASS (exit code 0)
+- Test Files: 77 passed (77)
+- Tests: 365 passed (365)
+
+[4] Performance Contract Guardrails (npm run check:perf)
+- Status: PASS (exit code 0)
+- Test Files: 6 passed (6)
+- Tests: 46 passed (46)
+
+[5] Rust Backend Check (cd src-tauri && cargo check)
+- Status: PASS (exit code 0, 0 errors, 0 warnings)
+
+[6] Rust Backend Unit Tests (cd src-tauri && cargo test)
+- Status: PASS (exit code 0)
+- Tests: 285 passed; 0 failed; 0 ignored
+
+[7] File Line-Count Audit (<= 900 lines ceiling across src/ and src-tauri/src/)
+- Status: PASS (0 files > 900 lines; max existing file: src/store/useUiStore.ts = 897 lines)
+================================================================================

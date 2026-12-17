@@ -1,5 +1,9 @@
 import { useEffect } from "react";
+import { useAppStore } from "../store/useAppStore";
+import { useReviewOnlyUiStore } from "../store/reviewOnlyUiStore";
 import { useUiStore } from "../store/useUiStore";
+import { pollGithubReviewsNow } from "../services/tauriBridge";
+import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { usePrBadgePopoverStore } from "../store/prBadgePopoverStore";
 import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
 import { handleGlobalEscapeKey } from "../utils/escapeCascade";
@@ -83,7 +87,11 @@ export function useGlobalShortcuts() {
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (e.shiftKey) {
           const ui = useUiStore.getState();
-          if (ui.terminalDrawerOpen || Boolean(ui.attachedAddress)) {
+          const hasTermOpen =
+            ui.terminalDrawerOpen ||
+            Boolean(ui.attachedAddress) ||
+            Boolean(useReviewOnlyUiStore.getState().reviewTerminalTarget);
+          if (hasTermOpen) {
             if (
               e.key === "+" ||
               e.key === "=" ||
@@ -185,6 +193,59 @@ export function useGlobalShortcuts() {
       // 0. While the top-most UpdateModal is open, block all app shortcuts (including Escape)
       // so the update prompt can never be dismissed or disrupted accidentally.
       if (ui.updateModalOpen) {
+        return;
+      }
+
+      // 0a. Review-Only Mode shortcut isolation: block Full-mode nav/dispatch shortcuts and
+      // handle compact Review-Only actions cleanly (Ctrl+N, Ctrl+R, Ctrl+,, Esc).
+      if (useAppStore.getState().settings.app_mode === "review_only") {
+        if (hasBlockingModalOpen(ui)) {
+          return;
+        }
+        const ro = useReviewOnlyUiStore.getState();
+        if (e.key === "Escape" && !inXterm) {
+          if (ro.reviewTerminalTarget) {
+            e.preventDefault();
+            e.stopPropagation();
+            ro.closeReviewTerminal();
+            return;
+          }
+          if (ro.reviewOnlySettingsOpen) {
+            e.preventDefault();
+            e.stopPropagation();
+            ro.setReviewOnlySettingsOpen(false);
+            return;
+          }
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !inXterm) {
+          const k = e.key.toLowerCase();
+          if (k === "n") {
+            e.preventDefault();
+            e.stopPropagation();
+            ui.setManualReviewModalOpen(true);
+            return;
+          }
+          if (k === ",") {
+            e.preventDefault();
+            e.stopPropagation();
+            ro.setReviewOnlySettingsOpen(!ro.reviewOnlySettingsOpen);
+            return;
+          }
+          if (k === "r") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!e.repeat) {
+              void pollGithubReviewsNow(true)
+                .then((snap) => {
+                  useAppStore.getState().setTeamSnapshot(snap);
+                  ui.showToast("GitHub 리뷰 동기화 완료", "info", 1400);
+                })
+                .catch(() => {});
+            }
+            return;
+          }
+        }
         return;
       }
 

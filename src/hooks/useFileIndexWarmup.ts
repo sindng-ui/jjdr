@@ -24,6 +24,7 @@ export function useFileIndexWarmup() {
         timer = null;
       }
       if (!prevHydrated) return;
+      if (useAppStore.getState().settings.app_mode === "review_only") return;
 
       let projectId: string | null = null;
       let worktreePath: string | null = null;

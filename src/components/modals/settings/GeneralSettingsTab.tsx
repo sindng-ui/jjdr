@@ -11,6 +11,7 @@ import {
   normalizeBgOverlayDurationSecs,
   normalizeBgOverlayPosition,
 } from "../../../utils/bgOverlay";
+import { AppModeSettingsSection } from "./AppModeSettingsSection";
 import { SymbolIndexSettingsSection } from "./SymbolIndexSettingsSection";
 import { PerformanceSettingsSection } from "./PerformanceSettingsSection";
 import { SessionMaintenanceSection } from "./SessionMaintenanceSection";
@@ -129,6 +130,19 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
   };
   return (
     <div className="space-y-5">
+      {/* App Mode Selector (Full vs Review-Only Compact Mode) */}
+      <AppModeSettingsSection
+        appMode={draft.app_mode === "review_only" ? "review_only" : "full"}
+        onSelectAppMode={(nextMode) =>
+          onChangeDraft((prev) => ({
+            ...prev,
+            app_mode: nextMode,
+          }))
+        }
+      />
+
+      <div style={{ borderTop: "1px solid var(--divider)" }} />
+
       {/* Background Top-Priority Card Overlay HUD */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">

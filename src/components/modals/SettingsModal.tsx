@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useReviewOnlyUiStore } from "../../store/reviewOnlyUiStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   clearSymbolIndexCache,
@@ -15,6 +16,9 @@ import {
   saveSettings,
   showBgOverlay,
 } from "../../services/tauriBridge";
+import { windowApplyReviewOnlyMode } from "../../services/tauriReviewOnlyBridge";
+import { writeSavedFullWindowBounds } from "../../utils/companionLayout";
+import { readSavedReviewOnlyBounds } from "../../utils/reviewOnlyLayout";
 import {
   buildPreviewBgOverlayPayload,
   normalizeBgOverlayDurationSecs,
@@ -267,10 +271,15 @@ export const SettingsModal = React.memo(function SettingsModal() {
     const latestState = useAppStore.getState().settings;
     const latestTeam = normalizeTeamSettings(latestState.team);
     const draftTeam = normalizeTeamSettings(draft.team);
+    const nextAppMode =
+      draft.app_mode === "review_only" ? "review_only" : "full";
+    const enteringReviewOnly =
+      (latestState.app_mode ?? "full") !== "review_only" &&
+      nextAppMode === "review_only";
     // Preserve detailed review settings managed in Zen -> Reviews while saving Settings infra fields
     const mergedTeam = {
       ...latestTeam,
-      enabled: draftTeam.enabled,
+      enabled: enteringReviewOnly ? true : draftTeam.enabled,
       github_host_override: draftTeam.github_host_override,
       github_id_override: draftTeam.github_id_override,
       auto_review_paused: draftTeam.auto_review_paused,
@@ -293,6 +302,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
       .filter((p) => p.label.length > 0 && p.prompt.length > 0);
     const toSave: AppSettings = {
       ...draft,
+      app_mode: nextAppMode,
       bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
         draft.bg_overlay_duration_secs
       ),
@@ -303,11 +313,26 @@ export const SettingsModal = React.memo(function SettingsModal() {
     };
     try {
       await saveSettings(toSave);
+      if (enteringReviewOnly) {
+        void hideBgOverlay(true).catch(() => {});
+        const prevBounds = await windowApplyReviewOnlyMode(
+          true,
+          readSavedReviewOnlyBounds()
+        ).catch(() => null);
+        if (prevBounds) {
+          writeSavedFullWindowBounds(prevBounds);
+        }
+        useReviewOnlyUiStore.getState().setPartialWindowApplied(true);
+      }
       useAppStore.getState().setSettings(toSave);
       if (!mergedTeam.enabled) {
         useUiStore.getState().setZenReviewSettingsOpen(false);
       }
-      showToast("설정이 저장되었습니다", "success");
+      if (enteringReviewOnly) {
+        showToast("리뷰 전용 모드로 전환되었습니다", "success", 2000);
+      } else {
+        showToast("설정이 저장되었습니다", "success");
+      }
       setOpen(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

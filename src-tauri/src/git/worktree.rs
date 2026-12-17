@@ -272,7 +272,7 @@ async fn remove_dir_force_windows(dir: &Path) {
 }
 
 /// Remove a detached trash directory quietly in the background (with retry on transient Windows locks).
-async fn remove_dir_in_background(dir: PathBuf) {
+pub(crate) async fn remove_dir_in_background(dir: PathBuf) {
     let retry_delays_ms = [400u64, 1000, 2000, 4000, 8000];
     for delay_ms in retry_delays_ms {
         if !dir.exists() {

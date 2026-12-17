@@ -139,6 +139,14 @@ export type ThemeId =
   | "velvet_plum"
   | "espresso_noir"
   | "kyoto_paper";
+export type AppMode = "full" | "review_only";
+export type RepolessCheckoutMode = "shallow_clone" | "gh_only";
+
+export interface RepolessCacheStats {
+  repo_count: number;
+  worktree_count: number;
+  total_bytes: number;
+}
 export type RadarDensity = "comfortable" | "balanced" | "compact";
 export type RootCardMode = "header_chip" | "card" | "hidden";
 export type BgOverlayPosition = "top_center" | "bottom_center" | "bottom_right";
@@ -184,6 +192,9 @@ export interface TeamOrchestrationSettings {
   reject_allowed_authors: string[];
   reject_blocked_authors: string[];
   reject_max_queue_size: number;
+  watched_repo_urls?: string[];
+  allow_repoless_auto_review?: boolean;
+  repoless_checkout_mode?: RepolessCheckoutMode;
 }
 
 export interface GithubReviewerCandidate {
@@ -329,6 +340,7 @@ export interface AutoApproveStatus {
 
 export interface AppSettings {
   theme: ThemeId;
+  app_mode?: AppMode;
   radar_density: RadarDensity;
   root_card_mode?: RootCardMode;
   stuck_minutes: number;

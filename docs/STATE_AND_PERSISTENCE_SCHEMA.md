@@ -1,6 +1,6 @@
 # JJDR 영속 데이터 스키마 · 상한 · 핵심 상태 머신 (`STATE_AND_PERSISTENCE_SCHEMA.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **목적**: 버전 업그레이드 시 사용자 설정·이력 호환성을 보장하고, FE↔Rust 간 상태 전이 불일치를 예방하기 위한 영속 스키마 및 상태 머신 사전입니다.
 
@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- | :---: |
 | `projects.json` | `store/projects.rs` | 등록 프로젝트 목록·색상·기본 에이전트·그룹·순서 | 비동기 JSON 쓰기 + `herdr` `doc.set("jjdr.*")` 동기화 | `S0-1`, `S7-6` |
 | `ui_state.json` | `store/projects.rs` | 접힌 프로젝트, 워크트리 커스텀 순서, `worktree_meta`(`display_name`, `note`, `mission_kind`, `pr_number`, `pr_url`, `pr_badge_hidden`), 선택 상태 등 | 비동기 JSON 쓰기 (`worktree_meta` 최대 **400건**, `#[serde(default)]` 하위 호환) | `S0-1`, `S2-3`, `S2-5` |
-| `settings.json` | `store/projects.rs`, `store/team_settings.rs` | 테마, Scrollback/Attach History, 팀 리뷰 설정, `skipped_update_version` | 비동기 JSON 쓰기 (`0` 이하는 기본값 복원, `extra_watched_repos` 최대 32) | `S0-3`, `S6-6`, `S7-7` |
+| `settings.json` | `store/projects.rs`, `store/team_settings.rs` | `app_mode`(`"full"` 기본 \| `"review_only"`), 테마, Scrollback/Attach History, 팀 리뷰 설정(`watched_repo_urls` 최대 32, `allow_repoless_auto_review` 기본 `false`·Review-Only 또는 로컬 프로젝트 0개 시 자동 활성, `repoless_checkout_mode`: `"shallow_clone"` 기본 \| `"gh_only"`), `skipped_update_version` | 비동기 JSON 쓰기 (`#[serde(default)]` 하위 호환, `0` 이하는 기본값 복원, `extra_watched_repos` 최대 32) | `S0-3`, `S6-6`, `S7-7`, `S9-4` |
 | `auto_approve.json` | `herdr/auto_approve.rs` | 자동승인 활성화 여부(`enabled`), 대상 범위(`scope`: `"auto_review_only"` 기본값 \| `"all"`), Codex Daybreak 자동 계속(`codex_daybreak_auto_continue`) | 원자적 JSON 저장 (`#[serde(default)]` 레거시 호환) | `S1-2` |
 | `state.json` | `gemini/disk_io.rs` | Gemini 브릿지 세션 상태 스냅샷 | 비동기 디스크 I/O | `S9-3` |
 | `endpoint.json` | `gemini/bridge.rs` | 로컬 UDP 브릿지 포트 & 인증 토큰 | 기동 시 갱신 | `S9-3` |
@@ -24,6 +24,7 @@
 | `prompted_pr_keys.json` | `team/author.rs` | Track B 이미 프롬프트한 `(repo#pr#sha)` 키 | `spawn_blocking` tmp+rename 원자적 쓰기, 최대 **500건** FIFO | `S6-4` |
 | `symbol_cache/` | `symbols/cache.rs` | 레포별 AST 심볼 바이너리 디스크 캐시 | RAM 최대 **2개 프로젝트** LRU, Worktree Delta 최대 **8개 / 500파일** | `S7-4` |
 | `report_archive/` | `team/report_archive.rs` | 완료된 자동 PR 리뷰 마크다운 리포트 아카이브 | 잡 Evict 시 연동 정리 | `S6-3` |
+| `review_repos/`, `review_worktrees/` | `git/repoless_worktree.rs`, `team/recovery.rs` | Zero-Project 관리형 Shallow Bare Repo 캐시 및 Ephemeral PR 리뷰 워크트리 | 설정에서 용량 확인·원클릭 비우기 가능, 부팅 시 고아 `review_worktrees/` 자동 정리 | `S9-4` |
 
 ---
 
@@ -33,6 +34,7 @@
 | :--- | :--- | :--- | :--- | :---: |
 | `localStorage` | `store/useUiStore.ts` | 숨긴 Authored 리뷰 ID 목록 (`DISMISSED_AUTHORED_KEY`) | 최근 **200건** | `S6-2` |
 | `localStorage` | `utils/companionLayout.ts` | Full / Companion 창 크기·위치 스냅샷 & 모드 | 레거시 키 폴백 지원 | `S8-1` |
+| `localStorage` | `utils/reviewOnlyLayout.ts` | Review-Only Partial 창 경계(`jjdr.review_only_window_bounds`) & 항상 위(`jjdr.review_only_always_on_top`) | 폭 `380~700px` 클램핑 | `S9-4` |
 | `localStorage` | `utils/terminalSplit.ts` | 탭별 세로/가로 분할 매핑 & 분할 비율 | 워크트리 삭제 시 `pruneTabSplits` | `S4-3` |
 | `localStorage` | `utils/themes.ts` | 선택된 4-Theme ID | `normalizeThemeId` 정규화 | `S7-7` |
 | `localStorage` | `utils/uiZoom.ts` | UI 줌 배율 (`0.75` ~ `1.50`) | 기본 `1.0` | `S1-3` |

@@ -94,7 +94,9 @@ export function useLivingPillSync(): void {
     const syncNow = (skipIfUnchangedPreSig = true) => {
       const app = useAppStore.getState();
       const ui = useUiStore.getState();
-      const enabled = app.settings.bg_overlay_enabled ?? false;
+      const enabled =
+        (app.settings.bg_overlay_enabled ?? false) &&
+        app.settings.app_mode !== "review_only";
 
       if (!enabled) {
         clearThrottle();

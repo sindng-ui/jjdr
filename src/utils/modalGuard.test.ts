@@ -39,6 +39,25 @@ describe("hasBlockingModalOpen", () => {
   it("returns true when any blocking modal or context menu is active", () => {
     const cases: Array<Partial<BlockingModalState>> = [
       { settingsOpen: true },
+      {
+        autoReviewTimeoutAlerts: [
+          {
+            id: "t1",
+            requestId: "req1",
+            projectId: "p1",
+            repoUrl: "github.com/org/demo",
+            prNumber: 1,
+            prTitle: "Test PR",
+            prUrl: "https://github.com/org/demo/pull/1",
+            authorId: "dev",
+            phase: "reviewing",
+            startedMs: 1_000,
+            elapsedMs: 3_700_000,
+            worktreePath: null,
+            terminalAddress: null,
+          },
+        ],
+      },
       { commandPaletteOpen: true },
       { quickFileOpen: true },
       { workspaceSearchOpen: true },

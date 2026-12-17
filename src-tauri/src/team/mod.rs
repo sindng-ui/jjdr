@@ -22,6 +22,7 @@ pub mod poller;
 pub mod poller_authored;
 pub mod poller_cache;
 pub mod poller_classifier;
+pub mod poller_discovery;
 pub mod poller_reconcile;
 pub mod recovery;
 pub mod reject;

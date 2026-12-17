@@ -32,6 +32,11 @@ use crate::team::marker::parse_jjdr_review_marker;
 use crate::team::poller_authored::merge_concurrent_optimistic_authored;
 #[cfg(not(test))]
 use crate::team::poller_cache::fetch_pr_reviews_with_cache;
+#[cfg(not(test))]
+use crate::team::identity::resolve_preferred_github_host;
+#[cfg(not(test))]
+use crate::team::poller_discovery::{discover_active_pr_repos, normalize_watched_repo_entries};
+use crate::team::poller_discovery::DiscoveryState;
 use crate::team::poller_cache::{PrIssueCommentCache, PrReviewCache};
 pub use crate::team::poller_classifier::{
     build_authored_review_entry, build_authored_review_entry_with_comments,
@@ -112,6 +117,8 @@ pub struct GithubReviewPoller {
     #[cfg(not(test))]
     verify_poll_gen: AtomicU64,
     last_system_wakeup_ms: AtomicU64,
+    #[allow(dead_code)]
+    discovery: Mutex<DiscoveryState>,
     wakeup_tx: watch::Sender<u64>,
     #[allow(dead_code)]
     wakeup_rx: watch::Receiver<u64>,
@@ -168,6 +175,7 @@ impl GithubReviewPoller {
             #[cfg(not(test))]
             verify_poll_gen: AtomicU64::new(0),
             last_system_wakeup_ms: AtomicU64::new(0),
+            discovery: Mutex::new(DiscoveryState::default()),
             wakeup_tx,
             wakeup_rx,
         })
@@ -420,7 +428,15 @@ impl GithubReviewPoller {
         };
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
-        let local_repos = urls_from_scanned_remotes(&scanned);
+        let mut local_repos = urls_from_scanned_remotes(&scanned);
+        let host_override_opt = (!team.github_host_override.trim().is_empty())
+            .then_some(team.github_host_override.as_str());
+        let preferred_host = resolve_preferred_github_host(host_override_opt, &local_repos).await;
+        for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &preferred_host) {
+            if !local_repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
+                local_repos.push(explicit);
+            }
+        }
 
         let github_id = match self.resolve_github_id(team, &local_repos).await {
             Ok(id) => id,
@@ -448,6 +464,11 @@ impl GithubReviewPoller {
 
         let mut watched_repos =
             urls_from_scanned_remotes_with_forks(&scanned, Some(&github_id)).await;
+        for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &preferred_host) {
+            if !watched_repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
+                watched_repos.push(explicit);
+            }
+        }
         {
             let extras = self.extra_watched_repos.read().await;
             for extra in extras.iter() {
@@ -466,6 +487,23 @@ impl GithubReviewPoller {
                     .any(|r| r.eq_ignore_ascii_case(&tracked_repo))
                 {
                     watched_repos.push(tracked_repo);
+                }
+            }
+        }
+        let app_mode = store.get_settings().await.app_mode;
+        if scanned.is_empty() || app_mode == "review_only" || team.allow_repoless_auto_review {
+            let force_discover = watched_repos.is_empty();
+            let discovered = discover_active_pr_repos(
+                &self.api,
+                &preferred_host,
+                &github_id,
+                force_discover,
+                &self.discovery,
+            )
+            .await;
+            for disc in discovered {
+                if !watched_repos.iter().any(|r| r.eq_ignore_ascii_case(&disc)) {
+                    watched_repos.push(disc);
                 }
             }
         }

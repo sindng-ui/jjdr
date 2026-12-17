@@ -17,6 +17,8 @@ use tokio::sync::{mpsc, Notify, RwLock};
 use tracing::info;
 
 #[cfg(not(test))]
+use crate::git::repoless_worktree::managed_bare_repo_dir;
+#[cfg(not(test))]
 use crate::herdr::client::HerdrClient;
 #[cfg(not(test))]
 use crate::herdr::events::TerminalStateHub;
@@ -343,21 +345,60 @@ impl AutoReviewOrchestrator {
             }
         };
 
-        // 1. Match normalized repo_url to a configured local ProjectConfig (origin / upstream / fork parent)
+        // 1. Match normalized repo_url to a configured local ProjectConfig (origin / upstream / fork parent),
+        //    or synthesize a managed Zero-Project target when Review-Only / repoless auto-review is enabled.
         let my_id_opt = self.resolve_effective_github_id(&team).await;
-        let Some((project, fetch_target)) = self
+        let (project, fetch_target) = match self
             .match_local_project(&request.repo_url, my_id_opt.as_deref())
             .await
-        else {
-            self.diagnostics.record(
-                "orchestrator",
-                "skipped",
-                &request.repo_url,
-                request.pr_number,
-                "repo_not_registered",
-                Some("로컬 jjdr 프로젝트 중 일치하는 원격 레포를 찾지 못함".to_string()),
-            );
-            return;
+        {
+            Some(found) => found,
+            None => {
+                let app_settings = self.store.get_settings().await;
+                let no_local_projects = self.store.list_projects().await.is_empty();
+                if app_settings.app_mode == "review_only"
+                    || no_local_projects
+                    || team.allow_repoless_auto_review
+                {
+                    let short_name = crate::team::types::split_normalized_repo(&request.repo_url)
+                        .map(|(_, owner, repo)| format!("{}/{}", owner, repo))
+                        .unwrap_or_else(|| request.repo_url.clone());
+                    let fallback_agent = [
+                        team.model_tier_medium.agent.as_str(),
+                        team.model_tier_high.agent.as_str(),
+                        team.model_tier_low.agent.as_str(),
+                    ]
+                    .into_iter()
+                    .map(str::trim)
+                    .find(|s| !s.is_empty())
+                    .unwrap_or("claude")
+                    .to_string();
+                    let synthetic = ProjectConfig {
+                        id: format!("remote:{}", request.repo_url),
+                        name: short_name,
+                        repo_path: managed_bare_repo_dir(&self.config_dir, &request.repo_url)
+                            .to_string_lossy()
+                            .to_string(),
+                        color: "#38bdf8".to_string(),
+                        default_branch: request.base_branch.clone(),
+                        default_agent: fallback_agent,
+                        verify_command: None,
+                        bootstrap: Default::default(),
+                        group: "Review".to_string(),
+                    };
+                    (synthetic, request.repo_url.clone())
+                } else {
+                    self.diagnostics.record(
+                        "orchestrator",
+                        "skipped",
+                        &request.repo_url,
+                        request.pr_number,
+                        "repo_not_registered",
+                        Some("로컬 jjdr 프로젝트 중 일치하는 원격 레포를 찾지 못함".to_string()),
+                    );
+                    return;
+                }
+            }
         };
 
         // 2. Evaluate Layer-2 local reject rules directly using GitHub REST PR metadata

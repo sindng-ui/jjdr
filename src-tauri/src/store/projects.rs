@@ -101,6 +101,8 @@ pub struct ShellFavoritePath {
 pub struct AppSettings {
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_app_mode")]
+    pub app_mode: String,
     #[serde(default = "default_radar_density")]
     pub radar_density: String,
     #[serde(default = "default_root_card_mode")]
@@ -155,6 +157,9 @@ fn default_terminal_attach_history_lines() -> u32 {
 }
 
 pub fn normalize_settings_performance(settings: &mut AppSettings) {
+    if settings.app_mode != "review_only" {
+        settings.app_mode = default_app_mode();
+    }
     if settings.terminal_scrollback_lines == 0 {
         settings.terminal_scrollback_lines = DEFAULT_TERMINAL_SCROLLBACK_LINES;
     } else {
@@ -173,6 +178,9 @@ pub fn normalize_settings_performance(settings: &mut AppSettings) {
 
 fn default_theme() -> String {
     "aurora".to_string()
+}
+fn default_app_mode() -> String {
+    "full".to_string()
 }
 fn default_radar_density() -> String {
     "balanced".to_string()
@@ -221,6 +229,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            app_mode: default_app_mode(),
             radar_density: default_radar_density(),
             root_card_mode: default_root_card_mode(),
             stuck_minutes: default_stuck_minutes(),
@@ -627,6 +636,22 @@ mod tests {
         normalize_settings_performance(&mut s);
         assert_eq!(s.terminal_scrollback_lines, MAX_TERMINAL_SCROLLBACK_LINES);
         assert_eq!(s.terminal_attach_history_lines, MIN_TERMINAL_ATTACH_HISTORY_LINES);
+    }
+
+    #[test]
+    fn normalizes_app_mode_with_legacy_fallback() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"theme":"aurora"}"#).unwrap();
+        assert_eq!(legacy.app_mode, "full");
+
+        let mut ro: AppSettings =
+            serde_json::from_str(r#"{"app_mode":"review_only"}"#).unwrap();
+        normalize_settings_performance(&mut ro);
+        assert_eq!(ro.app_mode, "review_only");
+
+        let mut invalid: AppSettings =
+            serde_json::from_str(r#"{"app_mode":"unknown_mode"}"#).unwrap();
+        normalize_settings_performance(&mut invalid);
+        assert_eq!(invalid.app_mode, "full");
     }
 
     #[test]

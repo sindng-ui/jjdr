@@ -20,6 +20,7 @@ export type BlockingModalState = Pick<
   | "contextMenu"
 > & {
   reviewCommentAlerts?: UiStoreState["reviewCommentAlerts"];
+  autoReviewTimeoutAlerts?: UiStoreState["autoReviewTimeoutAlerts"];
   quickDispatchTarget?: UiStoreState["quickDispatchTarget"];
   recapModalOpen?: UiStoreState["recapModalOpen"];
   standaloneShellModalMode?: UiStoreState["standaloneShellModalMode"];
@@ -38,6 +39,7 @@ export type BlockingModalState = Pick<
 export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
   return Boolean(
     (ui.reviewCommentAlerts && ui.reviewCommentAlerts.length > 0) ||
+      (ui.autoReviewTimeoutAlerts && ui.autoReviewTimeoutAlerts.length > 0) ||
       ui.updateModalOpen ||
       ui.settingsOpen ||
       ui.commandPaletteOpen ||

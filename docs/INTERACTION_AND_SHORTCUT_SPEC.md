@@ -85,6 +85,10 @@
 17. `searchQuery` 초기화 *(XTerm 외부)*
 18. `selectedProjectId` 단일 프로젝트 필터 해제 → 전체 프로젝트 복귀 *(XTerm 외부)*
 
+### Review-Only Mode (`app_mode === "review_only"`, `S9-4`) 단축키 격리
+- **허용 단축키**: `Ctrl+N` (수동 PR 리뷰 요청 모달), `Ctrl+R` (GitHub ETag 즉시 Sync), `Ctrl+,` (리뷰 전용 인라인 설정 토글), `Ctrl+`/`-`/`0` (전역 UI 줌), `Esc` (최상단 알림/모달 → 터미널 인스펙터 닫기 및 Partial 폭 복귀 → 인라인 설정 닫기 순차 해제; XTerm 포커스 중에는 터미널로 정상 전달).
+- **차단 단축키**: Radar/Queue/Zen 전환(`Ctrl+1~4`), Companion 토글(`Ctrl+Shift+M`), `Alt+W`, Quick Open(`Ctrl+P`/`Ctrl+T`), Workspace Search(`Ctrl+Shift+F`), Command Palette(`Ctrl+K`), 카드 그랩/분할 등 Full 전용 단축키는 `useGlobalShortcuts.ts`에서 완전히 차단.
+
 ---
 
 ## 3. 포커스 가드 · IME · `z-index` 레이어 스택

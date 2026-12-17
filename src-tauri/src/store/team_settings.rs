@@ -142,6 +142,17 @@ pub struct TeamOrchestrationSettings {
     pub reject_blocked_authors: Vec<String>,
     #[serde(default = "default_max_queue_size")]
     pub reject_max_queue_size: u32,
+
+    /// Explicit remote GitHub/GHE repo URLs or `owner/repo` entries watched even with 0 local projects.
+    #[serde(default)]
+    pub watched_repo_urls: Vec<String>,
+    /// Allow automated PR reviews even when no local root project matches the PR's repository
+    /// (always active in `review_only` mode or when 0 local projects are configured).
+    #[serde(default)]
+    pub allow_repoless_auto_review: bool,
+    /// Workspace strategy for repo-less auto-reviews: `"shallow_clone"` (default) | `"gh_only"`.
+    #[serde(default = "default_repoless_checkout_mode")]
+    pub repoless_checkout_mode: String,
 }
 
 /// Raw deserialization shadow struct that cleanly migrates legacy `primary_*` / `fallback_*`
@@ -204,6 +215,12 @@ struct TeamOrchestrationSettingsRaw {
     reject_blocked_authors: Vec<String>,
     #[serde(default = "default_max_queue_size")]
     reject_max_queue_size: u32,
+    #[serde(default)]
+    watched_repo_urls: Vec<String>,
+    #[serde(default)]
+    allow_repoless_auto_review: bool,
+    #[serde(default = "default_repoless_checkout_mode")]
+    repoless_checkout_mode: String,
 }
 
 impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
@@ -267,6 +284,9 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             reject_allowed_authors: raw.reject_allowed_authors,
             reject_blocked_authors: raw.reject_blocked_authors,
             reject_max_queue_size: raw.reject_max_queue_size,
+            watched_repo_urls: raw.watched_repo_urls,
+            allow_repoless_auto_review: raw.allow_repoless_auto_review,
+            repoless_checkout_mode: normalize_repoless_checkout_mode(&raw.repoless_checkout_mode),
         }
     }
 }
@@ -298,6 +318,16 @@ fn default_excluded_labels() -> Vec<String> {
 fn default_max_queue_size() -> u32 {
     5
 }
+fn default_repoless_checkout_mode() -> String {
+    "shallow_clone".to_string()
+}
+pub fn normalize_repoless_checkout_mode(raw: &str) -> String {
+    if raw.trim().eq_ignore_ascii_case("gh_only") {
+        "gh_only".to_string()
+    } else {
+        "shallow_clone".to_string()
+    }
+}
 
 impl Default for TeamOrchestrationSettings {
     fn default() -> Self {
@@ -323,6 +353,9 @@ impl Default for TeamOrchestrationSettings {
             reject_allowed_authors: Vec::new(),
             reject_blocked_authors: Vec::new(),
             reject_max_queue_size: default_max_queue_size(),
+            watched_repo_urls: Vec::new(),
+            allow_repoless_auto_review: false,
+            repoless_checkout_mode: default_repoless_checkout_mode(),
         }
     }
 }
@@ -397,6 +430,9 @@ mod tests {
         assert_eq!(parsed.team.model_tier_low.agent, "gemini");
         assert_eq!(parsed.team.model_tier_low.model, "gemini-2.5-flash");
         assert_eq!(parsed.team.poll_interval_secs, 60);
+        assert!(!parsed.team.allow_repoless_auto_review);
+        assert_eq!(parsed.team.repoless_checkout_mode, "shallow_clone");
+        assert!(parsed.team.watched_repo_urls.is_empty());
         assert!(parsed.team.review_prompt_template.contains("{{review_report_path}}"));
         assert!(parsed.team.rereview_prompt_template.contains("{{review_round}}"));
     }

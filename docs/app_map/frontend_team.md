@@ -10,7 +10,7 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/hooks/useTrackBPrDetector.ts` | 팀 모드 활성 시 React 리렌더 없이 `useAppStore.subscribe`로 `allSessions` 변화를 직접 구독·시그니처 캐시 변경분만 스캔해 `gh pr create` 신규 PR을 감지, `mountedRef` 기반 안전 비동기 3단 검증(`inspectPrForReviewRequest`) 후 비방해 퀵 바를 띄우는 훅 (리뷰 임시 Worktree 제외, OFF 시 오버헤드 0%) | `useTrackBPrDetector` |
+| `src/hooks/useTrackBPrDetector.ts` | 팀 모드 활성 시 React 리렌더 없이 `useAppStore.subscribe`로 `allSessions` 변화를 직접 구독·시그니처 캐시 변경분만 스캔해 `gh pr create` 신규 PR을 감지, `mountedRef` 기반 안전 비동기 3단 검증(`inspectPrForReviewRequest`) 후 비방해 퀵 바를 띄우는 훅 (리뷰 임시 Worktree·`review_only` 모드 제외, OFF 시 오버헤드 0%) | `useTrackBPrDetector` |
 | `src/hooks/useReviewCommentNotifier.ts` | 작성자 Outgoing PR(`authoredReviews`) 상태·타임스탬프 변화 diff 감지 훅(`authoredReviewsLoaded` 부팅 레이스 가드 + `localStorage` 영속 `notifiedHighWater` 중복/플랩 차단 + 승인/수정요청/코멘트 문구 포맷 + 테스트) → 최상단 팝업 큐 적재 및 백그라운드 시 HUD/OS Noti 연동 | `useReviewCommentNotifier`, `diffAuthoredReviewAlerts`, `formatReviewAlertNotification`, `recordNotifiedHighWater`, `makeAssignmentKey` |
 | `src/hooks/useAutoReviewTimeoutNotifier.ts` | 수신 자동 리뷰(`autoReviewJobs`) 1시간 코멘트 미완료 감시 훅 (`useAppStore.subscribe`, 유휴 타이머 0개) → 최상단 팝업(`z-[105]`) 및 백그라운드 HUD/OS Noti 연동 | `useAutoReviewTimeoutNotifier` |
 | `src/hooks/useAutoRerequestWatcher.ts` | `[AI 코멘트 반영]` Push 후 자동 재리뷰 요청 0-리렌더 감시 훅 (`useAppStore.subscribe`, 예약 0건 시 0-cost 스킵): AI `done` 시 로컬/원격 Push 상태 검사(`inspectWorktreePushStatus`) + 기존 ETag 폴링 SHA 변화 감지로 자동 재리뷰 요청 및 미Push 안내 | `useAutoRerequestWatcher` |
@@ -21,6 +21,10 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | `src/utils/prWorktreeActions.ts` | PR(repo URL + head branch) → 로컬 Worktree/live AI 세션 매칭, 전체 액션 가능 코멘트 리뷰어 선별(`findActionableCommentReviewers`), 다중 리뷰어 프롬프트 치환(`buildReviewCommentFixPrompt`) 및 공용 Quick Dispatch 타겟 빌더(`buildReviewFixQuickDispatchTarget`/`buildReviewFixQuickDispatchTargetFromPr`) (+ `prWorktreeActions.test.ts`) | `PrWorktreeMatch`, `ReviewCommentFixPromptOptions`, `BuildReviewFixDispatchInput`, `findWorktreeMatchForPr`, `findActionableCommentReviewers`, `findLatestActionableCommentReviewer`, `buildReviewCommentFixPrompt`, `buildReviewFixQuickDispatchTarget`, `buildReviewFixQuickDispatchTargetFromPr` |
 | `src/utils/incomingCompletedFilter.ts` | Incoming `Completed` 이력 다중 토큰 검색(PR `#번호`/제목/`@작성자`/모델/등급/`fallback`), 기간(`전체`/`오늘`/`7일`)·등급·Fallback·재리뷰·로컬MD 필터, PR별(`최신순`/`많이 온 순`, `Hot ×3+`, 평균 소요시간)/등급별/작성자별/프로젝트별 그룹핑, Fallback 전환 패턴 요약, 마크다운 표 1클릭 복사 포맷터, 보기 모드 `localStorage` 영속화 (+ `incomingCompletedFilter.test.ts`) | `CompletedGroupBy`, `CompletedPrSort`, `CompletedPeriodFilter`, `CompletedFilterState`, `CompletedSummaryStats`, `CompletedPrGroup`, `CompletedNamedGroup`, `summarizeCompletedJobs`, `filterCompletedJobs`, `groupCompletedByPr`, `groupCompletedByCategory`, `formatCompletedReviewsMarkdown`, `getJobDurationMs`, `formatReviewDurationShort`, `readCompletedViewPrefs`, `writeCompletedViewPrefs` |
 | `src/utils/zenReviews.ts` | Zen `Reviews` 대시보드 순수 유틸: Edge-Triggered 새 승인/완료 태스크 도착 시 자동 `Inbox` 복귀 판정(`shouldAutoReturnFromReviews`), 보낸/받은 리뷰 배지 요약(`summarizeTeamReviews`, `acked` 완료 이력 배지 제외), 상단 진행 중/하단 완료 이력 분리, 접이식 이력 펼침 상태 영속화, 우선순위 정렬, PR 번호/URL 파서 (+ `zenReviews.test.ts`) | `AutoReturnDecision`, `TeamReviewsSummary`, `PartitionedOutgoingReviews`, `PartitionedIncomingReviews`, `ReviewsHistoryOpenState`, `shouldAutoReturnFromReviews`, `summarizeTeamReviews`, `sortOutgoingReviews`, `sortIncomingAutoReviews`, `partitionOutgoingReviews`, `partitionIncomingAutoReviews`, `readReviewsHistoryOpen`, `writeReviewsHistoryOpen`, `parsePrNumberOrUrl` |
+| `src/utils/reviewOnlyLayout.ts` | 리뷰 전용 Partial 창 크기/위치(`jjdr.review_only_window_bounds`) 및 항상 위(`jjdr.review_only_always_on_top`) 클램핑·`localStorage` 영속화 순수 유틸 (+ `reviewOnlyLayout.test.ts`) | `REVIEW_ONLY_DEFAULT_WIDTH_PX`, `REVIEW_ONLY_DEFAULT_HEIGHT_PX`, `REVIEW_ONLY_MIN_WIDTH_PX`, `REVIEW_ONLY_MAX_WIDTH_PX`, `REVIEW_ONLY_MIN_HEIGHT_PX`, `clampReviewOnlyBounds`, `readSavedReviewOnlyBounds`, `writeSavedReviewOnlyBounds`, `readSavedReviewOnlyAlwaysOnTop`, `writeSavedReviewOnlyAlwaysOnTop` |
+| `src/utils/commentFixCopy.ts` | 리뷰 전용 모드(로컬 Worktree 미등록 포함)용 PR 리뷰 코멘트 수정 지시 프롬프트 클립보드 복사 빌더 (+ `commentFixCopy.test.ts`) | `buildReviewFixCopyTextFromPr`, `buildReviewFixCopyTextFromAlert` |
+| `src/store/reviewOnlyUiStore.ts` | 리뷰 전용 모드 UI 격리 Zustand 스토어 (`reviewTerminalTarget`, `reviewOnlySettingsOpen`, `dashboardFilter`, `useUiStore.ts` 900줄 상한 준수 분리) | `useReviewOnlyUiStore`, `ReviewTerminalTarget`, `ReviewOnlyDashboardFilter` |
+| `src/services/tauriReviewOnlyBridge.ts` | 리뷰 전용 Partial 창 적용/해제(`windowApplyReviewOnlyMode`), Dock-Aware 터미널 확장(`windowSetReviewTerminalExpanded`), Zero-Project 캐시 통계/비우기(`getRepolessCacheStats`/`clearRepolessRepoCache`) IPC 브릿지 | `windowApplyReviewOnlyMode`, `windowSetReviewTerminalExpanded`, `getRepolessCacheStats`, `clearRepolessRepoCache` |
 
 ---
 
@@ -28,7 +32,7 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/components/team/ManualPrReviewModal.tsx` | 수동 팀 리뷰 요청 Zero-Blur 모달: 프로젝트 선택 → `list_my_open_prs`(20초 캐시) 내 오픈 PR 자동 목록 또는 PR 번호/URL 직접 입력 → `ReviewerPickerModal` 연결 | `ManualPrReviewModal` |
+| `src/components/team/ManualPrReviewModal.tsx` | 수동 팀 리뷰 요청 Zero-Blur 모달: 프로젝트 선택 또는 **Zero-Project `"__remote__"`(전체 내 오픈 PR·로컬 프로젝트 불필요)** → `list_my_open_prs`/`myOpenPrs` 자동 목록 또는 PR 번호/URL 직접 입력 → `ReviewerPickerModal` 연결 | `ManualPrReviewModal` |
 | `src/components/team/PrReviewPromptBar.tsx` | Track B 신규 PR 검증 통과 시 하단 중앙에 뜨는 Zero-Blur 비방해 퀵 바 (`[Select Reviewers]` / `[Dismiss]`, `React.memo`) | `PrReviewPromptBar` |
 | `src/components/team/ReviewerPickerModal.tsx` | 검증된 GitHub 지정 가능 리뷰어 선택·검색 + **리뷰어별 3-Tier(`고급`/`중급`/`하급`) 지정** Zero-Blur 모달 (Collaborators→Assignees 자동 로드 + 즐겨찾기 칩 바 + 300ms 실시간 검색, 주관식 불가, 최대 4명, `reviewer_tiers` 포함 전송, `React.memo`) | `ReviewerPickerModal` |
 | `src/components/team/ReviewerTierSegmentedControl.tsx` | `[고급 \| 중급 \| 하급]` 콤팩트 3단 세그먼트 버튼 (`React.memo`) | `ReviewerTierSegmentedControl` |
@@ -36,8 +40,8 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | `src/components/team/ReviewerCandidateList.tsx` | `ReviewerPickerModal` 분리 로딩/에러/빈 상태/후보 목록 스크롤 컨테이너 (`React.memo`) | `ReviewerCandidateList` |
 | `src/components/team/ReviewerCandidateRow.tsx` | `ReviewerCandidateList` 분리 개별 GitHub 리뷰어 후보 행 (`React.memo`) | `ReviewerCandidateRow` |
 | `src/components/team/AuthorReviewStatusBar.tsx` | 작성자 PR 카드 하단 GitHub 리뷰 상태바 (`compact`/`full` 모드, `@id [등급] Requested / Approved / Changes / Commented`, 원클릭 `[Replace]` 및 `[×]` GitHub 요청 제거, `React.memo`) | `AuthorReviewStatusBar` |
-| `src/components/team/ReviewCommentAlertModal.tsx` | 리뷰어 PR 승인/수정요청/코멘트 등록 시 jjdr 어느 화면/모달 위에든 무조건 최상단(`z-[100]`, Zero-Blur)으로 뜨는 알림 팝업(승인 시 전용 문구·`[PR 열기]` 메인 CTA 강조 + `[AI에게 수정 지시 전달]` + `[Reviews 보기]` + 다건 큐 지원) | `ReviewCommentAlertModal` |
-| `src/components/team/AutoReviewTimeoutAlertModal.tsx` | 수신 자동 리뷰가 1시간 동안 GitHub 코멘트 등록을 완료하지 못했을 때 최상단(`z-[105]`, Zero-Blur)으로 고지하는 알림 팝업 (`[터미널 보기]`·`[Reviews 보기]`·`[PR 열기]`) | `AutoReviewTimeoutAlertModal` |
+| `src/components/team/ReviewCommentAlertModal.tsx` | 리뷰어 PR 승인/수정요청/코멘트 등록 시 jjdr 어느 화면/모달 위에든 무조건 최상단(`z-[100]`, Zero-Blur)으로 뜨는 알림 팝업(승인 시 전용 문구·`[PR 열기]` 메인 CTA 강조 + Full 모드 `[AI에게 수정 지시 전달]` / **Review-Only 모드 `[코멘트 프롬프트 복사]`** + `[Reviews 보기]` + 다건 큐 지원) | `ReviewCommentAlertModal` |
+| `src/components/team/AutoReviewTimeoutAlertModal.tsx` | 수신 자동 리뷰가 1시간 동안 GitHub 코멘트 등록을 완료하지 못했을 때 최상단(`z-[105]`, Zero-Blur)으로 고지하는 알림 팝업 (`[터미널 보기]`(Review-Only Dock-Aware 인스펙터 연동)·`[Reviews 보기]`·`[PR 열기]`) | `AutoReviewTimeoutAlertModal` |
 
 ---
 
@@ -68,3 +72,24 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | :--- | :--- | :--- |
 | `src/components/modals/settings/TeamOrchestrationSettingsTab.tsx` | Settings 내 GitHub ETag 자동 리뷰 인프라/연결 전용 탭: 마스터 `Enabled/Disabled`·`[Sync Now]`·`[Test GitHub Auth]`(사내 GHE 팁 포함)·Host/ID 오버라이드·`gh` ID 자동 감지·폴링 주기(60초)·`Receiving ON/OFF` 토글 + `TeamReviewSettingsBridgeCard` 조합 (`React.memo`) | `TeamOrchestrationSettingsTab` |
 | `src/components/modals/settings/TeamReviewSettingsBridgeCard.tsx` | Settings 팀 탭 하단 현재 3-Tier 모델·동시 상한 요약 + Fallback 확인 배지 + **`[Zen → Reviews 세부 설정 열기 →]`** 1클릭 점프 카드 (`React.memo`) | `TeamReviewSettingsBridgeCard` |
+
+---
+
+## 5. Review-Only Partial Mode (`src/components/reviewOnly/`)
+
+| 파일 | 역할 | 주요 인터페이스 / Export |
+| :--- | :--- | :--- |
+| `src/components/reviewOnly/ReviewOnlyAppShell.tsx` | 리뷰 전용 Partial 모드 최상위 쉘: 마운트 시 Partial 창 경계 적용, `resize` 위치 영속화, Dock-Aware `+580px` 터미널 인스펙터 30초 CSS-hidden 유예 마운트, 단일 축 대시보드(`TopBar`/`StatusHero`/`Outgoing`/`Incoming`/`Completed`) 및 `⚙` 인라인 설정 뷰 전환 (`React.memo`, Zero-Blur) | `ReviewOnlyAppShell` |
+| `src/components/reviewOnly/ReviewOnlyTopBar.tsx` | `44px` 리뷰 전용 프레임리스 타이틀바 (`jjdr review` 배지, `[+ 요청]`, `[↻ Sync]`, Pin 항상 위, `[⚙]`, 최소화·닫기 — 최대화 버튼 제외, `React.memo`, Zero-Blur) | `ReviewOnlyTopBar` |
+| `src/components/reviewOnly/ReviewOnlyStatusHero.tsx` | Time to Chill 감성 상태 헤더 (진행/승인대기/요청중 카운트 필, `Receiving ON/OFF` 토글, `Auto-Approve` ON/OFF 토글, 필터 칩, Zero-Project 안내, `React.memo`, Zero-Blur) | `ReviewOnlyStatusHero` |
+| `src/components/reviewOnly/ReviewOnlyOutgoingSection.tsx` | 내가 리뷰 요청한 Outgoing PR 단일 축 섹션 컨테이너 (`React.memo`) | `ReviewOnlyOutgoingSection` |
+| `src/components/reviewOnly/ReviewOnlyOutgoingRow.tsx` | Outgoing PR 콤팩트 행 (상태 점, PR 번호·제목, 리뷰어별 등급/상태 칩, `[↻]` 전원 재요청, `[📋]` 코멘트 프롬프트 복사, 상세 팝오버 트리거, `React.memo`) | `ReviewOnlyOutgoingRow` |
+| `src/components/reviewOnly/ReviewOnlyOutgoingPopover.tsx` | Outgoing PR 행 상세 액션 팝오버 (리뷰어 개별 재요청·등급 전환·교체·제거·PR 열기·수정 프롬프트 복사, `React.memo`, Zero-Blur) | `ReviewOnlyOutgoingPopover` |
+| `src/components/reviewOnly/ReviewOnlyIncomingSection.tsx` | 내 jjdr에서 돌고 있는 활성 Incoming 자동 리뷰 섹션 (`receivingOff` 안내, 정렬, `React.memo`) | `ReviewOnlyIncomingSection` |
+| `src/components/reviewOnly/ReviewOnlyIncomingRow.tsx` | 개별 자동 리뷰 실행 카드 (행별 O(1) 터미널/프리뷰 구독, 몬스터 아바타, 진행 헤어라인, 1줄 Live Digest, 인라인 `[✓ 승인]`, **`[터미널]` 인스펙터 열기**, `[MD]`/`[Ack]`/`[재시도]`/`[중단]`, `React.memo`, Zero-Blur) | `ReviewOnlyIncomingRow` |
+| `src/components/reviewOnly/ReviewOnlyCompletedSection.tsx` | 기본 접힘(`0-cost`) 완료/실패 자동 리뷰 이력 섹션 (검색·기간 필터·MD 보기·재리뷰·삭제, `React.memo`) | `ReviewOnlyCompletedSection` |
+| `src/components/reviewOnly/ReviewTerminalInspector.tsx` | `React.lazy` Dock-Aware `+580px` 우측 트러블슈팅 터미널 인스펙터 (`useXtermSession` + 상단 트러블슈팅 바 `[✓ 승인]`/`[💬 코멘트 넛지]`/`[Ctrl+C]`/`[↻]`/`[↗ Popout]`/`[📁 폴더]` + 하단 1줄 Quick Reply, `React.memo`, Zero-Blur) | `ReviewTerminalInspector` |
+| `src/components/reviewOnly/ReviewOnlySettingsView.tsx` | 리뷰 전용 Partial 폭 최적화 5-탭 인라인 설정 뷰 (`연결·레포`/`모델·동시성`/`프롬프트`/`필터·진단`/`모드·외관`, `React.memo`, Zero-Blur) | `ReviewOnlySettingsView` |
+| `src/components/reviewOnly/ReviewOnlyConnectionTab.tsx` | GitHub/GHE 연결·인증 테스트·폴링 주기·**Zero-Project 감시 레포(`watched_repo_urls`)·Shallow Clone vs `gh_only` 체크아웃 전략·캐시 용량 조회 및 비우기** 탭 (`React.memo`) | `ReviewOnlyConnectionTab` |
+| `src/components/reviewOnly/ReviewOnlyModelsTab.tsx` | Partial 폭 세로 스택 3-Tier(`고급`/`중급`/`하급`) AI CLI·모델·주관식 CLI 옵션·동시성 상한·Worktree 정리 정책 편집 탭 (`React.memo`) | `ReviewOnlyModelsTab` |
+| `src/components/reviewOnly/ReviewOnlyModeTab.tsx` | **Full 모드로 되돌리기 버튼**, 7종 테마 콤팩트 스와치 선택기, 자동승인 대상 범위, Codex Daybreak 자동 계속, UI 줌 및 앱 업데이트 확인 탭 (`React.memo`) | `ReviewOnlyModeTab` |

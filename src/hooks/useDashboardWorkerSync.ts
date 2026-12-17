@@ -82,6 +82,8 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     let prevBgForPreviewDefer = useUiStore.getState().mainInBackground;
     let prevOverlayForPreviewDefer =
       useAppStore.getState().settings.bg_overlay_enabled ?? false;
+    let prevReviewOnlyForPreviewDefer =
+      (useAppStore.getState().settings.app_mode ?? "full") === "review_only";
     let prevCompanionForPreviewDefer = useUiStore.getState().companionMode;
     let deferredPreviewsWhileBg = false;
 
@@ -345,10 +347,12 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       }
 
       if (prev && prev.previews !== app.previews) {
-        // Skip preview-only worker ticks while hidden/background with Living Pill OFF
-        // (except when Companion Rail is visibly pinned on-screen alongside IDEs);
-        // flushed automatically in a single catch-up pass upon returning to foreground.
-        if (isBgPowerThrottled) {
+        // Skip preview-only worker ticks while hidden/background with Living Pill OFF,
+        // or in Review-Only Mode (which subscribes directly to per-row previews[addr]).
+        if (
+          isBgPowerThrottled ||
+          (app.settings.app_mode ?? "full") === "review_only"
+        ) {
           deferredPreviewsWhileBg = true;
           if (previewTimer) {
             clearTimeout(previewTimer);
@@ -517,6 +521,16 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           dispatchPreviewsPatch();
         }
       }
+      const isReviewOnlyNow = (state.settings.app_mode ?? "full") === "review_only";
+      if (isReviewOnlyNow !== prevReviewOnlyForPreviewDefer) {
+        prevReviewOnlyForPreviewDefer = isReviewOnlyNow;
+        if (!isReviewOnlyNow && deferredPreviewsWhileBg) {
+          deferredPreviewsWhileBg = false;
+          dispatchFullOrDelta(debouncedSearch);
+          scheduleUiPersistIfChanged();
+          return;
+        }
+      }
       evaluateDashboardSync();
       scheduleUiPersistIfChanged();
     });
@@ -570,9 +584,12 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       scheduleUiPersistIfChanged();
     });
 
-    // Dedicated 30s elapsed / stuck refresh timer (lightweight elapsed_delta, skips when hidden/background, empty, or structural compute in-flight)
+    // Dedicated 30s elapsed / stuck refresh timer (lightweight elapsed_delta, skips when hidden/background, review_only, empty, or structural compute in-flight)
     const tick = setInterval(() => {
       if (document.hidden || useUiStore.getState().mainInBackground) return;
+      if ((useAppStore.getState().settings.app_mode ?? "full") === "review_only") {
+        return;
+      }
       if (appliedStructuralReqId < latestStructuralReqId) return;
       if (Object.keys(useAppStore.getState().terminals).length === 0) return;
       if (!lastSent) {

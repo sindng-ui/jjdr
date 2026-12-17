@@ -311,6 +311,7 @@ export function normalizePromptPresets(presets?: PromptPreset[] | null): PromptP
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: INITIAL_THEME,
+  app_mode: "full",
   radar_density: DEFAULT_RADAR_DENSITY,
   root_card_mode: "header_chip",
   stuck_minutes: 5,
@@ -349,6 +350,7 @@ export function normalizeAppSettings(
   return {
     ...(mergeDefaults ? DEFAULT_SETTINGS : {}),
     ...settings,
+    app_mode: settings?.app_mode === "review_only" ? "review_only" : "full",
     theme: normalizeThemeId(settings?.theme),
     radar_density: normalizeRadarDensity(settings?.radar_density),
     root_card_mode:

@@ -6,6 +6,8 @@ import {
   Terminal,
   X,
 } from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
+import { useReviewOnlyUiStore } from "../../store/reviewOnlyUiStore";
 import { useUiStore } from "../../store/useUiStore";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
@@ -47,6 +49,15 @@ export const AutoReviewTimeoutAlertModal = React.memo(
 
     const handleOpenTerminal = useCallback(() => {
       if (!current) return;
+      if (useAppStore.getState().settings.app_mode === "review_only") {
+        if (current.terminalAddress) {
+          useReviewOnlyUiStore
+            .getState()
+            .openReviewTerminal(current.requestId, current.terminalAddress);
+        }
+        dismissAlert(current.id);
+        return;
+      }
       const ui = useUiStore.getState();
       ui.setViewMode("radar");
       if (current.worktreePath) {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect } from "react";
 import {
   CheckCircle2,
+  Copy,
   ExternalLink,
   GitPullRequest,
   MessageSquareText,
@@ -12,6 +13,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { buildReviewFixQuickDispatchTarget } from "../../utils/prWorktreeActions";
+import { buildCommentFixCopyPromptFromAlert } from "../../utils/commentFixCopy";
 
 /**
  * Always-on-top (`z-[100]`) modal announcing newly posted PR review comments from teammates,
@@ -21,6 +23,9 @@ export const ReviewCommentAlertModal = React.memo(
   function ReviewCommentAlertModal() {
     const alerts = useUiStore((s) => s.reviewCommentAlerts);
     const companionMode = useUiStore((s) => s.companionMode);
+    const isReviewOnly = useAppStore(
+      (s) => s.settings.app_mode === "review_only"
+    );
     const dismissAlert = useUiStore((s) => s.dismissReviewCommentAlert);
     const clearAlerts = useUiStore((s) => s.clearReviewCommentAlerts);
     const openZenReviews = useUiStore((s) => s.openZenReviews);
@@ -87,6 +92,20 @@ export const ReviewCommentAlertModal = React.memo(
 
       ui.openQuickDispatch(target);
       dismissAlert(current.id);
+    }, [current, dismissAlert, showToast]);
+
+    const handleCopyFixPrompt = useCallback(async () => {
+      if (!current) return;
+      const tpl =
+        useAppStore.getState().settings.team?.comment_fix_prompt_template;
+      const prompt = buildCommentFixCopyPromptFromAlert(current, tpl);
+      try {
+        await navigator.clipboard.writeText(prompt);
+        showToast("수정 프롬프트가 클립보드에 복사되었습니다", "success", 1800);
+        dismissAlert(current.id);
+      } catch {
+        showToast("클립보드 복사 실패", "error");
+      }
     }, [current, dismissAlert, showToast]);
 
     if (!current || companionMode) return null;
@@ -262,41 +281,63 @@ export const ReviewCommentAlertModal = React.memo(
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>PR 열기</span>
               </button>
-              <button
-                type="button"
-                onClick={handleSendToAi}
-                className={
-                  isApproved
-                    ? "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-                    : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
-                }
-                style={
-                  isApproved
-                    ? { color: "var(--text-primary)" }
-                    : { background: accent, color: "#0b0f1c" }
-                }
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>
-                  {isApproved
-                    ? "AI에게 코멘트 전달"
-                    : "AI에게 수정 지시 전달"}
-                </span>
-              </button>
+              {isReviewOnly ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFixPrompt()}
+                  className={
+                    isApproved
+                      ? "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                      : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
+                  }
+                  style={
+                    isApproved
+                      ? { color: "var(--text-primary)" }
+                      : { background: accent, color: "#0b0f1c" }
+                  }
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>수정 프롬프트 복사</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSendToAi}
+                  className={
+                    isApproved
+                      ? "jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                      : "inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
+                  }
+                  style={
+                    isApproved
+                      ? { color: "var(--text-primary)" }
+                      : { background: accent, color: "#0b0f1c" }
+                  }
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>
+                    {isApproved
+                      ? "AI에게 코멘트 전달"
+                      : "AI에게 수정 지시 전달"}
+                  </span>
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  openZenReviews();
-                  dismissAlert(current.id);
-                }}
-                className="px-3 py-1.5 rounded-full text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Reviews 보기
-              </button>
+              {!isReviewOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openZenReviews();
+                    dismissAlert(current.id);
+                  }}
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Reviews 보기
+                </button>
+              )}
               {alerts.length > 1 && (
                 <button
                   type="button"

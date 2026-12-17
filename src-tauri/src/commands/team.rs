@@ -1,4 +1,12 @@
+use std::collections::HashSet;
+
 use tauri::{AppHandle, State};
+
+use crate::git::inspect::normalize_path;
+use crate::git::repoless_worktree::{
+    clear_repoless_repo_cache as clear_repoless_cache_sync,
+    get_repoless_cache_stats as get_repoless_cache_stats_sync, RepolessCacheStats,
+};
 
 use crate::team::diagnostics::TeamDiagnosticEvent;
 use crate::team::jobs::AutoReviewJob;
@@ -180,4 +188,29 @@ pub(crate) async fn resolve_my_github_id(state: &State<'_, AppState>) -> Option<
         .await
         .ok()
         .and_then(|s| normalize_github_id(&s))
+}
+
+#[tauri::command]
+pub async fn get_repoless_cache_stats(
+    state: State<'_, AppState>,
+) -> Result<RepolessCacheStats, String> {
+    let dir = state.store.local_dir().clone();
+    tokio::task::spawn_blocking(move || get_repoless_cache_stats_sync(&dir))
+        .await
+        .map_err(|e| format!("Failed to read repoless cache stats: {}", e))
+}
+
+#[tauri::command]
+pub async fn clear_repoless_repo_cache(state: State<'_, AppState>) -> Result<usize, String> {
+    let dir = state.store.local_dir().clone();
+    let active_repos: HashSet<String> = state
+        .auto_review
+        .list_jobs()
+        .into_iter()
+        .filter(|j| !matches!(j.phase, crate::team::jobs::AutoReviewJobPhase::Acked))
+        .map(|j| normalize_path(&j.repo_path))
+        .collect();
+    tokio::task::spawn_blocking(move || clear_repoless_cache_sync(&dir, &active_repos))
+        .await
+        .map_err(|e| format!("Failed to clear repoless cache: {}", e))?
 }

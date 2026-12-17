@@ -30,6 +30,7 @@ use crate::team::poller_cache::{
 };
 #[cfg(not(test))]
 use crate::team::poller_classifier::should_cancel_dropped_incoming_review;
+use crate::team::poller_discovery::normalize_watched_repo_entries;
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
 };
@@ -60,12 +61,23 @@ impl GithubReviewPoller {
     ) -> Result<String, String> {
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
-        let local_repos = urls_from_scanned_remotes(&scanned);
+        let mut local_repos = urls_from_scanned_remotes(&scanned);
         let team = store.get_settings().await.team;
         let effective_host = effective_host_override(host_override, &team);
+        let pref_host = resolve_preferred_github_host(effective_host, &local_repos).await;
+        for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &pref_host) {
+            if !local_repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
+                local_repos.push(explicit);
+            }
+        }
 
         let detected = detect_github_id_via_gh_with_host(&local_repos, effective_host).await?;
-        let repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&detected)).await;
+        let mut repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&detected)).await;
+        for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &pref_host) {
+            if !repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
+                repos.push(explicit);
+            }
+        }
         *self.detected_github_id.write().await = Some(detected.clone());
         {
             let mut snap = self.snapshot.write().await;
@@ -104,13 +116,17 @@ impl GithubReviewPoller {
     ) -> GithubTestResult {
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
-        let local_repos = urls_from_scanned_remotes(&scanned);
+        let mut local_repos = urls_from_scanned_remotes(&scanned);
         let team = store.get_settings().await.team;
         let effective_host = effective_host_override(host_override, &team);
+        let seed_host = resolve_preferred_github_host(effective_host, &local_repos).await;
+        for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &seed_host) {
+            if !local_repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
+                local_repos.push(explicit);
+            }
+        }
 
-        let gh_id = if local_repos.is_empty() {
-            None
-        } else if let Some(manual) = normalize_github_id(&team.github_id_override) {
+        let gh_id = if let Some(manual) = normalize_github_id(&team.github_id_override) {
             Some(manual)
         } else if let Some(cached) = self.detected_github_id.read().await.clone() {
             Some(cached)
@@ -119,7 +135,12 @@ impl GithubReviewPoller {
                 .await
                 .ok()
         };
-        let watched = urls_from_scanned_remotes_with_forks(&scanned, gh_id.as_deref()).await;
+        let mut watched = urls_from_scanned_remotes_with_forks(&scanned, gh_id.as_deref()).await;
+        for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &seed_host) {
+            if !watched.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
+                watched.push(explicit);
+            }
+        }
         let preferred_host = resolve_preferred_github_host(effective_host, &watched).await;
         let res = self.api.test_connection(&preferred_host, watched.len()).await;
         if let Some(ref login) = res.github_id {

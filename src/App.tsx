@@ -141,6 +141,11 @@ const PerfProfilerHud = lazy(() =>
     default: m.PerfProfilerHud,
   }))
 );
+const ReviewOnlyAppShell = lazy(() =>
+  import("./components/reviewOnly/ReviewOnlyAppShell").then((m) => ({
+    default: m.ReviewOnlyAppShell,
+  }))
+);
 
 /** Hosts global synchronization, shortcut, index warmup, update, and PR detection hooks without re-rendering App. */
 const AppSyncControllers = React.memo(function AppSyncControllers() {
@@ -438,6 +443,8 @@ const AppAlerts = React.memo(function AppAlerts() {
 
 export function App() {
   const startupReady = useUiStore((s) => s.startupReady);
+  const appMode = useAppStore((s) => s.settings.app_mode ?? "full");
+  const isReviewOnly = appMode === "review_only";
   const viewMode = useUiStore((s) => s.viewMode);
   const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
   const companionMode = useUiStore((s) => s.companionMode);
@@ -500,8 +507,26 @@ export function App() {
     return () => clearTimeout(timer);
   }, [companionMode, visitedRadar, visitedQueue]);
 
-  const mountRadar = startupReady && (radarVisible || visitedRadar);
-  const mountQueue = startupReady && (queueVisible || visitedQueue);
+  const mountRadar = !isReviewOnly && startupReady && (radarVisible || visitedRadar);
+  const mountQueue = !isReviewOnly && startupReady && (queueVisible || visitedQueue);
+
+  if (isReviewOnly) {
+    return (
+      <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">
+        <AppSyncControllers />
+        {startupReady ? (
+          <Suspense fallback={<StartupSplash />}>
+            <ReviewOnlyAppShell />
+          </Suspense>
+        ) : (
+          <StartupSplash />
+        )}
+        <AppModals />
+        <AppToast />
+        <AppAlerts />
+      </div>
+    );
+  }
 
   return (
     <div className="jjdr-shell h-full w-full flex flex-col overflow-hidden">

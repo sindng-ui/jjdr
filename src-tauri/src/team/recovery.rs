@@ -11,8 +11,11 @@ use tauri::{AppHandle, Emitter};
 use tracing::info;
 
 #[cfg(not(test))]
+use crate::git::repoless_worktree::review_worktrees_root;
+#[cfg(not(test))]
 use crate::git::worktree::{
-    is_auto_review_worktree_dir, list_worktree_paths_only, normalize_path, remove_worktree,
+    is_auto_review_worktree_dir, list_worktree_paths_only, normalize_path,
+    remove_dir_in_background, remove_worktree,
 };
 #[cfg(not(test))]
 use crate::team::jobs::{
@@ -213,6 +216,30 @@ impl AutoReviewOrchestrator {
                     self.save_worktree_meta(norm, None).await;
                     cleaned_any = true;
                 }
+            }
+        }
+        // Also clean orphaned repo-less ephemeral review worktrees under `%APPDATA%/jjdr/review_worktrees`
+        let repoless_root = review_worktrees_root(&self.config_dir);
+        if let Ok(mut rd) = tokio::fs::read_dir(&repoless_root).await {
+            while let Ok(Some(entry)) = rd.next_entry().await {
+                let p = entry.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let wt_str = p.to_string_lossy().to_string();
+                if !is_auto_review_worktree_dir(&wt_str) {
+                    continue;
+                }
+                let norm = normalize_path(&wt_str);
+                if tracked_paths.contains(&norm) || live_cwds.contains(&norm) {
+                    continue;
+                }
+                info!("Cleaning orphaned repoless auto-review workspace: {}", wt_str);
+                let dir_bg = p.clone();
+                tokio::spawn(async move {
+                    remove_dir_in_background(dir_bg).await;
+                });
+                cleaned_any = true;
             }
         }
         if cleaned_any {

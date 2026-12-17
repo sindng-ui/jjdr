@@ -31,7 +31,7 @@
 | `src/components/{board,attention,terminal}/*`, `services/tauriAttachBridge.ts`, `hooks/{useXterm*,useDrawer*}.ts`, `utils/xterm*.ts` | [docs/app_map/frontend_views.md](docs/app_map/frontend_views.md) |
 | `src/components/zen/*` (`Zen*Review*` 제외), `hooks/useZen*`, `utils/{zen*,workerPersona}.ts` (`zenReviews.ts` 제외), `styles/zenMode.css` | [docs/app_map/frontend_zen.md](docs/app_map/frontend_zen.md) |
 | `src/components/modals/*` (`settings/Team*` 제외), `utils/{markdown*,codeHighlighter,symbolClickTarget}.ts`, `hooks/useCodeNavigationHistory.ts`, `styles/{githubMarkdown,codeViewer}.css` | [docs/app_map/frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) |
-| `src/components/team/*`, `components/zen/Zen*Review*.tsx`, `components/modals/settings/Team*.tsx`, `hooks/useTrackBPrDetector.ts`, `utils/{teamSettings,teamReviews,zenReviews}.ts` | [docs/app_map/frontend_team.md](docs/app_map/frontend_team.md) |
+| `src/components/team/*`, `src/components/reviewOnly/*`, `store/reviewOnlyUiStore.ts`, `services/tauriReviewOnlyBridge.ts`, `components/zen/Zen*Review*.tsx`, `components/modals/settings/Team*.tsx`, `hooks/useTrackBPrDetector.ts`, `utils/{teamSettings,teamReviews,zenReviews,reviewOnlyLayout,commentFixCopy}.ts` | [docs/app_map/frontend_team.md](docs/app_map/frontend_team.md) |
 | `scripts/*`, `.antigravityignore`, CI/CD | 이 파일 (`APP_MAP.md`) 하단 **섹션 4** |
 
 ---
@@ -55,7 +55,7 @@
 | [frontend_views.md](docs/app_map/frontend_views.md) | Radar v2 2-Pane 보드(`Ctrl+1`), Attention Queue(`Ctrl+2`), 우측 하이브리드·탭별 상하 분할 XTerm 터미널 드로어 | `RadarBoardView`, `RadarProjectDock`, `RadarProjectNest`, `RadarWorktreeRow`, `RadarGlanceStage`, `AttentionBoard`, `AttachedTerminalDrawer`, `SplitShellPane` |
 | [frontend_zen.md](docs/app_map/frontend_zen.md) | Zen(놈팽이) 모드(`Ctrl+3`) Inbox/Dispatch, 몬스터 페르소나, 2D 픽셀/사진 배경 & Chill 사운드, Recap | `ZenModeView`, `ZenHeroCard`, `ZenDispatchView`, `ZenChillBackdropCanvas`, `ChillSoundscapeEngine`, `ZenRecapModal` |
 | [frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) | 검색/팔레트/프로젝트/Worktree/Diff/업데이트 모달, 내장 Markdown·Code 뷰어, 일반/외관/브릿지 설정 | `QuickFileModal`, `WorkspaceSearchModal`, `MarkdownViewerModal`, `CodeViewerModal`, `SettingsModal`, `UpdateModal` |
-| [frontend_team.md](docs/app_map/frontend_team.md) | GitHub 자동 리뷰 프론트엔드 훅/유틸, 리뷰어별 3-Tier 피커, Zen `Reviews` 대시보드·풀-폭 세부 설정 워크스페이스, Settings 연결 탭 | `ZenReviewsView`, `ZenReviewSettingsWorkspace`, `ReviewerPickerModal`, `ManualPrReviewModal`, `TeamOrchestrationSettingsTab`, `useTrackBPrDetector` |
+| [frontend_team.md](docs/app_map/frontend_team.md) | GitHub 자동 리뷰 프론트엔드 훅/유틸, 리뷰어별 3-Tier 피커, Zen `Reviews` 대시보드·풀-폭 세부 설정 워크스페이스, **리뷰 전용 Partial 모드(`ReviewOnlyAppShell`, Dock-Aware 터미널 인스펙터, Zero-Project 설정)**, Settings 연결 탭 | `ZenReviewsView`, `ZenReviewSettingsWorkspace`, `ReviewOnlyAppShell`, `ReviewTerminalInspector`, `ReviewerPickerModal`, `ManualPrReviewModal`, `TeamOrchestrationSettingsTab`, `useTrackBPrDetector` |
 
 ---
 

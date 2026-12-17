@@ -293,6 +293,15 @@ export function useHerdrSync() {
         });
         hydrated = true;
 
+        // In Review-Only Mode, bypass waiting for worktree scans so the compact review UI renders immediately
+        if (
+          bundle.settings.app_mode === "review_only" &&
+          !startupZenRoutedRef.current
+        ) {
+          startupZenRoutedRef.current = true;
+          useUiStore.getState().completeStartupRouting("inbox");
+        }
+
         const ui = useUiStore.getState();
         // Keep Splash visible until the first connected snapshot computes and routes to Dispatch or Inbox.
         if (bundle.ui_state.active_group) {

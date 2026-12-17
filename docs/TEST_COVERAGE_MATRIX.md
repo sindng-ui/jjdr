@@ -59,6 +59,7 @@
 | `S9-1` | 백그라운드/모니터 OFF/AFK 절전 | `performanceSettings.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 모니터 OFF/잠금 후 복귀 시 UI 정상 갱신 |
 | `S9-2` | Living Pill 오버레이 (`?overlay=1`) | `bgOverlay.test.ts`, `__tests__/bgOverlay.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 최소화 시 Pill 노출·직접 답장·5분 후 파괴 |
 | `S9-3` | 백그라운드 감시 훅 5종 | `missionDetector.test.ts`, `geminiSimulation.test.ts` | `gemini::{bridge,title,done_gate_tests,fingerprint,installer,screen,state}::tests` | `useAppStore.test.ts`, `performanceContracts.test.ts` | **Full** | 장시간 유휴 시 메모리/CPU 증가 0, Gemini 쉘·툴 실행 중 조기 완료 0 |
+| `S9-4` | 리뷰 전용 Partial 모드 · Zero-Project · Dock-Aware 터미널 | `reviewOnlyLayout.test.ts`, `commentFixCopy.test.ts`, `teamSettings.test.ts` | `poller_discovery::tests`, `repoless_worktree::tests`, `review_window::tests`, `projects::tests`, `team_settings::tests` | `performanceContracts.test.ts` | **Partial** | `Full ↔ Review-Only` 창 전환·`+580px` Dock-Aware 확장/복귀·0-프로젝트 PR URL 리뷰 요청 실기 스모크 |
 
 ---
 

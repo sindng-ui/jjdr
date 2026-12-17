@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FolderGit2,
   GitPullRequest,
@@ -12,9 +12,12 @@ import { useUiStore } from "../../store/useUiStore";
 import {
   inspectPrForReviewRequest,
   listMyOpenPrs,
+  pollGithubReviewsNow,
 } from "../../services/tauriBridge";
 import type { MyOpenPrItem } from "../../types/domain";
 import { parsePrNumberOrUrl } from "../../utils/zenReviews";
+
+const REMOTE_ALL_PROJECTS_ID = "__remote__";
 
 interface ManualPrReviewModalProps {
   onClose: () => void;
@@ -24,6 +27,7 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
   onClose,
 }: ManualPrReviewModalProps) {
   const projects = useAppStore((s) => s.projects);
+  const myAuthoredOpenPrs = useAppStore((s) => s.myOpenPrs);
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
   const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
   const showToast = useUiStore((s) => s.showToast);
@@ -34,7 +38,7 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
         projects.some((p) => p.id === selectedProjectId) &&
         selectedProjectId) ||
       projects[0]?.id ||
-      ""
+      REMOTE_ALL_PROJECTS_ID
   );
   const [manualInput, setManualInput] = useState("");
   const [openPrs, setOpenPrs] = useState<MyOpenPrItem[]>([]);
@@ -46,8 +50,18 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
 
   const loadOpenPrs = useCallback(
     async (pid: string, forceRefresh = false) => {
-      if (!pid) {
-        setOpenPrs([]);
+      if (!pid || pid === REMOTE_ALL_PROJECTS_ID) {
+        if (forceRefresh) {
+          setLoadingList(true);
+          try {
+            const snap = await pollGithubReviewsNow(true);
+            useAppStore.getState().setTeamSnapshot(snap);
+          } catch (err) {
+            setListError(String(err));
+          } finally {
+            setLoadingList(false);
+          }
+        }
         return;
       }
       const gen = ++reqGenRef.current;
@@ -84,18 +98,43 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
+  const effectiveOpenPrs: MyOpenPrItem[] = useMemo(
+    () =>
+      projectId === REMOTE_ALL_PROJECTS_ID
+        ? myAuthoredOpenPrs.map((p) => ({
+            pr_number: p.pr_number,
+            pr_url: p.pr_url,
+            pr_title: p.pr_title,
+            base_branch: p.repo_url.split("/").slice(-2).join("/"),
+            head_branch: p.head_branch,
+            head_sha: "",
+            is_draft: false,
+            updated_at: new Date(p.updated_ms).toISOString(),
+            already_requested_reviewers: [],
+          }))
+        : openPrs,
+    [projectId, myAuthoredOpenPrs, openPrs]
+  );
+
   const openPickerForPr = useCallback(
     async (prNumber: number, prUrlHint?: string | null) => {
-      const proj = projects.find((p) => p.id === projectId);
-      if (!proj) {
-        showToast("프로젝트를 먼저 선택해주세요.", "error");
+      const proj =
+        projectId === REMOTE_ALL_PROJECTS_ID
+          ? null
+          : projects.find((p) => p.id === projectId) ?? null;
+      if (!proj && !prUrlHint) {
+        showToast(
+          "로컬 프로젝트가 없을 때는 GitHub PR 전체 URL(예: https://github.com/org/repo/pull/123)을 입력해 주세요.",
+          "error",
+          3200
+        );
         return;
       }
       setSubmittingPr(prNumber);
       try {
         const candidate = await inspectPrForReviewRequest({
-          projectId: proj.id,
-          worktreePath: proj.repo_path,
+          projectId: proj?.id ?? "",
+          worktreePath: proj?.repo_path ?? "",
           prNumber,
           prUrlHint: prUrlHint ?? null,
           manual: true,
@@ -172,6 +211,9 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
               onChange={(e) => setProjectId(e.target.value)}
               className="jjdr-input flex-1 px-3 py-1.5 rounded-full text-xs font-mono-code cursor-pointer"
             >
+              <option value={REMOTE_ALL_PROJECTS_ID}>
+                전체 내 오픈 PR (로컬 프로젝트 불필요 · URL 직접 입력 가능)
+              </option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.repo_path})
@@ -244,20 +286,20 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
             >
               {listError}
             </div>
-          ) : openPrs.length === 0 ? (
+          ) : effectiveOpenPrs.length === 0 ? (
             <div
               className="py-10 text-center text-xs"
               style={{ color: "var(--text-muted)" }}
             >
-              이 프로젝트에 내가 열어둔 오픈 PR이 없습니다. 위 입력칸에 PR 번호를 직접
-              입력할 수도 있습니다.
+              열려 있는 내 PR이 아직 감지되지 않았습니다. 위 입력칸에 GitHub PR URL을 직접
+              붙여넣어 바로 리뷰를 요청할 수 있습니다.
             </div>
           ) : (
-            openPrs.map((pr) => {
+            effectiveOpenPrs.map((pr) => {
               const busy = submittingPr === pr.pr_number;
               return (
                 <button
-                  key={pr.pr_number}
+                  key={pr.pr_url || `${projectId}#${pr.pr_number}`}
                   type="button"
                   disabled={submittingPr !== null}
                   onClick={() => void openPickerForPr(pr.pr_number, pr.pr_url)}

@@ -47,7 +47,12 @@ export function useTrackBPrDetector() {
 
     const scanSessions = () => {
       const app = useAppStore.getState();
-      if (!app.hydrated || !(app.settings.team?.enabled ?? false)) return;
+      if (
+        !app.hydrated ||
+        !(app.settings.team?.enabled ?? false) ||
+        app.settings.app_mode === "review_only"
+      )
+        return;
       const allSessions = app.computed.allSessions;
       const autoReviewJobsByWorktree = app.autoReviewJobsByWorktree;
 
