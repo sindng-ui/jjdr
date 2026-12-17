@@ -60,6 +60,27 @@ export function useHerdrSync() {
   const liveJobsReceivedRef = useRef<boolean>(false);
   const liveAuthoredReceivedRef = useRef<boolean>(false);
   const liveMyOpenPrsReceivedRef = useRef<boolean>(false);
+  // Bounded 5s protection map preventing in-flight `listAllWorktrees()` responses from
+  // resurrecting an ephemeral auto-review worktree that was just removed.
+  const recentlyRemovedTeamWtRef = useRef<Map<string, number>>(new Map());
+
+  const filterRecentlyRemovedWorktrees = useCallback(
+    <T extends { path: string }>(map: Record<string, T[]>): Record<string, T[]> => {
+      const removedMap = recentlyRemovedTeamWtRef.current;
+      if (removedMap.size === 0) return map;
+      const now = Date.now();
+      for (const [k, exp] of removedMap.entries()) {
+        if (exp <= now) removedMap.delete(k);
+      }
+      if (removedMap.size === 0) return map;
+      const filtered: Record<string, T[]> = {};
+      for (const [pid, list] of Object.entries(map)) {
+        filtered[pid] = list.filter((wt) => !removedMap.has(normalizePath(wt.path)));
+      }
+      return filtered;
+    },
+    []
+  );
 
   const handleWorkerComputed = useCallback(() => {
     const app = useAppStore.getState();
@@ -240,8 +261,9 @@ export function useHerdrSync() {
         worktreeRefreshInFlightRef.current = true;
         lastWorktreesRefreshAtRef.current = Date.now();
         void listAllWorktrees()
-          .then((map) => {
+          .then((rawMap) => {
             if (!active) return;
+            const map = filterRecentlyRemovedWorktrees(rawMap);
             const sig = JSON.stringify(map);
             if (sig === lastWorktreesJsonRef.current) return;
             lastWorktreesJsonRef.current = sig;
@@ -381,10 +403,11 @@ export function useHerdrSync() {
           listTemplates().catch(() => []),
         ]);
         if (!active) return;
+        const filteredWts = filterRecentlyRemovedWorktrees(wts);
         worktreesLoadedRef.current = true;
         lastWorktreesRefreshAtRef.current = Date.now();
-        lastWorktreesJsonRef.current = JSON.stringify(wts);
-        useAppStore.getState().setWorktreesByProject(wts);
+        lastWorktreesJsonRef.current = JSON.stringify(filteredWts);
+        useAppStore.getState().setWorktreesByProject(filteredWts);
         useAppStore.getState().setTemplates(templates);
       } catch (err) {
         console.error("Failed to bootstrap jjdr state:", err);
@@ -407,8 +430,9 @@ export function useHerdrSync() {
       worktreeRefreshInFlightRef.current = true;
       lastWorktreesRefreshAtRef.current = Date.now();
       void listAllWorktrees()
-        .then((map) => {
+        .then((rawMap) => {
           if (!active) return;
+          const map = filterRecentlyRemovedWorktrees(rawMap);
           const sig = JSON.stringify(map);
           if (sig === lastWorktreesJsonRef.current) return;
           lastWorktreesJsonRef.current = sig;
@@ -494,11 +518,12 @@ export function useHerdrSync() {
         if (!active) return;
         const app = useAppStore.getState();
         if (wts) {
-          lastWorktreesJsonRef.current = JSON.stringify(wts);
-          app.setWorktreesByProject(wts);
+          const filteredWts = filterRecentlyRemovedWorktrees(wts);
+          lastWorktreesJsonRef.current = JSON.stringify(filteredWts);
+          app.setWorktreesByProject(filteredWts);
           // Prune any optimistic acking markers whose worktree is already gone
           const livePaths = new Set<string>();
-          for (const list of Object.values(wts)) {
+          for (const list of Object.values(filteredWts)) {
             for (const wt of list) livePaths.add(normalizePath(wt.path));
           }
           for (const ackPath of Object.keys(app.ackingAutoReviewPaths)) {
@@ -537,6 +562,12 @@ export function useHerdrSync() {
     void listenTeamWorktreeRemoved((ev) => {
       if (!active || !ev?.worktree_path) return;
       const normWt = normalizePath(ev.worktree_path);
+      const removedMap = recentlyRemovedTeamWtRef.current;
+      if (removedMap.size >= 64 && !removedMap.has(normWt)) {
+        const oldest = removedMap.keys().next().value;
+        if (oldest !== undefined) removedMap.delete(oldest);
+      }
+      removedMap.set(normWt, Date.now() + 5_000);
       useUiStore.getState().markWorktreesExiting([normWt]);
       const timer = setTimeout(() => {
         removalTimers.delete(timer);

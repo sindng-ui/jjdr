@@ -79,32 +79,25 @@ impl AutoReviewOrchestrator {
             job.actual_tier = spec.tier;
         }
 
-        // Step A: Create or reuse detached PR worktree (or repo-less workspace)
-        let (wt_path, is_git_checkout) = if resume_existing_wt {
-            if let Some(ref existing) = job.worktree_path {
-                if tokio::fs::try_exists(existing).await.unwrap_or(false) {
-                    let has_git = Path::new(existing).join(".git").exists();
-                    (existing.clone(), has_git)
+        // Step A: Reuse valid existing worktree (prevents duplicate orphans on backoff retries
+        //         as well as reboot resume) or create a fresh detached PR worktree.
+        let existing_valid_wt = match job.worktree_path.as_deref() {
+            Some(existing) if tokio::fs::try_exists(existing).await.unwrap_or(false) => {
+                let p = Path::new(existing);
+                let has_git = tokio::fs::try_exists(p.join(".git")).await.unwrap_or(false);
+                let has_review_dir = tokio::fs::try_exists(p.join(".jjdr-review"))
+                    .await
+                    .unwrap_or(false);
+                if has_git || has_review_dir {
+                    Some((existing.to_string(), has_git))
                 } else {
-                    match self.create_worktree_for_job(app, &mut job, &team).await {
-                        Ok(res) => res,
-                        Err(err) => {
-                            self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
-                                .await;
-                            return;
-                        }
-                    }
-                }
-            } else {
-                match self.create_worktree_for_job(app, &mut job, &team).await {
-                    Ok(res) => res,
-                    Err(err) => {
-                        self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
-                            .await;
-                        return;
-                    }
+                    None
                 }
             }
+            _ => None,
+        };
+        let (wt_path, is_git_checkout) = if let Some(reused) = existing_valid_wt {
+            reused
         } else {
             match self.create_worktree_for_job(app, &mut job, &team).await {
                 Ok(res) => res,

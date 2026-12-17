@@ -25,6 +25,7 @@ import type {
   RepoInspectInfo,
   ReviewRequestWithAssignments,
   StateBatchPayload,
+  RerequestTeamReviewResult,
   SubmitTeamReviewInput,
   SubmitTeamReviewResult,
   SymbolCacheStats,
@@ -858,8 +859,8 @@ export async function rerequestAuthoredTeamReview(
   prNumber: number,
   reviewerId: string,
   modelTier?: "high" | "medium" | "low" | null
-): Promise<void> {
-  return invoke<void>("rerequest_authored_team_review", {
+): Promise<RerequestTeamReviewResult> {
+  return invoke<RerequestTeamReviewResult>("rerequest_authored_team_review", {
     repoUrl,
     prNumber,
     reviewerId,

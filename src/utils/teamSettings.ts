@@ -23,6 +23,13 @@ Instructions:
 export const DEFAULT_REVIEW_COMMENT_FIX_PROMPT = `PR #{{pr_number}} ({{pr_url}})에 @{{reviewer}}님이 리뷰 코멘트를 등록했습니다. GitHub PR 리뷰 코멘트(gh pr view {{pr_number}} --comments / gh api)를 확인하고 지적된 항목을 검토해 코드 수정 및 테스트를 진행해줘.`;
 
 export const DEFAULT_POLL_INTERVAL_SECS = 60;
+export const MAX_POLL_INTERVAL_SECS = 600;
+export const POLL_INTERVAL_PRESETS = [
+  { secs: 60, label: "60s" },
+  { secs: 90, label: "90s 권장" },
+  { secs: 120, label: "120s 5인+" },
+  { secs: 180, label: "180s 절약" },
+] as const;
 export const DEFAULT_REVIEW_MODEL_TIER: ReviewModelTier = "medium";
 
 export const REVIEW_PROMPT_VARIABLES = [
@@ -163,7 +170,7 @@ export function normalizeTeamSettings(
     poll_interval_secs: clampInt(
       raw.poll_interval_secs,
       30,
-      300,
+      MAX_POLL_INTERVAL_SECS,
       def.poll_interval_secs
     ),
     enabled_since_ms:
@@ -435,8 +442,8 @@ export function validateTeamSettings(
   team: TeamOrchestrationSettings
 ): string | null {
   if (!team.enabled) return null;
-  if (team.poll_interval_secs < 30 || team.poll_interval_secs > 300) {
-    return "폴링 주기는 30초 ~ 300초 사이로 입력해 주세요";
+  if (team.poll_interval_secs < 30 || team.poll_interval_secs > MAX_POLL_INTERVAL_SECS) {
+    return "폴링 주기는 30초 ~ 600초 사이로 입력해 주세요";
   }
   return null;
 }

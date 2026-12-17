@@ -192,7 +192,13 @@ describe("teamSettings utilities", () => {
     expect(validateTeamSettings(def)).toBeNull();
     expect(validateTeamSettings({ ...def, enabled: true })).toBeNull();
     expect(
+      validateTeamSettings({ ...def, enabled: true, poll_interval_secs: 600 })
+    ).toBeNull();
+    expect(
       validateTeamSettings({ ...def, enabled: true, poll_interval_secs: 10 })
+    ).not.toBeNull();
+    expect(
+      validateTeamSettings({ ...def, enabled: true, poll_interval_secs: 601 })
     ).not.toBeNull();
   });
 });

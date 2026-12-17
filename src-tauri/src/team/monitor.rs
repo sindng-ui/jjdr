@@ -317,6 +317,11 @@ impl AutoReviewOrchestrator {
                 }
             }
 
+            // Skip GitHub verification cleanly while rate-limit circuit breaker is open
+            if self.api.is_rate_limited_now().is_some() {
+                continue;
+            }
+
             // One-shot GitHub verification ONLY at completion transition (zero cost while running)
             let probe = match self.check_github_review_evidence(&job, &team).await {
                 Ok(p) => p,
@@ -420,8 +425,10 @@ impl AutoReviewOrchestrator {
                     has_local_report,
                     reason,
                 } => {
-                    // 8-second grace window absorbs GitHub API propagation lag before nudging/failing
-                    let grace_elapsed = self
+                    // 8-second grace window absorbs GitHub API propagation lag before nudging/failing.
+                    // Back off idle_gh_check_backoff for the remaining grace duration so the 2s monitor
+                    // loop checks GitHub once after grace expires instead of 4x in 8 seconds.
+                    let remaining_grace = self
                         .comment_missing_grace
                         .lock()
                         .ok()
@@ -432,10 +439,17 @@ impl AutoReviewOrchestrator {
                             let first_seen = map
                                 .entry(job.request_id.clone())
                                 .or_insert_with(Instant::now);
-                            first_seen.elapsed() >= Duration::from_secs(COMMENT_MISSING_GRACE_SECS)
+                            Duration::from_secs(COMMENT_MISSING_GRACE_SECS)
+                                .saturating_sub(first_seen.elapsed())
                         })
-                        .unwrap_or(true);
-                    if !grace_elapsed {
+                        .unwrap_or(Duration::ZERO);
+                    if !remaining_grace.is_zero() {
+                        if let Ok(mut map) = self.idle_gh_check_backoff.lock() {
+                            if map.len() >= 128 && !map.contains_key(&job.request_id) {
+                                map.clear();
+                            }
+                            map.insert(job.request_id.clone(), (Instant::now() + remaining_grace, 0));
+                        }
                         continue;
                     }
 

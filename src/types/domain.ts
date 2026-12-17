@@ -717,8 +717,15 @@ export interface SubmitTeamReviewInput {
 
 export interface SubmitTeamReviewResult {
   reviewers_sent: string[];
+  skipped_reviewers?: string[];
   gh_assigned: boolean;
   gh_error?: string | null;
+}
+
+export interface RerequestTeamReviewResult {
+  reviewers_sent: string[];
+  skipped_reviewers: string[];
+  head_sha_short: string;
 }
 
 export interface MyOpenPrItem {

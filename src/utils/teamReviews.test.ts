@@ -4,6 +4,7 @@ import {
   findAuthoredReviewForCard,
   formatAssignmentChip,
   formatCompletionEvidenceBadge,
+  formatReviewRequestOutcomeToast,
   formatRetryCountdown,
   isRequestedAssignmentStale,
   mergeAndSortReviewerCandidates,
@@ -239,7 +240,7 @@ describe("teamReviews utilities", () => {
     });
   });
 
-  it("detects stale unanswered Requested assignments at 20m+ and formats backoff retry countdowns", () => {
+  it("detects stale unanswered Requested assignments at 60m+ (not 20m/59m) and formats backoff retry countdowns", () => {
     const base = 1_700_000_000_000;
     const req = {
       request_id: "r1",
@@ -248,6 +249,9 @@ describe("teamReviews utilities", () => {
       updated_ms: base,
       requested_at_ms: base,
     };
+    expect(REQUESTED_STALE_WARN_MS).toBe(60 * 60 * 1000);
+    expect(isRequestedAssignmentStale(req, base + 20 * 60 * 1000)).toBe(false);
+    expect(isRequestedAssignmentStale(req, base + 59 * 60 * 1000)).toBe(false);
     expect(
       isRequestedAssignmentStale(req, base + REQUESTED_STALE_WARN_MS - 1)
     ).toBe(false);
@@ -265,5 +269,31 @@ describe("teamReviews utilities", () => {
     expect(formatRetryCountdown(base + 55_000, base)).toBe("약 1분 후 자동 재시도");
     expect(formatRetryCountdown(base + 180_000, base)).toBe("약 3분 후 자동 재시도");
     expect(formatRetryCountdown(base + 600_000, base)).toBe("약 10분 후 자동 재시도");
+  });
+
+  it("formats duplicate-guard review request outcome toasts for all-sent, partial, and all-skipped", () => {
+    const allSkipped = formatReviewRequestOutcomeToast(42, [], ["bob"], {
+      headShaShort: "abc1234",
+      isRerequest: true,
+    });
+    expect(allSkipped.tone).toBe("info");
+    expect(allSkipped.message).toContain("@bob");
+    expect(allSkipped.message).toContain("abc1234");
+    expect(allSkipped.message).toContain("새 커밋 push");
+
+    const partial = formatReviewRequestOutcomeToast(42, ["carol"], ["bob"], {
+      isRerequest: false,
+    });
+    expect(partial.tone).toBe("success");
+    expect(partial.message).toContain("@carol");
+    expect(partial.message).toContain("@bob");
+    expect(partial.message).toContain("스킵");
+
+    const allSent = formatReviewRequestOutcomeToast(42, ["carol"], [], {
+      isRerequest: true,
+    });
+    expect(allSent.tone).toBe("success");
+    expect(allSent.message).toContain("PR #42");
+    expect(allSent.message).not.toContain("스킵");
   });
 });

@@ -201,7 +201,7 @@ export const ReviewOnlyOutgoingRow = React.memo(function ReviewOnlyOutgoingRow({
                   key={a.reviewer_id}
                   title={`${chip.tooltip}${
                     aElapsed ? ` · 요청 ${aElapsed} 전` : ""
-                  }${stale ? " · 20분+ 미응답" : ""}`}
+                  }${stale ? " · 1시간+ 미응답" : ""}`}
                   className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code"
                   style={{
                     background: chipPalette.bg,

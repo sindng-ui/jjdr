@@ -201,6 +201,41 @@ pub fn classify_dropped_pr_detail(
     }
 }
 
+/// Deduplicate and merge issue comments by `id` (keeping the latest entry for matching positive
+/// IDs and preserving chronological order) so `?since=` tail fetches supplement page 1..3 cleanly.
+pub(crate) fn merge_issue_comments_by_id(
+    base: Vec<GhRestIssueComment>,
+    extra: Vec<GhRestIssueComment>,
+) -> Vec<GhRestIssueComment> {
+    if extra.is_empty() {
+        return base;
+    }
+    if base.is_empty() {
+        return extra;
+    }
+    let mut out = base;
+    let mut index_by_id: HashMap<u64, usize> = HashMap::with_capacity(out.len());
+    for (idx, cmt) in out.iter().enumerate() {
+        if cmt.id > 0 {
+            index_by_id.insert(cmt.id, idx);
+        }
+    }
+    for cmt in extra {
+        if cmt.id > 0 {
+            if let Some(&existing_idx) = index_by_id.get(&cmt.id) {
+                out[existing_idx] = cmt;
+                continue;
+            }
+            let next_idx = out.len();
+            index_by_id.insert(cmt.id, next_idx);
+            out.push(cmt);
+        } else {
+            out.push(cmt);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

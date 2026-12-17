@@ -24,17 +24,20 @@ import type {
 } from "../../types/domain";
 import { DEFAULT_REVIEW_MODEL_TIER } from "../../utils/teamSettings";
 import {
+  formatReviewRequestOutcomeToast,
   mergeAndSortReviewerCandidates,
   normalizeGithubHandle,
+  normalizeRepoKey,
   readFavoriteReviewers,
   readRecentReviewers,
   recordRecentReviewers,
   resolveReviewerTiersPayload,
-  REVIEW_MODEL_TIER_META,
   toggleFavoriteReviewer,
 } from "../../utils/teamReviews";
 import { SelectedReviewersTierPanel } from "./SelectedReviewersTierPanel";
 import { ReviewerCandidateList } from "./ReviewerCandidateList";
+
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set<string>();
 
 /**
  * Zero-Blur modal to pick verified GitHub reviewers from assignable repository collaborators /
@@ -46,8 +49,36 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
   const showToast = useUiStore((s) => s.showToast);
 
-  const teamSnapshot = useAppStore((s) => s.teamSnapshot);
-  const teamSettings = useAppStore((s) => s.settings.team);
+  const snapshotGithubId = useAppStore((s) => s.teamSnapshot?.github_id ?? null);
+  const overrideGithubId = useAppStore(
+    (s) => s.settings.team?.github_id_override ?? null
+  );
+  const completedCurrentShaKey = useAppStore((s) => {
+    if (!target) return "";
+    const candRepo = normalizeRepoKey(target.candidate.repo_url);
+    const candSha = target.candidate.head_sha.trim().toLowerCase();
+    const matched = s.authoredReviews.find(
+      (r) =>
+        r.request.pr_number === target.candidate.pr_number &&
+        normalizeRepoKey(r.request.repo_url) === candRepo
+    );
+    if (!matched) return "";
+    const reqSha = matched.request.head_sha.trim().toLowerCase();
+    if (candSha && reqSha && candSha !== reqSha) return "";
+    const ids: string[] = [];
+    for (const a of matched.assignments) {
+      if (
+        a.status === "commented" ||
+        a.status === "approved" ||
+        a.status === "changes_requested"
+      ) {
+        ids.push(a.reviewer_id.toLowerCase());
+      }
+    }
+    if (ids.length === 0) return "";
+    ids.sort();
+    return ids.join(",");
+  });
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -75,8 +106,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 4);
   const isReplaceMode = Boolean(target?.replaceReviewerId);
 
-  const myGithubId =
-    teamSnapshot?.github_id || teamSettings?.github_id_override || null;
+  const myGithubId = snapshotGithubId || overrideGithubId || null;
 
   const fetchRepoList = useCallback(
     async (
@@ -251,6 +281,14 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     []
   );
 
+  const completedCurrentShaSet = useMemo<ReadonlySet<string>>(
+    () =>
+      completedCurrentShaKey
+        ? new Set(completedCurrentShaKey.split(","))
+        : EMPTY_STRING_SET,
+    [completedCurrentShaKey]
+  );
+
   if (!target) return null;
   const { candidate } = target;
 
@@ -286,26 +324,32 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         reviewer_tiers: reviewerTiersPayload,
       });
 
-      recordRecentReviewers(candidate.repo_url, res.reviewers_sent);
-      useUiStore
-        .getState()
-        .undismissAuthoredReviewByPr(candidate.repo_url, candidate.pr_number);
+      const skipped = res.skipped_reviewers ?? [];
+      if (res.reviewers_sent.length > 0) {
+        recordRecentReviewers(candidate.repo_url, res.reviewers_sent);
+        useUiStore
+          .getState()
+          .undismissAuthoredReviewByPr(candidate.repo_url, candidate.pr_number);
+        void listAuthoredTeamReviews()
+          .then(setAuthoredReviews)
+          .catch(() => {});
+      }
 
-      void listAuthoredTeamReviews()
-        .then(setAuthoredReviews)
-        .catch(() => {});
-
-      const who = res.reviewers_sent
-        .map((id) => {
-          const tier = reviewerTiersPayload[id] ?? defaultTier;
-          return `@${id}(${REVIEW_MODEL_TIER_META[tier].label})`;
-        })
-        .join(", ");
-      showToast(
-        `PR #${candidate.pr_number} GitHub 리뷰 요청 완료: ${who}`,
-        "success"
+      const toast = formatReviewRequestOutcomeToast(
+        candidate.pr_number,
+        res.reviewers_sent,
+        skipped,
+        {
+          headShaShort: candidate.head_sha.slice(0, 7),
+          isRerequest: false,
+          tierByReviewer: reviewerTiersPayload,
+          fallbackTier: defaultTier,
+        }
       );
-      setReviewPickerTarget(null);
+      showToast(toast.message, toast.tone, toast.durationMs);
+      if (res.reviewers_sent.length > 0) {
+        setReviewPickerTarget(null);
+      }
     } catch (err) {
       showToast(`리뷰 요청 실패: ${String(err)}`, "error", 5000);
     } finally {
@@ -502,6 +546,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           visibleCandidates={visibleCandidates}
           selectedIds={selectedIds}
           maxReviewers={maxReviewers}
+          completedCurrentShaSet={completedCurrentShaSet}
           onToggleReviewer={toggleReviewer}
           onToggleFavorite={handleToggleFavorite}
         />

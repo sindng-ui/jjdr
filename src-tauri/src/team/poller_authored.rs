@@ -24,8 +24,11 @@ use crate::team::poller_cache::{
     clear_etags_for_evicted_issue_comments, clear_etags_for_evicted_reviews,
     fetch_pr_reviews_with_cache,
 };
+use crate::team::poller_cache::merge_issue_comments_by_id;
 #[cfg(not(test))]
 use crate::team::poller_classifier::build_authored_review_entry_with_fallback_marker;
+#[cfg(not(test))]
+use crate::team::rate_limit::should_poll_unchanged_pr_subresources;
 use crate::team::types::{
     normalize_github_id, ReviewAssignmentStatus, ReviewRequestWithAssignments,
 };
@@ -38,41 +41,6 @@ const AUTHORED_FORCE_REFRESH_MAX_BACKOFF_MS: i64 = 600_000;
 const MAX_AUTHORED_FORCE_REFRESH_ENTRIES: usize = 128;
 #[cfg(not(test))]
 const MAX_CACHED_PULLS_PER_REPO: usize = 150;
-
-/// Deduplicate and merge issue comments by `id` (keeping the latest entry for matching positive
-/// IDs and preserving chronological order) so `?since=` tail fetches supplement page 1..3 cleanly.
-pub(crate) fn merge_issue_comments_by_id(
-    base: Vec<GhRestIssueComment>,
-    extra: Vec<GhRestIssueComment>,
-) -> Vec<GhRestIssueComment> {
-    if extra.is_empty() {
-        return base;
-    }
-    if base.is_empty() {
-        return extra;
-    }
-    let mut out = base;
-    let mut index_by_id: HashMap<u64, usize> = HashMap::with_capacity(out.len());
-    for (idx, cmt) in out.iter().enumerate() {
-        if cmt.id > 0 {
-            index_by_id.insert(cmt.id, idx);
-        }
-    }
-    for cmt in extra {
-        if cmt.id > 0 {
-            if let Some(&existing_idx) = index_by_id.get(&cmt.id) {
-                out[existing_idx] = cmt;
-                continue;
-            }
-            let next_idx = out.len();
-            index_by_id.insert(cmt.id, next_idx);
-            out.push(cmt);
-        } else {
-            out.push(cmt);
-        }
-    }
-    out
-}
 
 /// Returns true if any non-author reviewer in `marker.reviewers` is absent from all three GitHub
 /// surfaces (`pr.requested_reviewers`, `reviews`, and `issue_comments`), indicating a possible
@@ -340,6 +308,7 @@ impl GithubReviewPoller {
         repo_url: &str,
         pr_number: u64,
         earliest_marker_ts: i64,
+        pulls_fresh: bool,
         force_bypass_etag: bool,
     ) -> Vec<GhRestIssueComment> {
         let key = (repo_url.to_ascii_lowercase(), pr_number);
@@ -352,7 +321,7 @@ impl GithubReviewPoller {
                 self.api.clear_etag_for_url(&url);
             }
         }
-        let bypass_etag = force_bypass_etag || cached_len >= 100;
+        let bypass_etag = force_bypass_etag || (pulls_fresh && cached_len >= 100);
         let mut comments = match self
             .api
             .fetch_pr_issue_comments_with_etag(repo_url, pr_number, !bypass_etag)
@@ -403,8 +372,8 @@ impl GithubReviewPoller {
         };
 
         // For large PRs with >= 100 issue comments (where ascending page 1..3 caps at 300 oldest
-        // comments), supplement with a `?since=` tail query so recent `gh pr comment` reviews are
-        // never missed. Normal PRs (< 100 comments) incur zero extra API requests.
+        // comments), supplement with a 1-call `?since=` tail query so recent `gh pr comment` reviews
+        // are never missed (this helper is already gated by `poll_subresources` cooldown).
         if comments.len() >= 100 {
             let tail_since_ms = comments
                 .iter()
@@ -520,6 +489,7 @@ impl GithubReviewPoller {
                         ts: t.tracked_at_ms,
                         reviewer_ts: std::collections::BTreeMap::new(),
                         reviewer_tiers: std::collections::BTreeMap::new(),
+                        reviewer_sha: std::collections::BTreeMap::new(),
                     });
                 } else {
                     return prev_authored_map.get(&pr_key).cloned();
@@ -554,6 +524,48 @@ impl GithubReviewPoller {
             })
             .unwrap_or(0);
 
+        let prev_entry = prev_authored_map.get(&pr_key);
+        if self.api.is_rate_limited_now().is_some() {
+            return prev_entry.cloned();
+        }
+        let has_pending_requested =
+            should_fetch_issue_comments_in_bg(pr, effective_marker_ref, prev_entry);
+        let last_sub_check = self
+            .last_outgoing_sub_check
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&pr_key).copied())
+            .unwrap_or(0);
+        let poll_subresources = should_poll_unchanged_pr_subresources(
+            pulls_fresh,
+            has_pending_requested,
+            last_sub_check,
+            now_ms,
+            in_bg,
+        );
+
+        // O(1) zero-allocation reuse when `/pulls` was 304 Not Modified within cooldown and
+        // `prev_entry` already matches this PR's SHA, updated_at, and populated review cache.
+        if !poll_subresources {
+            if let Some(prev) = prev_entry {
+                let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+                let sha_matches = prev
+                    .request
+                    .head_sha
+                    .eq_ignore_ascii_case(pr.head.sha.trim());
+                let cache_warm = self.reviews_cache.read().await.len_of(&pr_key).is_some();
+                if sha_matches && prev.request.updated_ms >= pr_updated_ms && cache_warm {
+                    return Some(prev.clone());
+                }
+            }
+        }
+
+        if let Ok(mut g) = self.last_outgoing_sub_check.lock() {
+            if g.len() >= 256 && !g.contains_key(&pr_key) {
+                g.clear();
+            }
+            g.insert(pr_key.clone(), now_ms);
+        }
         let mut reviews = match fetch_pr_reviews_with_cache(
             &self.api,
             &self.reviews_cache,
@@ -567,7 +579,6 @@ impl GithubReviewPoller {
                 return prev_authored_map.get(&pr_key).cloned();
             }
         };
-
         let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
         let latest_review_ts = reviews
             .iter()
@@ -599,17 +610,19 @@ impl GithubReviewPoller {
         } else {
             None
         };
-
-        let prev_entry = prev_authored_map.get(&pr_key);
-        let mut issue_comments =
-            if in_bg && !should_fetch_issue_comments_in_bg(pr, effective_marker_ref, prev_entry) {
-                self.needs_fg_authored_reconcile
-                    .store(true, Ordering::Release);
-                self.cached_reviews_and_comments(repo_url, pr.number).await.1
-            } else {
-                self.fetch_pr_issue_comments_cached(repo_url, pr.number, earliest_marker_ts, false)
-                    .await
-            };
+        let mut issue_comments = if in_bg && !has_pending_requested {
+            self.needs_fg_authored_reconcile.store(true, Ordering::Release);
+            self.cached_reviews_and_comments(repo_url, pr.number).await.1
+        } else {
+            self.fetch_pr_issue_comments_cached(
+                repo_url,
+                pr.number,
+                earliest_marker_ts,
+                pulls_fresh,
+                false,
+            )
+            .await
+        };
 
         // Targeted ETag-bypass self-heal: if any marker reviewer is missing from all three GitHub
         // surfaces in foreground, perform one cooldown-guarded non-ETag refresh of PR detail,
@@ -643,7 +656,7 @@ impl GithubReviewPoller {
                         reviews = fresh_reviews;
                     }
                     issue_comments = self
-                        .fetch_pr_issue_comments_cached(repo_url, pr.number, earliest_marker_ts, true)
+                        .fetch_pr_issue_comments_cached(repo_url, pr.number, earliest_marker_ts, true, true)
                         .await;
                     self.diagnostics.record(
                         "poller",
@@ -787,6 +800,7 @@ mod tests {
             ts: 1000,
             reviewer_ts: std::collections::BTreeMap::new(),
             reviewer_tiers: std::collections::BTreeMap::new(),
+            reviewer_sha: std::collections::BTreeMap::new(),
         };
         let pr_only_bob = mk_pr("alice", &["bob"]);
         assert!(has_unconfirmed_marker_reviewer(&pr_only_bob, &marker, &[], &[]));
@@ -838,6 +852,7 @@ mod tests {
             ts: 1000,
             reviewer_ts: std::collections::BTreeMap::new(),
             reviewer_tiers: std::collections::BTreeMap::new(),
+            reviewer_sha: std::collections::BTreeMap::new(),
         };
         let pr_req = mk_pr("alice", &["bob"]);
         let entry_req = mk_entry("github.corp.com/org/app", 42, "bob");

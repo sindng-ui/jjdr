@@ -8,7 +8,10 @@ import {
 } from "lucide-react";
 import type { EnrichedSession, ReviewModelTier } from "../../types/domain";
 import type { ChillOutgoingSummaryItem } from "../../utils/zenChillOverview";
-import { REVIEW_MODEL_TIER_META } from "../../utils/teamReviews";
+import {
+  formatReviewRequestOutcomeToast,
+  REVIEW_MODEL_TIER_META,
+} from "../../utils/teamReviews";
 import {
   listAuthoredTeamReviews,
   openExternalUrl,
@@ -74,25 +77,29 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
       const key = `${item.review.request.request_id}:${reviewerId}`;
       setBusyKey(key);
       try {
-        await rerequestAuthoredTeamReview(
+        const res = await rerequestAuthoredTeamReview(
           item.review.request.repo_url,
           item.prNumber,
           reviewerId,
           null
         );
-        useUiStore
-          .getState()
-          .undismissAuthoredReviewByPr(
-            item.review.request.repo_url,
-            item.prNumber
-          );
-        const refreshed = await listAuthoredTeamReviews();
-        setAuthoredReviews(refreshed);
-        showToast(
-          `PR #${item.prNumber} · @${reviewerId} 리뷰 재요청 완료`,
-          "success",
-          2000
+        if (res.reviewers_sent.length > 0) {
+          useUiStore
+            .getState()
+            .undismissAuthoredReviewByPr(
+              item.review.request.repo_url,
+              item.prNumber
+            );
+          const refreshed = await listAuthoredTeamReviews();
+          setAuthoredReviews(refreshed);
+        }
+        const toast = formatReviewRequestOutcomeToast(
+          item.prNumber,
+          res.reviewers_sent,
+          res.skipped_reviewers,
+          { headShaShort: res.head_sha_short, isRerequest: true }
         );
+        showToast(toast.message, toast.tone, toast.durationMs);
       } catch (err) {
         showToast(`재요청 실패: ${String(err)}`, "error", 3000);
       } finally {
@@ -112,25 +119,29 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
       for (const r of item.reviewers) {
         if (r.requestedTier) tiers[r.reviewerId] = r.requestedTier;
       }
-      await rerequestAuthoredTeamReviews(
+      const res = await rerequestAuthoredTeamReviews(
         item.review.request.repo_url,
         item.prNumber,
         reviewerIds,
         Object.keys(tiers).length > 0 ? tiers : null
       );
-      useUiStore
-        .getState()
-        .undismissAuthoredReviewByPr(
-          item.review.request.repo_url,
-          item.prNumber
-        );
-      const refreshed = await listAuthoredTeamReviews();
-      setAuthoredReviews(refreshed);
-      showToast(
-        `PR #${item.prNumber} · ${reviewerIds.map((id) => `@${id}`).join(", ")} 전원 재요청 완료`,
-        "success",
-        2200
+      if (res.reviewers_sent.length > 0) {
+        useUiStore
+          .getState()
+          .undismissAuthoredReviewByPr(
+            item.review.request.repo_url,
+            item.prNumber
+          );
+        const refreshed = await listAuthoredTeamReviews();
+        setAuthoredReviews(refreshed);
+      }
+      const toast = formatReviewRequestOutcomeToast(
+        item.prNumber,
+        res.reviewers_sent,
+        res.skipped_reviewers,
+        { headShaShort: res.head_sha_short, isRerequest: true }
       );
+      showToast(toast.message, toast.tone, toast.durationMs);
     } catch (err) {
       showToast(`전원 재요청 실패: ${String(err)}`, "error", 3000);
     } finally {

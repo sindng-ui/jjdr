@@ -244,7 +244,7 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
             );
             const tone = TONE_STYLE[isStaleRequested ? "warn" : chip.tone];
             const chipTooltip = isStaleRequested
-              ? `${chip.tooltip} · 20분 이상 응답 지연 중 (리뷰어 PC 잠금/오프라인 또는 일시 오류 가능 · 필요 시 Re-req)`
+              ? `${chip.tooltip} · 1시간 이상 응답 지연 중 (리뷰어 PC 잠금/오프라인 또는 일시 오류 가능 · 필요 시 Re-req)`
               : chip.tooltip;
             const isBusy =
               busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
@@ -364,7 +364,7 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                     type="button"
                     disabled={isBusy}
                     onClick={() => onRerequest(item, a.reviewer_id)}
-                    title={`@${a.reviewer_id}에게 현재 등급 그대로 리뷰 재요청 (동일 커밋 재트리거 포함)`}
+                    title={`@${a.reviewer_id}에게 리뷰 재요청 (새 커밋 push 또는 모델 등급 변경 시 재실행 · 동일 커밋 완료 건은 자동 스킵)`}
                     className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
                   >
                     <RefreshCw

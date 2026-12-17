@@ -1,8 +1,9 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::RwLock;
 use std::time::Duration;
 
+use chrono::Utc;
 use serde::de::DeserializeOwned;
 use tokio::process::Command;
 
@@ -13,6 +14,7 @@ pub use crate::team::github_api_types::{
     RateLimitInfo,
 };
 use crate::team::github_api_types::canonical_host_key;
+use crate::team::rate_limit::{parse_rate_limit_block, should_update_primary_rate_limit};
 use crate::team::types::split_normalized_repo;
 
 const MAX_ETAG_CACHE_ENTRIES: usize = 512;
@@ -25,6 +27,8 @@ pub struct GithubApiClient {
     tokens: RwLock<HashMap<String, String>>,
     etags: RwLock<HashMap<String, String>>,
     rate_limit: RwLock<RateLimitInfo>,
+    rate_limit_blocked_until_ms: AtomicI64,
+    search_blocked_until_ms: AtomicI64,
     etag_hits: AtomicU64,
     total_requests: AtomicU64,
 }
@@ -46,9 +50,44 @@ impl GithubApiClient {
             tokens: RwLock::new(HashMap::new()),
             etags: RwLock::new(HashMap::new()),
             rate_limit: RwLock::new(RateLimitInfo::default()),
+            rate_limit_blocked_until_ms: AtomicI64::new(0),
+            search_blocked_until_ms: AtomicI64::new(0),
             etag_hits: AtomicU64::new(0),
             total_requests: AtomicU64::new(0),
         }
+    }
+
+    /// Returns the active primary API circuit-breaker deadline (epoch ms) if blocked right now.
+    pub fn is_rate_limited_now(&self) -> Option<i64> {
+        let until = self.rate_limit_blocked_until_ms.load(Ordering::Relaxed);
+        if until > Utc::now().timestamp_millis() {
+            Some(until)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the active `/search/*` circuit-breaker deadline (epoch ms) if blocked right now.
+    pub fn is_search_rate_limited_now(&self) -> Option<i64> {
+        let until = self.search_blocked_until_ms.load(Ordering::Relaxed);
+        if until > Utc::now().timestamp_millis() {
+            Some(until)
+        } else {
+            None
+        }
+    }
+
+    pub fn blocked_until_ms(&self) -> i64 {
+        self.rate_limit_blocked_until_ms.load(Ordering::Relaxed)
+    }
+
+    fn record_rate_limit_block(&self, blocked_until_ms: i64, is_search: bool) {
+        let target = if is_search {
+            &self.search_blocked_until_ms
+        } else {
+            &self.rate_limit_blocked_until_ms
+        };
+        let _ = target.fetch_max(blocked_until_ms, Ordering::Relaxed);
     }
 
     pub fn etag_hit_count(&self) -> u64 {
@@ -165,12 +204,29 @@ impl GithubApiClient {
 
     /// Perform a conditional GET request using `If-None-Match` when an ETag is cached.
     /// Returns `Ok(EtagFetch::NotModified)` on HTTP 304 without consuming GitHub rate limit.
+    /// Short-circuits immediately while the rate-limit circuit breaker is open.
     pub async fn get_json_with_etag<T: DeserializeOwned>(
         &self,
         host: &str,
         url: &str,
         use_etag: bool,
     ) -> Result<EtagFetch<T>, String> {
+        let is_search = url.contains("/search/");
+        let now_ms = Utc::now().timestamp_millis();
+        let active_block = if is_search {
+            self.is_search_rate_limited_now()
+                .or_else(|| self.is_rate_limited_now())
+        } else {
+            self.is_rate_limited_now()
+        };
+        if let Some(until_ms) = active_block {
+            let wait_secs = ((until_ms - now_ms).max(1_000) + 999) / 1_000;
+            return Err(format!(
+                "GitHub rate limit circuit breaker open ({}s remaining)",
+                wait_secs
+            ));
+        }
+
         for attempt in 0..2 {
             let token = self.resolve_token(host).await?;
             let cached_etag = if use_etag {
@@ -196,7 +252,13 @@ impl GithubApiClient {
                 .await
                 .map_err(|e| format!("GitHub API request failed ({}): {}", host, e))?;
 
-            self.update_rate_limit_headers(resp.headers());
+            let headers = resp.headers().clone();
+            let resource_hdr = headers
+                .get("x-ratelimit-resource")
+                .and_then(|v| v.to_str().ok());
+            if should_update_primary_rate_limit(is_search, resource_hdr) {
+                self.update_rate_limit_headers(&headers);
+            }
             let status = resp.status();
 
             if status == reqwest::StatusCode::NOT_MODIFIED {
@@ -211,7 +273,31 @@ impl GithubApiClient {
 
             if !status.is_success() {
                 let code = status.as_u16();
+                let retry_after = headers
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok());
+                let remaining = headers
+                    .get("x-ratelimit-remaining")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u32>().ok());
+                let reset_secs = headers
+                    .get("x-ratelimit-reset")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<i64>().ok());
                 let body = resp.text().await.unwrap_or_default();
+                if let Some(decision) = parse_rate_limit_block(
+                    code,
+                    retry_after,
+                    remaining,
+                    reset_secs,
+                    &body,
+                    Utc::now().timestamp_millis(),
+                    is_search,
+                ) {
+                    self.record_rate_limit_block(decision.blocked_until_ms, decision.is_search);
+                    return Err(format!("{}: {}", decision.reason, url));
+                }
                 let snippet: String = body.chars().take(180).collect();
                 return Err(format!("GitHub HTTP {} ({}): {}", code, url, snippet));
             }

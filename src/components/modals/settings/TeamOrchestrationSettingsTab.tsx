@@ -14,7 +14,10 @@ import {
   pollGithubReviewsNow,
   testGithubAutoReviewConnection,
 } from "../../../services/tauriBridge";
-import { normalizeTeamSettings } from "../../../utils/teamSettings";
+import {
+  normalizeTeamSettings,
+  POLL_INTERVAL_PRESETS,
+} from "../../../utils/teamSettings";
 import type {
   AppSettings,
   GithubTestResult,
@@ -326,17 +329,17 @@ export const TeamOrchestrationSettingsTab = React.memo(
               />
             </div>
 
-            <label className="space-y-1">
+            <div className="space-y-1">
               <span
                 className="text-[11px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                ETag 폴링 주기 (초 · 30~300)
+                ETag 폴링 주기 (초 · 30~600)
               </span>
               <input
                 type="number"
                 min={30}
-                max={300}
+                max={600}
                 step={10}
                 value={team.poll_interval_secs}
                 onChange={(e) =>
@@ -344,7 +347,32 @@ export const TeamOrchestrationSettingsTab = React.memo(
                 }
                 className="jjdr-input w-full px-3 py-1.5 rounded-xl font-mono-code text-xs"
               />
-            </label>
+              <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                {POLL_INTERVAL_PRESETS.map((p) => (
+                  <button
+                    key={p.secs}
+                    type="button"
+                    onClick={() => patchTeam({ poll_interval_secs: p.secs })}
+                    className="px-2 py-0.5 rounded-full text-[10px] font-mono-code cursor-pointer"
+                    style={
+                      team.poll_interval_secs === p.secs
+                        ? {
+                            background: "var(--accent-soft)",
+                            border: "1px solid var(--accent-border)",
+                            color: "var(--accent)",
+                          }
+                        : {
+                            background: "var(--pill-bg)",
+                            border: "1px solid var(--divider)",
+                            color: "var(--text-muted)",
+                          }
+                    }
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

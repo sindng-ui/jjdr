@@ -110,6 +110,14 @@ pub fn run() {
         team_poller.detected_github_id_handle(),
     );
     team_poller.attach_orchestrator_tx(auto_review.event_sender());
+    {
+        let ar = auto_review.clone();
+        team_poller.set_handled_incoming_checker(Arc::new(
+            move |repo, pr, sha, req_ts, tier| {
+                ar.is_incoming_already_handled(repo, pr, sha, req_ts, tier)
+            },
+        ));
+    }
     let attach = Arc::new(AttachManager::new());
     let file_index = Arc::new(FileIndexStore::new());
     let symbol_index = Arc::new(SymbolIndexStore::new(store.local_dir()));

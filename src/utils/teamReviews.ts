@@ -473,8 +473,8 @@ export function resolveReviewerTiersPayload(
   return payload;
 }
 
-/** Threshold (20 minutes) after which an unanswered Outgoing `Requested` reviewer shows a gentle delay hint. */
-export const REQUESTED_STALE_WARN_MS = 20 * 60 * 1000;
+/** Threshold (1 hour) after which an unanswered Outgoing `Requested` reviewer shows a gentle delay hint. */
+export const REQUESTED_STALE_WARN_MS = 60 * 60 * 1000;
 
 /**
  * Returns true when an Outgoing reviewer assignment has remained in `requested` state
@@ -611,5 +611,59 @@ export function summarizeOutgoingPrStatus(
     totalCount,
     hasChangesRequested,
     hasActionableComment,
+  };
+}
+
+export interface ReviewRequestOutcomeToast {
+  message: string;
+  tone: "success" | "info" | "error";
+  durationMs: number;
+}
+
+/**
+ * Formats user-facing feedback for review request / re-request results, distinguishing
+ * between newly sent requests, partial skips, and full duplicate same-SHA skips.
+ */
+export function formatReviewRequestOutcomeToast(
+  prNumber: number,
+  sentIds: string[],
+  skippedIds: string[] = [],
+  options?: {
+    headShaShort?: string;
+    isRerequest?: boolean;
+    tierByReviewer?: Record<string, ReviewModelTier>;
+    fallbackTier?: ReviewModelTier;
+  }
+): ReviewRequestOutcomeToast {
+  const formatHandle = (id: string) => {
+    const tier = options?.tierByReviewer?.[id] ?? options?.fallbackTier;
+    if (tier && options?.tierByReviewer) {
+      return `@${id}(${REVIEW_MODEL_TIER_META[tier].label})`;
+    }
+    return `@${id}`;
+  };
+  const sentText = sentIds.map(formatHandle).join(", ");
+  const skippedText = skippedIds.map((id) => `@${id}`).join(", ");
+  const shaHint = options?.headShaShort ? ` (${options.headShaShort})` : "";
+  const verb = options?.isRerequest ? "리뷰 재요청" : "리뷰 요청";
+
+  if (sentIds.length === 0 && skippedIds.length > 0) {
+    return {
+      message: `PR #${prNumber}${shaHint} · ${skippedText} 이미 현재 커밋 리뷰 완료 — 새 커밋 push 또는 모델 등급 변경 시 재요청 가능`,
+      tone: "info",
+      durationMs: 4200,
+    };
+  }
+  if (sentIds.length > 0 && skippedIds.length > 0) {
+    return {
+      message: `PR #${prNumber} · ${sentText} ${verb} 완료 (${skippedText} 현재 커밋 이미 완료로 스킵)`,
+      tone: "success",
+      durationMs: 3600,
+    };
+  }
+  return {
+    message: `PR #${prNumber} · ${sentText} ${verb} 완료`,
+    tone: "success",
+    durationMs: 2200,
   };
 }

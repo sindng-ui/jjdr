@@ -70,6 +70,8 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
 
   const isPaused = teamSettings?.auto_review_paused ?? false;
   const hasError = teamSnapshot?.state === "error";
+  const rateLimitRemaining = teamSnapshot?.rate_limit_remaining ?? null;
+  const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 500;
 
   const hasSettingsWarning = useMemo(() => {
     if (hasError) return true;
@@ -81,7 +83,7 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
     if (syncing) return;
     setSyncing(true);
     try {
-      const snap = await pollGithubReviewsNow(true);
+      const snap = await pollGithubReviewsNow(false);
       const app = useAppStore.getState();
       app.setTeamSnapshot(snap);
       const [authored, jobs] = await Promise.all([
@@ -249,17 +251,24 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
               ? `GitHub 오류: ${teamSnapshot.last_error} (클릭하여 재시도)`
               : `GitHub ETag ${teamSnapshot?.poll_interval_secs ?? 60}s · 감시 레포 ${
                   teamSnapshot?.watched_repos.length ?? 0
-                }개 · 클릭하여 즉시 동기화`
+                }개${
+                  rateLimitRemaining != null
+                    ? ` · API 잔여 ${rateLimitRemaining}`
+                    : ""
+                } · 클릭하여 즉시 동기화`
           }
           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code cursor-pointer hover:bg-white/[0.06] truncate max-w-[110px]"
-          style={{ color: "var(--text-muted)" }}
+          style={{
+            color: isRateLimitLow ? "var(--warn-fg)" : "var(--text-muted)",
+            background: isRateLimitLow ? "var(--warn-soft)" : undefined,
+          }}
         >
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
             style={{
               background: hasError
                 ? "var(--action-fg)"
-                : isPaused
+                : isPaused || isRateLimitLow
                 ? "var(--warn-fg)"
                 : "var(--ready-fg)",
             }}

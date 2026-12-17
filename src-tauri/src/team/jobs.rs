@@ -133,18 +133,22 @@ pub enum IncomingJobDecision {
     SkipActiveOrReady,
     /// Already completed or failed for this same request timestamp (no newer re-request).
     SkipAlreadyHandled,
+    /// Already posted a verified GitHub review comment on this exact SHA with the same model tier.
+    SkipAlreadyReviewedSameSha,
 }
 
 /// Pure classifier deciding whether an incoming review request for `(repo, pr, head_sha)` should
-/// be skipped or accepted (including explicit same-SHA re-requests after `Acked` or `Failed`).
+/// be skipped or accepted (including explicit same-SHA re-requests after `Failed` or tier upgrade).
 pub fn decide_incoming_job_action(
     jobs: &[AutoReviewJob],
     repo_url: &str,
     pr_number: u64,
     head_sha: &str,
     requested_at_ms: i64,
+    requested_tier: ReviewModelTier,
 ) -> IncomingJobDecision {
     let mut latest_terminal: Option<(i64, AutoReviewJobPhase)> = None;
+    let mut has_verified_same_sha_same_tier = false;
 
     for job in jobs {
         if !job.repo_url.eq_ignore_ascii_case(repo_url)
@@ -160,12 +164,17 @@ pub fn decide_incoming_job_action(
             | AutoReviewJobPhase::CleaningUp => {
                 return IncomingJobDecision::SkipActiveOrReady;
             }
-            // Allow immediate re-review once a comment is posted (`ReadyForAck`) without
-            // requiring the reviewer to stamp/cleanup Round 1 first. Round 1's worktree stays
-            // untouched until the reviewer explicitly stamps it (`Acked`).
             AutoReviewJobPhase::ReadyForAck
             | AutoReviewJobPhase::Acked
             | AutoReviewJobPhase::Failed => {
+                if matches!(
+                    job.phase,
+                    AutoReviewJobPhase::ReadyForAck | AutoReviewJobPhase::Acked
+                ) && job.review_verified == Some(true)
+                    && job.requested_tier == requested_tier
+                {
+                    has_verified_same_sha_same_tier = true;
+                }
                 let job_req_ts = if job.requested_at_ms > 0 {
                     job.requested_at_ms
                 } else {
@@ -183,7 +192,11 @@ pub fn decide_incoming_job_action(
         None => IncomingJobDecision::AcceptNew,
         Some((latest_ts, prior_phase)) => {
             if requested_at_ms > 0 && requested_at_ms > latest_ts {
-                IncomingJobDecision::AcceptSameShaRerequest { prior_phase }
+                if has_verified_same_sha_same_tier {
+                    IncomingJobDecision::SkipAlreadyReviewedSameSha
+                } else {
+                    IncomingJobDecision::AcceptSameShaRerequest { prior_phase }
+                }
             } else {
                 IncomingJobDecision::SkipAlreadyHandled
             }

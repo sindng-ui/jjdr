@@ -54,3 +54,17 @@
 1. **비대화형 Git + 작업별 타임아웃 분리 (`inspect.rs`, `pr_worktree.rs`, `remotes.rs`)**: 모든 git 서브프로세스는 `stdin(null)` + `GIT_TERMINAL_PROMPT=0` + `GCM_INTERACTIVE=never` + `kill_on_drop(true)`를 유지하고, 로컬 git(`20s`)·원격 목록(`10s`)·네트워크 `PR fetch`(`90s`, 로컬 `cat-file -e` fast-path + `gc.auto=0`)·`worktree add`(`60s`) 타임아웃을 분리하며 timeout/network/auth/lock 실패 시 중복 `<sha>` fallback fetch를 실행하지 않는다.
 2. **비동기 `launch_job` + 이벤트 기반 백오프 슬립 + 128 상한 (`orchestrator.rs`, `retry.rs`, `stuck_guard.rs`)**: `handle_incoming_review`는 `launch_job`을 `tauri::async_runtime::spawn`으로 격리해 단일 PR fetch 지연이 이벤트 루프를 막지 않게 하고, 대기 중인 백오프 재시도가 없으면 모니터 루프는 0% CPU로 대기(일시정지 중에는 30초 슬립), `StuckPreviewTracker`는 최대 `128`건 상한을 유지한다.
 3. **공유 60초 틱 조건부 전달 (`ZenReviewsView.tsx`, `ZenIncomingReviewsColumn.tsx`)**: `nowMs`는 실제 백오프 재시도 대기 카드(`phase === "queued" && next_retry_ms != null`)가 있을 때만 전달하고 나머지 카드에는 `undefined`를 넘겨 불필요한 60초 주기 리렌더를 차단한다(`effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now()`).
+
+---
+
+## GitHub API Rate-Limit 절감 · 링크 탐색 · 고아 청소 가드레일 (2026-12-18 추가)
+
+1. **GitHub API 0-Waste 폴링 & Circuit Breaker (`rate_limit.rs`, `github_api.rs`, `poller*.rs`, `monitor.rs`)**:
+   - 수동 `[Sync]` 버튼은 전체 ETag를 초기화하지 말고 `pollGithubReviewsNow(false)`로 304 Not Modified를 유지한다.
+   - Primary/Search 별도 Circuit Breaker(`403/429`) 발동 시 즉시 단락하고, 이미 처리 완료된 Incoming PR은 `handled_incoming_checker`로 `/reviews` 호출을 0회로 스킵한다.
+   - `/pulls` 304 미변경 PR의 서브 리소스(`/reviews`, `/issues/comments`)는 `should_poll_unchanged_pr_subresources`(FG 3~10분 / BG 5~15분)로 쓰로틀하고, `last_outgoing_sub_check`(256)·`last_missing_reconcile`(128, 5분 쿨다운·사이클당 5건) 상한을 유지하며, `poller_discovery.rs`는 실패 시에도 `last_run_ms`를 갱신해 `/search/issues` 60초 연타를 차단한다.
+   - `monitor.rs`의 8초 `CommentMissing` 유예 기간에는 `idle_gh_check_backoff`에 잔여 유예 시간을 설정해 2초 간격 4연타를 1회 확인으로 줄인다.
+2. **Markdown 링크 탐색 및 삭제 보호 유계 상한 (`markdownLinkResolver.ts`, `useHerdrSync.ts`)**:
+   - 모든 Markdown 내 `<a href>` 클릭은 무조건 `preventDefault`로 WebView2 재탐색을 차단하고, Back/Forward 히스토리는 `MAX_MD_NAV_HISTORY = 40` 상한을 유지한다.
+   - `useHerdrSync.ts`의 방금 삭제된 자동 리뷰 워크트리 보호 맵 `recentlyRemovedTeamWtRef`는 5초 TTL·최대 64건 상한을 유지한다.
+   - 10분 주기 고아 자동 리뷰 워크트리 청소 워커(`orchestrator.rs`/`recovery.rs`)는 `team.enabled || !jobs.is_empty()`일 때만 실행하며 `min_age_secs = 120`으로 생성 직후 워크트리 레이스를 차단한다.

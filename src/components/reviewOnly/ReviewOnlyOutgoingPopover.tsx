@@ -23,6 +23,7 @@ import {
 import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import {
   formatAssignmentChip,
+  formatReviewRequestOutcomeToast,
   isRequestedAssignmentStale,
   normalizeReviewModelTier,
   resolveAssignmentRequestedMs,
@@ -72,14 +73,22 @@ export const ReviewOnlyOutgoingPopover = React.memo(
             tiers[a.reviewer_id] = normalizeReviewModelTier(a.requested_tier);
           }
         }
-        await rerequestAuthoredTeamReviews(
+        const res = await rerequestAuthoredTeamReviews(
           request.repo_url,
           request.pr_number,
           ids,
           Object.keys(tiers).length > 0 ? tiers : null
         );
-        await refreshList();
-        showToast(`PR #${request.pr_number} 전원 재요청 완료`, "success", 1800);
+        if (res.reviewers_sent.length > 0) {
+          await refreshList();
+        }
+        const toast = formatReviewRequestOutcomeToast(
+          request.pr_number,
+          res.reviewers_sent,
+          res.skipped_reviewers,
+          { headShaShort: res.head_sha_short, isRerequest: true }
+        );
+        showToast(toast.message, toast.tone, toast.durationMs);
       } catch (err) {
         showToast(`재요청 실패: ${String(err)}`, "error", 2800);
       } finally {
@@ -91,15 +100,27 @@ export const ReviewOnlyOutgoingPopover = React.memo(
       async (reviewerId: string, modelTier?: ReviewModelTier) => {
         setBusyKey(`rereq:${reviewerId}`);
         try {
-          await rerequestAuthoredTeamReview(
+          const res = await rerequestAuthoredTeamReview(
             request.repo_url,
             request.pr_number,
             reviewerId,
             modelTier
           );
           setTierPickerFor(null);
-          await refreshList();
-          showToast(`@${reviewerId} 재요청 완료`, "success", 1600);
+          if (res.reviewers_sent.length > 0) {
+            await refreshList();
+          }
+          const toast = formatReviewRequestOutcomeToast(
+            request.pr_number,
+            res.reviewers_sent,
+            res.skipped_reviewers,
+            {
+              headShaShort: res.head_sha_short,
+              isRerequest: true,
+              tierByReviewer: modelTier ? { [reviewerId]: modelTier } : undefined,
+            }
+          );
+          showToast(toast.message, toast.tone, toast.durationMs);
         } catch (err) {
           showToast(`재요청 실패: ${String(err)}`, "error", 2600);
         } finally {

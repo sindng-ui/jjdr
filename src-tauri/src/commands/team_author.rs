@@ -10,10 +10,11 @@ use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
 use crate::commands::team_author_helpers::{
-    apply_optimistic_requested_reviewers, compute_latest_reviewer_activity_ms,
-    inspect_remote_pr_for_review_request, pr_marker_lock,
+    apply_duplicate_request_guard, apply_optimistic_requested_reviewers,
+    compute_latest_reviewer_activity_ms, fetch_fresh_reviews_and_comments_for_guard,
+    inspect_remote_pr_for_review_request, inspect_worktree_push_status_inner, pr_marker_lock,
+    short_sha_label, RerequestTeamReviewResult,
 };
-use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
     assign_pr_reviewers_via_gh, evaluate_track_b_candidate, fetch_pr_for_author_review,
@@ -179,10 +180,10 @@ pub async fn submit_team_review_request(
     input: SubmitTeamReviewInput,
 ) -> Result<SubmitTeamReviewResult, String> {
     let projects = state.store.list_projects().await;
-    let project = projects
-        .into_iter()
-        .find(|p| p.id == input.project_id)
-        .ok_or_else(|| format!("Project not found: {}", input.project_id))?;
+    let project = projects.into_iter().find(|p| p.id == input.project_id);
+    if project.is_none() && !input.project_id.starts_with("remote:") {
+        return Err(format!("Project not found: {}", input.project_id));
+    }
 
     let author_id = resolve_my_github_id(&state).await.ok_or_else(|| {
         "GitHub ID is not configured (detect or enter it in Team Settings)".to_string()
@@ -201,7 +202,15 @@ pub async fn submit_team_review_request(
         .or_else(|| extract_repo_url_from_pr_url(&input.pr_url))
     {
         Some(url) => url,
-        None => resolve_project_repo_url(&project.repo_path).await?,
+        None => match project.as_ref() {
+            Some(proj) => resolve_project_repo_url(&proj.repo_path).await?,
+            None => {
+                return Err(format!(
+                    "Unable to resolve repository URL for remote project: {}",
+                    input.project_id
+                ))
+            }
+        },
     };
 
     // Normalize per-reviewer tiers (default to Medium for any selected reviewer without an explicit tier)
@@ -223,65 +232,88 @@ pub async fn submit_team_review_request(
     let pr_lock = pr_marker_lock(&norm_repo, input.pr_number);
     let _pr_guard = pr_lock.lock().await;
 
-    // 1. Fetch latest PR detail and embed the hidden v2 marker (`reviewer_tiers`) FIRST so
-    //    reviewer PCs never observe `requested_reviewers` before the requested tier is recorded.
-    let (cached_reviews, cached_comments) = state
-        .team_poller
-        .cached_reviews_and_comments(&norm_repo, input.pr_number)
-        .await;
-    let latest_reviewer_activity_ms =
-        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
-    let now_ms = Utc::now().timestamp_millis();
-    let mut effective_sha = input.head_sha.clone();
-    let mut effective_req_ts_used = now_ms;
-    let mut updated_pr_for_cache = None;
-    let body_res = match state
+    // 1. Fetch latest PR detail + fresh ETag-cached reviews/comments to guard against
+    //    duplicate same-SHA requests BEFORE mutating the PR body marker or GitHub reviewers.
+    let mut pr_detail = state
         .team_poller
         .api()
         .fetch_pr_detail(&norm_repo, input.pr_number)
         .await
-    {
-        Ok(mut pr_detail) => {
-            let current_body = pr_detail.body.clone().unwrap_or_default();
-            if !pr_detail.head.sha.trim().is_empty() {
-                effective_sha = pr_detail.head.sha.clone();
-            }
-            let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
-            let effective_req_ts = now_ms
-                .max(pr_updated_ms.saturating_add(1_000))
-                .max(latest_reviewer_activity_ms.saturating_add(1_000));
-            effective_req_ts_used = effective_req_ts;
-            let next_body = upsert_jjdr_review_marker_with_tiers(
-                &current_body,
-                &reviewers,
-                Some(&selected_tiers),
-                &effective_sha,
-                effective_req_ts,
-            );
-            let res = state
-                .team_poller
-                .api()
-                .update_pr_body(&norm_repo, input.pr_number, &next_body)
-                .await;
-            if res.is_ok() {
-                apply_optimistic_requested_reviewers(
-                    &mut pr_detail,
-                    &reviewers,
-                    next_body,
-                    effective_req_ts,
-                );
-                updated_pr_for_cache = Some(pr_detail);
-            }
-            res
-        }
-        Err(err) => Err(err),
+        .map_err(|err| {
+            format!(
+                "Failed to fetch PR detail before requesting reviewers: {}",
+                err
+            )
+        })?;
+    let current_body = pr_detail.body.clone().unwrap_or_default();
+    let effective_sha = if !pr_detail.head.sha.trim().is_empty() {
+        pr_detail.head.sha.clone()
+    } else {
+        input.head_sha.clone()
     };
-    if let Err(err) = body_res {
-        return Err(format!(
-            "Failed to tag PR with jjdr auto-review marker before requesting reviewers: {}",
-            err
-        ));
+    let (cached_reviews, cached_comments) =
+        fetch_fresh_reviews_and_comments_for_guard(&state.team_poller, &norm_repo, input.pr_number)
+            .await;
+
+    let partition = apply_duplicate_request_guard(
+        &state.team_diagnostics,
+        &norm_repo,
+        input.pr_number,
+        &current_body,
+        &effective_sha,
+        &reviewers,
+        Some(&selected_tiers),
+        &cached_reviews,
+        &cached_comments,
+    );
+    let skipped_reviewers = partition.skipped_already_reviewed;
+    let reviewers = partition.allowed;
+    if reviewers.is_empty() {
+        return Ok(SubmitTeamReviewResult {
+            reviewers_sent: Vec::new(),
+            skipped_reviewers,
+            gh_assigned: false,
+            gh_error: None,
+        });
     }
+    selected_tiers.retain(|k, _| reviewers.iter().any(|r| r == k));
+
+    let latest_reviewer_activity_ms =
+        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
+    let now_ms = Utc::now().timestamp_millis();
+    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
+    let effective_req_ts_used = now_ms
+        .max(pr_updated_ms.saturating_add(1_000))
+        .max(if latest_reviewer_activity_ms > 0 {
+            latest_reviewer_activity_ms.saturating_add(6_000)
+        } else {
+            0
+        });
+    let next_body = upsert_jjdr_review_marker_with_tiers(
+        &current_body,
+        &reviewers,
+        Some(&selected_tiers),
+        &effective_sha,
+        effective_req_ts_used,
+    );
+    state
+        .team_poller
+        .api()
+        .update_pr_body(&norm_repo, input.pr_number, &next_body)
+        .await
+        .map_err(|err| {
+            format!(
+                "Failed to tag PR with jjdr auto-review marker before requesting reviewers: {}",
+                err
+            )
+        })?;
+    apply_optimistic_requested_reviewers(
+        &mut pr_detail,
+        &reviewers,
+        next_body,
+        effective_req_ts_used,
+    );
+    let updated_pr_for_cache = Some(pr_detail);
 
     // 2. Assign reviewers on GitHub AFTER the marker v2 tier metadata is persisted.
     // Primary: GitHub REST API (`POST /repos/{o}/{r}/pulls/{n}/requested_reviewers`)
@@ -293,19 +325,22 @@ pub async fn submit_team_review_request(
         .await
     {
         Ok(()) => Ok(()),
-        Err(api_err) => {
-            match assign_pr_reviewers_via_gh(
-                &project.repo_path,
-                &norm_repo,
-                input.pr_number,
-                &reviewers,
-            )
-            .await
-            {
-                Ok(()) => Ok(()),
-                Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
+        Err(api_err) => match project.as_ref() {
+            Some(proj) => {
+                match assign_pr_reviewers_via_gh(
+                    &proj.repo_path,
+                    &norm_repo,
+                    input.pr_number,
+                    &reviewers,
+                )
+                .await
+                {
+                    Ok(()) => Ok(()),
+                    Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
+                }
             }
-        }
+            None => Err(api_err),
+        },
     };
 
     if let Err(err) = assign_res {
@@ -380,6 +415,7 @@ pub async fn submit_team_review_request(
 
     Ok(SubmitTeamReviewResult {
         reviewers_sent: reviewers,
+        skipped_reviewers,
         gh_assigned: true,
         gh_error: None,
     })
@@ -395,7 +431,7 @@ async fn rerequest_authored_team_reviewers_inner(
     pr_number: u64,
     reviewer_ids: Vec<String>,
     reviewer_tiers: Option<BTreeMap<String, ReviewModelTier>>,
-) -> Result<(), String> {
+) -> Result<RerequestTeamReviewResult, String> {
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
     let mut reviewers: Vec<String> = Vec::new();
@@ -420,20 +456,11 @@ async fn rerequest_authored_team_reviewers_inner(
         .await
         .map_err(|e| format!("PR 상세 조회 실패: {}", e))?;
 
-    let (cached_reviews, cached_comments) = state
-        .team_poller
-        .cached_reviews_and_comments(&norm_repo, pr_number)
-        .await;
-    let latest_reviewer_activity_ms =
-        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
-
+    let (cached_reviews, cached_comments) =
+        fetch_fresh_reviews_and_comments_for_guard(&state.team_poller, &norm_repo, pr_number).await;
     let current_body = pr_detail.body.clone().unwrap_or_default();
-    let now_ms = Utc::now().timestamp_millis();
-    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
-    let effective_req_ts = now_ms
-        .max(pr_updated_ms.saturating_add(1_000))
-        .max(latest_reviewer_activity_ms.saturating_add(1_000));
-    let normalized_tiers: Option<BTreeMap<String, ReviewModelTier>> = reviewer_tiers
+    let head_sha_short = short_sha_label(&pr_detail.head.sha);
+    let mut normalized_tiers: Option<BTreeMap<String, ReviewModelTier>> = reviewer_tiers
         .map(|raw_map| {
             raw_map
                 .into_iter()
@@ -441,6 +468,45 @@ async fn rerequest_authored_team_reviewers_inner(
                 .collect::<BTreeMap<_, _>>()
         })
         .filter(|m| !m.is_empty());
+
+    let partition = apply_duplicate_request_guard(
+        &state.team_diagnostics,
+        &norm_repo,
+        pr_number,
+        &current_body,
+        &pr_detail.head.sha,
+        &reviewers,
+        normalized_tiers.as_ref(),
+        &cached_reviews,
+        &cached_comments,
+    );
+    let skipped_reviewers = partition.skipped_already_reviewed;
+    let reviewers = partition.allowed;
+    if reviewers.is_empty() {
+        return Ok(RerequestTeamReviewResult {
+            reviewers_sent: Vec::new(),
+            skipped_reviewers,
+            head_sha_short,
+        });
+    }
+    if let Some(ref mut map) = normalized_tiers {
+        map.retain(|k, _| reviewers.iter().any(|r| r == k));
+        if map.is_empty() {
+            normalized_tiers = None;
+        }
+    }
+
+    let latest_reviewer_activity_ms =
+        compute_latest_reviewer_activity_ms(&reviewers, &cached_reviews, &cached_comments);
+    let now_ms = Utc::now().timestamp_millis();
+    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
+    let effective_req_ts = now_ms
+        .max(pr_updated_ms.saturating_add(1_000))
+        .max(if latest_reviewer_activity_ms > 0 {
+            latest_reviewer_activity_ms.saturating_add(6_000)
+        } else {
+            0
+        });
     let next_body = if let Some(ref tier_map) = normalized_tiers {
         upsert_jjdr_review_marker_with_tiers(
             &current_body,
@@ -526,7 +592,11 @@ async fn rerequest_authored_team_reviewers_inner(
         1_500,
     );
 
-    Ok(())
+    Ok(RerequestTeamReviewResult {
+        reviewers_sent: reviewers,
+        skipped_reviewers,
+        head_sha_short,
+    })
 }
 
 /// 1-click author re-request for a specific reviewer chip on Outgoing Reviews.
@@ -540,7 +610,7 @@ pub async fn rerequest_authored_team_review(
     pr_number: u64,
     reviewer_id: String,
     model_tier: Option<ReviewModelTier>,
-) -> Result<(), String> {
+) -> Result<RerequestTeamReviewResult, String> {
     let reviewer = normalize_github_id(&reviewer_id)
         .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
     let reviewer_tiers = model_tier.map(|tier| {
@@ -568,7 +638,7 @@ pub async fn rerequest_authored_team_reviews(
     pr_number: u64,
     reviewer_ids: Vec<String>,
     reviewer_tiers: Option<BTreeMap<String, ReviewModelTier>>,
-) -> Result<(), String> {
+) -> Result<RerequestTeamReviewResult, String> {
     rerequest_authored_team_reviewers_inner(
         app,
         state,
@@ -779,46 +849,15 @@ pub async fn inspect_worktree_push_status(
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
 
-    let wt_trimmed = worktree_path.unwrap_or_default().trim().to_string();
-    let (dirty_count, ahead_count, local_head_sha) = if !wt_trimmed.is_empty() {
-        let wt_path = Path::new(&wt_trimmed);
-        if tokio::fs::try_exists(wt_path).await.unwrap_or(false) {
-            let git_timeout = Duration::from_secs(6);
-            let (status_res, rev_res, ahead_res) = tokio::join!(
-                run_git_with_semaphore(wt_path, &["status", "--porcelain"], git_timeout),
-                run_git_with_semaphore(wt_path, &["rev-parse", "HEAD"], git_timeout),
-                run_git_with_semaphore(wt_path, &["rev-list", "--count", "@{u}..HEAD"], git_timeout),
-            );
-            let dirty = status_res
-                .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
-                .unwrap_or(0);
-            let sha = rev_res.map(|s| s.trim().to_string()).unwrap_or_default();
-            let ahead = ahead_res
-                .ok()
-                .and_then(|s| s.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            (dirty, ahead, sha)
-        } else {
-            (0, 0, String::new())
-        }
-    } else {
-        (0, 0, String::new())
-    };
-
-    let remote_pr_head_sha = match state
-        .team_poller
-        .api()
-        .fetch_pr_detail(&norm_repo, pr_number)
-        .await
-    {
-        Ok(detail) => detail.head.sha.trim().to_string(),
-        Err(_) => String::new(),
-    };
-
-    let base_trimmed = base_head_sha.trim();
-    let pushed = !remote_pr_head_sha.is_empty()
-        && !base_trimmed.is_empty()
-        && !remote_pr_head_sha.eq_ignore_ascii_case(base_trimmed);
+    let (dirty_count, ahead_count, local_head_sha, remote_pr_head_sha, pushed) =
+        inspect_worktree_push_status_inner(
+            state.team_poller.api(),
+            worktree_path,
+            &norm_repo,
+            pr_number,
+            &base_head_sha,
+        )
+        .await;
 
     Ok(WorktreePushStatus {
         dirty_count,

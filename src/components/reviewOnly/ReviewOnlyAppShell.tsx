@@ -226,7 +226,7 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
     if (syncing) return;
     setSyncing(true);
     try {
-      const snap = await pollGithubReviewsNow(true);
+      const snap = await pollGithubReviewsNow(false);
       const app = useAppStore.getState();
       app.setTeamSnapshot(snap);
       const [authored, jobs] = await Promise.all([

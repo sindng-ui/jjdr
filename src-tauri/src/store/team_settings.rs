@@ -23,7 +23,7 @@ pub const DEFAULT_REVIEW_COMMENT_FIX_PROMPT: &str =
 
 pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
 pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
-pub const MAX_POLL_INTERVAL_SECS: u32 = 300;
+pub const MAX_POLL_INTERVAL_SECS: u32 = 600;
 
 /// Three-tier model quality level chosen per reviewer when requesting a PR review.
 /// Default is `Medium`. When `High` or `Medium` fails (quota/429/CLI error), the reviewer PC
@@ -492,7 +492,7 @@ mod tests {
         s.poll_interval_secs = 5;
         assert_eq!(s.effective_poll_interval_secs(), 30);
         s.poll_interval_secs = 9999;
-        assert_eq!(s.effective_poll_interval_secs(), 300);
+        assert_eq!(s.effective_poll_interval_secs(), 600);
     }
 
     #[test]

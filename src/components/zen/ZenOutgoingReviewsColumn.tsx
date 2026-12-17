@@ -17,8 +17,8 @@ import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
+  formatReviewRequestOutcomeToast,
   normalizeRepoKey,
-  REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
 import {
   buildReviewFixQuickDispatchTargetFromPr,
@@ -126,28 +126,33 @@ export const ZenOutgoingReviewsColumn = React.memo(
         const key = `rereq:${item.request.request_id}:${reviewerId}`;
         setBusyKey(key);
         try {
-          await rerequestAuthoredTeamReview(
+          const res = await rerequestAuthoredTeamReview(
             item.request.repo_url,
             item.request.pr_number,
             reviewerId,
             modelTier ?? null
           );
-          useUiStore
-            .getState()
-            .undismissAuthoredReviewByPr(
-              item.request.repo_url,
-              item.request.pr_number
-            );
-          const refreshed = await listAuthoredTeamReviews();
-          setAuthoredReviews(refreshed);
-          const tierLabel = modelTier
-            ? ` (${REVIEW_MODEL_TIER_META[modelTier].label})`
-            : "";
-          showToast(
-            `PR #${item.request.pr_number} · @${reviewerId}${tierLabel} 리뷰 재요청 완료`,
-            "success",
-            2200
+          if (res.reviewers_sent.length > 0) {
+            useUiStore
+              .getState()
+              .undismissAuthoredReviewByPr(
+                item.request.repo_url,
+                item.request.pr_number
+              );
+            const refreshed = await listAuthoredTeamReviews();
+            setAuthoredReviews(refreshed);
+          }
+          const toast = formatReviewRequestOutcomeToast(
+            item.request.pr_number,
+            res.reviewers_sent,
+            res.skipped_reviewers,
+            {
+              headShaShort: res.head_sha_short,
+              isRerequest: true,
+              tierByReviewer: modelTier ? { [reviewerId]: modelTier } : undefined,
+            }
           );
+          showToast(toast.message, toast.tone, toast.durationMs);
         } catch (err) {
           showToast(`재요청 실패: ${String(err)}`, "error", 3200);
         } finally {
@@ -168,25 +173,32 @@ export const ZenOutgoingReviewsColumn = React.memo(
           for (const a of item.assignments) {
             if (a.requested_tier) tiers[a.reviewer_id] = a.requested_tier;
           }
-          await rerequestAuthoredTeamReviews(
+          const res = await rerequestAuthoredTeamReviews(
             item.request.repo_url,
             item.request.pr_number,
             reviewerIds,
             Object.keys(tiers).length > 0 ? tiers : null
           );
-          useUiStore
-            .getState()
-            .undismissAuthoredReviewByPr(
-              item.request.repo_url,
-              item.request.pr_number
-            );
-          const refreshed = await listAuthoredTeamReviews();
-          setAuthoredReviews(refreshed);
-          showToast(
-            `PR #${item.request.pr_number} · ${reviewerIds.map((id) => `@${id}`).join(", ")} 전원 재요청 완료`,
-            "success",
-            2200
+          if (res.reviewers_sent.length > 0) {
+            useUiStore
+              .getState()
+              .undismissAuthoredReviewByPr(
+                item.request.repo_url,
+                item.request.pr_number
+              );
+            const refreshed = await listAuthoredTeamReviews();
+            setAuthoredReviews(refreshed);
+          }
+          const toast = formatReviewRequestOutcomeToast(
+            item.request.pr_number,
+            res.reviewers_sent,
+            res.skipped_reviewers,
+            {
+              headShaShort: res.head_sha_short,
+              isRerequest: true,
+            }
           );
+          showToast(toast.message, toast.tone, toast.durationMs);
         } catch (err) {
           showToast(`전원 재요청 실패: ${String(err)}`, "error", 3200);
         } finally {

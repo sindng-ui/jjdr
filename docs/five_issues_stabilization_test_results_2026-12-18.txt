@@ -1,0 +1,65 @@
+================================================================================
+JJDR 5대 안정화 이슈 수정 테스트 및 검증 결과 (2026-12-18 · v0.8.0 기준)
+================================================================================
+
+1. Rust 단위 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - 결과: PASS (291 passed; 0 failed; 0 ignored; 26.99s)
+   - 신규/갱신 핵심 테스트:
+     * team::duplicate_guard::tests::blocks_same_sha_duplicate_for_gh_review_and_jjdr_comment ... ok
+     * team::duplicate_guard::tests::allows_new_commit_push_and_model_tier_upgrade ... ok
+     * team::duplicate_guard::tests::handles_legacy_issue_comment_and_ignores_dismissed_or_missing ... ok
+     * team::comment_footer::tests::builds_footer_and_appends_idempotently (`review-sha` 포함) ... ok
+     * team::marker::tests::upserts_merges_and_removes_hidden_marker_with_per_reviewer_tiers (`reviewer_sha` 포함) ... ok
+     * team::jobs::tests::decides_same_sha_rerequest_vs_duplicate_cleanly (`SkipAlreadyReviewedSameSha` 포함) ... ok
+     * team::rate_limit::tests::parses_429_and_403_rate_limit_blocks_with_retry_after_and_reset ... ok
+     * team::rate_limit::tests::adapts_poll_interval_to_quota_background_and_circuit_breaker ... ok
+     * team::rate_limit::tests::throttles_unchanged_pr_subresources_while_keeping_fresh_pulls_immediate ... ok
+     * team::retry::tests::classifies_transient_vs_permanent_launch_errors (HTTP 403/429 Rate Limit 포함) ... ok
+     * store::team_settings::tests::clamps_poll_interval_safely (30~600s) ... ok
+     * git::worktree::tests::parses_porcelain_worktree_output (`prunable` 유령 제외) ... ok
+
+2. Frontend 단위 테스트 (`npm run test`)
+   - 결과: PASS (78 test files passed / 375 tests passed / 0 failed / 4.78s)
+   - 신규/갱신 핵심 테스트:
+     * src/utils/markdownLinkResolver.test.ts (9 tests) ... PASS
+     * src/utils/teamReviews.test.ts (10 tests: 1시간 지연 기준 + 중복 가드 토스트) ... PASS
+     * src/utils/teamSettings.test.ts (8 tests: 30~600초 폴링 검증) ... PASS
+
+3. 성능 계약 가드레일 (`npm run check:perf`)
+   - 결과: PASS (6 test files passed / 46 tests passed / 0 failed / 1.09s)
+   - 검증 항목: Zero-Blur, 전 파일 <= 900줄, strictDirs 전체 맵 구독 차단, 유계 맵 상한, ADE-Zero-Impact 격리, Rust 동기 git 금지
+
+4. APP_MAP 무결성 검증 (`npm run check:map`)
+   - 결과: PASS (422 mapped entries / 33ms)
+   - 모든 링크·경로·커버리지·용량 기준 충족
+
+5. 프로덕션 타입체크 & 빌드 (`npm run build` -> `tsc && vite build`)
+   - 결과: PASS (3474 modules transformed, 0 TypeScript errors, built in 25.95s)
+
+6. 오래된 플랜 문서 아카이브 (`npm run docs:archive`)
+   - 결과: PASS (2026-12-10 플랜 5건 -> docs/history/ 이동 완료)
+
+================================================================================
+[2차 심층 감사 보강 — 리뷰 리그레션 9건 + 성능 4건 수정 검증 (2026-12-18)]
+================================================================================
+
+1. Rust 단위 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - 결과: PASS (293 passed; 0 failed; 0 ignored; 0 warnings; 13.37s)
+   - 추가된 핵심 리그레션 방지 테스트:
+     * team::rate_limit::tests::isolates_search_bucket_rate_limit_headers_from_primary_quota ... ok
+     * team::duplicate_guard::tests::allows_first_time_jjdr_request_even_if_reviewer_left_manual_pre_jjdr_gh_review ... ok
+     * git::worktree::tests::detects_registered_prunable_worktree_even_when_hidden_from_ui_list ... ok
+
+2. Frontend 단위 테스트 (`npm run test`)
+   - 결과: PASS (78 test files passed / 375 tests passed / 0 failed / 5.83s)
+
+3. 성능 계약 가드레일 (`npm run check:perf`)
+   - 결과: PASS (6 test files passed / 46 tests passed / 0 failed / 1.22s)
+   - `poller_authored.rs` 872줄 / `team_author.rs` 869줄 등 전 파일 <= 900줄 및 Zero-Blur 계약 통과
+
+4. APP_MAP 무결성 검증 (`npm run check:map`)
+   - 결과: PASS (422 mapped entries / 37ms)
+
+5. 프로덕션 타입체크 & 빌드 (`npm run build` -> `tsc && vite build`)
+   - 결과: PASS (3474 modules transformed, 0 TypeScript errors, built in 23.61s)
+================================================================================

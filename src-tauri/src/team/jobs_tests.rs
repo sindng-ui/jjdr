@@ -56,41 +56,102 @@ fn mk_job(
 
 #[test]
 fn decides_same_sha_rerequest_vs_duplicate_cleanly() {
-    let acked = mk_job("r1", "p1", 42, "sha_v1", AutoReviewJobPhase::Acked, 10_000);
+    let mut acked = mk_job("r1", "p1", 42, "sha_v1", AutoReviewJobPhase::Acked, 10_000);
+    acked.review_verified = Some(true);
 
     // Same timestamp -> already handled
     assert_eq!(
-        decide_incoming_job_action(&[acked.clone()], "github.corp.com/team/jjdr", 42, "sha_v1", 10_000),
+        decide_incoming_job_action(
+            &[acked.clone()],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            10_000,
+            ReviewModelTier::Medium
+        ),
         IncomingJobDecision::SkipAlreadyHandled
     );
 
-    // Newer explicit re-request on same SHA -> accepted even while Completed history remains!
+    // Newer re-request on same SHA with SAME tier after verified comment -> BLOCKED to save tokens!
     assert_eq!(
-        decide_incoming_job_action(&[acked.clone()], "github.corp.com/team/jjdr", 42, "sha_v1", 20_000),
+        decide_incoming_job_action(
+            &[acked.clone()],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            20_000,
+            ReviewModelTier::Medium
+        ),
+        IncomingJobDecision::SkipAlreadyReviewedSameSha
+    );
+
+    // Newer re-request on same SHA with UPGRADED model tier -> ALLOWED!
+    assert_eq!(
+        decide_incoming_job_action(
+            &[acked.clone()],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            20_000,
+            ReviewModelTier::High
+        ),
         IncomingJobDecision::AcceptSameShaRerequest {
             prior_phase: AutoReviewJobPhase::Acked
         }
     );
 
-    // Failed job + newer explicit re-request -> accepted!
+    // Failed job + newer explicit re-request (same tier) -> ALLOWED!
     let failed = mk_job("r2", "p1", 42, "sha_v1", AutoReviewJobPhase::Failed, 15_000);
     assert_eq!(
-        decide_incoming_job_action(&[failed], "github.corp.com/team/jjdr", 42, "sha_v1", 20_000),
+        decide_incoming_job_action(
+            &[failed],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            20_000,
+            ReviewModelTier::Medium
+        ),
         IncomingJobDecision::AcceptSameShaRerequest {
             prior_phase: AutoReviewJobPhase::Failed
         }
     );
 
-    // ReadyForAck (comment posted, not yet stamped):
-    // - Same or older timestamp -> skipped (already reviewed this request)
-    // - Strictly newer explicit re-request -> accepted immediately without requiring stamp first!
-    let ready = mk_job("r3", "p1", 42, "sha_v1", AutoReviewJobPhase::ReadyForAck, 10_000);
+    // ReadyForAck (verified comment posted, not yet stamped):
+    // - Same tier newer timestamp -> blocked (`SkipAlreadyReviewedSameSha`)
+    // - Upgraded tier newer timestamp -> accepted immediately!
+    let mut ready = mk_job("r3", "p1", 42, "sha_v1", AutoReviewJobPhase::ReadyForAck, 10_000);
+    ready.review_verified = Some(true);
     assert_eq!(
-        decide_incoming_job_action(&[ready.clone()], "github.corp.com/team/jjdr", 42, "sha_v1", 10_000),
+        decide_incoming_job_action(
+            &[ready.clone()],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            10_000,
+            ReviewModelTier::Medium
+        ),
         IncomingJobDecision::SkipAlreadyHandled
     );
     assert_eq!(
-        decide_incoming_job_action(&[ready], "github.corp.com/team/jjdr", 42, "sha_v1", 99_000),
+        decide_incoming_job_action(
+            &[ready.clone()],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            99_000,
+            ReviewModelTier::Medium
+        ),
+        IncomingJobDecision::SkipAlreadyReviewedSameSha
+    );
+    assert_eq!(
+        decide_incoming_job_action(
+            &[ready],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            99_000,
+            ReviewModelTier::High
+        ),
         IncomingJobDecision::AcceptSameShaRerequest {
             prior_phase: AutoReviewJobPhase::ReadyForAck
         }
@@ -99,13 +160,27 @@ fn decides_same_sha_rerequest_vs_duplicate_cleanly() {
     // In-flight Reviewing job for same SHA -> always skipped to prevent duplicate concurrent work
     let running = mk_job("r4", "p1", 42, "sha_v1", AutoReviewJobPhase::Reviewing, 10_000);
     assert_eq!(
-        decide_incoming_job_action(&[running], "github.corp.com/team/jjdr", 42, "sha_v1", 99_000),
+        decide_incoming_job_action(
+            &[running],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v1",
+            99_000,
+            ReviewModelTier::High
+        ),
         IncomingJobDecision::SkipActiveOrReady
     );
 
     // Brand new SHA -> AcceptNew
     assert_eq!(
-        decide_incoming_job_action(&[acked], "github.corp.com/team/jjdr", 42, "sha_v2", 20_000),
+        decide_incoming_job_action(
+            &[acked],
+            "github.corp.com/team/jjdr",
+            42,
+            "sha_v2",
+            20_000,
+            ReviewModelTier::Medium
+        ),
         IncomingJobDecision::AcceptNew
     );
 

@@ -28,6 +28,8 @@ pub struct JjdrReviewMarker {
     pub reviewer_ts: BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reviewer_tiers: BTreeMap<String, ReviewModelTier>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviewer_sha: BTreeMap<String, String>,
 }
 
 fn default_marker_version() -> u8 {
@@ -69,6 +71,19 @@ impl JjdrReviewMarker {
         self.explicit_tier_for(github_id)
             .unwrap_or(ReviewModelTier::Medium)
     }
+
+    /// Return the effective requested commit SHA for a specific reviewer.
+    /// Prefers per-reviewer `reviewer_sha[id]` when present, falling back to PR-level `sha`.
+    pub fn effective_sha_for(&self, github_id: &str) -> &str {
+        if let Some(target) = normalize_github_id(github_id) {
+            if let Some(sha) = self.reviewer_sha.get(&target) {
+                if !sha.trim().is_empty() {
+                    return sha.as_str();
+                }
+            }
+        }
+        self.sha.as_str()
+    }
 }
 
 /// Extract the hidden `<!-- jjdr:auto-review {...} -->` marker from a PR body, if present.
@@ -97,6 +112,17 @@ pub fn parse_jjdr_review_marker(body: &str) -> Option<JjdrReviewMarker> {
         }
     }
     parsed.reviewer_tiers = norm_tiers;
+
+    let mut norm_shas = BTreeMap::new();
+    for (k, sha) in parsed.reviewer_sha {
+        if let Some(norm_k) = normalize_github_id(&k) {
+            let clean_sha = sha.trim().to_ascii_lowercase();
+            if !clean_sha.is_empty() {
+                norm_shas.insert(norm_k, clean_sha);
+            }
+        }
+    }
+    parsed.reviewer_sha = norm_shas;
     Some(parsed)
 }
 
@@ -139,6 +165,7 @@ pub fn upsert_jjdr_review_marker_with_tiers(
     let mut merged: Vec<String> = Vec::new();
     let mut reviewer_ts: BTreeMap<String, i64> = BTreeMap::new();
     let mut reviewer_tiers: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
+    let mut reviewer_sha: BTreeMap<String, String> = BTreeMap::new();
 
     if let Some(prev) = existing {
         for r in &prev.reviewers {
@@ -149,6 +176,16 @@ pub fn upsert_jjdr_review_marker_with_tiers(
             }
             if let Some(&prev_tier) = prev.reviewer_tiers.get(r) {
                 reviewer_tiers.insert(r.clone(), prev_tier);
+            }
+            let prev_sha = prev
+                .reviewer_sha
+                .get(r)
+                .map(|s| s.as_str())
+                .unwrap_or(prev.sha.as_str())
+                .trim()
+                .to_ascii_lowercase();
+            if !prev_sha.is_empty() {
+                reviewer_sha.insert(r.clone(), prev_sha);
             }
         }
     }
@@ -162,6 +199,7 @@ pub fn upsert_jjdr_review_marker_with_tiers(
         }
     }
 
+    let clean_sha = sha.trim().to_ascii_lowercase();
     let normalized_add = dedup_normalized_reviewers(add_reviewers);
     for r in &normalized_add {
         merged.push(r.clone());
@@ -171,18 +209,23 @@ pub fn upsert_jjdr_review_marker_with_tiers(
         if let Some(&tier) = normalized_tier_overrides.get(r) {
             reviewer_tiers.insert(r.clone(), tier);
         }
+        if !clean_sha.is_empty() {
+            reviewer_sha.insert(r.clone(), clean_sha.clone());
+        }
     }
     let reviewers = dedup_normalized_reviewers(&merged);
     reviewer_ts.retain(|k, _| reviewers.iter().any(|r| r == k));
     reviewer_tiers.retain(|k, _| reviewers.iter().any(|r| r == k));
+    reviewer_sha.retain(|k, _| reviewers.iter().any(|r| r == k));
 
     let marker = JjdrReviewMarker {
         v: 2,
         reviewers,
-        sha: sha.trim().to_ascii_lowercase(),
+        sha: clean_sha,
         ts,
         reviewer_ts,
         reviewer_tiers,
+        reviewer_sha,
     };
     let clean_body = strip_jjdr_review_marker(body);
     let json = serde_json::to_string(&marker).unwrap_or_else(|_| "{}".to_string());
@@ -206,10 +249,19 @@ pub fn remove_reviewer_from_jjdr_marker(body: &str, reviewer_id: &str, _ts: i64)
         return body.to_string();
     };
 
-    // Backfill legacy v1 timestamps for remaining reviewers before removing target
+    // Backfill legacy v1 timestamps and SHAs for remaining reviewers before removing target
     if marker.ts > 0 {
         for r in &marker.reviewers {
             marker.reviewer_ts.entry(r.clone()).or_insert(marker.ts);
+        }
+    }
+    if !marker.sha.trim().is_empty() {
+        let fallback_sha = marker.sha.trim().to_ascii_lowercase();
+        for r in &marker.reviewers {
+            marker
+                .reviewer_sha
+                .entry(r.clone())
+                .or_insert_with(|| fallback_sha.clone());
         }
     }
 
@@ -218,6 +270,7 @@ pub fn remove_reviewer_from_jjdr_marker(body: &str, reviewer_id: &str, _ts: i64)
         .retain(|r| normalize_github_id(r).as_deref() != Some(target.as_str()));
     marker.reviewer_ts.remove(&target);
     marker.reviewer_tiers.remove(&target);
+    marker.reviewer_sha.remove(&target);
 
     let clean_body = strip_jjdr_review_marker(body);
     if marker.reviewers.is_empty() {
@@ -285,6 +338,8 @@ mod tests {
         );
         let m2 = parse_jjdr_review_marker(&body2).expect("marker parsed");
         assert_eq!(m2.effective_ts_for("minsu"), 1_000);
+        assert_eq!(m2.effective_sha_for("minsu"), "sha_v1");
+        assert_eq!(m2.effective_sha_for("chulsoo"), "sha_v2");
         assert_eq!(m2.effective_tier_for("minsu"), ReviewModelTier::High);
         assert_eq!(m2.effective_tier_for("younghee"), ReviewModelTier::Low);
         assert_eq!(m2.effective_tier_for("chulsoo"), ReviewModelTier::Medium);

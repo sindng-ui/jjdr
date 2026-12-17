@@ -22,7 +22,8 @@ pub use super::pr_worktree::{
     build_auto_review_worktree_dir, create_detached_pr_worktree, is_auto_review_worktree_dir,
 };
 
-/// Parse `git worktree list --porcelain` output into raw worktree entries.
+/// Parse `git worktree list --porcelain` output into raw worktree entries,
+/// skipping `prunable` ghost entries whose physical directory is already gone.
 pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bool, bool)> {
     let mut entries = Vec::new();
     let mut cur_path = String::new();
@@ -30,20 +31,28 @@ pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bo
     let mut cur_branch = String::new();
     let mut cur_bare = false;
     let mut cur_detached = false;
+    let mut cur_prunable = false;
 
     for raw_line in output.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
             if !cur_path.is_empty() {
-                entries.push((
-                    std::mem::take(&mut cur_path),
-                    std::mem::take(&mut cur_head),
-                    std::mem::take(&mut cur_branch),
-                    cur_bare,
-                    cur_detached,
-                ));
+                if !cur_prunable {
+                    entries.push((
+                        std::mem::take(&mut cur_path),
+                        std::mem::take(&mut cur_head),
+                        std::mem::take(&mut cur_branch),
+                        cur_bare,
+                        cur_detached,
+                    ));
+                } else {
+                    cur_path.clear();
+                    cur_head.clear();
+                    cur_branch.clear();
+                }
                 cur_bare = false;
                 cur_detached = false;
+                cur_prunable = false;
             }
             continue;
         }
@@ -58,9 +67,11 @@ pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bo
             cur_bare = true;
         } else if line == "detached" {
             cur_detached = true;
+        } else if line == "prunable" || line.starts_with("prunable ") {
+            cur_prunable = true;
         }
     }
-    if !cur_path.is_empty() {
+    if !cur_path.is_empty() && !cur_prunable {
         entries.push((cur_path, cur_head, cur_branch, cur_bare, cur_detached));
     }
     entries
@@ -231,12 +242,19 @@ pub async fn create_worktree(
     Ok(target_str)
 }
 
-async fn is_worktree_registered(root: &Path, worktree_path: &str) -> bool {
+/// Check raw `git worktree list --porcelain` output for `worktree_path`, INCLUDING `prunable`
+/// entries so `remove_worktree` always detects lingering `.git/worktrees/<name>` registrations.
+pub fn porcelain_contains_registered_path(output: &str, worktree_path: &str) -> bool {
     let target = normalize_path(worktree_path);
+    output
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("worktree "))
+        .any(|p| normalize_path(p.trim()) == target)
+}
+
+async fn is_worktree_registered(root: &Path, worktree_path: &str) -> bool {
     match run_git(root, &["worktree", "list", "--porcelain"]).await {
-        Ok(out) => parse_worktree_porcelain(&out)
-            .into_iter()
-            .any(|(p, _, _, _, _)| normalize_path(&p) == target),
+        Ok(out) => porcelain_contains_registered_path(&out, worktree_path),
         Err(_) => false,
     }
 }
@@ -339,7 +357,10 @@ pub async fn remove_worktree(
         }
 
         if renamed {
-            let _ = run_git(&root, &["worktree", "prune"]).await;
+            if run_git(&root, &["worktree", "prune"]).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let _ = run_git(&root, &["worktree", "prune"]).await;
+            }
             if delete_branch {
                 if let Some(b) = branch_name.filter(|s| !s.trim().is_empty()) {
                     let flag = if force { "-D" } else { "-d" };
@@ -348,7 +369,9 @@ pub async fn remove_worktree(
             }
             // Physically wipe the detached trash folder completely in the background
             tokio::spawn(remove_dir_in_background(trash_dir));
-            return Ok(());
+            if !is_worktree_registered(&root, worktree_path).await {
+                return Ok(());
+            }
         }
     }
 
@@ -459,12 +482,26 @@ branch refs/heads/feat/auth
 worktree K:/repo/app-wt-det
 HEAD 3333333333333333333333333333333333333333
 detached
+
+worktree K:/repo/app-rev-pr99-ghost
+HEAD 4444444444444444444444444444444444444444
+detached
+prunable gitdir file points to non-existent location
 ";
         let parsed = parse_worktree_porcelain(sample);
         assert_eq!(parsed.len(), 3);
         assert_eq!(parsed[0].2, "main");
         assert_eq!(parsed[1].2, "feat/auth");
         assert!(parsed[2].4);
+        // `prunable` ghost is omitted from UI listing yet still detected as registered for cleanup
+        assert!(porcelain_contains_registered_path(
+            sample,
+            "K:/repo/app-rev-pr99-ghost"
+        ));
+        assert!(!porcelain_contains_registered_path(
+            sample,
+            "K:/repo/nonexistent"
+        ));
     }
 
     #[test]

@@ -97,8 +97,8 @@
 
 ### `S2-4` PR Auto-Review 전용 Nest
 - **진입 트리거**: 진행 중·완료된 팀 자동 PR 리뷰 세션 존재 시 자동 분리 표시
-- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지. `[완료]` 클릭 시 카드가 사라졌다 다시 나타나지 않고 즉시 `세션 종료 중 → Worktree 삭제 중 → (재시도 시 삭제 재시도 중 / 실패 시 삭제 실패) → 정리 동기화 중` 실시간 상태 배지를 연속 표시하며(정리 중 `[완료]` 버튼 비활성화), 백엔드 실제 삭제 완료(`jjdr:team-worktree-removed`) 시 220ms 퇴장 애니메이션 후 즉시 제거. GitHub 코멘트 미등록(`gh_missing`) 항목은 초록 `[완료]` 대신 `GH 미등록` 경고 배지를 표시하고 워크트리를 보존.
-- **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarAutoReviewNest.tsx`, `src/components/board/RadarWorktreeRow.tsx`, `src/hooks/useHerdrSync.ts`, `src/utils/sessionAck.ts`, `src-tauri/src/team/lifecycle.rs`
+- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지. `[완료]` 클릭 시 카드가 사라졌다 다시 나타나지 않고 즉시 `세션 종료 중 → Worktree 삭제 중 → (재시도 시 삭제 재시도 중 / 실패 시 삭제 실패) → 정리 동기화 중` 실시간 상태 배지를 연속 표시하며(정리 중 `[완료]` 버튼 비활성화), 삭제 실패 재시도 중에도 `CleaningUp` 저널을 유지해 고아화를 방지하고 부팅 복구 및 10분 주기 고아 청소(`min_age_secs=120`)·`parse_worktree_porcelain`의 `prunable` 유령 제외·프론트 5초 삭제 보호 맵(`recentlyRemovedTeamWtRef`)으로 `'정리 대기 중'` 고착을 근본 차단. 백엔드 실제 삭제 완료(`jjdr:team-worktree-removed`) 시 220ms 퇴장 애니메이션 후 즉시 제거. GitHub 코멘트 미등록(`gh_missing`) 항목은 초록 `[완료]` 대신 `GH 미등록` 경고 배지를 표시하고 워크트리를 보존.
+- **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarAutoReviewNest.tsx`, `src/components/board/RadarWorktreeRow.tsx`, `src/hooks/useHerdrSync.ts`, `src/utils/sessionAck.ts`, `src-tauri/src/team/{lifecycle,recovery,launcher,orchestrator}.rs`, `src-tauri/src/git/worktree.rs`
 - **성능·UX 불변식**: 변경 없는 원본 `lane` 참조 보존, 빈 상태 `EMPTY_AUTO_REVIEW_ITEMS` 상수 재사용, `ackingAutoReviewPaths[normWtPath]` 원자적 boolean 구독 및 64건 캡.
 
 ### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환 · `#PR` 뱃지 수동 수정
@@ -209,21 +209,21 @@
 
 ### `S6-1` Zen Reviews 대시보드
 - **진입 트리거**: `Ctrl+4` / `Ctrl+Shift+R` 또는 좌측 레일 Reviews 아이콘
-- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 수동 새로고침. GitHub 코멘트가 미등록된 리뷰(`gh_missing`)는 `Completed`가 아닌 Active/Failed 영역에 `GH 미등록` 배지·보존된 Worktree·`[터미널 보기]` 버튼과 함께 표시. Incoming `Completed` 섹션은 PR `#번호`/텍스트 다중 토큰 검색, 묶어보기(`시간순`/`PR별`/`등급별`/`작성자별`/`프로젝트별`, PR별 `최신순`/`많이 온 순` 및 `Hot ×3+`·평균 소요시간 표시), 기간(`전체`/`오늘`/`7일`)·속성(`Fallback 동작` 패턴 분석·`재리뷰 2회+`·`로컬 MD만`) 퀵 필터, `[Copy MD]` 마크다운 요약 복사, `[Clear Filtered]`를 지원.
-- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingReviewCard.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,teamReviews,incomingCompletedFilter}.ts`, `src/hooks/useHerdrSync.ts`, `src-tauri/src/team/{poller,poller_authored}.rs`
-- **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)로 API 호출 최소화, `Completed` 접힘 시 필터/그룹 연산 0-cost 스킵.
+- **핵심 흐름**: Outgoing(내가 올린 PR) / Incoming(내가 리뷰할 PR) 2-컬럼 대시보드 표시 및 **ETag 유지 수동 `[Sync]`(30초 자동 새로고침 쿨다운, API 잔여량 `<500` 경고 및 초기화 카운트다운 표시)**. GitHub 코멘트가 미등록된 리뷰(`gh_missing`)는 `Completed`가 아닌 Active/Failed 영역에 `GH 미등록` 배지·보존된 Worktree·`[터미널 보기]` 버튼과 함께 표시. Incoming `Completed` 섹션은 PR `#번호`/텍스트 다중 토큰 검색, 묶어보기(`시간순`/`PR별`/`등급별`/`작성자별`/`프로젝트별`, PR별 `최신순`/`많이 온 순` 및 `Hot ×3+`·평균 소요시간 표시), 기간(`전체`/`오늘`/`7일`)·속성(`Fallback 동작` 패턴 분석·`재리뷰 2회+`·`로컬 MD만`) 퀵 필터, `[Copy MD]` 마크다운 요약 복사, `[Clear Filtered]`를 지원.
+- **연관 핵심 파일**: `src/components/zen/ZenReviewsView.tsx`, `src/components/zen/ZenIncomingReviewsColumn.tsx`, `src/components/zen/ZenIncomingReviewCard.tsx`, `src/components/zen/ZenIncomingCompletedToolbar.tsx`, `src/components/zen/ZenIncomingCompletedGroups.tsx`, `src/utils/{zenReviews,teamReviews,incomingCompletedFilter}.ts`, `src/hooks/useHerdrSync.ts`, `src-tauri/src/team/{poller,poller_authored,poller_reconcile,rate_limit}.rs`
+- **성능·UX 불변식**: `React.lazy` 지연 로드, GitHub ETag 캐시(절반 LRU eviction)·미변경 PR 서브 리소스 쓰로틀(3~15분)·처리 완료 Incoming PR 0-API 스킵·Primary/Search 403/429 Circuit Breaker 및 적응형 폴링으로 5인 팀 병렬 운영 시 API 호출 최소화, `Completed` 접힘 시 필터/그룹 연산 0-cost 스킵.
 
-### `S6-2` Outgoing PR & Push 후 자동 재리뷰
-- **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / `[AI 코멘트 반영]` 다중 리뷰어 선택 / 새 커밋 Push 감지(`useAutoRerequestWatcher`)
-- **핵심 흐름**: 머지 전 모든 오픈 PR을 접힘 없이 상시 표시하고 요청 경과 시간(`7m`)을 일관 노출. `authored_prs.json`에 리뷰어·타임스탬프·등급 메타를 영속화해 PR 본문 마커 유실(`gh pr edit --body` 등)·ETag 304 역전·`PENDING` 드래프트·동시 폴링 레이스·프론트 부팅 `Promise.all` 레이스·멀티호스트 환경에서도 리뷰 중인 Outgoing PR이 절대 사라지지 않으며, 자가 치유/폴백 복원 이벤트는 진단 패널(`Outgoing Healed`)과 칩 툴팁으로 추적 가능. `CHANGES_REQUESTED` 이후 재요청된 새 `COMMENTED`/이슈 코멘트는 즉시 `Commented`로 전환. `[AI 코멘트 반영]` 모달에서 PR 전체 요청 리뷰어 다중 체크박스 선택 시 PR 단위 원자적 일괄 재요청(`rerequest_authored_team_reviews`) 및 `[전원 재요청]` 지원.
-- **연관 핵심 파일**: `src/components/zen/{ZenOutgoingReviewsColumn,ZenOutgoingReviewCard}.tsx`, `src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx`, `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/hooks/{useAutoRerequestWatcher,useHerdrSync}.ts`, `src-tauri/src/team/{authored_tracker,poller,poller_authored,poller_reconcile,poller_classifier}.rs`, `src-tauri/src/commands/team_author.rs`
-- **성능·UX 불변식**: 카드별 `cardBusyKey` 격리, PR 단위 Push 검사 1회·일괄 재요청으로 마커 레이스 0%, 유휴 시 0-alloc 조기 리턴.
+### `S6-2` Outgoing PR & Push 후 자동 재리뷰 · 동일 커밋 중복 요청 방지
+- **진입 트리거**: Outgoing 컬럼에서 PR 상태 확인 / `[AI 코멘트 반영]` 다중 리뷰어 선택 / 새 커밋 Push 감지(`useAutoRerequestWatcher`) / `[Re-req]`·`[전원 재요청]` 클릭
+- **핵심 흐름**: 머지 전 모든 오픈 PR을 접힘 없이 상시 표시하고 요청 경과 시간(`7m`) 및 **1시간 이상 미응답 시 지연 경고(`1시간 이상 응답 지연 중`)**를 일관 노출. `authored_prs.json`에 리뷰어·타임스탬프·등급 메타를 영속화해 본문 마커 유실·ETag 304 역전·`PENDING` 드래프트·동시 폴링 레이스에서도 Outgoing PR이 절대 사라지지 않음. **동일 커밋(`live head.sha`)에 이미 리뷰/코멘트를 완료한 리뷰어에게 같은 모델 등급으로 재요청하면 `duplicate_guard.rs`가 자동으로 스킵(GitHub 쓰기 0회)하고 안내 토스트(`formatReviewRequestOutcomeToast`)를 표시하되, 새 커밋 Push·모델 등급 변경(`Medium→High`)·이전 실패/미응답·부분 미완료 리뷰어 요청은 즉시 허용.** `[AI 코멘트 반영]` 모달에서 다중 체크박스 선택 시 PR 단위 원자적 일괄 재요청(`rerequest_authored_team_reviews`) 및 `[전원 재요청]` 지원.
+- **연관 핵심 파일**: `src/components/zen/{ZenOutgoingReviewsColumn,ZenOutgoingReviewCard,ZenOutgoingPrPopover}.tsx`, `src/components/reviewOnly/ReviewOnlyOutgoingPopover.tsx`, `src/components/rail/CompanionReviewsStrip.tsx`, `src/hooks/{useAutoRerequestWatcher,useHerdrSync}.ts`, `src-tauri/src/team/{authored_tracker,duplicate_guard,marker,comment_footer,poller,poller_authored,poller_reconcile,poller_classifier}.rs`, `src-tauri/src/commands/{team_author,team_author_helpers}.rs`
+- **성능·UX 불변식**: 카드별 `cardBusyKey` 격리, PR 단위 Push 검사 1회·일괄 재요청으로 마커 레이스 0%, 중복 스킵 시 0 write API, 유휴 시 0-alloc 조기 리턴.
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션
 - **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
-- **핵심 흐름**: 로컬 SHA 선검사(`cat-file -e`) 및 비인터랙티브(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`)·전용 타임아웃(`fetch 90s`/`worktree add 60s`)·비동기 `spawn(launch_job)`으로 PR 워크트리 준비(일시적 네트워크/타임아웃/락/`herdr` 오류 시 `1분 → 3분 → 10분` 최대 3회 지수 백오프 자동 재시도 + `[지금 재시도]` CTA + OS 잠금 해제/절전 복귀 시 3초 후 즉시 앞당김) → 진행 중 워커 자동 `SystemSleepGuard` 절전 방지 연동 및 10분 무변화 Stuck 감지 강제 재스캔 → 3-Tier(고급/중급/하급 Fallback) 워커로 자동 PR 리뷰 실행 → `?since=` 1-call 이슈 코멘트·PR 리뷰 조회로 실제 GitHub 코멘트 등록 여부 엄격 검증(`VerifiedComplete`는 실제 GH 코멘트 등록 시에만 전이) → 완료 시 소요시간(`review_duration_ms`) 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->`) 멱등 자동 첨부. 로컬 MD만 존재하고 GitHub 코멘트가 누락된 경우 8초 전파 유예 → 라이브 터미널 1회 자동 등록 넛지(미제출 `PENDING` 드래프트 감지 시 Submit 유도) → 최종 미등록 시 `Failed(gh_missing)`로 전이해 워커 슬롯은 즉시 해제하되 Worktree·리포트·터미널을 보존(재부팅 복구 및 수동 `ack_job`·원격 취소에서도 GH 미등록 완료 전이/삭제 차단, 워크트리 10개 상한 정리 시 `gh_missing` 최후순위 Evict).
-- **연관 핵심 파일**: `src-tauri/src/git/{inspect,pr_worktree}.rs`, `src-tauri/src/team/{orchestrator,launcher,retry,stuck_guard,monitor,lifecycle,recovery,github_api,reject,report_archive,completion,comment_footer,jobs}.rs`, `src/components/zen/{ZenIncomingReviewCard,ZenOutgoingReviewCard,settings/ZenReviewDiagnosticsPanel}.tsx`
-- **성능·UX 불변식**: `idle_with_report`·API 일시 오류·런치 재시도 지수 백오프(유휴 0% CPU), `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한, Outgoing 20분 이상 미응답 `Requested` 칩 지연 힌트(공유 60초 `nowMs` 틱 재사용).
+- **핵심 흐름**: 로컬 SHA 선검사(`cat-file -e`) 및 비인터랙티브(`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`)·전용 타임아웃(`fetch 90s`/`worktree add 60s`)·비동기 `spawn(launch_job)`으로 PR 워크트리 준비(일시적 네트워크/타임아웃/락/`herdr`/GitHub 403·429 Rate Limit 오류 시 `1분 → 3분 → 10분` 최대 3회 지수 백오프 자동 재시도 + 기존 유효 워크트리 재사용 + `[지금 재시도]` CTA + OS 잠금 해제/절전 복귀 시 3초 후 즉시 앞당김) → 리뷰어 측 2차 방어(`SkipAlreadyReviewedSameSha`: 동일 SHA·동일 티어 검증 완료 건 중복 실행 차단, 등급 변경·이전 실패·수동 `[Re-Review]`는 항상 허용) → 진행 중 워커 자동 `SystemSleepGuard` 절전 방지 연동 및 10분 무변화 Stuck 감지 강제 재스캔 → 3-Tier 워커로 자동 PR 리뷰 실행 → `?since=` 1-call 이슈 코멘트·PR 리뷰 조회로 실제 GitHub 코멘트 등록 여부 엄격 검증 → 완료 시 소요시간 산출 및 GitHub 리뷰/이슈 코멘트·로컬 MD 하단에 메타 푸터(`<!-- jjdr:review-meta -->` + `<!-- jjdr:review-sha <sha> -->`) 멱등 자동 첨부. 로컬 MD만 존재하고 GitHub 코멘트가 누락된 경우 8초 전파 유예(`idle_gh_check_backoff` 백오프로 4연타 차단) → 라이브 터미널 1회 자동 등록 넛지 → 최종 미등록 시 `Failed(gh_missing)`로 전이해 Worktree·리포트·터미널 보존.
+- **연관 핵심 파일**: `src-tauri/src/git/{inspect,pr_worktree,worktree}.rs`, `src-tauri/src/team/{orchestrator,launcher,retry,stuck_guard,monitor,lifecycle,recovery,github_api,rate_limit,reject,report_archive,completion,comment_footer,jobs}.rs`, `src/components/zen/{ZenIncomingReviewCard,ZenOutgoingReviewCard,settings/ZenReviewDiagnosticsPanel}.tsx`
+- **성능·UX 불변식**: `idle_with_report`·API 일시 오류·런치 재시도 지수 백오프(유휴 0% CPU), `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한, Outgoing **1시간** 이상 미응답 `Requested` 칩 지연 힌트(공유 60초 `nowMs` 틱 재사용).
 
 ### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
 - **진입 트리거**: `[수동 리뷰 요청]` 버튼(`ManualPrReviewModal`) 또는 내 PR Push 감지 시 하단 `PrReviewPromptBar`
@@ -233,8 +233,8 @@
 
 ### `S6-5` 리뷰어 선택 & 3-Tier 모델 피커 모달
 - **진입 트리거**: PR 리뷰 요청 또는 리뷰어 교체 클릭
-- **핵심 흐름**: 팀원 목록 조회(본인·봇 제외, 최대 5명) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송.
-- **연관 핵심 파일**: `src/components/team/ReviewerPickerModal.tsx`, `src-tauri/src/team/reviewers.rs`
+- **핵심 흐름**: 팀원 목록 조회(본인·봇 제외, 최대 5명) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송. 현재 PR 커밋에 이미 리뷰를 완료한 리뷰어는 `"현재 커밋 완료"` 배지로 표시되며, 동일 커밋·동일 등급 중복 요청 시 자동 스킵 안내 토스트를 노출하고 모달을 유지(새 커밋 push 또는 모델 등급 변경 시 정상 전송).
+- **연관 핵심 파일**: `src/components/team/{ReviewerPickerModal,ReviewerCandidateList,ReviewerCandidateRow}.tsx`, `src-tauri/src/team/{reviewers,duplicate_guard}.rs`
 - **성능·UX 불변식**: `React.lazy` 로드.
 
 ### `S6-6` 풀-폭 팀 리뷰 세부 설정 워크스페이스
@@ -277,11 +277,11 @@
 - **연관 핵심 파일**: `src/components/modals/CodeViewerModal.tsx`, `src/components/modals/codeViewer/CodeViewerBody.tsx`, `src/utils/codeHighlighter.ts`, `src-tauri/src/symbols/{store,indexer,ranking}.rs`
 - **성능·UX 불변식**: `React.lazy`, LRU 2,000줄 하이라이트 캐시, `charCodeAt` 토크나이저, Rust `SymbolIndexStore` `AtomicU64` 공유 `read()` 락 + `tokio::fs::metadata` + dirty 500파일 상한 + RAM 최대 2프로젝트 LRU.
 
-### `S7-5` Markdown Viewer & Mermaid 다이어그램
-- **진입 트리거**: `.md` 파일 선택
-- **핵심 흐름**: GFM 마크다운 + KaTeX 수식 + 로컬 상대 이미지 안전 Data URL(8MB 제한) + Mermaid 다이어그램 렌더링/라이트박스 줌 + 문서 내 검색(`Ctrl+F`).
-- **연관 핵심 파일**: `src/components/modals/MarkdownViewerModal.tsx`, `src/components/modals/markdownViewer/MermaidBlock.tsx`, `src/utils/markdownFind.ts`
-- **성능·UX 불변식**: `React.lazy`, `>=32KB` 대용량 문서 Web Worker 오프로드(`markdownWorkerClient.ts`, 60초 유휴 자동 종료) + 메인 스레드 `DOMPurify`, Mermaid/로컬 이미지 `IntersectionObserver` 지연 로드(동시 4건 상한), Mermaid SVG 캐시 32건/4MB 상한, `TreeWalker` `FILTER_REJECT` 서브트리 스킵 + O(1) 활성 마크 토글.
+### `S7-5` Markdown Viewer · 내부 링크 탐색 & Mermaid 다이어그램
+- **진입 트리거**: `.md` 파일 선택 또는 Markdown 본문 내 상대/로컬 파일 링크 클릭
+- **핵심 흐름**: GFM 마크다운 + KaTeX 수식 + 로컬 상대 이미지 안전 Data URL(8MB 제한) + Mermaid 다이어그램 렌더링/라이트박스 줌 + 문서 내 검색(`Ctrl+F`). 모든 `a[href]` 클릭(`onClick`/`onAuxClick`)에서 WebView2 최상위 페이지 이동을 무조건 차단하고, 상대/루트상대/`file://` `.md` 링크는 뷰어 내에서 즉시 전환(`#heading` 스크롤 및 최대 40건 `←/→` · `Alt+←/→` 탐색 히스토리 지원), 비-마크다운 코드 링크는 `CodeViewerModal`(`#L줄번호` 포함)로 열리며 위험 스킴이나 미존재 파일은 현재 문서를 유지한 채 경고 토스트 표시.
+- **연관 핵심 파일**: `src/components/modals/MarkdownViewerModal.tsx`, `src/hooks/useMarkdownViewerNav.ts`, `src/utils/markdownLinkResolver.ts`, `src/components/modals/markdownViewer/MermaidBlock.tsx`, `src/utils/markdownFind.ts`
+- **성능·UX 불변식**: `React.lazy`, `>=32KB` 대용량 문서 Web Worker 오프로드(`markdownWorkerClient.ts`, 60초 유휴 자동 종료) + 메인 스레드 `DOMPurify`, 히스토리 40건 상한, Mermaid/로컬 이미지 `IntersectionObserver` 지연 로드(동시 4건 상한), Mermaid SVG 캐시 32건/4MB 상한, `TreeWalker` `FILTER_REJECT` 서브트리 스킵 + O(1) 활성 마크 토글.
 
 ### `S7-6` Diff · Project · Worktree · Session · Shell 관리 모달군
 - **진입 트리거**: 컨텍스트 메뉴 / 버튼 / 단축키
@@ -336,8 +336,8 @@
 ### `S9-4` 리뷰 전용 Partial 모드 · Zero-Project 자동 리뷰 · Dock-Aware 터미널 인스펙터
 - **진입 트리거**: Settings `General & HUD → 앱 동작 모드`에서 `Review-Only Mode` 전환 및 영속 재실행 (`app_mode: "review_only"`), 또는 리뷰 전용 `⚙ → 모드·외관`에서 `Full Mode` 복귀
 - **핵심 흐름**:
-  - **Partial 전용 창 & 단일 축 대시보드**: Radar/Queue/Zen/Companion/Living Pill을 완전히 비마운트하고 `460×760`(폭 `380~700px` 제약, 최대화 버튼 제거, 항상 위 Pin 지원) 컴팩트 창으로 전환. 상단바(`+ 요청`, `Sync`, `Pin`, `⚙`) + 상태 히어로(`Receiving ON/OFF`, `Auto-Approve`) + 내가 요청한 Outgoing PR(클립보드 코멘트 프롬프트 복사 지원) + 내 `jjdr`에서 돌고 있는 활성 Incoming 자동 리뷰(행별 Live Digest, 인라인 승인, `[터미널]`) + 기본 접힘 Completed 이력을 한 화면에 표시.
-  - **Zero-Project 자동 리뷰**: 로컬 루트 프로젝트 0개 상태에서도 GitHub/GHE Search 자동 발견(`review-requested:@me`, `author:@me`, 3분 쿨다운+ETag) 및 명시적 `watched_repo_urls`(`owner/repo`), `ManualPrReviewModal` `"__remote__"` 내 오픈 PR 목록/URL 직접 입력으로 리뷰 요청·수신 가능. 수신 시 로컬 프로젝트가 우선이며, 미매칭 시 `%APPDATA%/jjdr/review_repos` 관리형 Shallow Bare Clone 캐시(`"shallow_clone"` 기본, 환경변수 `GIT_CONFIG_COUNT=1` 임시 인증 헤더) 또는 `"gh_only"` 모드로 즉시 AI 리뷰 실행.
+  - **Partial 전용 창 & 단일 축 대시보드**: Radar/Queue/Zen/Companion/Living Pill을 완전히 비마운트하고 `460×760`(폭 `380~700px` 제약, 최대화 버튼 제거, 항상 위 Pin 지원) 컴팩트 창으로 전환. 상단바(`+ 요청`, **ETag 유지 `Sync` + API 잔여량 `<500` 경고**, `Pin`, `⚙`) + 상태 히어로(`Receiving ON/OFF`, `Auto-Approve`) + 내가 요청한 Outgoing PR(**1시간+ 미응답 경고**, 중복 요청 가드 안내, 클립보드 코멘트 프롬프트 복사 지원) + 내 `jjdr`에서 돌고 있는 활성 Incoming 자동 리뷰(행별 Live Digest, 인라인 승인, `[터미널]`) + 기본 접힘 Completed 이력을 한 화면에 표시. `⚙ → 연결·레포`에서 `30~600초` 폴링 주기 및 1클릭 프리셋(`60s/90s 권장/120s 5인+/180s 절약`)을 즉시 선택 가능.
+  - **Zero-Project 자동 리뷰**: 로컬 루트 프로젝트 0개 상태에서도 GitHub/GHE Search 자동 발견(`review-requested:@me`, `author:@me`, Rate-Limit 단락·실패 시에도 쿨다운 갱신·FG 3~5분/BG 10분+ETag) 및 명시적 `watched_repo_urls`(`owner/repo`), `ManualPrReviewModal` `"__remote__"` 내 오픈 PR 목록/URL 직접 입력으로 리뷰 요청·수신 가능. 수신 시 로컬 프로젝트가 우선이며, 미매칭 시 `%APPDATA%/jjdr/review_repos` 관리형 Shallow Bare Clone 캐시(`"shallow_clone"` 기본, 환경변수 `GIT_CONFIG_COUNT=1` 임시 인증 헤더) 또는 `"gh_only"` 모드로 즉시 AI 리뷰 실행. 고아 `review_worktrees/` 폴더는 부팅 및 10분 주기 청소 워커(`min_age_secs=120`)로 자동 회수.
   - **Dock-Aware 터미널 인스펙터**: 자동 리뷰 카드에서 `[터미널]` 클릭 시 창이 모니터 여유 방향으로 `+580px` 임시 확장되어 `React.lazy` `<ReviewTerminalInspector />`(`xterm.js` + `[✓ 승인]`/`[💬 코멘트 넛지]`/`[Ctrl+C]`/`[↻]`/`[↗ Popout]`/`[📁 폴더]` + 1줄 Quick Reply)를 표시하고, 닫기(`Esc`/`×`) 시 원래 Partial 경계로 깔끔히 스냅 복귀(30초 CSS-hidden 유예로 재오픈 0ms).
 - **연관 핵심 파일**: `src/components/reviewOnly/*.tsx`, `src/store/reviewOnlyUiStore.ts`, `src/services/tauriReviewOnlyBridge.ts`, `src/utils/{reviewOnlyLayout,commentFixCopy}.ts`, `src/components/modals/settings/AppModeSettingsSection.tsx`, `src-tauri/src/commands/review_window.rs`, `src-tauri/src/git/repoless_worktree.rs`, `src-tauri/src/team/poller_discovery.rs`
 - **성능·UX 불변식**: Zero-Blur 전면 준수(`performanceContracts.test.ts` `strictDirs` 강제), `ReviewOnlyIncomingRow` 행별 O(1) 터미널/프리뷰 구독, Completed 접힘 시 0-cost, Full 모드 파일인덱스/TrackB/Companion/LivingPill 훅 비활성 격리.

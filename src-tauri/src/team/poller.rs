@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,10 +22,7 @@ use crate::team::diagnostics::TeamDiagnosticLog;
 use crate::team::github_api::EtagFetch;
 #[cfg(not(test))]
 use crate::team::github_api_types::parse_rfc3339_ms;
-#[cfg(not(test))]
-use crate::team::github_api::{GhRestIssueComment, GhRestReview};
 use crate::team::github_api::{GhRestPull, GithubApiClient};
-use crate::team::marker::JjdrReviewMarker;
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
 #[cfg(not(test))]
@@ -44,6 +41,8 @@ pub use crate::team::poller_classifier::{
     has_already_reviewed_sha, has_already_reviewed_sha_since, has_jjdr_requested_reviewers,
     should_cancel_dropped_incoming_review,
 };
+#[cfg(not(test))]
+use crate::team::rate_limit::compute_adaptive_poll_interval_secs;
 #[cfg(not(test))]
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
@@ -71,6 +70,9 @@ pub enum PollerOrchestratorEvent {
         reason: String,
     },
 }
+
+pub(crate) type HandledIncomingChecker =
+    Arc<dyn Fn(&str, u64, &str, i64, ReviewModelTier) -> bool + Send + Sync>;
 
 /// Background GitHub / GHE ETag polling runtime for automated team PR reviews.
 pub struct GithubReviewPoller {
@@ -105,9 +107,14 @@ pub struct GithubReviewPoller {
     #[cfg(not(test))]
     pub(crate) last_authored_force_refresh: Mutex<HashMap<(String, u64), (i64, u8)>>,
     #[cfg(not(test))]
+    pub(crate) last_outgoing_sub_check: Mutex<HashMap<(String, u64), i64>>,
+    #[cfg(not(test))]
+    pub(crate) last_missing_reconcile: Mutex<HashMap<(String, u64), i64>>,
+    #[cfg(not(test))]
     pub(crate) baseline: Mutex<AutoReviewBaselineStore>,
     pub(crate) authored_tracker: Mutex<AuthoredPrTracker>,
     pub(crate) orchestrator_tx: Mutex<Option<mpsc::UnboundedSender<PollerOrchestratorEvent>>>,
+    pub(crate) handled_incoming_checker: Mutex<Option<HandledIncomingChecker>>,
     main_in_background: AtomicBool,
     pub(crate) needs_fg_authored_reconcile: AtomicBool,
     #[allow(dead_code)]
@@ -164,9 +171,14 @@ impl GithubReviewPoller {
             #[cfg(not(test))]
             last_authored_force_refresh: Mutex::new(HashMap::new()),
             #[cfg(not(test))]
+            last_outgoing_sub_check: Mutex::new(HashMap::new()),
+            #[cfg(not(test))]
+            last_missing_reconcile: Mutex::new(HashMap::new()),
+            #[cfg(not(test))]
             baseline: Mutex::new(AutoReviewBaselineStore::load(config_dir)),
             authored_tracker: Mutex::new(AuthoredPrTracker::load(config_dir)),
             orchestrator_tx: Mutex::new(None),
+            handled_incoming_checker: Mutex::new(None),
             main_in_background: AtomicBool::new(false),
             needs_fg_authored_reconcile: AtomicBool::new(false),
             authored_mutation_gen: AtomicU64::new(0),
@@ -294,85 +306,6 @@ impl GithubReviewPoller {
         }
     }
 
-    pub fn track_authored_pr(&self, repo_url: &str, pr_number: u64, now_ms: i64) {
-        if let Ok(mut guard) = self.authored_tracker.lock() {
-            guard.track(repo_url, pr_number, now_ms);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn track_authored_pr_with_meta(
-        &self,
-        repo_url: &str,
-        pr_number: u64,
-        reviewers: &[String],
-        req_ts: i64,
-        reviewer_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
-        head_sha: &str,
-        now_ms: i64,
-    ) {
-        if let Ok(mut guard) = self.authored_tracker.lock() {
-            guard.track_with_meta(
-                repo_url,
-                pr_number,
-                reviewers,
-                req_ts,
-                reviewer_tiers,
-                head_sha,
-                now_ms,
-            );
-        }
-    }
-
-    pub fn sync_authored_pr_marker(
-        &self,
-        repo_url: &str,
-        pr_number: u64,
-        marker: &JjdrReviewMarker,
-        head_sha: &str,
-        now_ms: i64,
-    ) {
-        if let Ok(mut guard) = self.authored_tracker.lock() {
-            guard.sync_from_marker(repo_url, pr_number, marker, head_sha, now_ms);
-        }
-    }
-
-    pub fn remove_authored_pr_reviewer(&self, repo_url: &str, pr_number: u64, reviewer_id: &str) {
-        if let Ok(mut guard) = self.authored_tracker.lock() {
-            guard.remove_reviewer(repo_url, pr_number, reviewer_id);
-        }
-    }
-
-    pub fn untrack_authored_pr(&self, repo_url: &str, pr_number: u64) {
-        if let Ok(mut guard) = self.authored_tracker.lock() {
-            guard.untrack(repo_url, pr_number);
-        }
-    }
-
-    /// Return any cached PR reviews and issue comments so optimistic updates preserve existing
-    /// teammate verdicts while waiting for the next background GitHub poll.
-    #[cfg(not(test))]
-    pub async fn cached_reviews_and_comments(
-        &self,
-        repo_url: &str,
-        pr_number: u64,
-    ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
-        let key = (repo_url.to_ascii_lowercase(), pr_number);
-        let reviews = self
-            .reviews_cache
-            .write()
-            .await
-            .get(&key)
-            .unwrap_or_default();
-        let comments = self
-            .issue_comments_cache
-            .write()
-            .await
-            .get(&key)
-            .unwrap_or_default();
-        (reviews, comments)
-    }
-
     #[cfg(not(test))]
     pub fn spawn_supervisor(
         self: &Arc<Self>,
@@ -492,12 +425,12 @@ impl GithubReviewPoller {
         }
         let app_mode = store.get_settings().await.app_mode;
         if scanned.is_empty() || app_mode == "review_only" || team.allow_repoless_auto_review {
-            let force_discover = watched_repos.is_empty();
             let discovered = discover_active_pr_repos(
                 &self.api,
                 &preferred_host,
                 &github_id,
-                force_discover,
+                in_bg,
+                !watched_repos.is_empty(),
                 &self.discovery,
             )
             .await;
@@ -569,8 +502,17 @@ impl GithubReviewPoller {
                 .map(|e| ((e.request.repo_url.to_ascii_lowercase(), e.request.pr_number), e.clone()))
                 .collect();
 
+        let handled_checker = self
+            .handled_incoming_checker
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+
         for repo_url in &watched_repos {
-            let (repo_fetch_ok, pulls_fresh) =
+            let (repo_fetch_ok, pulls_fresh) = if self.api.is_rate_limited_now().is_some() {
+                last_error = Some("GitHub API rate limit backoff active".to_string());
+                (false, false)
+            } else {
                 match self.api.fetch_open_pulls_with_etag(repo_url, true).await {
                     Ok(EtagFetch::NotModified) => {
                         let has_cached = self.pulls_by_repo.read().await.contains_key(repo_url);
@@ -605,7 +547,8 @@ impl GithubReviewPoller {
                         last_error = Some(err);
                         (false, false)
                     }
-                };
+                }
+            };
 
             let cached_pulls = self
                 .pulls_by_repo
@@ -720,6 +663,27 @@ impl GithubReviewPoller {
                     );
                     continue;
                 };
+
+                // Skip `/reviews` API call at 0 cost when orchestrator already handles this SHA+tier
+                // or while primary rate-limit circuit breaker is active.
+                if self.api.is_rate_limited_now().is_some() {
+                    continue;
+                }
+                let already_handled = handled_checker
+                    .as_ref()
+                    .map(|f| {
+                        f(
+                            repo_url,
+                            payload.pr_number,
+                            &payload.head_sha,
+                            payload.requested_at_ms,
+                            payload.requested_tier,
+                        )
+                    })
+                    .unwrap_or(false);
+                if already_handled {
+                    continue;
+                }
 
                 // Skip safely on transient `/reviews` API error instead of mistaking it for empty
                 let reviews = match fetch_pr_reviews_with_cache(
@@ -855,14 +819,13 @@ impl GithubReviewPoller {
         .await;
 
         let rl = self.api.rate_limit_info();
-        if let Some(rem) = rl.remaining {
-            if rem < 50 {
-                return base_interval.max(180);
-            }
-            if rem < 200 {
-                return base_interval.max(120);
-            }
-        }
-        base_interval
+        compute_adaptive_poll_interval_secs(
+            base_interval as u64,
+            in_bg,
+            rl.remaining,
+            rl.reset_ms,
+            self.api.blocked_until_ms(),
+            Utc::now().timestamp_millis(),
+        ) as u32
     }
 }

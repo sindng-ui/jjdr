@@ -2,6 +2,8 @@
 use std::collections::HashSet;
 #[cfg(not(test))]
 use std::sync::Arc;
+#[cfg(not(test))]
+use std::time::{Duration, SystemTime};
 
 #[cfg(not(test))]
 use chrono::Utc;
@@ -11,7 +13,7 @@ use tauri::{AppHandle, Emitter};
 use tracing::info;
 
 #[cfg(not(test))]
-use crate::git::repoless_worktree::review_worktrees_root;
+use crate::git::repoless_worktree::{remove_repoless_workspace, review_worktrees_root};
 #[cfg(not(test))]
 use crate::git::worktree::{
     is_auto_review_worktree_dir, list_worktree_paths_only, normalize_path,
@@ -42,11 +44,37 @@ impl AutoReviewOrchestrator {
         for job in &jobs_snapshot {
             if matches!(
                 job.phase,
-                AutoReviewJobPhase::CleaningUp
-                    | AutoReviewJobPhase::ReadyForAck
+                AutoReviewJobPhase::ReadyForAck
                     | AutoReviewJobPhase::Acked
                     | AutoReviewJobPhase::Failed
             ) {
+                // Retry any lingering failed worktree deletion recorded on Acked/Failed jobs
+                if let Some(ref stale_wt) = job.cleanup_worktree_path {
+                    let wt_obj = std::path::Path::new(stale_wt);
+                    let wt_exists = tokio::fs::try_exists(wt_obj).await.unwrap_or(false);
+                    let has_git = tokio::fs::try_exists(wt_obj.join(".git"))
+                        .await
+                        .unwrap_or(false);
+                    let res = if job.project_id.starts_with("remote:") || (wt_exists && !has_git) {
+                        remove_repoless_workspace(&job.repo_path, stale_wt).await
+                    } else {
+                        remove_worktree(&job.repo_path, stale_wt, None, true, false).await
+                    };
+                    if let Ok(mut g) = self.jobs.lock() {
+                        if let Some(mut updated) = g.find(&job.request_id).cloned() {
+                            if res.is_ok() {
+                                updated.cleanup_stage = None;
+                                updated.cleanup_worktree_path = None;
+                            } else {
+                                updated.cleanup_stage = Some("delete_failed".to_string());
+                            }
+                            g.upsert(updated);
+                        }
+                    }
+                    if res.is_ok() {
+                        self.save_worktree_meta(normalize_path(stale_wt), None).await;
+                    }
+                }
                 continue;
             }
             let has_live_term = job
@@ -155,7 +183,7 @@ impl AutoReviewOrchestrator {
 
         let team = self.store.get_settings().await.team;
         if team.enabled || !jobs_snapshot.is_empty() {
-            self.cleanup_true_orphan_review_worktrees(app).await;
+            self.cleanup_true_orphan_review_worktrees(app, 0).await;
             self.enforce_auto_review_worktree_cap(app, 0, None).await;
         }
         let referenced_reports: Vec<String> = self
@@ -181,20 +209,39 @@ impl AutoReviewOrchestrator {
     }
 
     /// Safe orphan cleaner: deletes ONLY `-rev-pr<N>-<id>` worktrees absent from both
-    /// the local journal and live herdr-core sessions. Never touches dev or ROOT worktrees.
-    async fn cleanup_true_orphan_review_worktrees(&self, app: &AppHandle) {
-        let tracked_paths: HashSet<String> = self
-            .list_jobs()
-            .into_iter()
-            .filter_map(|j| j.worktree_path.map(|p| normalize_path(&p)))
-            .collect();
+    /// the local journal (`worktree_path` + `cleanup_worktree_path`) and live herdr-core sessions
+    /// (`cwd` + `jjdr.worktree` label). When `min_age_secs > 0`, skips recently modified dirs to
+    /// avoid racing in-progress worktree creation. Never touches dev or ROOT worktrees.
+    pub(crate) async fn cleanup_true_orphan_review_worktrees(
+        &self,
+        app: &AppHandle,
+        min_age_secs: u64,
+    ) {
+        let mut tracked_paths: HashSet<String> = HashSet::new();
+        for j in self.list_jobs() {
+            if let Some(p) = j.worktree_path {
+                tracked_paths.insert(normalize_path(&p));
+            }
+            if let Some(p) = j.cleanup_worktree_path {
+                tracked_paths.insert(normalize_path(&p));
+            }
+        }
         let live_cwds: HashSet<String> = {
             let map = self.hub.terminals.read().await;
-            map.values()
-                .filter(|t| t.state == "live")
-                .map(|t| normalize_path(&t.cwd))
-                .collect()
+            let mut set = HashSet::new();
+            for t in map.values().filter(|t| t.state == "live") {
+                if !t.cwd.trim().is_empty() {
+                    set.insert(normalize_path(&t.cwd));
+                }
+                if let Some(wt_lbl) = t.labels.get("jjdr.worktree") {
+                    if !wt_lbl.trim().is_empty() {
+                        set.insert(normalize_path(wt_lbl));
+                    }
+                }
+            }
+            set
         };
+        let min_age = Duration::from_secs(min_age_secs);
 
         let projects = self.store.list_projects().await;
         let mut cleaned_any = false;
@@ -205,7 +252,10 @@ impl AutoReviewOrchestrator {
                         continue;
                     }
                     let norm = normalize_path(&wt_path);
-                    if tracked_paths.contains(&norm) || live_cwds.contains(&norm) {
+                    if tracked_paths.contains(&norm)
+                        || live_cwds.contains(&norm)
+                        || is_dir_too_recent(&wt_path, min_age).await
+                    {
                         continue;
                     }
                     info!(
@@ -223,7 +273,11 @@ impl AutoReviewOrchestrator {
         if let Ok(mut rd) = tokio::fs::read_dir(&repoless_root).await {
             while let Ok(Some(entry)) = rd.next_entry().await {
                 let p = entry.path();
-                if !p.is_dir() {
+                if !tokio::fs::metadata(&p)
+                    .await
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false)
+                {
                     continue;
                 }
                 let wt_str = p.to_string_lossy().to_string();
@@ -231,7 +285,10 @@ impl AutoReviewOrchestrator {
                     continue;
                 }
                 let norm = normalize_path(&wt_str);
-                if tracked_paths.contains(&norm) || live_cwds.contains(&norm) {
+                if tracked_paths.contains(&norm)
+                    || live_cwds.contains(&norm)
+                    || is_dir_too_recent(&wt_str, min_age).await
+                {
                     continue;
                 }
                 info!("Cleaning orphaned repoless auto-review workspace: {}", wt_str);
@@ -246,4 +303,18 @@ impl AutoReviewOrchestrator {
             let _ = app.emit_to("main", "jjdr:team-worktrees-dirty", true);
         }
     }
+}
+
+#[cfg(not(test))]
+async fn is_dir_too_recent(path_str: &str, min_age: Duration) -> bool {
+    if min_age.is_zero() {
+        return false;
+    }
+    tokio::fs::metadata(path_str)
+        .await
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+        .map(|age| age < min_age)
+        .unwrap_or(false)
 }

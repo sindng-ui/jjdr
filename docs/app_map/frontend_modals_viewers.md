@@ -32,7 +32,7 @@
 | `src/components/modals/TeardownModal.tsx` | 0ms 즉시 모달 닫기·낙관적 카드 제거·백그라운드 비동기 Worktree 정리 요청 모달 (완료/실패 토스트는 `jjdr:worktree-teardown-result` 이벤트로 수신) | `TeardownModal` |
 | `src/components/modals/BatchTeardownModal.tsx` | Radar 다중 정리 모드 일괄 Worktree 삭제 모달 (Dirty 경고/제외, 브랜치 정리 모드, 자동 리뷰 job 취소, `teardownWorktreesBatch` 호출) | `BatchTeardownModal` |
 | `src/components/modals/DiffPreviewModal.tsx` | `React.lazy` 가상 스크롤(`@tanstack/react-virtual`) Git Diff 뷰어 모달 (`cancelled` 가드 및 닫힘 시 상태 해제) | `DiffPreviewModal` |
-| `src/components/modals/UpdateModal.tsx` | `React.lazy` 최상위(`z-[80]`) 업데이트 팝업: 배경 클릭·`Esc` 오닫힘 완전 차단(명시적 버튼 전용 닫기 + 다운로드 중 `updateModalBusy` 잠금), 버전 비교 배지, What's New GFM 마크다운 렌더링, 실시간 다운로드 진행률 바, 업데이트/Skip/나중에 버튼 및 GitHub 웹페이지 폴백 | `UpdateModal` |
+| `src/components/modals/UpdateModal.tsx` | `React.lazy` 최상위(`z-[80]`) 업데이트 팝업: 배경 클릭·`Esc` 오닫힘 완전 차단(명시적 버튼 전용 닫기 + 다운로드 중 `updateModalBusy` 잠금), 버전 비교 배지, What's New GFM 마크다운 렌더링(**모든 `a[href]` 기본 WebView2 탐색 차단**), 실시간 다운로드 진행률 바, 업데이트/Skip/나중에 버튼 및 GitHub 웹페이지 폴백 | `UpdateModal` |
 
 ---
 
@@ -46,8 +46,10 @@
 | `src/utils/markdownRenderer.ts` | `markdownCompileCore` + `DOMPurify` 기반 상용급 GFM 렌더러 및 Worker 출력 메인 스레드 Sanitizer(`finalizeRenderedMarkdown`) | `renderMarkdownDocument`, `finalizeRenderedMarkdown`, `renderMarkdownToHtml`, `isMarkdownFile`, `escapeHtml`, `MarkdownHeading`, `MarkdownRenderResult` |
 | `src/utils/dirtyFilesCache.ts` | `QuickFileModal`·`DocTerminalLeftPane` 공용 Worktree Dirty 파일 목록 12초 TTL 인메모리 캐시(중복 `git status` IPC 차단) | `getCachedDirtyWorktreeFiles`, `invalidateDirtyWorktreeFiles` |
 | `src/utils/markdownFind.ts` | DOM `TreeWalker` 기반 Markdown 문서 내 `Ctrl+F` 텍스트 검색·`<mark>` 하이라이트·활성 매치 중앙 스크롤 엔진 (+ `markdownFind.test.ts`) | `findMatchRangesInText`, `applyFindHighlights`, `clearFindHighlights`, `setActiveFindMark` |
+| `src/utils/markdownLinkResolver.ts` | Markdown 뷰어 `<a href>` 분류·안전 경로 해석기(+ `markdownLinkResolver.test.ts`): 위험/미지원 스킴 차단, `#anchor`/외부 URL/상대·루트상대·`file://` 로컬 경로(`currentDir`→`rootPath` 후보)·`#L줄번호` 파싱 및 최대 40건 Back/Forward 히스토리 | `MAX_MD_NAV_HISTORY`, `MarkdownLinkAction`, `MarkdownNavEntry`, `isMarkdownPath`, `parseLineFragment`, `getParentDir`, `resolveRelativeFsPath`, `computeRelativeDisplayPath`, `classifyMarkdownHref`, `pushMarkdownNavHistory` |
+| `src/hooks/useMarkdownViewerNav.ts` | `MarkdownViewerModal` 분리 링크 탐색·히스토리 훅: `readTextFile` 후보 프로빙, `.md` 뷰어 내 전환(`#heading` 및 스크롤 복원)·비마크다운 코드 파일 `CodeViewerModal` 전환(`initialLine`), 최근 파일 기록, 40건 Back/Forward 스택 | `useMarkdownViewerNav` |
 | `src/styles/githubMarkdown.css` | 4종 테마 CSS 토큰 연동 GitHub 스타일 Markdown 뷰어 전용 스타일시트 | `.jjdr-md-body` |
-| `src/components/modals/MarkdownViewerModal.tsx` | `React.lazy` 넓은 폭·좌우 드래그 리사이즈(`localStorage` 저장)·`inlineMode`(`Alt+W` 좌문서 도킹, `[Ctrl+P]`/`[AI 전송]`/`[Alt+W]` 헤더 칩, XTerm 포커스 중 단축키 격리)·외부 클릭 닫힘 차단 지원 상용급 GitHub Markdown 뷰어 (`Ctrl+F` 문서 내 검색, TOC 사이드바, 동적 Mermaid 다이어그램, 로컬 이미지 상한 40건 캐시) | `MarkdownViewerModal` |
+| `src/components/modals/MarkdownViewerModal.tsx` | `React.lazy` 넓은 폭·좌우 드래그 리사이즈(`localStorage` 저장)·`inlineMode`(`Alt+W` 좌문서 도킹, XTerm 포커스 중 단축키 격리)·**모든 `a[href]` WebView2 탐색 차단 + 내부 `.md` 링크 전환(`←/→` 버튼·`Alt+←/→` 히스토리) 및 코드 파일 `CodeViewerModal` 연동**·`Ctrl+F` 검색·TOC 사이드바·Mermaid·로컬 이미지 40건 캐시 | `MarkdownViewerModal` |
 | `src/components/modals/DocTerminalLeftPane.tsx` | `React.lazy` `Alt+W` 좌문서\|우터미널 모드 좌측 패널 호스트 (불리언 2개만 구독 + `MarkdownViewerModal`/`CodeViewerModal` 온디맨드 `React.lazy` 로딩, 문서 미선택 시에만 `DocWorkspaceHomePicker`/`DocPickerRow` 마운트·ref 고정 `keydown`·`↑↓`/`Enter` 탐색·자동 포커스·`Esc` 복귀/해제) | `DocTerminalLeftPane` |
 | `src/components/modals/markdownViewer/MermaidBlock.tsx` | 동적 코드 스플리팅(`import("mermaid")`)·4테마 동기화·SVG 캐시·확대/축소/리셋/소스 토글/복사/전체화면 드래그·휠 인스펙터·오류 폴백 지원 Mermaid 다이어그램 렌더러 (`React.memo`, Zero-Blur) | `MermaidBlock` |
 | `src/components/modals/markdownViewer/MarkdownFindBar.tsx` | `MarkdownViewerModal` 전용 `Ctrl+F` 인라인 검색 바 (`Aa` 대소문자 토글, 매치 카운트, `Enter`/`Shift+Enter` 점프, `Esc` 닫기, `React.memo`) | `MarkdownFindBar` |

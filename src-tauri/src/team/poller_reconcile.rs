@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 #[cfg(not(test))]
 use std::collections::HashMap;
 #[cfg(not(test))]
@@ -11,17 +12,18 @@ use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
 
 use crate::store::projects::PersistenceStore;
-use crate::store::team_settings::TeamOrchestrationSettings;
+use crate::store::team_settings::{ReviewModelTier, TeamOrchestrationSettings};
 #[cfg(not(test))]
 use crate::team::authored_tracker::TrackedAuthoredPr;
 #[cfg(not(test))]
 use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
 #[cfg(not(test))]
-use crate::team::github_api::GhRestPull;
+use crate::team::github_api::{EtagFetch, GhRestIssueComment, GhRestPull, GhRestReview};
 use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred_github_host};
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
-use crate::team::poller::GithubReviewPoller;
+use crate::team::marker::JjdrReviewMarker;
+use crate::team::poller::{GithubReviewPoller, HandledIncomingChecker};
 #[cfg(not(test))]
 use crate::team::poller::PollerOrchestratorEvent;
 #[cfg(not(test))]
@@ -50,6 +52,118 @@ fn effective_host_override<'a>(
 }
 
 impl GithubReviewPoller {
+    pub fn set_handled_incoming_checker(&self, checker: HandledIncomingChecker) {
+        if let Ok(mut g) = self.handled_incoming_checker.lock() {
+            *g = Some(checker);
+        }
+    }
+
+    pub fn track_authored_pr(&self, repo_url: &str, pr_number: u64, now_ms: i64) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.track(repo_url, pr_number, now_ms);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn track_authored_pr_with_meta(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        reviewers: &[String],
+        req_ts: i64,
+        reviewer_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
+        head_sha: &str,
+        now_ms: i64,
+    ) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.track_with_meta(
+                repo_url,
+                pr_number,
+                reviewers,
+                req_ts,
+                reviewer_tiers,
+                head_sha,
+                now_ms,
+            );
+        }
+    }
+
+    pub fn sync_authored_pr_marker(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        marker: &JjdrReviewMarker,
+        head_sha: &str,
+        now_ms: i64,
+    ) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.sync_from_marker(repo_url, pr_number, marker, head_sha, now_ms);
+        }
+    }
+
+    pub fn remove_authored_pr_reviewer(&self, repo_url: &str, pr_number: u64, reviewer_id: &str) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.remove_reviewer(repo_url, pr_number, reviewer_id);
+        }
+    }
+
+    pub fn untrack_authored_pr(&self, repo_url: &str, pr_number: u64) {
+        if let Ok(mut guard) = self.authored_tracker.lock() {
+            guard.untrack(repo_url, pr_number);
+        }
+    }
+
+    /// Return any cached PR reviews and issue comments so optimistic updates preserve existing
+    /// teammate verdicts while waiting for the next background GitHub poll.
+    #[cfg(not(test))]
+    pub async fn cached_reviews_and_comments(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+    ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+        let key = (repo_url.to_ascii_lowercase(), pr_number);
+        let reviews = self
+            .reviews_cache
+            .write()
+            .await
+            .get(&key)
+            .unwrap_or_default();
+        let comments = self
+            .issue_comments_cache
+            .write()
+            .await
+            .get(&key)
+            .unwrap_or_default();
+        (reviews, comments)
+    }
+
+    /// Fetch fresh PR reviews and issue comments while keeping `GithubApiClient` ETags and
+    /// `reviews_cache` / `issue_comments_cache` strictly synchronized (prevents ETag 304 cache
+    /// poisoning when author-side duplicate guard reads a `200 Modified` response).
+    #[cfg(not(test))]
+    pub async fn fetch_fresh_reviews_and_comments_synced(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+    ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+        let (rev_res, comments) = tokio::join!(
+            fetch_pr_reviews_with_cache(&self.api, &self.reviews_cache, repo_url, pr_number),
+            self.fetch_pr_issue_comments_cached(repo_url, pr_number, 0, true, false),
+        );
+        let reviews = match rev_res {
+            Ok(fresh) => fresh,
+            Err(_) => {
+                let key = (repo_url.to_ascii_lowercase(), pr_number);
+                self.reviews_cache
+                    .write()
+                    .await
+                    .get(&key)
+                    .unwrap_or_default()
+            }
+        };
+        (reviews, comments)
+    }
+
     pub async fn detect_github_id(&self, store: &PersistenceStore) -> Result<String, String> {
         self.detect_github_id_with_host(store, None).await
     }
@@ -376,19 +490,50 @@ impl GithubReviewPoller {
                 candidates.push(key);
             }
         }
+        const MISSING_RECONCILE_COOLDOWN_MS: i64 = 5 * 60 * 1_000;
+        const MAX_MISSING_RECONCILE_PER_CYCLE: usize = 5;
         let mut fallback_checked = 0usize;
         for (cand_repo, cand_pr) in candidates {
             let key = (cand_repo.clone(), cand_pr);
-            if fallback_checked >= 20 {
+            let rate_limited = self.api.is_rate_limited_now().is_some();
+            let recently_checked = self
+                .last_missing_reconcile
+                .lock()
+                .ok()
+                .and_then(|g| g.get(&key).copied())
+                .map(|ts| now_ms.saturating_sub(ts) < MISSING_RECONCILE_COOLDOWN_MS)
+                .unwrap_or(false);
+            if rate_limited || recently_checked || fallback_checked >= MAX_MISSING_RECONCILE_PER_CYCLE {
                 if let Some(prev) = prev_authored_map.get(&key) {
                     seen_authored_prs.insert(key);
                     next_authored.push(prev.clone());
                 }
                 continue;
             }
+            if let Ok(mut g) = self.last_missing_reconcile.lock() {
+                if g.len() >= 128 && !g.contains_key(&key) {
+                    g.clear();
+                }
+                g.insert(key.clone(), now_ms);
+            }
             fallback_checked += 1;
-            match self.api.fetch_pr_detail(&cand_repo, cand_pr).await {
-                Ok(pr_detail) => {
+            let has_prev = prev_authored_map.contains_key(&key);
+            let fetch_res = if has_prev {
+                self.api.fetch_pr_detail_with_etag(&cand_repo, cand_pr).await
+            } else {
+                self.api
+                    .fetch_pr_detail(&cand_repo, cand_pr)
+                    .await
+                    .map(EtagFetch::Modified)
+            };
+            match fetch_res {
+                Ok(EtagFetch::NotModified) => {
+                    if let Some(prev) = prev_authored_map.get(&key) {
+                        seen_authored_prs.insert(key);
+                        next_authored.push(prev.clone());
+                    }
+                }
+                Ok(EtagFetch::Modified(pr_detail)) => {
                     let is_open = pr_detail.state.trim().is_empty()
                         || pr_detail.state.eq_ignore_ascii_case("open");
                     if is_open {

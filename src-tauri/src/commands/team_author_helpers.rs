@@ -1,14 +1,141 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 
+use crate::git::inspect::run_git_with_semaphore;
+use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::PrReviewCandidate;
+use crate::team::diagnostics::TeamDiagnosticLog;
+use crate::team::duplicate_guard::{partition_reviewers_for_request, DuplicateRequestPartition};
 use crate::team::github_api::{
     parse_rfc3339_ms, GhRestIssueComment, GhRestPull, GhRestReview, GhRestUser, GithubApiClient,
 };
+use crate::team::marker::parse_jjdr_review_marker;
+use crate::team::poller::GithubReviewPoller;
 use crate::team::remotes::extract_repo_url_from_pr_url;
 use crate::team::types::{normalize_github_id, normalize_repo_url, split_normalized_repo};
+
+/// Structured response for `rerequest_authored_team_review(s)` so the UI can report
+/// both sent reviewers and any reviewers skipped by the duplicate same-SHA guard.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerequestTeamReviewResult {
+    pub reviewers_sent: Vec<String>,
+    #[serde(default)]
+    pub skipped_reviewers: Vec<String>,
+    #[serde(default)]
+    pub head_sha_short: String,
+}
+
+pub(crate) fn short_sha_label(sha: &str) -> String {
+    sha.trim().chars().take(7).collect()
+}
+
+/// Fetch fresh reviews and issue comments for duplicate-request verification while keeping
+/// poller ETag & LRU caches strictly synchronized (never leaves stale cache behind a fresh ETag).
+pub(crate) async fn fetch_fresh_reviews_and_comments_for_guard(
+    poller: &GithubReviewPoller,
+    norm_repo: &str,
+    pr_number: u64,
+) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+    poller
+        .fetch_fresh_reviews_and_comments_synced(norm_repo, pr_number)
+        .await
+}
+
+/// Partition requested reviewers against `live_head_sha` and record a diagnostic event when
+/// any reviewer is skipped due to already having completed a review on this exact commit.
+pub(crate) fn apply_duplicate_request_guard(
+    diagnostics: &TeamDiagnosticLog,
+    norm_repo: &str,
+    pr_number: u64,
+    pr_body: &str,
+    live_head_sha: &str,
+    reviewers: &[String],
+    requested_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
+    reviews: &[GhRestReview],
+    comments: &[GhRestIssueComment],
+) -> DuplicateRequestPartition {
+    let existing_marker = parse_jjdr_review_marker(pr_body);
+    let partition = partition_reviewers_for_request(
+        reviewers,
+        live_head_sha,
+        existing_marker.as_ref(),
+        requested_tiers,
+        reviews,
+        comments,
+    );
+    if !partition.skipped_already_reviewed.is_empty() {
+        diagnostics.record(
+            "author",
+            "skipped",
+            norm_repo,
+            pr_number,
+            "duplicate_same_sha_blocked",
+            Some(format!(
+                "커밋 {}에 이미 리뷰 완료된 리뷰어 스킵: {}",
+                short_sha_label(live_head_sha),
+                partition
+                    .skipped_already_reviewed
+                    .iter()
+                    .map(|r| format!("@{}", r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        );
+    }
+    partition
+}
+
+/// Inspect local worktree git status + remote PR head SHA for auto-rerequest detection.
+pub(crate) async fn inspect_worktree_push_status_inner(
+    api: &GithubApiClient,
+    worktree_path: Option<String>,
+    norm_repo: &str,
+    pr_number: u64,
+    base_head_sha: &str,
+) -> (usize, usize, String, String, bool) {
+    let wt_trimmed = worktree_path.unwrap_or_default().trim().to_string();
+    let (dirty_count, ahead_count, local_head_sha) = if !wt_trimmed.is_empty() {
+        let wt_path = Path::new(&wt_trimmed);
+        if tokio::fs::try_exists(wt_path).await.unwrap_or(false) {
+            let git_timeout = Duration::from_secs(6);
+            let (status_res, rev_res, ahead_res) = tokio::join!(
+                run_git_with_semaphore(wt_path, &["status", "--porcelain"], git_timeout),
+                run_git_with_semaphore(wt_path, &["rev-parse", "HEAD"], git_timeout),
+                run_git_with_semaphore(wt_path, &["rev-list", "--count", "@{u}..HEAD"], git_timeout),
+            );
+            let dirty = status_res
+                .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+                .unwrap_or(0);
+            let sha = rev_res.map(|s| s.trim().to_string()).unwrap_or_default();
+            let ahead = ahead_res
+                .ok()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            (dirty, ahead, sha)
+        } else {
+            (0, 0, String::new())
+        }
+    } else {
+        (0, 0, String::new())
+    };
+
+    let remote_pr_head_sha = match api.fetch_pr_detail(norm_repo, pr_number).await {
+        Ok(detail) => detail.head.sha.trim().to_string(),
+        Err(_) => String::new(),
+    };
+
+    let base_trimmed = base_head_sha.trim();
+    let pushed = !remote_pr_head_sha.is_empty()
+        && !base_trimmed.is_empty()
+        && !remote_pr_head_sha.eq_ignore_ascii_case(base_trimmed);
+
+    (dirty_count, ahead_count, local_head_sha, remote_pr_head_sha, pushed)
+}
 
 const MAX_PR_MARKER_LOCKS: usize = 64;
 

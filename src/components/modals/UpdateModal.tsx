@@ -173,9 +173,10 @@ export const UpdateModal = React.memo(function UpdateModal() {
 
     const link = target?.closest<HTMLAnchorElement>("a[href]");
     if (link) {
-      const href = link.getAttribute("href") ?? "";
-      if (href.startsWith("http://") || href.startsWith("https://")) {
-        e.preventDefault();
+      e.preventDefault();
+      e.stopPropagation();
+      const href = (link.getAttribute("href") ?? "").trim();
+      if (/^https?:\/\//i.test(href)) {
         void openExternalUrl(href).catch(() => {});
       }
     }

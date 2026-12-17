@@ -11,6 +11,7 @@ use tracing::{info, warn};
 use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
+use crate::team::rate_limit::is_rate_limit_error_text;
 
 /// Maximum automatic backoff retries for transient launch / `git fetch` / `herdr` errors.
 pub const MAX_TRANSIENT_LAUNCH_RETRIES: u32 = 3;
@@ -27,6 +28,11 @@ pub fn is_transient_launch_error(err: &str) -> bool {
     let low = err.to_ascii_lowercase();
     if low.is_empty() {
         return false;
+    }
+
+    // GitHub HTTP 403/429 rate-limit errors are ALWAYS transient and must retry with backoff.
+    if is_rate_limit_error_text(&low) {
+        return true;
     }
 
     // Permanent configuration, auth, or repository errors should fail fast so the user sees them.
@@ -335,6 +341,12 @@ mod tests {
         ));
         assert!(is_transient_launch_error(
             "Failed to launch review AI session: not connected to herdr-core"
+        ));
+        assert!(is_transient_launch_error(
+            "GitHub HTTP 403: API rate limit exceeded for user"
+        ));
+        assert!(is_transient_launch_error(
+            "GitHub HTTP 429: You have exceeded a secondary rate limit"
         ));
 
         assert!(!is_transient_launch_error(

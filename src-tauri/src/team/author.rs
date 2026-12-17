@@ -70,6 +70,8 @@ pub struct SubmitTeamReviewInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubmitTeamReviewResult {
     pub reviewers_sent: Vec<String>,
+    #[serde(default)]
+    pub skipped_reviewers: Vec<String>,
     pub gh_assigned: bool,
     pub gh_error: Option<String>,
 }

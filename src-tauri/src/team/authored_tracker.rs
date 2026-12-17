@@ -40,6 +40,7 @@ impl TrackedAuthoredPr {
             ts: self.tracked_at_ms,
             reviewer_ts: self.reviewer_ts.clone(),
             reviewer_tiers: self.reviewer_tiers.clone(),
+            reviewer_sha: BTreeMap::new(),
         })
     }
 
@@ -591,6 +592,7 @@ mod tests {
             ts: 9_000,
             reviewer_ts: rts,
             reviewer_tiers: rtiers,
+            reviewer_sha: BTreeMap::new(),
         };
         assert!(tracker.sync_from_marker("github.corp.com/org/app", 7, &live_marker, "abc999", 9_500));
         assert!(!tracker.sync_from_marker("github.corp.com/org/app", 7, &live_marker, "abc999", 10_000));

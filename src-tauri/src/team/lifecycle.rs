@@ -364,7 +364,11 @@ impl AutoReviewOrchestrator {
         let mut removed_wt_event: Option<TeamWorktreeRemovedEvent> = None;
         let mut retry_cleanup_wt: Option<String> = None;
 
-        if let Some(ref wt) = job.worktree_path {
+        let target_wt = job
+            .worktree_path
+            .clone()
+            .or_else(|| job.cleanup_worktree_path.clone());
+        if let Some(ref wt) = target_wt {
             if !keep_failed && job.phase == AutoReviewJobPhase::CleaningUp {
                 job.cleanup_stage = Some("deleting_worktree".to_string());
                 if let Ok(mut guard) = self.jobs.lock() {
@@ -373,9 +377,12 @@ impl AutoReviewOrchestrator {
                 self.emit_jobs(app);
             }
             let norm_wt = normalize_path(wt);
-            let remove_res = if job.project_id.starts_with("remote:")
-                || !std::path::Path::new(wt).join(".git").exists()
-            {
+            let wt_path_obj = std::path::Path::new(wt);
+            let wt_exists = tokio::fs::try_exists(wt_path_obj).await.unwrap_or(false);
+            let has_git = tokio::fs::try_exists(wt_path_obj.join(".git"))
+                .await
+                .unwrap_or(false);
+            let remove_res = if job.project_id.starts_with("remote:") || (wt_exists && !has_git) {
                 remove_repoless_workspace(&job.repo_path, wt).await
             } else {
                 remove_worktree(&job.repo_path, wt, None, true, false).await
@@ -409,13 +416,18 @@ impl AutoReviewOrchestrator {
                 tauri::async_runtime::spawn(async move {
                     for delay_secs in [5u64, 15, 45] {
                         tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-                        let retry_res = if project_id_retry.starts_with("remote:")
-                            || !std::path::Path::new(&wt_retry).join(".git").exists()
-                        {
-                            remove_repoless_workspace(&repo_path_retry, &wt_retry).await
-                        } else {
-                            remove_worktree(&repo_path_retry, &wt_retry, None, true, false).await
-                        };
+                        let wt_retry_obj = std::path::Path::new(&wt_retry);
+                        let retry_exists =
+                            tokio::fs::try_exists(wt_retry_obj).await.unwrap_or(false);
+                        let retry_has_git = tokio::fs::try_exists(wt_retry_obj.join(".git"))
+                            .await
+                            .unwrap_or(false);
+                        let retry_res =
+                            if project_id_retry.starts_with("remote:") || (retry_exists && !retry_has_git) {
+                                remove_repoless_workspace(&repo_path_retry, &wt_retry).await
+                            } else {
+                                remove_worktree(&repo_path_retry, &wt_retry, None, true, false).await
+                            };
                         if retry_res.is_ok()
                         {
                             info!(
@@ -424,10 +436,14 @@ impl AutoReviewOrchestrator {
                             );
                             if let Ok(mut g) = orch_retry.jobs.lock() {
                                 if let Some(j) = g.find(&req_id_retry).cloned() {
-                                    let mut cleared = j;
-                                    cleared.cleanup_stage = None;
-                                    cleared.cleanup_worktree_path = None;
-                                    g.upsert(cleared);
+                                    if j.phase == AutoReviewJobPhase::CleaningUp {
+                                        g.remove(&req_id_retry);
+                                    } else {
+                                        let mut cleared = j;
+                                        cleared.cleanup_stage = None;
+                                        cleared.cleanup_worktree_path = None;
+                                        g.upsert(cleared);
+                                    }
                                 }
                             }
                             orch_retry.emit_jobs(&app_retry);
@@ -533,7 +549,20 @@ impl AutoReviewOrchestrator {
                 })
                 .await;
             }
-            if let Ok(mut guard) = self.jobs.lock() {
+            if let Some(retry_wt) = retry_cleanup_wt {
+                // Keep CleaningUp job persisted while background deletion retries are running
+                // so retry outcomes and startup recovery never orphan the worktree.
+                job.phase = AutoReviewJobPhase::CleaningUp;
+                job.terminal_address = None;
+                job.worktree_path = None;
+                job.report_path = None;
+                job.cleanup_stage = Some("retrying_delete".to_string());
+                job.cleanup_worktree_path = Some(retry_wt);
+                job.updated_ms = Utc::now().timestamp_millis();
+                if let Ok(mut guard) = self.jobs.lock() {
+                    guard.upsert(job);
+                }
+            } else if let Ok(mut guard) = self.jobs.lock() {
                 guard.remove(request_id);
             }
         }

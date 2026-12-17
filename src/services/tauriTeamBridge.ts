@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { ReviewModelTier } from "../types/domain";
+import type {
+  RerequestTeamReviewResult,
+  ReviewModelTier,
+} from "../types/domain";
 import { isTauriRuntime } from "./tauriBridge";
 
 export interface TeamWorktreeRemovedEvent {
@@ -30,8 +33,8 @@ export async function rerequestAuthoredTeamReviews(
   prNumber: number,
   reviewerIds: string[],
   reviewerTiers?: Record<string, ReviewModelTier> | null
-): Promise<void> {
-  return invoke<void>("rerequest_authored_team_reviews", {
+): Promise<RerequestTeamReviewResult> {
+  return invoke<RerequestTeamReviewResult>("rerequest_authored_team_reviews", {
     repoUrl,
     prNumber,
     reviewerIds,

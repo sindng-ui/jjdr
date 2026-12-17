@@ -110,6 +110,19 @@ impl GithubApiClient {
         }
     }
 
+    pub async fn fetch_pr_detail_with_etag(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+    ) -> Result<EtagFetch<GhRestPull>, String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let base = api_base_url_for_host(&host);
+        let url = format!("{}/repos/{}/{}/pulls/{}", base, owner, repo, pr_number);
+        self.get_json_with_etag::<GhRestPull>(&host, &url, true)
+            .await
+    }
+
     pub async fn fetch_pr_body(&self, norm_repo: &str, pr_number: u64) -> Result<String, String> {
         let pr = self.fetch_pr_detail(norm_repo, pr_number).await?;
         Ok(pr.body.unwrap_or_default())

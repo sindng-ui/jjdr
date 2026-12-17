@@ -14,7 +14,20 @@ use crate::team::types::normalize_repo_url;
 
 pub const MAX_WATCHED_REPO_URLS: usize = 32;
 pub const MAX_DISCOVERED_REPOS: usize = 32;
-pub const DISCOVERY_COOLDOWN_MS: i64 = 180_000;
+pub const DISCOVERY_COOLDOWN_EMPTY_MS: i64 = 180_000;
+pub const DISCOVERY_COOLDOWN_WITH_REPOS_MS: i64 = 300_000;
+pub const DISCOVERY_COOLDOWN_BG_MS: i64 = 600_000;
+
+/// Compute adaptive discovery cooldown so `/search/issues` (30 req/min limit) is never hammered.
+pub fn discovery_cooldown_ms(in_bg: bool, has_explicit_repos: bool) -> i64 {
+    if in_bg {
+        DISCOVERY_COOLDOWN_BG_MS
+    } else if has_explicit_repos {
+        DISCOVERY_COOLDOWN_WITH_REPOS_MS
+    } else {
+        DISCOVERY_COOLDOWN_EMPTY_MS
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct DiscoveryState {
@@ -102,12 +115,14 @@ pub fn extract_repo_url_from_search_item(
 
 /// Discover repositories containing open PRs where `github_id` is either the author or a requested
 /// reviewer, enabling Zero-Project auto-review without any local root clone or manual repo list.
-/// Throttled to at most once every `DISCOVERY_COOLDOWN_MS` (3 minutes) unless `force == true`.
+/// Short-circuits on Search/API rate-limit circuit breaker and always records `last_run_ms`
+/// (even on failure) so transient errors never hammer `/search/issues` every poll tick.
 pub async fn discover_active_pr_repos(
     api: &GithubApiClient,
     host: &str,
     github_id: &str,
-    force: bool,
+    in_bg: bool,
+    has_explicit_repos: bool,
     state: &Mutex<DiscoveryState>,
 ) -> Vec<String> {
     let clean_id = github_id.trim();
@@ -115,15 +130,20 @@ pub async fn discover_active_pr_repos(
         return Vec::new();
     }
     let now_ms = Utc::now().timestamp_millis();
-    {
+    let cooldown = discovery_cooldown_ms(in_bg, has_explicit_repos);
+    let prev_cached = {
         if let Ok(guard) = state.lock() {
-            if !force
-                && guard.last_run_ms > 0
-                && now_ms.saturating_sub(guard.last_run_ms) < DISCOVERY_COOLDOWN_MS
-            {
+            if guard.last_run_ms > 0 && now_ms.saturating_sub(guard.last_run_ms) < cooldown {
                 return guard.cached_repos.clone();
             }
+            guard.cached_repos.clone()
+        } else {
+            Vec::new()
         }
+    };
+
+    if api.is_search_rate_limited_now().is_some() || api.is_rate_limited_now().is_some() {
+        return prev_cached;
     }
 
     let base = api_base_url_for_host(host);
@@ -136,23 +156,16 @@ pub async fn discover_active_pr_repos(
     let url_author = format!("{}/search/issues?q={}&per_page=30", base, q_author);
 
     let (res_review, res_author) = tokio::join!(
-        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_review, !force),
-        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, !force),
+        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_review, true),
+        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, true),
     );
 
-    let prev_cached = state
-        .lock()
-        .map(|g| g.cached_repos.clone())
-        .unwrap_or_default();
-
     let mut any_modified = false;
-    let mut any_ok = false;
     let mut fresh_repos: Vec<String> = Vec::new();
 
     for (label, res) in [("review-requested", res_review), ("author", res_author)] {
         match res {
             Ok(EtagFetch::Modified(payload)) => {
-                any_ok = true;
                 any_modified = true;
                 for item in payload.items {
                     if let Some(norm) = extract_repo_url_from_search_item(
@@ -171,9 +184,7 @@ pub async fn discover_active_pr_repos(
                     }
                 }
             }
-            Ok(EtagFetch::NotModified) => {
-                any_ok = true;
-            }
+            Ok(EtagFetch::NotModified) => {}
             Err(err) => {
                 warn!(
                     "Zero-project PR repo discovery ({}, host={}) failed: {}",
@@ -204,11 +215,10 @@ pub async fn discover_active_pr_repos(
         prev_cached
     };
 
-    if any_ok {
-        if let Ok(mut guard) = state.lock() {
-            guard.last_run_ms = now_ms;
-            guard.cached_repos = next_repos.clone();
-        }
+    // Always advance `last_run_ms` (even on error) to prevent 60s error-loop hammering on /search/issues.
+    if let Ok(mut guard) = state.lock() {
+        guard.last_run_ms = now_ms;
+        guard.cached_repos = next_repos.clone();
     }
 
     next_repos

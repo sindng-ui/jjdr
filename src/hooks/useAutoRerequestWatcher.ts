@@ -116,7 +116,7 @@ export function useAutoRerequestWatcher() {
       const handlesText = reviewerIds.map((id) => `@${id}`).join(", ");
 
       try {
-        await rerequestAuthoredTeamReviews(
+        const res = await rerequestAuthoredTeamReviews(
           first.repoUrl,
           first.prNumber,
           reviewerIds,
@@ -124,16 +124,26 @@ export function useAutoRerequestWatcher() {
         );
         if (!active) return;
         const latestUi = useUiStore.getState();
-        latestUi.undismissAuthoredReviewByPr(first.repoUrl, first.prNumber);
+        if (res.reviewers_sent.length > 0) {
+          latestUi.undismissAuthoredReviewByPr(first.repoUrl, first.prNumber);
+        }
         latestUi.removePendingAutoRerequests(prItems.map((item) => item.id));
+        const sentText =
+          res.reviewers_sent.length > 0
+            ? res.reviewers_sent.map((id) => `@${id}`).join(", ")
+            : handlesText;
         latestUi.showToast(
-          `PR #${first.prNumber} Push 확인 완료 · ${handlesText}에게 자동 재리뷰 요청을 보냈습니다`,
-          "success",
+          res.reviewers_sent.length > 0
+            ? `PR #${first.prNumber} Push 확인 완료 · ${sentText}에게 자동 재리뷰 요청을 보냈습니다`
+            : `PR #${first.prNumber} · ${handlesText} 이미 현재 커밋 리뷰 완료되어 자동 재요청이 스킵되었습니다`,
+          res.reviewers_sent.length > 0 ? "success" : "info",
           3400
         );
-        const refreshed = await listAuthoredTeamReviews().catch(() => null);
-        if (active && refreshed) {
-          useAppStore.getState().setAuthoredReviews(refreshed);
+        if (res.reviewers_sent.length > 0) {
+          const refreshed = await listAuthoredTeamReviews().catch(() => null);
+          if (active && refreshed) {
+            useAppStore.getState().setAuthoredReviews(refreshed);
+          }
         }
       } catch (err) {
         if (!active) return;

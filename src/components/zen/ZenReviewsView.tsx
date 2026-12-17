@@ -32,7 +32,7 @@ import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
 import { ZenIncomingReviewsColumn } from "./ZenIncomingReviewsColumn";
 import { ZenReviewSettingsWorkspace } from "./settings/ZenReviewSettingsWorkspace";
 
-const AUTO_REFRESH_COOLDOWN_MS = 5_000;
+const AUTO_REFRESH_COOLDOWN_MS = 30_000;
 let lastAutoRefreshMs = 0;
 
 export const ZenReviewsView = React.memo(function ZenReviewsView() {
@@ -67,6 +67,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const watchedCount = teamSnapshot?.watched_repos.length ?? 0;
   const etagHits = teamSnapshot?.etag_hit_count ?? 0;
   const hasError = teamSnapshot?.state === "error";
+  const rateLimitRemaining = teamSnapshot?.rate_limit_remaining ?? null;
+  const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 500;
 
   const visibleAuthored = useMemo(
     () =>
@@ -90,17 +92,27 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       !zenReviewSettingsOpen &&
       (sortedOutgoing.length > 0 || autoReviewJobs.length > 0)
   );
+  const effectiveNowMs = nowMs || Date.now();
+  const rateLimitResetMins =
+    teamSnapshot?.rate_limit_reset_ms &&
+    teamSnapshot.rate_limit_reset_ms > effectiveNowMs
+      ? Math.max(
+          1,
+          Math.ceil((teamSnapshot.rate_limit_reset_ms - effectiveNowMs) / 60_000)
+        )
+      : null;
 
-  const handleRefresh = useCallback(async (force = true) => {
+  const handleRefresh = useCallback(async (manual = true) => {
     const now = Date.now();
-    if (!force && now - lastAutoRefreshMs < AUTO_REFRESH_COOLDOWN_MS) {
+    if (!manual && now - lastAutoRefreshMs < AUTO_REFRESH_COOLDOWN_MS) {
       return;
     }
     lastAutoRefreshMs = now;
     setRefreshing(true);
     try {
       const app = useAppStore.getState();
-      const snap = await pollGithubReviewsNow(force).catch(() => null);
+      // Preserve ETags on manual & auto Sync so unchanged repos return HTTP 304 (0 rate limit cost)
+      const snap = await pollGithubReviewsNow(false).catch(() => null);
       if (snap) app.setTeamSnapshot(snap);
       const [authored, jobs] = await Promise.all([
         listAuthoredTeamReviews().catch(() => null),
@@ -302,13 +314,19 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           {/* GitHub ETag Polling Status Pill */}
           <div
             className="jjdr-pill inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono-code"
-            style={{ color: "var(--text-secondary)" }}
+            style={{
+              color: isRateLimitLow ? "var(--warn-fg)" : "var(--text-secondary)",
+              borderColor: isRateLimitLow ? "var(--warn-border)" : undefined,
+              background: isRateLimitLow ? "var(--warn-soft)" : undefined,
+            }}
             title={
               teamSnapshot?.last_error
                 ? `GitHub Sync Error: ${teamSnapshot.last_error}`
                 : `GitHub ETag ${pollIntervalSecs}s polling · ${watchedCount} repos · 304 hits: ${etagHits}${
-                    teamSnapshot?.rate_limit_remaining != null
-                      ? ` · API remaining: ${teamSnapshot.rate_limit_remaining}`
+                    rateLimitRemaining != null
+                      ? ` · API remaining: ${rateLimitRemaining}${
+                          rateLimitResetMins ? ` (reset ~${rateLimitResetMins}m)` : ""
+                        }`
                       : ""
                   }`
             }
@@ -318,18 +336,20 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
               style={{
                 background: hasError
                   ? "var(--action-fg)"
-                  : isPaused
+                  : isPaused || isRateLimitLow
                   ? "var(--warn-fg)"
                   : "var(--ready-fg)",
               }}
             />
             <GitPullRequest
               className="w-3 h-3 shrink-0"
-              style={{ color: "var(--text-muted)" }}
+              style={{ color: isRateLimitLow ? "var(--warn-fg)" : "var(--text-muted)" }}
             />
             <span>
               {hasError
                 ? "GitHub Auth/Sync Error"
+                : isRateLimitLow
+                ? `API 잔여 ${rateLimitRemaining}${rateLimitResetMins ? ` (${rateLimitResetMins}분 후 초기화)` : ""}`
                 : isPaused
                 ? `GitHub ETag ${pollIntervalSecs}s · Outgoing only`
                 : `GitHub ETag ${pollIntervalSecs}s · ${watchedCount} repos`}

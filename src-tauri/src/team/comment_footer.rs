@@ -3,6 +3,21 @@ use std::path::Path;
 use crate::team::jobs::AutoReviewJob;
 
 pub const JJDR_REVIEW_META_MARKER: &str = "<!-- jjdr:review-meta -->";
+pub const JJDR_REVIEW_SHA_PREFIX: &str = "<!-- jjdr:review-sha ";
+pub const JJDR_REVIEW_SHA_SUFFIX: &str = " -->";
+
+/// Extract the hidden `<!-- jjdr:review-sha <sha> -->` marker embedded in a jjdr review comment.
+pub fn extract_reviewed_sha_from_comment(body: &str) -> Option<String> {
+    let start = body.rfind(JJDR_REVIEW_SHA_PREFIX)?;
+    let after = &body[start + JJDR_REVIEW_SHA_PREFIX.len()..];
+    let end = after.find(JJDR_REVIEW_SHA_SUFFIX)?;
+    let sha = after[..end].trim().to_ascii_lowercase();
+    if sha.is_empty() {
+        None
+    } else {
+        Some(sha)
+    }
+}
 
 pub fn format_review_duration_ko(duration_ms: i64) -> String {
     let total_secs = (duration_ms.max(1_000) + 500) / 1_000;
@@ -42,11 +57,26 @@ pub fn build_review_duration_footer(job: &AutoReviewJob, duration_ms: i64) -> St
         job.actual_tier.label_ko().to_string()
     };
     let round = job.review_round.max(1);
+    let clean_sha = job.head_sha.trim().to_ascii_lowercase();
 
-    format!(
-        "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}",
-        duration_label, tier_label, model_detail, round, JJDR_REVIEW_META_MARKER
-    )
+    if clean_sha.is_empty() {
+        format!(
+            "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}",
+            duration_label, tier_label, model_detail, round, JJDR_REVIEW_META_MARKER
+        )
+    } else {
+        format!(
+            "---\n<sub>⏱️ **jjdr 자동 리뷰 소요시간**: `{}` · 모델: `{}` (`{}`) · Round #{}</sub>\n{}\n{}{}{}",
+            duration_label,
+            tier_label,
+            model_detail,
+            round,
+            JJDR_REVIEW_META_MARKER,
+            JJDR_REVIEW_SHA_PREFIX,
+            clean_sha,
+            JJDR_REVIEW_SHA_SUFFIX
+        )
+    }
 }
 
 /// Appends the metadata footer idempotently; returns `None` if already present.
@@ -150,6 +180,11 @@ mod tests {
         assert!(footer.contains("claude / sonnet-4"));
         assert!(footer.contains("Round #2"));
         assert!(footer.contains(JJDR_REVIEW_META_MARKER));
+        assert_eq!(
+            extract_reviewed_sha_from_comment(&footer).as_deref(),
+            Some("abc1234")
+        );
+        assert_eq!(extract_reviewed_sha_from_comment("plain comment"), None);
 
         let once = append_review_meta_footer("LGTM!\n", &footer).unwrap();
         assert!(once.starts_with("LGTM!\n\n---"));

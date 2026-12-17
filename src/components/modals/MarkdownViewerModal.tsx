@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
   Code2,
   Copy,
   ExternalLink,
@@ -15,7 +17,6 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
-  openExternalUrl,
   openInVsCode,
   openWithDefaultApp,
   readLocalImageDataUrl,
@@ -31,6 +32,7 @@ import {
   clearFindHighlights,
   setActiveFindMark,
 } from "../../utils/markdownFind";
+import { useMarkdownViewerNav } from "../../hooks/useMarkdownViewerNav";
 import { useResizableModalWidth } from "../../hooks/useResizableModalWidth";
 import { MermaidBlock } from "./markdownViewer/MermaidBlock";
 import { MarkdownFindBar } from "./markdownViewer/MarkdownFindBar";
@@ -341,7 +343,15 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
     }
   }, []);
 
-  // Keyboard shortcuts inside MarkdownViewerModal (Ctrl+F + layered Esc)
+  const { canBack, canForward, goHistory, handleAnchorLink } = useMarkdownViewerNav({
+    target,
+    renderedHtml: rendered.html,
+    rendering,
+    scrollBodyRef,
+    jumpToHeadingId,
+  });
+
+  // Keyboard shortcuts inside MarkdownViewerModal (Ctrl+F, Alt+Left/Right, layered Esc)
   useEffect(() => {
     if (!target) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -349,6 +359,21 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
       if (uiState.workspaceSearchOpen || uiState.quickFileOpen) return;
       if (inlineMode && (e.target as HTMLElement | null)?.closest(".xterm") !== null) {
         return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === "ArrowLeft" && canBack) {
+          e.preventDefault();
+          e.stopPropagation();
+          goHistory(-1);
+          return;
+        }
+        if (e.key === "ArrowRight" && canForward) {
+          e.preventDefault();
+          e.stopPropagation();
+          goHistory(1);
+          return;
+        }
       }
 
       if (
@@ -380,7 +405,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [target, findOpen, inlineMode]);
+  }, [target, findOpen, inlineMode, canBack, canForward, goHistory]);
 
   const handleSendToAi = useCallback(async () => {
     if (!target) return;
@@ -434,17 +459,20 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
 
     const anchor = el.closest<HTMLAnchorElement>("a[href]");
     if (anchor) {
-      const href = anchor.getAttribute("href") ?? "";
-      if (href.startsWith("#")) {
-        e.preventDefault();
-        jumpToHeadingId(href.slice(1));
-        return;
-      }
-      if (/^https?:\/\//i.test(href)) {
-        e.preventDefault();
-        void openExternalUrl(href).catch((err) =>
-          useUiStore.getState().showToast(String(err), "error")
-        );
+      e.preventDefault();
+      e.stopPropagation();
+      handleAnchorLink(anchor.getAttribute("href") ?? "");
+    }
+  };
+
+  const handleBodyAuxClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = e.target as HTMLElement | null;
+    const anchor = el?.closest<HTMLAnchorElement>("a[href]");
+    if (anchor) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.button === 1) {
+        handleAnchorLink(anchor.getAttribute("href") ?? "");
       }
     }
   };
@@ -499,6 +527,32 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
           style={{ borderBottom: "1px solid var(--divider)" }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
+            {(canBack || canForward) && (
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={!canBack}
+                  onClick={() => goHistory(-1)}
+                  title="이전 문서 (Alt+←)"
+                  aria-label="이전 문서"
+                  className="jjdr-pill p-1 rounded-full cursor-pointer disabled:opacity-35 disabled:cursor-default"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canForward}
+                  onClick={() => goHistory(1)}
+                  title="다음 문서 (Alt+→)"
+                  aria-label="다음 문서"
+                  className="jjdr-pill p-1 rounded-full cursor-pointer disabled:opacity-35 disabled:cursor-default"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <FileText
               className="w-4 h-4 shrink-0"
               style={{ color: "var(--accent)" }}
@@ -738,6 +792,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
                 <div
                   ref={mdBodyRef}
                   onClick={handleBodyClick}
+                  onAuxClick={handleBodyAuxClick}
                   className="jjdr-md-body"
                 >
                   <MarkdownSegments rendered={rendered} />

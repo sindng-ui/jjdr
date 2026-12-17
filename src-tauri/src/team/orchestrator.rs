@@ -127,6 +127,37 @@ impl AutoReviewOrchestrator {
         self.event_tx.clone()
     }
 
+    /// Lightweight lock-only check used by `GithubReviewPoller` to skip `/reviews` API calls
+    /// for incoming PRs that are already active, handled, or verified-complete on this SHA+tier.
+    pub fn is_incoming_already_handled(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        head_sha: &str,
+        requested_at_ms: i64,
+        requested_tier: crate::store::team_settings::ReviewModelTier,
+    ) -> bool {
+        self.jobs
+            .lock()
+            .ok()
+            .map(|g| {
+                matches!(
+                    decide_incoming_job_action(
+                        g.jobs(),
+                        repo_url,
+                        pr_number,
+                        head_sha,
+                        requested_at_ms,
+                        requested_tier,
+                    ),
+                    IncomingJobDecision::SkipActiveOrReady
+                        | IncomingJobDecision::SkipAlreadyHandled
+                        | IncomingJobDecision::SkipAlreadyReviewedSameSha
+                )
+            })
+            .unwrap_or(false)
+    }
+
     pub fn list_jobs(&self) -> Vec<AutoReviewJob> {
         self.jobs
             .lock()
@@ -206,6 +237,22 @@ impl AutoReviewOrchestrator {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(6)).await;
                 orch.reconcile_on_startup(&app_boot).await;
+            });
+        }
+
+        // 2b. Periodic 10-minute orphan auto-review worktree sweep (safe 120s min-age guard)
+        {
+            let orch = Arc::clone(self);
+            let app_clean = app.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    let team_enabled = orch.store.get_settings().await.team.enabled;
+                    if team_enabled || !orch.list_jobs().is_empty() {
+                        orch.cleanup_true_orphan_review_worktrees(&app_clean, 120)
+                            .await;
+                    }
+                }
             });
         }
 
@@ -310,12 +357,28 @@ impl AutoReviewOrchestrator {
                     request.pr_number,
                     &request.head_sha,
                     request.requested_at_ms,
+                    request.requested_tier,
                 )
             })
             .unwrap_or(IncomingJobDecision::SkipActiveOrReady);
 
         let effective_request_id = match decision {
             IncomingJobDecision::SkipActiveOrReady | IncomingJobDecision::SkipAlreadyHandled => {
+                return;
+            }
+            IncomingJobDecision::SkipAlreadyReviewedSameSha => {
+                self.diagnostics.record(
+                    "orchestrator",
+                    "skipped",
+                    &request.repo_url,
+                    request.pr_number,
+                    "same_sha_already_reviewed_blocked",
+                    Some(format!(
+                        "동일 커밋({}) · 동일 모델({})에 이미 리뷰 완료됨 — 중복 실행 차단 (수동 Re-Review로 강제 재실행 가능)",
+                        request.head_sha.chars().take(7).collect::<String>(),
+                        request.requested_tier.label_ko()
+                    )),
+                );
                 return;
             }
             IncomingJobDecision::AcceptNew => request.request_id.clone(),
