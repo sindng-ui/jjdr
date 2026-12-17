@@ -34,14 +34,15 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | :--- | :--- | :--- |
 | `src/components/team/ManualPrReviewModal.tsx` | 수동 팀 리뷰 요청 Zero-Blur 모달: 프로젝트 선택 또는 **Zero-Project `"__remote__"`(전체 내 오픈 PR·로컬 프로젝트 불필요)** → `list_my_open_prs`/`myOpenPrs` 자동 목록 또는 PR 번호/URL 직접 입력 → `ReviewerPickerModal` 연결 | `ManualPrReviewModal` |
 | `src/components/team/PrReviewPromptBar.tsx` | Track B 신규 PR 검증 통과 시 하단 중앙에 뜨는 Zero-Blur 비방해 퀵 바 (`[Select Reviewers]` / `[Dismiss]`, `React.memo`) | `PrReviewPromptBar` |
-| `src/components/team/ReviewerPickerModal.tsx` | 검증된 GitHub 지정 가능 리뷰어 선택·검색 + 리뷰어별 3-Tier 지정 Zero-Blur 모달 (**현재 커밋 이미 완료 리뷰어 `"현재 커밋 완료"` 배지(`Reviewed older commit` 제외), 교체 시 신규 지정 성공 후 기존 해제 안전 순서, `skipped_reviewers` 구조화 안내 토스트**, 주관식 불가, 최대 4명, `React.memo`) | `ReviewerPickerModal` |
+| `src/components/team/ReviewerPickerModal.tsx` | 검증된 GitHub 리뷰어 선택·검색 + 리뷰어별 3-Tier 지정 Zero-Blur 모달 (`github_id_override` 최우선, Draft PR 사전 차단, PR 작성자 제외, HTTP 422 부분 성공·교체 제거 실패 경고 안내, 현재 커밋 완료 배지, `React.memo`) | `ReviewerPickerModal` |
+| `src/components/team/GithubPreflightResultBox.tsx` | `[Test GitHub Auth]` / `[연결 테스트]` 공용 Zero-Blur Pre-flight 자가진단 카드 (인증 상태 + 서버 시계 오차 경고 + 3-Tier AI CLI PATH 설치 칩 + Zero-Project bare repo `origin` 누락 경고, `React.memo`) | `GithubPreflightResultBox` |
 | `src/components/team/ReviewerTierSegmentedControl.tsx` | `[고급 \| 중급 \| 하급]` 콤팩트 3단 세그먼트 버튼 (`React.memo`) | `ReviewerTierSegmentedControl` |
 | `src/components/team/SelectedReviewersTierPanel.tsx` | `ReviewerPickerModal` 분리 기본 등급 스위처(기본 `중급`) + 선택된 리뷰어별 개별 모델 등급 지정 리스트 (`React.memo`) | `SelectedReviewersTierPanel` |
 | `src/components/team/ReviewerCandidateList.tsx` | `ReviewerPickerModal` 분리 로딩/에러/빈 상태/후보 목록 스크롤 컨테이너 (`React.memo`) | `ReviewerCandidateList` |
 | `src/components/team/ReviewerCandidateRow.tsx` | `ReviewerCandidateList` 분리 개별 GitHub 리뷰어 후보 행 (`React.memo`) | `ReviewerCandidateRow` |
 | `src/components/team/AuthorReviewStatusBar.tsx` | 작성자 PR 카드 하단 GitHub 리뷰 상태바 (`compact`/`full` 모드, `@id [등급] Requested / Approved / Changes / Commented`, 원클릭 `[Replace]` 및 `[×]` GitHub 요청 제거, `React.memo`) | `AuthorReviewStatusBar` |
 | `src/components/team/ReviewCommentAlertModal.tsx` | 리뷰어 PR 승인/수정요청/코멘트 등록 시 jjdr 어느 화면/모달 위에든 무조건 최상단(`z-[100]`, Zero-Blur)으로 뜨는 알림 팝업(승인 시 전용 문구·`[PR 열기]` 메인 CTA 강조 + Full 모드 `[AI에게 수정 지시 전달]` / **Review-Only 모드 `[코멘트 프롬프트 복사]`** + `[Reviews 보기]` + 다건 큐 지원) | `ReviewCommentAlertModal` |
-| `src/components/team/AutoReviewTimeoutAlertModal.tsx` | 수신 자동 리뷰가 1시간 동안 GitHub 코멘트 등록을 완료하지 못했을 때 최상단(`z-[105]`, Zero-Blur)으로 고지하는 알림 팝업 (`[터미널 보기]`(Review-Only Dock-Aware 인스펙터 연동)·`[Reviews 보기]`·`[PR 열기]`) | `AutoReviewTimeoutAlertModal` |
+| `src/components/team/AutoReviewTimeoutAlertModal.tsx` | 수신 자동 리뷰 1시간 코멘트 미완료 최상단(`z-[105]`, Zero-Blur) 알림 팝업 (`[터미널 보기]`·Review-Only 분기 `[Reviews 보기]` 숨김·`[PR 열기]`) | `AutoReviewTimeoutAlertModal` |
 
 ---
 

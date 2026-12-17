@@ -27,6 +27,9 @@ function formatElapsedKorean(elapsedMs: number): string {
 export const AutoReviewTimeoutAlertModal = React.memo(
   function AutoReviewTimeoutAlertModal() {
     const alerts = useUiStore((s) => s.autoReviewTimeoutAlerts);
+    const isReviewOnly = useAppStore(
+      (s) => s.settings.app_mode === "review_only"
+    );
     const dismissAlert = useUiStore((s) => s.dismissAutoReviewTimeoutAlert);
     const clearAlerts = useUiStore((s) => s.clearAutoReviewTimeoutAlerts);
     const openZenReviews = useUiStore((s) => s.openZenReviews);
@@ -222,14 +225,16 @@ export const AutoReviewTimeoutAlertModal = React.memo(
                     <span>PR 열기</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleOpenReviews}
-                  className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <span>Reviews 보기</span>
-                </button>
+                {!isReviewOnly && (
+                  <button
+                    type="button"
+                    onClick={handleOpenReviews}
+                    className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <span>Reviews 보기</span>
+                  </button>
+                )}
                 {alerts.length > 1 && (
                   <button
                     type="button"

@@ -60,18 +60,22 @@ pub fn extract_error_snippet(status_msg: Option<&str>, preview_lines: &[String])
 }
 
 /// Returns the latest GitHub PR review submitted by `my_github_id` on `head_sha` at/after `since_ms`
-/// (or any substantive review on `head_sha` when `since_ms <= 0`).
-pub fn find_latest_gh_review_evidence<'a>(
+/// (or any substantive review on `head_sha` when `since_ms <= 0`), excluding pre-existing `excluded_ids`.
+pub fn find_latest_gh_review_evidence_excluding<'a>(
     reviews: &'a [GhRestReview],
     my_github_id: &str,
     head_sha: &str,
     since_ms: i64,
+    excluded_ids: &[u64],
 ) -> Option<&'a GhRestReview> {
     let my_norm = normalize_github_id(my_github_id)?;
     let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
     reviews
         .iter()
         .filter_map(|r| {
+            if r.id > 0 && excluded_ids.contains(&r.id) {
+                return None;
+            }
             let same_user = r
                 .user
                 .as_ref()
@@ -103,6 +107,17 @@ pub fn find_latest_gh_review_evidence<'a>(
         .map(|(_, r)| r)
 }
 
+/// Returns the latest GitHub PR review submitted by `my_github_id` on `head_sha` at/after `since_ms`
+/// (or any substantive review on `head_sha` when `since_ms <= 0`).
+pub fn find_latest_gh_review_evidence<'a>(
+    reviews: &'a [GhRestReview],
+    my_github_id: &str,
+    head_sha: &str,
+    since_ms: i64,
+) -> Option<&'a GhRestReview> {
+    find_latest_gh_review_evidence_excluding(reviews, my_github_id, head_sha, since_ms, &[])
+}
+
 /// Returns true if `my_github_id` submitted a GitHub PR review on `head_sha` at/after `since_ms`
 /// (or any substantive review on `head_sha` when `since_ms <= 0`).
 pub fn has_gh_review_evidence(
@@ -114,17 +129,22 @@ pub fn has_gh_review_evidence(
     find_latest_gh_review_evidence(reviews, my_github_id, head_sha, since_ms).is_some()
 }
 
-/// Returns the latest PR issue comment (`gh pr comment`) posted by `my_github_id` at/after `since_ms`.
-pub fn find_latest_gh_issue_comment_evidence<'a>(
+/// Returns the latest PR issue comment (`gh pr comment`) posted by `my_github_id` at/after `since_ms`,
+/// excluding pre-existing `excluded_ids`.
+pub fn find_latest_gh_issue_comment_evidence_excluding<'a>(
     comments: &'a [GhRestIssueComment],
     my_github_id: &str,
     since_ms: i64,
+    excluded_ids: &[u64],
 ) -> Option<&'a GhRestIssueComment> {
     let my_norm = normalize_github_id(my_github_id)?;
     let floor_ms = since_ms.saturating_sub(EVIDENCE_TIME_MARGIN_MS);
     comments
         .iter()
         .filter_map(|c| {
+            if c.id > 0 && excluded_ids.contains(&c.id) {
+                return None;
+            }
             let same_user = c
                 .user
                 .as_ref()
@@ -145,6 +165,15 @@ pub fn find_latest_gh_issue_comment_evidence<'a>(
         })
         .max_by_key(|(ts, _)| *ts)
         .map(|(_, c)| c)
+}
+
+/// Returns the latest PR issue comment (`gh pr comment`) posted by `my_github_id` at/after `since_ms`.
+pub fn find_latest_gh_issue_comment_evidence<'a>(
+    comments: &'a [GhRestIssueComment],
+    my_github_id: &str,
+    since_ms: i64,
+) -> Option<&'a GhRestIssueComment> {
+    find_latest_gh_issue_comment_evidence_excluding(comments, my_github_id, since_ms, &[])
 }
 
 /// Returns true if `my_github_id` has an unsubmitted `PENDING` draft PR review on GitHub
@@ -187,6 +216,36 @@ pub fn classify_terminal_outcome(
     report_substantive: bool,
     github_posted: bool,
 ) -> TerminalCompletionOutcome {
+    classify_terminal_outcome_with_draft(
+        is_finished,
+        exit_code,
+        signal,
+        status_state,
+        status_msg,
+        preview_lines,
+        elapsed_ms,
+        report_substantive,
+        github_posted,
+        false,
+    )
+}
+
+/// Extended verifier that also treats an unsubmitted GitHub `PENDING` draft review (even when
+/// no local `.jjdr-review/pr-<N>.md` exists) as `CommentMissing` so the monitor nudges submission
+/// instead of spawning a duplicate low-tier fallback review.
+#[allow(clippy::too_many_arguments)]
+pub fn classify_terminal_outcome_with_draft(
+    is_finished: bool,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    status_state: &str,
+    status_msg: Option<&str>,
+    preview_lines: &[String],
+    elapsed_ms: i64,
+    report_substantive: bool,
+    github_posted: bool,
+    has_pending_draft: bool,
+) -> TerminalCompletionOutcome {
     let nonzero_exit = is_finished && (exit_code.is_some_and(|c| c != 0) || signal.is_some());
     let is_error_state = status_state.eq_ignore_ascii_case("error");
 
@@ -214,14 +273,19 @@ pub fn classify_terminal_outcome(
             };
         }
 
-        if report_substantive {
-            let base = if let Some(code) = exit_code.filter(|&c| c != 0) {
-                format!(
-                    "로컬 리뷰 리포트는 작성되었으나 GitHub 코멘트가 등록되지 않은 채 종료되었습니다 (exit code {})",
-                    code
-                )
+        if report_substantive || has_pending_draft {
+            let base = if report_substantive {
+                if let Some(code) = exit_code.filter(|&c| c != 0) {
+                    format!(
+                        "로컬 리뷰 리포트는 작성되었으나 GitHub 코멘트가 등록되지 않은 채 종료되었습니다 (exit code {})",
+                        code
+                    )
+                } else {
+                    "로컬 리뷰 리포트는 작성되었으나 GitHub 코멘트가 등록되지 않은 채 오류로 종료되었습니다."
+                        .to_string()
+                }
             } else {
-                "로컬 리뷰 리포트는 작성되었으나 GitHub 코멘트가 등록되지 않은 채 오류로 종료되었습니다."
+                "GitHub에 미제출(PENDING) 드래프트 리뷰만 생성된 채 종료되었습니다."
                     .to_string()
             };
             let reason = match snippet {
@@ -229,7 +293,7 @@ pub fn classify_terminal_outcome(
                 None => base,
             };
             return TerminalCompletionOutcome::CommentMissing {
-                has_local_report: true,
+                has_local_report: report_substantive,
                 reason,
             };
         }
@@ -267,6 +331,11 @@ pub fn classify_terminal_outcome(
         (false, true) => TerminalCompletionOutcome::CommentMissing {
             has_local_report: true,
             reason: "로컬 리뷰 리포트는 작성되었으나 GitHub PR에 코멘트가 등록되지 않았습니다."
+                .to_string(),
+        },
+        (false, false) if has_pending_draft => TerminalCompletionOutcome::CommentMissing {
+            has_local_report: false,
+            reason: "GitHub PR에 미제출(PENDING) 드래프트 리뷰만 남아있어 최종 등록되지 않았습니다."
                 .to_string(),
         },
         (false, false) => {

@@ -250,6 +250,13 @@ export interface TeamDiagnosticEvent {
   detail?: string | null;
 }
 
+export interface CliPreflightCheck {
+  tier: "high" | "medium" | "low" | string;
+  agent: string;
+  available: boolean;
+  detail?: string | null;
+}
+
 export interface GithubTestResult {
   ok: boolean;
   latency_ms: number;
@@ -258,6 +265,9 @@ export interface GithubTestResult {
   watched_repos_count: number;
   rate_limit_remaining?: number | null;
   error?: string | null;
+  server_clock_skew_secs?: number | null;
+  cli_checks?: CliPreflightCheck[];
+  repoless_cache_origin_issues?: number;
 }
 
 export type AutoReviewJobPhase =
@@ -718,6 +728,7 @@ export interface SubmitTeamReviewInput {
 export interface SubmitTeamReviewResult {
   reviewers_sent: string[];
   skipped_reviewers?: string[];
+  failed_reviewers?: string[];
   gh_assigned: boolean;
   gh_error?: string | null;
 }
@@ -725,6 +736,8 @@ export interface SubmitTeamReviewResult {
 export interface RerequestTeamReviewResult {
   reviewers_sent: string[];
   skipped_reviewers: string[];
+  failed_reviewers?: string[];
+  warning?: string | null;
   head_sha_short: string;
 }
 

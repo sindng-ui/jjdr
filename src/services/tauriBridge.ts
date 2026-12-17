@@ -729,24 +729,28 @@ export async function pollGithubReviewsNow(
 export async function listRepoReviewers(
   repoUrl: string,
   alreadyRequested: string[] = [],
-  forceRefresh = false
+  forceRefresh = false,
+  prAuthorId?: string | null
 ): Promise<GithubReviewerCandidate[]> {
   return invoke<GithubReviewerCandidate[]>("list_repo_reviewers", {
     repoUrl,
     alreadyRequested,
     forceRefresh,
+    prAuthorId: prAuthorId?.trim() || null,
   });
 }
 
 export async function searchGithubReviewers(
   repoUrl: string,
   query: string,
-  alreadyRequested: string[] = []
+  alreadyRequested: string[] = [],
+  prAuthorId?: string | null
 ): Promise<GithubReviewerCandidate[]> {
   return invoke<GithubReviewerCandidate[]>("search_github_reviewers", {
     repoUrl,
     query,
     alreadyRequested,
+    prAuthorId: prAuthorId?.trim() || null,
   });
 }
 

@@ -15,14 +15,25 @@ fn repo_reviewers_cache() -> &'static RwLock<HashMap<String, (Instant, Vec<Githu
 }
 
 /// Convert raw GitHub REST users into deduplicated, sorted `GithubReviewerCandidate` entries
-/// excluding `my_github_id` (self-review is disallowed by GitHub).
+/// excluding `my_github_id` and optional `pr_author_id` (self-review and PR-author review are disallowed by GitHub).
 pub fn build_reviewer_candidates(
     users: Vec<GhRestUser>,
     source: &str,
     my_github_id: Option<&str>,
     already_requested: &[String],
 ) -> Vec<GithubReviewerCandidate> {
+    build_reviewer_candidates_excluding(users, source, my_github_id, None, already_requested)
+}
+
+pub fn build_reviewer_candidates_excluding(
+    users: Vec<GhRestUser>,
+    source: &str,
+    my_github_id: Option<&str>,
+    pr_author_id: Option<&str>,
+    already_requested: &[String],
+) -> Vec<GithubReviewerCandidate> {
     let me = my_github_id.and_then(normalize_github_id);
+    let pr_author = pr_author_id.and_then(normalize_github_id);
     let requested_set: HashSet<String> = already_requested
         .iter()
         .filter_map(|r| normalize_github_id(r))
@@ -34,7 +45,7 @@ pub fn build_reviewer_candidates(
         let Some(login) = normalize_github_id(&u.login) else {
             continue;
         };
-        if me.as_deref() == Some(login.as_str()) {
+        if me.as_deref() == Some(login.as_str()) || pr_author.as_deref() == Some(login.as_str()) {
             continue;
         }
         // Skip bots (e.g. dependabot[bot]) since GitHub blocks assigning bots as human reviewers
@@ -63,6 +74,7 @@ pub async fn list_assignable_repo_reviewers(
     api: &GithubApiClient,
     norm_repo: &str,
     my_github_id: Option<&str>,
+    pr_author_id: Option<&str>,
     already_requested: &[String],
     force_refresh: bool,
 ) -> Result<Vec<GithubReviewerCandidate>, String> {
@@ -71,7 +83,12 @@ pub async fn list_assignable_repo_reviewers(
         if let Ok(guard) = repo_reviewers_cache().read() {
             if let Some((ts, cached)) = guard.get(&cache_key) {
                 if ts.elapsed() < REVIEWER_CACHE_TTL {
-                    return Ok(annotate_and_filter_cached(cached, my_github_id, already_requested));
+                    return Ok(annotate_and_filter_cached(
+                        cached,
+                        my_github_id,
+                        pr_author_id,
+                        already_requested,
+                    ));
                 }
             }
         }
@@ -90,6 +107,7 @@ pub async fn list_assignable_repo_reviewers(
     Ok(annotate_and_filter_cached(
         &base_candidates,
         my_github_id,
+        pr_author_id,
         already_requested,
     ))
 }
@@ -97,16 +115,21 @@ pub async fn list_assignable_repo_reviewers(
 fn annotate_and_filter_cached(
     base: &[GithubReviewerCandidate],
     my_github_id: Option<&str>,
+    pr_author_id: Option<&str>,
     already_requested: &[String],
 ) -> Vec<GithubReviewerCandidate> {
     let me = my_github_id.and_then(normalize_github_id);
+    let pr_author = pr_author_id.and_then(normalize_github_id);
     let requested_set: HashSet<String> = already_requested
         .iter()
         .filter_map(|r| normalize_github_id(r))
         .collect();
 
     base.iter()
-        .filter(|c| me.as_deref() != Some(c.login.as_str()))
+        .filter(|c| {
+            me.as_deref() != Some(c.login.as_str())
+                && pr_author.as_deref() != Some(c.login.as_str())
+        })
         .map(|c| {
             let mut item = c.clone();
             item.already_requested = requested_set.contains(&item.login);
@@ -122,6 +145,7 @@ pub async fn search_github_reviewers_for_repo(
     norm_repo: &str,
     query: &str,
     my_github_id: Option<&str>,
+    pr_author_id: Option<&str>,
     already_requested: &[String],
 ) -> Result<Vec<GithubReviewerCandidate>, String> {
     let trimmed = query.trim().trim_start_matches('@');
@@ -131,10 +155,11 @@ pub async fn search_github_reviewers_for_repo(
     let (host, _owner, _repo) = split_normalized_repo(norm_repo)
         .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
     let users = api.search_users(&host, trimmed).await?;
-    Ok(build_reviewer_candidates(
+    Ok(build_reviewer_candidates_excluding(
         users,
         "search",
         my_github_id,
+        pr_author_id,
         already_requested,
     ))
 }
@@ -214,9 +239,10 @@ mod tests {
         api.seed_test_token(&host, "tok");
         let norm_repo = format!("{}/org/fallback-repo", host);
 
-        let list = list_assignable_repo_reviewers(&api, &norm_repo, Some("alice"), &[], true)
-            .await
-            .unwrap();
+        let list =
+            list_assignable_repo_reviewers(&api, &norm_repo, Some("alice"), None, &[], true)
+                .await
+                .unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].login, "minsu");
         assert_eq!(list[0].source, "assignee");

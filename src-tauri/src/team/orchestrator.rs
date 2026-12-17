@@ -128,7 +128,7 @@ impl AutoReviewOrchestrator {
     }
 
     /// Lightweight lock-only check used by `GithubReviewPoller` to skip `/reviews` API calls
-    /// for incoming PRs that are already active, handled, or verified-complete on this SHA+tier.
+    /// for incoming PRs that are already active, handled, dismissed, or verified-complete on this SHA+tier.
     pub fn is_incoming_already_handled(
         &self,
         repo_url: &str,
@@ -137,6 +137,14 @@ impl AutoReviewOrchestrator {
         requested_at_ms: i64,
         requested_tier: crate::store::team_settings::ReviewModelTier,
     ) -> bool {
+        if self
+            .dismissed
+            .lock()
+            .map(|g| g.is_dismissed(repo_url, pr_number, head_sha, requested_at_ms))
+            .unwrap_or(false)
+        {
+            return true;
+        }
         self.jobs
             .lock()
             .ok()
@@ -584,7 +592,7 @@ impl AutoReviewOrchestrator {
             requested_at_ms: if request.requested_at_ms > 0 {
                 request.requested_at_ms
             } else {
-                now
+                self.api.estimated_server_now_ms()
             },
             review_verified: None,
             completion_evidence: None,
@@ -596,6 +604,9 @@ impl AutoReviewOrchestrator {
             cleanup_worktree_path: None,
             retry_count: 0,
             next_retry_ms: None,
+            baseline_review_ids: Vec::new(),
+            baseline_comment_ids: Vec::new(),
+            user_triggered: false,
         };
 
         let claimed_for_launch = {

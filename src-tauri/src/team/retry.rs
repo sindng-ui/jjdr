@@ -379,6 +379,9 @@ mod tests {
             cleanup_worktree_path: None,
             retry_count: if next_retry_ms.is_some() { 1 } else { 0 },
             next_retry_ms,
+            baseline_review_ids: Vec::new(),
+            baseline_comment_ids: Vec::new(),
+            user_triggered: false,
         }
     }
 

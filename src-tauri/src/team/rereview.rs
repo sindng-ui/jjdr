@@ -276,6 +276,9 @@ mod tests {
             cleanup_worktree_path: None,
             retry_count: 0,
             next_retry_ms: None,
+            baseline_review_ids: Vec::new(),
+            baseline_comment_ids: Vec::new(),
+            user_triggered: false,
         }
     }
 

@@ -29,6 +29,7 @@ import {
 } from "../../services/tauriReviewOnlyBridge";
 import { formatCacheBytes } from "../../utils/reviewOnlyLayout";
 import { POLL_INTERVAL_PRESETS } from "../../utils/teamSettings";
+import { GithubPreflightResultBox } from "../team/GithubPreflightResultBox";
 
 interface ReviewOnlyConnectionTabProps {
   team: TeamOrchestrationSettings;
@@ -284,19 +285,11 @@ export const ReviewOnlyConnectionTab = React.memo(
           </div>
 
           {testResult && (
-            <div
-              className="rounded-xl px-2.5 py-1.5 text-[10.5px] font-mono-code"
-              style={{
-                background: testResult.ok
-                  ? "var(--ready-soft)"
-                  : "var(--action-soft)",
-                color: testResult.ok ? "var(--ready-fg)" : "var(--action-fg)",
-              }}
-            >
-              {testResult.ok
-                ? `OK · @${testResult.github_id ?? "ok"} (${testResult.api_host}) · ${testResult.latency_ms}ms`
-                : `FAIL · ${testResult.error}`}
-            </div>
+            <GithubPreflightResultBox
+              result={testResult}
+              suggestedHost={team.github_host_override.trim() || undefined}
+              compact
+            />
           )}
         </section>
 

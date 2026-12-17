@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 #[cfg(not(test))]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(not(test))]
 use std::sync::atomic::Ordering;
 
@@ -31,7 +31,8 @@ use crate::team::poller::{GithubReviewPoller, HandledIncomingChecker};
 use crate::team::poller::PollerOrchestratorEvent;
 #[cfg(not(test))]
 use crate::team::poller_cache::{
-    classify_dropped_pr_detail, fetch_pr_reviews_with_cache, DroppedPrVerifyOutcome,
+    classify_dropped_pr_detail, fetch_pr_reviews_strict, fetch_pr_reviews_with_cache,
+    DroppedPrVerifyOutcome,
 };
 #[cfg(not(test))]
 use crate::team::poller_classifier::should_cancel_dropped_incoming_review;
@@ -135,8 +136,12 @@ impl GithubReviewPoller {
 
     /// Clear cached GitHub identity, discovered repo cache, and ETags when the user changes
     /// `github_host_override` or `github_id_override` so polling immediately targets the new host/ID.
-    pub async fn reset_identity_and_discovery_caches(&self) {
+    pub async fn reset_identity_and_discovery_caches(&self, override_id: Option<&str>) {
         *self.detected_github_id.write().await = None;
+        {
+            let mut snap = self.snapshot.write().await;
+            snap.github_id = override_id.and_then(normalize_github_id);
+        }
         if let Ok(mut d) = self.discovery.lock() {
             d.clear();
         }
@@ -330,11 +335,11 @@ impl GithubReviewPoller {
             };
             let eff_ts = marker.effective_ts_for(github_id);
             let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
-            let is_post_enable = eff_ts > cutoff_ms + BASELINE_CLOCK_SKEW_GRACE_MS
-                || (eff_ts >= cutoff_ms
+            let is_post_enable = eff_ts > cutoff_server_ms + BASELINE_CLOCK_SKEW_GRACE_MS
+                || (eff_ts >= cutoff_server_ms
                     && (pr_updated_ms == 0
                         || pr_updated_ms >= cutoff_server_ms.saturating_sub(1_000)))
-                || (eff_ts >= cutoff_ms - BASELINE_CLOCK_SKEW_GRACE_MS
+                || (eff_ts >= cutoff_server_ms - BASELINE_CLOCK_SKEW_GRACE_MS
                     && pr_updated_ms >= cutoff_server_ms);
             if !is_post_enable {
                 bl.record_skipped(repo_url, pr.number, &pr.head.sha);
@@ -357,6 +362,7 @@ impl GithubReviewPoller {
         &self,
         mut current_requested_prs: HashMap<(String, u64), String>,
         github_id: &str,
+        failed_repos: &HashSet<String>,
     ) {
         let removed: Vec<((String, u64), String)> = {
             let mut seen = self.seen_requested_prs.lock().unwrap_or_else(|e| e.into_inner());
@@ -371,6 +377,10 @@ impl GithubReviewPoller {
 
         let mut keep_alive: Vec<((String, u64), String)> = Vec::new();
         for ((repo_url, pr_number), tracked_sha) in removed {
+            if failed_repos.contains(&repo_url.to_ascii_lowercase()) {
+                keep_alive.push(((repo_url, pr_number), tracked_sha));
+                continue;
+            }
             let mut open_pr = self
                 .pulls_by_repo
                 .read()
@@ -406,7 +416,7 @@ impl GithubReviewPoller {
             }
 
             if let Some(ref pr) = open_pr {
-                let Ok(reviews) = fetch_pr_reviews_with_cache(
+                let Ok(reviews) = fetch_pr_reviews_strict(
                     &self.api,
                     &self.reviews_cache,
                     &repo_url,

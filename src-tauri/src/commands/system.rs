@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, State};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
 
 use crate::herdr::types::{HerdrHealth, StateBatchPayload, TemplateInfo, TemplatesResult};
 use crate::store::projects::{AppSettings, PersistedBundle, PersistedUiState};
@@ -69,7 +69,8 @@ pub async fn save_settings(
     state: State<'_, AppState>,
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let prev_team = state.store.get_settings().await.team;
+    let prev_settings = state.store.get_settings().await;
+    let prev_team = prev_settings.team;
     let newly_enabled = crate::store::team_settings::apply_receiving_cutoff_transition(
         &prev_team,
         &mut settings.team,
@@ -78,6 +79,9 @@ pub async fn save_settings(
     let host_or_id_changed = prev_team.github_host_override.trim()
         != settings.team.github_host_override.trim()
         || prev_team.github_id_override.trim() != settings.team.github_id_override.trim();
+    let discovery_scope_changed = prev_team.watched_repo_urls != settings.team.watched_repo_urls
+        || prev_team.allow_repoless_auto_review != settings.team.allow_repoless_auto_review
+        || prev_settings.app_mode != settings.app_mode;
     let resumed_or_cap_increased = newly_enabled
         || (prev_team.auto_review_paused && !settings.team.auto_review_paused)
         || settings.team.global_max_auto_review_workers > prev_team.global_max_auto_review_workers
@@ -90,11 +94,18 @@ pub async fn save_settings(
         state.symbol_index.clear_cache(false).await;
     }
     if host_or_id_changed {
-        state.team_poller.reset_identity_and_discovery_caches().await;
+        state
+            .team_poller
+            .reset_identity_and_discovery_caches(Some(&saved.team.github_id_override))
+            .await;
+        let snap = state.team_poller.snapshot().await;
+        let _ = app.emit_to("main", "jjdr:team-state-changed", &snap);
+    } else if discovery_scope_changed {
+        state.team_poller.reset_manual_sync_cooldowns();
     }
-    state
-        .team_poller
-        .notify_wakeup(newly_enabled || host_or_id_changed);
+    state.team_poller.notify_wakeup(
+        newly_enabled || host_or_id_changed || discovery_scope_changed || resumed_or_cap_increased,
+    );
     if saved.team.enabled && !saved.team.auto_review_paused && resumed_or_cap_increased {
         state.auto_review.trigger_dispatch_next_queued(&app);
     }

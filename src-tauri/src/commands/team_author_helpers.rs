@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
-use crate::team::author::{assign_pr_reviewers_via_gh, PrReviewCandidate};
+use crate::team::author::PrReviewCandidate;
 use crate::team::diagnostics::TeamDiagnosticLog;
 use crate::team::duplicate_guard::{partition_reviewers_for_request, DuplicateRequestPartition};
 use crate::team::github_api::{
@@ -26,6 +26,10 @@ pub struct RerequestTeamReviewResult {
     pub reviewers_sent: Vec<String>,
     #[serde(default)]
     pub skipped_reviewers: Vec<String>,
+    #[serde(default)]
+    pub failed_reviewers: Vec<String>,
+    #[serde(default)]
+    pub warning: Option<String>,
     #[serde(default)]
     pub head_sha_short: String,
 }
@@ -190,16 +194,47 @@ pub(crate) fn compute_latest_reviewer_activity_ms(
     latest_ms
 }
 
-/// Reject review requests against closed/merged PRs BEFORE mutating the PR body marker.
-pub(crate) fn ensure_pr_is_open(pr_detail: &GhRestPull, pr_number: u64) -> Result<(), String> {
-    let state = pr_detail.state.trim();
-    if !state.is_empty() && !state.eq_ignore_ascii_case("open") {
-        return Err(format!(
-            "PR #{} is already {} and cannot receive new review requests",
-            pr_number, state
-        ));
+pub(crate) use crate::team::author_assign::ensure_pr_is_open;
+
+/// Fetch my open PRs across candidate remotes for a local project (with fork upstream fallback).
+pub(crate) async fn fetch_my_open_prs_for_local_project(
+    repo_path: &str,
+    my_github_id: Option<&str>,
+) -> Result<Vec<crate::team::author::MyOpenPrItem>, String> {
+    let candidate_repos = crate::team::remotes::resolve_author_candidate_repos(
+        Path::new(repo_path),
+        None,
+        my_github_id,
+    )
+    .await;
+    if candidate_repos.is_empty() {
+        return Err("git remote is not configured for this project".to_string());
     }
-    Ok(())
+    let mut items = Vec::new();
+    let mut succeeded = false;
+    let mut last_err = String::new();
+    for cand in &candidate_repos {
+        match crate::team::author::list_my_open_prs_via_gh(repo_path, cand).await {
+            Ok(list) => {
+                succeeded = true;
+                if !list.is_empty() {
+                    items = list;
+                    break;
+                }
+            }
+            Err(err) => {
+                last_err = err;
+            }
+        }
+    }
+    if !succeeded {
+        return Err(if last_err.is_empty() {
+            "gh pr list failed".to_string()
+        } else {
+            last_err
+        });
+    }
+    Ok(items)
 }
 
 /// Compute the effective marker request timestamp (ms) using GitHub-server-aligned time
@@ -225,35 +260,90 @@ pub(crate) fn compute_effective_request_ts(
         })
 }
 
-/// Assign PR reviewers via REST API with optional `gh pr edit` fallback.
-/// If assignment still fails after the PR body marker was already written, perform a
-/// best-effort rollback of the PR body to `original_body` so phantom markers are not left behind.
-pub(crate) async fn assign_reviewers_with_rollback(
+/// Remove a reviewer from GitHub requested_reviewers and strip them from the PR body jjdr marker
+/// (with 1 automatic retry on transient body-update failures so phantom reviewers don't reappear).
+pub(crate) async fn cancel_pr_review_on_github(
     api: &GithubApiClient,
     norm_repo: &str,
     pr_number: u64,
-    reviewers: &[String],
-    original_body: &str,
-    fallback_repo_path: Option<&str>,
-) -> Result<(), String> {
-    let assign_res = match api.request_pr_reviewers(norm_repo, pr_number, reviewers).await {
-        Ok(()) => Ok(()),
-        Err(api_err) => match fallback_repo_path.filter(|p| !p.trim().is_empty()) {
-            Some(repo_path) => {
-                match assign_pr_reviewers_via_gh(repo_path, norm_repo, pr_number, reviewers).await {
-                    Ok(()) => Ok(()),
-                    Err(gh_err) => Err(format!("{} (gh fallback: {})", api_err, gh_err)),
-                }
-            }
-            None => Err(api_err),
-        },
-    };
-
-    if let Err(err) = assign_res {
-        let _ = api.update_pr_body(norm_repo, pr_number, original_body).await;
-        return Err(err);
+    reviewer: &str,
+) -> Result<Option<String>, String> {
+    api.remove_pr_reviewers(norm_repo, pr_number, std::slice::from_ref(&reviewer.to_string()))
+        .await?;
+    let current_body = api
+        .fetch_pr_body(norm_repo, pr_number)
+        .await
+        .map_err(|e| format!("GitHub 리뷰어 제거는 완료되었으나 PR 본문 조회에 실패했습니다: {}", e))?;
+    let next_body = crate::team::marker::remove_reviewer_from_jjdr_marker(
+        &current_body,
+        reviewer,
+        api.estimated_server_now_ms(),
+    );
+    if next_body == current_body {
+        return Ok(None);
     }
-    Ok(())
+    if let Err(err1) = api.update_pr_body(norm_repo, pr_number, &next_body).await {
+        api.update_pr_body(norm_repo, pr_number, &next_body)
+            .await
+            .map_err(|err2| {
+                format!(
+                    "GitHub 리뷰어 제거 후 PR 본문 마커 정리에 실패했습니다 ({}; retry: {}). 잠시 후 다시 시도해 주세요.",
+                    err1, err2
+                )
+            })?;
+    }
+    Ok(Some(next_body))
+}
+
+/// REST API fallback when local `gh pr view` fails (e.g. local project directory moved or deleted).
+pub(crate) async fn inspect_pr_remote_fallback_for_project(
+    api: &GithubApiClient,
+    candidate_repos: &[String],
+    pr_number: u64,
+    project_id: &str,
+    project_name: &str,
+    effective_worktree_path: &str,
+    my_github_id: Option<&str>,
+    prompted_prs: &std::sync::Mutex<crate::team::author::PromptedPrStore>,
+    manual: bool,
+) -> Option<PrReviewCandidate> {
+    for cand in candidate_repos {
+        if let Ok(mut remote) = inspect_remote_pr_for_review_request(api, cand, pr_number).await {
+            let details = crate::team::author::AuthorPrDetails {
+                pr_number: remote.pr_number,
+                pr_url: remote.pr_url.clone(),
+                pr_title: remote.pr_title.clone(),
+                state: "OPEN".to_string(),
+                is_draft: remote.is_draft,
+                created_at_ms: remote.created_at_ms,
+                base_branch: remote.base_branch.clone(),
+                head_branch: remote.head_branch.clone(),
+                head_sha: remote.head_sha.clone(),
+                author_id: remote.author_id.clone(),
+                already_requested_reviewers: remote.already_requested_reviewers.clone(),
+            };
+            let key = crate::team::author::make_prompted_pr_key(
+                &remote.repo_url,
+                details.pr_number,
+                &details.head_sha,
+            );
+            let already_prompted = prompted_prs.lock().map(|g| g.has(&key)).unwrap_or(false);
+            let eval = crate::team::author::evaluate_track_b_candidate(
+                &details,
+                my_github_id,
+                api.estimated_server_now_ms(),
+                already_prompted,
+                manual,
+            );
+            remote.project_id = project_id.to_string();
+            remote.project_name = project_name.to_string();
+            remote.worktree_path = effective_worktree_path.to_string();
+            remote.eligible_for_auto_prompt = eval.eligible;
+            remote.skip_reason = eval.skip_reason;
+            return Some(remote);
+        }
+    }
+    None
 }
 
 /// Apply an optimistic PR body, updated timestamp, and pending `requested_reviewers` onto a

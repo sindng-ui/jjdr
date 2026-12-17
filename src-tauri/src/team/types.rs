@@ -282,6 +282,17 @@ pub struct TeamStatusSnapshot {
     pub last_error: Option<String>,
 }
 
+/// Pre-flight check result for an AI CLI binary configured in 3-Tier auto-review routing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliPreflightCheck {
+    /// `"high" | "medium" | "low"`
+    pub tier: String,
+    pub agent: String,
+    pub available: bool,
+    #[serde(default)]
+    pub detail: Option<String>,
+}
+
 /// Result returned by `[Test Connection]` in Team Orchestration settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GithubTestResult {
@@ -292,6 +303,15 @@ pub struct GithubTestResult {
     pub watched_repos_count: usize,
     pub rate_limit_remaining: Option<u32>,
     pub error: Option<String>,
+    /// GitHub server clock minus local PC clock in whole seconds (positive = local PC is slower).
+    #[serde(default)]
+    pub server_clock_skew_secs: Option<i64>,
+    /// Availability of the configured High/Medium/Low auto-review AI CLI binaries on PATH.
+    #[serde(default)]
+    pub cli_checks: Vec<CliPreflightCheck>,
+    /// Count of managed Zero-Project bare repo caches missing an `origin` remote.
+    #[serde(default)]
+    pub repoless_cache_origin_issues: usize,
 }
 
 #[cfg(test)]

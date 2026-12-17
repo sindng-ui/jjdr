@@ -18,9 +18,10 @@ use crate::team::comment_footer::{
 };
 #[cfg(not(test))]
 use crate::team::completion::{
-    classify_terminal_outcome, compute_idle_gh_backoff_secs, find_latest_gh_issue_comment_evidence,
-    find_latest_gh_review_evidence, has_pending_draft_review, TerminalCompletionOutcome,
-    MIN_LIVE_DONE_AGE_MS, ZOMBIE_MISSING_TERMINAL_SECS,
+    classify_terminal_outcome_with_draft, compute_idle_gh_backoff_secs,
+    find_latest_gh_issue_comment_evidence_excluding, find_latest_gh_review_evidence_excluding,
+    has_pending_draft_review, TerminalCompletionOutcome, MIN_LIVE_DONE_AGE_MS,
+    ZOMBIE_MISSING_TERMINAL_SECS,
 };
 #[cfg(not(test))]
 use crate::team::github_api::{parse_rfc3339_ms, EtagFetch};
@@ -385,7 +386,7 @@ impl AutoReviewOrchestrator {
                 map.remove(&job.request_id);
             }
 
-            match classify_terminal_outcome(
+            match classify_terminal_outcome_with_draft(
                 is_finished,
                 term.exit_code,
                 term.signal,
@@ -395,6 +396,7 @@ impl AutoReviewOrchestrator {
                 elapsed_ms,
                 report_ok,
                 gh_ok,
+                probe.has_pending_draft,
             ) {
                 TerminalCompletionOutcome::StillRunning => {}
                 TerminalCompletionOutcome::VerifiedComplete {
@@ -461,7 +463,7 @@ impl AutoReviewOrchestrator {
                         .ok()
                         .and_then(|map| map.get(&job.request_id).copied())
                         .unwrap_or(0);
-                    if !is_finished && has_local_report && nudge_count == 0 {
+                    if !is_finished && (has_local_report || probe.has_pending_draft) && nudge_count == 0 {
                         if let Ok(mut map) = self.comment_nudge_attempts.lock() {
                             if map.len() >= 128 && !map.contains_key(&job.request_id) {
                                 map.clear();
@@ -476,10 +478,17 @@ impl AutoReviewOrchestrator {
                             .as_deref()
                             .unwrap_or(".jjdr-review/report.md");
                         let nudge_prompt = if probe.has_pending_draft {
-                            format!(
-                                "PR #{}에 미제출(PENDING) 드래프트 리뷰가 남아있습니다. 작성된 리뷰({})를 지금 GitHub PR #{}에 최종 Submit(등록)해 주세요.",
-                                job.pr_number, report_hint, job.pr_number
-                            )
+                            if has_local_report {
+                                format!(
+                                    "PR #{}에 미제출(PENDING) 드래프트 리뷰가 남아있습니다. 작성된 리뷰({})를 지금 GitHub PR #{}에 최종 Submit(등록)해 주세요.",
+                                    job.pr_number, report_hint, job.pr_number
+                                )
+                            } else {
+                                format!(
+                                    "PR #{}에 미제출(PENDING) 드래프트 리뷰가 남아있습니다. 현재 작성된 GitHub PR #{} 드래프트 리뷰를 지금 즉시 최종 Submit(등록)해 주세요.",
+                                    job.pr_number, job.pr_number
+                                )
+                            }
                         } else {
                             format!(
                                 "로컬 리뷰 리포트({})는 작성되었지만 GitHub PR #{}에 아직 리뷰 코멘트가 등록되지 않았습니다. 작성된 리뷰 내용을 지금 GitHub PR #{}에 등록해 주세요.",
@@ -597,7 +606,7 @@ impl AutoReviewOrchestrator {
             }
         }
 
-        if !team.auto_review_paused {
+        {
             let now_ms = Utc::now().timestamp_millis();
             let has_due_queued = self
                 .jobs
@@ -605,6 +614,7 @@ impl AutoReviewOrchestrator {
                 .map(|g| {
                     g.jobs().iter().any(|j| {
                         j.phase == AutoReviewJobPhase::Queued
+                            && (!team.auto_review_paused || j.user_triggered)
                             && j.next_retry_ms.map(|due| now_ms >= due).unwrap_or(true)
                     })
                 })
@@ -623,9 +633,8 @@ impl AutoReviewOrchestrator {
         let Some(my_id) = self.resolve_effective_github_id(team).await else {
             return Err("GitHub ID not resolved".to_string());
         };
-        let since_ms = job
-            .created_ms
-            .saturating_add(self.api.server_clock_offset_ms());
+        let anchor_local_ms = job.review_started_ms.unwrap_or(job.created_ms);
+        let since_ms = anchor_local_ms.saturating_add(self.api.server_clock_offset_ms());
         let mut has_pending_draft = false;
         let mut reviews_err: Option<String> = None;
 
@@ -636,9 +645,13 @@ impl AutoReviewOrchestrator {
         {
             Ok(EtagFetch::Modified(reviews)) => {
                 has_pending_draft = has_pending_draft_review(&reviews, &my_id);
-                if let Some(rev) =
-                    find_latest_gh_review_evidence(&reviews, &my_id, &job.head_sha, since_ms)
-                {
+                if let Some(rev) = find_latest_gh_review_evidence_excluding(
+                    &reviews,
+                    &my_id,
+                    &job.head_sha,
+                    since_ms,
+                    &job.baseline_review_ids,
+                ) {
                     return Ok(GhEvidenceProbe {
                         matched: Some(MatchedGhEvidence::Review {
                             id: rev.id,
@@ -672,8 +685,12 @@ impl AutoReviewOrchestrator {
 
         match comments_res {
             Ok(comments) => {
-                if let Some(cmt) = find_latest_gh_issue_comment_evidence(&comments, &my_id, since_ms)
-                {
+                if let Some(cmt) = find_latest_gh_issue_comment_evidence_excluding(
+                    &comments,
+                    &my_id,
+                    since_ms,
+                    &job.baseline_comment_ids,
+                ) {
                     return Ok(GhEvidenceProbe {
                         matched: Some(MatchedGhEvidence::IssueComment {
                             id: cmt.id,
@@ -704,7 +721,7 @@ impl AutoReviewOrchestrator {
         }
     }
 
-    async fn attach_duration_footer_best_effort(
+    pub(crate) async fn attach_duration_footer_best_effort(
         &self,
         job: &AutoReviewJob,
         duration_ms: i64,
@@ -787,10 +804,12 @@ impl AutoReviewOrchestrator {
 
         let now_ms = Utc::now().timestamp_millis();
         let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
+        let clock_offset = self.api.server_clock_offset_ms();
         let end_ms = matched_gh
             .as_ref()
             .and_then(MatchedGhEvidence::timestamp_ms)
-            .filter(|&ts| ts >= start_ms)
+            .map(|server_ts| server_ts.saturating_sub(clock_offset))
+            .filter(|&local_ts| local_ts >= start_ms)
             .unwrap_or(now_ms);
         let duration_ms = (end_ms - start_ms).max(1_000);
 

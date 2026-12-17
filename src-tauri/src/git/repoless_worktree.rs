@@ -200,6 +200,43 @@ async fn run_git_with_ephemeral_auth(
 /// - `"gh_only"`: creates a lightweight directory (`.jjdr-review/`) with zero git clone.
 /// - `"shallow_clone"` (default): fetches PR commit (`--depth=1`) into a managed bare cache under
 ///   `%APPDATA%/jjdr/review_repos` and checks out a detached worktree under `review_worktrees`.
+/// Ensure the managed bare repository has an `origin` remote pointing at the token-free HTTPS URL
+/// so `gh pr diff` / `gh pr view` / `gh pr review` inside detached worktrees always resolve the repo.
+pub(crate) async fn ensure_bare_origin_remote(
+    bare_dir: &Path,
+    clone_url: &str,
+) -> Result<(), String> {
+    match run_git(bare_dir, &["remote", "get-url", "origin"]).await {
+        Ok(existing) => {
+            if existing.trim() != clone_url {
+                run_git(bare_dir, &["remote", "set-url", "origin", clone_url]).await?;
+            }
+            Ok(())
+        }
+        Err(_) => {
+            run_git(bare_dir, &["remote", "add", "origin", clone_url]).await?;
+            Ok(())
+        }
+    }
+}
+
+/// Count managed bare repos under `%APPDATA%/jjdr/review_repos` whose git config lacks an `origin` remote.
+/// Pure file read (no git process spawn) for fast pre-flight diagnostics.
+pub fn count_repoless_repos_missing_origin(config_dir: &Path) -> usize {
+    let repos_root = review_repos_root(config_dir);
+    if !repos_root.exists() {
+        return 0;
+    }
+    collect_managed_bare_repos(&repos_root)
+        .into_iter()
+        .filter(|bare| {
+            std::fs::read_to_string(bare.join("config"))
+                .map(|cfg| !cfg.contains("[remote \"origin\"]"))
+                .unwrap_or(true)
+        })
+        .count()
+}
+
 pub async fn create_repoless_pr_workspace(
     config_dir: &Path,
     norm_repo_url: &str,
@@ -244,6 +281,7 @@ pub async fn create_repoless_pr_workspace(
             .map_err(|e| format!("Failed to create managed bare repo dir: {}", e))?;
         run_git(&bare_dir, &["init", "--bare"]).await?;
     }
+    ensure_bare_origin_remote(&bare_dir, &clone_url).await?;
 
     let target_dir = resolve_non_colliding_repoless_dir(
         config_dir,

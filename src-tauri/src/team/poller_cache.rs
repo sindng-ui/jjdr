@@ -108,6 +108,21 @@ pub fn clear_etags_for_evicted_issue_comments(api: &GithubApiClient, evicted: &[
     }
 }
 
+/// Decide whether a `/reviews` fetch error may fall back to cached reviews (`allow_stale_on_error`)
+/// or must propagate `Err` (strict mode for cancellation & incoming review safety paths).
+pub fn resolve_pr_reviews_fetch_error(
+    allow_stale_on_error: bool,
+    cached: Option<Vec<GhRestReview>>,
+    err: String,
+) -> Result<Vec<GhRestReview>, String> {
+    if allow_stale_on_error {
+        if let Some(list) = cached {
+            return Ok(list);
+        }
+    }
+    Err(err)
+}
+
 /// Fetch PR reviews with synchronized ETag + LRU cache.
 /// Returns `Err` on network/HTTP failures (when no cached entry exists) so callers never mistake
 /// a transient API failure for an empty review list.
@@ -117,6 +132,30 @@ pub async fn fetch_pr_reviews_with_cache(
     cache: &RwLock<PrReviewCache>,
     repo_url: &str,
     pr_number: u64,
+) -> Result<Vec<GhRestReview>, String> {
+    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, true).await
+}
+
+/// Strict variant that NEVER returns stale cached reviews on transient API/rate-limit errors.
+/// Must be used for cancellation reconciliation and incoming review gating so an error never
+/// masquerades as stale `vec![]`.
+#[cfg(not(test))]
+pub async fn fetch_pr_reviews_strict(
+    api: &GithubApiClient,
+    cache: &RwLock<PrReviewCache>,
+    repo_url: &str,
+    pr_number: u64,
+) -> Result<Vec<GhRestReview>, String> {
+    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, false).await
+}
+
+#[cfg(not(test))]
+async fn fetch_pr_reviews_with_cache_mode(
+    api: &GithubApiClient,
+    cache: &RwLock<PrReviewCache>,
+    repo_url: &str,
+    pr_number: u64,
+    allow_stale_on_error: bool,
 ) -> Result<Vec<GhRestReview>, String> {
     let key = (repo_url.to_ascii_lowercase(), pr_number);
     // Bypass page-1 ETag for large PRs (>= 100 cached reviews) via read lock with 0-clone len_of()
@@ -161,12 +200,12 @@ pub async fn fetch_pr_reviews_with_cache(
             }
         }
         Err(err) => {
-            // Fall back to previously cached reviews if available, else propagate error safely
-            if let Some(cached) = cache.write().await.get(&key) {
-                Ok(cached)
+            let cached = if allow_stale_on_error {
+                cache.write().await.get(&key)
             } else {
-                Err(err)
-            }
+                None
+            };
+            resolve_pr_reviews_fetch_error(allow_stale_on_error, cached, err)
         }
     }
 }

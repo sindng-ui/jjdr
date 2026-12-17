@@ -10,6 +10,7 @@ use crate::git::repoless_worktree::{
 
 use crate::team::diagnostics::TeamDiagnosticEvent;
 use crate::team::jobs::AutoReviewJob;
+use crate::team::preflight::enrich_github_test_with_preflight;
 use crate::team::reviewers::{list_assignable_repo_reviewers, search_github_reviewers_for_repo};
 use crate::team::types::{
     normalize_github_id, normalize_repo_url, GithubReviewerCandidate, GithubTestResult,
@@ -40,10 +41,27 @@ pub async fn test_github_auto_review_connection(
     state: State<'_, AppState>,
     host_override: Option<String>,
 ) -> Result<GithubTestResult, String> {
-    Ok(state
+    let mut res = state
         .team_poller
         .test_github_connection_with_host(&state.store, host_override.as_deref())
-        .await)
+        .await;
+    let team = state.store.get_settings().await.team;
+    let default_proj_agent = state
+        .store
+        .list_projects()
+        .await
+        .into_iter()
+        .find(|p| !p.default_agent.trim().is_empty())
+        .map(|p| p.default_agent);
+    enrich_github_test_with_preflight(
+        &mut res,
+        &team,
+        default_proj_agent.as_deref(),
+        state.team_poller.api(),
+        state.store.local_dir(),
+    )
+    .await;
+    Ok(res)
 }
 
 #[tauri::command]
@@ -85,6 +103,7 @@ pub async fn list_repo_reviewers(
     repo_url: String,
     already_requested: Option<Vec<String>>,
     force_refresh: Option<bool>,
+    pr_author_id: Option<String>,
 ) -> Result<Vec<GithubReviewerCandidate>, String> {
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
@@ -94,6 +113,7 @@ pub async fn list_repo_reviewers(
         state.team_poller.api(),
         &norm_repo,
         my_id.as_deref(),
+        pr_author_id.as_deref(),
         &already,
         force_refresh.unwrap_or(false),
     )
@@ -106,6 +126,7 @@ pub async fn search_github_reviewers(
     repo_url: String,
     query: String,
     already_requested: Option<Vec<String>>,
+    pr_author_id: Option<String>,
 ) -> Result<Vec<GithubReviewerCandidate>, String> {
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
@@ -116,6 +137,7 @@ pub async fn search_github_reviewers(
         &norm_repo,
         &query,
         my_id.as_deref(),
+        pr_author_id.as_deref(),
         &already,
     )
     .await
@@ -175,12 +197,12 @@ pub async fn rerun_auto_review_as_rereview(
 }
 
 pub(crate) async fn resolve_my_github_id(state: &State<'_, AppState>) -> Option<String> {
-    let snap = state.team_poller.snapshot().await;
-    if let Some(id) = snap.github_id.and_then(|s| normalize_github_id(&s)) {
-        return Some(id);
-    }
     let team = state.store.get_settings().await.team;
     if let Some(id) = normalize_github_id(&team.github_id_override) {
+        return Some(id);
+    }
+    let snap = state.team_poller.snapshot().await;
+    if let Some(id) = snap.github_id.and_then(|s| normalize_github_id(&s)) {
         return Some(id);
     }
     state

@@ -53,6 +53,8 @@ impl AutoReviewOrchestrator {
             warn!("herdr-core still disconnected after 20s startup grace; deferring destructive live-session recovery");
         }
 
+        let team_cfg_boot = self.store.get_settings().await.team;
+        let can_auto_resume = team_cfg_boot.enabled && !team_cfg_boot.auto_review_paused;
         let jobs_snapshot = self.list_jobs();
         let live_addrs: HashSet<String> = {
             let map = self.hub.terminals.read().await;
@@ -131,14 +133,24 @@ impl AutoReviewOrchestrator {
                     let team_cfg = self.store.get_settings().await.team;
                     match self.check_github_review_evidence(job, &team_cfg).await {
                         Ok(probe) if probe.matched.is_some() => {
+                            let now_ms = Utc::now().timestamp_millis();
+                            let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
+                            let duration_ms = (now_ms - start_ms).max(1_000);
                             let mut done_job = job.clone();
                             done_job.phase = AutoReviewJobPhase::ReadyForAck;
                             done_job.review_verified = Some(true);
                             done_job.completion_evidence = Some("gh_and_md".to_string());
-                            done_job.updated_ms = Utc::now().timestamp_millis();
+                            done_job.review_duration_ms = Some(duration_ms);
+                            done_job.updated_ms = now_ms;
                             if let Ok(mut g) = self.jobs.lock() {
-                                g.upsert(done_job);
+                                g.upsert(done_job.clone());
                             }
+                            self.attach_duration_footer_best_effort(
+                                &done_job,
+                                duration_ms,
+                                probe.matched,
+                            )
+                            .await;
                         }
                         Ok(probe) => {
                             let mut msg = "재부팅 복구 확인 결과 로컬 리포트는 있으나 GitHub PR 코멘트가 등록되지 않았습니다.".to_string();
@@ -153,7 +165,44 @@ impl AutoReviewOrchestrator {
                     }
                 }
                 StartupReconcileAction::ResumeReview => {
-                    if !herdr_connected {
+                    // Before re-launching (especially `gh_only` where report_non_empty is false),
+                    // check GitHub evidence to avoid posting a duplicate review comment after crash.
+                    if let Ok(probe) = self.check_github_review_evidence(job, &team_cfg_boot).await {
+                        if probe.matched.is_some() {
+                            let now_ms = Utc::now().timestamp_millis();
+                            let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
+                            let duration_ms = (now_ms - start_ms).max(1_000);
+                            let mut done_job = job.clone();
+                            done_job.phase = AutoReviewJobPhase::ReadyForAck;
+                            done_job.review_verified = Some(true);
+                            done_job.completion_evidence = Some("gh_only".to_string());
+                            done_job.review_duration_ms = Some(duration_ms);
+                            done_job.updated_ms = now_ms;
+                            if let Ok(mut g) = self.jobs.lock() {
+                                g.upsert(done_job.clone());
+                            }
+                            self.attach_duration_footer_best_effort(
+                                &done_job,
+                                duration_ms,
+                                probe.matched,
+                            )
+                            .await;
+                            if team_cfg_boot.ack_teardown_mode == "immediate" {
+                                let _ = self.ack_job(app, &done_job.request_id).await;
+                            }
+                            continue;
+                        }
+                    }
+                    if !herdr_connected || (!can_auto_resume && !job.user_triggered) {
+                        if !can_auto_resume && !job.user_triggered {
+                            let mut paused_job = job.clone();
+                            paused_job.phase = AutoReviewJobPhase::Queued;
+                            paused_job.terminal_address = None;
+                            paused_job.updated_ms = Utc::now().timestamp_millis();
+                            if let Ok(mut g) = self.jobs.lock() {
+                                g.upsert(paused_job);
+                            }
+                        }
                         continue;
                     }
                     let mut resumed = job.clone();
@@ -171,7 +220,43 @@ impl AutoReviewOrchestrator {
                     .await;
                 }
                 StartupReconcileAction::RecreateAndStart => {
-                    if !herdr_connected {
+                    if let Ok(probe) = self.check_github_review_evidence(job, &team_cfg_boot).await {
+                        if probe.matched.is_some() {
+                            let now_ms = Utc::now().timestamp_millis();
+                            let start_ms = job.review_started_ms.unwrap_or(job.created_ms);
+                            let duration_ms = (now_ms - start_ms).max(1_000);
+                            let mut done_job = job.clone();
+                            done_job.phase = AutoReviewJobPhase::ReadyForAck;
+                            done_job.review_verified = Some(true);
+                            done_job.completion_evidence = Some("gh_only".to_string());
+                            done_job.review_duration_ms = Some(duration_ms);
+                            done_job.updated_ms = now_ms;
+                            if let Ok(mut g) = self.jobs.lock() {
+                                g.upsert(done_job.clone());
+                            }
+                            self.attach_duration_footer_best_effort(
+                                &done_job,
+                                duration_ms,
+                                probe.matched,
+                            )
+                            .await;
+                            if team_cfg_boot.ack_teardown_mode == "immediate" {
+                                let _ = self.ack_job(app, &done_job.request_id).await;
+                            }
+                            continue;
+                        }
+                    }
+                    if !herdr_connected || (!can_auto_resume && !job.user_triggered) {
+                        if !can_auto_resume && !job.user_triggered {
+                            let mut paused_job = job.clone();
+                            paused_job.phase = AutoReviewJobPhase::Queued;
+                            paused_job.worktree_path = None;
+                            paused_job.terminal_address = None;
+                            paused_job.updated_ms = Utc::now().timestamp_millis();
+                            if let Ok(mut g) = self.jobs.lock() {
+                                g.upsert(paused_job);
+                            }
+                        }
                         continue;
                     }
                     if let Some(ref wt) = job.worktree_path {

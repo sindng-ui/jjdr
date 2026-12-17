@@ -245,6 +245,9 @@ impl GithubApiClient {
                     watched_repos_count,
                     rate_limit_remaining: rl.remaining,
                     error: None,
+                    server_clock_skew_secs: None,
+                    cli_checks: Vec::new(),
+                    repoless_cache_origin_issues: 0,
                 }
             }
             Ok(EtagFetch::NotModified) => {
@@ -257,6 +260,9 @@ impl GithubApiClient {
                     watched_repos_count,
                     rate_limit_remaining: rl.remaining,
                     error: None,
+                    server_clock_skew_secs: None,
+                    cli_checks: Vec::new(),
+                    repoless_cache_origin_issues: 0,
                 }
             }
             Err(err) => GithubTestResult {
@@ -267,6 +273,9 @@ impl GithubApiClient {
                 watched_repos_count,
                 rate_limit_remaining: self.rate_limit_info().remaining,
                 error: Some(err),
+                server_clock_skew_secs: None,
+                cli_checks: Vec::new(),
+                repoless_cache_origin_issues: 0,
             },
         }
     }

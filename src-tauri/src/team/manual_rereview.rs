@@ -270,7 +270,7 @@ impl AutoReviewOrchestrator {
             is_rereview: plan.is_rereview,
             review_round: plan.review_round,
             previous_reviewed_sha: plan.previous_reviewed_sha,
-            requested_at_ms: now,
+            requested_at_ms: api.estimated_server_now_ms(),
             review_verified: None,
             completion_evidence: None,
             requested_tier: base_job.requested_tier,
@@ -281,6 +281,9 @@ impl AutoReviewOrchestrator {
             cleanup_worktree_path: None,
             retry_count: 0,
             next_retry_ms: None,
+            baseline_review_ids: Vec::new(),
+            baseline_comment_ids: Vec::new(),
+            user_triggered: true,
         };
 
         let claimed_job = {
@@ -387,6 +390,9 @@ mod tests {
             cleanup_worktree_path: None,
             retry_count: 0,
             next_retry_ms: None,
+            baseline_review_ids: Vec::new(),
+            baseline_comment_ids: Vec::new(),
+            user_triggered: false,
         }
     }
 

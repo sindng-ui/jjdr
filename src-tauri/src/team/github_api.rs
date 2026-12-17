@@ -116,7 +116,7 @@ impl GithubApiClient {
             remaining,
             reset_secs,
             body,
-            Utc::now().timestamp_millis(),
+            self.estimated_server_now_ms(),
             is_search,
         ) {
             self.record_rate_limit_block(decision.blocked_until_ms, decision.is_search);
@@ -126,20 +126,20 @@ impl GithubApiClient {
         }
     }
 
-    /// Returns the active primary API circuit-breaker deadline (epoch ms) if blocked right now.
+    /// Returns the active primary API circuit-breaker deadline (server epoch ms) if blocked right now.
     pub fn is_rate_limited_now(&self) -> Option<i64> {
         let until = self.rate_limit_blocked_until_ms.load(Ordering::Relaxed);
-        if until > Utc::now().timestamp_millis() {
+        if until > self.estimated_server_now_ms() {
             Some(until)
         } else {
             None
         }
     }
 
-    /// Returns the active `/search/*` circuit-breaker deadline (epoch ms) if blocked right now.
+    /// Returns the active `/search/*` circuit-breaker deadline (server epoch ms) if blocked right now.
     pub fn is_search_rate_limited_now(&self) -> Option<i64> {
         let until = self.search_blocked_until_ms.load(Ordering::Relaxed);
-        if until > Utc::now().timestamp_millis() {
+        if until > self.estimated_server_now_ms() {
             Some(until)
         } else {
             None
@@ -288,7 +288,7 @@ impl GithubApiClient {
         use_etag: bool,
     ) -> Result<EtagFetch<T>, String> {
         let is_search = url.contains("/search/");
-        let now_ms = Utc::now().timestamp_millis();
+        let now_ms = self.estimated_server_now_ms();
         let active_block = if is_search {
             self.is_search_rate_limited_now()
                 .or_else(|| self.is_rate_limited_now())

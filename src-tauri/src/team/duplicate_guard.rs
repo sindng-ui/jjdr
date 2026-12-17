@@ -174,7 +174,7 @@ pub fn has_reviewer_completed_sha_for_tier(
                     continue;
                 }
                 let body = cmt.body.as_deref().unwrap_or("");
-                if body.trim().is_empty() || !tier_matches(body) {
+                if !is_substantive_legacy_review_comment(body) || !tier_matches(body) {
                     continue;
                 }
                 let ts = parse_rfc3339_ms(&cmt.created_at)
@@ -187,6 +187,41 @@ pub fn has_reviewer_completed_sha_for_tier(
         }
     }
 
+    false
+}
+
+fn is_substantive_legacy_review_comment(body: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains("<!-- jjdr:review-") {
+        return true;
+    }
+    let char_len = trimmed.chars().count();
+    if char_len >= 120 {
+        return true;
+    }
+    if trimmed.contains("\n## ")
+        || trimmed.starts_with("## ")
+        || trimmed.contains("\n### ")
+        || trimmed.starts_with("### ")
+        || trimmed.contains("```")
+    {
+        return true;
+    }
+    if char_len >= 30 {
+        let low = trimmed.to_ascii_lowercase();
+        if low.contains("review")
+            || low.contains("lgtm")
+            || low.contains("approve")
+            || trimmed.contains("리뷰")
+            || trimmed.contains("승인")
+            || trimmed.contains("수정 요청")
+        {
+            return true;
+        }
+    }
     false
 }
 

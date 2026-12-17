@@ -303,6 +303,9 @@ pub async fn resolve_fork_parent_cached(repo_path: &Path, origin_norm: &str) -> 
     let repo_arg = format_gh_repo_arg(origin_norm)?;
 
     let mut cmd = Command::new("gh");
+    cmd.kill_on_drop(true);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.env("GH_PROMPT_DISABLED", "1");
     cmd.current_dir(repo_path);
     cmd.args(["repo", "view", &repo_arg, "--json", "parent"]);
     if !host.eq_ignore_ascii_case("github.com") {

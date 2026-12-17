@@ -21,7 +21,6 @@ import {
   openExternalUrl,
   openInExplorer,
   popoutExternalTerminal,
-  sendTerminalText,
 } from "../../services/tauriBridge";
 import { dispatchQuickReply } from "../../utils/quickReply";
 
@@ -114,7 +113,7 @@ export const ReviewTerminalInspector = React.memo(
       if (!addr || !job) return;
       const msg = `지금까지 분석한 리뷰 내용을 PR #${job.pr_number} (${job.pr_url})에 GitHub 코멘트로 즉시 등록하고, 마크다운 리포트를 저장해 주세요.`;
       try {
-        await sendTerminalText(addr, msg, true);
+        await dispatchQuickReply(addr, msg);
         showToast("GitHub 코멘트 등록 재촉 메시지 전송됨", "success", 1800);
       } catch (err) {
         showToast(`전송 실패: ${String(err)}`, "error");

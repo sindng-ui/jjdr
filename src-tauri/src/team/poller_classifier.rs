@@ -77,6 +77,26 @@ pub fn build_authored_review_entry_with_fallback_marker(
     issue_comments: &[GhRestIssueComment],
     fallback_marker: Option<&JjdrReviewMarker>,
 ) -> ReviewRequestWithAssignments {
+    build_authored_review_entry_with_fallback_marker_at(
+        repo_url,
+        pr,
+        reviews,
+        issue_comments,
+        fallback_marker,
+        Utc::now().timestamp_millis(),
+    )
+}
+
+/// Clock-aligned variant accepting GitHub-server-aligned `now_server_ms` so local clock skew
+/// never prematurely triggers the 180s unconfirmed-request warning.
+pub fn build_authored_review_entry_with_fallback_marker_at(
+    repo_url: &str,
+    pr: &GhRestPull,
+    reviews: &[GhRestReview],
+    issue_comments: &[GhRestIssueComment],
+    fallback_marker: Option<&JjdrReviewMarker>,
+    now_server_ms: i64,
+) -> ReviewRequestWithAssignments {
     let created_ms = parse_rfc3339_ms(&pr.created_at).unwrap_or_else(|| Utc::now().timestamp_millis());
     let updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(created_ms);
     let author_id = pr
@@ -354,7 +374,7 @@ pub fn build_authored_review_entry_with_fallback_marker(
                 let eff_sha = marker.effective_sha_for(&login);
                 let sticky_issue_comment = prev.is_issue_comment
                     && marker_ts > 0
-                    && prev.ts >= marker_ts
+                    && prev.ts >= marker_ts.saturating_sub(CLOCK_SKEW_GRACE_MS)
                     && (eff_sha.is_empty() || eff_sha.eq_ignore_ascii_case(&pr.head.sha));
                 if stale_pr_snapshot || sticky_issue_comment {
                     continue;
@@ -391,7 +411,7 @@ pub fn build_authored_review_entry_with_fallback_marker(
         //    - If absent from GitHub's `requested_reviewers`, `/reviews`, and `/issues/comments`,
         //      retain as `Requested` (attaching an informative tooltip hint after 180s or when
         //      restored via fallback metadata) so in-progress reviews never vanish from My Open PRs.
-        let now_ms = Utc::now().timestamp_millis();
+        let now_ms = now_server_ms;
         for raw_rev in &marker.reviewers {
             let Some(login) = normalize_github_id(raw_rev) else {
                 continue;

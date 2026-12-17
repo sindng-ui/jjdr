@@ -24,21 +24,11 @@ import type {
   TeamOrchestrationSettings,
 } from "../../../types/domain";
 import { TeamReviewSettingsBridgeCard } from "./TeamReviewSettingsBridgeCard";
+import { GithubPreflightResultBox } from "../../team/GithubPreflightResultBox";
 
 interface TeamOrchestrationSettingsTabProps {
   draft: AppSettings;
   onChangeDraft: (updater: (prev: AppSettings) => AppSettings) => void;
-}
-
-function isAuthTokenError(err?: string | null): boolean {
-  if (!err) return false;
-  const low = err.toLowerCase();
-  return (
-    low.includes("oauth") ||
-    low.includes("token") ||
-    low.includes("auth") ||
-    low.includes("login")
-  );
 }
 
 export const TeamOrchestrationSettingsTab = React.memo(
@@ -414,34 +404,10 @@ export const TeamOrchestrationSettingsTab = React.memo(
           </div>
 
           {testResult && (
-            <div
-              className="rounded-xl px-3 py-2 text-[11px] font-mono-code space-y-1"
-              style={{
-                background: testResult.ok
-                  ? "var(--ready-soft)"
-                  : "var(--action-soft)",
-                color: testResult.ok ? "var(--ready-fg)" : "var(--action-fg)",
-              }}
-            >
-              <div>
-                {testResult.ok
-                  ? `OK · @${testResult.github_id ?? "unknown"} (${testResult.api_host}) · ${testResult.latency_ms}ms · 감시 레포 ${testResult.watched_repos_count}개${
-                      testResult.rate_limit_remaining != null
-                        ? ` · RateLimit ${testResult.rate_limit_remaining}`
-                        : ""
-                    }`
-                  : `FAIL (${testResult.api_host ?? "unknown"}) · ${testResult.error}`}
-              </div>
-              {!testResult.ok && isAuthTokenError(testResult.error) && (
-                <div className="text-[10.5px] opacity-90">
-                  팁: 사내 GHE를 사용 중이라면 위 Host에{" "}
-                  <span className="underline">{suggestedHost}</span>를 입력하거나,
-                  터미널에서{" "}
-                  <code>gh auth login --hostname {suggestedHost}</code>를 실행해
-                  주세요.
-                </div>
-              )}
-            </div>
+            <GithubPreflightResultBox
+              result={testResult}
+              suggestedHost={suggestedHost}
+            />
           )}
         </div>
 

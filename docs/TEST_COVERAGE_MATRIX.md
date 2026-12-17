@@ -3,10 +3,10 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-18)**:
-> - `npm run test` (Vitest): **78 files / 377 passed**
+> - `npm run test` (Vitest): **79 files / 379 passed**
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **422 entries PASS**
-> - `cargo test` (Rust 백엔드): **297 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **425 entries PASS**
+> - `cargo test` (Rust 백엔드): **308 passed**
 
 ---
 
@@ -41,8 +41,8 @@
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,authored_tracker,github_api,rate_limit,remotes,types}::tests` | — | **Full** | ETag 유지 Sync·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
-| `S6-2` | Outgoing PR & 자동 재리뷰 · 중복 요청 방지 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `teamReviews.test.ts` | `team::{authored_tracker,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview}::tests` | — | **Full** | 1시간 지연 임계치·동일 커밋 중복 요청 차단(새 커밋/등급변경 허용)·Push 자동 재리뷰 |
-| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts` | `git::pr_worktree::tests`, `team::{orchestrator,monitor,retry,rate_limit,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer}::tests` | — | **Full** | 403/429 Rate Limit 백오프·동일 SHA+티어 중복 실행 차단·8s 유예 백오프·GH 코멘트 엄격 검증 |
+| `S6-2` | Outgoing PR & 자동 재리뷰 · 중복 요청 방지 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview,review_regression_tests}::tests` | — | **Full** | 1시간 지연 임계치·Draft 차단·PR 작성자 제외·422 부분 성공·동일 커밋 중복 요청 차단·Push 자동 재리뷰 |
+| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{orchestrator,monitor,retry,rate_limit,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | 시계 오차 보정·strict `/reviews`·재-리뷰 baseline ID 제외·403/429 Rate Limit 백오프·PENDING 드래프트 Nudge·Pre-flight 자가진단 |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
 | `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |

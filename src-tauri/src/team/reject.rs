@@ -479,11 +479,32 @@ pub fn assemble_auto_review_argv(
         }
         Some(opts) => {
             argv.extend(split_cli_option_tokens(opts));
+            // Preserve critical safety flags even when user customizes cli_options
+            if base_bin == "codex" && !argv.iter().any(|a| a == "--no-daemon") {
+                argv.push("--no-daemon".into());
+            }
             if let Some(p) = clean_prompt {
+                if base_bin == "agy"
+                    && !argv.iter().any(|a| a == "-i" || a == "--prompt-interactive")
+                {
+                    argv.push("-i".into());
+                }
                 argv.push(p);
             }
             argv
         }
+    }
+}
+
+/// Ensure `codex` CLI receives `--skip-git-repo-check` when running inside a non-git `gh_only` directory.
+pub fn ensure_non_git_workspace_cli_flags(argv: &mut Vec<String>) {
+    let base_bin = argv
+        .first()
+        .map(|a| normalize_agent_base_bin(a))
+        .unwrap_or_default();
+    if base_bin == "codex" && !argv.iter().any(|a| a == "--skip-git-repo-check") {
+        let insert_idx = if argv.len() >= 2 { argv.len() - 1 } else { argv.len() };
+        argv.insert(insert_idx, "--skip-git-repo-check".into());
     }
 }
 

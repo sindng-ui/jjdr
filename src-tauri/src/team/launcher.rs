@@ -34,8 +34,11 @@ use crate::team::model_routing::{resolve_fallback_worker_spec, resolve_worker_sp
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
 use crate::team::reject::{
-    agent_supports_continue, assemble_auto_review_argv, is_gemini_bin, normalize_model_flag_value,
+    agent_supports_continue, assemble_auto_review_argv, ensure_non_git_workspace_cli_flags,
+    is_gemini_bin, normalize_model_flag_value,
 };
+#[cfg(not(test))]
+use crate::team::types::normalize_github_id;
 #[cfg(not(test))]
 use crate::team::rereview::render_review_prompt_for_job;
 #[cfg(not(test))]
@@ -193,12 +196,23 @@ impl AutoReviewOrchestrator {
         };
         let effective_notice_owned: Option<String> = if !is_git_checkout {
             let gh_note = format!(
-                "No local git checkout is mounted in this workspace (gh_only mode). Use `gh pr view {} --repo {}` and `gh pr diff {} --repo {}` to inspect the PR, post your GitHub review comment, and write the full markdown report to `{}`.",
-                job.pr_number, job.repo_url, job.pr_number, job.repo_url, report_rel
+                "No local git checkout is mounted in this workspace (gh_only mode). Use `gh pr view {} --repo {}` and `gh pr diff {} --repo {}` to inspect the PR, post your GitHub review comment (`gh pr review {} --repo {}` or `gh pr comment {} --repo {}`), and write the full markdown report to `{}`.",
+                job.pr_number, job.repo_url, job.pr_number, job.repo_url, job.pr_number, job.repo_url, job.pr_number, job.repo_url, report_rel
             );
             Some(match recovery_notice {
                 Some(existing) if !existing.trim().is_empty() => format!("{}\n{}", existing, gh_note),
                 _ => gh_note,
+            })
+        } else if job.project_id.starts_with("remote:") {
+            let shallow_note = format!(
+                "This workspace is a shallow (`--depth=1`) detached PR checkout without base-branch git history. Inspect files locally, and use `gh pr diff {} --repo {}` / `gh pr view {} --repo {}` for diffs and `gh pr review {} --repo {}` (or `gh pr comment {} --repo {}`) to submit your review.",
+                job.pr_number, job.repo_url, job.pr_number, job.repo_url, job.pr_number, job.repo_url, job.pr_number, job.repo_url
+            );
+            Some(match recovery_notice {
+                Some(existing) if !existing.trim().is_empty() => {
+                    format!("{}\n{}", existing, shallow_note)
+                }
+                _ => shallow_note,
             })
         } else {
             recovery_notice.map(|s| s.to_string())
@@ -229,7 +243,7 @@ impl AutoReviewOrchestrator {
         let clean_model = normalize_model_flag_value(&job.model);
         let use_continue = resume_existing_wt && agent_supports_continue(&job.agent_id);
         let tier_cfg = team.tier_config(job.actual_tier);
-        let argv = assemble_auto_review_argv(
+        let mut argv = assemble_auto_review_argv(
             &job.agent_id,
             &clean_model,
             use_continue,
@@ -237,6 +251,21 @@ impl AutoReviewOrchestrator {
             tier_cfg.cli_options.as_deref(),
             Some(cli_prompt),
         );
+        if !is_git_checkout {
+            ensure_non_git_workspace_cli_flags(&mut argv);
+        }
+
+        // Snapshot pre-existing GitHub review/comment IDs by `my_id` before launching the AI worker
+        // so fast re-reviews or tier upgrades cannot falsely verify against a prior round's comment.
+        if !job.fallback_used
+            && job.baseline_review_ids.is_empty()
+            && job.baseline_comment_ids.is_empty()
+        {
+            let (base_reviews, base_comments) =
+                self.capture_baseline_gh_evidence_ids(&job, &team).await;
+            job.baseline_review_ids = base_reviews;
+            job.baseline_comment_ids = base_comments;
+        }
 
         let mut labels = serde_json::Map::new();
         labels.insert("jjdr.project".into(), json!(job.project_id));
@@ -422,6 +451,59 @@ impl AutoReviewOrchestrator {
         });
     }
 
+    async fn capture_baseline_gh_evidence_ids(
+        &self,
+        job: &AutoReviewJob,
+        team: &TeamOrchestrationSettings,
+    ) -> (Vec<u64>, Vec<u64>) {
+        let Some(my_id) = self.resolve_effective_github_id(team).await else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut review_ids: Vec<u64> = Vec::new();
+        let mut comment_ids: Vec<u64> = Vec::new();
+        if let Ok(crate::team::github_api::EtagFetch::Modified(reviews)) = self
+            .api
+            .fetch_pr_reviews_with_etag(&job.repo_url, job.pr_number, false)
+            .await
+        {
+            for r in reviews {
+                let same_user = r
+                    .user
+                    .as_ref()
+                    .and_then(|u| normalize_github_id(&u.login))
+                    .as_deref()
+                    == Some(my_id.as_str());
+                if same_user && r.id > 0 && !review_ids.contains(&r.id) {
+                    review_ids.push(r.id);
+                    if review_ids.len() >= 64 {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Ok(comments) = self
+            .api
+            .fetch_pr_issue_comments(&job.repo_url, job.pr_number)
+            .await
+        {
+            for c in comments.into_iter().rev() {
+                let same_user = c
+                    .user
+                    .as_ref()
+                    .and_then(|u| normalize_github_id(&u.login))
+                    .as_deref()
+                    == Some(my_id.as_str());
+                if same_user && c.id > 0 && !comment_ids.contains(&c.id) {
+                    comment_ids.push(c.id);
+                    if comment_ids.len() >= 64 {
+                        break;
+                    }
+                }
+            }
+        }
+        (review_ids, comment_ids)
+    }
+
     async fn create_worktree_for_job(
         self: &Arc<Self>,
         app: &AppHandle,
@@ -431,10 +513,26 @@ impl AutoReviewOrchestrator {
         self.enforce_auto_review_worktree_cap(app, 1, Some(&job.request_id))
             .await;
 
+        if !self.is_job_still_active_for_launch(&job.request_id) {
+            return Err(ABORTED_DURING_LAUNCH_SENTINEL.to_string());
+        }
+
         if job.phase != AutoReviewJobPhase::CreatingWt {
             job.phase = AutoReviewJobPhase::CreatingWt;
             job.updated_ms = Utc::now().timestamp_millis();
             if let Ok(mut guard) = self.jobs.lock() {
+                let still_active = guard
+                    .find(&job.request_id)
+                    .map(|cur| {
+                        matches!(
+                            cur.phase,
+                            AutoReviewJobPhase::CreatingWt | AutoReviewJobPhase::Reviewing
+                        )
+                    })
+                    .unwrap_or(false);
+                if !still_active {
+                    return Err(ABORTED_DURING_LAUNCH_SENTINEL.to_string());
+                }
                 guard.upsert(job.clone());
             }
             self.emit_jobs(app);
@@ -452,7 +550,7 @@ impl AutoReviewOrchestrator {
             let host = crate::team::identity::extract_host_from_normalized_repo(&job.repo_url)
                 .unwrap_or_else(|| "github.com".to_string());
             let token_opt = self.api.resolve_token(&host).await.ok();
-            let ws = create_repoless_pr_workspace(
+            let first = create_repoless_pr_workspace(
                 &self.config_dir,
                 &job.repo_url,
                 job.pr_number,
@@ -461,7 +559,34 @@ impl AutoReviewOrchestrator {
                 &team.repoless_checkout_mode,
                 token_opt.as_deref(),
             )
-            .await?;
+            .await;
+            let ws = match first {
+                Ok(ws) => ws,
+                Err(err1) => {
+                    let low = err1.to_ascii_lowercase();
+                    let is_auth_err = low.contains("authentication failed")
+                        || low.contains("could not read username")
+                        || low.contains("invalid username or token")
+                        || low.contains("401")
+                        || low.contains("403");
+                    if is_auth_err {
+                        self.api.invalidate_token(&host);
+                        let fresh_token = self.api.resolve_token(&host).await.ok();
+                        create_repoless_pr_workspace(
+                            &self.config_dir,
+                            &job.repo_url,
+                            job.pr_number,
+                            &job.head_sha,
+                            &short_id,
+                            &team.repoless_checkout_mode,
+                            fresh_token.as_deref(),
+                        )
+                        .await?
+                    } else {
+                        return Err(err1);
+                    }
+                }
+            };
             job.repo_path = ws.bare_repo_path;
             (ws.worktree_path, ws.is_git_checkout)
         } else {

@@ -1,0 +1,33 @@
+JJDR Review Full Hardening (P0+P1+P2 + Pre-flight + Regression Suite) Test Results
+Date: 2026-12-18
+Plan: docs/review_full_hardening_plan_2026-12-18.md
+
+1. Rust Unit & Regression Tests (`cargo test --manifest-path src-tauri\Cargo.toml`)
+   - Result: PASS (308 passed, 0 failed, 0 ignored)
+   - New regression tests added in `src-tauri/src/team/review_regression_tests.rs` (11 tests):
+     * p0_1_repoless_bare_repo_sets_and_repairs_origin_remote_without_token ... ok
+     * p0_2_clock_skew_alignment_preserves_post_enable_requests_and_grace_window ... ok
+     * p0_3_strict_reviews_fetch_never_returns_stale_empty_cache_on_error ... ok
+     * p0_4_rereview_excludes_prior_round_baseline_review_and_comment_ids ... ok
+     * p1_7_and_8_blocks_draft_pr_and_excludes_pr_author_from_candidates ... ok
+     * p1_9_partial_422_fallback_assigns_valid_reviewer_and_reports_invalid ... ok
+     * p1_10_and_p2_24_preserves_mandatory_cli_flags_for_codex_and_agy ... ok
+     * p1_12_pending_draft_without_local_md_returns_comment_missing ... ok
+     * p2_16_casual_short_comment_does_not_block_duplicate_guard ... ok
+     * p2_25_user_triggered_rereview_is_picked_while_receiving_paused ... ok
+     * idea_1_preflight_enriches_github_test_result ... ok
+
+2. Frontend Unit & Static Architecture Contracts (`npm test`)
+   - Result: PASS (79 test files, 379 tests passed, 0 failed)
+   - Includes `src/utils/__tests__/reviewHardening.test.ts` (2 tests)
+   - Includes `src/utils/performanceContracts.test.ts` (14/14 PASS: Zero-Blur, <=900 lines ceiling across all FE/Rust files, ADE-Zero-Impact, async git contract, idle animation pause)
+
+3. TypeScript & Production Build (`npx tsc --noEmit && npm run build`)
+   - TypeScript: PASS (0 errors)
+   - Vite Build: PASS (built in 23.24s)
+
+4. APP_MAP Integrity (`npm run check:map`)
+   - Result: PASS (425 mapped entries, docs/app_map/backend_team.md 28.1 KB / 78 lines, docs/app_map/frontend_team.md 23.1 KB / 97 lines)
+
+5. Docs Archive Cleanup
+   - Moved 7-day-old plans (2026-12-11, 3 files) to `docs/history/`.

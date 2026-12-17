@@ -28,7 +28,7 @@ use crate::team::marker::parse_jjdr_review_marker;
 #[cfg(not(test))]
 use crate::team::poller_authored::merge_concurrent_optimistic_authored;
 #[cfg(not(test))]
-use crate::team::poller_cache::fetch_pr_reviews_with_cache;
+use crate::team::poller_cache::fetch_pr_reviews_strict;
 #[cfg(not(test))]
 use crate::team::identity::resolve_preferred_github_host;
 #[cfg(not(test))]
@@ -515,6 +515,7 @@ impl GithubReviewPoller {
             .lock()
             .ok()
             .and_then(|g| g.clone());
+        let mut failed_repos: HashSet<String> = HashSet::new();
 
         for repo_url in &watched_repos {
             let (repo_fetch_ok, pulls_fresh) = if self.api.is_rate_limited_now().is_some() {
@@ -566,7 +567,9 @@ impl GithubReviewPoller {
                 .cloned()
                 .unwrap_or_default();
 
-            if repo_fetch_ok {
+            if !repo_fetch_ok {
+                failed_repos.insert(repo_url.to_ascii_lowercase());
+            } else {
                 self.seed_repo_baseline_if_needed(repo_url, &cached_pulls, &github_id, cutoff_ms);
             }
 
@@ -647,12 +650,13 @@ impl GithubReviewPoller {
                     .unwrap_or_else(|e| e.into_inner())
                     .is_skipped(repo_url, pr.number, &pr.head.sha);
 
+                let cutoff_server_ms = cutoff_ms.saturating_add(self.api.server_clock_offset_ms());
                 let Some(mut payload) = extract_incoming_request_for_me(
                     repo_url,
                     pr,
                     &github_id,
-                    now_ms,
-                    Some(cutoff_ms),
+                    self.api.estimated_server_now_ms(),
+                    Some(cutoff_server_ms),
                     is_baseline_skipped,
                 ) else {
                     let skip_reason = match pr.body.as_deref().and_then(parse_jjdr_review_marker) {
@@ -693,8 +697,8 @@ impl GithubReviewPoller {
                     continue;
                 }
 
-                // Skip safely on transient `/reviews` API error instead of mistaking it for empty
-                let reviews = match fetch_pr_reviews_with_cache(
+                // Skip safely on transient `/reviews` API error instead of mistaking stale cache for empty
+                let reviews = match fetch_pr_reviews_strict(
                     &self.api,
                     &self.reviews_cache,
                     repo_url,
@@ -766,8 +770,8 @@ impl GithubReviewPoller {
             if let Ok(mut seen) = self.seen_requested_prs.lock() {
                 seen.clear();
             }
-        } else if last_error.is_none() {
-            self.reconcile_dropped_requested_prs(current_requested_prs, &github_id)
+        } else {
+            self.reconcile_dropped_requested_prs(current_requested_prs, &github_id, &failed_repos)
                 .await;
         }
 
@@ -833,7 +837,7 @@ impl GithubReviewPoller {
             rl.remaining,
             rl.reset_ms,
             self.api.blocked_until_ms(),
-            Utc::now().timestamp_millis(),
+            self.api.estimated_server_now_ms(),
         ) as u32
     }
 }

@@ -69,6 +69,8 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
   );
 
   const isPaused = teamSettings?.auto_review_paused ?? false;
+  const effectiveGithubId =
+    teamSettings?.github_id_override?.trim() || teamSnapshot?.github_id || null;
   const hasError = teamSnapshot?.state === "error";
   const rateLimitRemaining = teamSnapshot?.rate_limit_remaining ?? null;
   const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 500;
@@ -275,7 +277,7 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
             }}
           />
           <span className="truncate">
-            {teamSnapshot?.github_id ? `@${teamSnapshot.github_id}` : "Sync"}
+            {effectiveGithubId ? `@${effectiveGithubId}` : "Sync"}
           </span>
           {syncing && <RefreshCw className="w-2.5 h-2.5 animate-spin shrink-0" />}
         </button>

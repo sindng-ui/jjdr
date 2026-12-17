@@ -89,13 +89,17 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 4);
   const isReplaceMode = Boolean(target?.replaceReviewerId);
 
-  const myGithubId = snapshotGithubId || overrideGithubId || null;
+  const myGithubId =
+    overrideGithubId?.trim() || snapshotGithubId?.trim() || null;
+  const prAuthorId = target?.candidate.author_id?.trim() || null;
+  const isDraftPr = Boolean(target?.candidate.is_draft);
 
   const fetchRepoList = useCallback(
     async (
       repoUrl: string,
       alreadyRequested: string[],
-      forceRefresh = false
+      forceRefresh = false,
+      authorId?: string | null
     ) => {
       setLoadingList(true);
       setLoadError(null);
@@ -103,7 +107,8 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         const list = await listRepoReviewers(
           repoUrl,
           alreadyRequested,
-          forceRefresh
+          forceRefresh,
+          authorId
         );
         setRepoCandidates(list);
       } catch (err) {
@@ -129,7 +134,8 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     void fetchRepoList(
       target.candidate.repo_url,
       target.candidate.already_requested_reviewers,
-      false
+      false,
+      target.candidate.author_id
     );
   }, [target, fetchRepoList]);
 
@@ -149,7 +155,8 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       void searchGithubReviewers(
         target.candidate.repo_url,
         trimmed,
-        target.candidate.already_requested_reviewers
+        target.candidate.already_requested_reviewers,
+        target.candidate.author_id
       )
         .then((items) => {
           if (gen !== searchGenRef.current) return;
@@ -189,18 +196,20 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
 
   const favoriteQuickPicks = useMemo(() => {
     const me = normalizeGithubHandle(myGithubId);
-    return favoriteHandles.filter((h) => h && h !== me);
-  }, [favoriteHandles, myGithubId]);
+    const prAuthor = normalizeGithubHandle(prAuthorId);
+    return favoriteHandles.filter((h) => h && h !== me && h !== prAuthor);
+  }, [favoriteHandles, myGithubId, prAuthorId]);
 
   const visibleCandidates = useMemo(() => {
     if (!target) return [];
+    const prAuthor = normalizeGithubHandle(prAuthorId);
     const merged = mergeAndSortReviewerCandidates(
       repoCandidates,
       searchCandidates,
       recentHandles,
       myGithubId,
       favoriteHandles
-    );
+    ).filter((item) => !prAuthor || normalizeGithubHandle(item.login) !== prAuthor);
     const q = query.trim().replace(/^@/, "").toLowerCase();
     if (!q) return merged;
     return merged.filter(
@@ -214,6 +223,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     searchCandidates,
     recentHandles,
     myGithubId,
+    prAuthorId,
     favoriteHandles,
     query,
   ]);
@@ -276,7 +286,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const { candidate } = target;
 
   const handleSubmit = async () => {
-    if (selectedIds.length === 0 || submitting) return;
+    if (selectedIds.length === 0 || submitting || isDraftPr) return;
     setSubmitting(true);
     try {
       const reviewerTiersPayload = resolveReviewerTiersPayload(
@@ -302,6 +312,8 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       });
 
       const skipped = res.skipped_reviewers ?? [];
+      const failed = res.failed_reviewers ?? [];
+      let replaceCancelErr: string | null = null;
       if (res.reviewers_sent.length > 0) {
         if (isReplaceMode && target.replaceReviewerId) {
           const oldNorm = normalizeGithubHandle(target.replaceReviewerId);
@@ -309,11 +321,15 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
             (id) => normalizeGithubHandle(id) === oldNorm
           );
           if (!sentSame) {
-            await cancelAuthoredTeamReview(
-              candidate.repo_url,
-              candidate.pr_number,
-              target.replaceReviewerId
-            ).catch(() => {});
+            try {
+              await cancelAuthoredTeamReview(
+                candidate.repo_url,
+                candidate.pr_number,
+                target.replaceReviewerId
+              );
+            } catch (cancelErr) {
+              replaceCancelErr = String(cancelErr);
+            }
           }
         }
         recordRecentReviewers(candidate.repo_url, res.reviewers_sent);
@@ -336,7 +352,20 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           fallbackTier: defaultTier,
         }
       );
-      showToast(toast.message, toast.tone, toast.durationMs);
+      if (replaceCancelErr) {
+        showToast(
+          `${toast.message} (주의: 기존 @${target.replaceReviewerId} 제거 실패 — ${replaceCancelErr})`,
+          "error",
+          6000
+        );
+      } else if (failed.length > 0 || res.gh_error) {
+        const warnDetail =
+          res.gh_error ||
+          `권한 없음/지정 불가: ${failed.map((r) => `@${r}`).join(", ")}`;
+        showToast(`${toast.message} · ${warnDetail}`, "info", 6000);
+      } else {
+        showToast(toast.message, toast.tone, toast.durationMs);
+      }
       if (res.reviewers_sent.length > 0) {
         setReviewPickerTarget(null);
       }
@@ -410,6 +439,20 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           </button>
         </div>
 
+        {/* Draft PR Warning Banner */}
+        {isDraftPr && (
+          <div
+            className="mx-5 mt-3 rounded-xl px-3.5 py-2.5 text-xs font-medium"
+            style={{
+              background: "var(--warn-soft)",
+              border: "1px solid var(--warn-border)",
+              color: "var(--warn-fg)",
+            }}
+          >
+            Draft PR에는 자동 리뷰를 요청할 수 없습니다. GitHub에서 <strong>Ready for Review</strong>로 전환한 뒤 다시 요청해 주세요.
+          </div>
+        )}
+
         {/* Search, Favorites, & Per-Reviewer Model Tier Selector */}
         <div className="px-5 pt-3.5 pb-2 space-y-2.5">
           <div className="flex items-center gap-2">
@@ -447,7 +490,8 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                 void fetchRepoList(
                   candidate.repo_url,
                   candidate.already_requested_reviewers,
-                  true
+                  true,
+                  candidate.author_id
                 )
               }
               title="지정 가능 리뷰어 목록 새로고침"
@@ -565,7 +609,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
             </button>
             <button
               type="button"
-              disabled={selectedIds.length === 0 || submitting}
+              disabled={selectedIds.length === 0 || submitting || isDraftPr}
               onClick={() => void handleSubmit()}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-45 transition-opacity hover:opacity-90"
               style={{

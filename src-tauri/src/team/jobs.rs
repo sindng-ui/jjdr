@@ -119,6 +119,17 @@ pub struct AutoReviewJob {
     /// `None` means immediately eligible as soon as a concurrency slot is available.
     #[serde(default)]
     pub next_retry_ms: Option<i64>,
+    /// Snapshot of my pre-existing GitHub PR review IDs at job launch (excluded from completion evidence
+    /// so fast re-reviews or tier upgrades cannot falsely match a prior round's review).
+    #[serde(default)]
+    pub baseline_review_ids: Vec<u64>,
+    /// Snapshot of my pre-existing GitHub PR issue comment IDs at job launch.
+    #[serde(default)]
+    pub baseline_comment_ids: Vec<u64>,
+    /// True when the user explicitly triggered this job locally (e.g. manual `[Re-Review]`),
+    /// allowing queued dispatch even while automatic incoming receiving is paused.
+    #[serde(default)]
+    pub user_triggered: bool,
 }
 
 /// Deterministic decision when an incoming GitHub review request arrives for `(repo, pr, head_sha)`.
@@ -369,8 +380,26 @@ impl AutoReviewJobStore {
         per_project_cap: u32,
         now_ms: i64,
     ) -> Option<AutoReviewJob> {
-        let next_id = pick_next_queued_job_at(&self.jobs, global_cap, per_project_cap, now_ms)
-            .map(|j| j.request_id.clone())?;
+        self.try_claim_next_queued_filtered(global_cap, per_project_cap, now_ms, false)
+    }
+
+    /// Variant that can restrict claims to `user_triggered` jobs (e.g. manual `[Re-Review]`
+    /// queued while automatic incoming receiving is paused).
+    pub fn try_claim_next_queued_filtered(
+        &mut self,
+        global_cap: u32,
+        per_project_cap: u32,
+        now_ms: i64,
+        user_triggered_only: bool,
+    ) -> Option<AutoReviewJob> {
+        let next_id = pick_next_queued_job_filtered(
+            &self.jobs,
+            global_cap,
+            per_project_cap,
+            now_ms,
+            user_triggered_only,
+        )
+        .map(|j| j.request_id.clone())?;
         self.try_claim_for_launch(&next_id, global_cap, per_project_cap, now_ms)
     }
 
@@ -416,10 +445,23 @@ pub fn pick_next_queued_job_at<'a>(
     per_project_cap: u32,
     now_ms: i64,
 ) -> Option<&'a AutoReviewJob> {
+    pick_next_queued_job_filtered(jobs, global_cap, per_project_cap, now_ms, false)
+}
+
+/// Pick the earliest FIFO `Queued` job eligible at `now_ms`, optionally restricting to
+/// `user_triggered` jobs so manual `[Re-Review]` still drains when `auto_review_paused` is true.
+pub fn pick_next_queued_job_filtered<'a>(
+    jobs: &'a [AutoReviewJob],
+    global_cap: u32,
+    per_project_cap: u32,
+    now_ms: i64,
+    user_triggered_only: bool,
+) -> Option<&'a AutoReviewJob> {
     let mut queued: Vec<&AutoReviewJob> = jobs
         .iter()
         .filter(|j| {
             j.phase == AutoReviewJobPhase::Queued
+                && (!user_triggered_only || j.user_triggered)
                 && j.next_retry_ms.map(|due| now_ms >= due).unwrap_or(true)
         })
         .collect();

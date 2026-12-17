@@ -5,8 +5,9 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use crate::git::inspect::build_git_command;
+use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
+use crate::team::disk_io::schedule_atomic_json_write;
 use crate::team::identity::extract_host_from_normalized_repo;
 use crate::team::remotes::format_gh_repo_arg;
 use crate::team::types::{normalize_github_id, normalize_repo_url};
@@ -72,6 +73,8 @@ pub struct SubmitTeamReviewResult {
     pub reviewers_sent: Vec<String>,
     #[serde(default)]
     pub skipped_reviewers: Vec<String>,
+    #[serde(default)]
+    pub failed_reviewers: Vec<String>,
     pub gh_assigned: bool,
     pub gh_error: Option<String>,
 }
@@ -139,28 +142,11 @@ impl PromptedPrStore {
     }
 
     fn persist(&self) {
-        let path = self.path.clone();
         let vec: Vec<String> = self.keys.iter().cloned().collect();
         let Ok(text) = serde_json::to_string_pretty(&vec) else {
             return;
         };
-        let write_atomic = move || {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let tmp_path = path.with_extension("json.tmp");
-            if std::fs::write(&tmp_path, &text).is_ok() {
-                if std::fs::rename(&tmp_path, &path).is_err() {
-                    let _ = std::fs::write(&path, &text);
-                    let _ = std::fs::remove_file(&tmp_path);
-                }
-            }
-        };
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(write_atomic);
-        } else {
-            write_atomic();
-        }
+        schedule_atomic_json_write(self.path.clone(), text);
     }
 }
 
@@ -283,17 +269,15 @@ pub async fn resolve_project_repo_url(repo_path: &str) -> Result<String, String>
     if !path.exists() {
         return Err(format!("Repository path does not exist: {}", repo_path));
     }
-    let mut cmd = build_git_command(path);
-    cmd.args(["remote", "get-url", "origin"]);
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("failed to run git remote get-url origin: {}", e))?;
-    if !output.status.success() {
-        return Err("git remote 'origin' is not configured".to_string());
-    }
-    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    normalize_repo_url(&raw).ok_or_else(|| format!("cannot normalize origin URL: '{}'", raw))
+    let raw = run_git_with_semaphore(
+        path,
+        &["remote", "get-url", "origin"],
+        std::time::Duration::from_secs(10),
+    )
+    .await
+    .map_err(|e| format!("git remote 'origin' lookup failed: {}", e))?;
+    normalize_repo_url(raw.trim())
+        .ok_or_else(|| format!("cannot normalize origin URL: '{}'", raw.trim()))
 }
 
 #[derive(Debug, Deserialize)]
@@ -342,6 +326,8 @@ pub async fn fetch_pr_for_author_review(
 ) -> Result<AuthorPrDetails, String> {
     let mut cmd = Command::new("gh");
     cmd.kill_on_drop(true);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.env("GH_PROMPT_DISABLED", "1");
     cmd.current_dir(Path::new(repo_path));
     cmd.args([
         "pr",
@@ -451,6 +437,8 @@ pub async fn list_my_open_prs_via_gh(
 ) -> Result<Vec<MyOpenPrItem>, String> {
     let mut cmd = Command::new("gh");
     cmd.kill_on_drop(true);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.env("GH_PROMPT_DISABLED", "1");
     cmd.current_dir(Path::new(repo_path));
     cmd.args([
         "pr",
@@ -528,6 +516,8 @@ pub async fn assign_pr_reviewers_via_gh(
     }
     let mut cmd = Command::new("gh");
     cmd.kill_on_drop(true);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.env("GH_PROMPT_DISABLED", "1");
     cmd.current_dir(Path::new(repo_path));
     cmd.args([
         "pr",

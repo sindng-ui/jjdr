@@ -120,10 +120,14 @@ impl AutoReviewOrchestrator {
             .ok()
             .and_then(|g| g.find(request_id).cloned());
         if let Some(ref job) = existing {
-            // Persist dismissed `(repo, pr, sha, requested_at_ms)` for ALL phases (including Acked/Failed
-            // deletion) so deleting/clearing Completed history never re-triggers `gh pr comment` PRs,
-            // while a strictly newer author re-request automatically unblocks.
-            let dismiss_ts = job.requested_at_ms.max(job.created_ms);
+            // Persist dismissed `(repo, pr, sha, requested_at_ms)` on server clock axis so deleting
+            // or clearing Completed history never re-triggers `gh pr comment` PRs, while a strictly
+            // newer author re-request is never blocked by local clock skew.
+            let dismiss_ts = if job.requested_at_ms > 0 {
+                job.requested_at_ms
+            } else {
+                self.api.estimated_server_now_ms()
+            };
             self.mark_sha_dismissed(&job.repo_url, job.pr_number, &job.head_sha, dismiss_ts);
 
             // Allow the user to force-dismiss a job stuck in `CleaningUp(delete_failed)`
@@ -710,22 +714,37 @@ impl AutoReviewOrchestrator {
         let app_next = app.clone();
         tauri::async_runtime::spawn(async move {
             let team = orch.store.get_settings().await.team;
-            if !team.enabled || team.auto_review_paused {
+            if !team.enabled {
                 return;
             }
+            let user_only = team.auto_review_paused;
             let now = Utc::now().timestamp_millis();
-            let claimed_id = orch.jobs.lock().ok().and_then(|mut g| {
-                g.try_claim_next_queued(
-                    team.global_max_auto_review_workers,
-                    team.per_project_max_workers,
-                    now,
-                )
-                .map(|j| j.request_id)
-            });
-            if let Some(id) = claimed_id {
-                orch.sync_review_keep_awake();
-                orch.emit_jobs(&app_next);
-                orch.launch_job(&app_next, &id, false, None).await;
+            let mut claimed_ids: Vec<String> = Vec::new();
+            let max_slots = team.global_max_auto_review_workers.max(1) as usize;
+            if let Ok(mut g) = orch.jobs.lock() {
+                for _ in 0..max_slots {
+                    match g.try_claim_next_queued_filtered(
+                        team.global_max_auto_review_workers,
+                        team.per_project_max_workers,
+                        now,
+                        user_only,
+                    ) {
+                        Some(j) => claimed_ids.push(j.request_id),
+                        None => break,
+                    }
+                }
+            }
+            if claimed_ids.is_empty() {
+                return;
+            }
+            orch.sync_review_keep_awake();
+            orch.emit_jobs(&app_next);
+            for id in claimed_ids {
+                let orch_i = Arc::clone(&orch);
+                let app_i = app_next.clone();
+                tauri::async_runtime::spawn(async move {
+                    orch_i.launch_job(&app_i, &id, false, None).await;
+                });
             }
         });
     }

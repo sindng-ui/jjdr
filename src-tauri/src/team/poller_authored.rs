@@ -26,7 +26,7 @@ use crate::team::poller_cache::{
 };
 use crate::team::poller_cache::merge_issue_comments_by_id;
 #[cfg(not(test))]
-use crate::team::poller_classifier::build_authored_review_entry_with_fallback_marker;
+use crate::team::poller_classifier::build_authored_review_entry_with_fallback_marker_at;
 #[cfg(not(test))]
 use crate::team::rate_limit::should_poll_unchanged_pr_subresources;
 use crate::team::types::{
@@ -529,12 +529,13 @@ impl GithubReviewPoller {
             if let Some(prev) = prev_entry {
                 return Some(prev.clone());
             }
-            let synthesized = build_authored_review_entry_with_fallback_marker(
+            let synthesized = build_authored_review_entry_with_fallback_marker_at(
                 repo_url,
                 pr,
                 &[],
                 &[],
                 fallback_marker.as_ref(),
+                self.api.estimated_server_now_ms(),
             );
             return (!synthesized.assignments.is_empty()).then_some(synthesized);
         }
@@ -586,7 +587,18 @@ impl GithubReviewPoller {
         {
             Ok(list) => list,
             Err(_) => {
-                return prev_authored_map.get(&pr_key).cloned();
+                if let Some(prev) = prev_authored_map.get(&pr_key) {
+                    return Some(prev.clone());
+                }
+                let synthesized = build_authored_review_entry_with_fallback_marker_at(
+                    repo_url,
+                    pr,
+                    &[],
+                    &[],
+                    fallback_marker.as_ref(),
+                    self.api.estimated_server_now_ms(),
+                );
+                return (!synthesized.assignments.is_empty()).then_some(synthesized);
             }
         };
         let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
@@ -684,12 +696,13 @@ impl GithubReviewPoller {
         }
 
         let effective_pr = refreshed_pr.as_ref().unwrap_or(pr);
-        let entry = build_authored_review_entry_with_fallback_marker(
+        let entry = build_authored_review_entry_with_fallback_marker_at(
             repo_url,
             effective_pr,
             &reviews,
             &issue_comments,
             fallback_marker.as_ref(),
+            self.api.estimated_server_now_ms(),
         );
         if !entry.assignments.is_empty() {
             Some(entry)

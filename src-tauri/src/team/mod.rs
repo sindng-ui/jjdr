@@ -1,4 +1,5 @@
 pub mod author;
+pub mod author_assign;
 pub mod authored_tracker;
 pub mod baseline;
 pub mod comment_footer;
@@ -25,6 +26,7 @@ pub mod poller_cache;
 pub mod poller_classifier;
 pub mod poller_discovery;
 pub mod poller_reconcile;
+pub mod preflight;
 pub mod rate_limit;
 pub mod recovery;
 pub mod reject;
@@ -33,6 +35,8 @@ pub mod report_archive;
 pub mod rereview;
 pub mod retry;
 pub mod reviewers;
+#[cfg(test)]
+mod review_regression_tests;
 pub mod stuck_guard;
 pub mod types;
 
