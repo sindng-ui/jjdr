@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::disk_io::schedule_atomic_json_write;
 use crate::team::marker::JjdrReviewMarker;
+use crate::team::poller_classifier::AUTHORED_REQUEST_LAG_GRACE_MS;
 use crate::team::types::normalize_github_id;
 
 pub const AUTHORED_TRACKER_FILENAME: &str = "authored_prs.json";
@@ -22,6 +23,8 @@ pub struct TrackedAuthoredPr {
     pub reviewer_ts: BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reviewer_tiers: BTreeMap<String, ReviewModelTier>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviewer_sha: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub head_sha: String,
 }
@@ -40,7 +43,8 @@ impl TrackedAuthoredPr {
             ts: self.tracked_at_ms,
             reviewer_ts: self.reviewer_ts.clone(),
             reviewer_tiers: self.reviewer_tiers.clone(),
-            reviewer_sha: BTreeMap::new(),
+            reviewer_sha: self.reviewer_sha.clone(),
+            reviewer_force_ts: BTreeMap::new(),
         })
     }
 
@@ -77,6 +81,17 @@ impl TrackedAuthoredPr {
             }
         }
         self.reviewer_tiers = norm_tiers;
+
+        let mut norm_shas = BTreeMap::new();
+        for (k, sha) in &self.reviewer_sha {
+            if let Some(nk) = normalize_github_id(k) {
+                let clean = sha.trim().to_ascii_lowercase();
+                if !clean.is_empty() && self.reviewers.iter().any(|r| r == &nk) {
+                    norm_shas.insert(nk, clean);
+                }
+            }
+        }
+        self.reviewer_sha = norm_shas;
     }
 
     fn merge_from(&mut self, other: TrackedAuthoredPr) {
@@ -104,8 +119,65 @@ impl TrackedAuthoredPr {
         for (k, tier) in other.reviewer_tiers {
             self.reviewer_tiers.entry(k).or_insert(tier);
         }
+        for (k, sha) in other.reviewer_sha {
+            self.reviewer_sha.entry(k).or_insert(sha);
+        }
         self.normalize_in_place();
     }
+}
+
+/// Merge a live PR body marker with recently recorded local tracker metadata so GitHub `/pulls`
+/// read-replica lag right after `Request` / `Re-req` never regresses a reviewer's `reviewer_ts`,
+/// `reviewer_tiers`, or `reviewer_sha` backwards within the 180s lag grace window.
+/// Returns `(effective_marker, body_marker_lagged)`.
+pub fn merge_body_marker_with_recent_tracker(
+    body_marker: &JjdrReviewMarker,
+    tracked: &TrackedAuthoredPr,
+    now_server_ms: i64,
+) -> (JjdrReviewMarker, bool) {
+    let mut merged = body_marker.clone();
+    let mut lagged = false;
+    for raw_rev in &tracked.reviewers {
+        let Some(rev) = normalize_github_id(raw_rev) else {
+            continue;
+        };
+        let tracked_ts = tracked.reviewer_ts.get(&rev).copied().unwrap_or(0);
+        if tracked_ts <= 0 {
+            continue;
+        }
+        let within_grace = now_server_ms.saturating_sub(tracked_ts) <= AUTHORED_REQUEST_LAG_GRACE_MS;
+        if !within_grace {
+            continue;
+        }
+        let body_has_rev = merged.includes_reviewer(&rev);
+        let body_ts = if body_has_rev {
+            merged.effective_ts_for(&rev)
+        } else {
+            0
+        };
+        if !body_has_rev || tracked_ts > body_ts {
+            lagged = true;
+            if !body_has_rev {
+                merged.reviewers.push(rev.clone());
+            }
+            merged.reviewer_ts.insert(rev.clone(), tracked_ts);
+            if let Some(&tier) = tracked.reviewer_tiers.get(&rev) {
+                merged.reviewer_tiers.insert(rev.clone(), tier);
+            }
+            let tracked_sha = tracked
+                .reviewer_sha
+                .get(&rev)
+                .map(|s| s.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(tracked.head_sha.as_str())
+                .trim()
+                .to_ascii_lowercase();
+            if !tracked_sha.is_empty() {
+                merged.reviewer_sha.insert(rev, tracked_sha);
+            }
+        }
+    }
+    (merged, lagged)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -178,6 +250,7 @@ impl AuthoredPrTracker {
             reviewers: Vec::new(),
             reviewer_ts: BTreeMap::new(),
             reviewer_tiers: BTreeMap::new(),
+            reviewer_sha: BTreeMap::new(),
             head_sha: String::new(),
         });
         self.prune_to_cap();
@@ -231,7 +304,7 @@ impl AuthoredPrTracker {
                 existing.tracked_at_ms = effective_ts;
             }
             if !norm_sha.is_empty() {
-                existing.head_sha = norm_sha;
+                existing.head_sha = norm_sha.clone();
             }
             for r in &norm_reviewers {
                 if !existing.reviewers.iter().any(|e| e == r) {
@@ -243,11 +316,15 @@ impl AuthoredPrTracker {
                 if let Some(&tier) = norm_tiers.get(r) {
                     existing.reviewer_tiers.insert(r.clone(), tier);
                 }
+                if !norm_sha.is_empty() {
+                    existing.reviewer_sha.insert(r.clone(), norm_sha.clone());
+                }
             }
             existing.normalize_in_place();
             let meta_changed = existing.reviewers != before.reviewers
                 || existing.reviewer_ts != before.reviewer_ts
                 || existing.reviewer_tiers != before.reviewer_tiers
+                || existing.reviewer_sha != before.reviewer_sha
                 || existing.head_sha != before.head_sha;
             if meta_changed {
                 self.save();
@@ -263,7 +340,8 @@ impl AuthoredPrTracker {
             reviewers: norm_reviewers.clone(),
             reviewer_ts: BTreeMap::new(),
             reviewer_tiers: BTreeMap::new(),
-            head_sha: norm_sha,
+            reviewer_sha: BTreeMap::new(),
+            head_sha: norm_sha.clone(),
         };
         for r in &norm_reviewers {
             if req_ts > 0 {
@@ -271,6 +349,9 @@ impl AuthoredPrTracker {
             }
             if let Some(&tier) = norm_tiers.get(r) {
                 entry.reviewer_tiers.insert(r.clone(), tier);
+            }
+            if !norm_sha.is_empty() {
+                entry.reviewer_sha.insert(r.clone(), norm_sha.clone());
             }
         }
         entry.normalize_in_place();
@@ -300,10 +381,15 @@ impl AuthoredPrTracker {
             marker.sha.trim().to_ascii_lowercase()
         };
         let mut next_ts = BTreeMap::new();
+        let mut next_sha = BTreeMap::new();
         for r in &marker.reviewers {
             let t = marker.effective_ts_for(r);
             if t > 0 {
                 next_ts.insert(r.clone(), t);
+            }
+            let s = marker.effective_sha_for(r).trim().to_ascii_lowercase();
+            if !s.is_empty() {
+                next_sha.insert(r.clone(), s);
             }
         }
         let max_marker_ts = next_ts.values().copied().max().unwrap_or(marker.ts).max(now_ms);
@@ -314,10 +400,42 @@ impl AuthoredPrTracker {
             .find(|e| e.repo_url == norm && e.pr_number == pr_number)
         {
             let before = existing.clone();
+            let mut merged_reviewers = marker.reviewers.clone();
+            let mut merged_ts = next_ts;
+            let mut merged_tiers = marker.reviewer_tiers.clone();
+            let mut merged_sha = next_sha;
+
+            // Monotonic read-replica lag guard: never regress a locally re-requested reviewer's
+            // timestamp, tier, or SHA backwards to a stale `/pulls` snapshot within 180s.
+            for prev_rev in &before.reviewers {
+                let prev_ts = before.reviewer_ts.get(prev_rev).copied().unwrap_or(0);
+                if prev_ts <= 0
+                    || now_ms.saturating_sub(prev_ts) > AUTHORED_REQUEST_LAG_GRACE_MS
+                {
+                    continue;
+                }
+                let live_ts = merged_ts.get(prev_rev).copied().unwrap_or(0);
+                if prev_ts > live_ts {
+                    if !merged_reviewers.iter().any(|r| r == prev_rev) {
+                        merged_reviewers.push(prev_rev.clone());
+                    }
+                    merged_ts.insert(prev_rev.clone(), prev_ts);
+                    if let Some(&tier) = before.reviewer_tiers.get(prev_rev) {
+                        merged_tiers.insert(prev_rev.clone(), tier);
+                    }
+                    if let Some(sha) = before.reviewer_sha.get(prev_rev) {
+                        if !sha.is_empty() {
+                            merged_sha.insert(prev_rev.clone(), sha.clone());
+                        }
+                    }
+                }
+            }
+
             existing.tracked_at_ms = existing.tracked_at_ms.max(max_marker_ts);
-            existing.reviewers = marker.reviewers.clone();
-            existing.reviewer_ts = next_ts;
-            existing.reviewer_tiers = marker.reviewer_tiers.clone();
+            existing.reviewers = merged_reviewers;
+            existing.reviewer_ts = merged_ts;
+            existing.reviewer_tiers = merged_tiers;
+            existing.reviewer_sha = merged_sha;
             if !eff_sha.is_empty() {
                 existing.head_sha = eff_sha;
             }
@@ -325,6 +443,7 @@ impl AuthoredPrTracker {
             let meta_changed = existing.reviewers != before.reviewers
                 || existing.reviewer_ts != before.reviewer_ts
                 || existing.reviewer_tiers != before.reviewer_tiers
+                || existing.reviewer_sha != before.reviewer_sha
                 || existing.head_sha != before.head_sha;
             if meta_changed {
                 self.save();
@@ -340,6 +459,7 @@ impl AuthoredPrTracker {
             reviewers: marker.reviewers.clone(),
             reviewer_ts: next_ts,
             reviewer_tiers: marker.reviewer_tiers.clone(),
+            reviewer_sha: next_sha,
             head_sha: eff_sha,
         };
         entry.normalize_in_place();
@@ -369,6 +489,7 @@ impl AuthoredPrTracker {
         entry.reviewers.retain(|r| r != &target);
         entry.reviewer_ts.remove(&target);
         entry.reviewer_tiers.remove(&target);
+        entry.reviewer_sha.remove(&target);
         let removed_any = entry.reviewers.len() != before_len;
 
         if !had_reviewers || entry.reviewers.is_empty() {
@@ -407,6 +528,14 @@ impl AuthoredPrTracker {
                 .then_with(|| b.pr_number.cmp(&a.pr_number))
         });
         out
+    }
+
+    /// Borrow-only lookup for a single tracked `(repo_url, pr_number)` without cloning the whole map.
+    pub fn get(&self, repo_url: &str, pr_number: u64) -> Option<&TrackedAuthoredPr> {
+        let norm = repo_url.trim().to_ascii_lowercase();
+        self.items
+            .iter()
+            .find(|item| item.repo_url == norm && item.pr_number == pr_number)
     }
 
     /// Snapshot into an O(1) `(normalized_repo_url, pr_number)` lookup map for one poll cycle.
@@ -593,6 +722,7 @@ mod tests {
             reviewer_ts: rts,
             reviewer_tiers: rtiers,
             reviewer_sha: BTreeMap::new(),
+            reviewer_force_ts: BTreeMap::new(),
         };
         assert!(tracker.sync_from_marker("github.corp.com/org/app", 7, &live_marker, "abc999", 9_500));
         assert!(!tracker.sync_from_marker("github.corp.com/org/app", 7, &live_marker, "abc999", 10_000));

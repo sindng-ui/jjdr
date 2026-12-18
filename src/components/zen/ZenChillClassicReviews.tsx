@@ -7,6 +7,8 @@ import type {
 } from "../../utils/zenChillOverview";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
 import { formatCompactElapsed } from "../../utils/format";
+import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
+import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 import { ZenOutgoingPrPopover } from "./ZenOutgoingPrPopover";
 
 interface ZenChillClassicReviewsProps {
@@ -43,6 +45,12 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
   const effectiveNowMs = nowMs ?? Date.now();
 
   const handleClosePopover = useCallback(() => setOpenRequestId(null), []);
+  const handleOpenWorkingTerminal = useCallback(
+    (match: RunningPrWorktreeMatch) => {
+      onPeekSession(match.session);
+    },
+    [onPeekSession]
+  );
 
   useEffect(() => {
     if (!openRequestId) return;
@@ -184,8 +192,9 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
                 borderTop: idx > 0 ? "1px solid var(--divider)" : undefined,
               }}
             >
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() =>
                   setOpenRequestId((prev) =>
                     prev === item.review.request.request_id
@@ -193,9 +202,22 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
                       : item.review.request.request_id
                   )
                 }
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setOpenRequestId((prev) =>
+                      prev === item.review.request.request_id
+                        ? null
+                        : item.review.request.request_id
+                    );
+                  }
+                }}
                 title={`${item.repoShort} · ${item.prTitle}${
-                  reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""
-                } (클릭하여 상세/재요청)`}
+                  item.workingInfo
+                    ? ` · 수정 중 (${item.workingInfo.worktreeLabel})`
+                    : ""
+                }${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
                 className={`relative w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer zen-chill-row ${
                   isFirst ? "rounded-t-2xl" : ""
                 } ${isLast ? "rounded-b-2xl" : ""}`}
@@ -225,6 +247,14 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
                   >
                     #{item.prNumber}
                   </span>
+                  {item.workingInfo && (
+                    <PrWorkingSpinnerBadge
+                      match={item.workingInfo}
+                      variant="compact"
+                      label="수정 중"
+                      onOpenTerminal={handleOpenWorkingTerminal}
+                    />
+                  )}
                   <span
                     className="text-[13px] font-medium truncate"
                     style={{ color: "var(--text-primary)" }}
@@ -304,7 +334,7 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
                     </span>
                   )}
                 </div>
-              </button>
+              </div>
 
               {isOpen && (
                 <ZenOutgoingPrPopover

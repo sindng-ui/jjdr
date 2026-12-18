@@ -407,6 +407,7 @@ mod tests {
             previous_reviewed_sha: None,
             requested_at_ms: 1000,
             requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
+            force_rerequest: false,
         };
         let rendered_first =
             render_review_prompt_for_job(&team, &first_req, "jjdr", ".jjdr-review/pr-77.md", None);

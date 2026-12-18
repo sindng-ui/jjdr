@@ -3,10 +3,10 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-18)**:
-> - `npm run test` (Vitest): **79 files / 379 passed**
+> - `npm run test` (Vitest): **80+ files / 390+ passed** (`prWorkingStatus.test.ts` 12건 + `zenChillOverview.test.ts` 7건 + `teamReviews.test.ts` 12건 + `__tests__/reviewHardening.test.ts` 4건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **425 entries PASS**
-> - `cargo test` (Rust 백엔드): **308 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **436 entries PASS**
+> - `cargo test` (Rust 백엔드): **313 passed**
 
 ---
 
@@ -37,11 +37,11 @@
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
 | `S5-2` | Zen Inbox Hero Card 결재 | `zenQueue.test.ts`, `zenSimulation.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Enter` 결재 / `Ctrl+N` 스킵 |
 | `S5-3` | Zen Dispatch 3-Step 고용·배정 | `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `workerPersona.test.ts` | — | — | **Full** | `Ctrl+Up` 검색 → `Esc` 단계별 복귀 |
-| `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지 & 깜빡임 없음 |
+| `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지, 내 PR 수정 중 스피너·1클릭 Peek & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,authored_tracker,github_api,rate_limit,remotes,types}::tests` | — | **Full** | ETag 유지 Sync·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
-| `S6-2` | Outgoing PR & 자동 재리뷰 · 중복 요청 방지 · 전체 Repo별 보기 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `teamReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview,review_regression_tests}::tests` | — | **Full** | 요청한 PR↔전체(Repo별) 전환·6종 정렬·드래그 수동 순서·Repo 접기, 1시간 지연, 중복 요청 차단, Push 자동 재리뷰 |
+| `S6-2` | Outgoing PR & 자동 재리뷰 · 중복 요청 방지 · 강제 재요청 · 전체 Repo별 보기 · 수정 중 스피너 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `prWorkingStatus.test.ts`, `teamReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview,review_regression_tests}::tests` | — | **Full** | 요청한 PR↔전체(Repo별)·수정 중 스피너·1클릭 터미널 이동, 6종 정렬·드래그 수동 순서·Repo 접기, 1시간 지연, 중복 차단 시 15초 `강제 재요청` 오퍼·리플리카 지연 방어·201 미반영 경고 토스트, Push 자동 재리뷰 |
 | `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{orchestrator,monitor,retry,rate_limit,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | 시계 오차 보정·strict `/reviews`·재-리뷰 baseline ID 제외·403/429 Rate Limit 백오프·PENDING 드래프트 Nudge·Pre-flight 자가진단 |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
@@ -55,7 +55,7 @@
 | `S7-6` | 관리 모달군 (Diff/Project/WT 등) | `agents.test.ts`, `shellFavorites.test.ts` | `commands::{projects,worktrees}` | `performanceContracts.test.ts` | **Partial** | 프로젝트/워크트리 생성·수정·삭제 |
 | `S7-7` | 4-탭 Settings 모달 | `performanceSettings.test.ts`, `themes.test.ts` | — | `performanceSettings.test.ts` | **Full** | 4-Theme 전환, 성능 수치 저장, HUD 토글 |
 | `S8-1` | Full ↔ Companion 모핑 & 30초 유예 | `companionLayout.test.ts` | `commands::window_bounds` | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+M` 왕복 0ms 복귀 & 30초 후 RAM 회수 |
-| `S8-2` | Companion NOW/ACTIVE/Dispatch | `companionLayout.test.ts` | — | `performanceContracts.test.ts` | **Partial** | Companion에서 `Ctrl+N` 시 Full 자동 확장 |
+| `S8-2` | Companion NOW/ACTIVE/REVIEWS/Dispatch | `companionLayout.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Partial** | Companion `보낸 요청` 수정 중 스피너 클릭·`Ctrl+N` 시 Full 자동 확장 |
 | `S9-1` | 백그라운드/모니터 OFF/AFK 절전 | `performanceSettings.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 모니터 OFF/잠금 후 복귀 시 UI 정상 갱신 |
 | `S9-2` | Living Pill 오버레이 (`?overlay=1`) | `bgOverlay.test.ts`, `__tests__/bgOverlay.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 최소화 시 Pill 노출·직접 답장·5분 후 파괴 |
 | `S9-3` | 백그라운드 감시 훅 5종 | `missionDetector.test.ts`, `geminiSimulation.test.ts` | `gemini::{bridge,title,done_gate_tests,fingerprint,installer,screen,state}::tests` | `useAppStore.test.ts`, `performanceContracts.test.ts` | **Full** | 장시간 유휴 시 메모리/CPU 증가 0, Gemini 쉘·툴 실행 중 조기 완료 0 |

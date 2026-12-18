@@ -3,6 +3,8 @@ import { GitPullRequest, Plus } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import type { ChillOutgoingSummary } from "../../utils/zenChillOverview";
 import { formatCompactElapsed } from "../../utils/format";
+import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
+import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 import { ZenOutgoingPrPopover } from "./ZenOutgoingPrPopover";
 
 interface ZenChillOutgoingStripProps {
@@ -105,6 +107,12 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   const effectiveNowMs = nowMs ?? Date.now();
 
   const handleClosePopover = useCallback(() => setOpenRequestId(null), []);
+  const handleOpenWorkingTerminal = useCallback(
+    (match: RunningPrWorktreeMatch) => {
+      onPeekSession(match.session);
+    },
+    [onPeekSession]
+  );
 
   useEffect(() => {
     if (!openRequestId) return;
@@ -173,6 +181,10 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
             ? isScenic
               ? "rgba(248, 113, 113, 0.72)"
               : "var(--action-border)"
+            : item.workingInfo
+            ? isScenic
+              ? "rgba(56, 189, 248, 0.58)"
+              : "var(--run-border)"
             : item.isCompleted
             ? isScenic
               ? "rgba(52, 211, 153, 0.48)"
@@ -183,8 +195,9 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
 
           return (
             <div key={item.review.request.request_id} className="relative">
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() =>
                   setOpenRequestId((prev) =>
                     prev === item.review.request.request_id
@@ -192,7 +205,22 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                       : item.review.request.request_id
                   )
                 }
-                title={`${item.repoShort} · ${item.prTitle}${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setOpenRequestId((prev) =>
+                      prev === item.review.request.request_id
+                        ? null
+                        : item.review.request.request_id
+                    );
+                  }
+                }}
+                title={`${item.repoShort} · ${item.prTitle}${
+                  item.workingInfo
+                    ? ` · 수정 중 (${item.workingInfo.worktreeLabel})`
+                    : ""
+                }${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-colors ${
                   isScenic ? "zen-chill-glass-card text-slate-100" : ""
                 }`}
@@ -208,6 +236,13 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                     style={{
                       background: isScenic ? "#f87171" : "var(--action-fg)",
                     }}
+                  />
+                )}
+                {item.workingInfo && (
+                  <PrWorkingSpinnerBadge
+                    match={item.workingInfo}
+                    variant={isScenic ? "scenic" : "compact"}
+                    onOpenTerminal={handleOpenWorkingTerminal}
                   />
                 )}
                 <span
@@ -243,7 +278,7 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                     {reqElapsed}
                   </span>
                 )}
-              </button>
+              </div>
 
               {isOpen && (
                 <ZenOutgoingPrPopover

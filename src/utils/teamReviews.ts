@@ -633,6 +633,9 @@ export function formatReviewRequestOutcomeToast(
     isRerequest?: boolean;
     tierByReviewer?: Record<string, ReviewModelTier>;
     fallbackTier?: ReviewModelTier;
+    failedIds?: string[];
+    warning?: string | null;
+    canForceHint?: boolean;
   }
 ): ReviewRequestOutcomeToast {
   const formatHandle = (id: string) => {
@@ -644,21 +647,42 @@ export function formatReviewRequestOutcomeToast(
   };
   const sentText = sentIds.map(formatHandle).join(", ");
   const skippedText = skippedIds.map((id) => `@${id}`).join(", ");
+  const failedIds = options?.failedIds ?? [];
+  const failedText = failedIds.map((id) => `@${id}`).join(", ");
+  const warningText = options?.warning?.trim() || "";
   const shaHint = options?.headShaShort ? ` (${options.headShaShort})` : "";
   const verb = options?.isRerequest ? "리뷰 재요청" : "리뷰 요청";
 
   if (sentIds.length === 0 && skippedIds.length > 0) {
+    const tail = options?.canForceHint
+      ? "새 커밋 push·등급 변경 또는 [강제 재요청]으로 재실행 가능"
+      : "새 커밋 push 또는 모델 등급 변경 시 재요청 가능";
     return {
-      message: `PR #${prNumber}${shaHint} · ${skippedText} 이미 현재 커밋 리뷰 완료 — 새 커밋 push 또는 모델 등급 변경 시 재요청 가능`,
+      message: `PR #${prNumber}${shaHint} · ${skippedText} 이미 현재 커밋 리뷰 완료 — ${tail}`,
       tone: "info",
-      durationMs: 4200,
+      durationMs: 4600,
     };
   }
-  if (sentIds.length > 0 && skippedIds.length > 0) {
+  const extras: string[] = [];
+  if (skippedIds.length > 0) {
+    extras.push(`${skippedText} 현재 커밋 이미 완료로 스킵`);
+  }
+  if (failedIds.length > 0 && !warningText) {
+    extras.push(`${failedText} 지정 실패`);
+  }
+  const extraPart = extras.length > 0 ? ` (${extras.join(" · ")})` : "";
+  if (warningText) {
     return {
-      message: `PR #${prNumber} · ${sentText} ${verb} 완료 (${skippedText} 현재 커밋 이미 완료로 스킵)`,
+      message: `PR #${prNumber} · ${sentText} ${verb} 처리됨${extraPart} — 주의: ${warningText}`,
+      tone: "info",
+      durationMs: 5200,
+    };
+  }
+  if (skippedIds.length > 0 || failedIds.length > 0) {
+    return {
+      message: `PR #${prNumber} · ${sentText} ${verb} 완료${extraPart}`,
       tone: "success",
-      durationMs: 3600,
+      durationMs: 3800,
     };
   }
   return {

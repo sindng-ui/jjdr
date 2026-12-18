@@ -193,6 +193,7 @@ impl AutoReviewOrchestrator {
             previous_reviewed_sha: job.previous_reviewed_sha.clone(),
             requested_at_ms: job.requested_at_ms,
             requested_tier: job.requested_tier,
+            force_rerequest: false,
         };
         let effective_notice_owned: Option<String> = if !is_git_checkout {
             let gh_note = format!(

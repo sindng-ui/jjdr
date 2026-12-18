@@ -117,6 +117,39 @@ impl GithubReviewPoller {
         }
     }
 
+    /// Return the persisted fallback `JjdrReviewMarker` for `(repo_url, pr_number)`, if tracked.
+    pub fn tracked_fallback_marker(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+    ) -> Option<JjdrReviewMarker> {
+        self.authored_tracker
+            .lock()
+            .ok()
+            .and_then(|g| g.get(repo_url, pr_number).and_then(|t| t.to_fallback_marker()))
+    }
+
+    /// Clear per-PR sub-resource, missing-reconcile, and force-refresh cooldowns immediately after
+    /// an explicit author mutation (`submit`, `rerequest`, `cancel`) so page-2+ or recently polled
+    /// PRs verify promptly without waiting 5-10 minutes.
+    pub fn clear_pr_poll_cooldowns(&self, repo_url: &str, pr_number: u64) {
+        #[cfg(not(test))]
+        {
+            let key = (repo_url.trim().to_ascii_lowercase(), pr_number);
+            if let Ok(mut g) = self.last_outgoing_sub_check.lock() {
+                g.remove(&key);
+            }
+            if let Ok(mut g) = self.last_missing_reconcile.lock() {
+                g.remove(&key);
+            }
+            if let Ok(mut g) = self.last_authored_force_refresh.lock() {
+                g.remove(&key);
+            }
+        }
+        #[cfg(test)]
+        let _ = (repo_url, pr_number);
+    }
+
     /// Reset sub-resource and discovery cooldowns for an explicit user-triggered `[Sync]`
     /// without clearing ETag caches (still gets 304 Not Modified when nothing changed).
     pub fn reset_manual_sync_cooldowns(&self) {
@@ -182,9 +215,37 @@ impl GithubReviewPoller {
         repo_url: &str,
         pr_number: u64,
     ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+        self.fetch_fresh_reviews_and_comments_inner(repo_url, pr_number, false)
+            .await
+    }
+
+    /// ETag-bypass variant used on explicit manual `submit` / `rerequest` clicks so a stale 304
+    /// never hides a just-posted review or issue comment from timestamp calculation or guard checks.
+    #[cfg(not(test))]
+    pub async fn fetch_fresh_reviews_and_comments_for_mutation(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+    ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+        self.fetch_fresh_reviews_and_comments_inner(repo_url, pr_number, true)
+            .await
+    }
+
+    #[cfg(not(test))]
+    async fn fetch_fresh_reviews_and_comments_inner(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        bypass_etag: bool,
+    ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
+        if bypass_etag {
+            if let Some(rev_url) = crate::team::github_api::pr_reviews_endpoint_url(repo_url, pr_number) {
+                self.api.clear_etag_for_url(&rev_url);
+            }
+        }
         let (rev_res, comments) = tokio::join!(
             fetch_pr_reviews_with_cache(&self.api, &self.reviews_cache, repo_url, pr_number),
-            self.fetch_pr_issue_comments_cached(repo_url, pr_number, 0, true, false),
+            self.fetch_pr_issue_comments_cached(repo_url, pr_number, 0, true, bypass_etag),
         );
         let reviews = match rev_res {
             Ok(fresh) => fresh,

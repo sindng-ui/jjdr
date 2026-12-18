@@ -17,6 +17,7 @@ import {
 import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import {
   formatReviewRequestOutcomeToast,
   normalizeRepoKey,
@@ -35,6 +36,11 @@ import {
   matchProjectForRepo,
   type OutgoingPrScope,
 } from "../../utils/outgoingOpenPrs";
+import { useRunningPrWorkers } from "../../hooks/useRunningPrWorkers";
+import {
+  findRunningWorkerForPr,
+  type RunningPrWorktreeMatch,
+} from "../../utils/prWorkingStatus";
 import {
   SlidingPillTabs,
   type SlidingPillOption,
@@ -44,6 +50,7 @@ import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
 
 const EMPTY_PENDING_REREQUESTS: PendingAutoRerequest[] = [];
 const EMPTY_MY_OPEN_PRS: MyAuthoredOpenPr[] = [];
+const EMPTY_FORCE_OFFERS_BY_PR: Record<string, string[]> = {};
 let sessionOutgoingScope: OutgoingPrScope = "requested";
 
 interface ZenOutgoingReviewsColumnProps {
@@ -80,6 +87,12 @@ export const ZenOutgoingReviewsColumn = React.memo(
       (s) => s.updatePendingAutoRerequest
     );
     const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
+    const runningPrWorkers = useRunningPrWorkers(true);
+    const {
+      offers: forceOffers,
+      markOffers: markForceOffers,
+      clearOffers: clearForceOffers,
+    } = useForceRerequestOffers();
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [scope, setScope] = useState<OutgoingPrScope>(
       () => sessionOutgoingScope
@@ -131,6 +144,20 @@ export const ZenOutgoingReviewsColumn = React.memo(
       return grouped;
     }, [pendingAutoRerequests]);
 
+    const forceOffersByPrKey = useMemo(() => {
+      const keys = Object.keys(forceOffers);
+      if (keys.length === 0) return EMPTY_FORCE_OFFERS_BY_PR;
+      const grouped: Record<string, string[]> = {};
+      for (const k of keys) {
+        const sep = k.lastIndexOf(":");
+        if (sep <= 0) continue;
+        const prKey = k.slice(0, sep);
+        const rev = k.slice(sep + 1);
+        if (rev) (grouped[prKey] ??= []).push(rev);
+      }
+      return grouped;
+    }, [forceOffers]);
+
     const handleCancel = useCallback(
       async (item: ReviewRequestWithAssignments, reviewerId: string) => {
         const key = `cancel:${item.request.request_id}:${reviewerId}`;
@@ -161,18 +188,24 @@ export const ZenOutgoingReviewsColumn = React.memo(
       async (
         item: ReviewRequestWithAssignments,
         reviewerId: string,
-        modelTier?: ReviewModelTier
+        modelTier?: ReviewModelTier,
+        force = false
       ) => {
         const key = `rereq:${item.request.request_id}:${reviewerId}`;
+        const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
         setBusyKey(key);
         try {
           const res = await rerequestAuthoredTeamReview(
             item.request.repo_url,
             item.request.pr_number,
             reviewerId,
-            modelTier ?? null
+            modelTier ?? null,
+            force
           );
           if (res.reviewers_sent.length > 0) {
+            clearForceOffers(
+              res.reviewers_sent.map((r) => `${prKey}:${r.toLowerCase()}`)
+            );
             useUiStore
               .getState()
               .undismissAuthoredReviewByPr(
@@ -182,6 +215,11 @@ export const ZenOutgoingReviewsColumn = React.memo(
             const refreshed = await listAuthoredTeamReviews();
             setAuthoredReviews(refreshed);
           }
+          if (!force && res.skipped_reviewers.length > 0) {
+            markForceOffers(
+              res.skipped_reviewers.map((r) => `${prKey}:${r.toLowerCase()}`)
+            );
+          }
           const toast = formatReviewRequestOutcomeToast(
             item.request.pr_number,
             res.reviewers_sent,
@@ -190,6 +228,9 @@ export const ZenOutgoingReviewsColumn = React.memo(
               headShaShort: res.head_sha_short,
               isRerequest: true,
               tierByReviewer: modelTier ? { [reviewerId]: modelTier } : undefined,
+              failedIds: res.failed_reviewers,
+              warning: res.warning,
+              canForceHint: !force && res.skipped_reviewers.length > 0,
             }
           );
           showToast(toast.message, toast.tone, toast.durationMs);
@@ -199,13 +240,14 @@ export const ZenOutgoingReviewsColumn = React.memo(
           setBusyKey(null);
         }
       },
-      [setAuthoredReviews, showToast]
+      [clearForceOffers, markForceOffers, setAuthoredReviews, showToast]
     );
 
     const handleRerequestAll = useCallback(
-      async (item: ReviewRequestWithAssignments) => {
+      async (item: ReviewRequestWithAssignments, force = false) => {
         if (item.assignments.length === 0) return;
         const key = `rereq-all:${item.request.request_id}`;
+        const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
         setBusyKey(key);
         try {
           const reviewerIds = item.assignments.map((a) => a.reviewer_id);
@@ -217,9 +259,13 @@ export const ZenOutgoingReviewsColumn = React.memo(
             item.request.repo_url,
             item.request.pr_number,
             reviewerIds,
-            Object.keys(tiers).length > 0 ? tiers : null
+            Object.keys(tiers).length > 0 ? tiers : null,
+            force
           );
           if (res.reviewers_sent.length > 0) {
+            clearForceOffers(
+              res.reviewers_sent.map((r) => `${prKey}:${r.toLowerCase()}`)
+            );
             useUiStore
               .getState()
               .undismissAuthoredReviewByPr(
@@ -229,6 +275,11 @@ export const ZenOutgoingReviewsColumn = React.memo(
             const refreshed = await listAuthoredTeamReviews();
             setAuthoredReviews(refreshed);
           }
+          if (!force && res.skipped_reviewers.length > 0) {
+            markForceOffers(
+              res.skipped_reviewers.map((r) => `${prKey}:${r.toLowerCase()}`)
+            );
+          }
           const toast = formatReviewRequestOutcomeToast(
             item.request.pr_number,
             res.reviewers_sent,
@@ -236,6 +287,9 @@ export const ZenOutgoingReviewsColumn = React.memo(
             {
               headShaShort: res.head_sha_short,
               isRerequest: true,
+              failedIds: res.failed_reviewers,
+              warning: res.warning,
+              canForceHint: !force && res.skipped_reviewers.length > 0,
             }
           );
           showToast(toast.message, toast.tone, toast.durationMs);
@@ -245,7 +299,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
           setBusyKey(null);
         }
       },
-      [setAuthoredReviews, showToast]
+      [clearForceOffers, markForceOffers, setAuthoredReviews, showToast]
     );
 
     const handleDismissCard = useCallback(
@@ -308,6 +362,30 @@ export const ZenOutgoingReviewsColumn = React.memo(
         useUiStore.getState().openQuickDispatch(target);
       },
       [projects]
+    );
+
+    const handleOpenWorkingTerminal = useCallback(
+      (match: RunningPrWorktreeMatch) => {
+        const ui = useUiStore.getState();
+        if (
+          ui.selectedProjectId &&
+          match.projectId &&
+          ui.selectedProjectId !== match.projectId
+        ) {
+          ui.setSelectedProjectId(null);
+        }
+        if (ui.searchQuery) ui.setSearchQuery("");
+        if (ui.activeGroup !== "All") ui.setActiveGroup("All");
+        ui.setViewMode("radar");
+        ui.selectCardAndAttach({
+          cardKey: match.cardKey,
+          address: match.session.address,
+          attach: true,
+          remember: true,
+          focusTerminal: true,
+        });
+      },
+      []
     );
 
     const handleCancelAutoRerequest = useCallback(
@@ -434,6 +512,9 @@ export const ZenOutgoingReviewsColumn = React.memo(
               nowMs={nowMs}
               busyKey={busyKey}
               pendingByPrKey={pendingByPrKey}
+              forceOffersByPrKey={forceOffersByPrKey}
+              runningPrWorkers={runningPrWorkers}
+              onOpenWorkingTerminal={handleOpenWorkingTerminal}
               onReplaceOrAdd={handleReplaceOrAdd}
               onRerequest={handleRerequest}
               onRerequestAll={handleRerequestAll}
@@ -460,6 +541,11 @@ export const ZenOutgoingReviewsColumn = React.memo(
             <div className="space-y-2.5">
               {reviews.map((item) => {
                 const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
+                const workingMatch = findRunningWorkerForPr(runningPrWorkers, {
+                  repoUrl: item.request.repo_url,
+                  prNumber: item.request.pr_number,
+                  headBranch: item.request.head_branch,
+                });
                 return (
                   <ZenOutgoingReviewCard
                     key={item.request.request_id}
@@ -470,9 +556,12 @@ export const ZenOutgoingReviewsColumn = React.memo(
                         ? busyKey
                         : null
                     }
+                    workingMatch={workingMatch}
+                    onOpenWorkingTerminal={handleOpenWorkingTerminal}
                     pendingRerequests={
                       pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
                     }
+                    forceOfferReviewers={forceOffersByPrKey[prKey]}
                     onReplaceOrAdd={handleReplaceOrAdd}
                     onRerequest={handleRerequest}
                     onRerequestAll={handleRerequestAll}

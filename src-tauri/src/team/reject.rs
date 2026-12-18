@@ -577,6 +577,7 @@ mod tests {
             previous_reviewed_sha: None,
             requested_at_ms: 1000,
             requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
+            force_rerequest: false,
         }
     }
 

@@ -97,6 +97,28 @@ pub fn build_authored_review_entry_with_fallback_marker_at(
     fallback_marker: Option<&JjdrReviewMarker>,
     now_server_ms: i64,
 ) -> ReviewRequestWithAssignments {
+    build_authored_review_entry_with_marker_override_at(
+        repo_url,
+        pr,
+        reviews,
+        issue_comments,
+        None,
+        fallback_marker,
+        now_server_ms,
+    )
+}
+
+/// Full classifier supporting an explicit `effective_marker_override` (e.g. a body marker merged
+/// with fresher local tracker timestamps during GitHub `/pulls` read-replica lag).
+pub fn build_authored_review_entry_with_marker_override_at(
+    repo_url: &str,
+    pr: &GhRestPull,
+    reviews: &[GhRestReview],
+    issue_comments: &[GhRestIssueComment],
+    effective_marker_override: Option<&JjdrReviewMarker>,
+    fallback_marker: Option<&JjdrReviewMarker>,
+    now_server_ms: i64,
+) -> ReviewRequestWithAssignments {
     let created_ms = parse_rfc3339_ms(&pr.created_at).unwrap_or_else(|| Utc::now().timestamp_millis());
     let updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(created_ms);
     let author_id = pr
@@ -106,19 +128,25 @@ pub fn build_authored_review_entry_with_fallback_marker_at(
         .unwrap_or_default();
     let request_id = make_github_request_id(repo_url, pr.number, &pr.head.sha);
 
-    let body_marker = pr
-        .body
-        .as_deref()
-        .and_then(parse_jjdr_review_marker)
-        .filter(|m| !m.reviewers.is_empty());
-    let (jjdr_marker, used_fallback_marker) = match body_marker {
-        Some(m) => (Some(m), false),
-        None => (
-            fallback_marker
-                .filter(|m| !m.reviewers.is_empty())
-                .cloned(),
-            true,
-        ),
+    let (jjdr_marker, used_fallback_marker) = if let Some(override_m) =
+        effective_marker_override.filter(|m| !m.reviewers.is_empty())
+    {
+        (Some(override_m.clone()), false)
+    } else {
+        let body_marker = pr
+            .body
+            .as_deref()
+            .and_then(parse_jjdr_review_marker)
+            .filter(|m| !m.reviewers.is_empty());
+        match body_marker {
+            Some(m) => (Some(m), false),
+            None => (
+                fallback_marker
+                    .filter(|m| !m.reviewers.is_empty())
+                    .cloned(),
+                true,
+            ),
+        }
     };
 
     let mut assignments: Vec<ReviewAssignmentView> = Vec::new();
@@ -168,7 +196,7 @@ pub fn build_authored_review_entry_with_fallback_marker_at(
                     if is_pending_draft && marker_ts > 0 {
                         marker_ts.max(updated_ms)
                     } else {
-                        updated_ms
+                        created_ms
                     }
                 });
             let commit_matches = rev
@@ -290,7 +318,7 @@ pub fn build_authored_review_entry_with_fallback_marker_at(
             } else {
                 cmt.updated_at.as_str()
             };
-            let ts = parse_rfc3339_ms(raw_ts).unwrap_or(updated_ms);
+            let ts = parse_rfc3339_ms(raw_ts).unwrap_or(created_ms);
             let marker_ts = marker.effective_ts_for(&login);
             match latest_by_reviewer.get(&login) {
                 Some(prev) => {
@@ -518,6 +546,7 @@ pub fn build_authored_review_entry_with_fallback_marker_at(
         previous_reviewed_sha: None,
         requested_at_ms: pr_requested_at_ms,
         requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
+        force_rerequest: false,
     };
 
     ReviewRequestWithAssignments {
@@ -714,6 +743,7 @@ pub fn extract_incoming_request_for_me(
         previous_reviewed_sha: None,
         requested_at_ms: effective_ts.max(0),
         requested_tier,
+        force_rerequest: marker.is_force_rerequest_for(my_github_id),
     })
 }
 

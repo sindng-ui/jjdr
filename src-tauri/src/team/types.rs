@@ -193,6 +193,9 @@ pub struct ReviewRequestPayload {
     /// Reviewer-specific AI model tier requested by the PR author (`high` / `medium` / `low`).
     #[serde(default)]
     pub requested_tier: ReviewModelTier,
+    /// True when the PR author explicitly issued a manual force re-request for this reviewer.
+    #[serde(default)]
+    pub force_rerequest: bool,
 }
 
 /// Standardized local reject reasons for Layer-2 filtering.

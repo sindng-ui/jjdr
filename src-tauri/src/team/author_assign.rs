@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::assign_pr_reviewers_via_gh;
 use crate::team::github_api::{GhRestPull, GithubApiClient};
-use crate::team::marker::{upsert_jjdr_review_marker, upsert_jjdr_review_marker_with_tiers};
+use crate::team::marker::{upsert_jjdr_review_marker_full, JjdrReviewMarker};
 use crate::team::types::normalize_github_id;
 
 /// Outcome of batch reviewer assignment with HTTP 422 per-reviewer partial fallback and
@@ -12,8 +12,35 @@ use crate::team::types::normalize_github_id;
 pub struct PartialAssignOutcome {
     pub assigned: Vec<String>,
     pub failed: Vec<String>,
+    pub unconfirmed: Vec<String>,
     pub warning: Option<String>,
     pub final_body: String,
+}
+
+fn find_unconfirmed_reviewers(assigned: &[String], confirmed: Option<&[String]>) -> Vec<String> {
+    let Some(confirmed_list) = confirmed else {
+        return Vec::new();
+    };
+    assigned
+        .iter()
+        .filter(|rev| !confirmed_list.iter().any(|c| c.eq_ignore_ascii_case(rev)))
+        .cloned()
+        .collect()
+}
+
+fn format_unconfirmed_warning(unconfirmed: &[String]) -> Option<String> {
+    if unconfirmed.is_empty() {
+        return None;
+    }
+    let handles = unconfirmed
+        .iter()
+        .map(|r| format!("@{}", r))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "{}이(가) GitHub 요청 목록에 반영되지 않았습니다 (미제출 Pending 드래프트 리뷰·레포 권한·팀 설정 확인 필요)",
+        handles
+    ))
 }
 
 /// Reject review requests against closed/merged/draft PRs BEFORE mutating the PR body marker.
@@ -72,25 +99,47 @@ pub async fn assign_reviewers_with_partial_fallback(
     original_body: &str,
     written_body: String,
     fallback_repo_path: Option<&str>,
+    force_rerequest: bool,
+    fallback_marker: Option<&JjdrReviewMarker>,
 ) -> Result<PartialAssignOutcome, String> {
-    match api.request_pr_reviewers(norm_repo, pr_number, reviewers).await {
-        Ok(()) => Ok(PartialAssignOutcome {
-            assigned: reviewers.to_vec(),
-            failed: Vec::new(),
-            warning: None,
-            final_body: written_body,
-        }),
+    match api
+        .request_pr_reviewers_with_verify(norm_repo, pr_number, reviewers)
+        .await
+    {
+        Ok(confirmed) => {
+            let unconfirmed = find_unconfirmed_reviewers(reviewers, confirmed.as_deref());
+            let warning = format_unconfirmed_warning(&unconfirmed);
+            Ok(PartialAssignOutcome {
+                assigned: reviewers.to_vec(),
+                failed: Vec::new(),
+                unconfirmed,
+                warning,
+                final_body: written_body,
+            })
+        }
         Err(api_err) => {
             if reviewers.len() > 1 && is_unassignable_422_error(&api_err) {
                 let mut assigned = Vec::new();
                 let mut failed = Vec::new();
                 let mut failed_reasons = Vec::new();
+                let mut unconfirmed = Vec::new();
                 for rev in reviewers {
                     match api
-                        .request_pr_reviewers(norm_repo, pr_number, std::slice::from_ref(rev))
+                        .request_pr_reviewers_with_verify(
+                            norm_repo,
+                            pr_number,
+                            std::slice::from_ref(rev),
+                        )
                         .await
                     {
-                        Ok(()) => assigned.push(rev.clone()),
+                        Ok(confirmed) => {
+                            if let Some(ref list) = confirmed {
+                                if !list.iter().any(|c| c.eq_ignore_ascii_case(rev)) {
+                                    unconfirmed.push(rev.clone());
+                                }
+                            }
+                            assigned.push(rev.clone());
+                        }
                         Err(e) => {
                             failed.push(rev.clone());
                             failed_reasons.push(format!("@{} ({})", rev, e));
@@ -105,21 +154,22 @@ pub async fn assign_reviewers_with_partial_fallback(
                                 .map(|(k, &v)| (k.clone(), v))
                                 .collect()
                         });
-                    let pruned_body = if let Some(ref tmap) = pruned_tiers {
-                        upsert_jjdr_review_marker_with_tiers(
-                            original_body,
-                            &assigned,
-                            Some(tmap),
-                            head_sha,
-                            effective_req_ts,
-                        )
-                    } else {
-                        upsert_jjdr_review_marker(original_body, &assigned, head_sha, effective_req_ts)
-                    };
+                    let pruned_body = upsert_jjdr_review_marker_full(
+                        original_body,
+                        &assigned,
+                        pruned_tiers.as_ref(),
+                        head_sha,
+                        effective_req_ts,
+                        force_rerequest,
+                        fallback_marker,
+                    );
                     let mut warning = format!(
                         "일부 리뷰어는 레포 권한이 없거나 지정할 수 없어 제외되었습니다: {}",
                         failed.iter().map(|r| format!("@{}", r)).collect::<Vec<_>>().join(", ")
                     );
+                    if let Some(unconf_msg) = format_unconfirmed_warning(&unconfirmed) {
+                        warning.push_str(&format!(" · {}", unconf_msg));
+                    }
                     let final_body = match api.update_pr_body(norm_repo, pr_number, &pruned_body).await {
                         Ok(()) => pruned_body,
                         Err(rb_err) => {
@@ -130,6 +180,7 @@ pub async fn assign_reviewers_with_partial_fallback(
                     return Ok(PartialAssignOutcome {
                         assigned,
                         failed,
+                        unconfirmed,
                         warning: Some(warning),
                         final_body,
                     });
@@ -155,6 +206,7 @@ pub async fn assign_reviewers_with_partial_fallback(
                         return Ok(PartialAssignOutcome {
                             assigned: reviewers.to_vec(),
                             failed: Vec::new(),
+                            unconfirmed: Vec::new(),
                             warning: None,
                             final_body: written_body,
                         });

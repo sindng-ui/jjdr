@@ -23,6 +23,8 @@ import {
 import { findActionableCommentReviewers } from "../../utils/prWorktreeActions";
 import type { PendingAutoRerequest } from "../../utils/autoRerequest";
 import { formatCompactElapsed } from "../../utils/format";
+import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
+import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 
 const TONE_STYLE: Record<
   "run" | "ready" | "warn" | "action" | "muted",
@@ -57,7 +59,10 @@ interface ZenOutgoingReviewCardProps {
   busyKey: string | null;
   hideRepoLabel?: boolean;
   hideDismissButton?: boolean;
+  workingMatch?: RunningPrWorktreeMatch | null;
+  onOpenWorkingTerminal?: (match: RunningPrWorktreeMatch) => void;
   pendingRerequests?: PendingAutoRerequest[];
+  forceOfferReviewers?: readonly string[];
   onReplaceOrAdd: (
     item: ReviewRequestWithAssignments,
     replaceReviewerId?: string,
@@ -66,9 +71,10 @@ interface ZenOutgoingReviewCardProps {
   onRerequest: (
     item: ReviewRequestWithAssignments,
     reviewerId: string,
-    modelTier?: ReviewModelTier
+    modelTier?: ReviewModelTier,
+    force?: boolean
   ) => void;
-  onRerequestAll?: (item: ReviewRequestWithAssignments) => void;
+  onRerequestAll?: (item: ReviewRequestWithAssignments, force?: boolean) => void;
   onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
   onDismissCard: (item: ReviewRequestWithAssignments) => void;
   onRequestCommentFix: (item: ReviewRequestWithAssignments) => void;
@@ -85,7 +91,10 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
   busyKey,
   hideRepoLabel = false,
   hideDismissButton = false,
+  workingMatch = null,
+  onOpenWorkingTerminal,
   pendingRerequests,
+  forceOfferReviewers,
   onReplaceOrAdd,
   onRerequest,
   onRerequestAll,
@@ -109,6 +118,9 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
       ? formatCompactElapsed(effectiveNowMs - prRequestedMs)
       : "";
   const isRerequestingAll = busyKey === `rereq-all:${request.request_id}`;
+  const hasForceAllOffer =
+    Boolean(forceOfferReviewers && forceOfferReviewers.length > 0) &&
+    assignments.length > 1;
 
   return (
     <div
@@ -131,6 +143,13 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
               <GitPullRequest className="w-3 h-3" />
               PR #{request.pr_number}
             </span>
+            {workingMatch && (
+              <PrWorkingSpinnerBadge
+                match={workingMatch}
+                variant="pill"
+                onOpenTerminal={onOpenWorkingTerminal}
+              />
+            )}
             {!hideRepoLabel && (
               <span
                 className="text-[10.5px] font-mono-code"
@@ -181,15 +200,27 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
             <button
               type="button"
               disabled={busyKey !== null}
-              onClick={() => onRerequestAll(item)}
-              title="이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
+              onClick={() => onRerequestAll(item, hasForceAllOffer)}
+              title={
+                hasForceAllOffer
+                  ? "동일 커밋에 이미 리뷰 완료된 리뷰어도 포함해 강제로 일괄 재요청"
+                  : "이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
+              }
               className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
-              style={{ color: "var(--accent)" }}
+              style={
+                hasForceAllOffer
+                  ? {
+                      background: "var(--warn-soft)",
+                      borderColor: "var(--warn-border)",
+                      color: "var(--warn-fg)",
+                    }
+                  : { color: "var(--accent)" }
+              }
             >
               <RefreshCw
                 className={`w-3 h-3 ${isRerequestingAll ? "animate-spin" : ""}`}
               />
-              <span>전원 재요청</span>
+              <span>{hasForceAllOffer ? "강제 전원 재요청" : "전원 재요청"}</span>
             </button>
           )}
           <button
@@ -255,6 +286,7 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
               ? `${chip.tooltip} · 1시간 이상 응답 지연 중 (리뷰어 PC 잠금/오프라인 또는 일시 오류 가능 · 필요 시 Re-req)`
               : chip.tooltip;
             const isBusy =
+              isRerequestingAll ||
               busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
               busyKey === `rereq:${request.request_id}:${a.reviewer_id}` ||
               busyKey === `pick:${request.request_id}:${a.reviewer_id}`;
@@ -367,22 +399,39 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                   </span>
                 )}
 
-                {chip.canRerequest && !isTierMenuOpen && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onRerequest(item, a.reviewer_id)}
-                    title={`@${a.reviewer_id}에게 리뷰 재요청 (새 커밋 push 또는 모델 등급 변경 시 재실행 · 동일 커밋 완료 건은 자동 스킵)`}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
-                  >
-                    <RefreshCw
-                      className={`w-2.5 h-2.5 ${
-                        isRerequesting ? "animate-spin" : ""
-                      }`}
-                    />
-                    <span>Re-req</span>
-                  </button>
-                )}
+                {chip.canRerequest && !isTierMenuOpen && (() => {
+                  const isForceOffered = Boolean(
+                    forceOfferReviewers?.includes(a.reviewer_id.toLowerCase())
+                  );
+                  return (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        onRerequest(item, a.reviewer_id, undefined, isForceOffered)
+                      }
+                      title={
+                        isForceOffered
+                          ? `@${a.reviewer_id}에게 동일 커밋 강제 재요청 (이미 완료된 커밋에도 다시 실행)`
+                          : `@${a.reviewer_id}에게 리뷰 재요청 (새 커밋 push 또는 모델 등급 변경 시 재실행 · 동일 커밋 완료 건은 자동 스킵)`
+                      }
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                      style={
+                        isForceOffered
+                          ? {
+                              background: "var(--warn-soft)",
+                              color: "var(--warn-fg)",
+                            }
+                          : undefined
+                      }
+                    >
+                      <RefreshCw
+                        className={`w-2.5 h-2.5 ${isRerequesting ? "animate-spin" : ""}`}
+                      />
+                      <span>{isForceOffered ? "강제 재요청" : "Re-req"}</span>
+                    </button>
+                  );
+                })()}
 
                 {chip.canReplace && (
                   <button

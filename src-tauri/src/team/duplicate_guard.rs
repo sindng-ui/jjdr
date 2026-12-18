@@ -75,6 +75,13 @@ pub fn has_reviewer_completed_sha_for_tier(
     let tier_matches = |body: &str| -> bool {
         match (extract_reviewed_tier_from_comment(body), effective_target_tier) {
             (Some(done_tier), Some(req_tier)) => done_tier == req_tier,
+            // When PR body marker was stripped and the prior review lacks a tier tag,
+            // treat it as legacy Medium so explicit High/Low tier changes are never blocked.
+            (None, Some(req_tier))
+                if marker_for_reviewer.is_none() && req_tier != ReviewModelTier::Medium =>
+            {
+                false
+            }
             _ => true,
         }
     };

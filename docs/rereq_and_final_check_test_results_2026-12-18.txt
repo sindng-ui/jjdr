@@ -1,0 +1,103 @@
+================================================================================
+JJDR Re-req 상태 미반영 근본 해결(R1~R5) & 최종 점검 하드닝(F1~F5) 검증 리포트
+날짜: 2026-12-18
+대상 계획서: docs/rereq_and_final_check_plan_2026-12-18.md
+================================================================================
+
+1. 검증 명령 및 결과 요약
+--------------------------------------------------------------------------------
+[1] Rust 백엔드 단위/회귀 테스트
+  명령: cargo test --offline --manifest-path src-tauri/Cargo.toml
+  결과: PASS — 313 passed, 0 failed, 0 ignored (기존 308 + 신규 회귀 테스트 5건)
+  신규 회귀 테스트 (src-tauri/src/team/review_regression_tests.rs):
+    - r1_force_rerequest_marker_roundtrip_and_one_shot_incoming_acceptance
+    - r1_stripped_marker_explicit_tier_upgrade_not_blocked_by_untagged_review
+    - r2_read_replica_lag_preserves_recent_rerequest_and_monotonic_tracker
+    - r3_post_requested_reviewers_detects_silently_dropped_reviewer
+    - r4_missing_timestamps_fallback_to_created_ms_so_rerequest_becomes_requested
+
+[2] Frontend Vitest (PR Working Status + Re-req / Store / Toast 회귀 테스트)
+  명령: npx vitest run src/utils/prWorkingStatus.test.ts src/utils/zenChillOverview.test.ts src/utils/teamReviews.test.ts src/utils/__tests__/reviewHardening.test.ts
+  결과: PASS — 4 files / 35 passed, 0 failed
+    - src/utils/prWorkingStatus.test.ts: 12 passed (F2 main/hidden 조기 스킵, projectIdsByRepoKey Guard B, matchCache 256 상한 추가)
+    - src/utils/zenChillOverview.test.ts: 7 passed
+    - src/utils/teamReviews.test.ts: 12 passed
+    - src/utils/__tests__/reviewHardening.test.ts: 4 passed (R1/R3/R5 force 힌트·warning/failed 토스트, isSameAuthoredReviews requested_at_ms/detail 감지 추가)
+
+[3] 성능 계약 가드레일 (최종 재실행)
+  명령: npm run check:perf
+  결과: PASS — 6 files / 46 passed (Duration: 2.03s)
+    - Zero-Blur, 900줄 상한, strictDirs, [data-jjdr-idle="true"] 일괄 통과
+
+[4] APP_MAP 무결성 검증 (최종 재실행)
+  명령: npm run check:map
+  결과: PASS — 436 mapped entries (Checked in 78ms)
+    - 모든 분할 문서 <= 150줄 & <= 30KB 충족
+      * docs/app_map/backend_team.md: 78 lines / 28.5 KB
+      * docs/app_map/frontend_core.md: 127 lines / 29.3 KB
+      * docs/app_map/frontend_team.md: 101 lines / 25.1 KB
+      * docs/app_map/frontend_zen.md: 74 lines / 18.7 KB
+
+[5] TypeScript 타입 검사
+  명령: npx tsc --noEmit --types vite/client
+  결과: 변경/신규 작성된 모든 파일 오류 0건
+  비고: 로컬 node_modules에 mermaid/marked/dompurify 미설치로 인한 기존 미수정 파일 3건
+        (MermaidBlock.tsx, markdownCompileCore.ts, markdownRenderer.ts)의 기존 환경 오류만 존재.
+
+2. 핵심 수정 항목별 검증 체크
+--------------------------------------------------------------------------------
+[Part A — My Open PRs Re-req / 전원 재요청 미반영 근본 해결]
+  - R1 (중복 요청 가드 & 강제 재요청):
+      * marker v2 `reviewer_force_ts` 필드 및 `upsert_jjdr_review_marker_full(..., force_rerequest, fallback_marker)`
+      * 마커 유실 시 명시적 tier 승급 차단 해제 (`duplicate_guard.rs`)
+      * 수신자 `decide_incoming_job_action_with_force` 1회성 `force_rerequest` 수락 (동일 ts 중복 차단 & active job 보호 유지)
+      * FE 15초 TTL `useForceRerequestOffers` 훅으로 중복 차단 시 1클릭 `강제 재요청` / `강제 전원 재요청` 오퍼 제공
+  - R2 (GitHub read-replica 지연 방어):
+      * `authored_tracker.rs` `reviewer_sha` 영속화 + 180초 단조(monotonic) 방어 + `merge_body_marker_with_recent_tracker`
+      * `poller_authored.rs` 단일 PR 상세 보정(`fetch_pr_detail`)에 tracker 병합 연동 및 빈 레포 키 upsert 허용
+      * `poller_reconcile.rs` `clear_pr_poll_cooldowns` + 지연 검증 폴링 1.5s -> 2.0s 상향
+  - R3 (GitHub 201 무음 탈락 감지 & FE 실패/경고 가시화):
+      * `github_api_mutations.rs` `request_pr_reviewers_with_verify`가 HTTP 201 응답 JSON의 `requested_reviewers[].login` 검증
+      * `author_assign.rs` `unconfirmed` 목록 및 한국어 경고 메시지 생성, `team_author.rs` 경고 로그 기록
+      * `teamReviews.ts` `formatReviewRequestOutcomeToast` 및 Outgoing 6개 호출처에 `failedIds`/`warning` 표시 연동
+  - R4 (타임스탬프·클록·ETag 레이스 해소):
+      * `poller_classifier.rs` 누락 타임스탬프 fallback을 `updated_ms` -> `created_ms`로 교정 (즉시 `sticky_issue_comment` 오판 제거)
+      * `team_author_helpers.rs` `compute_effective_request_ts` 여유분 `+10_000ms`(활동) / `+2_000ms`(PR updated) 상향
+      * `poller_reconcile.rs` 중복 가드 조회 ETag 우회 (`fetch_fresh_reviews_and_comments_for_mutation`)
+      * `team_author.rs` optimistic 엔트리 생성 시 `estimated_server_now_ms()` 사용
+  - R5 (Zustand 동등성 비교 보완):
+      * `appStoreHelpers.ts` `isSameAuthoredReviews`에 `request.requested_at_ms`, `assignment.requested_at_ms`, `assignment.detail` 추가
+
+[Part B — 최종 점검(final-check) 성능·회귀 하드닝]
+  - F1: `ZenEmptyBriefing.tsx` `EMPTY_MY_PR_ITEMS` 상수 전달로 280ms 스트리밍 중 불필요 리렌더 제거
+  - F2: `prWorkingStatus.ts` + `prWorkingStatusCache.ts` 분리(482줄/87줄), main/hidden 워커 조기 스킵, `projectIdsByRepoKey` Guard B 지원, `matchCache` 256건 상한
+  - F3: `CompanionReviewsStrip.tsx` `isBusy={expanded && busyKey !== null}` 스코프 한정
+  - F4: `ZenOutgoingAllPrsPanel.tsx` / `ZenOutgoingRepoGroup.tsx` 접힌 레포에 `EMPTY_RUNNING_PR_WORKER_INDEX` + 원시 `collapsedWorkingCount` 전달
+  - F5: 4개 외곽 `div[role="button"]` `onKeyDown`에 `if (e.target !== e.currentTarget) return;` 추가
+
+[Part B-2 — 2차 최종 점검 추가 수정 5건 (v0.8.5)]
+  - #1: `useForceRerequestOffers.ts` React 19 StrictMode 업데이터 순수성 확보 (`timersRef` 32건 정리 및 `clearTimeout`을 `setOffers` 외부로 분리)
+  - #2: `authored_tracker.rs` / `poller_reconcile.rs` 빌림 기반 `get()` 추가 (`tracked_fallback_marker` 전체 스냅샷 클론 제거)
+  - #3: `author_assign.rs` / `team_author.rs` HTTP 422 부분 폴백 시 `upsert_jjdr_review_marker_full`로 `force_rerequest`·`fallback_marker` 보존 (`p1_9` 회귀 테스트 검증 추가)
+  - #4: `ZenOutgoingReviewCard.tsx` `isRerequestingAll` 진행 중 개별 칩 `isBusy` 잠금 보강
+  - #5: `CompanionReviewsStrip.tsx` / `CompanionOutgoingReviewRow.tsx` 15초 강제 재요청 오퍼 연동 및 `useAutoRerequestWatcher.ts` 201 미반영 경고/실패 토스트 반영
+
+3. 주요 수정/신규 파일 라인 수 점검 (상한 900줄 준수)
+--------------------------------------------------------------------------------
+  482  src/utils/prWorkingStatus.ts (< 500)
+   87  src/utils/prWorkingStatusCache.ts (신규 분리)
+   85  src/hooks/useForceRerequestOffers.ts (신규 훅)
+  472  src/components/zen/ZenEmptyBriefing.tsx (< 500)
+  382  src/components/zen/ZenOutgoingAllPrsPanel.tsx (< 500)
+  308  src/components/zen/ZenOutgoingRepoGroup.tsx (< 500)
+  438  src/components/zen/ZenOutgoingPrPopover.tsx (< 500)
+  469  src/components/reviewOnly/ReviewOnlyOutgoingPopover.tsx (< 500)
+  529  src/components/zen/ZenOutgoingReviewCard.tsx (> 500, 추후 칩 컴포넌트 분리 권장)
+  548  src/components/rail/CompanionReviewsStrip.tsx (> 500, 추후 액션 훅 분리 권장)
+  583  src/components/zen/ZenOutgoingReviewsColumn.tsx (> 500, 추후 액션 훅 분리 권장)
+  486  src-tauri/src/commands/team_author_helpers.rs (< 500, 분리 완료)
+  874  src-tauri/src/commands/team_author.rs (< 900)
+  748  src-tauri/src/team/poller_authored.rs (< 900, 테스트 분리 완료)
+  182  src-tauri/src/team/poller_authored_tests.rs (신규 분리)
+  845  src-tauri/src/team/review_regression_tests.rs (< 900, 테스트 파일)
+================================================================================

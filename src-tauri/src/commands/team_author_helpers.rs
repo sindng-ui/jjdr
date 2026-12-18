@@ -1,20 +1,20 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::git::inspect::run_git_with_semaphore;
 use crate::store::team_settings::ReviewModelTier;
-use crate::team::author::PrReviewCandidate;
+use crate::team::author::{MyOpenPrItem, PrReviewCandidate};
 use crate::team::diagnostics::TeamDiagnosticLog;
 use crate::team::duplicate_guard::{partition_reviewers_for_request, DuplicateRequestPartition};
 use crate::team::github_api::{
     parse_rfc3339_ms, GhRestIssueComment, GhRestPull, GhRestReview, GhRestUser, GithubApiClient,
 };
-use crate::team::marker::parse_jjdr_review_marker;
+use crate::team::marker::{parse_jjdr_review_marker, JjdrReviewMarker};
 use crate::team::poller::GithubReviewPoller;
 use crate::team::remotes::extract_repo_url_from_pr_url;
 use crate::team::types::{normalize_github_id, normalize_repo_url, split_normalized_repo};
@@ -34,36 +34,93 @@ pub struct RerequestTeamReviewResult {
     pub head_sha_short: String,
 }
 
+pub(crate) const OPEN_PR_CACHE_TTL: Duration = Duration::from_secs(20);
+pub(crate) const OPEN_PR_CACHE_PRUNE_TTL: Duration = Duration::from_secs(60);
+
+pub(crate) fn open_pr_cache(
+) -> &'static tokio::sync::Mutex<HashMap<String, (Instant, Vec<MyOpenPrItem>)>> {
+    static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, Vec<MyOpenPrItem>)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+pub(crate) async fn open_pr_project_lock(project_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = LOCKS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
+    let mut guard = map.lock().await;
+    if guard.len() > 64 {
+        guard.retain(|_, v| Arc::strong_count(v) > 1);
+    }
+    Arc::clone(
+        guard
+            .entry(project_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
+
+pub(crate) fn format_reviewer_targets_desc(
+    reviewers: &[String],
+    tiers: Option<&BTreeMap<String, ReviewModelTier>>,
+    default_tier: Option<ReviewModelTier>,
+) -> String {
+    reviewers
+        .iter()
+        .map(|r| {
+            let tier = tiers.and_then(|m| m.get(r).copied()).or(default_tier);
+            if let Some(t) = tier {
+                format!("@{}({})", r, t.label_ko())
+            } else {
+                format!("@{}", r)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreePushStatus {
+    pub dirty_count: usize,
+    pub ahead_count: usize,
+    pub local_head_sha: String,
+    pub remote_pr_head_sha: String,
+    pub pushed: bool,
+}
+
 pub(crate) fn short_sha_label(sha: &str) -> String {
     sha.trim().chars().take(7).collect()
 }
 
 /// Fetch fresh reviews and issue comments for duplicate-request verification while keeping
-/// poller ETag & LRU caches strictly synchronized (never leaves stale cache behind a fresh ETag).
+/// poller ETag & LRU caches strictly synchronized (bypasses ETag on explicit manual mutations
+/// so a stale 304 never hides a just-posted comment from timestamp calculation).
 pub(crate) async fn fetch_fresh_reviews_and_comments_for_guard(
     poller: &GithubReviewPoller,
     norm_repo: &str,
     pr_number: u64,
 ) -> (Vec<GhRestReview>, Vec<GhRestIssueComment>) {
     poller
-        .fetch_fresh_reviews_and_comments_synced(norm_repo, pr_number)
+        .fetch_fresh_reviews_and_comments_for_mutation(norm_repo, pr_number)
         .await
 }
 
 /// Partition requested reviewers against `live_head_sha` and record a diagnostic event when
 /// any reviewer is skipped due to already having completed a review on this exact commit.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_duplicate_request_guard(
     diagnostics: &TeamDiagnosticLog,
     norm_repo: &str,
     pr_number: u64,
     pr_body: &str,
+    fallback_marker: Option<&JjdrReviewMarker>,
     live_head_sha: &str,
     reviewers: &[String],
     requested_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
     reviews: &[GhRestReview],
     comments: &[GhRestIssueComment],
 ) -> DuplicateRequestPartition {
-    let existing_marker = parse_jjdr_review_marker(pr_body);
+    let existing_marker =
+        parse_jjdr_review_marker(pr_body).or_else(|| fallback_marker.cloned());
     let partition = partition_reviewers_for_request(
         reviewers,
         live_head_sha,
@@ -252,9 +309,9 @@ pub(crate) fn compute_effective_request_ts(
     let server_now_ms = api.estimated_server_now_ms();
     let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
     server_now_ms
-        .max(pr_updated_ms.saturating_add(1_000))
+        .max(pr_updated_ms.saturating_add(2_000))
         .max(if latest_activity_ms > 0 {
-            latest_activity_ms.saturating_add(6_000)
+            latest_activity_ms.saturating_add(10_000)
         } else {
             0
         })

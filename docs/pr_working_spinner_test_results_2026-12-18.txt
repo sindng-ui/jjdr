@@ -1,0 +1,47 @@
+JJDR 내 오픈 PR "수정 중" 워크트리 스피너 구현 검증 결과 (2026-12-18)
+====================================================================
+
+1. 구현 요약
+------------
+- 적용 화면 (리뷰 전용 `src/components/reviewOnly/*` 완전 제외):
+  1) Reviews -> My Open PRs: `요청한 PR` 카드(`ZenOutgoingReviewCard`), `전체` 탭(`ZenOutgoingReviewCard` + 미요청 `ZenMyOpenPrCard`), 접힌 Repo 아코디언 헤더(`ZenOutgoingRepoGroup` `수정중 N`)
+  2) Time to Chill: Quiet Lounge `요청한 리뷰`(`ZenChillClassicReviews`), Scenic `요청한 리뷰` 알약(`ZenChillOutgoingStrip`), 공용 팝오버(`ZenOutgoingPrPopover`)
+  3) 미니모드 Companion Rail: `보낸 요청` 행(`CompanionReviewsStrip` -> `CompanionOutgoingReviewRow` 분리, 기본 / `expanded` 모드 모두)
+- 핵심 엔진 & 0-리렌더 아키텍처:
+  - `src/utils/prWorkingStatus.ts`: 전역 `allSessions` live+running AI 수집, 자동 리뷰 임시 워크트리 제외, 수동 `#PR` > `pr_badge_hidden` > 자동 브랜치 > 프롬프트 > `head_branch` 우선순위, 멀티 레포 동일 PR# 충돌 방지, `computedStructureToken` `WeakMap` O(1) 캐시 + `matchCache` 참조 동일성 보장
+  - `src/hooks/useRunningPrWorkers.ts`: 원시 시그니처 문자열 구독으로 30ms/280ms 틱 0-리렌더 보장 (`enabled=false` 시 0-cost)
+  - `src/components/shared/PrWorkingSpinnerBadge.tsx`: Zero-Blur 공용 스피너 배지 (`pill`/`compact`/`scenic`/`repo_group`), 1클릭 터미널 열기/Peek
+  - `src/index.css`: `.jjdr-run-spinner-sm`(11px) / `.jjdr-run-spinner-xs`(10px) 추가 (`.jjdr-run-spinner`의 `:root[data-jjdr-idle="true"]` BG 절전 정지 및 `prefers-reduced-motion` 자동 상속)
+
+2. 자동 검증 결과
+-----------------
+[PASS] npx vitest run src/utils/prWorkingStatus.test.ts src/utils/zenChillOverview.test.ts
+  - Test Files: 2 passed (2)
+  - Tests: 16 passed (16) (prWorkingStatus 9건 + zenChillOverview 7건)
+
+[PASS] npm run check:perf
+  - Test Files: 6 passed (6)
+  - Tests: 46 passed (46)
+  - Zero-Blur, 900줄 상한, strictDirs 전체 맵 구독 금지, [data-jjdr-idle="true"] 애니메이션 정지 전부 PASS
+
+[PASS] npm run check:map
+  - Mapped entries: 434 | Checked in 86ms
+  - 모든 파일 150줄 / 30KB 이하 충족 (frontend_core.md 28.8 KB, frontend_team.md 25.3 KB, frontend_views.md 14.7 KB, frontend_zen.md 18.8 KB)
+
+[PARTIAL / ENV] npm run test (전체 Vitest)
+  - 79 files / 385 tests PASSED (이번 변경 및 기존 일반 스위트 전원 통과)
+  - 2 pre-existing suites failed due to local node_modules missing packages (`dompurify`, `marked`):
+    * src/utils/markdownRenderer.test.ts (Cannot find package 'dompurify')
+    * src/utils/markdownWorkerClient.test.ts (Cannot find package 'marked')
+
+[TYPECHECK] npx tsc --noEmit --types vite/client
+  - 이번 변경·신규 파일 20개 전체 TypeScript 에러 0건 확인
+  - 기존 환경 미설치 패키지(`mermaid`, `marked`, `dompurify`)로 인한 기존 마크다운 뷰어 3개 파일 에러만 존재 (로컬 `npm install` 후 `npm run build` 정상 통과 예상)
+
+3. 성능 & 회귀 자가 점검
+------------------------
+- `git status`: `src/components/reviewOnly/*` 변경 0건 확인
+- 파일 줄 수 상한(900줄): 모든 수정/신규 파일 통과 (`CompanionReviewsStrip.tsx` 713줄 -> 542줄 경량화, `zenChillOverview.ts` 823줄, `ZenModeView.tsx` 미수정)
+- 280ms 프리뷰 스트리밍 틱: `computedStructureToken` `WeakMap` O(1) 히트 + 원시 시그니처 문자열 비교로 Reviews/Chill/Companion Rail 불필요 리렌더 0회
+- HTML 중첩 유효성: `ZenChillClassicReviews`, `ZenChillOutgoingStrip` 상위 컨테이너를 `div[role="button"]` + Enter/Space 키다운으로 정리해 내부 스피너 `<button>` 중첩 경고 차단
+- BG 절전: `.jjdr-run-spinner-sm`/`-xs`는 `animation`을 재선언하지 않아 `:root[data-jjdr-idle="true"] .jjdr-run-spinner` 정지 규칙 100% 상속

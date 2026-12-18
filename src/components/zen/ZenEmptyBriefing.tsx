@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Radar, Send } from "lucide-react";
 import type {
   AutoMissionInfo,
@@ -22,6 +22,7 @@ import {
 } from "../../utils/zenChillOverview";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { useRunningPrWorkers } from "../../hooks/useRunningPrWorkers";
 import { ZenChillClassicReviews } from "./ZenChillClassicReviews";
 import { ZenChillClassicWorking } from "./ZenChillClassicWorking";
 import { ZenScenicEmptyHud } from "./ZenScenicEmptyHud";
@@ -31,6 +32,7 @@ const EMPTY_AUTHORED_BY_PR: Record<number, ReviewRequestWithAssignments[]> = {};
 const EMPTY_AUTHORED_BY_BRANCH: Record<string, ReviewRequestWithAssignments[]> = {};
 const EMPTY_WORKTREE_META: Record<string, WorktreeCardMeta> = {};
 const EMPTY_AUTO_MISSION: Record<string, AutoMissionInfo> = {};
+const EMPTY_MY_PR_ITEMS: readonly ClassifiedWorkingItem[] = [];
 const EMPTY_OUTGOING_SUMMARY: ChillOutgoingSummary = {
   items: [],
   active: [],
@@ -116,6 +118,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   const authoredReviewsByBranch = useAppStore((s) =>
     teamEnabled ? s.authoredReviewsByBranch : EMPTY_AUTHORED_BY_BRANCH
   );
+  const runningPrWorkers = useRunningPrWorkers(teamEnabled);
 
   const runningCount = runningCards.length;
   const hasRunning = runningCount > 0;
@@ -130,7 +133,6 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   const [scenicOutgoingTrayOpen, setScenicOutgoingTrayOpen] = useState(false);
   // Lightweight 15s tick only while worker cards are visibly mounted so progress bars & color stages advance cleanly
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const prevMyPrRef = useRef<ClassifiedWorkingItem[]>([]);
 
   const handleToggleHudDensity = useCallback(() => {
     setHudDensity((prev) => {
@@ -162,26 +164,6 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     ]
   );
 
-  // Preserve previous `myPr` reference when unrelated (`Other` / `Auto-Review`) sessions stream output
-  const stableMyPr = useMemo(() => {
-    const prev = prevMyPrRef.current;
-    const next = workingBuckets.myPr;
-    if (
-      prev.length === next.length &&
-      prev.every(
-        (item, i) =>
-          item.session === next[i].session &&
-          item.authoredReview === next[i].authoredReview &&
-          item.prNumber === next[i].prNumber &&
-          item.prUrl === next[i].prUrl
-      )
-    ) {
-      return prev;
-    }
-    prevMyPrRef.current = next;
-    return next;
-  }, [workingBuckets.myPr]);
-
   // Anchor outgoing completion count to local midnight so 15s progress ticks never recompute outgoingSummary
   const localDayAnchorMs = useMemo(() => {
     const d = new Date(nowMs);
@@ -193,11 +175,12 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
       teamEnabled
         ? buildChillOutgoingSummary(
             visibleAuthoredReviews,
-            stableMyPr,
-            localDayAnchorMs
+            EMPTY_MY_PR_ITEMS,
+            localDayAnchorMs,
+            runningPrWorkers
           )
         : EMPTY_OUTGOING_SUMMARY,
-    [teamEnabled, visibleAuthoredReviews, stableMyPr, localDayAnchorMs]
+    [teamEnabled, visibleAuthoredReviews, localDayAnchorMs, runningPrWorkers]
   );
 
   const quietSubtitle = useMemo(

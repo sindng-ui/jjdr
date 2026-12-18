@@ -113,8 +113,8 @@ pub fn run() {
     {
         let ar = auto_review.clone();
         team_poller.set_handled_incoming_checker(Arc::new(
-            move |repo, pr, sha, req_ts, tier| {
-                ar.is_incoming_already_handled(repo, pr, sha, req_ts, tier)
+            move |repo, pr, sha, req_ts, tier, force| {
+                ar.is_incoming_already_handled(repo, pr, sha, req_ts, tier, force)
             },
         ));
     }

@@ -158,6 +158,28 @@ pub fn decide_incoming_job_action(
     requested_at_ms: i64,
     requested_tier: ReviewModelTier,
 ) -> IncomingJobDecision {
+    decide_incoming_job_action_with_force(
+        jobs,
+        repo_url,
+        pr_number,
+        head_sha,
+        requested_at_ms,
+        requested_tier,
+        false,
+    )
+}
+
+/// Extended classifier that additionally honors an author's explicit one-shot `force_rerequest`
+/// when `requested_at_ms` strictly advances past the latest handled run (preventing loops).
+pub fn decide_incoming_job_action_with_force(
+    jobs: &[AutoReviewJob],
+    repo_url: &str,
+    pr_number: u64,
+    head_sha: &str,
+    requested_at_ms: i64,
+    requested_tier: ReviewModelTier,
+    force_rerequest: bool,
+) -> IncomingJobDecision {
     let mut latest_terminal: Option<(i64, AutoReviewJobPhase)> = None;
     let mut has_verified_same_sha_same_tier = false;
 
@@ -218,7 +240,7 @@ pub fn decide_incoming_job_action(
         None => IncomingJobDecision::AcceptNew,
         Some((latest_ts, prior_phase)) => {
             if requested_at_ms > 0 && requested_at_ms > latest_ts {
-                if has_verified_same_sha_same_tier {
+                if has_verified_same_sha_same_tier && !force_rerequest {
                     IncomingJobDecision::SkipAlreadyReviewedSameSha
                 } else {
                     IncomingJobDecision::AcceptSameShaRerequest { prior_phase }

@@ -20,6 +20,11 @@ import {
   type AssignmentChipInfo,
 } from "./teamReviews";
 import { partitionOutgoingReviews, sortOutgoingReviews } from "./zenReviews";
+import {
+  findRunningWorkerForPr,
+  type RunningPrWorkerIndex,
+  type RunningPrWorktreeMatch,
+} from "./prWorkingStatus";
 
 export type ChillWorkingCategory = "my_pr" | "auto_review" | "other";
 export type ChillHudDensity = "compact" | "ambient";
@@ -103,6 +108,7 @@ export interface ChillOutgoingSummaryItem {
   requestedAtMs: number;
   reviewers: ChillOutgoingReviewerChip[];
   linkedWorkingSession: EnrichedSession | null;
+  workingInfo: RunningPrWorktreeMatch | null;
 }
 
 export interface ChillOutgoingSummary {
@@ -516,7 +522,8 @@ function statusToKoLabel(status: ReviewAssignmentStatus): string {
 function toOutgoingItem(
   review: ReviewRequestWithAssignments,
   isCompleted: boolean,
-  myPrWorkingItems: readonly ClassifiedWorkingItem[]
+  myPrWorkingItems: readonly ClassifiedWorkingItem[],
+  runningPrWorkers?: RunningPrWorkerIndex
 ): ChillOutgoingSummaryItem {
   const { request, assignments } = review;
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
@@ -546,14 +553,23 @@ function toOutgoingItem(
   );
   const pendingCount = assignments.filter((a) => a.status === "requested").length;
 
-  const linked =
-    myPrWorkingItems.find(
-      (item) =>
-        item.authoredReview?.request.request_id === request.request_id ||
-        item.prNumber === request.pr_number ||
-        (Boolean(request.head_branch) &&
-          item.session.branch === request.head_branch)
-    )?.session ?? null;
+  const workingInfo = runningPrWorkers
+    ? findRunningWorkerForPr(runningPrWorkers, {
+        repoUrl: request.repo_url,
+        prNumber: request.pr_number,
+        headBranch: request.head_branch,
+      })
+    : null;
+
+  const linked = runningPrWorkers
+    ? workingInfo?.session ?? null
+    : myPrWorkingItems.find(
+        (item) =>
+          item.authoredReview?.request.request_id === request.request_id ||
+          item.prNumber === request.pr_number ||
+          (Boolean(request.head_branch) &&
+            item.session.branch === request.head_branch)
+      )?.session ?? null;
 
   return {
     review,
@@ -568,6 +584,7 @@ function toOutgoingItem(
     requestedAtMs,
     reviewers,
     linkedWorkingSession: linked,
+    workingInfo,
   };
 }
 
@@ -579,7 +596,8 @@ function toOutgoingItem(
 export function buildChillOutgoingSummary(
   visibleAuthoredReviews: readonly ReviewRequestWithAssignments[],
   myPrWorkingItems: readonly ClassifiedWorkingItem[],
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  runningPrWorkers?: RunningPrWorkerIndex
 ): ChillOutgoingSummary {
   const partitioned = partitionOutgoingReviews(visibleAuthoredReviews, nowMs);
   const completedIds = new Set(
@@ -590,7 +608,8 @@ export function buildChillOutgoingSummary(
     const item = toOutgoingItem(
       r,
       completedIds.has(r.request.request_id),
-      myPrWorkingItems
+      myPrWorkingItems,
+      runningPrWorkers
     );
     itemById.set(r.request.request_id, item);
     return item;

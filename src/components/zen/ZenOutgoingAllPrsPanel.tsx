@@ -21,9 +21,16 @@ import {
   type OutgoingPrsViewPrefs,
   type OutgoingRepoSortMode,
 } from "../../utils/outgoingOpenPrs";
+import {
+  EMPTY_RUNNING_PR_WORKER_INDEX,
+  findRunningWorkerForPr,
+  type RunningPrWorkerIndex,
+  type RunningPrWorktreeMatch,
+} from "../../utils/prWorkingStatus";
 import { ZenOutgoingRepoGroup } from "./ZenOutgoingRepoGroup";
 
 const EMPTY_PENDING_BY_PR_KEY: Record<string, PendingAutoRerequest[]> = {};
+const EMPTY_FORCE_OFFERS_BY_PR: Record<string, string[]> = {};
 
 interface ZenOutgoingAllPrsPanelProps {
   allAuthoredReviews: ReviewRequestWithAssignments[];
@@ -32,6 +39,9 @@ interface ZenOutgoingAllPrsPanelProps {
   nowMs?: number;
   busyKey: string | null;
   pendingByPrKey: Record<string, PendingAutoRerequest[]>;
+  forceOffersByPrKey?: Record<string, string[]>;
+  runningPrWorkers?: RunningPrWorkerIndex;
+  onOpenWorkingTerminal?: (match: RunningPrWorktreeMatch) => void;
   onReplaceOrAdd: (
     item: ReviewRequestWithAssignments,
     replaceReviewerId?: string,
@@ -40,9 +50,10 @@ interface ZenOutgoingAllPrsPanelProps {
   onRerequest: (
     item: ReviewRequestWithAssignments,
     reviewerId: string,
-    modelTier?: ReviewModelTier
+    modelTier?: ReviewModelTier,
+    force?: boolean
   ) => void;
-  onRerequestAll?: (item: ReviewRequestWithAssignments) => void;
+  onRerequestAll?: (item: ReviewRequestWithAssignments, force?: boolean) => void;
   onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
   onDismissCard: (item: ReviewRequestWithAssignments) => void;
   onRequestCommentFix: (item: ReviewRequestWithAssignments) => void;
@@ -61,6 +72,9 @@ export const ZenOutgoingAllPrsPanel = React.memo(
     nowMs,
     busyKey,
     pendingByPrKey,
+    forceOffersByPrKey = EMPTY_FORCE_OFFERS_BY_PR,
+    runningPrWorkers = EMPTY_RUNNING_PR_WORKER_INDEX,
+    onOpenWorkingTerminal,
     onReplaceOrAdd,
     onRerequest,
     onRerequestAll,
@@ -297,6 +311,26 @@ export const ZenOutgoingAllPrsPanel = React.memo(
         <div ref={listRef} className="space-y-2.5">
           {sortedGroups.map((group, idx) => {
             const isCollapsed = Boolean(prefs.collapsedRepos[group.repoKey]);
+            let collapsedWorkingCount = 0;
+            if (isCollapsed && runningPrWorkers.workers.length > 0) {
+              for (const item of group.items) {
+                const match =
+                  item.kind === "jjdr"
+                    ? findRunningWorkerForPr(runningPrWorkers, {
+                        repoUrl: item.repoUrl,
+                        prNumber: item.prNumber,
+                        headBranch: item.review.request.head_branch,
+                        projectIds: item.projectIds,
+                      })
+                    : findRunningWorkerForPr(runningPrWorkers, {
+                        repoUrl: item.repoUrl,
+                        prNumber: item.prNumber,
+                        headBranch: item.openPr.head_branch,
+                        projectIds: item.openPr.project_ids,
+                      });
+                if (match) collapsedWorkingCount += 1;
+              }
+            }
             return (
               <ZenOutgoingRepoGroup
                 key={group.repoKey}
@@ -317,6 +351,14 @@ export const ZenOutgoingAllPrsPanel = React.memo(
                 pendingByPrKey={
                   isCollapsed ? EMPTY_PENDING_BY_PR_KEY : pendingByPrKey
                 }
+                forceOffersByPrKey={
+                  isCollapsed ? EMPTY_FORCE_OFFERS_BY_PR : forceOffersByPrKey
+                }
+                runningPrWorkers={
+                  isCollapsed ? EMPTY_RUNNING_PR_WORKER_INDEX : runningPrWorkers
+                }
+                collapsedWorkingCount={isCollapsed ? collapsedWorkingCount : 0}
+                onOpenWorkingTerminal={onOpenWorkingTerminal}
                 onToggleCollapse={handleToggleCollapse}
                 onMoveRepo={handleMoveRepo}
                 onStartDrag={startDrag}

@@ -862,13 +862,15 @@ export async function rerequestAuthoredTeamReview(
   repoUrl: string,
   prNumber: number,
   reviewerId: string,
-  modelTier?: "high" | "medium" | "low" | null
+  modelTier?: "high" | "medium" | "low" | null,
+  force?: boolean
 ): Promise<RerequestTeamReviewResult> {
   return invoke<RerequestTeamReviewResult>("rerequest_authored_team_review", {
     repoUrl,
     prNumber,
     reviewerId,
     modelTier: modelTier ?? null,
+    force: force ?? false,
   });
 }
 

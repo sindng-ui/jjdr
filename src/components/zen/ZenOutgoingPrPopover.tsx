@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { EnrichedSession, ReviewModelTier } from "../../types/domain";
 import type { ChillOutgoingSummaryItem } from "../../utils/zenChillOverview";
+import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import {
   formatReviewRequestOutcomeToast,
   REVIEW_MODEL_TIER_META,
@@ -22,6 +23,8 @@ import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { formatCompactElapsed } from "../../utils/format";
 import { buildReviewFixQuickDispatchTargetFromPr } from "../../utils/prWorktreeActions";
+import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
+import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 
 export interface ZenOutgoingPrPopoverProps {
   item: ChillOutgoingSummaryItem;
@@ -66,6 +69,11 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
   const showToast = useUiStore((s) => s.showToast);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const {
+    offers: forceOffers,
+    markOffers: markForceOffers,
+    clearOffers: clearForceOffers,
+  } = useForceRerequestOffers();
 
   const reqElapsed =
     item.requestedAtMs > 0
@@ -73,7 +81,7 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
       : "";
 
   const handleRerequest = useCallback(
-    async (reviewerId: string) => {
+    async (reviewerId: string, force = false) => {
       const key = `${item.review.request.request_id}:${reviewerId}`;
       setBusyKey(key);
       try {
@@ -81,9 +89,11 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
           item.review.request.repo_url,
           item.prNumber,
           reviewerId,
-          null
+          null,
+          force
         );
         if (res.reviewers_sent.length > 0) {
+          clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
           useUiStore
             .getState()
             .undismissAuthoredReviewByPr(
@@ -93,11 +103,20 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
           const refreshed = await listAuthoredTeamReviews();
           setAuthoredReviews(refreshed);
         }
+        if (!force && res.skipped_reviewers.length > 0) {
+          markForceOffers(res.skipped_reviewers.map((r) => r.toLowerCase()));
+        }
         const toast = formatReviewRequestOutcomeToast(
           item.prNumber,
           res.reviewers_sent,
           res.skipped_reviewers,
-          { headShaShort: res.head_sha_short, isRerequest: true }
+          {
+            headShaShort: res.head_sha_short,
+            isRerequest: true,
+            failedIds: res.failed_reviewers,
+            warning: res.warning,
+            canForceHint: !force && res.skipped_reviewers.length > 0,
+          }
         );
         showToast(toast.message, toast.tone, toast.durationMs);
       } catch (err) {
@@ -106,48 +125,62 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
         setBusyKey(null);
       }
     },
-    [item, setAuthoredReviews, showToast]
+    [clearForceOffers, item, markForceOffers, setAuthoredReviews, showToast]
   );
 
-  const handleRerequestAll = useCallback(async () => {
-    if (item.reviewers.length === 0) return;
-    const key = `${item.review.request.request_id}:__all__`;
-    setBusyKey(key);
-    try {
-      const reviewerIds = item.reviewers.map((r) => r.reviewerId);
-      const tiers: Record<string, ReviewModelTier> = {};
-      for (const r of item.reviewers) {
-        if (r.requestedTier) tiers[r.reviewerId] = r.requestedTier;
+  const handleRerequestAll = useCallback(
+    async (force = false) => {
+      if (item.reviewers.length === 0) return;
+      const key = `${item.review.request.request_id}:__all__`;
+      setBusyKey(key);
+      try {
+        const reviewerIds = item.reviewers.map((r) => r.reviewerId);
+        const tiers: Record<string, ReviewModelTier> = {};
+        for (const r of item.reviewers) {
+          if (r.requestedTier) tiers[r.reviewerId] = r.requestedTier;
+        }
+        const res = await rerequestAuthoredTeamReviews(
+          item.review.request.repo_url,
+          item.prNumber,
+          reviewerIds,
+          Object.keys(tiers).length > 0 ? tiers : null,
+          force
+        );
+        if (res.reviewers_sent.length > 0) {
+          clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
+          useUiStore
+            .getState()
+            .undismissAuthoredReviewByPr(
+              item.review.request.repo_url,
+              item.prNumber
+            );
+          const refreshed = await listAuthoredTeamReviews();
+          setAuthoredReviews(refreshed);
+        }
+        if (!force && res.skipped_reviewers.length > 0) {
+          markForceOffers(res.skipped_reviewers.map((r) => r.toLowerCase()));
+        }
+        const toast = formatReviewRequestOutcomeToast(
+          item.prNumber,
+          res.reviewers_sent,
+          res.skipped_reviewers,
+          {
+            headShaShort: res.head_sha_short,
+            isRerequest: true,
+            failedIds: res.failed_reviewers,
+            warning: res.warning,
+            canForceHint: !force && res.skipped_reviewers.length > 0,
+          }
+        );
+        showToast(toast.message, toast.tone, toast.durationMs);
+      } catch (err) {
+        showToast(`전원 재요청 실패: ${String(err)}`, "error", 3000);
+      } finally {
+        setBusyKey(null);
       }
-      const res = await rerequestAuthoredTeamReviews(
-        item.review.request.repo_url,
-        item.prNumber,
-        reviewerIds,
-        Object.keys(tiers).length > 0 ? tiers : null
-      );
-      if (res.reviewers_sent.length > 0) {
-        useUiStore
-          .getState()
-          .undismissAuthoredReviewByPr(
-            item.review.request.repo_url,
-            item.prNumber
-          );
-        const refreshed = await listAuthoredTeamReviews();
-        setAuthoredReviews(refreshed);
-      }
-      const toast = formatReviewRequestOutcomeToast(
-        item.prNumber,
-        res.reviewers_sent,
-        res.skipped_reviewers,
-        { headShaShort: res.head_sha_short, isRerequest: true }
-      );
-      showToast(toast.message, toast.tone, toast.durationMs);
-    } catch (err) {
-      showToast(`전원 재요청 실패: ${String(err)}`, "error", 3000);
-    } finally {
-      setBusyKey(null);
-    }
-  }, [item, setAuthoredReviews, showToast]);
+    },
+    [clearForceOffers, item, markForceOffers, setAuthoredReviews, showToast]
+  );
 
   const handleRequestCommentFix = useCallback(() => {
     const app = useAppStore.getState();
@@ -162,6 +195,14 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
     onClose();
   }, [item, onClose]);
 
+  const handlePeekWorking = useCallback(
+    (match: RunningPrWorktreeMatch) => {
+      onPeekSession(match.session);
+      onClose();
+    },
+    [onPeekSession, onClose]
+  );
+
   return (
     <div
       className={`jjdr-modal absolute z-40 w-[330px] max-w-[calc(100vw-3rem)] rounded-2xl p-3 space-y-2.5 text-left ${
@@ -174,13 +215,21 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[10.5px] font-mono-code">
+          <div className="flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono-code">
             <span
               className="font-extrabold"
               style={{ color: "var(--accent)" }}
             >
               PR #{item.prNumber}
             </span>
+            {item.workingInfo && (
+              <PrWorkingSpinnerBadge
+                match={item.workingInfo}
+                variant="compact"
+                label="수정 중"
+                onOpenTerminal={handlePeekWorking}
+              />
+            )}
             <span style={{ color: "var(--text-muted)" }}>{item.repoShort}</span>
             {reqElapsed && (
               <span style={{ color: "var(--text-faint)" }}>· {reqElapsed}</span>
@@ -264,21 +313,36 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
                   </span>
                 )}
               </div>
-              {r.canRerequest && (
-                <button
-                  type="button"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleRerequest(r.reviewerId)}
-                  title={`@${r.reviewerId}에게 현재 등급 그대로 리뷰 재요청`}
-                  className="jjdr-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40"
-                  style={{ color: "var(--accent)" }}
-                >
-                  <RefreshCw
-                    className={`w-2.5 h-2.5 ${isBusy ? "animate-spin" : ""}`}
-                  />
-                  <span>Re-req</span>
-                </button>
-              )}
+              {r.canRerequest && (() => {
+                const isForceOffered = Boolean(forceOffers[r.reviewerId.toLowerCase()]);
+                return (
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleRerequest(r.reviewerId, isForceOffered)}
+                    title={
+                      isForceOffered
+                        ? `@${r.reviewerId}에게 동일 커밋 강제 재요청`
+                        : `@${r.reviewerId}에게 현재 등급 그대로 리뷰 재요청`
+                    }
+                    className="jjdr-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40"
+                    style={
+                      isForceOffered
+                        ? {
+                            background: "var(--warn-soft)",
+                            borderColor: "var(--warn-border)",
+                            color: "var(--warn-fg)",
+                          }
+                        : { color: "var(--accent)" }
+                    }
+                  >
+                    <RefreshCw
+                      className={`w-2.5 h-2.5 ${isBusy ? "animate-spin" : ""}`}
+                    />
+                    <span>{isForceOffered ? "강제 재요청" : "Re-req"}</span>
+                  </button>
+                );
+              })()}
             </div>
           );
         })}
@@ -295,25 +359,40 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
             <span>AI 코멘트 반영</span>
           </button>
         )}
-        {item.reviewers.length > 1 && (
-          <button
-            type="button"
-            disabled={busyKey !== null}
-            onClick={() => void handleRerequestAll()}
-            title="이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
-            className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
-            style={{ color: "var(--accent)" }}
-          >
-            <RefreshCw
-              className={`w-3 h-3 ${
-                busyKey === `${item.review.request.request_id}:__all__`
-                  ? "animate-spin"
-                  : ""
-              }`}
-            />
-            <span>전원 재요청</span>
-          </button>
-        )}
+        {item.reviewers.length > 1 && (() => {
+          const hasForceAll = Object.keys(forceOffers).length > 0;
+          return (
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={() => void handleRerequestAll(hasForceAll)}
+              title={
+                hasForceAll
+                  ? "동일 커밋 완료 리뷰어도 포함해 강제로 일괄 재요청"
+                  : "이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
+              }
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
+              style={
+                hasForceAll
+                  ? {
+                      background: "var(--warn-soft)",
+                      borderColor: "var(--warn-border)",
+                      color: "var(--warn-fg)",
+                    }
+                  : { color: "var(--accent)" }
+              }
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${
+                  busyKey === `${item.review.request.request_id}:__all__`
+                    ? "animate-spin"
+                    : ""
+                }`}
+              />
+              <span>{hasForceAll ? "강제 전원 재요청" : "전원 재요청"}</span>
+            </button>
+          );
+        })()}
         {item.linkedWorkingSession && (
           <button
             type="button"

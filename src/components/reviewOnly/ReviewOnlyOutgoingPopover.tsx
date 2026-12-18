@@ -21,6 +21,7 @@ import {
   rerequestAuthoredTeamReview,
 } from "../../services/tauriBridge";
 import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
+import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import {
   formatAssignmentChip,
   formatReviewRequestOutcomeToast,
@@ -54,6 +55,11 @@ export const ReviewOnlyOutgoingPopover = React.memo(
     const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
     const [busyKey, setBusyKey] = useState<string | null>(null);
     const [tierPickerFor, setTierPickerFor] = useState<string | null>(null);
+    const {
+      offers: forceOffers,
+      markOffers: markForceOffers,
+      clearOffers: clearForceOffers,
+    } = useForceRerequestOffers();
 
     const { request, assignments } = item;
 
@@ -62,53 +68,72 @@ export const ReviewOnlyOutgoingPopover = React.memo(
       if (refreshed) setAuthoredReviews(refreshed);
     }, [setAuthoredReviews]);
 
-    const handleRerequestAll = useCallback(async () => {
-      if (assignments.length === 0) return;
-      setBusyKey("all");
-      try {
-        const ids = assignments.map((a) => a.reviewer_id);
-        const tiers: Record<string, ReviewModelTier> = {};
-        for (const a of assignments) {
-          if (a.requested_tier) {
-            tiers[a.reviewer_id] = normalizeReviewModelTier(a.requested_tier);
+    const handleRerequestAll = useCallback(
+      async (force = false) => {
+        if (assignments.length === 0) return;
+        setBusyKey("all");
+        try {
+          const ids = assignments.map((a) => a.reviewer_id);
+          const tiers: Record<string, ReviewModelTier> = {};
+          for (const a of assignments) {
+            if (a.requested_tier) {
+              tiers[a.reviewer_id] = normalizeReviewModelTier(a.requested_tier);
+            }
           }
+          const res = await rerequestAuthoredTeamReviews(
+            request.repo_url,
+            request.pr_number,
+            ids,
+            Object.keys(tiers).length > 0 ? tiers : null,
+            force
+          );
+          if (res.reviewers_sent.length > 0) {
+            clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
+            await refreshList();
+          }
+          if (!force && res.skipped_reviewers.length > 0) {
+            markForceOffers(res.skipped_reviewers.map((r) => r.toLowerCase()));
+          }
+          const toast = formatReviewRequestOutcomeToast(
+            request.pr_number,
+            res.reviewers_sent,
+            res.skipped_reviewers,
+            {
+              headShaShort: res.head_sha_short,
+              isRerequest: true,
+              failedIds: res.failed_reviewers,
+              warning: res.warning,
+              canForceHint: !force && res.skipped_reviewers.length > 0,
+            }
+          );
+          showToast(toast.message, toast.tone, toast.durationMs);
+        } catch (err) {
+          showToast(`재요청 실패: ${String(err)}`, "error", 2800);
+        } finally {
+          setBusyKey(null);
         }
-        const res = await rerequestAuthoredTeamReviews(
-          request.repo_url,
-          request.pr_number,
-          ids,
-          Object.keys(tiers).length > 0 ? tiers : null
-        );
-        if (res.reviewers_sent.length > 0) {
-          await refreshList();
-        }
-        const toast = formatReviewRequestOutcomeToast(
-          request.pr_number,
-          res.reviewers_sent,
-          res.skipped_reviewers,
-          { headShaShort: res.head_sha_short, isRerequest: true }
-        );
-        showToast(toast.message, toast.tone, toast.durationMs);
-      } catch (err) {
-        showToast(`재요청 실패: ${String(err)}`, "error", 2800);
-      } finally {
-        setBusyKey(null);
-      }
-    }, [assignments, request, refreshList, showToast]);
+      },
+      [assignments, clearForceOffers, markForceOffers, request, refreshList, showToast]
+    );
 
     const handleRerequestOne = useCallback(
-      async (reviewerId: string, modelTier?: ReviewModelTier) => {
+      async (reviewerId: string, modelTier?: ReviewModelTier, force = false) => {
         setBusyKey(`rereq:${reviewerId}`);
         try {
           const res = await rerequestAuthoredTeamReview(
             request.repo_url,
             request.pr_number,
             reviewerId,
-            modelTier
+            modelTier,
+            force
           );
           setTierPickerFor(null);
           if (res.reviewers_sent.length > 0) {
+            clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
             await refreshList();
+          }
+          if (!force && res.skipped_reviewers.length > 0) {
+            markForceOffers(res.skipped_reviewers.map((r) => r.toLowerCase()));
           }
           const toast = formatReviewRequestOutcomeToast(
             request.pr_number,
@@ -118,6 +143,9 @@ export const ReviewOnlyOutgoingPopover = React.memo(
               headShaShort: res.head_sha_short,
               isRerequest: true,
               tierByReviewer: modelTier ? { [reviewerId]: modelTier } : undefined,
+              failedIds: res.failed_reviewers,
+              warning: res.warning,
+              canForceHint: !force && res.skipped_reviewers.length > 0,
             }
           );
           showToast(toast.message, toast.tone, toast.durationMs);
@@ -127,7 +155,7 @@ export const ReviewOnlyOutgoingPopover = React.memo(
           setBusyKey(null);
         }
       },
-      [request, refreshList, showToast]
+      [clearForceOffers, markForceOffers, request, refreshList, showToast]
     );
 
     const handleCancelOne = useCallback(
@@ -271,16 +299,37 @@ export const ReviewOnlyOutgoingPopover = React.memo(
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busyKey !== null}
-                      onClick={() => void handleRerequestOne(a.reviewer_id, tier)}
-                      title="동일 등급으로 재요청"
-                      className="jjdr-pill px-1.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      재요청
-                    </button>
+                    {(() => {
+                      const isForceOffered = Boolean(
+                        forceOffers[a.reviewer_id.toLowerCase()]
+                      );
+                      return (
+                        <button
+                          type="button"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            void handleRerequestOne(a.reviewer_id, tier, isForceOffered)
+                          }
+                          title={
+                            isForceOffered
+                              ? "동일 커밋 강제 재요청"
+                              : "동일 등급으로 재요청"
+                          }
+                          className="jjdr-pill px-1.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40"
+                          style={
+                            isForceOffered
+                              ? {
+                                  background: "var(--warn-soft)",
+                                  borderColor: "var(--warn-border)",
+                                  color: "var(--warn-fg)",
+                                }
+                              : { color: "var(--text-secondary)" }
+                          }
+                        >
+                          {isForceOffered ? "강제 재요청" : "재요청"}
+                        </button>
+                      );
+                    })()}
                     <button
                       type="button"
                       disabled={busyKey !== null}
@@ -342,20 +391,31 @@ export const ReviewOnlyOutgoingPopover = React.memo(
         {/* Action footer */}
         <div className="flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
           <div className="flex items-center gap-1 flex-wrap">
-            {assignments.length > 0 && (
-              <button
-                type="button"
-                disabled={busyKey !== null}
-                onClick={() => void handleRerequestAll()}
-                className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <RefreshCw
-                  className={`w-3 h-3 ${busyKey === "all" ? "animate-spin" : ""}`}
-                />
-                <span>전원 재요청</span>
-              </button>
-            )}
+            {assignments.length > 0 && (() => {
+              const hasForceAll = Object.keys(forceOffers).length > 0;
+              return (
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleRerequestAll(hasForceAll)}
+                  className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
+                  style={
+                    hasForceAll
+                      ? {
+                          background: "var(--warn-soft)",
+                          borderColor: "var(--warn-border)",
+                          color: "var(--warn-fg)",
+                        }
+                      : { color: "var(--text-primary)" }
+                  }
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${busyKey === "all" ? "animate-spin" : ""}`}
+                  />
+                  <span>{hasForceAll ? "강제 전원 재요청" : "전원 재요청"}</span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               disabled={busyKey !== null}

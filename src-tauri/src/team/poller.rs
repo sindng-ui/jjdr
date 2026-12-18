@@ -37,7 +37,8 @@ use crate::team::poller_discovery::DiscoveryState;
 use crate::team::poller_cache::{PrIssueCommentCache, PrReviewCache};
 pub use crate::team::poller_classifier::{
     build_authored_review_entry, build_authored_review_entry_with_comments,
-    build_authored_review_entry_with_fallback_marker, extract_incoming_request_for_me,
+    build_authored_review_entry_with_fallback_marker,
+    build_authored_review_entry_with_fallback_marker_at, extract_incoming_request_for_me,
     has_already_reviewed_sha, has_already_reviewed_sha_since, has_jjdr_requested_reviewers,
     should_cancel_dropped_incoming_review,
 };
@@ -72,7 +73,7 @@ pub enum PollerOrchestratorEvent {
 }
 
 pub(crate) type HandledIncomingChecker =
-    Arc<dyn Fn(&str, u64, &str, i64, ReviewModelTier) -> bool + Send + Sync>;
+    Arc<dyn Fn(&str, u64, &str, i64, ReviewModelTier, bool) -> bool + Send + Sync>;
 
 /// Background GitHub / GHE ETag polling runtime for automated team PR reviews.
 pub struct GithubReviewPoller {
@@ -690,6 +691,7 @@ impl GithubReviewPoller {
                             &payload.head_sha,
                             payload.requested_at_ms,
                             payload.requested_tier,
+                            payload.force_rerequest,
                         )
                     })
                     .unwrap_or(false);

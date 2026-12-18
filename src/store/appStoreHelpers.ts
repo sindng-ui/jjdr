@@ -153,6 +153,7 @@ export function isSameAuthoredReviews(
       x.request.pr_number !== y.request.pr_number ||
       x.request.head_sha !== y.request.head_sha ||
       x.request.updated_ms !== y.request.updated_ms ||
+      x.request.requested_at_ms !== y.request.requested_at_ms ||
       x.assignments.length !== y.assignments.length
     ) {
       return false;
@@ -164,7 +165,9 @@ export function isSameAuthoredReviews(
         xa.reviewer_id !== ya.reviewer_id ||
         xa.status !== ya.status ||
         xa.requested_tier !== ya.requested_tier ||
-        xa.updated_ms !== ya.updated_ms
+        xa.updated_ms !== ya.updated_ms ||
+        xa.requested_at_ms !== ya.requested_at_ms ||
+        xa.detail !== ya.detail
       ) {
         return false;
       }

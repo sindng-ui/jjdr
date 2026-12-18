@@ -475,6 +475,18 @@ body,
   animation: jjdr-spin 0.85s linear infinite;
 }
 
+.jjdr-run-spinner-sm {
+  width: 11px;
+  height: 11px;
+  border-width: 1.75px;
+}
+
+.jjdr-run-spinner-xs {
+  width: 10px;
+  height: 10px;
+  border-width: 1.75px;
+}
+
 html.jjdr-overlay-root,
 html.jjdr-overlay-root body,
 html.jjdr-overlay-root #root {

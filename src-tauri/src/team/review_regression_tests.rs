@@ -11,6 +11,9 @@ use crate::git::repoless_worktree::{
     count_repoless_repos_missing_origin, ensure_bare_origin_remote, managed_bare_repo_dir,
 };
 use crate::store::team_settings::{ReviewModelTier, TeamOrchestrationSettings};
+use crate::team::authored_tracker::{
+    merge_body_marker_with_recent_tracker, AuthoredPrTracker,
+};
 use crate::team::completion::{
     classify_terminal_outcome_with_draft, find_latest_gh_issue_comment_evidence_excluding,
     find_latest_gh_review_evidence_excluding, TerminalCompletionOutcome,
@@ -20,12 +23,17 @@ use crate::team::github_api::{
     GhRestBranchRef, GhRestIssueComment, GhRestPull, GhRestReview, GhRestUser, GithubApiClient,
 };
 use crate::team::jobs::{
-    pick_next_queued_job_filtered, AutoReviewJob, AutoReviewJobPhase,
+    decide_incoming_job_action_with_force, pick_next_queued_job_filtered, AutoReviewJob,
+    AutoReviewJobPhase, IncomingJobDecision,
 };
-use crate::team::marker::{parse_jjdr_review_marker, upsert_jjdr_review_marker_with_tiers};
+use crate::team::marker::{
+    parse_jjdr_review_marker, upsert_jjdr_review_marker_full,
+    upsert_jjdr_review_marker_with_tiers,
+};
 use crate::team::poller_cache::resolve_pr_reviews_fetch_error;
 use crate::team::poller_classifier::{
-    build_authored_review_entry_with_fallback_marker_at, extract_incoming_request_for_me,
+    build_authored_review_entry_with_fallback_marker_at,
+    build_authored_review_entry_with_marker_override_at, extract_incoming_request_for_me,
 };
 use crate::team::preflight::{enrich_github_test_with_preflight, resolve_tier_binary_name};
 use crate::team::reject::{assemble_auto_review_argv, ensure_non_git_workspace_cli_flags};
@@ -372,6 +380,8 @@ async fn p1_9_partial_422_fallback_assigns_valid_reviewer_and_reports_invalid() 
         "orig body",
         initial_written,
         None,
+        true,
+        None,
     )
     .await
     .unwrap();
@@ -381,6 +391,7 @@ async fn p1_9_partial_422_fallback_assigns_valid_reviewer_and_reports_invalid() 
     assert!(outcome.warning.as_deref().unwrap_or("").contains("@outsider"));
     let parsed_final = parse_jjdr_review_marker(&outcome.final_body).unwrap();
     assert!(parsed_final.includes_reviewer("bob"));
+    assert!(parsed_final.is_force_rerequest_for("bob"));
     assert!(!parsed_final.includes_reviewer("outsider"));
 
     let patch_req = server.await.unwrap();
@@ -529,4 +540,310 @@ async fn idea_1_preflight_enriches_github_test_result() {
     assert_eq!(res.repoless_cache_origin_issues, 1);
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// R1: Explicit force re-request writes `reviewer_force_ts`, preserves sibling reviewers via
+/// `fallback_marker` when body marker was stripped, and accepts one-shot incoming re-run without loops.
+#[test]
+fn r1_force_rerequest_marker_roundtrip_and_one_shot_incoming_acceptance() {
+    let t1 = 1_766_019_600_000i64;
+    let t2 = t1 + 60_000;
+    let orig_body = upsert_jjdr_review_marker_with_tiers(
+        "PR body",
+        &["bob".into(), "carol".into()],
+        None,
+        "head111",
+        t1,
+    );
+    let fallback = parse_jjdr_review_marker(&orig_body).unwrap();
+
+    // PR body had its marker stripped; force re-requesting ONLY bob must keep carol intact
+    let forced_body = upsert_jjdr_review_marker_full(
+        "Edited PR body without marker",
+        &["bob".into()],
+        None,
+        "head111",
+        t2,
+        true,
+        Some(&fallback),
+    );
+    let parsed = parse_jjdr_review_marker(&forced_body).unwrap();
+    assert!(parsed.includes_reviewer("bob"));
+    assert!(parsed.includes_reviewer("carol"));
+    assert!(parsed.is_force_rerequest_for("bob"));
+    assert!(!parsed.is_force_rerequest_for("carol"));
+
+    let pr = sample_pr("alice", false, Some(forced_body), &["bob", "carol"]);
+    let incoming_bob = extract_incoming_request_for_me(
+        "github.com/org/repo",
+        &pr,
+        "bob",
+        t2 + 1_000,
+        Some(t1 - 10_000),
+        false,
+    )
+    .expect("bob incoming accepted");
+    assert!(incoming_bob.force_rerequest);
+
+    let mut done_job = sample_job("job-1", false, t1);
+    done_job.phase = AutoReviewJobPhase::Acked;
+    done_job.review_verified = Some(true);
+    done_job.requested_at_ms = t1;
+
+    // Normal same-SHA same-tier request is blocked; explicit force with newer ts is accepted once
+    assert_eq!(
+        decide_incoming_job_action_with_force(
+            std::slice::from_ref(&done_job),
+            "github.com/org/repo",
+            77,
+            "head111",
+            t2,
+            ReviewModelTier::Medium,
+            false,
+        ),
+        IncomingJobDecision::SkipAlreadyReviewedSameSha
+    );
+    assert!(matches!(
+        decide_incoming_job_action_with_force(
+            std::slice::from_ref(&done_job),
+            "github.com/org/repo",
+            77,
+            "head111",
+            t2,
+            ReviewModelTier::Medium,
+            true,
+        ),
+        IncomingJobDecision::AcceptSameShaRerequest { .. }
+    ));
+
+    // Once that forced timestamp `t2` is already handled, re-polling NEVER loops
+    done_job.requested_at_ms = t2;
+    assert_eq!(
+        decide_incoming_job_action_with_force(
+            &[done_job],
+            "github.com/org/repo",
+            77,
+            "head111",
+            t2,
+            ReviewModelTier::Medium,
+            true,
+        ),
+        IncomingJobDecision::SkipAlreadyHandled
+    );
+}
+
+/// R1b: When PR body marker was stripped and prior review lacks `review-tier`, explicit tier change
+/// (`High`) is allowed while default `Medium` stays guarded.
+#[test]
+fn r1_stripped_marker_explicit_tier_upgrade_not_blocked_by_untagged_review() {
+    let untagged_review = GhRestReview {
+        id: 7001,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "COMMENTED".into(),
+        body: Some("Reviewed!\n<!-- jjdr:review-meta -->\n<!-- jjdr:review-sha head111 -->".into()),
+        commit_id: Some("head111".into()),
+        submitted_at: Some("2026-12-18T01:00:00Z".into()),
+    };
+    let mut med = BTreeMap::new();
+    med.insert("bob".into(), ReviewModelTier::Medium);
+    let blocked = partition_reviewers_for_request(
+        &["bob".into()],
+        "head111",
+        None,
+        Some(&med),
+        std::slice::from_ref(&untagged_review),
+        &[],
+    );
+    assert!(blocked.allowed.is_empty());
+    assert_eq!(blocked.skipped_already_reviewed, vec!["bob"]);
+
+    let mut high = BTreeMap::new();
+    high.insert("bob".into(), ReviewModelTier::High);
+    let allowed = partition_reviewers_for_request(
+        &["bob".into()],
+        "head111",
+        None,
+        Some(&high),
+        &[untagged_review],
+        &[],
+    );
+    assert_eq!(allowed.allowed, vec!["bob"]);
+    assert!(allowed.skipped_already_reviewed.is_empty());
+}
+
+/// R2: Stale `/pulls` read-replica marker must NOT regress `AuthoredPrTracker` or revert
+/// `Requested` back to `Commented` within the 180s lag window.
+#[test]
+fn r2_read_replica_lag_preserves_recent_rerequest_and_monotonic_tracker() {
+    let dir = std::env::temp_dir().join(format!("jjdr_r2_replica_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let t_old = 1_766_019_000_000i64;
+    let t_comment = t_old + 60_000;
+    let t_rereq = t_comment + 30_000;
+    let t_poll = t_rereq + 2_000;
+
+    let mut tracker = AuthoredPrTracker::load(&dir);
+    let mut high_tiers = BTreeMap::new();
+    high_tiers.insert("bob".into(), ReviewModelTier::High);
+    tracker.track_with_meta(
+        "github.com/org/repo",
+        77,
+        &["bob".into()],
+        t_rereq,
+        Some(&high_tiers),
+        "head_v2",
+        t_rereq,
+    );
+
+    // Delayed verify poll receives stale `/pulls` body with old `t_old` marker and empty `requested_reviewers`
+    let stale_body =
+        upsert_jjdr_review_marker_with_tiers("PR body", &["bob".into()], None, "head_v1", t_old);
+    let stale_marker = parse_jjdr_review_marker(&stale_body).unwrap();
+    tracker.sync_from_marker("github.com/org/repo", 77, &stale_marker, "head_v1", t_poll);
+
+    let tracked = tracker
+        .snapshot_map()
+        .get(&("github.com/org/repo".to_string(), 77))
+        .cloned()
+        .expect("tracked entry preserved");
+    assert_eq!(tracked.reviewer_ts.get("bob").copied(), Some(t_rereq));
+    assert_eq!(
+        tracked.reviewer_tiers.get("bob").copied(),
+        Some(ReviewModelTier::High)
+    );
+
+    let (merged, lagged) = merge_body_marker_with_recent_tracker(&stale_marker, &tracked, t_poll);
+    assert!(lagged);
+    assert_eq!(merged.effective_ts_for("bob"), t_rereq);
+
+    let stale_pr = sample_pr("alice", false, Some(stale_body), &[]);
+    let comment_iso = chrono::DateTime::from_timestamp_millis(t_comment)
+        .unwrap()
+        .to_rfc3339();
+    let reviews = vec![GhRestReview {
+        id: 8001,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        state: "COMMENTED".into(),
+        body: Some("Prior round comment".into()),
+        commit_id: Some("head_v1".into()),
+        submitted_at: Some(comment_iso),
+    }];
+    let entry = build_authored_review_entry_with_marker_override_at(
+        "github.com/org/repo",
+        &stale_pr,
+        &reviews,
+        &[],
+        Some(&merged),
+        tracked.to_fallback_marker().as_ref(),
+        t_poll,
+    );
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Requested);
+    assert_eq!(
+        entry.assignments[0].requested_tier,
+        Some(ReviewModelTier::High)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// R3: `POST /requested_reviewers` returning HTTP 201 without the reviewer in `requested_reviewers`
+/// surfaces a clear warning while empty `{}` responses remain compatible.
+#[tokio::test]
+async fn r3_post_requested_reviewers_detects_silently_dropped_reviewer() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let host = format!("127.0.0.1:{}", addr.port());
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let _ = stream.read(&mut buf).await.unwrap();
+        let body = r#"{"number":77,"requested_reviewers":[]}"#;
+        let resp = format!(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(resp.as_bytes()).await.unwrap();
+    });
+
+    let api = GithubApiClient::new();
+    api.seed_test_token(&host, "tok");
+    let norm_repo = format!("{}/org/repo", host);
+    let outcome = assign_reviewers_with_partial_fallback(
+        &api,
+        &norm_repo,
+        77,
+        &["bob".into()],
+        None,
+        "head111",
+        1_766_019_600_000,
+        "orig",
+        "written".into(),
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.unconfirmed, vec!["bob"]);
+    assert!(outcome
+        .warning
+        .as_deref()
+        .unwrap_or("")
+        .contains("@bob"));
+    server.await.unwrap();
+}
+
+/// R4: Reviews/comments with missing timestamps fall back to `created_ms` (not `updated_ms`)
+/// so `sticky_issue_comment` never blocks an explicit re-request from becoming `Requested`.
+#[test]
+fn r4_missing_timestamps_fallback_to_created_ms_so_rerequest_becomes_requested() {
+    let rereq_ms = 1_766_025_000_000i64;
+    let body = upsert_jjdr_review_marker_with_tiers(
+        "PR body",
+        &["bob".into()],
+        None,
+        "head111",
+        rereq_ms,
+    );
+    let mut pr = sample_pr("alice", false, Some(body), &["bob"]);
+    pr.created_at = "2025-12-18T00:00:00Z".into();
+    pr.updated_at = chrono::DateTime::from_timestamp_millis(rereq_ms)
+        .unwrap()
+        .to_rfc3339();
+
+    let comments = vec![GhRestIssueComment {
+        id: 999,
+        user: Some(GhRestUser {
+            login: "bob".into(),
+            name: None,
+            avatar_url: None,
+        }),
+        body: Some("Legacy comment without timestamp".into()),
+        created_at: String::new(),
+        updated_at: String::new(),
+    }];
+
+    let entry = build_authored_review_entry_with_fallback_marker_at(
+        "github.com/org/repo",
+        &pr,
+        &[],
+        &comments,
+        None,
+        rereq_ms + 1_000,
+    );
+    assert_eq!(entry.assignments.len(), 1);
+    assert_eq!(entry.assignments[0].status, ReviewAssignmentStatus::Requested);
 }

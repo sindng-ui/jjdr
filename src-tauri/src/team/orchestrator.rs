@@ -34,7 +34,7 @@ use crate::team::dismissed::DismissedReviewStore;
 use crate::team::github_api::GithubApiClient;
 #[cfg(not(test))]
 use crate::team::jobs::{
-    count_queued_jobs, decide_incoming_job_action, find_superseded_request_ids,
+    count_queued_jobs, decide_incoming_job_action_with_force, find_superseded_request_ids,
     make_rerequest_job_id, AutoReviewJob, AutoReviewJobPhase, AutoReviewJobStore,
     IncomingJobDecision,
 };
@@ -136,6 +136,7 @@ impl AutoReviewOrchestrator {
         head_sha: &str,
         requested_at_ms: i64,
         requested_tier: crate::store::team_settings::ReviewModelTier,
+        force_rerequest: bool,
     ) -> bool {
         if self
             .dismissed
@@ -150,13 +151,14 @@ impl AutoReviewOrchestrator {
             .ok()
             .map(|g| {
                 matches!(
-                    decide_incoming_job_action(
+                    decide_incoming_job_action_with_force(
                         g.jobs(),
                         repo_url,
                         pr_number,
                         head_sha,
                         requested_at_ms,
                         requested_tier,
+                        force_rerequest,
                     ),
                     IncomingJobDecision::SkipActiveOrReady
                         | IncomingJobDecision::SkipAlreadyHandled
@@ -374,13 +376,14 @@ impl AutoReviewOrchestrator {
             .lock()
             .ok()
             .map(|g| {
-                decide_incoming_job_action(
+                decide_incoming_job_action_with_force(
                     g.jobs(),
                     &request.repo_url,
                     request.pr_number,
                     &request.head_sha,
                     request.requested_at_ms,
                     request.requested_tier,
+                    request.force_rerequest,
                 )
             })
             .unwrap_or(IncomingJobDecision::SkipActiveOrReady);

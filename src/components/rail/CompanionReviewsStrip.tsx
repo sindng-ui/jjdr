@@ -5,12 +5,9 @@ import {
   ExternalLink,
   FileText,
   GitPullRequest,
-  MessageSquareText,
-  RefreshCw,
 } from "lucide-react";
 import type {
   AutoReviewJob,
-  ReviewAssignmentStatus,
   ReviewModelTier,
   ReviewRequestWithAssignments,
 } from "../../types/domain";
@@ -24,70 +21,29 @@ import {
 import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
+import { useRunningPrWorkers } from "../../hooks/useRunningPrWorkers";
+import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import { formatCompactElapsed } from "../../utils/format";
 import { sortOutgoingReviews } from "../../utils/zenReviews";
 import {
-  formatAssignmentChip,
   formatReviewRequestOutcomeToast,
+  normalizeRepoKey,
   normalizeReviewModelTier,
-  resolveAssignmentRequestedMs,
-  resolvePrLatestRequestedMs,
   REVIEW_MODEL_TIER_META,
-  summarizeOutgoingPrStatus,
 } from "../../utils/teamReviews";
 import { buildReviewFixQuickDispatchTargetFromPr } from "../../utils/prWorktreeActions";
+import {
+  findRunningWorkerForPr,
+  type RunningPrWorktreeMatch,
+} from "../../utils/prWorkingStatus";
+import { CompanionOutgoingReviewRow } from "./CompanionOutgoingReviewRow";
 
 const EMPTY_AUTHORED_REVIEWS: ReviewRequestWithAssignments[] = [];
 const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
 
-const TONE_PALETTE: Record<
-  "action" | "run" | "ready" | "warn" | "muted",
-  { bg: string; border: string; fg: string }
-> = {
-  action: {
-    bg: "var(--action-soft)",
-    border: "var(--action-border)",
-    fg: "var(--action-fg)",
-  },
-  run: {
-    bg: "var(--run-soft)",
-    border: "var(--run-border)",
-    fg: "var(--run-fg)",
-  },
-  ready: {
-    bg: "var(--ready-soft)",
-    border: "var(--ready-border)",
-    fg: "var(--ready-fg)",
-  },
-  warn: {
-    bg: "var(--warn-soft)",
-    border: "var(--warn-border)",
-    fg: "var(--warn-fg)",
-  },
-  muted: {
-    bg: "var(--pill-bg)",
-    border: "var(--pill-border)",
-    fg: "var(--text-muted)",
-  },
-};
-
-function reviewerKoLabel(status: ReviewAssignmentStatus): string {
-  switch (status) {
-    case "requested":
-      return "대기";
-    case "approved":
-      return "승인";
-    case "changes_requested":
-      return "수정요청";
-    case "commented":
-      return "코멘트";
-    default:
-      return "해제";
-  }
-}
-
 interface CompanionReviewsStripProps {
   expanded?: boolean;
+  onOpenTerminal?: (cardKey: string, address: string) => void;
 }
 
 /**
@@ -98,8 +54,10 @@ interface CompanionReviewsStripProps {
  */
 export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
   expanded = false,
+  onOpenTerminal,
 }: CompanionReviewsStripProps) {
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
+  const runningPrWorkers = useRunningPrWorkers(teamEnabled);
   const authoredReviews = useAppStore((s) =>
     teamEnabled ? s.authoredReviews : EMPTY_AUTHORED_REVIEWS
   );
@@ -116,11 +74,23 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
   );
   const showToast = useUiStore((s) => s.showToast);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const {
+    offers: forceOffers,
+    markOffers: markForceOffers,
+    clearOffers: clearForceOffers,
+  } = useForceRerequestOffers();
 
   const handleOpenFullReviews = useCallback(() => {
     useUiStore.getState().openZenReviews();
     void toggleCompanionWindowMode(false).catch(() => {});
   }, []);
+
+  const handleOpenWorkingTerminal = useCallback(
+    (match: RunningPrWorktreeMatch) => {
+      onOpenTerminal?.(match.cardKey, match.session.address);
+    },
+    [onOpenTerminal]
+  );
 
   const handleRequestCommentFix = useCallback(
     (e: React.MouseEvent, req: ReviewRequestWithAssignments) => {
@@ -139,10 +109,15 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
   );
 
   const handleRerequestPr = useCallback(
-    async (e: React.MouseEvent, req: ReviewRequestWithAssignments) => {
+    async (
+      e: React.MouseEvent,
+      req: ReviewRequestWithAssignments,
+      force = false
+    ) => {
       e.stopPropagation();
       if (req.assignments.length === 0) return;
       const key = `rereq:${req.request.request_id}`;
+      const prKey = `${normalizeRepoKey(req.request.repo_url)}#${req.request.pr_number}`;
       setBusyKey(key);
       try {
         const reviewerIds = req.assignments.map((a) => a.reviewer_id);
@@ -156,9 +131,11 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
           req.request.repo_url,
           req.request.pr_number,
           reviewerIds,
-          Object.keys(tiers).length > 0 ? tiers : null
+          Object.keys(tiers).length > 0 ? tiers : null,
+          force
         );
         if (res.reviewers_sent.length > 0) {
+          clearForceOffers([prKey]);
           useUiStore
             .getState()
             .undismissAuthoredReviewByPr(
@@ -168,11 +145,20 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
           const refreshed = await listAuthoredTeamReviews();
           setAuthoredReviews(refreshed);
         }
+        if (!force && res.skipped_reviewers.length > 0) {
+          markForceOffers([prKey]);
+        }
         const toast = formatReviewRequestOutcomeToast(
           req.request.pr_number,
           res.reviewers_sent,
           res.skipped_reviewers,
-          { headShaShort: res.head_sha_short, isRerequest: true }
+          {
+            headShaShort: res.head_sha_short,
+            isRerequest: true,
+            failedIds: res.failed_reviewers,
+            warning: res.warning,
+            canForceHint: !force && res.skipped_reviewers.length > 0,
+          }
         );
         showToast(toast.message, toast.tone, toast.durationMs);
       } catch (err) {
@@ -181,7 +167,7 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
         setBusyKey(null);
       }
     },
-    [setAuthoredReviews, showToast]
+    [clearForceOffers, markForceOffers, setAuthoredReviews, showToast]
   );
 
   const handleAckIncoming = useCallback(
@@ -300,162 +286,30 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
                 보낸 요청 · {activeOutgoing.length}
               </div>
               {activeOutgoing.map((req) => {
-                const statusSummary = summarizeOutgoingPrStatus(req.assignments);
-                const summaryPalette = TONE_PALETTE[statusSummary.tone];
-                const prReqMs = resolvePrLatestRequestedMs(req);
-                const prElapsed =
-                  prReqMs > 0 ? formatCompactElapsed(nowMs - prReqMs) : "";
+                const prKey = `${normalizeRepoKey(req.request.repo_url)}#${req.request.pr_number}`;
+                const workingMatch = findRunningWorkerForPr(runningPrWorkers, {
+                  repoUrl: req.request.repo_url,
+                  prNumber: req.request.pr_number,
+                  headBranch: req.request.head_branch,
+                });
                 return (
-                  <div
+                  <CompanionOutgoingReviewRow
                     key={`${req.request.repo_url}#${req.request.pr_number}`}
-                    onClick={() => void openExternalUrl(req.request.pr_url)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        void openExternalUrl(req.request.pr_url);
-                      }
-                    }}
-                    className="w-full px-2 py-1.5 rounded-lg text-left text-[11px] hover:bg-white/[0.04] cursor-pointer space-y-1"
-                    style={{
-                      background: "var(--input-bg)",
-                      borderLeft: `2.5px solid ${summaryPalette.fg}`,
-                    }}
-                    title={`PR #${req.request.pr_number} · ${req.request.pr_title}${prElapsed ? ` · 요청 ${prElapsed} 전` : ""}`}
-                  >
-                    {/* Line 1: #PR + Traffic-light status + Title + Elapsed + Quick Actions */}
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="font-mono-code font-bold shrink-0"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        #{req.request.pr_number}
-                      </span>
-                      <span
-                        className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full shrink-0"
-                        style={{
-                          background: summaryPalette.bg,
-                          border: `1px solid ${summaryPalette.border}`,
-                          color: summaryPalette.fg,
-                        }}
-                      >
-                        {statusSummary.shortLabel}
-                      </span>
-                      <span
-                        className="truncate flex-1"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {req.request.pr_title}
-                      </span>
-                      {prElapsed && (
-                        <span
-                          className="text-[10px] font-mono-code shrink-0"
-                          style={{ color: "var(--text-faint)" }}
-                        >
-                          {prElapsed}
-                        </span>
-                      )}
-                      {statusSummary.hasActionableComment && (
-                        <button
-                          type="button"
-                          onClick={(e) => handleRequestCommentFix(e, req)}
-                          title="AI 코멘트 반영 Quick Dispatch 열기"
-                          className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold cursor-pointer shrink-0 hover:opacity-85"
-                          style={{
-                            background: "var(--accent-soft)",
-                            border: "1px solid var(--accent-border)",
-                            color: "var(--accent)",
-                          }}
-                        >
-                          <MessageSquareText className="w-2.5 h-2.5" />
-                          <span>AI반영</span>
-                        </button>
-                      )}
-                      {expanded &&
-                        req.assignments.some((a) => a.status !== "requested") && (
-                          <button
-                            type="button"
-                            disabled={busyKey !== null}
-                            onClick={(e) => void handleRerequestPr(e, req)}
-                            title="이 PR 리뷰어에게 재요청"
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold cursor-pointer shrink-0 hover:opacity-85 disabled:opacity-40"
-                            style={{
-                              background: "var(--pill-bg)",
-                              border: "1px solid var(--pill-border)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            <RefreshCw
-                              className={`w-2.5 h-2.5 ${
-                                busyKey === `rereq:${req.request.request_id}`
-                                  ? "animate-spin"
-                                  : ""
-                              }`}
-                            />
-                            <span>재요청</span>
-                          </button>
-                        )}
-                      <ExternalLink
-                        className="w-3 h-3 shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                      />
-                    </div>
-
-                    {expanded && req.request.head_branch && (
-                      <div
-                        className="text-[10px] font-mono-code truncate pl-0.5"
-                        style={{ color: "var(--text-faint)" }}
-                        title={req.request.head_branch}
-                      >
-                        {req.request.head_branch}
-                      </div>
-                    )}
-
-                    {/* Line 2: Compact per-reviewer status chips */}
-                    {req.assignments.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 pl-0.5">
-                        {req.assignments.map((a) => {
-                          const chip = formatAssignmentChip(a);
-                          const palette = TONE_PALETTE[chip.tone];
-                          const aReqMs = resolveAssignmentRequestedMs(
-                            a,
-                            req.request.updated_ms ?? req.request.created_ms
-                          );
-                          const aElapsed =
-                            aReqMs > 0
-                              ? formatCompactElapsed(nowMs - aReqMs)
-                              : "";
-                          return (
-                            <span
-                              key={a.reviewer_id}
-                              title={`${chip.tooltip}${aElapsed ? ` · 요청 ${aElapsed} 전` : ""}`}
-                              className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code"
-                              style={{
-                                background: palette.bg,
-                                border: `1px solid ${palette.border}`,
-                                color: palette.fg,
-                              }}
-                            >
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{ background: palette.fg }}
-                              />
-                              <span className="font-semibold">
-                                @{a.reviewer_id}
-                              </span>
-                              <span className="font-sans font-semibold">
-                                {reviewerKoLabel(a.status)}
-                              </span>
-                              {a.status === "requested" && aElapsed && (
-                                <span className="opacity-75">{aElapsed}</span>
-                              )}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                    req={req}
+                    expanded={expanded}
+                    nowMs={nowMs}
+                    isBusy={expanded && busyKey !== null}
+                    isRerequesting={
+                      busyKey === `rereq:${req.request.request_id}`
+                    }
+                    isForceOffered={expanded && Boolean(forceOffers[prKey])}
+                    workingMatch={workingMatch}
+                    onRequestCommentFix={handleRequestCommentFix}
+                    onRerequestPr={handleRerequestPr}
+                    onOpenWorkingTerminal={
+                      onOpenTerminal ? handleOpenWorkingTerminal : undefined
+                    }
+                  />
                 );
               })}
             </div>

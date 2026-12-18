@@ -30,6 +30,10 @@ pub struct JjdrReviewMarker {
     pub reviewer_tiers: BTreeMap<String, ReviewModelTier>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reviewer_sha: BTreeMap<String, String>,
+    /// Per-reviewer explicit force-rerequest timestamp (epoch ms) allowing a one-shot
+    /// same-SHA re-review when the author deliberately overrides the duplicate guard.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reviewer_force_ts: BTreeMap<String, i64>,
 }
 
 fn default_marker_version() -> u8 {
@@ -84,6 +88,22 @@ impl JjdrReviewMarker {
         }
         self.sha.as_str()
     }
+
+    /// Return true when the latest request for `github_id` was explicitly marked as a
+    /// manual force re-request on the same SHA.
+    pub fn is_force_rerequest_for(&self, github_id: &str) -> bool {
+        let Some(target) = normalize_github_id(github_id) else {
+            return false;
+        };
+        let Some(&force_ts) = self.reviewer_force_ts.get(&target) else {
+            return false;
+        };
+        if force_ts <= 0 {
+            return false;
+        }
+        let eff_ts = self.effective_ts_for(&target);
+        eff_ts <= 0 || force_ts >= eff_ts.saturating_sub(5_000)
+    }
 }
 
 /// Extract the hidden `<!-- jjdr:auto-review {...} -->` marker from a PR body, if present.
@@ -123,6 +143,16 @@ pub fn parse_jjdr_review_marker(body: &str) -> Option<JjdrReviewMarker> {
         }
     }
     parsed.reviewer_sha = norm_shas;
+
+    let mut norm_force_ts = BTreeMap::new();
+    for (k, v) in parsed.reviewer_force_ts {
+        if let Some(norm_k) = normalize_github_id(&k) {
+            if v > 0 {
+                norm_force_ts.insert(norm_k, v);
+            }
+        }
+    }
+    parsed.reviewer_force_ts = norm_force_ts;
     Some(parsed)
 }
 
@@ -161,11 +191,27 @@ pub fn upsert_jjdr_review_marker_with_tiers(
     sha: &str,
     ts: i64,
 ) -> String {
-    let existing = parse_jjdr_review_marker(body);
+    upsert_jjdr_review_marker_full(body, add_reviewers, add_tiers, sha, ts, false, None)
+}
+
+/// Full marker upsert supporting explicit `force_rerequest` tagging and optional local
+/// `fallback_marker` seeding so re-requesting one reviewer on a PR whose body marker was
+/// stripped never drops the other tracked reviewers.
+pub fn upsert_jjdr_review_marker_full(
+    body: &str,
+    add_reviewers: &[String],
+    add_tiers: Option<&BTreeMap<String, ReviewModelTier>>,
+    sha: &str,
+    ts: i64,
+    force_rerequest: bool,
+    fallback_marker: Option<&JjdrReviewMarker>,
+) -> String {
+    let existing = parse_jjdr_review_marker(body).or_else(|| fallback_marker.cloned());
     let mut merged: Vec<String> = Vec::new();
     let mut reviewer_ts: BTreeMap<String, i64> = BTreeMap::new();
     let mut reviewer_tiers: BTreeMap<String, ReviewModelTier> = BTreeMap::new();
     let mut reviewer_sha: BTreeMap<String, String> = BTreeMap::new();
+    let mut reviewer_force_ts: BTreeMap<String, i64> = BTreeMap::new();
 
     if let Some(prev) = existing {
         for r in &prev.reviewers {
@@ -186,6 +232,11 @@ pub fn upsert_jjdr_review_marker_with_tiers(
                 .to_ascii_lowercase();
             if !prev_sha.is_empty() {
                 reviewer_sha.insert(r.clone(), prev_sha);
+            }
+            if let Some(&prev_force_ts) = prev.reviewer_force_ts.get(r) {
+                if prev_force_ts > 0 {
+                    reviewer_force_ts.insert(r.clone(), prev_force_ts);
+                }
             }
         }
     }
@@ -212,11 +263,17 @@ pub fn upsert_jjdr_review_marker_with_tiers(
         if !clean_sha.is_empty() {
             reviewer_sha.insert(r.clone(), clean_sha.clone());
         }
+        if force_rerequest && ts > 0 {
+            reviewer_force_ts.insert(r.clone(), ts);
+        } else {
+            reviewer_force_ts.remove(r);
+        }
     }
     let reviewers = dedup_normalized_reviewers(&merged);
     reviewer_ts.retain(|k, _| reviewers.iter().any(|r| r == k));
     reviewer_tiers.retain(|k, _| reviewers.iter().any(|r| r == k));
     reviewer_sha.retain(|k, _| reviewers.iter().any(|r| r == k));
+    reviewer_force_ts.retain(|k, _| reviewers.iter().any(|r| r == k));
 
     let marker = JjdrReviewMarker {
         v: 2,
@@ -226,6 +283,7 @@ pub fn upsert_jjdr_review_marker_with_tiers(
         reviewer_ts,
         reviewer_tiers,
         reviewer_sha,
+        reviewer_force_ts,
     };
     let clean_body = strip_jjdr_review_marker(body);
     let json = serde_json::to_string(&marker).unwrap_or_else(|_| "{}".to_string());
@@ -271,6 +329,7 @@ pub fn remove_reviewer_from_jjdr_marker(body: &str, reviewer_id: &str, _ts: i64)
     marker.reviewer_ts.remove(&target);
     marker.reviewer_tiers.remove(&target);
     marker.reviewer_sha.remove(&target);
+    marker.reviewer_force_ts.remove(&target);
 
     let clean_body = strip_jjdr_review_marker(body);
     if marker.reviewers.is_empty() {

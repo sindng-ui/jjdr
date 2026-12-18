@@ -9,14 +9,14 @@ use crate::team::types::{normalize_github_id, split_normalized_repo, GithubTestR
 impl GithubApiClient {
     /// Execute a GitHub/GHE write request with automatic 1-time HTTP 401 token refresh
     /// (`invalidate_token` + retry), server clock sync, and 403/429 rate-limit circuit breaker updates.
-    async fn send_mutation_json(
+    async fn send_mutation_json_with_body(
         &self,
         host: &str,
         method: reqwest::Method,
         url: &str,
         payload: &serde_json::Value,
         action_label: &str,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         for attempt in 0..2 {
             let token = self.resolve_token(host).await?;
             let resp = self
@@ -52,7 +52,8 @@ impl GithubApiClient {
                     text.chars().take(200).collect::<String>()
                 ));
             }
-            return Ok(());
+            let text = resp.text().await.unwrap_or_default();
+            return Ok(text);
         }
         Err(format!(
             "GitHub auth failed for {} while {} (check `gh auth login`)",
@@ -60,14 +61,29 @@ impl GithubApiClient {
         ))
     }
 
-    pub async fn request_pr_reviewers(
+    async fn send_mutation_json(
+        &self,
+        host: &str,
+        method: reqwest::Method,
+        url: &str,
+        payload: &serde_json::Value,
+        action_label: &str,
+    ) -> Result<(), String> {
+        self.send_mutation_json_with_body(host, method, url, payload, action_label)
+            .await
+            .map(|_| ())
+    }
+
+    /// Assign reviewers via `POST /pulls/{n}/requested_reviewers` and parse the returned PR JSON's
+    /// `requested_reviewers` logins when present (`None` if the server returned an empty/minimal body).
+    pub async fn request_pr_reviewers_with_verify(
         &self,
         norm_repo: &str,
         pr_number: u64,
         reviewers: &[String],
-    ) -> Result<(), String> {
+    ) -> Result<Option<Vec<String>>, String> {
         if reviewers.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let (host, owner, repo) = split_normalized_repo(norm_repo)
             .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
@@ -76,18 +92,30 @@ impl GithubApiClient {
             "{}/repos/{}/{}/pulls/{}/requested_reviewers",
             base, owner, repo, pr_number
         );
-        self.send_mutation_json(
-            &host,
-            reqwest::Method::POST,
-            &url,
-            &serde_json::json!({ "reviewers": reviewers }),
-            "request PR reviewers",
-        )
-        .await?;
+        let body = self
+            .send_mutation_json_with_body(
+                &host,
+                reqwest::Method::POST,
+                &url,
+                &serde_json::json!({ "reviewers": reviewers }),
+                "request PR reviewers",
+            )
+            .await?;
         if let Some(pulls_url) = open_pulls_endpoint_url(norm_repo) {
             self.clear_etag_for_url(&pulls_url);
         }
-        Ok(())
+        Ok(parse_confirmed_requested_reviewers(&body))
+    }
+
+    pub async fn request_pr_reviewers(
+        &self,
+        norm_repo: &str,
+        pr_number: u64,
+        reviewers: &[String],
+    ) -> Result<(), String> {
+        self.request_pr_reviewers_with_verify(norm_repo, pr_number, reviewers)
+            .await
+            .map(|_| ())
     }
 
     pub async fn remove_pr_reviewers(
@@ -279,4 +307,22 @@ impl GithubApiClient {
             },
         }
     }
+}
+
+/// Extract normalized `requested_reviewers[].login` from a `POST /requested_reviewers` PR JSON
+/// response when the `requested_reviewers` array field is explicitly present (`None` for `{}`).
+pub(crate) fn parse_confirmed_requested_reviewers(raw_body: &str) -> Option<Vec<String>> {
+    let val: serde_json::Value = serde_json::from_str(raw_body.trim()).ok()?;
+    let arr = val.get("requested_reviewers")?.as_array()?;
+    let mut logins = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Some(raw_login) = item.get("login").and_then(|v| v.as_str()) {
+            if let Some(norm) = normalize_github_id(raw_login) {
+                if !logins.iter().any(|l| l == &norm) {
+                    logins.push(norm);
+                }
+            }
+        }
+    }
+    Some(logins)
 }

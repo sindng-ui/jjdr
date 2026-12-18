@@ -3,15 +3,21 @@ import { ExternalLink, GitPullRequest } from "lucide-react";
 import type { MyAuthoredOpenPr } from "../../types/domain";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { formatCompactElapsed } from "../../utils/format";
+import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
+import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 
 interface ZenMyOpenPrCardProps {
   pr: MyAuthoredOpenPr;
   nowMs?: number;
+  workingMatch?: RunningPrWorktreeMatch | null;
+  onOpenWorkingTerminal?: (match: RunningPrWorktreeMatch) => void;
 }
 
 export const ZenMyOpenPrCard = React.memo(function ZenMyOpenPrCard({
   pr,
   nowMs,
+  workingMatch = null,
+  onOpenWorkingTerminal,
 }: ZenMyOpenPrCardProps) {
   const effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now();
   const updatedElapsed =
@@ -48,6 +54,13 @@ export const ZenMyOpenPrCard = React.memo(function ZenMyOpenPrCard({
           >
             미요청
           </span>
+          {workingMatch && (
+            <PrWorkingSpinnerBadge
+              match={workingMatch}
+              variant="pill"
+              onOpenTerminal={onOpenWorkingTerminal}
+            />
+          )}
           {updatedElapsed && (
             <span
               className="text-[10px] font-mono-code"

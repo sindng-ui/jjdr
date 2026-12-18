@@ -400,6 +400,7 @@ fn restores_outgoing_review_from_fallback_marker_when_pr_body_marker_stripped() 
         reviewer_ts: rts,
         reviewer_tiers: rtiers,
         reviewer_sha: BTreeMap::new(),
+        reviewer_force_ts: BTreeMap::new(),
     };
 
     // PR body had its hidden jjdr marker stripped by `gh pr edit --body`

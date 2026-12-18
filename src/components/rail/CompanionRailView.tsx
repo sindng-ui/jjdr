@@ -22,13 +22,19 @@ export const CompanionRailView = React.memo(function CompanionRailView() {
 
   const handleOpenTerminal = useCallback((cardKey: string, address: string) => {
     const ui = useUiStore.getState();
+    if (ui.searchQuery) ui.setSearchQuery("");
+    if (ui.selectedProjectId) ui.setSelectedProjectId(null);
+    if (ui.activeGroup !== "All") ui.setActiveGroup("All");
     if (ui.viewMode !== "radar") {
       ui.setViewMode("radar");
     }
-    ui.setSelectedCardKey(cardKey);
-    ui.setSelectedAddress(address);
-    ui.setAttachedAddress(address);
-    ui.setTerminalDrawerOpen(true);
+    ui.selectCardAndAttach({
+      cardKey,
+      address,
+      attach: true,
+      remember: true,
+      focusTerminal: true,
+    });
 
     void toggleCompanionWindowMode(false).catch(() => {});
   }, []);
@@ -54,7 +60,10 @@ export const CompanionRailView = React.memo(function CompanionRailView() {
         onOpenTerminal={handleOpenTerminal}
         onOpenDiff={handleOpenDiff}
       />
-      <CompanionReviewsStrip expanded={expandReviews} />
+      <CompanionReviewsStrip
+        expanded={expandReviews}
+        onOpenTerminal={handleOpenTerminal}
+      />
       <CompanionQuickDispatchBar />
     </div>
   );

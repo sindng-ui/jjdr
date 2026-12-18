@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -13,6 +13,13 @@ import type {
 } from "../../types/domain";
 import type { PendingAutoRerequest } from "../../utils/autoRerequest";
 import type { OutgoingRepoGroup } from "../../utils/outgoingOpenPrs";
+import {
+  EMPTY_RUNNING_PR_WORKER_INDEX,
+  findRunningWorkerForPr,
+  type RunningPrWorkerIndex,
+  type RunningPrWorktreeMatch,
+} from "../../utils/prWorkingStatus";
+import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 import { ZenMyOpenPrCard } from "./ZenMyOpenPrCard";
 import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
 
@@ -28,6 +35,10 @@ interface ZenOutgoingRepoGroupProps {
   nowMs?: number;
   busyKey: string | null;
   pendingByPrKey: Record<string, PendingAutoRerequest[]>;
+  forceOffersByPrKey?: Record<string, string[]>;
+  runningPrWorkers?: RunningPrWorkerIndex;
+  collapsedWorkingCount?: number;
+  onOpenWorkingTerminal?: (match: RunningPrWorktreeMatch) => void;
   onToggleCollapse: (repoKey: string) => void;
   onMoveRepo: (repoKey: string, direction: "up" | "down") => void;
   onStartDrag: (repoKey: string, e: React.PointerEvent<HTMLElement>) => void;
@@ -40,9 +51,10 @@ interface ZenOutgoingRepoGroupProps {
   onRerequest: (
     item: ReviewRequestWithAssignments,
     reviewerId: string,
-    modelTier?: ReviewModelTier
+    modelTier?: ReviewModelTier,
+    force?: boolean
   ) => void;
-  onRerequestAll?: (item: ReviewRequestWithAssignments) => void;
+  onRerequestAll?: (item: ReviewRequestWithAssignments, force?: boolean) => void;
   onCancel: (item: ReviewRequestWithAssignments, reviewerId: string) => void;
   onDismissCard: (item: ReviewRequestWithAssignments) => void;
   onRequestCommentFix: (item: ReviewRequestWithAssignments) => void;
@@ -63,6 +75,10 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
   nowMs,
   busyKey,
   pendingByPrKey,
+  forceOffersByPrKey,
+  runningPrWorkers = EMPTY_RUNNING_PR_WORKER_INDEX,
+  collapsedWorkingCount = 0,
+  onOpenWorkingTerminal,
   onToggleCollapse,
   onMoveRepo,
   onStartDrag,
@@ -77,6 +93,34 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
   onCancelAutoRerequest,
 }: ZenOutgoingRepoGroupProps) {
   const canReorder = totalRepos > 1;
+  const { workingByPrKey, workingCount } = useMemo(() => {
+    const map = new Map<string, RunningPrWorktreeMatch>();
+    if (isCollapsed) {
+      return { workingByPrKey: map, workingCount: collapsedWorkingCount };
+    }
+    if (runningPrWorkers.workers.length === 0) {
+      return { workingByPrKey: map, workingCount: 0 };
+    }
+    for (const item of group.items) {
+      const match =
+        item.kind === "jjdr"
+          ? findRunningWorkerForPr(runningPrWorkers, {
+              repoUrl: item.repoUrl,
+              prNumber: item.prNumber,
+              headBranch: item.review.request.head_branch,
+              projectIds: item.projectIds,
+            })
+          : findRunningWorkerForPr(runningPrWorkers, {
+              repoUrl: item.repoUrl,
+              prNumber: item.prNumber,
+              headBranch: item.openPr.head_branch,
+              projectIds: item.openPr.project_ids,
+            });
+      if (match) map.set(item.prKey, match);
+    }
+    return { workingByPrKey: map, workingCount: map.size };
+  }, [collapsedWorkingCount, group.items, isCollapsed, runningPrWorkers]);
+
   const subParts: string[] = [];
   if (group.jjdrCount > 0) subParts.push(`리뷰중 ${group.jjdrCount}`);
   if (group.unrequestedCount > 0) subParts.push(`미요청 ${group.unrequestedCount}`);
@@ -87,6 +131,7 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
   };
 
   const handleHeaderKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onToggleCollapse(group.repoKey);
@@ -161,6 +206,12 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
           >
             {group.items.length}
           </span>
+          {workingCount > 0 && (
+            <PrWorkingSpinnerBadge
+              variant="repo_group"
+              repoWorkingCount={workingCount}
+            />
+          )}
           {subParts.length > 0 && (
             <span
               className="text-[10px] font-mono-code truncate"
@@ -210,14 +261,17 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
           className="p-2.5 space-y-2"
           style={{ borderTop: "1px solid var(--divider)" }}
         >
-          {group.items.map((item) =>
-            item.kind === "jjdr" ? (
+          {group.items.map((item) => {
+            const workingMatch = workingByPrKey.get(item.prKey) ?? null;
+            return item.kind === "jjdr" ? (
               <ZenOutgoingReviewCard
                 key={item.prKey}
                 item={item.review}
                 nowMs={nowMs}
                 hideRepoLabel
                 hideDismissButton
+                workingMatch={workingMatch}
+                onOpenWorkingTerminal={onOpenWorkingTerminal}
                 busyKey={
                   busyKey && busyKey.includes(item.review.request.request_id)
                     ? busyKey
@@ -226,6 +280,7 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
                 pendingRerequests={
                   pendingByPrKey[item.prKey] ?? EMPTY_PENDING_REREQUESTS
                 }
+                forceOfferReviewers={forceOffersByPrKey?.[item.prKey]}
                 onReplaceOrAdd={onReplaceOrAdd}
                 onRerequest={onRerequest}
                 onRerequestAll={onRerequestAll}
@@ -236,9 +291,15 @@ export const ZenOutgoingRepoGroup = React.memo(function ZenOutgoingRepoGroup({
                 onCancelAutoRerequest={onCancelAutoRerequest}
               />
             ) : (
-              <ZenMyOpenPrCard key={item.prKey} pr={item.openPr} nowMs={nowMs} />
-            )
-          )}
+              <ZenMyOpenPrCard
+                key={item.prKey}
+                pr={item.openPr}
+                nowMs={nowMs}
+                workingMatch={workingMatch}
+                onOpenWorkingTerminal={onOpenWorkingTerminal}
+              />
+            );
+          })}
         </div>
       )}
     </div>

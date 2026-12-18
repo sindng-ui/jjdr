@@ -1,21 +1,21 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
 use chrono::Utc;
-use serde::Serialize;
 use tauri::{AppHandle, State};
-use tokio::sync::Mutex;
 
 use crate::commands::team::resolve_my_github_id;
 use crate::commands::team_author_helpers::{
     apply_duplicate_request_guard, apply_optimistic_requested_reviewers, cancel_pr_review_on_github,
     compute_effective_request_ts, ensure_pr_is_open, fetch_fresh_reviews_and_comments_for_guard,
-    fetch_my_open_prs_for_local_project, inspect_pr_remote_fallback_for_project,
-    inspect_remote_pr_for_review_request, inspect_worktree_push_status_inner, pr_marker_lock,
-    short_sha_label, RerequestTeamReviewResult,
+    fetch_my_open_prs_for_local_project, format_reviewer_targets_desc,
+    inspect_pr_remote_fallback_for_project, inspect_remote_pr_for_review_request,
+    inspect_worktree_push_status_inner, open_pr_cache, open_pr_project_lock, pr_marker_lock,
+    short_sha_label, RerequestTeamReviewResult, OPEN_PR_CACHE_PRUNE_TTL, OPEN_PR_CACHE_TTL,
 };
+pub use crate::commands::team_author_helpers::WorktreePushStatus;
 use crate::store::team_settings::ReviewModelTier;
 use crate::team::author::{
     evaluate_track_b_candidate, fetch_pr_for_author_review, make_prompted_pr_key,
@@ -23,7 +23,7 @@ use crate::team::author::{
     SubmitTeamReviewInput, SubmitTeamReviewResult, MAX_REVIEWERS_PER_REQUEST,
 };
 use crate::team::author_assign::{assign_reviewers_with_partial_fallback, filter_out_pr_author};
-use crate::team::marker::{upsert_jjdr_review_marker, upsert_jjdr_review_marker_with_tiers};
+use crate::team::marker::upsert_jjdr_review_marker_full;
 use crate::team::remotes::{
     extract_repo_url_from_pr_url, match_project_for_repo, resolve_author_candidate_repos,
 };
@@ -31,28 +31,6 @@ use crate::team::types::{
     normalize_github_id, normalize_repo_url, MyAuthoredOpenPr, ReviewRequestWithAssignments,
 };
 use crate::AppState;
-
-const OPEN_PR_CACHE_TTL: Duration = Duration::from_secs(20);
-const OPEN_PR_CACHE_PRUNE_TTL: Duration = Duration::from_secs(60);
-
-fn open_pr_cache() -> &'static Mutex<HashMap<String, (Instant, Vec<MyOpenPrItem>)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<MyOpenPrItem>)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-async fn open_pr_project_lock(project_id: &str) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
-    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut guard = map.lock().await;
-    if guard.len() > 64 {
-        guard.retain(|_, v| Arc::strong_count(v) > 1);
-    }
-    Arc::clone(
-        guard
-            .entry(project_id.to_string())
-            .or_insert_with(|| Arc::new(Mutex::new(()))),
-    )
-}
 
 #[tauri::command]
 pub async fn inspect_pr_for_review_request(
@@ -281,11 +259,15 @@ pub async fn submit_team_review_request(
         fetch_fresh_reviews_and_comments_for_guard(&state.team_poller, &norm_repo, input.pr_number)
             .await;
 
+    let fallback_marker = state
+        .team_poller
+        .tracked_fallback_marker(&norm_repo, input.pr_number);
     let partition = apply_duplicate_request_guard(
         &state.team_diagnostics,
         &norm_repo,
         input.pr_number,
         &current_body,
+        fallback_marker.as_ref(),
         &effective_sha,
         &reviewers,
         Some(&selected_tiers),
@@ -313,12 +295,14 @@ pub async fn submit_team_review_request(
         &cached_reviews,
         &cached_comments,
     );
-    let next_body = upsert_jjdr_review_marker_with_tiers(
+    let next_body = upsert_jjdr_review_marker_full(
         &current_body,
         &reviewers,
         Some(&selected_tiers),
         &effective_sha,
         effective_req_ts_used,
+        false,
+        fallback_marker.as_ref(),
     );
     state
         .team_poller
@@ -345,6 +329,8 @@ pub async fn submit_team_review_request(
         &current_body,
         next_body,
         project.as_ref().map(|p| p.repo_path.as_str()),
+        false,
+        fallback_marker.as_ref(),
     )
     .await
     .map_err(|err| format!("GitHub reviewer assignment failed: {}", err))?;
@@ -377,12 +363,27 @@ pub async fn submit_team_review_request(
         .team_poller
         .api()
         .clear_etags_for_pr(&norm_repo, input.pr_number);
+    state
+        .team_poller
+        .clear_pr_poll_cooldowns(&norm_repo, input.pr_number);
+    if !assign_outcome.unconfirmed.is_empty() {
+        state.team_diagnostics.record(
+            "author",
+            "warning",
+            &norm_repo,
+            input.pr_number,
+            "github_reviewer_not_in_requested",
+            assign_warning.clone(),
+        );
+    }
     if let Some(ref pr_for_cache) = updated_pr_for_cache {
-        let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
+        let optimistic = crate::team::poller::build_authored_review_entry_with_fallback_marker_at(
             &norm_repo,
             pr_for_cache,
             &cached_reviews,
             &cached_comments,
+            fallback_marker.as_ref(),
+            state.team_poller.api().estimated_server_now_ms(),
         );
         if !optimistic.assignments.is_empty() {
             state
@@ -405,17 +406,11 @@ pub async fn submit_team_review_request(
         "review_requested",
         Some(format!(
             "요청 대상: {}",
-            reviewers
-                .iter()
-                .map(|r| {
-                    let tier = selected_tiers
-                        .get(r)
-                        .copied()
-                        .unwrap_or(ReviewModelTier::Medium);
-                    format!("@{}({})", r, tier.label_ko())
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
+            format_reviewer_targets_desc(
+                &reviewers,
+                Some(&selected_tiers),
+                Some(ReviewModelTier::Medium)
+            )
         )),
     );
 
@@ -425,7 +420,7 @@ pub async fn submit_team_review_request(
         Arc::clone(&state.store),
         norm_repo,
         input.pr_number,
-        1_500,
+        2_000,
     );
 
     Ok(SubmitTeamReviewResult {
@@ -447,6 +442,7 @@ async fn rerequest_authored_team_reviewers_inner(
     pr_number: u64,
     reviewer_ids: Vec<String>,
     reviewer_tiers: Option<BTreeMap<String, ReviewModelTier>>,
+    force: bool,
 ) -> Result<RerequestTeamReviewResult, String> {
     let norm_repo = normalize_repo_url(&repo_url)
         .ok_or_else(|| format!("Invalid repository URL: {}", repo_url))?;
@@ -494,19 +490,26 @@ async fn rerequest_authored_team_reviewers_inner(
         })
         .filter(|m| !m.is_empty());
 
-    let partition = apply_duplicate_request_guard(
-        &state.team_diagnostics,
-        &norm_repo,
-        pr_number,
-        &current_body,
-        &pr_detail.head.sha,
-        &reviewers,
-        normalized_tiers.as_ref(),
-        &cached_reviews,
-        &cached_comments,
-    );
-    let skipped_reviewers = partition.skipped_already_reviewed;
-    let reviewers = partition.allowed;
+    let fallback_marker = state
+        .team_poller
+        .tracked_fallback_marker(&norm_repo, pr_number);
+    let (reviewers, skipped_reviewers) = if force {
+        (reviewers, Vec::new())
+    } else {
+        let partition = apply_duplicate_request_guard(
+            &state.team_diagnostics,
+            &norm_repo,
+            pr_number,
+            &current_body,
+            fallback_marker.as_ref(),
+            &pr_detail.head.sha,
+            &reviewers,
+            normalized_tiers.as_ref(),
+            &cached_reviews,
+            &cached_comments,
+        );
+        (partition.allowed, partition.skipped_already_reviewed)
+    };
     if reviewers.is_empty() {
         return Ok(RerequestTeamReviewResult {
             reviewers_sent: Vec::new(),
@@ -531,17 +534,15 @@ async fn rerequest_authored_team_reviewers_inner(
         &cached_reviews,
         &cached_comments,
     );
-    let next_body = if let Some(ref tier_map) = normalized_tiers {
-        upsert_jjdr_review_marker_with_tiers(
-            &current_body,
-            &reviewers,
-            Some(tier_map),
-            &pr_detail.head.sha,
-            effective_req_ts,
-        )
-    } else {
-        upsert_jjdr_review_marker(&current_body, &reviewers, &pr_detail.head.sha, effective_req_ts)
-    };
+    let next_body = upsert_jjdr_review_marker_full(
+        &current_body,
+        &reviewers,
+        normalized_tiers.as_ref(),
+        &pr_detail.head.sha,
+        effective_req_ts,
+        force,
+        fallback_marker.as_ref(),
+    );
     state
         .team_poller
         .api()
@@ -564,6 +565,8 @@ async fn rerequest_authored_team_reviewers_inner(
         &current_body,
         next_body,
         fallback_path.as_deref(),
+        force,
+        fallback_marker.as_ref(),
     )
     .await
     .map_err(|err| format!("GitHub 리뷰 재요청 실패: {}", err))?;
@@ -592,17 +595,32 @@ async fn rerequest_authored_team_reviewers_inner(
         .team_poller
         .api()
         .clear_etags_for_pr(&norm_repo, pr_number);
+    state
+        .team_poller
+        .clear_pr_poll_cooldowns(&norm_repo, pr_number);
+    if !assign_outcome.unconfirmed.is_empty() {
+        state.team_diagnostics.record(
+            "author",
+            "warning",
+            &norm_repo,
+            pr_number,
+            "github_reviewer_not_in_requested",
+            assign_warning.clone(),
+        );
+    }
     apply_optimistic_requested_reviewers(
         &mut pr_detail,
         &reviewers,
         assign_outcome.final_body,
         effective_req_ts,
     );
-    let optimistic = crate::team::poller::build_authored_review_entry_with_comments(
+    let optimistic = crate::team::poller::build_authored_review_entry_with_fallback_marker_at(
         &norm_repo,
         &pr_detail,
         &cached_reviews,
         &cached_comments,
+        fallback_marker.as_ref(),
+        state.team_poller.api().estimated_server_now_ms(),
     );
     if !optimistic.assignments.is_empty() {
         state
@@ -611,23 +629,15 @@ async fn rerequest_authored_team_reviewers_inner(
             .await;
     }
 
-    let targets_desc = reviewers
-        .iter()
-        .map(|r| {
-            if let Some(tier) = normalized_tiers.as_ref().and_then(|m| m.get(r)) {
-                format!("@{}({})", r, tier.label_ko())
-            } else {
-                format!("@{}", r)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let targets_desc = format_reviewer_targets_desc(&reviewers, normalized_tiers.as_ref(), None);
     state.team_diagnostics.record(
         "author",
         "rerequested",
         &norm_repo,
         pr_number,
-        if reviewers.len() > 1 {
+        if force {
+            "force_rerequest"
+        } else if reviewers.len() > 1 {
             "batch_rerequest"
         } else {
             "one_click_rerequest"
@@ -640,7 +650,7 @@ async fn rerequest_authored_team_reviewers_inner(
         Arc::clone(&state.store),
         norm_repo,
         pr_number,
-        1_500,
+        2_000,
     );
 
     Ok(RerequestTeamReviewResult {
@@ -663,6 +673,7 @@ pub async fn rerequest_authored_team_review(
     pr_number: u64,
     reviewer_id: String,
     model_tier: Option<ReviewModelTier>,
+    force: Option<bool>,
 ) -> Result<RerequestTeamReviewResult, String> {
     let reviewer = normalize_github_id(&reviewer_id)
         .ok_or_else(|| format!("Invalid reviewer ID: {}", reviewer_id))?;
@@ -678,6 +689,7 @@ pub async fn rerequest_authored_team_review(
         pr_number,
         vec![reviewer],
         reviewer_tiers,
+        force.unwrap_or(false),
     )
     .await
 }
@@ -691,6 +703,7 @@ pub async fn rerequest_authored_team_reviews(
     pr_number: u64,
     reviewer_ids: Vec<String>,
     reviewer_tiers: Option<BTreeMap<String, ReviewModelTier>>,
+    force: Option<bool>,
 ) -> Result<RerequestTeamReviewResult, String> {
     rerequest_authored_team_reviewers_inner(
         app,
@@ -699,6 +712,7 @@ pub async fn rerequest_authored_team_reviews(
         pr_number,
         reviewer_ids,
         reviewer_tiers,
+        force.unwrap_or(false),
     )
     .await
 }
@@ -807,6 +821,9 @@ pub async fn cancel_authored_team_review(
         .clear_etags_for_pr(&norm_repo, pr_number);
     state
         .team_poller
+        .clear_pr_poll_cooldowns(&norm_repo, pr_number);
+    state
+        .team_poller
         .remove_authored_pr_reviewer(&norm_repo, pr_number, &reviewer);
     state
         .team_poller
@@ -824,18 +841,9 @@ pub async fn cancel_authored_team_review(
         Arc::clone(&state.store),
         norm_repo,
         pr_number,
-        1_500,
+        2_000,
     );
     Ok(())
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WorktreePushStatus {
-    pub dirty_count: usize,
-    pub ahead_count: usize,
-    pub local_head_sha: String,
-    pub remote_pr_head_sha: String,
-    pub pushed: bool,
 }
 
 #[tauri::command]

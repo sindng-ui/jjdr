@@ -132,13 +132,31 @@ export function useAutoRerequestWatcher() {
           res.reviewers_sent.length > 0
             ? res.reviewers_sent.map((id) => `@${id}`).join(", ")
             : handlesText;
-        latestUi.showToast(
-          res.reviewers_sent.length > 0
-            ? `PR #${first.prNumber} Push 확인 완료 · ${sentText}에게 자동 재리뷰 요청을 보냈습니다`
-            : `PR #${first.prNumber} · ${handlesText} 이미 현재 커밋 리뷰 완료되어 자동 재요청이 스킵되었습니다`,
-          res.reviewers_sent.length > 0 ? "success" : "info",
-          3400
-        );
+        const warningText = res.warning?.trim();
+        const failedText =
+          res.failed_reviewers && res.failed_reviewers.length > 0
+            ? res.failed_reviewers.map((id) => `@${id}`).join(", ")
+            : "";
+        if (warningText) {
+          latestUi.showToast(
+            `PR #${first.prNumber} Push 확인 완료 · ${sentText} 자동 재리뷰 처리됨 — 주의: ${warningText}`,
+            "info",
+            5200
+          );
+        } else if (res.reviewers_sent.length > 0) {
+          const failedPart = failedText ? ` (${failedText} 지정 실패)` : "";
+          latestUi.showToast(
+            `PR #${first.prNumber} Push 확인 완료 · ${sentText}에게 자동 재리뷰 요청을 보냈습니다${failedPart}`,
+            "success",
+            3600
+          );
+        } else {
+          latestUi.showToast(
+            `PR #${first.prNumber} · ${handlesText} 이미 현재 커밋 리뷰 완료되어 자동 재요청이 스킵되었습니다`,
+            "info",
+            3400
+          );
+        }
         if (res.reviewers_sent.length > 0) {
           const refreshed = await listAuthoredTeamReviews().catch(() => null);
           if (active && refreshed) {

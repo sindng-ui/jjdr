@@ -11,6 +11,8 @@ import {
   classifyChillWorkingSessions,
   computeChillColumnLayout,
 } from "./zenChillOverview";
+import { buildRunningPrWorkerIndex } from "./prWorkingStatus";
+import { normalizePath } from "../workers/dashboardLogic";
 
 function makeSession(
   overrides: Partial<EnrichedSession> & {
@@ -611,5 +613,86 @@ describe("zenChillOverview", () => {
       text: "2 working · 1 queued",
       tone: "run",
     });
+  });
+
+  it("cross-links outgoing items via runningPrWorkers respecting manual PR overrides and repo isolation", () => {
+    const wtPath = "k:/repo/wt-manual";
+    const sWorking = makeSession({
+      address: "term-manual-pr",
+      worktreePath: wtPath,
+      branch: "scratch/work",
+      projectId: "proj-1",
+      projectName: "jjdr",
+    });
+    const revMatched = makeAuthoredReview(77, "feat/pr-77", [
+      {
+        request_id: "out-77",
+        reviewer_id: "kim",
+        status: "changes_requested",
+        updated_ms: 2000,
+      },
+    ]);
+    const revOtherRepo: ReviewRequestWithAssignments = {
+      ...makeAuthoredReview(77, "feat/pr-77", [
+        {
+          request_id: "out-other-77",
+          reviewer_id: "lee",
+          status: "requested",
+          updated_ms: 2000,
+        },
+      ]),
+      request: {
+        ...makeAuthoredReview(77, "feat/pr-77", []).request,
+        request_id: "out-other-77",
+        repo_url: "https://github.com/org/other-repo",
+        pr_url: "https://github.com/org/other-repo/pull/77",
+      },
+    };
+
+    const runningIdx = buildRunningPrWorkerIndex({
+      allSessions: [sWorking],
+      worktreeMeta: {
+        [normalizePath(wtPath)]: {
+          display_name: "PR77 수정중",
+          pr_number: 77,
+          pr_url: "https://github.com/org/jjdr/pull/77",
+        },
+      },
+      myOpenPrs: [],
+      myOpenPrByProjectBranch: {},
+      autoMissionByWorktree: {},
+      autoReviewJobsByWorktree: {},
+      projects: [
+        {
+          id: "proj-1",
+          name: "jjdr",
+          repo_path: "k:/repo/jjdr",
+          default_branch: "main",
+          default_agent: "claude",
+          bootstrap: { copy_files: [] },
+          group: "All",
+          color: "#38bdf8",
+        },
+      ],
+    });
+
+    const summary = buildChillOutgoingSummary(
+      [revMatched, revOtherRepo],
+      [],
+      Date.now(),
+      runningIdx
+    );
+
+    const matchedItem = summary.items.find(
+      (i) => i.review.request.request_id === "out-77"
+    );
+    const otherItem = summary.items.find(
+      (i) => i.review.request.request_id === "out-other-77"
+    );
+
+    expect(matchedItem?.workingInfo?.worktreeLabel).toBe("PR77 수정중");
+    expect(matchedItem?.linkedWorkingSession?.address).toBe("term-manual-pr");
+    expect(otherItem?.workingInfo).toBeNull();
+    expect(otherItem?.linkedWorkingSession).toBeNull();
   });
 });

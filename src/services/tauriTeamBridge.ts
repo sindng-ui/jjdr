@@ -32,13 +32,15 @@ export async function rerequestAuthoredTeamReviews(
   repoUrl: string,
   prNumber: number,
   reviewerIds: string[],
-  reviewerTiers?: Record<string, ReviewModelTier> | null
+  reviewerTiers?: Record<string, ReviewModelTier> | null,
+  force?: boolean
 ): Promise<RerequestTeamReviewResult> {
   return invoke<RerequestTeamReviewResult>("rerequest_authored_team_reviews", {
     repoUrl,
     prNumber,
     reviewerIds,
     reviewerTiers: reviewerTiers ?? null,
+    force: force ?? false,
   });
 }
 
