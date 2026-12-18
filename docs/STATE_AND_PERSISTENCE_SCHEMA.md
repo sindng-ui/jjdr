@@ -41,6 +41,7 @@
 | `localStorage` | `hooks/useResizableModalWidth.ts` | 리사이즈 가능한 모달 너비 | 키별 저장 | `S7-4`, `S7-5` |
 | `localStorage` | `hooks/useReviewCommentNotifier.ts` | 이미 알림 표시한 리뷰 코멘트 ID | 중복 팝업 방지 | `S6-7` |
 | `localStorage` | `utils/teamReviews.ts`, `utils/zenReviews.ts`, `utils/incomingCompletedFilter.ts` | 리뷰 필터·정렬·Completed 묶어보기(`jjdr.incoming_completed_view.v1`)·로컬 확인 상태 | 경량 JSON | `S6-1`, `S6-2` |
+| `localStorage` | `utils/outgoingOpenPrs.ts` | `My Open PRs` 전체(Repo별) 보기 정렬(`repoSort`), 수동 Repo 순서(`manualRepoOrder`), 접힌 Repo(`collapsedRepos`) (`jjdr.outgoing_prs_view.v1`) | `manualRepoOrder` 최대 **100건**, `collapsedRepos` 최대 **100건** | `S6-2` |
 | `localStorage` | `utils/zenChillBackdrop.ts`, `zenChillOverview.ts`, `zenSound.ts` | Scenic 씬/무드, 개요 표시 모드, 사운드 볼륨/음소거 | 경량 JSON | `S5-4`, `S5-5` |
 | `localStorage` | `utils/zenQueue.ts` | Zen Inbox 스킵/우선순위 보조 상태 | 경량 JSON | `S5-2` |
 | `localStorage` | `utils/zenRecap.ts` | 일일 완료 작업 Recap 로그 | 일일 최대 **200건** 상한 | `S5-6` |

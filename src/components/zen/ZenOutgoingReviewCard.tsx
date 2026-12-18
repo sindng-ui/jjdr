@@ -55,6 +55,8 @@ interface ZenOutgoingReviewCardProps {
   item: ReviewRequestWithAssignments;
   nowMs?: number;
   busyKey: string | null;
+  hideRepoLabel?: boolean;
+  hideDismissButton?: boolean;
   pendingRerequests?: PendingAutoRerequest[];
   onReplaceOrAdd: (
     item: ReviewRequestWithAssignments,
@@ -81,6 +83,8 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
   item,
   nowMs,
   busyKey,
+  hideRepoLabel = false,
+  hideDismissButton = false,
   pendingRerequests,
   onReplaceOrAdd,
   onRerequest,
@@ -127,12 +131,14 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
               <GitPullRequest className="w-3 h-3" />
               PR #{request.pr_number}
             </span>
-            <span
-              className="text-[10.5px] font-mono-code"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {repoShort}
-            </span>
+            {!hideRepoLabel && (
+              <span
+                className="text-[10.5px] font-mono-code"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {repoShort}
+              </span>
+            )}
             {prReqElapsed && (
               <span
                 className="text-[10px] font-mono-code"
@@ -208,16 +214,18 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
               <ExternalLink className="w-3 h-3" />
             </button>
           )}
-          <button
-            type="button"
-            disabled={busyKey !== null}
-            onClick={() => onDismissCard(item)}
-            title="이 PR 카드를 목록에서 숨기기"
-            className="jjdr-pill p-1.5 rounded-full cursor-pointer disabled:opacity-40"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <X className="w-3 h-3" />
-          </button>
+          {!hideDismissButton && (
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={() => onDismissCard(item)}
+              title="이 PR 카드를 목록에서 숨기기"
+              className="jjdr-pill p-1.5 rounded-full cursor-pointer disabled:opacity-40"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
       </div>
 

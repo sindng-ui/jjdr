@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { Plus, Send } from "lucide-react";
 import type {
+  MyAuthoredOpenPr,
   ProjectConfig,
   ReviewModelTier,
   ReviewRequestWithAssignments,
@@ -29,38 +30,37 @@ import {
   buildManualPushFollowupPrompt,
   type PendingAutoRerequest,
 } from "../../utils/autoRerequest";
+import {
+  countMergedAllOpenPrs,
+  matchProjectForRepo,
+  type OutgoingPrScope,
+} from "../../utils/outgoingOpenPrs";
+import {
+  SlidingPillTabs,
+  type SlidingPillOption,
+} from "../shared/SlidingPillTabs";
+import { ZenOutgoingAllPrsPanel } from "./ZenOutgoingAllPrsPanel";
 import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
 
 const EMPTY_PENDING_REREQUESTS: PendingAutoRerequest[] = [];
+const EMPTY_MY_OPEN_PRS: MyAuthoredOpenPr[] = [];
+let sessionOutgoingScope: OutgoingPrScope = "requested";
 
 interface ZenOutgoingReviewsColumnProps {
   reviews: ReviewRequestWithAssignments[];
+  allAuthoredReviews?: ReviewRequestWithAssignments[];
+  myOpenPrs?: MyAuthoredOpenPr[];
   hiddenCount?: number;
   nowMs?: number;
   projects: ProjectConfig[];
   onOpenManualModal: () => void;
 }
 
-function findProjectForReview(
-  item: ReviewRequestWithAssignments,
-  projects: ProjectConfig[]
-): ProjectConfig | null {
-  const normRepo = normalizeRepoKey(item.request.repo_url);
-  const repoLeaf = normRepo.split("/").pop() ?? "";
-  if (!repoLeaf) return null;
-  return (
-    projects.find(
-      (p) =>
-        p.name.toLowerCase() === repoLeaf ||
-        p.repo_path.toLowerCase().endsWith(`/${repoLeaf}`) ||
-        p.repo_path.toLowerCase().endsWith(`\\${repoLeaf}`)
-    ) ?? null
-  );
-}
-
 export const ZenOutgoingReviewsColumn = React.memo(
   function ZenOutgoingReviewsColumn({
     reviews,
+    allAuthoredReviews,
+    myOpenPrs = EMPTY_MY_OPEN_PRS,
     hiddenCount = 0,
     nowMs,
     projects,
@@ -81,6 +81,46 @@ export const ZenOutgoingReviewsColumn = React.memo(
     );
     const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
     const [busyKey, setBusyKey] = useState<string | null>(null);
+    const [scope, setScope] = useState<OutgoingPrScope>(
+      () => sessionOutgoingScope
+    );
+
+    const handleChangeScope = useCallback((next: OutgoingPrScope) => {
+      sessionOutgoingScope = next;
+      setScope(next);
+    }, []);
+
+    const effectiveAllAuthored = allAuthoredReviews ?? reviews;
+    const allOpenPrCount = useMemo(
+      () => countMergedAllOpenPrs(effectiveAllAuthored, myOpenPrs),
+      [effectiveAllAuthored, myOpenPrs]
+    );
+
+    const scopeOptions = useMemo<ReadonlyArray<SlidingPillOption<OutgoingPrScope>>>(
+      () => [
+        {
+          value: "requested",
+          label: (
+            <span className="inline-flex items-center gap-1">
+              <span>요청한 PR</span>
+              <span className="font-mono-code text-[10px] opacity-75">{reviews.length}</span>
+            </span>
+          ),
+          title: "jjdr로 리뷰 요청한 내 PR만 보기 (기본)",
+        },
+        {
+          value: "all",
+          label: (
+            <span className="inline-flex items-center gap-1">
+              <span>전체</span>
+              <span className="font-mono-code text-[10px] opacity-75">{allOpenPrCount}</span>
+            </span>
+          ),
+          title: "내가 만든 전체 오픈 PR을 Repo별로 묶어 보기",
+        },
+      ],
+      [reviews.length, allOpenPrCount]
+    );
 
     const pendingByPrKey = useMemo(() => {
       const grouped: Record<string, PendingAutoRerequest[]> = {};
@@ -226,7 +266,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
         replaceReviewerId?: string,
         replaceRequestId?: string
       ) => {
-        const project = findProjectForReview(item, projects);
+        const project = matchProjectForRepo(item.request.repo_url, [], projects);
         const key = `pick:${item.request.request_id}:${replaceReviewerId ?? "add"}`;
         setBusyKey(key);
         try {
@@ -318,7 +358,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
         }
         const project = match?.projectId
           ? projects.find((p) => p.id === match.projectId) ?? null
-          : findProjectForReview(item, projects);
+          : matchProjectForRepo(item.request.repo_url, [], projects);
         useUiStore.getState().openQuickDispatch({
           projectId: project?.id ?? undefined,
           worktreePath: pending.worktreePath ?? match?.worktreePath ?? undefined,
@@ -332,7 +372,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
     return (
       <section className="flex flex-col min-h-0 rounded-2xl overflow-hidden jjdr-tray">
         <div
-          className="px-4 py-2.5 flex items-center justify-between gap-2 shrink-0"
+          className="px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap shrink-0"
           style={{ borderBottom: "1px solid var(--divider)" }}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -344,20 +384,18 @@ export const ZenOutgoingReviewsColumn = React.memo(
               className="text-xs font-bold truncate"
               style={{ color: "var(--text-primary)" }}
             >
-              My Open PRs (내가 올린 PR 리뷰 현황)
+              My Open PRs
             </span>
-            <span
-              className="text-[10.5px] font-mono-code px-1.5 py-0.5 rounded-full"
-              style={{
-                background: "var(--pill-bg)",
-                color: "var(--text-muted)",
-              }}
-            >
-              {reviews.length}
-            </span>
+            <SlidingPillTabs
+              size="xs"
+              className="shrink-0"
+              options={scopeOptions}
+              value={scope}
+              onChange={handleChangeScope}
+            />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {hiddenCount > 0 && (
+            {scope === "requested" && hiddenCount > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -388,7 +426,24 @@ export const ZenOutgoingReviewsColumn = React.memo(
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
-          {reviews.length === 0 ? (
+          {scope === "all" ? (
+            <ZenOutgoingAllPrsPanel
+              allAuthoredReviews={effectiveAllAuthored}
+              myOpenPrs={myOpenPrs}
+              projects={projects}
+              nowMs={nowMs}
+              busyKey={busyKey}
+              pendingByPrKey={pendingByPrKey}
+              onReplaceOrAdd={handleReplaceOrAdd}
+              onRerequest={handleRerequest}
+              onRerequestAll={handleRerequestAll}
+              onCancel={handleCancel}
+              onDismissCard={handleDismissCard}
+              onRequestCommentFix={handleRequestCommentFix}
+              onFollowupPush={handleFollowupPush}
+              onCancelAutoRerequest={handleCancelAutoRerequest}
+            />
+          ) : reviews.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-2.5">
               <p
                 className="text-xs font-semibold"

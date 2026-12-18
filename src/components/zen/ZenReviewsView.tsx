@@ -13,6 +13,7 @@ import { useUiStore } from "../../store/useUiStore";
 import {
   listAuthoredTeamReviews,
   listAutoReviewJobs,
+  listMyAuthoredOpenPrs,
   pollGithubReviewsNow,
   saveSettings,
 } from "../../services/tauriBridge";
@@ -42,6 +43,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const needsYouCount = useAppStore((s) => s.computed.globalCounts.needsYou);
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
   const authoredReviews = useAppStore((s) => s.authoredReviews);
+  const myOpenPrs = useAppStore((s) => s.myOpenPrs);
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
 
   const zenReviewSettingsOpen = useUiStore((s) => s.zenReviewSettingsOpen);
@@ -90,7 +92,9 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const nowMs = useRelativeTimeTick(
     teamEnabled &&
       !zenReviewSettingsOpen &&
-      (sortedOutgoing.length > 0 || autoReviewJobs.length > 0)
+      (sortedOutgoing.length > 0 ||
+        myOpenPrs.length > 0 ||
+        autoReviewJobs.length > 0)
   );
   const effectiveNowMs = nowMs || Date.now();
   const rateLimitResetMins =
@@ -114,11 +118,13 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       // Preserve ETags on manual & auto Sync so unchanged repos return HTTP 304 (0 rate limit cost)
       const snap = await pollGithubReviewsNow(false).catch(() => null);
       if (snap) app.setTeamSnapshot(snap);
-      const [authored, jobs] = await Promise.all([
+      const [authored, myPrs, jobs] = await Promise.all([
         listAuthoredTeamReviews().catch(() => null),
+        listMyAuthoredOpenPrs().catch(() => null),
         listAutoReviewJobs().catch(() => null),
       ]);
       if (authored) app.setAuthoredReviews(authored);
+      if (myPrs) app.setMyOpenPrs(myPrs);
       if (jobs) app.setAutoReviewJobs(jobs);
     } finally {
       setRefreshing(false);
@@ -427,6 +433,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
         <ZenOutgoingReviewsColumn
           reviews={sortedOutgoing}
+          allAuthoredReviews={authoredReviews}
+          myOpenPrs={myOpenPrs}
           hiddenCount={hiddenAuthoredCount}
           nowMs={nowMs}
           projects={projects}

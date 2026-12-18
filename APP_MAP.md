@@ -69,6 +69,7 @@
 | `scripts/generate-latest-manifest.mjs` | CI 릴리즈 빌드 산출물(`.exe`/`.msi`)과 What's New로 Rate-Limit-Free CDN 피드(`latest.json`)를 생성해 GitHub Release Asset으로 첨부하는 스크립트 | `collectInstallerAssets`, `buildLatestManifest` |
 | `scripts/archive-old-plans.mjs` | `docs/` 루트에서 7일 경과한 `*plan*.md` 문서를 `docs/history/`로 자동 이관하는 정리 스크립트 (`npm run docs:archive`, `--dry-run` 지원) | `isPlanMarkdownFile`, `parsePlanDateMs`, `findArchivablePlanFiles`, `archiveOldPlans` |
 | `.antigravityignore` | 에이전트 컨텍스트 절감용 무시 규칙 (`dist/`, `target/`, `node_modules/`, `.git/`, `*.log`, `*.db`, 대용량 락파일 제외) | ignore rules |
+| `.agents/skills/final-check/SKILL.md` | `"최종 점검 해줘"` 트리거 성능(Re-render·Memory·CPU)·리그레션 4축 감사 스킬 | `final-check` |
 
 ---
 

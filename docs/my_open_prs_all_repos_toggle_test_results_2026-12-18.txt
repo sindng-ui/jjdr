@@ -1,0 +1,48 @@
+=== Reviews Tab 'My Open PRs' Requested ↔ All Open PRs (Repo별) Test Results ===
+Date: 2026-12-18 (Performance & Edge-Case Hardening Pass Included)
+
+1. Unit Test (신규 모듈 단독)
+   Command: npx vitest run src/utils/outgoingOpenPrs.test.ts
+   Result: PASS (1 file / 6 tests passed)
+   - merges and deduplicates jjdr reviews and myOpenPrs across URL variants
+   - groups PRs by repo, resolves local project name/color, and orders jjdr items before unrequested
+   - preserves local project_ids match even when a repo has only jjdr-requested PRs
+   - supports all 6 repo sort modes including custom manual order with unseen repos
+   - moves repos up/down safely and merges manual order with bounded cap (100)
+   - reads and writes localStorage view preferences safely with fallback
+
+2. Performance Contract Guardrails
+   Command: npm run check:perf
+   Result: PASS (6 files / 46 tests passed)
+   - Zero-Blur across all src files: PASS
+   - Strict 900-line ceiling on every FE/Rust file: PASS
+   - Whole-collection store subscription isolation: PASS
+   - Infinite CSS/Tailwind animation idle pause: PASS
+   - ADE-Zero-Impact static import guard: PASS
+
+3. APP_MAP Integrity Check
+   Command: npm run check:map
+   Result: PASS (429 mapped entries, docs/app_map/frontend_team.md 101 lines / 25.0 KB)
+
+4. TypeScript Type Check
+   Command: npx tsc --noEmit --types node
+   Result: 0 errors across all 8 created/modified files.
+   - Note: Only pre-existing missing-module errors for 'mermaid', 'marked', 'dompurify' in
+     MermaidBlock.tsx / markdownCompileCore.ts / markdownRenderer.ts due to stale local node_modules
+     (`npm install` needed to sync local node_modules with package.json).
+
+5. Performance Hardening Applied
+   - Collapsed repo groups receive `nowMs=undefined`, `busyKey=null`, `pendingByPrKey=EMPTY_PENDING_BY_PR_KEY` (0 re-renders on 60s tick or unrelated pending updates).
+   - `busyRepoKey` scopes `busyKey` to the single affected repo group (0 re-renders on unrelated repos during PR actions).
+   - `updatePrefs` persists to `localStorage` outside React state updater (StrictMode pure).
+   - `SlidingPillTabs` marked `shrink-0` to prevent pill compression at narrow widths.
+
+6. File Line Count Check (all strictly < 500 lines)
+   - src/utils/outgoingOpenPrs.ts: 475 lines
+   - src/utils/outgoingOpenPrs.test.ts: 285 lines
+   - src/components/zen/ZenMyOpenPrCard.tsx: 90 lines
+   - src/components/zen/ZenOutgoingRepoGroup.tsx: 247 lines
+   - src/components/zen/ZenOutgoingAllPrsPanel.tsx: 340 lines
+   - src/components/zen/ZenOutgoingReviewCard.tsx: 481 lines
+   - src/components/zen/ZenOutgoingReviewsColumn.tsx: 494 lines
+   - src/components/zen/ZenReviewsView.tsx: 462 lines
