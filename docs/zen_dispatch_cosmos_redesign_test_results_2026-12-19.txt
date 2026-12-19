@@ -1,0 +1,59 @@
+================================================================================
+JJDR Zen Dispatch (일시키기 -> Assign) 1-Screen 우주 스위치보드 개편 검증 결과
+Date: 2026-12-19
+================================================================================
+
+1. npm run check:perf (성능 아키텍처 가드레일)
+   - Status: PASS (6 test files / 46 tests passed, 1.10s)
+   - Verified guardrails:
+     * Zero-Blur across all src/**/*.{ts,tsx,css}
+     * Strict <= 900-line ceiling on every frontend & Rust source file
+     * Zero whole-map store subscriptions in Zen/hooks/views/App
+     * Every infinite CSS animation paused under :root[data-jjdr-idle="true"]
+     * ADE-Zero-Impact static import guard
+     * .liveDigest !== undefined guard
+
+2. npm run check:map (APP_MAP 무결성 · 커버리지 · 용량 검증)
+   - Status: PASS (444 mapped entries, 28ms)
+   - APP_MAP.md: 81 lines / 11.6 KB
+   - docs/app_map/frontend_zen.md: 82 lines / 22.6 KB
+
+3. npm run test (Vitest 전체 스위트)
+   - Status: PASS (82 test files / 406 tests passed)
+   - Includes new unit suite: src/utils/zenDispatchCosmos.test.ts (6/6 passed)
+     * 3-orbit classification (inner review PR / middle open & idle AI / outer dormant & merged)
+     * GitHub open PR (myOpenPrByProjectBranch) & authored review (authoredReviewsByPr/Branch) matching + cross-repo branch-name isolation
+     * Deterministic seeded layout + 55-iteration non-overlap + strict x:12..88%, y:12..64% clamp + 14-node cap
+     * Cross-project PR warp search (findCrossProjectWarpMatch)
+     * Collapsed projects urgent-review priority sorting & >4 pagination
+     * Initial active project priority chain
+
+4. npm run build (tsc && vite build)
+   - Status: PASS (0 TypeScript errors, built in 21.10s)
+
+5. Post-Implementation Performance & Regression Audit
+   - Fixed 60Hz getBoundingClientRect() reflow inside rAF by caching stage dimensions via ResizeObserver in useCosmosStageMotion.ts
+   - Cached SVG path getTotalLength() via WeakMap keyed on path `d` attribute
+   - Deduplicated dispatch light trail events via lastHandledTrailIdRef so reshuffle never replays stale trails
+   - Cleared stale search query on manual collapsed project click / mini #PR jump
+   - Preserved ZenHiringStage, ZenDispatchSoloReveal (HIRED! stamp), 0-project empty state, and global Ctrl+F / Ctrl+Up / Ctrl+Down / Esc contracts
+
+6. Modified / Added File Line Counts (All <= 900 lines)
+   - src/utils/zenDispatchCosmos.ts                 592 lines
+   - src/utils/zenDispatchCosmosLayout.ts           358 lines
+   - src/utils/zenDispatchCosmos.test.ts            453 lines
+   - src/hooks/useCosmosStageMotion.ts              314 lines
+   - src/hooks/useZenDispatchShortcuts.ts           115 lines
+   - src/components/zen/ZenDispatchCosmosCanvas.tsx 266 lines
+   - src/components/zen/ZenDispatchCosmosSvgLayer.tsx 240 lines
+   - src/components/zen/ZenDispatchPlanetNode.tsx   563 lines
+   - src/components/zen/ZenDispatchHorizonDock.tsx  338 lines
+   - src/components/zen/ZenDispatchCosmosBars.tsx   327 lines
+   - src/components/zen/ZenDispatchCosmosStage.tsx  665 lines
+   - src/components/zen/ZenDispatchSoloReveal.tsx   165 lines
+   - src/components/zen/ZenDispatchView.tsx         847 lines
+   - src/utils/zenSound.ts                          289 lines
+   - src/styles/zenMode.css                         484 lines
+   - src/store/useUiStore.ts                        897 lines
+   - src/utils/escapeCascade.ts                     221 lines
+   - Removed superseded files: ZenWorkerDeckNav.tsx, ZenWorkerSearchBar.tsx

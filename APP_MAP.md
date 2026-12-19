@@ -29,7 +29,7 @@
 | `src-tauri/src/team/*`, `store/team_settings.rs`, `commands/team*.rs` | [docs/app_map/backend_team.md](docs/app_map/backend_team.md) |
 | `src/{main,App}.tsx`, `index.css`, `types/*`, `services/*`, `workers/*`, `store/*`, 공용 `hooks/*`, 공용 `utils/*`, `components/{layout,shared,overlay}/*` | [docs/app_map/frontend_core.md](docs/app_map/frontend_core.md) |
 | `src/components/{board,attention,terminal}/*`, `services/tauriAttachBridge.ts`, `hooks/{useXterm*,useDrawer*}.ts`, `utils/xterm*.ts` | [docs/app_map/frontend_views.md](docs/app_map/frontend_views.md) |
-| `src/components/zen/*` (`Zen*Review*` 제외), `hooks/useZen*`, `utils/{zen*,workerPersona}.ts` (`zenReviews.ts` 제외), `styles/zenMode.css` | [docs/app_map/frontend_zen.md](docs/app_map/frontend_zen.md) |
+| `src/components/zen/*` (`Zen*Review*` 제외), `hooks/{useZen*,useCosmosStageMotion}.ts`, `utils/{zen*,workerPersona}.ts` (`zenReviews.ts` 제외), `styles/zenMode.css` | [docs/app_map/frontend_zen.md](docs/app_map/frontend_zen.md) |
 | `src/components/modals/*` (`settings/Team*` 제외), `utils/{markdown*,codeHighlighter,symbolClickTarget}.ts`, `hooks/useCodeNavigationHistory.ts`, `styles/{githubMarkdown,codeViewer}.css` | [docs/app_map/frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) |
 | `src/components/team/*`, `src/components/reviewOnly/*`, `store/reviewOnlyUiStore.ts`, `services/tauriReviewOnlyBridge.ts`, `components/zen/Zen*Review*.tsx`, `components/modals/settings/Team*.tsx`, `hooks/useTrackBPrDetector.ts`, `utils/{teamSettings,teamReviews,zenReviews,reviewOnlyLayout,commentFixCopy}.ts` | [docs/app_map/frontend_team.md](docs/app_map/frontend_team.md) |
 | `scripts/*`, `.antigravityignore`, CI/CD | 이 파일 (`APP_MAP.md`) 하단 **섹션 4** |

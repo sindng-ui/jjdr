@@ -55,7 +55,8 @@
 | 단축키 | 동작 | 연계 시나리오 |
 | :--- | :--- | :---: |
 | `Arrow` / `h j k l` | Radar 2D 공간 탐색 / Queue 수직 탐색 | `S2-5`, `S3-1` |
-| `Enter` | 선택 카드 터미널 열기 또는 세션 기동 | `S2-5`, `S3-1`, `S4-1` |
+| `0-9` / `#` | Zen Dispatch 노클릭 PR 숫자 다이얼러 (검색 포커스 + 외부 프로젝트 PR 자동 전환·락온) | `S5-3` |
+| `Enter` | 선택 카드 터미널 열기 또는 세션 기동 (Zen Dispatch Solo 고용 확정) | `S2-5`, `S3-1`, `S4-1`, `S5-3` |
 
 > **하드 블록 규칙**: `UpdateModal`(`ui.updateModalOpen === true`)이 열려 있는 동안에는 줌/성능 HUD를 제외한 **모든 앱 단축키(`Escape` 포함)가 차단**되어 실수로 업데이트 팝업이 닫히지 않습니다.
 
@@ -80,7 +81,7 @@
 13. 포커스된 `INPUT`/`TEXTAREA` 블러 *(Dispatch 검색창·상단 검색창은 검색어 초기화 + 포커스 복원 포함)*
 14. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
 15. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*
-15. `viewMode === "zen"` & `dispatch`: `browse_worker` → `pick_action` → `pick_project` → `inbox` 단계별 역행 *(XTerm 외부)*
+15. `viewMode === "zen"` & `dispatch`: Solo 고용 모달이면 닫기 → 검색어 존재 시 검색어 초기화 → 없으면 드로어 닫기 + Zen Inbox 1회 복귀 *(XTerm 외부)*
 16. 열려 있는 `AttachedTerminalDrawer` 닫기 *(XTerm 외부)*
 17. `searchQuery` 초기화 *(XTerm 외부)*
 18. `selectedProjectId` 단일 프로젝트 필터 해제 → 전체 프로젝트 복귀 *(XTerm 외부)*

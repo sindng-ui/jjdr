@@ -222,7 +222,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
           viewMode: "zen",
           zenModeTab: "dispatch",
           zenReviewSettingsOpen: false,
-          zenDispatchStep: "pick_project",
+          zenDispatchStep: "browse_worker",
           zenDispatchProjectId: null,
           zenHiredSolo: null,
           attachedAddress: null,
@@ -378,12 +378,12 @@ export const useUiStore = create<UiStoreState>((set) => ({
   requestZenApprove: () =>
     set((s) => ({ zenApproveNonce: s.zenApproveNonce + 1 })),
   setZenModeTab: (zenModeTab) =>
-    set((s) => ({
+    set({
       zenModeTab,
       zenReviewSettingsOpen: false,
       zenDispatchStep:
-        zenModeTab === "dispatch" ? s.zenDispatchStep : "pick_project",
-    })),
+        zenModeTab === "dispatch" ? "browse_worker" : "pick_project",
+    }),
   setZenReviewSettingsOpen: (zenReviewSettingsOpen) =>
     set({ zenReviewSettingsOpen }),
   openZenDispatch: (projectId = null) =>
@@ -393,7 +393,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenModeTab: "dispatch",
       zenReviewSettingsOpen: false,
       zenDispatchProjectId: projectId,
-      zenDispatchStep: projectId ? "pick_action" : "pick_project",
+      zenDispatchStep: "browse_worker",
       zenHiredSolo: null,
       attachedAddress: null,
       terminalDrawerOpen: false,

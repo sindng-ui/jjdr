@@ -253,6 +253,30 @@ export function playZenAllClearSfx(enabled: boolean): void {
   });
 }
 
+/** Subtle 120ms low-frequency synth glide for Zen Dispatch project switching */
+export function playZenWarpSfx(enabled: boolean): void {
+  if (!enabled) return;
+  const ctx = getLazyAudioContext();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  playTone(ctx, {
+    type: "sine",
+    startFreq: 185,
+    endFreq: 310,
+    startAt: t,
+    duration: 0.12,
+    gain: 0.042,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    startFreq: 410,
+    endFreq: 540,
+    startAt: t + 0.028,
+    duration: 0.075,
+    gain: 0.024,
+  });
+}
+
 /** Formats combo float text for consecutive Zen Inbox clears */
 export function formatZenComboLabel(
   combo: number,

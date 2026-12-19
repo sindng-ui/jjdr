@@ -2,10 +2,10 @@
 
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
-> **자동 검증 스위트 현황 (기준일 2026-12-18)**:
-> - `npm run test` (Vitest): **80+ files / 390+ passed** (`prWorkingStatus.test.ts` 12건 + `zenChillOverview.test.ts` 7건 + `teamReviews.test.ts` 12건 + `__tests__/reviewHardening.test.ts` 4건 포함)
+> **자동 검증 스위트 현황 (기준일 2026-12-19)**:
+> - `npm run test` (Vitest): **82 files / 406 passed** (`zenDispatchCosmos.test.ts` 6건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **436 entries PASS**
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS**
 > - `cargo test` (Rust 백엔드): **313 passed**
 
 ---
@@ -36,7 +36,7 @@
 | `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermImeBridge.test.ts`, `xtermRecovery.test.ts`, `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermInputQueue.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `herdr::attach_mgr`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 한글 IME 단발 엔터/중복 방지 + Codex PasteBurst + 빈 화면 자동 복구 |
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
 | `S5-2` | Zen Inbox Hero Card 결재 | `zenQueue.test.ts`, `zenSimulation.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Enter` 결재 / `Ctrl+N` 스킵 |
-| `S5-3` | Zen Dispatch 3-Step 고용·배정 | `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `workerPersona.test.ts` | — | — | **Full** | `Ctrl+Up` 검색 → `Esc` 단계별 복귀 |
+| `S5-3` | Zen Dispatch 1-Screen 우주 스위치보드 (고용·PR 배정) | `zenDispatchCosmos.test.ts`, `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `workerPersona.test.ts` | — | `performanceContracts.test.ts` | **Full** | PR 번호판 1클릭 배정, 외부 프로젝트 300ms 전환 & 미니 `#PR` 직행, 노클릭 숫자 다이얼러, `연속배정`, `Esc` 1회 Inbox 복귀 |
 | `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지, 내 PR 수정 중 스피너·1클릭 Peek & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |

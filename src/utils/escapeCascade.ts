@@ -182,15 +182,24 @@ export function handleGlobalEscapeKey(
   }
   if (!inXterm && ui.viewMode === "zen" && ui.zenModeTab === "dispatch") {
     e.preventDefault();
-    if (ui.zenDispatchStep === "browse_worker") {
+    if (ui.zenHiredSolo) {
+      ui.clearZenHiredSolo();
       ui.closeTerminalDrawer();
-      ui.setZenDispatchStep("pick_action");
-    } else if (ui.zenDispatchStep === "pick_action") {
-      ui.setZenDispatchStep("pick_project");
-      ui.setZenDispatchProjectId(null);
-    } else {
-      ui.returnToZenInbox();
+      return true;
     }
+    const dispatchSearchEl = document.querySelector<HTMLInputElement>(
+      "[data-jjdr-dispatch-search]"
+    );
+    if (dispatchSearchEl && dispatchSearchEl.value.trim().length > 0) {
+      dispatchSearchEl.dispatchEvent(
+        new CustomEvent("jjdr:dispatch-search-close", {
+          detail: { clear: true },
+        })
+      );
+      return true;
+    }
+    ui.closeTerminalDrawer();
+    ui.returnToZenInbox();
     return true;
   }
   if (!inXterm && (ui.terminalDrawerOpen || ui.attachedAddress)) {

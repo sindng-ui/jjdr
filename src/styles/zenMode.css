@@ -236,15 +236,226 @@
 @media (prefers-reduced-motion: reduce) {
   .zen-orbit-spin,
   .zen-chill-breath,
-  .zen-chill-orbit-slow {
+  .zen-chill-orbit-slow,
+  .zen-dispatch-breath,
+  .zen-dispatch-orbit,
+  .zen-dispatch-orbit-slow,
+  .zen-dispatch-pulsar,
+  .zen-dispatch-core-arrive,
+  .zen-dispatch-reticle {
     animation: none !important;
   }
 }
 
 :root[data-jjdr-idle="true"] .zen-orbit-spin,
 :root[data-jjdr-idle="true"] .zen-chill-breath,
-:root[data-jjdr-idle="true"] .zen-chill-orbit-slow {
+:root[data-jjdr-idle="true"] .zen-chill-orbit-slow,
+:root[data-jjdr-idle="true"] .zen-dispatch-breath,
+:root[data-jjdr-idle="true"] .zen-dispatch-orbit,
+:root[data-jjdr-idle="true"] .zen-dispatch-orbit-slow,
+:root[data-jjdr-idle="true"] .zen-dispatch-pulsar {
   animation-play-state: paused !important;
+}
+
+/* ==========================================================================
+   Zen Dispatch Calm Cosmic Switchboard (Zero-Blur, GPU transform/opacity)
+   ========================================================================== */
+
+@keyframes zenDispatchBreath {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.48;
+  }
+  50% {
+    transform: scale(1.13);
+    opacity: 0.1;
+  }
+}
+
+@keyframes zenDispatchPulsar {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.28);
+    opacity: 0.42;
+  }
+}
+
+@keyframes zenDispatchCoreArrive {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.72;
+  }
+  64% {
+    transform: scale(1.035);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes zenDispatchReticle {
+  0% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes zenDispatchStampPop {
+  0% {
+    transform: translate(-50%, -50%) scale(1.42) rotate(-7deg);
+    opacity: 0;
+  }
+  62% {
+    transform: translate(-50%, -50%) scale(0.96) rotate(-2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1) rotate(-3deg);
+    opacity: 1;
+  }
+}
+
+@keyframes zenDispatchRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.34);
+    opacity: 0.56;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.1);
+    opacity: 0;
+  }
+}
+
+.zen-dispatch-breath {
+  animation: zenDispatchBreath 3.6s ease-in-out infinite;
+}
+
+.zen-dispatch-orbit {
+  transform-origin: center;
+  animation: zenOrbitSpin 16s linear infinite;
+}
+
+.zen-dispatch-orbit-slow {
+  transform-origin: center;
+  animation: zenOrbitSpin 24s linear infinite;
+}
+
+.zen-dispatch-pulsar {
+  animation: zenDispatchPulsar 1.8s ease-in-out infinite;
+}
+
+.zen-dispatch-core-arrive {
+  animation: zenDispatchCoreArrive 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.zen-dispatch-reticle {
+  animation: zenDispatchReticle 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.zen-dispatch-stamp-pop {
+  animation: zenDispatchStampPop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.zen-dispatch-ripple {
+  position: absolute;
+  width: 84px;
+  height: 84px;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: zenDispatchRipple 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+[data-cosmos-motion="off"] .zen-dispatch-breath,
+[data-cosmos-motion="off"] .zen-dispatch-orbit,
+[data-cosmos-motion="off"] .zen-dispatch-orbit-slow,
+[data-cosmos-motion="off"] .zen-dispatch-pulsar,
+[data-cosmos-motion="off"] .zen-dispatch-core-arrive {
+  animation: none !important;
+}
+
+.zen-dispatch-planet-anchor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  transition:
+    left 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    top 320ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 200ms ease;
+}
+
+.zen-dispatch-planet-anchor[data-dimmed="true"] {
+  opacity: 0.2;
+}
+
+.zen-dispatch-planet-anchor[data-dimmed="true"]:hover {
+  opacity: 0.88;
+}
+
+.zen-dispatch-planet-body {
+  transition:
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2), 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.zen-dispatch-planet-anchor:hover .zen-dispatch-planet-body {
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28), 0 3px 10px rgba(0, 0, 0, 0.14);
+}
+
+.zen-dispatch-planet-anchor[data-active="true"] .zen-dispatch-planet-body {
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.26), 0 0 0 2px var(--accent);
+}
+
+.zen-dispatch-planet-anchor[data-spotlight="true"] .zen-dispatch-planet-body {
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.3), 0 0 0 2.5px var(--accent);
+}
+
+.zen-dispatch-distant-project {
+  position: absolute;
+  opacity: 0.86;
+  transform: translate(-50%, -50%) scale(0.92);
+  transition:
+    left 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    box-shadow 220ms ease,
+    border-color 160ms ease;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.2), 0 1px 4px rgba(0, 0, 0, 0.1);
+}
+
+.zen-dispatch-distant-project:hover,
+.zen-dispatch-distant-project:focus-visible {
+  opacity: 1;
+  transform: translate(-50%, -54%) scale(1.03);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.32), 0 0 0 1.5px var(--accent);
+  z-index: 28;
+}
+
+.zen-dispatch-hover-action {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.zen-dispatch-planet-anchor:hover .zen-dispatch-hover-action,
+.zen-dispatch-planet-anchor[data-active="true"] .zen-dispatch-hover-action,
+.zen-dispatch-planet-anchor:focus-within .zen-dispatch-hover-action {
+  opacity: 1;
+}
+
+.zen-dispatch-pr-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
 }
 
 /* Zero-Blur breathing translucent surfaces for Scenic Time to Chill HUD */

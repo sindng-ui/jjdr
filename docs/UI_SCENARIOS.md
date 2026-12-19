@@ -179,11 +179,11 @@
 - **연관 핵심 파일**: `src/components/zen/ZenHeroCard.tsx`, `src/utils/zenQueue.ts`
 - **성능·UX 불변식**: 레버/틸트 인터랙션은 `ref` 기반 DOM 직접 제어.
 
-### `S5-3` Zen Dispatch 3-Step 고용·배정
-- **진입 트리거**: `Ctrl+Shift+D` 또는 Zen `Dispatch` 탭
-- **핵심 흐름**: 1단계 프로젝트 선택 → 2단계 액션 선택 → 3단계 워커(몬스터 페르소나) 검색(`Ctrl+F`/`Ctrl+Up`)·배정. `Escape`로 단계별 역행.
-- **연관 핵심 파일**: `src/components/zen/ZenDispatchView.tsx`, `src/components/zen/ZenWorkerSearchBar.tsx`, `src/utils/zenDispatch.ts`
-- **성능·UX 불변식**: 검색바 닫힘 시 계산 스킵 + 결과 30건 상한.
+### `S5-3` Zen Dispatch 1-Screen 차분한 우주 스위치보드 (고용·PR 배정)
+- **진입 트리거**: `Ctrl+Shift+D` 또는 Zen `Dispatch` 탭 (프로젝트 지정 시 해당 프로젝트로 직행)
+- **핵심 흐름**: 3단계 마법사·카드 덱을 제거하고 진입 즉시 1화면에서 **Active 프로젝트 1개**(중앙 프로젝트 코어 + `+` 신규 워크트리 고용, 시드 기반 겹침 0% 3중 궤도: 안쪽 리뷰 수정요청/코멘트 PR · 중간 오픈/승인 PR 및 AI 대기 · 바깥 빈 슬롯/`MERGED`)와 아래로 볼록(∪) 지평선 너머 **하단 다른 프로젝트 아크**(저장소 아이콘+이중 궤도 디스크+미니 `#PR` 1클릭 직행 버튼, 4개 초과 시 `◀/▶`·휠 페이지네이션)를 표시. 외부 프로젝트 클릭 시 300ms 절제된 성간 전환(별점 방사형 스트릭 + 230ms 교차 빛 줄기 + 300ms 개화 + `playZenWarpSfx`) 수행. 워크트리 클릭 시 우측 터미널 즉시 연결, 호버 시 부유 정지 + `⚡` 리뷰 지적 반영(`buildReviewFixQuickDispatchTargetFromPr` → `openQuickDispatch`)·`AI 깨우기`·편집·Diff·`MERGED` 정리 액션 제공. 하단 플로팅 검색·필터 독(`Ctrl+F`/`Ctrl+Up`, `전체`/`PR만`/`수정요청`/`AI대기`/`작업중` 토글) 및 입력창/XTerm 외부 노클릭 `0-9`/`#` PR 숫자 다이얼러로 접힌 외부 프로젝트 PR까지 자동 전환·락온. `연속배정(rapidFire)` ON 시 출동(`DISPATCHED!` 스탬프+빛 궤적) 후 Inbox 복귀 없이 다음 대기 워크트리로 자동 전진. 신규 고용(`ZenHiringStage` → `ZenDispatchSoloReveal` `HIRED!` 스탬프) 및 0-프로젝트 빈 상태 100% 보존.
+- **연관 핵심 파일**: `src/components/zen/{ZenDispatchView,ZenDispatchCosmosStage,ZenDispatchCosmosCanvas,ZenDispatchCosmosSvgLayer,ZenDispatchPlanetNode,ZenDispatchHorizonDock,ZenDispatchCosmosBars,ZenDispatchSoloReveal}.tsx`, `src/hooks/{useZenDispatchShortcuts,useCosmosStageMotion}.ts`, `src/utils/{zenDispatchCosmos,zenDispatchCosmosLayout,zenDispatch,zenSound}.ts`
+- **성능·UX 불변식**: Zero-Blur 전면 준수, `computeDispatchLanesSig` `WeakMap`·`teamEnabled` 조건부 PR/리뷰 구독, Active 노드 14개 표시 상한(초과 시 `+N 더보기`+검색), `<canvas>` 평상시 0-CPU 정적 드로잉, 모든 무한 CSS 애니메이션(`zen-dispatch-breath`/`orbit`/`orbit-slow`/`pulsar`) 및 부유 rAF는 `:root[data-jjdr-idle="true"]`·`low_power_animations`·`mainInBackground`·`prefers-reduced-motion`에서 0-CPU 완전 정지, `localStorage`(`jjdr.zen_dispatch_cosmos.v1`) 영속화.
 
 ### `S5-4` All Clear / Time to Chill (Classic & Scenic)
 - **진입 트리거**: Zen Inbox 처리 대기 0건 도달
