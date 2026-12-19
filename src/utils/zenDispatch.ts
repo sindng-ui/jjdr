@@ -9,6 +9,7 @@ import type {
   WorktreeInfo,
 } from "../types/domain";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
+import { isAutoReviewWorktreePath } from "./radarAutoReview";
 
 export type WorkerReadiness = "fresh" | "continuing" | "dormant";
 
@@ -84,6 +85,9 @@ function isCellEligibleForDispatch(
   }
   const normPath = normalizePath(cell.worktree.path);
   if (removingWorktreePaths && removingWorktreePaths[normPath]) {
+    return false;
+  }
+  if (isAutoReviewWorktreePath(cell.worktree.path)) {
     return false;
   }
   return cell.topBucket === "idle";
@@ -192,6 +196,9 @@ export function buildDispatchProjectSummaries(
         continue;
       }
       if (cell.worktree.is_main && rootCardMode === "hidden") {
+        continue;
+      }
+      if (isAutoReviewWorktreePath(cell.worktree.path)) {
         continue;
       }
 

@@ -290,4 +290,25 @@ describe("zenDispatch", () => {
       isTrustOrSetupPrompt(normalIdle.terminal, ["> Ready for your prompt"])
     ).toBe(false);
   });
+
+  it("excludes ephemeral auto-review worktrees from dispatch deck and project availability summaries", () => {
+    const p1 = makeProject("p1", "Alpha");
+    const wtNormal = makeWorktree("C:/repos/p1-feat", "feat/normal");
+    const wtAutoRev = makeWorktree("C:/repos/Alpha-rev-pr42-ab12cd", "pr-42");
+
+    const lane: MatrixProjectLane = {
+      project: p1,
+      cells: [
+        { worktree: wtNormal, sessions: [], topBucket: "idle" },
+        { worktree: wtAutoRev, sessions: [], topBucket: "idle" },
+      ],
+    };
+
+    expect(buildProjectDispatchDeck(lane).map((w) => w.worktree.branch)).toEqual([
+      "feat/normal",
+    ]);
+    const [summary] = buildDispatchProjectSummaries([lane]);
+    expect(summary.totalAvailableCount).toBe(1);
+    expect(summary.emptyWorktreeCount).toBe(1);
+  });
 });

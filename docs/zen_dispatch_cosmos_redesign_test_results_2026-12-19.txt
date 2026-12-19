@@ -1,10 +1,10 @@
 ================================================================================
 JJDR Zen Dispatch (일시키기 -> Assign) 1-Screen 우주 스위치보드 개편 검증 결과
-Date: 2026-12-19
+Date: 2026-12-19 (Post-Commit Final-Check & Full-Scenario Hardening Applied)
 ================================================================================
 
 1. npm run check:perf (성능 아키텍처 가드레일)
-   - Status: PASS (6 test files / 46 tests passed, 1.10s)
+   - Status: PASS (6 test files / 46 tests passed, 1.14s)
    - Verified guardrails:
      * Zero-Blur across all src/**/*.{ts,tsx,css}
      * Strict <= 900-line ceiling on every frontend & Rust source file
@@ -14,46 +14,49 @@ Date: 2026-12-19
      * .liveDigest !== undefined guard
 
 2. npm run check:map (APP_MAP 무결성 · 커버리지 · 용량 검증)
-   - Status: PASS (444 mapped entries, 28ms)
+   - Status: PASS (445 mapped entries, 27ms)
    - APP_MAP.md: 81 lines / 11.6 KB
-   - docs/app_map/frontend_zen.md: 82 lines / 22.6 KB
+   - docs/app_map/frontend_zen.md: 82 lines / 23.1 KB
 
 3. npm run test (Vitest 전체 스위트)
-   - Status: PASS (82 test files / 406 tests passed)
-   - Includes new unit suite: src/utils/zenDispatchCosmos.test.ts (6/6 passed)
-     * 3-orbit classification (inner review PR / middle open & idle AI / outer dormant & merged)
-     * GitHub open PR (myOpenPrByProjectBranch) & authored review (authoredReviewsByPr/Branch) matching + cross-repo branch-name isolation
-     * Deterministic seeded layout + 55-iteration non-overlap + strict x:12..88%, y:12..64% clamp + 14-node cap
-     * Cross-project PR warp search (findCrossProjectWarpMatch)
-     * Collapsed projects urgent-review priority sorting & >4 pagination
-     * Initial active project priority chain
+   - Status: PASS (82 test files / 411 tests passed)
+   - Includes updated unit suites:
+     * src/utils/zenDispatchCosmos.test.ts (10/10 passed)
+       - 3-orbit classification, GitHub PR/review matching, cross-repo PR# collision isolation, matchedOpenPr repo_url fallback, ROOT mission.prNumber guard
+       - Deterministic seeded layout + symmetric x:15..85% / y:12..64% clamp + 14-node cap
+       - Conservative cross-project warp search (shouldAutoWarp) & bare '@' guard
+       - Collapsed projects urgent-review priority sorting, pagination, and initial project priority
+     * src/utils/zenDispatch.test.ts (9/9 passed)
+       - Ephemeral auto-review worktree exclusion in deck & summary counts
 
 4. npm run build (tsc && vite build)
-   - Status: PASS (0 TypeScript errors, built in 21.10s)
+   - Status: PASS (0 TypeScript errors, built in 23.27s)
 
-5. Post-Implementation Performance & Regression Audit
-   - Fixed 60Hz getBoundingClientRect() reflow inside rAF by caching stage dimensions via ResizeObserver in useCosmosStageMotion.ts
-   - Cached SVG path getTotalLength() via WeakMap keyed on path `d` attribute
-   - Deduplicated dispatch light trail events via lastHandledTrailIdRef so reshuffle never replays stale trails
-   - Cleared stale search query on manual collapsed project click / mini #PR jump
-   - Preserved ZenHiringStage, ZenDispatchSoloReveal (HIRED! stamp), 0-project empty state, and global Ctrl+F / Ctrl+Up / Ctrl+Down / Esc contracts
+5. Post-Commit Final-Check & Full-Scenario Audit Fixes Applied
+   - P0 Full-width entry (drawerEngaged): keeps Dispatch 100% full-width on entry so 0-9/# PR dialer & 1-step Esc return work immediately; attaches/focuses terminal on explicit click/Enter/Ctrl+Arrows/Solo confirm
+   - P0 includeRunning DISPATCHED! fix: tracks selectedWhileRunningKeyRef so idle->running transition never cancels 650ms confirmation timer
+   - P0 Cross-repo PR collision fix: enforces requireRepoMatch=true with matchedOpenPr.repo_url priority matching
+   - P0 ZenHiringStage Esc protection: Esc dismisses waiting to background while staying in Dispatch so Solo HIRED! reveal lands intact
+   - P0 5-min AFK 0-CPU pause: MutationObserver on :root[data-jjdr-idle="true"] stops 60fps rAF loop cleanly
+   - P1 Re-render & CPU hardening: hoveredCardKey -> ref (0-rerender hover), effectivePinnedKey scoping (0 physics recompute on normal clicks), StrictMode-pure prefs persistence, ResizeObserver/MutationObserver canvas cache (0 reflows/getComputedStyle during 300ms warp), pure-JS cubic bezier signal dots, bottom basin wheel pagination fix, responsive compactStage 2-per-page dock, floating hover action bar + symmetric 15..85% clamping, filter-aligned activeNode, conservative cross-project auto-warp + Enter hint, Korean IME isComposing & e.repeat guards, clean 0-project empty state, ROOT PR guard, auto-review count sync
+   - P2 Doc & guide sync: frontend_zen.md (useZenDispatchActions.ts), UI_SCENARIOS.md (S5-3), INTERACTION_AND_SHORTCUT_SPEC.md (19-tier Esc & Ctrl+Enter), TEST_COVERAGE_MATRIX.md, shortcutGuideData.ts
 
 6. Modified / Added File Line Counts (All <= 900 lines)
-   - src/utils/zenDispatchCosmos.ts                 592 lines
-   - src/utils/zenDispatchCosmosLayout.ts           358 lines
-   - src/utils/zenDispatchCosmos.test.ts            453 lines
-   - src/hooks/useCosmosStageMotion.ts              314 lines
-   - src/hooks/useZenDispatchShortcuts.ts           115 lines
-   - src/components/zen/ZenDispatchCosmosCanvas.tsx 266 lines
-   - src/components/zen/ZenDispatchCosmosSvgLayer.tsx 240 lines
-   - src/components/zen/ZenDispatchPlanetNode.tsx   563 lines
-   - src/components/zen/ZenDispatchHorizonDock.tsx  338 lines
-   - src/components/zen/ZenDispatchCosmosBars.tsx   327 lines
-   - src/components/zen/ZenDispatchCosmosStage.tsx  665 lines
-   - src/components/zen/ZenDispatchSoloReveal.tsx   165 lines
-   - src/components/zen/ZenDispatchView.tsx         847 lines
-   - src/utils/zenSound.ts                          289 lines
-   - src/styles/zenMode.css                         484 lines
-   - src/store/useUiStore.ts                        897 lines
-   - src/utils/escapeCascade.ts                     221 lines
-   - Removed superseded files: ZenWorkerDeckNav.tsx, ZenWorkerSearchBar.tsx
+   - src/utils/zenDispatchCosmos.ts                   637 lines
+   - src/utils/zenDispatchCosmosLayout.ts             362 lines
+   - src/utils/zenDispatchCosmos.test.ts              637 lines
+   - src/utils/zenDispatch.ts                         342 lines
+   - src/hooks/useCosmosStageMotion.ts                353 lines
+   - src/hooks/useZenDispatchShortcuts.ts             117 lines
+   - src/hooks/useZenDispatchActions.ts               194 lines
+   - src/components/zen/ZenDispatchCosmosCanvas.tsx   291 lines
+   - src/components/zen/ZenDispatchCosmosSvgLayer.tsx 254 lines
+   - src/components/zen/ZenDispatchPlanetNode.tsx     578 lines
+   - src/components/zen/ZenDispatchHorizonDock.tsx    346 lines
+   - src/components/zen/ZenDispatchCosmosBars.tsx     338 lines
+   - src/components/zen/ZenDispatchCosmosStage.tsx    770 lines
+   - src/components/zen/ZenDispatchSoloReveal.tsx     217 lines
+   - src/components/zen/ZenDispatchView.tsx           875 lines
+   - src/utils/escapeCascade.ts                       228 lines
+   - src/styles/zenMode.css                           488 lines
+   - src/utils/shortcutGuideData.ts                   252 lines

@@ -54,6 +54,7 @@ export function useZenDispatchShortcuts({
   useEffect(() => {
     if (!isAwaitingHireConfirm) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || e.repeat) return;
       if (e.key !== "Enter" || e.altKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       if (isEditableOrTerminalTarget(target)) return;
@@ -69,6 +70,7 @@ export function useZenDispatchShortcuts({
   useEffect(() => {
     if (hasHiringState || isAwaitingHireConfirm || isSolo) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (!/^[0-9#]$/.test(e.key)) return;
       const target = e.target as HTMLElement | null;

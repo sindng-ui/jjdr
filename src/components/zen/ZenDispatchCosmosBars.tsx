@@ -169,6 +169,7 @@ interface ZenDispatchCosmosSearchDockProps {
   includeRunning: boolean;
   runningCount: number;
   rapidFire: boolean;
+  crossMatchHint?: string | null;
   onSearchChange: (next: string) => void;
   onSearchSubmit: () => void;
   onChangeFilter: (next: CosmosFilterMode) => void;
@@ -183,6 +184,7 @@ export const ZenDispatchCosmosSearchDock = React.memo(
     includeRunning,
     runningCount,
     rapidFire,
+    crossMatchHint = null,
     onSearchChange,
     onSearchSubmit,
     onChangeFilter,
@@ -229,6 +231,7 @@ export const ZenDispatchCosmosSearchDock = React.memo(
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   onSearchSubmit();
@@ -313,9 +316,17 @@ export const ZenDispatchCosmosSearchDock = React.memo(
           style={{ color: "var(--text-muted)" }}
         >
           <span className="truncate">
-            숫자 바로 입력 시 다른 프로젝트 PR도 자동 이동 ·{" "}
-            <span className="font-mono-code">Ctrl+←/→</span> 일꾼 전환 ·{" "}
-            <span className="font-mono-code">Esc</span> Inbox 복귀
+            {crossMatchHint ? (
+              <span className="font-semibold" style={{ color: "var(--accent)" }}>
+                {crossMatchHint}
+              </span>
+            ) : (
+              <>
+                숫자 바로 입력 시 다른 프로젝트 PR도 자동 이동 ·{" "}
+                <span className="font-mono-code">Ctrl+←/→</span> 일꾼 전환 ·{" "}
+                <span className="font-mono-code">Esc</span> Inbox 복귀
+              </>
+            )}
           </span>
           <span className="font-mono-code shrink-0 pl-2">
             {rapidFire ? "연속배정 ON (출동 후 유지)" : "출동 후 Inbox 복귀"}

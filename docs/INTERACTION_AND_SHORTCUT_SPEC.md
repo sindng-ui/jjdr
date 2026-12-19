@@ -40,7 +40,7 @@
 | `Ctrl+Shift+R` / `Ctrl+4` | Zen Reviews 대시보드 열기/복귀 | `S6-1` | Companion에서 자동 Full 확장 |
 | `Ctrl+Shift+D` | Zen Inbox ↔ Dispatch 토글 | `S5-3` | Companion에서 자동 Full 확장 |
 | `Ctrl+N` | 다음 처리 필요 세션 점프 / Zen 스킵 | `S1-1`, `S3-1`, `S5-2` | Companion에서 Radar+Full 자동 확장 |
-| `Ctrl+Enter` | Zen Inbox 현재 Hero Card 승인/답장 | `S5-2` | Zen 뷰 전용 |
+| `Ctrl+Enter` | Zen Inbox 현재 Hero Card 승인/답장 · Zen Dispatch Solo 고용 확정 / 빈 슬롯 AI 깨우기 | `S5-2`, `S5-3` | Zen 뷰 전용 |
 | `Ctrl+F` | 보드/Dispatch 검색창 포커스 | `S1-1`, `S5-3`, `S7-4`, `S7-5` | Code/Markdown 뷰어 오픈 시 문서 내 검색에 양보 |
 | `Ctrl+K` | Command Palette 토글 | `S7-1` | — |
 | `Ctrl+P` | Quick File / Omni Open (`#심볼`, `:줄`, `file:line`) | `S7-2`, `S7-8` | Companion에서 자동 Full 확장 |
@@ -62,29 +62,29 @@
 
 ---
 
-## 2. `Escape` 18단계 우선순위 캐스케이드
+## 2. `Escape` 19단계 우선순위 캐스케이드
 
-`Escape` 키는 항상 **가장 상위의 일시적 상태 1개만** 해제합니다 (`useGlobalShortcuts.ts:536-710`):
+`Escape` 키는 항상 **가장 상위의 일시적 상태 1개만** 해제합니다 ([escapeCascade.ts](../src/utils/escapeCascade.ts)):
 
 1. `cardGrabState` 취소 (`cancelKeyboardCardGrab`)
-2. `contextMenu` 닫기 → `prBadgePopoverStore.target` 닫기
-3. `quickDispatchTarget` 닫기
-4. `recapModalOpen` 닫기
-5. `manualReviewModalOpen` 닫기
-6. `reviewPickerTarget` *(모달 내부 자체 `Escape` 핸들러에 위임)*
-7. `workspaceSearchOpen` 닫기
-8. `quickFileOpen` 닫기
-9. `markdownViewerTarget` 닫기 *(단, `[data-md-mermaid-zoom='true']` 또는 `[data-md-find-open='true']` 서브오버레이 존재 시 내부 핸들러에 양보)*
-10. `codeViewerTarget` 닫기 *(단, `[data-code-viewer-suboverlay='true']` 또는 `[data-viewer-find-open='true']` 존재 시 내부 핸들러에 양보)*
-11. `commandPaletteOpen` 닫기
-12. `diffTarget` → `batchTeardownTargets` → `teardownTarget` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기 (`escapeCascade.ts`)
-13. 포커스된 `INPUT`/`TEXTAREA` 블러 *(Dispatch 검색창·상단 검색창은 검색어 초기화 + 포커스 복원 포함)*
-14. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
-15. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*
-15. `viewMode === "zen"` & `dispatch`: Solo 고용 모달이면 닫기 → 검색어 존재 시 검색어 초기화 → 없으면 드로어 닫기 + Zen Inbox 1회 복귀 *(XTerm 외부)*
-16. 열려 있는 `AttachedTerminalDrawer` 닫기 *(XTerm 외부)*
-17. `searchQuery` 초기화 *(XTerm 외부)*
-18. `selectedProjectId` 단일 프로젝트 필터 해제 → 전체 프로젝트 복귀 *(XTerm 외부)*
+2. `shortcutGuideOpen` 닫기
+3. `contextMenu` 닫기 → `prBadgePopoverStore.target` 닫기
+4. `quickDispatchTarget` 닫기
+5. `recapModalOpen` 닫기
+6. `manualReviewModalOpen` 닫기
+7. `reviewPickerTarget` *(모달 내부 자체 `Escape` 핸들러에 위임)*
+8. `workspaceSearchOpen` 닫기
+9. `quickFileOpen` 닫기
+10. `markdownViewerTarget` 닫기 *(단, `[data-md-mermaid-zoom='true']` 또는 `[data-md-find-open='true']` 서브오버레이 존재 시 내부 핸들러에 양보)*
+11. `codeViewerTarget` 닫기 *(단, `[data-code-viewer-suboverlay='true']` 또는 `[data-viewer-find-open='true']` 존재 시 내부 핸들러에 양보)*
+12. `commandPaletteOpen` 닫기
+13. `diffTarget` → `teardownTarget` → `batchTeardownTargets` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기
+14. 포커스된 `INPUT`/`TEXTAREA` 블러 *(Dispatch 검색창·상단 검색창은 검색어 초기화 + 열려 있는 터미널 포커스 복원 포함)*
+15. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
+16. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*
+17. `viewMode === "zen"` & `dispatch`: 신규 고용 대기(`zenHiringState`)면 백그라운드 계속(Dispatch 유지) → Solo 고용 카드면 닫기 → 검색어 존재 시 검색어 초기화 → 없으면 드로어 닫기 + Zen Inbox 1회 복귀 *(XTerm 외부)*
+18. 열려 있는 `AttachedTerminalDrawer` 닫기 *(XTerm 외부)*
+19. `searchQuery` 초기화 → `selectedProjectId` 단일 프로젝트 필터 해제 *(XTerm 외부)*
 
 ### Review-Only Mode (`app_mode === "review_only"`, `S9-4`) 단축키 격리
 - **허용 단축키**: `Ctrl+N` (수동 PR 리뷰 요청 모달), `Ctrl+R` (GitHub ETag 즉시 Sync), `Ctrl+,` (리뷰 전용 인라인 설정 토글), `Ctrl+`/`-`/`0` (전역 UI 줌), `Esc` (최상단 알림/모달 → 터미널 인스펙터 닫기 및 Partial 폭 복귀 → 인라인 설정 닫기 순차 해제; XTerm 포커스 중에는 터미널로 정상 전달).

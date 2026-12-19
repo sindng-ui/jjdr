@@ -7,6 +7,23 @@ import {
 } from "../../utils/zenDispatchCosmos";
 import { getCosmosPrTone } from "./ZenDispatchPlanetNode";
 
+export function computeCollapsedFilamentCurve(
+  pos: { x: number; y: number },
+  idx: number,
+  total: number
+) {
+  const cx = (COSMOS_ACTIVE_CENTER.x / 100) * 1000;
+  const cy = (COSMOS_ACTIVE_CENTER.y / 100) * 610;
+  const tx = (pos.x / 100) * 1000;
+  const ty = (pos.y / 100) * 610;
+  const sideBias = (idx - (total - 1) / 2) * 65;
+  const c1x = cx + sideBias * 0.5;
+  const c1y = cy + (ty - cy) * 0.44;
+  const c2x = tx - sideBias * 0.3;
+  const c2y = ty - (ty - cy) * 0.32;
+  return { x0: tx, y0: ty, cx1: c2x, cy1: c2y, cx2: c1x, cy2: c1y, x3: cx, y3: cy };
+}
+
 interface ZenDispatchCosmosSvgLayerProps {
   activeColor: string;
   visibleNodes: readonly CosmosWorkerNode[];
@@ -18,7 +35,6 @@ interface ZenDispatchCosmosSvgLayerProps {
   collapsedPositions: Record<string, { x: number; y: number }>;
   hoveredCollapsedId: string | null;
   motionActive: boolean;
-  registerSignalPath: (projectId: string, el: SVGPathElement | null) => void;
   registerSignalDot: (projectId: string, el: SVGCircleElement | null) => void;
 }
 
@@ -41,7 +57,6 @@ export const ZenDispatchCosmosSvgLayer = React.memo(
     collapsedPositions,
     hoveredCollapsedId,
     motionActive,
-    registerSignalPath,
     registerSignalDot,
   }: ZenDispatchCosmosSvgLayerProps) {
     const cx = (COSMOS_ACTIVE_CENTER.x / 100) * 1000;
@@ -63,7 +78,7 @@ export const ZenDispatchCosmosSvgLayer = React.memo(
             <stop offset="100%" stopColor="var(--card-border)" stopOpacity="0.1" />
           </linearGradient>
 
-          {visibleCollapsed.map((c) => {
+          {visibleCollapsed.map((c, idx) => {
             const pos = collapsedPositions[c.project.id];
             if (!pos) return null;
             const tx = (pos.x / 100) * 1000;
@@ -77,7 +92,7 @@ export const ZenDispatchCosmosSvgLayer = React.memo(
             return (
               <linearGradient
                 key={c.project.id}
-                id={`zen-dist-grad-${c.project.id}`}
+                id={`zen-dist-grad-${idx}`}
                 gradientUnits="userSpaceOnUse"
                 x1={tx}
                 y1={ty}
@@ -170,30 +185,29 @@ export const ZenDispatchCosmosSvgLayer = React.memo(
         {visibleCollapsed.map((c, idx) => {
           const pos = collapsedPositions[c.project.id];
           if (!pos) return null;
-          const tx = (pos.x / 100) * 1000;
-          const ty = (pos.y / 100) * 610;
+          const curve = computeCollapsedFilamentCurve(
+            pos,
+            idx,
+            visibleCollapsed.length
+          );
           const isHov = hoveredCollapsedId === c.project.id;
-          const sideBias = (idx - (visibleCollapsed.length - 1) / 2) * 65;
-          const c1x = cx + sideBias * 0.5;
-          const c1y = cy + (ty - cy) * 0.44;
-          const c2x = tx - sideBias * 0.3;
-          const c2y = ty - (ty - cy) * 0.32;
-          const d = `M ${tx} ${ty} C ${c2x} ${c2y}, ${c1x} ${c1y}, ${cx} ${cy}`;
+          const d = `M ${curve.x0} ${curve.y0} C ${curve.cx1} ${curve.cy1}, ${curve.cx2} ${curve.cy2}, ${curve.x3} ${curve.y3}`;
           const hasSig = c.hasUrgentReview || c.hasCommentReview;
 
           return (
             <g key={c.project.id}>
               <path
-                ref={(el) => registerSignalPath(c.project.id, el)}
                 d={d}
                 fill="none"
-                stroke={`url(#zen-dist-grad-${c.project.id})`}
+                stroke={`url(#zen-dist-grad-${idx})`}
                 strokeWidth={isHov ? 2 : 1.15}
                 strokeDasharray={isHov ? "4 4" : "2 7"}
               />
               {hasSig && motionActive && (
                 <circle
                   ref={(el) => registerSignalDot(c.project.id, el)}
+                  cx={curve.x0}
+                  cy={curve.y0}
                   r="3"
                   fill={c.hasUrgentReview ? "var(--action-fg)" : "var(--warn-fg)"}
                   opacity="0.78"

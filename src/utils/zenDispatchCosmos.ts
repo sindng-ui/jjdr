@@ -2,7 +2,6 @@ import type {
   AutoMissionInfo,
   EnrichedSession,
   MatrixProjectLane,
-  MatrixWorktreeCell,
   MissionKind,
   MyAuthoredOpenPr,
   ProjectConfig,
@@ -94,6 +93,10 @@ export interface CrossProjectWarpMatch {
   node: CosmosWorkerNode;
   exactPr: boolean;
   isCrossProject: boolean;
+  /** Number of matching nodes across all non-active projects */
+  crossMatchCount: number;
+  /** True when live typing is unambiguous enough to auto-warp without pressing Enter */
+  shouldAutoWarp: boolean;
 }
 
 const KIND_ALIASES: Record<MissionKind, readonly string[]> = {
@@ -123,9 +126,25 @@ function pickPreferredLiveAiSession(
   })[0];
 }
 
-function repoMatchesProject(repoUrl: string, project: ProjectConfig): boolean {
-  const normRepo = normalizeRepoKey(repoUrl);
-  const leaf = normRepo.split("/").pop() ?? "";
+function extractRepoKeyFromUrl(raw?: string | null): string {
+  const norm = normalizeRepoKey(raw);
+  if (!norm) return "";
+  return norm.replace(/\/pull\/\d+.*$/, "").replace(/\/+$/, "");
+}
+
+function repoMatchesProject(
+  repoUrl: string,
+  project: ProjectConfig,
+  expectedRepoUrl?: string | null
+): boolean {
+  const candidateKey = extractRepoKeyFromUrl(repoUrl);
+  if (expectedRepoUrl) {
+    const expectedKey = extractRepoKeyFromUrl(expectedRepoUrl);
+    if (expectedKey && candidateKey && expectedKey === candidateKey) {
+      return true;
+    }
+  }
+  const leaf = candidateKey.split("/").pop() ?? "";
   if (!leaf) return false;
   const lowerPath = project.repo_path.toLowerCase();
   return (
@@ -139,12 +158,13 @@ function pickBestAuthoredReview(
   candidates: readonly ReviewRequestWithAssignments[] | undefined,
   project: ProjectConfig,
   branch: string,
-  requireRepoMatch: boolean
+  requireRepoMatch: boolean,
+  expectedRepoUrl?: string | null
 ): ReviewRequestWithAssignments | null {
   if (!candidates || candidates.length === 0) return null;
   const normBranch = branch.trim().toLowerCase();
   const repoMatched = candidates.filter((c) =>
-    repoMatchesProject(c.request.repo_url, project)
+    repoMatchesProject(c.request.repo_url, project, expectedRepoUrl)
   );
   if (requireRepoMatch && repoMatched.length === 0) return null;
   const pool = repoMatched.length > 0 ? repoMatched : candidates;
@@ -219,20 +239,6 @@ export function classifyCosmosOrbitRing(input: {
   return 1;
 }
 
-function isCellIncludedInCosmos(
-  cell: MatrixWorktreeCell,
-  rootCardMode: RootCardMode | undefined,
-  removingWorktreePaths: Record<string, true> | undefined,
-  includeRunning: boolean
-): boolean {
-  if (cell.worktree.is_main && rootCardMode === "hidden") return false;
-  const normPath = normalizePath(cell.worktree.path);
-  if (removingWorktreePaths?.[normPath]) return false;
-  if (isAutoReviewWorktreePath(cell.worktree.path)) return false;
-  if (cell.topBucket === "idle") return true;
-  return includeRunning && cell.topBucket === "running";
-}
-
 function reviewPriorityRank(status: CosmosReviewStatus): number {
   if (status === "changes_requested") return 0;
   if (status === "commented") return 1;
@@ -277,14 +283,7 @@ export function enrichDispatchWorkersWithPr(
       if (isAutoReviewWorktreePath(cell.worktree.path)) return;
 
       if (cell.topBucket === "running") runningCount += 1;
-      if (
-        !isCellIncludedInCosmos(
-          cell,
-          rootCardMode,
-          removingWorktreePaths,
-          includeRunning
-        )
-      ) {
+      if (cell.topBucket !== "idle" && !(includeRunning && cell.topBucket === "running")) {
         return;
       }
 
@@ -352,6 +351,7 @@ export function enrichDispatchWorkersWithPr(
         previewLines: aiSession?.previewLines,
       });
 
+      const expectedRepoUrl = matchedOpenPr?.repo_url ?? resolvedBadge?.prUrl ?? null;
       const branchReviewCandidates =
         !cell.worktree.is_main && !meta?.pr_badge_hidden && cell.worktree.branch
           ? authoredReviewsByBranch[cell.worktree.branch]
@@ -360,7 +360,8 @@ export function enrichDispatchWorkersWithPr(
         branchReviewCandidates,
         project,
         cell.worktree.branch,
-        true
+        true,
+        expectedRepoUrl
       );
 
       const prNumber =
@@ -368,7 +369,9 @@ export function enrichDispatchWorkersWithPr(
         (branchMatchedReview
           ? normalizePrNumber(branchMatchedReview.request.pr_number)
           : null) ??
-        (!meta?.pr_badge_hidden ? mission.prNumber : null);
+        (!cell.worktree.is_main && !meta?.pr_badge_hidden
+          ? mission.prNumber
+          : null);
 
       const authoredReview =
         prNumber !== null
@@ -376,7 +379,8 @@ export function enrichDispatchWorkersWithPr(
               authoredReviewsByPr[prNumber],
               project,
               cell.worktree.branch,
-              false
+              true,
+              expectedRepoUrl
             ) ?? branchMatchedReview
           : branchMatchedReview;
 
@@ -524,7 +528,8 @@ export function scoreCosmosQueryMatch(
       best = Math.max(best, lowBranch.startsWith(tok) ? 82 : 72);
     }
     if (lowTitle && lowTitle.includes(tok)) best = Math.max(best, 70);
-    if (lowReviewer && lowReviewer.includes(tok.replace(/^@/, ""))) {
+    const reviewerTok = tok.replace(/^@/, "");
+    if (reviewerTok && lowReviewer && lowReviewer.includes(reviewerTok)) {
       best = Math.max(best, 66);
     }
     if (kindTerms.some((term) => term.includes(tok))) best = Math.max(best, 62);
@@ -553,10 +558,24 @@ export function findCrossProjectWarpMatch(
   const q = rawQuery.trim();
   if (!q) return null;
 
-  let bestActiveExactPr: CrossProjectWarpMatch | null = null;
-  let bestActive: { match: CrossProjectWarpMatch; score: number } | null = null;
-  let bestCrossExactPr: CrossProjectWarpMatch | null = null;
-  let bestCross: { match: CrossProjectWarpMatch; score: number } | null = null;
+  let bestActiveExactPr: Omit<
+    CrossProjectWarpMatch,
+    "crossMatchCount" | "shouldAutoWarp"
+  > | null = null;
+  let bestActive: {
+    match: Omit<CrossProjectWarpMatch, "crossMatchCount" | "shouldAutoWarp">;
+    score: number;
+  } | null = null;
+  let bestCrossExactPr: Omit<
+    CrossProjectWarpMatch,
+    "crossMatchCount" | "shouldAutoWarp"
+  > | null = null;
+  let bestCross: {
+    match: Omit<CrossProjectWarpMatch, "crossMatchCount" | "shouldAutoWarp">;
+    score: number;
+  } | null = null;
+  let activeMatchCount = 0;
+  let crossMatchCount = 0;
 
   for (const cluster of clusters) {
     const isCross = cluster.project.id !== activeProjectId;
@@ -564,7 +583,7 @@ export function findCrossProjectWarpMatch(
       if (!passesCosmosFilter(node, filter, includeRunning)) continue;
       const res = scoreCosmosQueryMatch(node, q);
       if (!res.matched) continue;
-      const candidate: CrossProjectWarpMatch = {
+      const candidate = {
         projectId: cluster.project.id,
         cardKey: node.cardKey,
         node,
@@ -572,11 +591,13 @@ export function findCrossProjectWarpMatch(
         isCrossProject: isCross,
       };
       if (!isCross) {
+        activeMatchCount += 1;
         if (res.exactPr && !bestActiveExactPr) bestActiveExactPr = candidate;
         if (!bestActive || res.score > bestActive.score) {
           bestActive = { match: candidate, score: res.score };
         }
       } else {
+        crossMatchCount += 1;
         if (res.exactPr && !bestCrossExactPr) bestCrossExactPr = candidate;
         if (!bestCross || res.score > bestCross.score) {
           bestCross = { match: candidate, score: res.score };
@@ -585,8 +606,32 @@ export function findCrossProjectWarpMatch(
     }
   }
 
-  if (bestActiveExactPr) return bestActiveExactPr;
-  if (bestCrossExactPr) return bestCrossExactPr;
-  if (bestActive) return bestActive.match;
-  return bestCross?.match ?? null;
+  const picked =
+    bestActiveExactPr ??
+    bestCrossExactPr ??
+    bestActive?.match ??
+    bestCross?.match ??
+    null;
+  if (!picked) return null;
+
+  const totalMatches = activeMatchCount + crossMatchCount;
+  const qDigits = extractPrDigits(q);
+  let shouldAutoWarp = false;
+  if (picked.isCrossProject) {
+    if (picked.exactPr) {
+      shouldAutoWarp =
+        q.startsWith("#") ||
+        (qDigits !== null && qDigits.length >= 2) ||
+        totalMatches === 1;
+    } else {
+      shouldAutoWarp =
+        q.length >= 3 && activeMatchCount === 0 && crossMatchCount === 1;
+    }
+  }
+
+  return {
+    ...picked,
+    crossMatchCount,
+    shouldAutoWarp,
+  };
 }

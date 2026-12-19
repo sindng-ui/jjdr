@@ -1,23 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import {
+  COLLAPSED_PROJECTS_PER_PAGE,
   computeCosmosLayout,
   COSMOS_ACTIVE_CENTER,
   findCrossProjectWarpMatch,
   getCollapsedProjectClusters,
+  MAX_VISIBLE_COSMOS_NODES,
   paginateCollapsedProjects,
-  passesCosmosFilter,
   scoreCosmosQueryMatch,
   type CosmosFilterMode,
   type CosmosProjectCluster,
   type CosmosWorkerNode,
 } from "../../utils/zenDispatchCosmos";
-import { useCosmosStageMotion } from "../../hooks/useCosmosStageMotion";
+import {
+  useCosmosStageMotion,
+  type CosmosSignalSpec,
+} from "../../hooks/useCosmosStageMotion";
 import {
   ZenDispatchCosmosCanvas,
   type CosmosWarpEvent,
 } from "./ZenDispatchCosmosCanvas";
-import { ZenDispatchCosmosSvgLayer } from "./ZenDispatchCosmosSvgLayer";
+import {
+  computeCollapsedFilamentCurve,
+  ZenDispatchCosmosSvgLayer,
+} from "./ZenDispatchCosmosSvgLayer";
 import {
   getCosmosPrTone,
   ZenDispatchPlanetNode,
@@ -39,6 +46,7 @@ export interface CosmosDispatchTrailEvent {
 interface ZenDispatchCosmosStageProps {
   clusters: readonly CosmosProjectCluster[];
   activeCluster: CosmosProjectCluster;
+  filteredActiveNodes: readonly CosmosWorkerNode[];
   selectedCardKey: string | null;
   launchingCardKey: string | null;
   wakingCardKey: string | null;
@@ -49,8 +57,15 @@ interface ZenDispatchCosmosStageProps {
   filter: CosmosFilterMode;
   searchQuery: string;
   dispatchTrailEvent: CosmosDispatchTrailEvent | null;
-  onSelectNode: (node: CosmosWorkerNode) => void;
-  onActivateProject: (projectId: string, focusCardKey?: string | null) => void;
+  onSelectNode: (
+    node: CosmosWorkerNode,
+    opts?: { engageDrawer?: boolean }
+  ) => void;
+  onActivateProject: (
+    projectId: string,
+    focusCardKey?: string | null,
+    opts?: { engageDrawer?: boolean }
+  ) => void;
   onHireNew: (projectId: string) => void;
   onAddProject: () => void;
   onReshuffle: () => void;
@@ -71,6 +86,7 @@ export const ZenDispatchCosmosStage = React.memo(
   function ZenDispatchCosmosStage({
     clusters,
     activeCluster,
+    filteredActiveNodes,
     selectedCardKey,
     launchingCardKey,
     wakingCardKey,
@@ -98,7 +114,6 @@ export const ZenDispatchCosmosStage = React.memo(
     onDiffNode,
     onTeardownNode,
   }: ZenDispatchCosmosStageProps) {
-    const [hoveredCardKey, setHoveredCardKey] = useState<string | null>(null);
     const [hoveredCollapsedId, setHoveredCollapsedId] = useState<string | null>(
       null
     );
@@ -110,8 +125,8 @@ export const ZenDispatchCosmosStage = React.memo(
     const trailSvgRef = useRef<SVGSVGElement>(null);
     const rippleLayerRef = useRef<HTMLDivElement>(null);
     const bodyElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
-    const signalPathRefs = useRef<Map<string, SVGPathElement>>(new Map());
     const signalDotRefs = useRef<Map<string, SVGCircleElement>>(new Map());
+    const hoveredCardKeyRef = useRef<string | null>(null);
     const prevProjectRef = useRef<{ id: string; color: string }>({
       id: activeCluster.project.id,
       color: activeCluster.project.color,
@@ -119,13 +134,19 @@ export const ZenDispatchCosmosStage = React.memo(
     const lastPendingFromPosRef = useRef<{ x: number; y: number } | null>(null);
     const lastHandledTrailIdRef = useRef<number>(0);
 
-    const filteredActiveNodes = useMemo(
-      () =>
-        activeCluster.nodes.filter((n) =>
-          passesCosmosFilter(n, filter, includeRunning)
-        ),
-      [activeCluster.nodes, filter, includeRunning]
-    );
+    // Only re-run the 55-step layout when the selected node is beyond the 14-node cap
+    const effectivePinnedKey = useMemo(() => {
+      if (
+        !selectedCardKey ||
+        filteredActiveNodes.length <= MAX_VISIBLE_COSMOS_NODES
+      ) {
+        return null;
+      }
+      const idx = filteredActiveNodes.findIndex(
+        (n) => n.cardKey === selectedCardKey
+      );
+      return idx >= MAX_VISIBLE_COSMOS_NODES ? selectedCardKey : null;
+    }, [filteredActiveNodes, selectedCardKey]);
 
     const layout = useMemo(
       () =>
@@ -133,9 +154,9 @@ export const ZenDispatchCosmosStage = React.memo(
           filteredActiveNodes,
           activeCluster.project.id,
           seed,
-          selectedCardKey
+          effectivePinnedKey
         ),
-      [filteredActiveNodes, activeCluster.project.id, seed, selectedCardKey]
+      [filteredActiveNodes, activeCluster.project.id, seed, effectivePinnedKey]
     );
     const layoutPositionsRef = useRef(layout.positions);
     layoutPositionsRef.current = layout.positions;
@@ -145,9 +166,18 @@ export const ZenDispatchCosmosStage = React.memo(
       [clusters, activeCluster.project.id]
     );
 
+    const [compactPerPage, setCompactPerPage] = useState(
+      COLLAPSED_PROJECTS_PER_PAGE
+    );
+
     const collapsedPageData = useMemo(
-      () => paginateCollapsedProjects(collapsedClusters, collapsedPage),
-      [collapsedClusters, collapsedPage]
+      () =>
+        paginateCollapsedProjects(
+          collapsedClusters,
+          collapsedPage,
+          compactPerPage
+        ),
+      [collapsedClusters, collapsedPage, compactPerPage]
     );
 
     useEffect(() => {
@@ -156,34 +186,47 @@ export const ZenDispatchCosmosStage = React.memo(
       }
     }, [collapsedPage, collapsedPageData.page]);
 
-    const signalSpecs = useMemo(
-      () =>
-        collapsedPageData.items
-          .map((c, idx) => ({
-            id: c.project.id,
-            active: c.hasUrgentReview || c.hasCommentReview,
-            phase: idx * 0.31,
-            speed: c.hasUrgentReview ? 0.2 : 0.14,
-          }))
-          .filter((s) => s.active)
-          .map(({ id, phase, speed }) => ({ id, phase, speed })),
-      [collapsedPageData.items]
-    );
+    const signalSpecs = useMemo<CosmosSignalSpec[]>(() => {
+      const specs: CosmosSignalSpec[] = [];
+      const total = collapsedPageData.items.length;
+      collapsedPageData.items.forEach((c, idx) => {
+        if (!c.hasUrgentReview && !c.hasCommentReview) return;
+        const pos = collapsedPageData.positions[c.project.id];
+        if (!pos) return;
+        const curve = computeCollapsedFilamentCurve(pos, idx, total);
+        specs.push({
+          id: c.project.id,
+          phase: idx * 0.31,
+          speed: c.hasUrgentReview ? 0.2 : 0.14,
+          ...curve,
+        });
+      });
+      return specs;
+    }, [collapsedPageData.items, collapsedPageData.positions]);
 
-    const { motionActive, startBloom, spawnRipple, animateSvgArc } =
+    const { motionActive, compactStage, startBloom, spawnRipple, animateSvgArc } =
       useCosmosStageMotion({
         motionEnabled,
         activeProjectId: activeCluster.project.id,
         positions: layout.positions,
-        hoveredCardKey,
+        hoveredCardKeyRef,
         signalSpecs,
+        hasAnimatedBodies: layout.visibleNodes.length > 0 || signalSpecs.length > 0,
         stageRef,
         trailSvgRef,
         rippleLayerRef,
         bodyElsRef,
-        signalPathRefs,
         signalDotRefs,
       });
+
+    useEffect(() => {
+      const nextPerPage = compactStage ? 2 : COLLAPSED_PROJECTS_PER_PAGE;
+      setCompactPerPage((prev) => (prev === nextPerPage ? prev : nextPerPage));
+    }, [compactStage]);
+
+    const handleHoverCard = useCallback((cardKey: string | null) => {
+      hoveredCardKeyRef.current = cardKey;
+    }, []);
 
     const trimmedQuery = searchQuery.trim();
     const hasQuery = trimmedQuery.length > 0;
@@ -205,18 +248,31 @@ export const ZenDispatchCosmosStage = React.memo(
       return { matchedSet, spotlightKey: bestKey };
     }, [layout.visibleNodes, hasQuery, trimmedQuery]);
 
+    const liveWarpMatch = useMemo(
+      () =>
+        hasQuery
+          ? findCrossProjectWarpMatch(
+              clusters,
+              activeCluster.project.id,
+              trimmedQuery,
+              filter,
+              includeRunning
+            )
+          : null,
+      [
+        hasQuery,
+        clusters,
+        activeCluster.project.id,
+        trimmedQuery,
+        filter,
+        includeRunning,
+      ]
+    );
+
     const registerBodyEl = useCallback(
       (cardKey: string, el: HTMLDivElement | null) => {
         if (el) bodyElsRef.current.set(cardKey, el);
         else bodyElsRef.current.delete(cardKey);
-      },
-      []
-    );
-
-    const registerSignalPath = useCallback(
-      (projectId: string, el: SVGPathElement | null) => {
-        if (el) signalPathRefs.current.set(projectId, el);
-        else signalPathRefs.current.delete(projectId);
       },
       []
     );
@@ -319,12 +375,18 @@ export const ZenDispatchCosmosStage = React.memo(
           includeRunning
         );
         if (!warpMatch) return;
-        if (warpMatch.isCrossProject) {
+        if (warpMatch.isCrossProject && warpMatch.shouldAutoWarp) {
           lastPendingFromPosRef.current =
             collapsedPageData.positions[warpMatch.projectId] ?? null;
-          onActivateProject(warpMatch.projectId, warpMatch.cardKey);
-        } else if (warpMatch.exactPr && warpMatch.cardKey !== selectedCardKey) {
-          onSelectNode(warpMatch.node);
+          onActivateProject(warpMatch.projectId, warpMatch.cardKey, {
+            engageDrawer: false,
+          });
+        } else if (
+          !warpMatch.isCrossProject &&
+          warpMatch.exactPr &&
+          warpMatch.cardKey !== selectedCardKey
+        ) {
+          onSelectNode(warpMatch.node, { engageDrawer: false });
         }
       },
       [
@@ -341,16 +403,39 @@ export const ZenDispatchCosmosStage = React.memo(
     );
 
     const handleSearchSubmit = useCallback(() => {
-      if (!matchInfo.spotlightKey) return;
-      const target = layout.visibleNodes.find(
-        (n) => n.cardKey === matchInfo.spotlightKey
-      );
-      if (target) onSelectNode(target);
-    }, [matchInfo.spotlightKey, layout.visibleNodes, onSelectNode]);
+      if (matchInfo.spotlightKey) {
+        const target =
+          layout.visibleNodes.find(
+            (n) => n.cardKey === matchInfo.spotlightKey
+          ) ??
+          filteredActiveNodes.find(
+            (n) => n.cardKey === matchInfo.spotlightKey
+          );
+        if (target) {
+          onSelectNode(target, { engageDrawer: true });
+          return;
+        }
+      }
+      if (liveWarpMatch?.isCrossProject) {
+        lastPendingFromPosRef.current =
+          collapsedPageData.positions[liveWarpMatch.projectId] ?? null;
+        onActivateProject(liveWarpMatch.projectId, liveWarpMatch.cardKey, {
+          engageDrawer: true,
+        });
+      }
+    }, [
+      matchInfo.spotlightKey,
+      layout.visibleNodes,
+      filteredActiveNodes,
+      onSelectNode,
+      liveWarpMatch,
+      collapsedPageData.positions,
+      onActivateProject,
+    ]);
 
     const handleSelectNodeWithRipple = useCallback(
       (node: CosmosWorkerNode) => {
-        const pos = layout.positions[node.cardKey];
+        const pos = layoutPositionsRef.current[node.cardKey];
         if (pos) {
           const tone = getCosmosPrTone(
             node.reviewStatus,
@@ -360,9 +445,9 @@ export const ZenDispatchCosmosStage = React.memo(
           );
           spawnRipple(pos.x, pos.y, tone?.fg ?? activeCluster.project.color);
         }
-        onSelectNode(node);
+        onSelectNode(node, { engageDrawer: true });
       },
-      [layout.positions, spawnRipple, activeCluster.project.color, onSelectNode]
+      [spawnRipple, activeCluster.project.color, onSelectNode]
     );
 
     const handleActivateCollapsed = useCallback(
@@ -382,18 +467,22 @@ export const ZenDispatchCosmosStage = React.memo(
       ) => {
         lastPendingFromPosRef.current = fromPos ?? null;
         if (searchQuery) onChangeSearchQuery("");
-        onActivateProject(projectId, cardKey);
+        onActivateProject(projectId, cardKey, { engageDrawer: true });
       },
       [searchQuery, onChangeSearchQuery, onActivateProject]
     );
 
     const activeProj = activeCluster.project;
+    const crossMatchHint =
+      hasQuery && matchInfo.matchedSet.size === 0 && liveWarpMatch?.isCrossProject
+        ? `다른 프로젝트 ${liveWarpMatch.crossMatchCount}건 일치 (${liveWarpMatch.node.worker.project.name}${liveWarpMatch.node.prNumber ? ` #${liveWarpMatch.node.prNumber}` : ""}) · Enter로 이동`
+        : null;
     const emptyReason =
       activeCluster.nodes.length === 0
         ? "이 프로젝트에 대기 중인 워크트리가 없습니다"
         : layout.visibleNodes.length === 0 ||
           (hasQuery && matchInfo.matchedSet.size === 0)
-        ? "조건에 일치하는 워크트리가 없습니다"
+        ? crossMatchHint ?? "조건에 일치하는 워크트리가 없습니다"
         : null;
 
     return (
@@ -439,7 +528,6 @@ export const ZenDispatchCosmosStage = React.memo(
             collapsedPositions={collapsedPageData.positions}
             hoveredCollapsedId={hoveredCollapsedId}
             motionActive={motionActive}
-            registerSignalPath={registerSignalPath}
             registerSignalDot={registerSignalDot}
           />
 
@@ -561,6 +649,7 @@ export const ZenDispatchCosmosStage = React.memo(
               positions={collapsedPageData.positions}
               page={collapsedPageData.page}
               totalPages={collapsedPageData.totalPages}
+              compactStage={compactStage}
               onChangePage={setCollapsedPage}
               onActivateProject={handleActivateCollapsed}
               onJumpToPr={handleJumpCollapsedPr}
@@ -588,7 +677,7 @@ export const ZenDispatchCosmosStage = React.memo(
                   isWaking={wakingCardKey === node.cardKey}
                   registerBodyEl={registerBodyEl}
                   onSelect={handleSelectNodeWithRipple}
-                  onHoverChange={setHoveredCardKey}
+                  onHoverChange={handleHoverCard}
                   onReviewFix={onReviewFix}
                   onWakeAi={onWakeAi}
                   onEdit={onEditNode}
@@ -626,21 +715,36 @@ export const ZenDispatchCosmosStage = React.memo(
                     + 워크트리 생성
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onChangeSearchQuery("");
-                      onChangeFilter("all");
-                    }}
-                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
-                    style={{
-                      background: "var(--input-bg)",
-                      color: "var(--text-primary)",
-                      border: "1px solid var(--pill-border)",
-                    }}
-                  >
-                    필터 해제
-                  </button>
+                  <div className="inline-flex items-center gap-1.5">
+                    {liveWarpMatch?.isCrossProject && (
+                      <button
+                        type="button"
+                        onClick={handleSearchSubmit}
+                        className="px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer"
+                        style={{
+                          background: "var(--primary-btn-bg)",
+                          color: "var(--primary-btn-fg)",
+                        }}
+                      >
+                        {liveWarpMatch.node.worker.project.name}로 이동
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onChangeSearchQuery("");
+                        onChangeFilter("all");
+                      }}
+                      className="px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
+                      style={{
+                        background: "var(--input-bg)",
+                        color: "var(--text-primary)",
+                        border: "1px solid var(--pill-border)",
+                      }}
+                    >
+                      필터 해제
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -653,6 +757,7 @@ export const ZenDispatchCosmosStage = React.memo(
           includeRunning={includeRunning}
           runningCount={activeCluster.runningCount}
           rapidFire={rapidFire}
+          crossMatchHint={crossMatchHint}
           onSearchChange={handleSearchChange}
           onSearchSubmit={handleSearchSubmit}
           onChangeFilter={onChangeFilter}

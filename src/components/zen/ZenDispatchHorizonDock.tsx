@@ -34,6 +34,7 @@ interface ZenDispatchHorizonDockProps {
   positions: Record<string, { x: number; y: number }>;
   page: number;
   totalPages: number;
+  compactStage?: boolean;
   onChangePage: (nextPage: number) => void;
   onActivateProject: (
     projectId: string,
@@ -55,6 +56,7 @@ export const ZenDispatchHorizonDock = React.memo(
     positions,
     page,
     totalPages,
+    compactStage = false,
     onChangePage,
     onActivateProject,
     onJumpToPr,
@@ -111,11 +113,14 @@ export const ZenDispatchHorizonDock = React.memo(
           </span>
         </div>
 
-        {/* Bottom basin interactive zone (wheel pagination + collapsed project hubs) */}
-        <div
-          onWheel={handleWheel}
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[27%] z-15"
-        />
+        {/* Bottom basin interactive zone (wheel pagination across empty space below horizon) */}
+        {totalPages > 1 && (
+          <div
+            onWheel={handleWheel}
+            className="pointer-events-auto absolute inset-x-0 bottom-0 h-[27%] z-10"
+            aria-hidden="true"
+          />
+        )}
 
         {totalPages > 1 && (
           <>
@@ -193,7 +198,10 @@ export const ZenDispatchHorizonDock = React.memo(
               }}
               onMouseEnter={() => onHoverCollapsed(proj.id)}
               onMouseLeave={() => onHoverCollapsed(null)}
-              className="pointer-events-auto zen-dispatch-distant-project flex items-center gap-2.5 pl-2.5 pr-3.5 py-2 rounded-[22px] border cursor-pointer max-w-[235px] focus:outline-none"
+              onWheel={handleWheel}
+              className={`pointer-events-auto zen-dispatch-distant-project z-20 flex items-center gap-2.5 pl-2.5 pr-3.5 py-2 rounded-[22px] border cursor-pointer focus:outline-none ${
+                compactStage ? "max-w-[195px]" : "max-w-[235px]"
+              }`}
               style={{
                 left: `${pos.x}%`,
                 top: `${pos.y}%`,

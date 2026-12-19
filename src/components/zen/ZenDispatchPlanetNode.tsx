@@ -349,7 +349,14 @@ export const ZenDispatchPlanetNode = React.memo(
               </div>
             </div>
 
-            <div className="zen-dispatch-hover-action inline-flex items-center gap-1 shrink-0">
+            <div
+              className="zen-dispatch-hover-action absolute -top-3.5 right-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0"
+              style={{
+                background: "var(--modal-bg)",
+                borderColor: "var(--card-border)",
+                boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
+              }}
+            >
               {hasActionable && (
                 <button
                   type="button"
@@ -450,11 +457,12 @@ export const ZenDispatchPlanetNode = React.memo(
                 type="button"
                 onClick={handleTeardownClick}
                 title="머지된 워크트리 정리"
-                className="zen-dispatch-hover-action inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
+                className="zen-dispatch-hover-action absolute -top-3 right-2 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
                 style={{
-                  background: "var(--input-bg)",
+                  background: "var(--modal-bg)",
                   color: "var(--text-secondary)",
                   border: "1px solid var(--pill-border)",
+                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
                 }}
               >
                 <Trash2 className="w-2.5 h-2.5" />
@@ -493,7 +501,14 @@ export const ZenDispatchPlanetNode = React.memo(
               {getStatusLabel(node.state)}
             </span>
 
-            <div className="zen-dispatch-hover-action inline-flex items-center gap-1 shrink-0">
+            <div
+              className="zen-dispatch-hover-action absolute -top-3.5 right-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0"
+              style={{
+                background: "var(--modal-bg)",
+                borderColor: "var(--card-border)",
+                boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
+              }}
+            >
               {node.state === "empty" && (
                 <button
                   type="button"

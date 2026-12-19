@@ -158,6 +158,15 @@ export const SHORTCUT_GUIDE_ITEMS: ReadonlyArray<ShortcutGuideItem> = [
     keywords: "next actionable needs you ready 다음 세션",
   },
   {
+    id: "ctrl-zen-dispatch",
+    tab: "control",
+    keys: ["Ctrl+Shift+D", "0-9 / #"],
+    title: "Zen Dispatch 우주 스위치보드 & 노클릭 PR 다이얼러",
+    summary:
+      "`Ctrl+Shift+D`로 1-Screen PR 스위치보드를 열고, 클릭 없이 바로 PR 숫자(`0-9`/`#`)를 입력해 타 프로젝트 PR까지 자동 전환·락온 후 `Enter`로 즉시 터미널 지시.",
+    keywords: "zen dispatch pr dialer cosmos switchboard 출동 일시키기 우주",
+  },
+  {
     id: "ctrl-palette",
     tab: "control",
     keys: ["Ctrl+K"],

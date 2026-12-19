@@ -178,8 +178,12 @@ export function computeCosmosLayout(
     }
 
     for (const b of bodies) {
-      b.x = Math.max(Math.max(12, b.rx * 0.95), Math.min(88 - b.rx * 0.85, b.x));
-      b.y = Math.max(Math.max(12, b.ry * 1.1), Math.min(64 - b.ry * 0.35, b.y));
+      const minXBound = Math.max(15, b.rx * 1.15);
+      const maxXBound = Math.min(85, 100 - b.rx * 1.15);
+      const minYBound = Math.max(12, b.ry * 1.1);
+      const maxYBound = Math.min(64, 64 - b.ry * 0.35);
+      b.x = Math.max(minXBound, Math.min(maxXBound, b.x));
+      b.y = Math.max(minYBound, Math.min(maxYBound, b.y));
     }
   }
 

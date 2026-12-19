@@ -14,11 +14,30 @@ interface ZenDispatchCosmosCanvasProps {
 
 const WARP_DURATION_MS = 300;
 
+interface CosmosCanvasPalette {
+  isLight: boolean;
+  fg: string;
+  accentFallback: string;
+  c2: string;
+  c3: string;
+}
+
+function readCosmosCanvasPalette(): CosmosCanvasPalette {
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    isLight: cs.colorScheme.includes("light"),
+    fg: cs.getPropertyValue("--text-primary").trim() || "#e5e7eb",
+    accentFallback: cs.getPropertyValue("--accent").trim() || "#7c8cf8",
+    c2: cs.getPropertyValue("--ready-fg").trim() || "#4dc49c",
+    c3: cs.getPropertyValue("--warn-fg").trim() || "#e2b86c",
+  };
+}
+
 /**
  * Zero-Blur calm cosmic background canvas for Zen Dispatch.
  * Draws static low-contrast flow lines, center corona, and stars (0-CPU at rest).
- * On project switch (when `motionActive`), plays a single-shot 300ms radial
- * star-streak + subtle shockwave ring and immediately returns to static 0-CPU idle.
+ * Caches stage dimensions (ResizeObserver) and theme palette (MutationObserver) so
+ * the 300ms radial warp animation performs 0 forced reflows and 0 getComputedStyle calls.
  */
 export const ZenDispatchCosmosCanvas = React.memo(
   function ZenDispatchCosmosCanvas({
@@ -30,6 +49,8 @@ export const ZenDispatchCosmosCanvas = React.memo(
     const warpRafRef = useRef<number | null>(null);
     const activeColorRef = useRef(activeColor);
     activeColorRef.current = activeColor;
+    const sizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+    const paletteRef = useRef<CosmosCanvasPalette | null>(null);
 
     const drawFrame = useRef<
       (warpProgress: number, warpColor: string | null) => void
@@ -38,14 +59,13 @@ export const ZenDispatchCosmosCanvas = React.memo(
     drawFrame.current = (warpProgress: number, warpColor: string | null) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const parent = canvas.parentElement;
-      if (!parent) return;
-      const rect = parent.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      const W = sizeRef.current.w;
+      const H = sizeRef.current.h;
+      if (W <= 0 || H <= 0) return;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const targetW = Math.round(rect.width * dpr);
-      const targetH = Math.round(rect.height * dpr);
+      const targetW = Math.round(W * dpr);
+      const targetH = Math.round(H * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -55,18 +75,11 @@ export const ZenDispatchCosmosCanvas = React.memo(
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const cs = getComputedStyle(document.documentElement);
-      const isLight = cs.colorScheme.includes("light");
-      const fg = cs.getPropertyValue("--text-primary").trim() || "#e5e7eb";
-      const accentFallback =
-        cs.getPropertyValue("--accent").trim() || "#7c8cf8";
-      const c2 = cs.getPropertyValue("--ready-fg").trim() || "#4dc49c";
-      const c3 = cs.getPropertyValue("--warn-fg").trim() || "#e2b86c";
+      const pal = paletteRef.current ?? readCosmosCanvasPalette();
+      paletteRef.current = pal;
+      const { isLight, fg, accentFallback, c2, c3 } = pal;
       const activeCol = activeColorRef.current || accentFallback;
       const shockCol = warpColor || activeCol;
-
-      const W = rect.width;
-      const H = rect.height;
       ctx.clearRect(0, 0, W, H);
 
       const isWarping = warpProgress > 0 && warpProgress < 1;
@@ -187,9 +200,11 @@ export const ZenDispatchCosmosCanvas = React.memo(
       ctx.restore();
     };
 
-    // Redraw statically on activeColor change, container resize, or theme switch
+    // Redraw statically on activeColor change when no warp animation is running
     useEffect(() => {
-      drawFrame.current(0, null);
+      if (warpRafRef.current === null) {
+        drawFrame.current(0, null);
+      }
     }, [activeColor]);
 
     useEffect(() => {
@@ -197,14 +212,24 @@ export const ZenDispatchCosmosCanvas = React.memo(
       const parent = canvas?.parentElement;
       if (!parent) return;
 
-      const ro = new ResizeObserver(() => {
-        if (warpRafRef.current === null) {
-          drawFrame.current(0, null);
+      const syncSizeAndDraw = () => {
+        const rect = parent.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          sizeRef.current = { w: rect.width, h: rect.height };
+          if (warpRafRef.current === null) {
+            drawFrame.current(0, null);
+          }
         }
-      });
+      };
+
+      paletteRef.current = readCosmosCanvasPalette();
+      syncSizeAndDraw();
+
+      const ro = new ResizeObserver(syncSizeAndDraw);
       ro.observe(parent);
 
       const mo = new MutationObserver(() => {
+        paletteRef.current = readCosmosCanvasPalette();
         if (warpRafRef.current === null) {
           drawFrame.current(0, null);
         }

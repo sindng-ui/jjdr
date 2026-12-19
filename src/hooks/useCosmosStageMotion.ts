@@ -10,19 +10,27 @@ export interface CosmosSignalSpec {
   id: string;
   phase: number;
   speed: number;
+  x0: number;
+  y0: number;
+  cx1: number;
+  cy1: number;
+  cx2: number;
+  cy2: number;
+  x3: number;
+  y3: number;
 }
 
 interface UseCosmosStageMotionParams {
   motionEnabled: boolean;
   activeProjectId: string;
   positions: Record<string, CosmosLayoutNode>;
-  hoveredCardKey: string | null;
+  hoveredCardKeyRef: React.RefObject<string | null>;
   signalSpecs: readonly CosmosSignalSpec[];
+  hasAnimatedBodies: boolean;
   stageRef: React.RefObject<HTMLDivElement | null>;
   trailSvgRef: React.RefObject<SVGSVGElement | null>;
   rippleLayerRef: React.RefObject<HTMLDivElement | null>;
   bodyElsRef: React.RefObject<Map<string, HTMLDivElement>>;
-  signalPathRefs: React.RefObject<Map<string, SVGPathElement>>;
   signalDotRefs: React.RefObject<Map<string, SVGCircleElement>>;
 }
 
@@ -39,22 +47,25 @@ export interface CosmosSvgArcOptions {
   durationMs: number;
 }
 
+const COMPACT_STAGE_WIDTH_PX = 720;
+
 /**
  * Encapsulates calm 60fps floating motion, project-switch bloom, click ripples,
  * and imperative 230ms/340ms SVG light trails for Zen Dispatch Cosmos.
- * Automatically pauses to 0-CPU when minimized, hidden, low-power, or reduced-motion.
+ * Automatically pauses to 0-CPU when minimized, hidden, low-power, reduced-motion,
+ * or 5-min AFK idle (`:root[data-jjdr-idle="true"]`).
  */
 export function useCosmosStageMotion({
   motionEnabled,
   activeProjectId,
   positions,
-  hoveredCardKey,
+  hoveredCardKeyRef,
   signalSpecs,
+  hasAnimatedBodies,
   stageRef,
   trailSvgRef,
   rippleLayerRef,
   bodyElsRef,
-  signalPathRefs,
   signalDotRefs,
 }: UseCosmosStageMotionParams) {
   const lowPower = useAppStore((s) => s.settings.low_power_animations ?? false);
@@ -68,14 +79,23 @@ export function useCosmosStageMotion({
   const [pageHidden, setPageHidden] = useState(() =>
     typeof document !== "undefined" ? document.hidden : false
   );
+  const [jjdrIdle, setJjdrIdle] = useState(() =>
+    typeof document !== "undefined"
+      ? document.documentElement.dataset.jjdrIdle === "true"
+      : false
+  );
+  const [compactStage, setCompactStage] = useState(false);
 
   const motionActive =
-    motionEnabled && !lowPower && !mainInBackground && !reducedMotion && !pageHidden;
+    motionEnabled &&
+    !lowPower &&
+    !mainInBackground &&
+    !reducedMotion &&
+    !pageHidden &&
+    !jjdrIdle;
 
   const positionsRef = useRef(positions);
   positionsRef.current = positions;
-  const hoveredRef = useRef(hoveredCardKey);
-  hoveredRef.current = hoveredCardKey;
   const signalSpecsRef = useRef(signalSpecs);
   signalSpecsRef.current = signalSpecs;
 
@@ -85,9 +105,6 @@ export function useCosmosStageMotion({
     order: Map<string, number>;
   } | null>(null);
   const stageSizeRef = useRef<{ w: number; h: number }>({ w: 800, h: 560 });
-  const pathLengthCacheRef = useRef<WeakMap<SVGPathElement, { d: string; len: number }>>(
-    new WeakMap()
-  );
   const animIdsRef = useRef<Set<number>>(new Set());
   const timerIdsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
@@ -99,6 +116,8 @@ export function useCosmosStageMotion({
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
         stageSizeRef.current = { w: r.width, h: r.height };
+        const nextCompact = r.width < COMPACT_STAGE_WIDTH_PX;
+        setCompactStage((prev) => (prev === nextCompact ? prev : nextCompact));
       }
     };
     sync();
@@ -107,16 +126,31 @@ export function useCosmosStageMotion({
     return () => ro.disconnect();
   }, [stageRef]);
 
+  // Observe prefers-reduced-motion, document.hidden, and :root[data-jjdr-idle] (5-min AFK)
   useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onMq = () => setReducedMotion(mq.matches);
-    mq.addEventListener?.("change", onMq);
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const onMq = () => setReducedMotion(Boolean(mq?.matches));
+    mq?.addEventListener?.("change", onMq);
+
     const onVis = () => setPageHidden(document.hidden);
     document.addEventListener("visibilitychange", onVis);
+
+    const syncIdle = () => {
+      const next = document.documentElement.dataset.jjdrIdle === "true";
+      setJjdrIdle((prev) => (prev === next ? prev : next));
+    };
+    syncIdle();
+    const mo = new MutationObserver(syncIdle);
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-jjdr-idle"],
+    });
+
     return () => {
-      mq.removeEventListener?.("change", onMq);
+      mq?.removeEventListener?.("change", onMq);
       document.removeEventListener("visibilitychange", onVis);
+      mo.disconnect();
     };
   }, []);
 
@@ -179,6 +213,8 @@ export function useCosmosStageMotion({
       const dot = document.createElementNS(ns, "circle");
       dot.setAttribute("r", String(opts.strokeWidth + 1.2));
       dot.setAttribute("fill", opts.color);
+      dot.setAttribute("cx", x1.toFixed(1));
+      dot.setAttribute("cy", y1.toFixed(1));
       svg.appendChild(dot);
 
       const len = path.getTotalLength();
@@ -189,9 +225,11 @@ export function useCosmosStageMotion({
         animIdsRef.current.delete(curId);
         const p = Math.min(1, (now - start) / opts.durationMs);
         const eased = 1 - Math.pow(1 - p, 3);
-        const pt = path.getPointAtLength(eased * len);
-        dot.setAttribute("cx", pt.x.toFixed(1));
-        dot.setAttribute("cy", pt.y.toFixed(1));
+        const inv = 1 - eased;
+        const px = inv * inv * x1 + 2 * inv * eased * mx + eased * eased * x2;
+        const py = inv * inv * y1 + 2 * inv * eased * my + eased * eased * y2;
+        dot.setAttribute("cx", px.toFixed(1));
+        dot.setAttribute("cy", py.toFixed(1));
         const tailLen = Math.min(len * 0.38, eased * len);
         path.setAttribute(
           "stroke-dasharray",
@@ -218,9 +256,9 @@ export function useCosmosStageMotion({
     [motionActive, trailSvgRef]
   );
 
-  // Calm 60fps floating + bloom + signal-dot loop (0-CPU when !motionActive)
+  // Calm 60fps floating + bloom + O(1) pure-JS bezier signal-dot loop (0-CPU when paused/empty)
   useEffect(() => {
-    if (!motionActive) {
+    if (!motionActive || !hasAnimatedBodies) {
       for (const el of bodyElsRef.current.values()) {
         el.style.transform = "";
       }
@@ -232,7 +270,7 @@ export function useCosmosStageMotion({
       const t = now * 0.001;
       const { w: stageW, h: stageH } = stageSizeRef.current;
       const posMap = positionsRef.current;
-      const hovered = hoveredRef.current;
+      const hovered = hoveredCardKeyRef.current;
       const bloom = bloomRef.current;
       let bloomStillRunning = false;
 
@@ -262,7 +300,7 @@ export function useCosmosStageMotion({
         if (hovered === cardKey) {
           el.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(
             1
-          )}px, 0) scale(${(scale * 1.05).toFixed(3)})`;
+          )}px, 0) scale(${(scale * 1.04).toFixed(3)})`;
         } else {
           const ampX = b.ring === 0 ? 2.2 : 2.6;
           const ampY = b.ring === 0 ? 2.4 : 2.8;
@@ -277,23 +315,24 @@ export function useCosmosStageMotion({
       if (bloom && !bloomStillRunning) bloomRef.current = null;
 
       for (const spec of signalSpecsRef.current) {
-        const pathEl = signalPathRefs.current.get(spec.id);
         const dotEl = signalDotRefs.current.get(spec.id);
-        if (!pathEl || !dotEl) continue;
-        const dAttr = pathEl.getAttribute("d") || "";
-        const cached = pathLengthCacheRef.current.get(pathEl);
-        let totalLen: number;
-        if (cached && cached.d === dAttr) {
-          totalLen = cached.len;
-        } else {
-          totalLen = pathEl.getTotalLength();
-          pathLengthCacheRef.current.set(pathEl, { d: dAttr, len: totalLen });
-        }
-        if (totalLen <= 0) continue;
-        const prog = (t * spec.speed + spec.phase) % 1;
-        const pt = pathEl.getPointAtLength(prog * totalLen);
-        dotEl.setAttribute("cx", pt.x.toFixed(1));
-        dotEl.setAttribute("cy", pt.y.toFixed(1));
+        if (!dotEl) continue;
+        const u = (t * spec.speed + spec.phase) % 1;
+        const inv = 1 - u;
+        const inv2 = inv * inv;
+        const u2 = u * u;
+        const px =
+          inv2 * inv * spec.x0 +
+          3 * inv2 * u * spec.cx1 +
+          3 * inv * u2 * spec.cx2 +
+          u2 * u * spec.x3;
+        const py =
+          inv2 * inv * spec.y0 +
+          3 * inv2 * u * spec.cy1 +
+          3 * inv * u2 * spec.cy2 +
+          u2 * u * spec.y3;
+        dotEl.setAttribute("cx", px.toFixed(1));
+        dotEl.setAttribute("cy", py.toFixed(1));
       }
 
       rafId = requestAnimationFrame(tick);
@@ -303,12 +342,12 @@ export function useCosmosStageMotion({
     return () => cancelAnimationFrame(rafId);
   }, [
     motionActive,
+    hasAnimatedBodies,
     activeProjectId,
-    stageRef,
+    hoveredCardKeyRef,
     bodyElsRef,
-    signalPathRefs,
     signalDotRefs,
   ]);
 
-  return { motionActive, startBloom, spawnRipple, animateSvgArc };
+  return { motionActive, compactStage, startBloom, spawnRipple, animateSvgArc };
 }

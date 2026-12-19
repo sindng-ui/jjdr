@@ -125,7 +125,10 @@ export function handleGlobalEscapeKey(
       );
       target.blur();
       requestAnimationFrame(() => {
-        useUiStore.getState().requestTerminalFocus();
+        const latestUi = useUiStore.getState();
+        if (latestUi.terminalDrawerOpen || latestUi.attachedAddress) {
+          latestUi.requestTerminalFocus();
+        }
       });
       return true;
     }
@@ -182,6 +185,10 @@ export function handleGlobalEscapeKey(
   }
   if (!inXterm && ui.viewMode === "zen" && ui.zenModeTab === "dispatch") {
     e.preventDefault();
+    if (ui.zenHiringState) {
+      ui.setZenHiringState(null);
+      return true;
+    }
     if (ui.zenHiredSolo) {
       ui.clearZenHiredSolo();
       ui.closeTerminalDrawer();

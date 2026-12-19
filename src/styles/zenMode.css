@@ -444,13 +444,17 @@
 
 .zen-dispatch-hover-action {
   opacity: 0;
-  transition: opacity 140ms ease;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity 140ms ease, transform 140ms ease;
 }
 
 .zen-dispatch-planet-anchor:hover .zen-dispatch-hover-action,
 .zen-dispatch-planet-anchor[data-active="true"] .zen-dispatch-hover-action,
 .zen-dispatch-planet-anchor:focus-within .zen-dispatch-hover-action {
   opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 
 .zen-dispatch-pr-num {

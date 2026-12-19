@@ -10,8 +10,9 @@ Zen(놈팽이) 모드(`Ctrl+3`) Inbox 결재, Dispatch 일꾼 소환/배치, 몬
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/hooks/useZenDispatchShortcuts.ts` | Zen Dispatch 1-Screen 전용 키보드(Solo `Enter` 확정, 입력창/XTerm 외부 노클릭 `0-9`/`#` PR 다이얼러, `hasBlockingModalOpen` 가드) 및 전역 논스(`zenSkipNonce`/`zenPrevNonce`/`zenApproveNonce`) 바인딩 훅 | `useZenDispatchShortcuts` |
-| `src/hooks/useCosmosStageMotion.ts` | Zen Dispatch 우주 스위치보드 전용 60fps 고요한 부유·개화·원거리 신호 점 rAF, 클릭 파동, 230ms/340ms 교차·출동 SVG 빛 궤적 훅 (BG·저전력·`reduced-motion`·숨김 시 0-CPU 정지) | `useCosmosStageMotion`, `CosmosSignalSpec`, `CosmosSvgArcOptions` |
+| `src/hooks/useZenDispatchShortcuts.ts` | Zen Dispatch 1-Screen 전용 키보드(Solo `Enter` 확정, 입력창/XTerm 외부 노클릭 `0-9`/`#` PR 다이얼러, `isComposing`/`e.repeat`/`hasBlockingModalOpen` 가드) 및 전역 논스(`zenSkipNonce`/`zenPrevNonce`/`zenApproveNonce`) 바인딩 훅 | `useZenDispatchShortcuts` |
+| `src/hooks/useZenDispatchActions.ts` | Zen Dispatch 워크트리/노드/Solo 액션 콜백 훅 (`AI 깨우기`, `⚡` 리뷰 지적 반영 Quick Dispatch, 편집/Diff/정리) | `useZenDispatchActions` |
+| `src/hooks/useCosmosStageMotion.ts` | Zen Dispatch 우주 스위치보드 전용 60fps 고요한 부유·개화·순수 JS 3차 베지어 신호 점 rAF, 클릭 파동, 230ms/340ms 교차·출동 SVG 빛 궤적 및 좁은 폭(`compactStage`) 감지 훅 (BG·5분 AFK `data-jjdr-idle`·저전력·`reduced-motion`·숨김·빈 스테이지 시 0-CPU 정지) | `useCosmosStageMotion`, `CosmosSignalSpec`, `CosmosSvgArcOptions` |
 | `src/hooks/useZenDispatchMonitor.ts` | Zen Dispatch 출동 감지 전용 훅 (`watchedAddrs` `useShallow` 원자적 터미널/프리뷰 구독, 실제 사용자 프롬프트 입력·전송 게이트 + Folder Trust/권한 감지 + 승인 3초 쿨다운 + `working` 650ms 지속 확인) | `useZenDispatchMonitor` |
 | `src/hooks/useZenInboxShortcuts.ts` | `ZenModeView` 분리 Inbox 단축키(`Ctrl+N`/`Ctrl+Arrow`/`Ctrl+Enter`)·Running 세션 Peek 순환·Reviews 열람 중 신규 태스크 Edge-Triggered 자동 복귀 훅 | `useZenInboxShortcuts` |
 | `src/hooks/useZenChillBackdrop.ts` | Zen All Clear 배경 설정·`Pure View` 토글·커스텀 사진 갱신 버전(`photoVersion`) 상태 관리 전용 훅 | `useZenChillBackdrop` |
@@ -67,11 +68,11 @@ Zen(놈팽이) 모드(`Ctrl+3`) Inbox 결재, Dispatch 일꾼 소환/배치, 몬
 | `src/components/zen/ZenDispatchView.tsx` | Zen 「Dispatch」 1-Screen 우주 스위치보드 오케스트레이터 (`computeDispatchLanesSig` `WeakMap`·`teamEnabled` 조건부 PR/리뷰 구독, `rapidFire` 연속배정, `playZenWarpSfx`, 노클릭 PR 숫자 다이얼러, `ZenHiringStage`·Solo `HIRED!`·0프로젝트 빈 상태 보존) | `ZenDispatchView` |
 | `src/components/zen/ZenDispatchCosmosStage.tsx` | Zen Dispatch 1-Screen 차분한 우주 스위치보드 메인 스테이지 (Active 1프로젝트 중앙 코어 + 3중 궤도 + 아래로 볼록(∪) 지평선 + 300ms 프로젝트 전환·340ms 출동 빛 궤적 통합, `React.memo`) | `ZenDispatchCosmosStage`, `CosmosDispatchTrailEvent` |
 | `src/components/zen/ZenDispatchCosmosCanvas.tsx` | Zen Dispatch Zero-Blur `<canvas>` 배경(저대비 별점·흐름선·코로나, `ResizeObserver`/테마 동기화, 평소 0-CPU + 프로젝트 전환 시 300ms 단발성 방사형 스트릭 & 충격파 링, `React.memo`) | `ZenDispatchCosmosCanvas`, `CosmosWarpEvent` |
-| `src/components/zen/ZenDispatchCosmosSvgLayer.tsx` | Zen Dispatch Layer 1 SVG (아래로 볼록(∪) 시공간 지평선·깊이 등고선·3중 궤도·원거리 점선 필라멘트 & 신호 점·Active 곡선 연결선, `React.memo`) | `ZenDispatchCosmosSvgLayer` |
+| `src/components/zen/ZenDispatchCosmosSvgLayer.tsx` | Zen Dispatch Layer 1 SVG (아래로 볼록(∪) 시공간 지평선·깊이 등고선·3중 궤도·원거리 점선 필라멘트 & 3차 베지어 신호 점·Active 곡선 연결선, `React.memo`) | `ZenDispatchCosmosSvgLayer`, `computeCollapsedFilamentCurve` |
 | `src/components/zen/ZenDispatchPlanetNode.tsx` | Zen Dispatch Active 워크트리 가로 알약 노드 (`#PR` 특대 번호판, 4코너 락온 레티클, 호버 `⚡` 리뷰 지적 반영·`AI 깨우기`·편집·Diff·`MERGED` 정리, `DISPATCHED!` 스탬프, `React.memo`) | `ZenDispatchPlanetNode`, `getCosmosPrTone`, `CosmosPrTone` |
 | `src/components/zen/ZenDispatchHorizonDock.tsx` | Zen Dispatch 지평선 하단 `다른 프로젝트 (N)` 칩 & 외부 프로젝트 허브 디스크 아크(저장소 SVG+이중 회전 궤도 링+미니 `#PR` 1클릭 직행 버튼, 4개 초과 `◀/▶`·휠 페이지네이션, `React.memo`) | `ZenDispatchHorizonDock`, `RepoFolderIcon` |
 | `src/components/zen/ZenDispatchCosmosBars.tsx` | Zen Dispatch 상단 초슬림 컨트롤 바(`재배치`·`부유`·`연속배정`·`새 워크트리`) 및 하단 플로팅 검색·필터 독(`[data-jjdr-dispatch-search="true"]`·`jjdr:dispatch-search-close` 호환·`전체`/`PR만`/`수정요청`/`AI대기`/`작업중`, `React.memo`) | `ZenDispatchCosmosTopBar`, `ZenDispatchCosmosSearchDock` |
-| `src/components/zen/ZenDispatchSoloReveal.tsx` | Zen Dispatch 신규 워크트리 고용 직후 Solo 영입 확인 카드 래퍼 (`HIRED!` 스탬프 + `Dispatch로 돌아가기`, `resolveSoloHiredWorker` 헬퍼, `React.memo`) | `ZenDispatchSoloReveal`, `resolveSoloHiredWorker` |
+| `src/components/zen/ZenDispatchSoloReveal.tsx` | Zen Dispatch 신규 워크트리 고용 직후 Solo 영입 확인 카드 래퍼 (`HIRED!` 스탬프 + `Dispatch로 돌아가기`, `resolveSoloHiredWorker` 헬퍼) 및 0프로젝트 빈 상태 카드(`ZenDispatchEmptyProjects`, `React.memo`) | `ZenDispatchSoloReveal`, `ZenDispatchEmptyProjects`, `resolveSoloHiredWorker` |
 | `src/components/zen/ZenDispatchPicker.tsx` | Zen 「Dispatch」 0프로젝트 빈 상태 안내(`ZenProjectPicker`) · `ZenHiringStage`(소환 포털/실루엣 몬스터 대기 연출) · 레거시 피커 (`React.memo`, Zero-Blur) | `ZenProjectPicker`, `ZenActionPicker`, `ZenHiringStage`, `ZenNoWorkersNotice` |
 | `src/components/zen/ZenWorkerCard.tsx` | Zen Dispatch Solo 신규 고용 일꾼 캐릭터 시트 카드 (`NEW RECRUIT`/`HIRED WORKER` 배너, 몬스터 아바타·이름·직함, 준비도/MERGED/미션 배지, 인라인 별칭 편집, 수정 파일 칩, Diff, Dismiss) | `ZenWorkerCard` |
 | `src/components/zen/ZenTactileControl.tsx` | Zen 모드 Inbox 우측 물리 컨트롤(영문 툴팁): 아케이드 빨간 볼 레버(`holo_stamp`) 및 `<ZenDeskStampControl />`(`desk_stamp`) 위임 | `ZenTactileControl` |

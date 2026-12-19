@@ -19,6 +19,7 @@ import {
   MAX_VISIBLE_COSMOS_NODES,
   paginateCollapsedProjects,
   pickInitialCosmosProjectId,
+  scoreCosmosQueryMatch,
 } from "./zenDispatchCosmos";
 
 function makeProject(id: string, name: string, color = "#7c8cf8"): ProjectConfig {
@@ -449,5 +450,188 @@ describe("zenDispatchCosmos", () => {
     expect(pickInitialCosmosProjectId(clusters, "p3", "p1")).toBe("p3");
     expect(pickInitialCosmosProjectId(clusters, null, "p1")).toBe("p1");
     expect(pickInitialCosmosProjectId(clusters, null, "missing")).toBe("p2");
+  });
+
+  it("prevents cross-repo PR number collisions and ignores mission PR numbers on ROOT worktrees", () => {
+    const pFrontend = makeProject("p-fe", "frontend-app");
+    const pBackend = makeProject("p-be", "backend-api");
+    const feOpenPr42: MyAuthoredOpenPr = {
+      repo_url: "https://github.com/org/frontend-app",
+      project_ids: ["p-fe"],
+      pr_number: 42,
+      pr_url: "https://github.com/org/frontend-app/pull/42",
+      pr_title: "Frontend PR 42",
+      head_branch: "feat/fe-42",
+      author_id: "me",
+      updated_ms: 50_000,
+    };
+    // Project B ALSO has PR #42 with changes_requested
+    const beReview42 = makeAuthoredReview(
+      "https://github.com/org/backend-api",
+      42,
+      "fix/be-42",
+      [{ reviewer: "kim", status: "changes_requested" }]
+    );
+
+    const clusters = enrichDispatchWorkersWithPr(
+      [
+        {
+          project: pFrontend,
+          cells: [
+            makeCell(pFrontend, "/repos/frontend-app", "main", { isMain: true }),
+            makeCell(pFrontend, "/repos/frontend-wt-42", "feat/fe-42"),
+          ],
+        },
+        {
+          project: pBackend,
+          cells: [makeCell(pBackend, "/repos/backend-wt-42", "fix/be-42")],
+        },
+      ],
+      {
+        myOpenPrs: [feOpenPr42],
+        myOpenPrByProjectBranch: { "p-fe::feat/fe-42": feOpenPr42 },
+        authoredReviewsByPr: { 42: [beReview42] },
+        authoredReviewsByBranch: { "fix/be-42": [beReview42] },
+        autoMissionByWorktree: {
+          "/repos/frontend-app": {
+            kind: "dev",
+            prNumber: 999,
+            prUrl: "https://github.com/org/frontend-app/pull/999",
+            source: "preview",
+            updatedAt: 50_000,
+          },
+        },
+      }
+    );
+
+    const feRoot = clusters[0].nodes.find((n) => n.worker.worktree.is_main);
+    expect(feRoot?.prNumber).toBeNull();
+
+    const fe42 = clusters[0].nodes.find((n) => n.worker.worktree.branch === "feat/fe-42");
+    expect(fe42?.prNumber).toBe(42);
+    expect(fe42?.authoredReview).toBeNull();
+    expect(fe42?.reviewStatus).toBe("open");
+    expect(fe42?.prUrl).toBe("https://github.com/org/frontend-app/pull/42");
+
+    const be42 = clusters[1].nodes.find((n) => n.worker.worktree.branch === "fix/be-42");
+    expect(be42?.prNumber).toBe(42);
+    expect(be42?.reviewStatus).toBe("changes_requested");
+    expect(be42?.primaryReviewer).toBe("kim");
+  });
+
+  it("matches authored reviews via matchedOpenPr repo_url even when local folder name differs", () => {
+    const localProj: ProjectConfig = {
+      ...makeProject("p-custom", "my-local-alias"),
+      repo_path: "/repos/custom-checkout-dir",
+    };
+    const openPr: MyAuthoredOpenPr = {
+      repo_url: "https://github.com/org/real-remote-repo",
+      project_ids: ["p-custom"],
+      pr_number: 88,
+      pr_url: "https://github.com/org/real-remote-repo/pull/88",
+      pr_title: "Remote Repo PR",
+      head_branch: "feat/remote",
+      author_id: "me",
+      updated_ms: 60_000,
+    };
+    const rev88 = makeAuthoredReview(
+      "https://github.com/org/real-remote-repo",
+      88,
+      "feat/remote",
+      [{ reviewer: "han", status: "commented" }]
+    );
+
+    const [cluster] = enrichDispatchWorkersWithPr(
+      [{ project: localProj, cells: [makeCell(localProj, "/repos/wt-88", "feat/remote")] }],
+      {
+        myOpenPrs: [openPr],
+        myOpenPrByProjectBranch: { "p-custom::feat/remote": openPr },
+        authoredReviewsByPr: { 88: [rev88] },
+      }
+    );
+
+    expect(cluster.nodes[0].reviewStatus).toBe("commented");
+    expect(cluster.nodes[0].primaryReviewer).toBe("han");
+  });
+
+  it("avoids premature cross-project auto-warp on ambiguous single digits and ignores bare '@'", () => {
+    const p1 = makeProject("p1", "active");
+    const p2 = makeProject("p2", "service-a");
+    const p3 = makeProject("p3", "service-b");
+    const pr1204: MyAuthoredOpenPr = {
+      repo_url: "https://github.com/org/service-a",
+      project_ids: ["p2"],
+      pr_number: 1204,
+      pr_url: "https://github.com/org/service-a/pull/1204",
+      pr_title: "Fix lock",
+      head_branch: "fix/lock",
+      author_id: "me",
+      updated_ms: 10_000,
+    };
+    const pr15: MyAuthoredOpenPr = {
+      repo_url: "https://github.com/org/service-b",
+      project_ids: ["p3"],
+      pr_number: 15,
+      pr_url: "https://github.com/org/service-b/pull/15",
+      pr_title: "Update docs",
+      head_branch: "docs/update",
+      author_id: "me",
+      updated_ms: 10_000,
+    };
+    const rev15 = makeAuthoredReview(
+      "https://github.com/org/service-b",
+      15,
+      "docs/update",
+      [{ reviewer: "park", status: "commented" }]
+    );
+
+    const clusters = enrichDispatchWorkersWithPr(
+      [
+        { project: p1, cells: [makeCell(p1, "/repos/p1-wt", "feat/home")] },
+        { project: p2, cells: [makeCell(p2, "/repos/p2-wt", "fix/lock")] },
+        { project: p3, cells: [makeCell(p3, "/repos/p3-wt", "docs/update")] },
+      ],
+      {
+        myOpenPrs: [pr1204, pr15],
+        myOpenPrByProjectBranch: {
+          "p2::fix/lock": pr1204,
+          "p3::docs/update": pr15,
+        },
+        authoredReviewsByPr: { 15: [rev15] },
+      }
+    );
+
+    // Typing just "1" matches both #1204 and #15 across collapsed projects -> do NOT auto-warp yet
+    const singleDigit = findCrossProjectWarpMatch(clusters, "p1", "1", "all", false);
+    expect(singleDigit?.isCrossProject).toBe(true);
+    expect(singleDigit?.crossMatchCount).toBe(2);
+    expect(singleDigit?.shouldAutoWarp).toBe(false);
+
+    // Completing "1204" is an exact >=2-digit PR match -> auto-warp immediately
+    const exactMatch = findCrossProjectWarpMatch(clusters, "p1", "1204", "all", false);
+    expect(exactMatch?.projectId).toBe("p2");
+    expect(exactMatch?.exactPr).toBe(true);
+    expect(exactMatch?.shouldAutoWarp).toBe(true);
+
+    // Bare "@" must NOT match reviewed nodes
+    const reviewedNode = clusters[2].nodes[0];
+    expect(scoreCosmosQueryMatch(reviewedNode, "@").matched).toBe(false);
+    expect(scoreCosmosQueryMatch(reviewedNode, "@park").matched).toBe(true);
+  });
+
+  it("keeps horizontal layout bounds symmetric inside 15..85%", () => {
+    const p1 = makeProject("p1", "jjdr");
+    const cells = Array.from({ length: 14 }, (_, i) =>
+      makeCell(p1, `/repos/jjdr-wt-${i}`, `feat/sym-${i}`, { hasAi: true })
+    );
+    const [cluster] = enrichDispatchWorkersWithPr([{ project: p1, cells }]);
+    const layout = computeCosmosLayout(cluster.nodes, "p1", 2026);
+    for (const node of layout.visibleNodes) {
+      const pos = layout.positions[node.cardKey];
+      expect(pos.x).toBeGreaterThanOrEqual(15);
+      expect(pos.x).toBeLessThanOrEqual(85);
+      expect(pos.y).toBeGreaterThanOrEqual(12);
+      expect(pos.y).toBeLessThanOrEqual(64);
+    }
   });
 });
