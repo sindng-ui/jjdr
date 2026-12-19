@@ -47,6 +47,7 @@ export const ZenDispatchCosmosCanvas = React.memo(
   }: ZenDispatchCosmosCanvasProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const warpRafRef = useRef<number | null>(null);
+    const lastHandledWarpIdRef = useRef<number>(0);
     const activeColorRef = useRef(activeColor);
     activeColorRef.current = activeColor;
     const sizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -212,10 +213,9 @@ export const ZenDispatchCosmosCanvas = React.memo(
       const parent = canvas?.parentElement;
       if (!parent) return;
 
-      const syncSizeAndDraw = () => {
-        const rect = parent.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          sizeRef.current = { w: rect.width, h: rect.height };
+      const syncSizeAndDraw = (width: number, height: number) => {
+        if (width > 0 && height > 0) {
+          sizeRef.current = { w: width, h: height };
           if (warpRafRef.current === null) {
             drawFrame.current(0, null);
           }
@@ -223,9 +223,13 @@ export const ZenDispatchCosmosCanvas = React.memo(
       };
 
       paletteRef.current = readCosmosCanvasPalette();
-      syncSizeAndDraw();
+      const initialRect = parent.getBoundingClientRect();
+      syncSizeAndDraw(initialRect.width, initialRect.height);
 
-      const ro = new ResizeObserver(syncSizeAndDraw);
+      const ro = new ResizeObserver((entries) => {
+        const cr = entries[0]?.contentRect;
+        if (cr) syncSizeAndDraw(cr.width, cr.height);
+      });
       ro.observe(parent);
 
       const mo = new MutationObserver(() => {
@@ -245,16 +249,23 @@ export const ZenDispatchCosmosCanvas = React.memo(
       };
     }, []);
 
-    // Single-shot 300ms warp animation on project transition, then returns to 0-CPU idle
+    // Single-shot 300ms warp animation on project transition (deduped by id so
+    // window focus restore / AFK resume / motion toggle never replay stale warps)
     useEffect(() => {
       if (warpRafRef.current !== null) {
         cancelAnimationFrame(warpRafRef.current);
         warpRafRef.current = null;
       }
       if (!warpEvent || !motionActive) {
+        if (warpEvent) lastHandledWarpIdRef.current = warpEvent.id;
         drawFrame.current(0, null);
         return;
       }
+      if (lastHandledWarpIdRef.current === warpEvent.id) {
+        drawFrame.current(0, null);
+        return;
+      }
+      lastHandledWarpIdRef.current = warpEvent.id;
 
       const startMs = performance.now();
       const color = warpEvent.color;

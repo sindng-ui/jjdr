@@ -634,4 +634,83 @@ describe("zenDispatchCosmos", () => {
       expect(pos.y).toBeLessThanOrEqual(64);
     }
   });
+
+  it("rejects reviews from a different GitHub org sharing the same leaf repo name when expectedRepoUrl is known", () => {
+    const proj = makeProject("p-org-a", "service");
+    const openPrOrgA: MyAuthoredOpenPr = {
+      repo_url: "https://github.com/org-a/service",
+      project_ids: ["p-org-a"],
+      pr_number: 77,
+      pr_url: "https://github.com/org-a/service/pull/77",
+      pr_title: "Org A feature",
+      head_branch: "feat/shared-name",
+      author_id: "me",
+      updated_ms: 50_000,
+    };
+    const foreignReviewOrgB = makeAuthoredReview(
+      "https://github.com/org-b/service",
+      77,
+      "feat/shared-name",
+      [{ reviewer: "stranger", status: "changes_requested" }]
+    );
+
+    const [cluster] = enrichDispatchWorkersWithPr(
+      [
+        {
+          project: proj,
+          cells: [makeCell(proj, "/repos/service-wt-77", "feat/shared-name")],
+        },
+      ],
+      {
+        myOpenPrs: [openPrOrgA],
+        myOpenPrByProjectBranch: { "p-org-a::feat/shared-name": openPrOrgA },
+        authoredReviewsByPr: { 77: [foreignReviewOrgB] },
+        authoredReviewsByBranch: { "feat/shared-name": [foreignReviewOrgB] },
+      }
+    );
+
+    expect(cluster.nodes[0].prNumber).toBe(77);
+    expect(cluster.nodes[0].authoredReview).toBeNull();
+    expect(cluster.nodes[0].reviewStatus).toBe("open");
+  });
+
+  it("finds and promotes overflow (>14) worktrees into visible layout when searched by branch name", () => {
+    const p1 = makeProject("p1", "jjdr");
+    const cells = Array.from({ length: 18 }, (_, i) =>
+      makeCell(
+        p1,
+        `/repos/jjdr-wt-${i}`,
+        i === 16 ? "feat/hidden-payment-flow" : `feat/slot-${String(i).padStart(2, "0")}`,
+        { hasAi: i < 14 }
+      )
+    );
+    const [cluster] = enrichDispatchWorkersWithPr([{ project: p1, cells }]);
+    expect(cluster.nodes.length).toBe(18);
+
+    // Confirm hidden node sits beyond the 14-node cap by default
+    const baseLayout = computeCosmosLayout(cluster.nodes, "p1", 2026, null);
+    expect(baseLayout.visibleNodes.length).toBe(MAX_VISIBLE_COSMOS_NODES);
+    expect(baseLayout.overflowCount).toBe(4);
+    expect(
+      baseLayout.visibleNodes.some(
+        (n) => n.worker.worktree.branch === "feat/hidden-payment-flow"
+      )
+    ).toBe(false);
+
+    // Search across full filteredActiveNodes (as ZenDispatchCosmosStage does) -> promote pinned key
+    let bestKey: string | null = null;
+    let bestScore = -1;
+    for (const node of cluster.nodes) {
+      const res = scoreCosmosQueryMatch(node, "payment");
+      if (res.matched && res.score > bestScore) {
+        bestScore = res.score;
+        bestKey = node.cardKey;
+      }
+    }
+    expect(bestKey).not.toBeNull();
+
+    const pinnedLayout = computeCosmosLayout(cluster.nodes, "p1", 2026, bestKey);
+    expect(pinnedLayout.visibleNodes.some((n) => n.cardKey === bestKey)).toBe(true);
+    expect(pinnedLayout.positions[bestKey!]).toBeDefined();
+  });
 });

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback } from "react";
 import {
   COSMOS_ACTIVE_CENTER,
   type CosmosLayoutNode,
@@ -37,6 +37,30 @@ interface ZenDispatchCosmosSvgLayerProps {
   motionActive: boolean;
   registerSignalDot: (projectId: string, el: SVGCircleElement | null) => void;
 }
+
+const CollapsedSignalDot = React.memo(function CollapsedSignalDot({
+  projectId,
+  cx,
+  cy,
+  fill,
+  registerSignalDot,
+}: {
+  projectId: string;
+  cx: number;
+  cy: number;
+  fill: string;
+  registerSignalDot: (projectId: string, el: SVGCircleElement | null) => void;
+}) {
+  const handleRef = useCallback(
+    (el: SVGCircleElement | null) => {
+      registerSignalDot(projectId, el);
+    },
+    [projectId, registerSignalDot]
+  );
+  return (
+    <circle ref={handleRef} cx={cx} cy={cy} r="3" fill={fill} opacity="0.78" />
+  );
+});
 
 /**
  * Layer 1 SVG for Zen Dispatch Cosmos:
@@ -204,13 +228,12 @@ export const ZenDispatchCosmosSvgLayer = React.memo(
                 strokeDasharray={isHov ? "4 4" : "2 7"}
               />
               {hasSig && motionActive && (
-                <circle
-                  ref={(el) => registerSignalDot(c.project.id, el)}
+                <CollapsedSignalDot
+                  projectId={c.project.id}
                   cx={curve.x0}
                   cy={curve.y0}
-                  r="3"
                   fill={c.hasUrgentReview ? "var(--action-fg)" : "var(--warn-fg)"}
-                  opacity="0.78"
+                  registerSignalDot={registerSignalDot}
                 />
               )}
             </g>

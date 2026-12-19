@@ -49,6 +49,10 @@ export function useZenDispatchShortcuts({
   const prevSkipNonceRef = useRef(zenSkipNonce);
   const prevPrevNonceRef = useRef(zenPrevNonce);
   const prevApproveNonceRef = useRef(zenApproveNonce);
+  const onConfirmHireRef = useRef(onConfirmHire);
+  onConfirmHireRef.current = onConfirmHire;
+  const onDialSearchCharRef = useRef(onDialSearchChar);
+  onDialSearchCharRef.current = onDialSearchChar;
 
   // Enter key confirms HIRED! during solo reveal
   useEffect(() => {
@@ -60,11 +64,11 @@ export function useZenDispatchShortcuts({
       if (isEditableOrTerminalTarget(target)) return;
       if (hasBlockingModalOpen(useUiStore.getState())) return;
       e.preventDefault();
-      onConfirmHire();
+      onConfirmHireRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isAwaitingHireConfirm, onConfirmHire]);
+  }, [isAwaitingHireConfirm]);
 
   // No-click PR number dialer (`0-9` or `#` outside inputs/xterm)
   useEffect(() => {
@@ -77,11 +81,11 @@ export function useZenDispatchShortcuts({
       if (isEditableOrTerminalTarget(target)) return;
       if (hasBlockingModalOpen(useUiStore.getState())) return;
       e.preventDefault();
-      onDialSearchChar(e.key);
+      onDialSearchCharRef.current(e.key);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasHiringState, isAwaitingHireConfirm, isSolo, onDialSearchChar]);
+  }, [hasHiringState, isAwaitingHireConfirm, isSolo]);
 
   // React to global Ctrl+N / Ctrl+Right (next), Ctrl+Left (prev), Ctrl+Enter (confirm hire or wake AI)
   useEffect(() => {

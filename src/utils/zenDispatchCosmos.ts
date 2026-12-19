@@ -140,8 +140,8 @@ function repoMatchesProject(
   const candidateKey = extractRepoKeyFromUrl(repoUrl);
   if (expectedRepoUrl) {
     const expectedKey = extractRepoKeyFromUrl(expectedRepoUrl);
-    if (expectedKey && candidateKey && expectedKey === candidateKey) {
-      return true;
+    if (expectedKey && candidateKey) {
+      return expectedKey === candidateKey;
     }
   }
   const leaf = candidateKey.split("/").pop() ?? "";

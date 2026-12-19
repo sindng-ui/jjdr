@@ -108,20 +108,23 @@ export function useCosmosStageMotion({
   const animIdsRef = useRef<Set<number>>(new Set());
   const timerIdsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
-  // Cache stage dimensions via ResizeObserver so 60fps rAF never triggers layout reflow
+  // Cache stage dimensions via ResizeObserver contentRect so 60fps rAF & resizes perform 0 reflows
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const sync = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        stageSizeRef.current = { w: r.width, h: r.height };
-        const nextCompact = r.width < COMPACT_STAGE_WIDTH_PX;
+    const applySize = (width: number, height: number) => {
+      if (width > 0 && height > 0) {
+        stageSizeRef.current = { w: width, h: height };
+        const nextCompact = width < COMPACT_STAGE_WIDTH_PX;
         setCompactStage((prev) => (prev === nextCompact ? prev : nextCompact));
       }
     };
-    sync();
-    const ro = new ResizeObserver(sync);
+    const initialRect = el.getBoundingClientRect();
+    applySize(initialRect.width, initialRect.height);
+    const ro = new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr) applySize(cr.width, cr.height);
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [stageRef]);
@@ -266,6 +269,7 @@ export function useCosmosStageMotion({
     }
 
     let rafId = 0;
+    const lastTransformByEl = new WeakMap<HTMLElement, string>();
     const tick = (now: number) => {
       const t = now * 0.001;
       const { w: stageW, h: stageH } = stageSizeRef.current;
@@ -297,8 +301,9 @@ export function useCosmosStageMotion({
           }
         }
 
+        let nextTransform: string;
         if (hovered === cardKey) {
-          el.style.transform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(
+          nextTransform = `translate3d(${bx.toFixed(1)}px, ${by.toFixed(
             1
           )}px, 0) scale(${(scale * 1.04).toFixed(3)})`;
         } else {
@@ -306,9 +311,13 @@ export function useCosmosStageMotion({
           const ampY = b.ring === 0 ? 2.4 : 2.8;
           const fx = Math.sin(t * b.speed + b.phase) * ampX;
           const fy = Math.cos(t * b.speed * 0.85 + b.phase * 1.2) * ampY;
-          el.style.transform = `translate3d(${(bx + fx).toFixed(2)}px, ${(
+          nextTransform = `translate3d(${(bx + fx).toFixed(2)}px, ${(
             by + fy
           ).toFixed(2)}px, 0) scale(${scale.toFixed(3)})`;
+        }
+        if (lastTransformByEl.get(el) !== nextTransform) {
+          lastTransformByEl.set(el, nextTransform);
+          el.style.transform = nextTransform;
         }
       }
 

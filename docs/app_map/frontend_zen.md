@@ -10,10 +10,11 @@ Zen(놈팽이) 모드(`Ctrl+3`) Inbox 결재, Dispatch 일꾼 소환/배치, 몬
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `src/hooks/useZenDispatchShortcuts.ts` | Zen Dispatch 1-Screen 전용 키보드(Solo `Enter` 확정, 입력창/XTerm 외부 노클릭 `0-9`/`#` PR 다이얼러, `isComposing`/`e.repeat`/`hasBlockingModalOpen` 가드) 및 전역 논스(`zenSkipNonce`/`zenPrevNonce`/`zenApproveNonce`) 바인딩 훅 | `useZenDispatchShortcuts` |
-| `src/hooks/useZenDispatchActions.ts` | Zen Dispatch 워크트리/노드/Solo 액션 콜백 훅 (`AI 깨우기`, `⚡` 리뷰 지적 반영 Quick Dispatch, 편집/Diff/정리) | `useZenDispatchActions` |
-| `src/hooks/useCosmosStageMotion.ts` | Zen Dispatch 우주 스위치보드 전용 60fps 고요한 부유·개화·순수 JS 3차 베지어 신호 점 rAF, 클릭 파동, 230ms/340ms 교차·출동 SVG 빛 궤적 및 좁은 폭(`compactStage`) 감지 훅 (BG·5분 AFK `data-jjdr-idle`·저전력·`reduced-motion`·숨김·빈 스테이지 시 0-CPU 정지) | `useCosmosStageMotion`, `CosmosSignalSpec`, `CosmosSvgArcOptions` |
-| `src/hooks/useZenDispatchMonitor.ts` | Zen Dispatch 출동 감지 전용 훅 (`watchedAddrs` `useShallow` 원자적 터미널/프리뷰 구독, 실제 사용자 프롬프트 입력·전송 게이트 + Folder Trust/권한 감지 + 승인 3초 쿨다운 + `working` 650ms 지속 확인) | `useZenDispatchMonitor` |
+| `src/hooks/useZenDispatchShortcuts.ts` | Zen Dispatch 1-Screen 전용 키보드(Solo `Enter` 확정, 입력창/XTerm 외부 노클릭 `0-9`/`#` PR 다이얼러, `isComposing`/`e.repeat`/`hasBlockingModalOpen` 가드, ref 안정화로 키스트로크 리스너 재등록 0회) 및 전역 논스(`zenSkipNonce`/`zenPrevNonce`/`zenApproveNonce`) 바인딩 훅 | `useZenDispatchShortcuts` |
+| `src/hooks/useZenDispatchActions.ts` | Zen Dispatch 워크트리/노드/Solo 액션 콜백 훅 (`AI 깨우기` 인플라이트 락·5초 유계 대기·언마운트 가드·원자적 `selectCardAndAttach`, `⚡` 리뷰 지적 반영 `getState()` 조회로 `matrixLanes` 의존 제거, 편집/Diff/정리) | `useZenDispatchActions` |
+| `src/hooks/useZenDispatchCelebration.ts` | Zen Dispatch `HIRED!`/`DISPATCHED!` 스탬프 연출, 플로트 알림, Daily Recap 기록, `rapidFire` 연속배정 다음 후보 핸드오프 및 타이머/rAF 정리 훅 | `useZenDispatchCelebration` |
+| `src/hooks/useCosmosStageMotion.ts` | Zen Dispatch 우주 스위치보드 전용 60fps 고요한 부유(호버 중복 `transform` 쓰기 스킵)·개화·순수 JS 3차 베지어 신호 점 rAF, 클릭 파동, 230ms/340ms 교차·출동 SVG 빛 궤적 및 `ResizeObserver` `contentRect` 기반 0-reflow `compactStage` 감지 훅 (BG·5분 AFK `data-jjdr-idle`·저전력·`reduced-motion`·숨김·빈 스테이지 시 0-CPU 정지) | `useCosmosStageMotion`, `CosmosSignalSpec`, `CosmosSvgArcOptions` |
+| `src/hooks/useZenDispatchMonitor.ts` | Zen Dispatch 출동 감지 전용 훅 (`watchedAddrs` `useShallow` 원자적 터미널/프리뷰 구독, `suppressMonitoring`으로 풀화면·작업중 관찰 시 280ms 스트리밍 0-구독, 실제 사용자 프롬프트 입력·전송 게이트 + Folder Trust/권한 감지 + 승인 3초 쿨다운 + `working` 650ms 지속 확인) | `useZenDispatchMonitor` |
 | `src/hooks/useZenInboxShortcuts.ts` | `ZenModeView` 분리 Inbox 단축키(`Ctrl+N`/`Ctrl+Arrow`/`Ctrl+Enter`)·Running 세션 Peek 순환·Reviews 열람 중 신규 태스크 Edge-Triggered 자동 복귀 훅 | `useZenInboxShortcuts` |
 | `src/hooks/useZenChillBackdrop.ts` | Zen All Clear 배경 설정·`Pure View` 토글·커스텀 사진 갱신 버전(`photoVersion`) 상태 관리 전용 훅 | `useZenChillBackdrop` |
 

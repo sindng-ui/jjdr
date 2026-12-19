@@ -1,15 +1,14 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
-import type { MatrixProjectLane, ProjectConfig } from "../types/domain";
 import type { ZenDispatchWorker } from "../utils/zenDispatch";
 import type { CosmosWorkerNode } from "../utils/zenDispatchCosmos";
 import { buildReviewFixQuickDispatchTargetFromPr } from "../utils/prWorktreeActions";
 import { launchSession } from "../services/tauriBridge";
 
+const PENDING_WAKE_ATTACH_TIMEOUT_MS = 5_000;
+
 interface UseZenDispatchActionsParams {
-  projects: readonly ProjectConfig[];
-  matrixLanes: MatrixProjectLane[];
   commentFixTemplate?: string | null;
   effectiveWorker: ZenDispatchWorker | null;
   displaySolo: ZenDispatchWorker | null;
@@ -22,18 +21,13 @@ interface UseZenDispatchActionsParams {
  * wake dormant AI, review-fix quick dispatch, worktree edit/diff/teardown.
  */
 export function useZenDispatchActions({
-  projects,
-  matrixLanes,
   commentFixTemplate,
   effectiveWorker,
   displaySolo,
   onBeforeWake,
   triggerFloat,
 }: UseZenDispatchActionsParams) {
-  const setSelectedCardKey = useUiStore((s) => s.setSelectedCardKey);
-  const setSelectedAddress = useUiStore((s) => s.setSelectedAddress);
-  const setAttachedAddress = useUiStore((s) => s.setAttachedAddress);
-  const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
+  const selectCardAndAttach = useUiStore((s) => s.selectCardAndAttach);
   const setEditWorktreeTarget = useUiStore((s) => s.setEditWorktreeTarget);
   const setDiffTarget = useUiStore((s) => s.setDiffTarget);
   const setTeardownTarget = useUiStore((s) => s.setTeardownTarget);
@@ -41,14 +35,38 @@ export function useZenDispatchActions({
   const showToast = useUiStore((s) => s.showToast);
 
   const [wakingCardKey, setWakingCardKey] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const inFlightWakeRef = useRef<string | null>(null);
   const wakingCardKeyRef = useRef<string | null>(null);
+  const pendingAttachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  const clearPendingWake = useCallback(() => {
+    wakingCardKeyRef.current = null;
+    if (pendingAttachTimerRef.current !== null) {
+      clearTimeout(pendingAttachTimerRef.current);
+      pendingAttachTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      inFlightWakeRef.current = null;
+      clearPendingWake();
+    };
+  }, [clearPendingWake]);
 
   const handleWakeWorker = useCallback(
     async (worker: ZenDispatchWorker) => {
-      if (worker.aiSession || wakingCardKeyRef.current) return;
+      if (worker.aiSession || inFlightWakeRef.current) return;
       const { project, worktree, cardKey, normWtPath } = worker;
       onBeforeWake(cardKey);
       setWakingCardKey(cardKey);
+      inFlightWakeRef.current = cardKey;
+      clearPendingWake();
       wakingCardKeyRef.current = cardKey;
       try {
         const defaultCmd = project.default_agent || "agy";
@@ -62,26 +80,41 @@ export function useZenDispatchActions({
           autonomous: true,
         });
         useAppStore.getState().recordLastAgent(normWtPath, argv);
+        if (!mountedRef.current) return;
         if (newAddr) {
-          setSelectedCardKey(cardKey);
-          setSelectedAddress(newAddr);
-          setAttachedAddress(newAddr);
-          requestTerminalFocus();
+          // Hold pending-wake guard briefly until snapshot catches up (5s ceiling prevents deadlock)
+          pendingAttachTimerRef.current = setTimeout(() => {
+            pendingAttachTimerRef.current = null;
+            if (wakingCardKeyRef.current === cardKey) {
+              wakingCardKeyRef.current = null;
+            }
+          }, PENDING_WAKE_ATTACH_TIMEOUT_MS);
+          selectCardAndAttach({
+            cardKey,
+            address: newAddr,
+            attach: true,
+            focusTerminal: true,
+          });
           triggerFloat("AI 기상 완료!", "var(--ready-fg)");
+        } else {
+          clearPendingWake();
         }
       } catch (err) {
-        wakingCardKeyRef.current = null;
-        showToast(`AI 시작 실패: ${String(err)}`, "error");
+        clearPendingWake();
+        if (mountedRef.current) {
+          showToast(`AI 시작 실패: ${String(err)}`, "error");
+        }
       } finally {
-        setWakingCardKey(null);
+        inFlightWakeRef.current = null;
+        if (mountedRef.current) {
+          setWakingCardKey(null);
+        }
       }
     },
     [
       onBeforeWake,
-      setSelectedCardKey,
-      setSelectedAddress,
-      setAttachedAddress,
-      requestTerminalFocus,
+      clearPendingWake,
+      selectCardAndAttach,
       triggerFloat,
       showToast,
     ]
@@ -101,16 +134,17 @@ export function useZenDispatchActions({
   const handleReviewFixNode = useCallback(
     (node: CosmosWorkerNode) => {
       if (!node.authoredReview) return;
+      const app = useAppStore.getState();
       const { target } = buildReviewFixQuickDispatchTargetFromPr(
         node.authoredReview,
-        projects,
-        matrixLanes,
-        useAppStore.getState().computed.allSessions,
+        app.projects,
+        app.computed.matrixLanes,
+        app.computed.allSessions,
         commentFixTemplate
       );
       openQuickDispatch(target);
     },
-    [projects, matrixLanes, commentFixTemplate, openQuickDispatch]
+    [commentFixTemplate, openQuickDispatch]
   );
 
   const handleEditWorker = useCallback(
@@ -180,6 +214,7 @@ export function useZenDispatchActions({
   return {
     wakingCardKey,
     wakingCardKeyRef,
+    clearPendingWake,
     handleWakeNode,
     handleWakeDormantAi,
     handleReviewFixNode,

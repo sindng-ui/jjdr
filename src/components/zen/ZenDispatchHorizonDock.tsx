@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useRef } from "react";
 import { ChevronLeft, ChevronRight, FolderPlus } from "lucide-react";
 import type { CosmosProjectCluster } from "../../utils/zenDispatchCosmos";
 import { getCosmosPrTone } from "./ZenDispatchPlanetNode";
@@ -71,10 +71,15 @@ export const ZenDispatchHorizonDock = React.memo(
       onChangePage((page + 1) % totalPages);
     }, [onChangePage, page, totalPages]);
 
+    const lastWheelAtRef = useRef(0);
+
     const handleWheel = useCallback(
       (e: React.WheelEvent) => {
         if (totalPages <= 1) return;
         if (Math.abs(e.deltaY) < 8 && Math.abs(e.deltaX) < 8) return;
+        const now = performance.now();
+        if (now - lastWheelAtRef.current < 180) return;
+        lastWheelAtRef.current = now;
         const dir = e.deltaY + e.deltaX > 0 ? 1 : -1;
         onChangePage((page + dir + totalPages) % totalPages);
       },

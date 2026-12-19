@@ -3,7 +3,7 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-19)**:
-> - `npm run test` (Vitest): **82 files / 411 passed** (`zenDispatchCosmos.test.ts` 10건 · `zenDispatch.test.ts` 9건 포함)
+> - `npm run test` (Vitest): **82 files / 413 passed** (`zenDispatchCosmos.test.ts` 12건 · `zenDispatch.test.ts` 9건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
 > - `npm run check:map` (`APP_MAP` 무결성): **PASS**
 > - `cargo test` (Rust 백엔드): **313 passed**

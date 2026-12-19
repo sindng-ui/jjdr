@@ -15,12 +15,15 @@ import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 
 const EMPTY_TERMINALS: Record<string, TerminalInfo> = {};
 const EMPTY_PREVIEWS: Record<string, TerminalPreview> = {};
+const EMPTY_WATCHED_ADDRS: string[] = [];
 
 interface UseZenDispatchMonitorParams {
   step: ZenDispatchStep;
   hasHiringState: boolean;
   isAwaitingHireConfirm: boolean;
   isAnimatingOrLaunching: boolean;
+  /** Skip terminal/preview subscriptions when not monitoring for dispatch (e.g. full-width or observing running node). */
+  suppressMonitoring?: boolean;
   selectedLane: MatrixProjectLane | null;
   deck: ZenDispatchWorker[];
   effectiveWorker: ZenDispatchWorker | null;
@@ -45,6 +48,7 @@ export function useZenDispatchMonitor({
   hasHiringState,
   isAwaitingHireConfirm,
   isAnimatingOrLaunching,
+  suppressMonitoring = false,
   selectedLane,
   deck,
   effectiveWorker,
@@ -53,15 +57,23 @@ export function useZenDispatchMonitor({
   lastTerminalSubmit,
 }: UseZenDispatchMonitorParams): ZenDispatchMonitorResult {
   const watchedAddrs = useMemo(() => {
-    if (step !== "browse_worker") return [];
+    if (step !== "browse_worker" || suppressMonitoring) {
+      return EMPTY_WATCHED_ADDRS;
+    }
     const set = new Set<string>();
     if (effectiveWorker) {
       for (const s of effectiveWorker.sessions) set.add(s.address);
     }
     if (hiredSolo?.address) set.add(hiredSolo.address);
     if (attachedAddress) set.add(attachedAddress);
-    return Array.from(set).sort();
-  }, [step, effectiveWorker, hiredSolo?.address, attachedAddress]);
+    return set.size === 0 ? EMPTY_WATCHED_ADDRS : Array.from(set).sort();
+  }, [
+    step,
+    suppressMonitoring,
+    effectiveWorker,
+    hiredSolo?.address,
+    attachedAddress,
+  ]);
 
   const terminals = useAppStore(
     useShallow((s) => {

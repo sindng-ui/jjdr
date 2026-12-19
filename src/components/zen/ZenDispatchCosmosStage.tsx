@@ -134,19 +134,39 @@ export const ZenDispatchCosmosStage = React.memo(
     const lastPendingFromPosRef = useRef<{ x: number; y: number } | null>(null);
     const lastHandledTrailIdRef = useRef<number>(0);
 
-    // Only re-run the 55-step layout when the selected node is beyond the 14-node cap
+    const trimmedQuery = searchQuery.trim();
+    const hasQuery = trimmedQuery.length > 0;
+    const matchInfo = useMemo(() => {
+      const matchedSet = new Set<string>();
+      let bestKey: string | null = null;
+      let bestScore = -1;
+      if (!hasQuery) return { matchedSet, spotlightKey: null as string | null };
+      for (const node of filteredActiveNodes) {
+        const res = scoreCosmosQueryMatch(node, trimmedQuery);
+        if (res.matched) {
+          matchedSet.add(node.cardKey);
+          if (res.score > bestScore) {
+            bestScore = res.score;
+            bestKey = node.cardKey;
+          }
+        }
+      }
+      return { matchedSet, spotlightKey: bestKey };
+    }, [filteredActiveNodes, hasQuery, trimmedQuery]);
+
+    // Pin top search match or selected node into the 14 visible slots when overflowing
     const effectivePinnedKey = useMemo(() => {
-      if (
-        !selectedCardKey ||
-        filteredActiveNodes.length <= MAX_VISIBLE_COSMOS_NODES
-      ) {
+      if (filteredActiveNodes.length <= MAX_VISIBLE_COSMOS_NODES) {
         return null;
       }
+      const candidateKey =
+        (hasQuery ? matchInfo.spotlightKey : null) ?? selectedCardKey;
+      if (!candidateKey) return null;
       const idx = filteredActiveNodes.findIndex(
-        (n) => n.cardKey === selectedCardKey
+        (n) => n.cardKey === candidateKey
       );
-      return idx >= MAX_VISIBLE_COSMOS_NODES ? selectedCardKey : null;
-    }, [filteredActiveNodes, selectedCardKey]);
+      return idx >= MAX_VISIBLE_COSMOS_NODES ? candidateKey : null;
+    }, [filteredActiveNodes, hasQuery, matchInfo.spotlightKey, selectedCardKey]);
 
     const layout = useMemo(
       () =>
@@ -228,25 +248,18 @@ export const ZenDispatchCosmosStage = React.memo(
       hoveredCardKeyRef.current = cardKey;
     }, []);
 
-    const trimmedQuery = searchQuery.trim();
-    const hasQuery = trimmedQuery.length > 0;
-    const matchInfo = useMemo(() => {
-      const matchedSet = new Set<string>();
-      let bestKey: string | null = null;
-      let bestScore = -1;
-      if (!hasQuery) return { matchedSet, spotlightKey: null as string | null };
-      for (const node of layout.visibleNodes) {
-        const res = scoreCosmosQueryMatch(node, trimmedQuery);
-        if (res.matched) {
-          matchedSet.add(node.cardKey);
-          if (res.score > bestScore) {
-            bestScore = res.score;
-            bestKey = node.cardKey;
-          }
-        }
-      }
-      return { matchedSet, spotlightKey: bestKey };
-    }, [layout.visibleNodes, hasQuery, trimmedQuery]);
+    const clustersRef = useRef(clusters);
+    clustersRef.current = clusters;
+    const activeProjectIdRef = useRef(activeCluster.project.id);
+    activeProjectIdRef.current = activeCluster.project.id;
+    const filterRef = useRef(filter);
+    filterRef.current = filter;
+    const includeRunningRef = useRef(includeRunning);
+    includeRunningRef.current = includeRunning;
+    const collapsedPositionsRef = useRef(collapsedPageData.positions);
+    collapsedPositionsRef.current = collapsedPageData.positions;
+    const selectedCardKeyRef = useRef(selectedCardKey);
+    selectedCardKeyRef.current = selectedCardKey;
 
     const liveWarpMatch = useMemo(
       () =>
@@ -368,38 +381,28 @@ export const ZenDispatchCosmosStage = React.memo(
         onChangeSearchQuery(nextQuery);
         if (!nextQuery.trim()) return;
         const warpMatch = findCrossProjectWarpMatch(
-          clusters,
-          activeCluster.project.id,
+          clustersRef.current,
+          activeProjectIdRef.current,
           nextQuery,
-          filter,
-          includeRunning
+          filterRef.current,
+          includeRunningRef.current
         );
         if (!warpMatch) return;
         if (warpMatch.isCrossProject && warpMatch.shouldAutoWarp) {
           lastPendingFromPosRef.current =
-            collapsedPageData.positions[warpMatch.projectId] ?? null;
+            collapsedPositionsRef.current[warpMatch.projectId] ?? null;
           onActivateProject(warpMatch.projectId, warpMatch.cardKey, {
             engageDrawer: false,
           });
         } else if (
           !warpMatch.isCrossProject &&
           warpMatch.exactPr &&
-          warpMatch.cardKey !== selectedCardKey
+          warpMatch.cardKey !== selectedCardKeyRef.current
         ) {
           onSelectNode(warpMatch.node, { engageDrawer: false });
         }
       },
-      [
-        onChangeSearchQuery,
-        clusters,
-        activeCluster.project.id,
-        filter,
-        includeRunning,
-        collapsedPageData.positions,
-        onActivateProject,
-        selectedCardKey,
-        onSelectNode,
-      ]
+      [onChangeSearchQuery, onActivateProject, onSelectNode]
     );
 
     const handleSearchSubmit = useCallback(() => {
@@ -453,10 +456,10 @@ export const ZenDispatchCosmosStage = React.memo(
     const handleActivateCollapsed = useCallback(
       (projectId: string, fromPos?: { x: number; y: number }) => {
         lastPendingFromPosRef.current = fromPos ?? null;
-        if (searchQuery) onChangeSearchQuery("");
+        onChangeSearchQuery("");
         onActivateProject(projectId, null);
       },
-      [searchQuery, onChangeSearchQuery, onActivateProject]
+      [onChangeSearchQuery, onActivateProject]
     );
 
     const handleJumpCollapsedPr = useCallback(
@@ -466,10 +469,10 @@ export const ZenDispatchCosmosStage = React.memo(
         fromPos?: { x: number; y: number }
       ) => {
         lastPendingFromPosRef.current = fromPos ?? null;
-        if (searchQuery) onChangeSearchQuery("");
+        onChangeSearchQuery("");
         onActivateProject(projectId, cardKey, { engageDrawer: true });
       },
-      [searchQuery, onChangeSearchQuery, onActivateProject]
+      [onChangeSearchQuery, onActivateProject]
     );
 
     const activeProj = activeCluster.project;

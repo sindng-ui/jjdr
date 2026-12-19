@@ -81,10 +81,11 @@ export function computeDispatchLanesSig(
   for (const lane of lanes) {
     parts.push(`${lane.project.id}:${lane.project.name}:${lane.project.color}`);
     for (const cell of lane.cells) {
+      const includeStatusMsg = cell.topBucket === "idle";
       const sPart = cell.sessions
         .map(
           (s) =>
-            `${s.address}:${s.bucket}:${s.terminal.state}:${s.terminal.status?.state ?? ""}:${s.terminal.status?.msg ?? ""}:${s.terminal.turn}`
+            `${s.address}:${s.bucket}:${s.terminal.state}:${s.terminal.status?.state ?? ""}:${includeStatusMsg ? s.terminal.status?.msg ?? "" : ""}:${s.terminal.turn}`
         )
         .join(",");
       parts.push(
