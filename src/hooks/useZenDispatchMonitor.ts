@@ -25,6 +25,8 @@ interface UseZenDispatchMonitorParams {
   /** Skip terminal/preview subscriptions when not monitoring for dispatch (e.g. full-width or observing running node). */
   suppressMonitoring?: boolean;
   selectedLane: MatrixProjectLane | null;
+  /** Optional full lane list so multi-project (`all`) dispatches resolve the lane of `prev` even if focus moved. */
+  allLanes?: readonly MatrixProjectLane[];
   deck: ZenDispatchWorker[];
   effectiveWorker: ZenDispatchWorker | null;
   hiredSolo: ZenHiredSoloState | null;
@@ -50,6 +52,7 @@ export function useZenDispatchMonitor({
   isAnimatingOrLaunching,
   suppressMonitoring = false,
   selectedLane,
+  allLanes,
   deck,
   effectiveWorker,
   hiredSolo,
@@ -335,7 +338,10 @@ export function useZenDispatchMonitor({
       return null;
     }
     const prev = lastViewedWorkerRef.current;
-    if (!prev || !selectedLane) return null;
+    if (!prev) return null;
+    const laneForPrev =
+      allLanes?.find((l) => l.project.id === prev.project.id) ?? selectedLane;
+    if (!laneForPrev) return null;
 
     if (workingConfirmedKey === prev.cardKey) {
       return prev;
@@ -369,7 +375,7 @@ export function useZenDispatchMonitor({
 
     const stillInDeck = deck.some((w) => w.cardKey === prev.cardKey);
     if (!stillInDeck) {
-      const matchedCell = selectedLane.cells.find(
+      const matchedCell = laneForPrev.cells.find(
         (c) => normalizePath(c.worktree.path) === prev.normWtPath
       );
       if (
@@ -389,6 +395,7 @@ export function useZenDispatchMonitor({
     isAnimatingOrLaunching,
     hasUserSubmittedPrompt,
     selectedLane,
+    allLanes,
     workingConfirmedKey,
     hiredSolo,
     attachedAddress,

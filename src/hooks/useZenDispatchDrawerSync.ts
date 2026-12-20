@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useRef } from "react";
+import { useUiStore, type ZenHiredSoloState } from "../store/useUiStore";
+import { stepDispatchIndex, type ZenDispatchWorker } from "../utils/zenDispatch";
+import type { CosmosWorkerNode } from "../utils/zenDispatchCosmos";
+import { playZenLeverSfx } from "../utils/zenSound";
+
+interface UseZenDispatchDrawerSyncParams {
+  drawerEngaged: boolean;
+  drawerEngagedRef: React.RefObject<boolean>;
+  setDrawerEngaged: (next: boolean) => void;
+  activeCardKeyRef: React.RefObject<string | null>;
+  setActiveCardKey: (next: string | null) => void;
+  setSelectedWhileRunningKey: (next: string | null) => void;
+  terminalDrawerOpen: boolean;
+  isSolo: boolean;
+  sfxEnabled: boolean;
+  zenHiringStateActive: boolean;
+  isAwaitingHireConfirm: boolean;
+  hiredSolo: ZenHiredSoloState | null;
+  clustersLength: number;
+  activeNodesForView: readonly CosmosWorkerNode[];
+  activeNode: CosmosWorkerNode | null;
+  formalFlatNodesRef: React.RefObject<readonly CosmosWorkerNode[]>;
+  effectiveWorker: ZenDispatchWorker | null;
+  launchingCard: ZenDispatchWorker | null;
+  dispatchedWorkerPending: ZenDispatchWorker | null;
+  animatingRef: React.RefObject<boolean>;
+  wakingCardKeyRef: React.RefObject<string | null>;
+  clearPendingWake: () => void;
+  resetTracking: (nextWorker?: ZenDispatchWorker | null) => void;
+  triggerFloat: (text: string, color: string) => void;
+  closeTerminalDrawer: () => void;
+  requestTerminalFocus: () => void;
+  selectCardAndAttach: ReturnType<typeof useUiStore.getState>["selectCardAndAttach"];
+}
+
+/**
+ * Synchronizes the Zen Dispatch active worker with the right-hand terminal drawer:
+ * - Resets engaged state when the user closes the drawer externally (`×`, `Ctrl+\`, `Alt+Esc`)
+ * - Closes drawer while hiring / awaiting hire confirm / 0-project empty state
+ * - Attaches or detaches the right terminal drawer when the effective worker changes
+ */
+export function useZenDispatchDrawerSync({
+  drawerEngaged,
+  drawerEngagedRef,
+  setDrawerEngaged,
+  activeCardKeyRef,
+  setActiveCardKey,
+  setSelectedWhileRunningKey,
+  terminalDrawerOpen,
+  isSolo,
+  sfxEnabled,
+  zenHiringStateActive,
+  isAwaitingHireConfirm,
+  hiredSolo,
+  clustersLength,
+  activeNodesForView,
+  activeNode,
+  formalFlatNodesRef,
+  effectiveWorker,
+  launchingCard,
+  dispatchedWorkerPending,
+  animatingRef,
+  wakingCardKeyRef,
+  clearPendingWake,
+  resetTracking,
+  triggerFloat,
+  closeTerminalDrawer,
+  requestTerminalFocus,
+  selectCardAndAttach,
+}: UseZenDispatchDrawerSyncParams) {
+  const lastSyncRef = useRef<string | null>(null);
+  const prevDrawerOpenRef = useRef(terminalDrawerOpen);
+
+  const resetLastSync = useCallback(() => {
+    lastSyncRef.current = null;
+  }, []);
+
+  const handleSelectNode = useCallback(
+    (node: CosmosWorkerNode, opts?: { engageDrawer?: boolean }) => {
+      if (animatingRef.current) return;
+      const shouldEngage = opts?.engageDrawer ?? true;
+      setSelectedWhileRunningKey(
+        node.state === "running" ? node.cardKey : null
+      );
+      if (wakingCardKeyRef.current && wakingCardKeyRef.current !== node.cardKey) {
+        clearPendingWake();
+      }
+      if (shouldEngage && !drawerEngagedRef.current) {
+        lastSyncRef.current = null;
+        setDrawerEngaged(true);
+      }
+      if (activeCardKeyRef.current === node.cardKey) {
+        if (shouldEngage) {
+          const ui = useUiStore.getState();
+          const addr = node.worker.aiSession?.address;
+          if (addr) {
+            if (!ui.terminalDrawerOpen || ui.attachedAddress !== addr) {
+              lastSyncRef.current = `${node.cardKey}::${addr}`;
+              selectCardAndAttach({
+                cardKey: node.cardKey,
+                address: addr,
+                attach: true,
+                focusTerminal: true,
+              });
+            } else {
+              requestTerminalFocus();
+            }
+          } else if (!ui.terminalDrawerOpen) {
+            lastSyncRef.current = `${node.cardKey}::empty`;
+            selectCardAndAttach({
+              cardKey: node.cardKey,
+              address: null,
+              detachToEmpty: true,
+            });
+          }
+        }
+        return;
+      }
+      resetTracking(node.worker);
+      setActiveCardKey(node.cardKey);
+    },
+    [
+      animatingRef,
+      wakingCardKeyRef,
+      drawerEngagedRef,
+      activeCardKeyRef,
+      setDrawerEngaged,
+      setActiveCardKey,
+      setSelectedWhileRunningKey,
+      clearPendingWake,
+      resetTracking,
+      selectCardAndAttach,
+      requestTerminalFocus,
+    ]
+  );
+
+  // Sync external drawer close (`×`, `Ctrl+\`, `Alt+Esc`) back to full-width view
+  useEffect(() => {
+    const wasOpen = prevDrawerOpenRef.current;
+    prevDrawerOpenRef.current = terminalDrawerOpen;
+    if (wasOpen && !terminalDrawerOpen && drawerEngagedRef.current && !isSolo) {
+      lastSyncRef.current = null;
+      setDrawerEngaged(false);
+    }
+  }, [terminalDrawerOpen, isSolo, drawerEngagedRef, setDrawerEngaged]);
+
+  // Close drawer while hiring, awaiting hire confirmation, or no projects exist
+  useEffect(() => {
+    if (zenHiringStateActive || isAwaitingHireConfirm || clustersLength === 0) {
+      lastSyncRef.current = null;
+      clearPendingWake();
+      const ui = useUiStore.getState();
+      if (ui.terminalDrawerOpen || ui.attachedAddress) closeTerminalDrawer();
+    }
+  }, [
+    zenHiringStateActive,
+    isAwaitingHireConfirm,
+    clustersLength,
+    clearPendingWake,
+    closeTerminalDrawer,
+  ]);
+
+  // Attach or detach right terminal drawer whenever the active worker changes
+  useEffect(() => {
+    if (
+      (!drawerEngaged && !hiredSolo?.confirmed) ||
+      zenHiringStateActive ||
+      isAwaitingHireConfirm ||
+      launchingCard ||
+      animatingRef.current ||
+      dispatchedWorkerPending
+    ) {
+      return;
+    }
+    if (!effectiveWorker) {
+      lastSyncRef.current = null;
+      return;
+    }
+    const targetAddr =
+      effectiveWorker.aiSession?.address ??
+      (hiredSolo?.confirmed ? hiredSolo.address : null);
+
+    if (targetAddr) {
+      if (wakingCardKeyRef.current === effectiveWorker.cardKey) {
+        clearPendingWake();
+      }
+      const syncKey = `${effectiveWorker.cardKey}::${targetAddr}`;
+      if (lastSyncRef.current !== syncKey) {
+        lastSyncRef.current = syncKey;
+        selectCardAndAttach({
+          cardKey: effectiveWorker.cardKey,
+          address: targetAddr,
+          attach: true,
+          focusTerminal: true,
+        });
+      }
+      return;
+    }
+
+    if (wakingCardKeyRef.current === effectiveWorker.cardKey) return;
+    const emptySyncKey = `${effectiveWorker.cardKey}::empty`;
+    if (lastSyncRef.current !== emptySyncKey) {
+      lastSyncRef.current = emptySyncKey;
+      selectCardAndAttach({
+        cardKey: effectiveWorker.cardKey,
+        address: null,
+        detachToEmpty: true,
+      });
+    }
+  }, [
+    drawerEngaged,
+    zenHiringStateActive,
+    isAwaitingHireConfirm,
+    hiredSolo,
+    effectiveWorker,
+    launchingCard,
+    dispatchedWorkerPending,
+    animatingRef,
+    wakingCardKeyRef,
+    clearPendingWake,
+    selectCardAndAttach,
+  ]);
+
+  const handleStepWorker = useCallback(
+    (delta: number) => {
+      if (
+        zenHiringStateActive ||
+        hiredSolo ||
+        animatingRef.current ||
+        activeNodesForView.length === 0
+      ) {
+        return;
+      }
+      clearPendingWake();
+      if (!drawerEngagedRef.current) {
+        const targetNode = activeNode ?? activeNodesForView[0];
+        if (!targetNode) return;
+        playZenLeverSfx(sfxEnabled);
+        setSelectedWhileRunningKey(
+          targetNode.state === "running" ? targetNode.cardKey : null
+        );
+        lastSyncRef.current = null;
+        setDrawerEngaged(true);
+        resetTracking(targetNode.worker);
+        setActiveCardKey(targetNode.cardKey);
+        return;
+      }
+      if (activeNodesForView.length <= 1) {
+        triggerFloat("현재 범위의 유일한 대기 일꾼", "var(--text-secondary)");
+        return;
+      }
+      playZenLeverSfx(sfxEnabled);
+      const curIdx = activeNode
+        ? activeNodesForView.findIndex((n) => n.cardKey === activeNode.cardKey)
+        : 0;
+      const nextIdx = stepDispatchIndex(
+        Math.max(0, curIdx),
+        activeNodesForView.length,
+        delta
+      );
+      const nextNode = activeNodesForView[nextIdx];
+      if (!nextNode) return;
+      setSelectedWhileRunningKey(
+        nextNode.state === "running" ? nextNode.cardKey : null
+      );
+      resetTracking(nextNode.worker);
+      setActiveCardKey(nextNode.cardKey);
+    },
+    [
+      zenHiringStateActive,
+      hiredSolo,
+      animatingRef,
+      activeNodesForView,
+      activeNode,
+      sfxEnabled,
+      drawerEngagedRef,
+      setDrawerEngaged,
+      setSelectedWhileRunningKey,
+      setActiveCardKey,
+      clearPendingWake,
+      triggerFloat,
+      resetTracking,
+    ]
+  );
+
+  const handleMoveListCursor = useCallback(
+    (delta: number) => {
+      const list = formalFlatNodesRef.current;
+      if (
+        zenHiringStateActive ||
+        hiredSolo ||
+        animatingRef.current ||
+        list.length === 0
+      ) {
+        return;
+      }
+      clearPendingWake();
+      const curIdx = activeCardKeyRef.current
+        ? list.findIndex((n) => n.cardKey === activeCardKeyRef.current)
+        : -1;
+      const nextIdx =
+        curIdx < 0
+          ? delta > 0
+            ? 0
+            : list.length - 1
+          : stepDispatchIndex(curIdx, list.length, delta);
+      const nextNode = list[nextIdx];
+      if (!nextNode) return;
+      setSelectedWhileRunningKey(
+        nextNode.state === "running" ? nextNode.cardKey : null
+      );
+      if (drawerEngagedRef.current) {
+        resetTracking(nextNode.worker);
+      }
+      setActiveCardKey(nextNode.cardKey);
+    },
+    [
+      zenHiringStateActive,
+      hiredSolo,
+      animatingRef,
+      formalFlatNodesRef,
+      activeCardKeyRef,
+      drawerEngagedRef,
+      setSelectedWhileRunningKey,
+      setActiveCardKey,
+      clearPendingWake,
+      resetTracking,
+    ]
+  );
+
+  return {
+    resetLastSync,
+    handleSelectNode,
+    handleStepWorker,
+    handleMoveListCursor,
+  };
+}

@@ -9,10 +9,13 @@ interface UseZenDispatchShortcutsParams {
   zenSkipNonce: number;
   zenPrevNonce: number;
   zenApproveNonce: number;
+  enableListArrowNav?: boolean;
   onConfirmHire: () => void;
   onStepWorker: (delta: number) => void;
   onWakeDormantAi: () => void;
   onDialSearchChar: (char: string) => void;
+  onMoveListCursor?: (delta: number) => void;
+  onConfirmListSelection?: () => void;
 }
 
 function isEditableOrTerminalTarget(target: HTMLElement | null): boolean {
@@ -41,10 +44,13 @@ export function useZenDispatchShortcuts({
   zenSkipNonce,
   zenPrevNonce,
   zenApproveNonce,
+  enableListArrowNav = false,
   onConfirmHire,
   onStepWorker,
   onWakeDormantAi,
   onDialSearchChar,
+  onMoveListCursor,
+  onConfirmListSelection,
 }: UseZenDispatchShortcutsParams) {
   const prevSkipNonceRef = useRef(zenSkipNonce);
   const prevPrevNonceRef = useRef(zenPrevNonce);
@@ -53,6 +59,10 @@ export function useZenDispatchShortcuts({
   onConfirmHireRef.current = onConfirmHire;
   const onDialSearchCharRef = useRef(onDialSearchChar);
   onDialSearchCharRef.current = onDialSearchChar;
+  const onMoveListCursorRef = useRef(onMoveListCursor);
+  onMoveListCursorRef.current = onMoveListCursor;
+  const onConfirmListSelectionRef = useRef(onConfirmListSelection);
+  onConfirmListSelectionRef.current = onConfirmListSelection;
 
   // Enter key confirms HIRED! during solo reveal
   useEffect(() => {
@@ -86,6 +96,37 @@ export function useZenDispatchShortcuts({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hasHiringState, isAwaitingHireConfirm, isSolo]);
+
+  // Formal list keyboard navigation (`ArrowUp`/`ArrowDown` cursor move, `Enter` attach/focus)
+  useEffect(() => {
+    if (!enableListArrowNav || hasHiringState || isAwaitingHireConfirm || isSolo) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (isEditableOrTerminalTarget(target)) return;
+      if (hasBlockingModalOpen(useUiStore.getState())) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (target?.closest("button, [role='button'], a")) {
+          target.blur();
+        }
+        onMoveListCursorRef.current?.(e.key === "ArrowDown" ? 1 : -1);
+      } else if (e.key === "Enter") {
+        if (e.repeat) return;
+        if (target?.closest("button, [role='button'], a")) return;
+        e.preventDefault();
+        onConfirmListSelectionRef.current?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [enableListArrowNav, hasHiringState, isAwaitingHireConfirm, isSolo]);
 
   // React to global Ctrl+N / Ctrl+Right (next), Ctrl+Left (prev), Ctrl+Enter (confirm hire or wake AI)
   useEffect(() => {

@@ -33,6 +33,7 @@ import {
   writeStoredZenSfxEnabled,
 } from "../../utils/zenSound";
 import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
+import { readStoredDispatchViewMode, writeStoredDispatchViewMode, type ZenDispatchViewMode } from "../../utils/zenDispatchCosmos";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
 import {
   assignDistinctWorkerPersonas,
@@ -208,6 +209,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const [styleMode, setStyleMode] = useState<ZenCardStyle>(() =>
     readStoredZenStyle()
   );
+  const [dispatchViewMode, setDispatchViewMode] = useState<ZenDispatchViewMode>(() => readStoredDispatchViewMode());
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() =>
     readStoredZenSfxEnabled()
   );
@@ -546,6 +548,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
     setEnterNonce((n) => n + 1);
   }, []);
 
+  const handleChangeDispatchViewMode = useCallback((next: ZenDispatchViewMode) => {
+    setDispatchViewMode(next);
+    writeStoredDispatchViewMode(next);
+  }, []);
+
   // Manual Skip / Next via Ctrl+N, Arcade Ball Lever, or Gacha Dial
   const handleManualNext = useCallback(() => {
     if (animatingRef.current || !activeCard || !activeKey) return;
@@ -775,6 +782,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
         actionableCount={actionablePool.length}
         totalDispatchAvailable={totalDispatchAvailable}
         styleMode={styleMode}
+        dispatchViewMode={dispatchViewMode}
         isAllClearStage={isAllClearStage}
         chillConfig={chillConfig}
         peekSceneryOnly={peekSceneryOnly}
@@ -784,6 +792,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
         onSelectInbox={returnToZenInbox}
         onSelectDispatch={handleSelectDispatchTab}
         onChangeStyle={handleChangeStyle}
+        onChangeDispatchViewMode={handleChangeDispatchViewMode}
         onChangeChillConfig={handleChangeChillConfig}
         onTogglePeekScenery={handleTogglePeekScenery}
         onPhotoChanged={handlePhotoChanged}
@@ -793,7 +802,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
       {/* Main Zen Stage: Dispatch View OR Inbox Hero Card OR All Clear Briefing */}
       {isDispatchTab ? (
-        <ZenDispatchView styleMode={styleMode} sfxEnabled={sfxEnabled} />
+        <ZenDispatchView styleMode={styleMode} dispatchViewMode={dispatchViewMode} sfxEnabled={sfxEnabled} />
       ) : !displayCard ? (
         <ZenEmptyBriefing
           runningCards={runningSessions}

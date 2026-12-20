@@ -1,0 +1,46 @@
+=== Zen Dispatch 포멀 스위치보드 리스트(시안 B 기본) + 우주 스위칭 검증 결과 ===
+Date: 2026-12-20 (Final-Check 1차 7건 + 2차 8건 이슈 일괄 수정 후 최종 재검증)
+
+0. 최종 점검(final-check) 후속 수정 반영
+   [1차]
+   - #1: ZenDispatchView `[리스트 | 우주]` 전환 시 불필요 2차 리렌더 + 중복 localStorage 쓰기 제거
+   - #2: list 모드 시 우주 전용 `filteredActiveNodes` 스킵 가드(`EMPTY_NODES`) 추가
+   - #3: ZenDispatchFormalStage 선택 행 스크롤 `CSS.escape` 단일 `querySelector` 적용
+   - #4: ZenDispatchFormalRow 호버 보조 오버레이를 Primary CTA(`⚡ 반영`/`▶ 깨우기`/`정리`) 왼쪽으로 비켜 배치(겹침 차단)
+   - #5: 접힌 `빈 슬롯 · 정리 대기` 섹션에 키보드/검색 포커스 진입 시 자동 펼침 + 스크롤 동기화
+   - #6: 단일 프로젝트(1개) 환경 칩 active 표시 보강 + `전체` 스코프 연속배정 종료 토스트 문구 정합화
+   - #7: ZenDispatchFormalRow.tsx 566줄 → 478줄(500줄 이하) 슬림화
+   [2차]
+   - #1: ZenDispatchFormalStage `handleSearchSubmit`/`handleJumpCrossMatch` ref 안정화(`↑/↓` 이동 시 FilterBar 0-rerender) + sticky 헤더 `z-30` 상향
+   - #2: ZenDispatchView `handleHireNewForCurrentScope` `activeNodeProjectIdRef` 안정화(TopBar 불필요 리렌더 차단)
+   - #3: useZenDispatchCelebration 480ms 완료 콜백 `setDispatchTrailEvent(null)` 정리(모드 전환 시 과거 궤적 재생 차단)
+   - #4: ZenDispatchFormalRow `isUrgent`에 `!isMerged` 가드 + ZenDispatchFormalHeader `allUrgent` 머지 워크트리 제외(머지 행 `정리` CTA 보존 및 카운트 일치)
+   - #5: ZenDispatchView `applyLiveSearchMatch` 크로스 프로젝트 미확정 매치 가드(`isFormalAll || !warpMatch.isCrossProject`) + `handleSelectNode` 통일
+   - #6: useZenDispatchShortcuts `ArrowUp`/`ArrowDown` 시 기존 버튼/행 `blur()`로 `Enter` 포커스 불일치 해소
+   - #7: ZenDispatchView `handleActivateProject` 우주 모드 `listScope === "all"` 보존(`zenDispatchProjectId(null)` 처리)
+   - #8: `compact` 2줄차 프로젝트명 `max-w-[96px] truncate`, `handleStepWorker` `activeNode` 유지, `docs/app_map/frontend_zen.md` CSS 클래스 동기화, 회귀 테스트 2건 추가
+   - #9: Zen Dispatch 기본 뷰 모드를 `우주("cosmos")`로 전환(`localStorage` 사용자 선택값 영속화 유지) 및 패치 버전 업(`v0.8.7`)
+
+1. npm run build (`tsc && vite build`)
+   - Result: PASS (exit code 0, TypeScript 0 errors, 3499 modules transformed)
+
+2. npm run test (Vitest 전체 스위트)
+   - Result: PASS (83 files / 420 passed, `zenDispatchFormal.test.ts` 7건 포함, exit code 0)
+
+3. npm run check:perf
+   - Result: PASS (6 files / 46 tests passed, exit code 0)
+
+4. npm run check:map
+   - Result: PASS (Mapped entries: 451 | docs/app_map/frontend_zen.md: 89 lines / 26.4 KB, exit code 0)
+
+5. 주요 파일 줄 수 최종 점검 (신규 파일 전원 500줄 이하 · 전 파일 900줄 상한 준수)
+   - src/components/zen/ZenModeView.tsx: 880 lines
+   - src/components/zen/ZenModeTopBar.tsx: 221 lines
+   - src/components/zen/ZenDispatchView.tsx: 855 lines
+   - src/components/zen/ZenDispatchFormalStage.tsx: 439 lines
+   - src/components/zen/ZenDispatchFormalHeader.tsx: 408 lines
+   - src/components/zen/ZenDispatchFormalRow.tsx: 478 lines
+   - src/utils/zenDispatchFormal.ts: 197 lines
+   - src/hooks/useZenDispatchDrawerSync.ts: 338 lines
+   - src/hooks/useZenDispatchShortcuts.ts: 162 lines
+   - src/hooks/useZenDispatchCelebration.ts: 220 lines

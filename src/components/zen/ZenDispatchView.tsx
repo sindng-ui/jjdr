@@ -6,10 +6,7 @@ import type {
   ReviewRequestWithAssignments,
 } from "../../types/domain";
 import type { ZenCardStyle } from "../../utils/zenQueue";
-import {
-  stepDispatchIndex,
-  type ZenDispatchWorker,
-} from "../../utils/zenDispatch";
+import type { ZenDispatchWorker } from "../../utils/zenDispatch";
 import {
   enrichDispatchWorkersWithPr,
   findCrossProjectWarpMatch,
@@ -20,12 +17,20 @@ import {
   type CosmosFilterMode,
   type CosmosWorkerNode,
   type ZenDispatchCosmosPrefs,
+  type ZenDispatchListScope,
+  type ZenDispatchViewMode,
 } from "../../utils/zenDispatchCosmos";
+import {
+  buildFormalDispatchList,
+  pickNextFormalRapidFireCandidate,
+  type FormalDispatchBuildResult,
+} from "../../utils/zenDispatchFormal";
 import { playZenLeverSfx, playZenWarpSfx } from "../../utils/zenSound";
 import { useZenDispatchShortcuts } from "../../hooks/useZenDispatchShortcuts";
 import { useZenDispatchMonitor } from "../../hooks/useZenDispatchMonitor";
 import { useZenDispatchActions } from "../../hooks/useZenDispatchActions";
 import { useZenDispatchCelebration } from "../../hooks/useZenDispatchCelebration";
+import { useZenDispatchDrawerSync } from "../../hooks/useZenDispatchDrawerSync";
 import { ZenHiringStage } from "./ZenDispatchPicker";
 import {
   resolveSoloHiredWorker,
@@ -33,20 +38,32 @@ import {
   ZenDispatchSoloReveal,
 } from "./ZenDispatchSoloReveal";
 import { ZenDispatchCosmosStage } from "./ZenDispatchCosmosStage";
+import { ZenDispatchFormalStage } from "./ZenDispatchFormalStage";
 import { computeDispatchLanesSig } from "./ZenModeView";
 
 const EMPTY_OPEN_PRS: MyAuthoredOpenPr[] = [];
 const EMPTY_OPEN_PR_MAP: Record<string, MyAuthoredOpenPr> = {};
 const EMPTY_REVIEWS_BY_BRANCH: Record<string, ReviewRequestWithAssignments[]> = {};
 const EMPTY_REVIEWS_BY_PR: Record<number, ReviewRequestWithAssignments[]> = {};
+const EMPTY_NODES: CosmosWorkerNode[] = [];
+
+const EMPTY_FORMAL_RESULT: FormalDispatchBuildResult = {
+  flatNodes: [],
+  sections: [],
+  totalRunningCount: 0,
+  totalAvailableInScope: 0,
+  crossProjectMatch: null,
+};
 
 interface ZenDispatchViewProps {
   styleMode: ZenCardStyle;
+  dispatchViewMode: ZenDispatchViewMode;
   sfxEnabled: boolean;
 }
 
 export const ZenDispatchView = React.memo(function ZenDispatchView({
   styleMode,
+  dispatchViewMode,
   sfxEnabled,
 }: ZenDispatchViewProps) {
   const projects = useAppStore((s) => s.projects);
@@ -119,7 +136,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     string | null
   >(null);
 
-  const lastSyncRef = useRef<string | null>(null);
   const activeCardKeyRef = useRef<string | null>(null);
   activeCardKeyRef.current = activeCardKey;
   const drawerEngagedRef = useRef(false);
@@ -127,6 +143,8 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const didMountPrefsRef = useRef(false);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const dispatchViewModeRef = useRef(dispatchViewMode);
+  dispatchViewModeRef.current = dispatchViewMode;
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const includeRunningRef = useRef(includeRunning);
@@ -143,7 +161,10 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       didMountPrefsRef.current = true;
       return;
     }
-    writeStoredDispatchCosmosPrefs(prefs);
+    writeStoredDispatchCosmosPrefs({
+      ...prefs,
+      viewMode: dispatchViewModeRef.current,
+    });
   }, [prefs]);
 
   const updatePrefs = useCallback(
@@ -223,28 +244,63 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
 
   const filteredActiveNodes = useMemo(
     () =>
-      activeCluster
+      dispatchViewMode === "cosmos" && activeCluster
         ? activeCluster.nodes.filter((n) =>
             passesCosmosFilter(n, filter, includeRunning)
           )
-        : [],
-    [activeCluster, filter, includeRunning]
+        : EMPTY_NODES,
+    [dispatchViewMode, activeCluster, filter, includeRunning]
   );
 
+  const effectiveListScope: ZenDispatchListScope = zenDispatchProjectId
+    ? "project"
+    : prefs.listScope;
+  const effectiveListScopeRef = useRef(effectiveListScope);
+  effectiveListScopeRef.current = effectiveListScope;
+
+  const formalListData = useMemo<FormalDispatchBuildResult>(() => {
+    if (dispatchViewMode !== "list") return EMPTY_FORMAL_RESULT;
+    return buildFormalDispatchList({
+      clusters,
+      listScope: effectiveListScope,
+      activeProjectId: resolvedProjectId,
+      filter,
+      includeRunning,
+      searchQuery,
+    });
+  }, [
+    dispatchViewMode,
+    clusters,
+    effectiveListScope,
+    resolvedProjectId,
+    filter,
+    includeRunning,
+    searchQuery,
+  ]);
+  const formalFlatNodesRef = useRef(formalListData.flatNodes);
+  formalFlatNodesRef.current = formalListData.flatNodes;
+
+  const activeNodesForView =
+    dispatchViewMode === "list"
+      ? formalListData.flatNodes
+      : filteredActiveNodes;
+
   const activeNode = useMemo<CosmosWorkerNode | null>(() => {
-    if (filteredActiveNodes.length === 0) return null;
+    if (activeNodesForView.length === 0) return null;
     if (activeCardKey) {
-      const exact = filteredActiveNodes.find(
+      const exact = activeNodesForView.find(
         (n) => n.cardKey === activeCardKey
       );
       if (exact) return exact;
     }
-    return filteredActiveNodes[0] ?? null;
-  }, [filteredActiveNodes, activeCardKey]);
+    return activeNodesForView[0] ?? null;
+  }, [activeNodesForView, activeCardKey]);
+  const activeNodeProjectIdRef = useRef<string | null>(null);
+  activeNodeProjectIdRef.current = activeNode?.projectId ?? null;
 
   const activeDeck = useMemo(
-    () => filteredActiveNodes.map((n) => n.worker),
-    [filteredActiveNodes]
+    () => activeNodesForView.map((n) => n.worker),
+    [activeNodesForView]
   );
 
   const soloWorker = useMemo(
@@ -273,17 +329,6 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     }
   }, [activeNode, selectedWhileRunningKey]);
 
-  // Sync external drawer close (`×`, `Ctrl+\`, `Alt+Esc`) back to full-width switchboard
-  const prevDrawerOpenRef = useRef(terminalDrawerOpen);
-  useEffect(() => {
-    const wasOpen = prevDrawerOpenRef.current;
-    prevDrawerOpenRef.current = terminalDrawerOpen;
-    if (wasOpen && !terminalDrawerOpen && drawerEngagedRef.current && !isSolo) {
-      lastSyncRef.current = null;
-      setDrawerEngaged(false);
-    }
-  }, [terminalDrawerOpen, isSolo]);
-
   // Keep monitoring a node selected while idle even after it transitions to `running` at 80ms
   // so `includeRunning` ON never cancels the 650ms DISPATCHED! confirmation timer.
   const isObservingRunning =
@@ -292,6 +337,27 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       (activeNode?.state === "running" &&
         selectedWhileRunningKey === activeNode.cardKey));
   const monitoredWorker = isObservingRunning ? null : effectiveWorker;
+
+  const pickNextRapidFireCandidateRef = useRef<
+    (dispatchedCardKey: string) => CosmosWorkerNode | null
+  >(() => null);
+  pickNextRapidFireCandidateRef.current = (dispatchedCardKey: string) => {
+    if (dispatchViewModeRef.current === "list") {
+      return pickNextFormalRapidFireCandidate(
+        formalFlatNodesRef.current,
+        dispatchedCardKey,
+        filterRef.current
+      );
+    }
+    return (
+      activeClusterRef.current?.nodes.find(
+        (n) =>
+          n.cardKey !== dispatchedCardKey &&
+          n.state !== "running" &&
+          passesCosmosFilter(n, filterRef.current, false)
+      ) ?? null
+    );
+  };
 
   const handleRapidFireAdvance = useCallback(
     (nextCandidate: CosmosWorkerNode | null) => {
@@ -308,7 +374,14 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         setActiveCardKey(null);
         setDrawerEngaged(false);
         closeTerminalDrawer();
-        showToast("현재 프로젝트에 대기 중인 워크트리가 없습니다", "info", 2400);
+        showToast(
+          dispatchViewModeRef.current === "list" &&
+            effectiveListScopeRef.current === "all"
+            ? "대기 중인 워크트리가 없습니다"
+            : "현재 프로젝트에 대기 중인 워크트리가 없습니다",
+          "info",
+          2400
+        );
       }
     },
     [closeTerminalDrawer, showToast]
@@ -339,6 +412,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     prefsRef,
     activeClusterRef,
     filterRef,
+    pickNextRapidFireCandidateRef,
     resetTracking: invokeResetTracking,
     onRapidFireAdvance: handleRapidFireAdvance,
   });
@@ -351,6 +425,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       isAnimatingOrLaunching: animatingRef.current || Boolean(launchingCard),
       suppressMonitoring: isObservingRunning,
       selectedLane,
+      allLanes: matrixLanes,
       deck: activeDeck,
       effectiveWorker: monitoredWorker,
       hiredSolo,
@@ -420,132 +495,40 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     activeCardKey,
   ]);
 
-  useEffect(() => {
-    if (zenHiringState || isAwaitingHireConfirm || clusters.length === 0) {
-      lastSyncRef.current = null;
-      clearPendingWake();
-      const ui = useUiStore.getState();
-      if (ui.terminalDrawerOpen || ui.attachedAddress) closeTerminalDrawer();
-    }
-  }, [
-    zenHiringState,
-    isAwaitingHireConfirm,
-    clusters.length,
-    clearPendingWake,
-    closeTerminalDrawer,
-  ]);
-
-  useEffect(() => {
-    if (
-      (!drawerEngaged && !hiredSolo?.confirmed) ||
-      zenHiringState ||
-      isAwaitingHireConfirm ||
-      launchingCard ||
-      animatingRef.current ||
-      dispatchedWorkerPending
-    ) {
-      return;
-    }
-    if (!effectiveWorker) {
-      lastSyncRef.current = null;
-      return;
-    }
-    const targetAddr =
-      effectiveWorker.aiSession?.address ??
-      (hiredSolo?.confirmed ? hiredSolo.address : null);
-
-    if (targetAddr) {
-      if (wakingCardKeyRef.current === effectiveWorker.cardKey) {
-        clearPendingWake();
-      }
-      const syncKey = `${effectiveWorker.cardKey}::${targetAddr}`;
-      if (lastSyncRef.current !== syncKey) {
-        lastSyncRef.current = syncKey;
-        selectCardAndAttach({
-          cardKey: effectiveWorker.cardKey,
-          address: targetAddr,
-          attach: true,
-          focusTerminal: true,
-        });
-      }
-      return;
-    }
-
-    if (wakingCardKeyRef.current === effectiveWorker.cardKey) return;
-    const emptySyncKey = `${effectiveWorker.cardKey}::empty`;
-    if (lastSyncRef.current !== emptySyncKey) {
-      lastSyncRef.current = emptySyncKey;
-      selectCardAndAttach({
-        cardKey: effectiveWorker.cardKey,
-        address: null,
-        detachToEmpty: true,
-      });
-    }
-  }, [
+  const {
+    resetLastSync,
+    handleSelectNode,
+    handleStepWorker,
+    handleMoveListCursor,
+  } = useZenDispatchDrawerSync({
     drawerEngaged,
-    zenHiringState,
+    drawerEngagedRef,
+    setDrawerEngaged,
+    activeCardKeyRef,
+    setActiveCardKey,
+    setSelectedWhileRunningKey,
+    terminalDrawerOpen,
+    isSolo,
+    sfxEnabled,
+    zenHiringStateActive: Boolean(zenHiringState),
     isAwaitingHireConfirm,
     hiredSolo,
+    clustersLength: clusters.length,
+    activeNodesForView,
+    activeNode,
+    formalFlatNodesRef,
     effectiveWorker,
     launchingCard,
     dispatchedWorkerPending,
+    animatingRef,
     wakingCardKeyRef,
     clearPendingWake,
+    resetTracking,
+    triggerFloat,
+    closeTerminalDrawer,
+    requestTerminalFocus,
     selectCardAndAttach,
-  ]);
-
-  const handleSelectNode = useCallback(
-    (node: CosmosWorkerNode, opts?: { engageDrawer?: boolean }) => {
-      if (animatingRef.current) return;
-      const shouldEngage = opts?.engageDrawer ?? true;
-      setSelectedWhileRunningKey(
-        node.state === "running" ? node.cardKey : null
-      );
-      if (wakingCardKeyRef.current && wakingCardKeyRef.current !== node.cardKey) {
-        clearPendingWake();
-      }
-      if (shouldEngage && !drawerEngagedRef.current) {
-        lastSyncRef.current = null;
-        setDrawerEngaged(true);
-      }
-      if (activeCardKeyRef.current === node.cardKey) {
-        if (shouldEngage) {
-          const ui = useUiStore.getState();
-          const addr = node.worker.aiSession?.address;
-          if (addr) {
-            if (!ui.terminalDrawerOpen || ui.attachedAddress !== addr) {
-              lastSyncRef.current = `${node.cardKey}::${addr}`;
-              selectCardAndAttach({
-                cardKey: node.cardKey,
-                address: addr,
-                attach: true,
-                focusTerminal: true,
-              });
-            } else {
-              requestTerminalFocus();
-            }
-          } else if (!ui.terminalDrawerOpen) {
-            lastSyncRef.current = `${node.cardKey}::empty`;
-            selectCardAndAttach({
-              cardKey: node.cardKey,
-              address: null,
-              detachToEmpty: true,
-            });
-          }
-        }
-        return;
-      }
-      resetTracking(node.worker);
-      setActiveCardKey(node.cardKey);
-    },
-    [
-      wakingCardKeyRef,
-      clearPendingWake,
-      resetTracking,
-      selectCardAndAttach,
-      requestTerminalFocus,
-    ]
-  );
+  });
 
   const handleActivateProject = useCallback(
     (
@@ -554,13 +537,25 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       opts?: { engageDrawer?: boolean }
     ) => {
       if (animatingRef.current) return;
-      if (targetProjectId !== resolvedProjectIdRef.current) {
+      if (
+        dispatchViewModeRef.current === "cosmos" &&
+        targetProjectId !== resolvedProjectIdRef.current
+      ) {
         playZenWarpSfx(sfxEnabled);
       }
       clearPendingWake();
       clearZenHiredSolo();
-      setZenDispatchProjectId(targetProjectId);
-      updatePrefs((prev) => ({ ...prev, lastProjectId: targetProjectId }));
+      const isCosmos = dispatchViewModeRef.current === "cosmos";
+      if (isCosmos && prefsRef.current.listScope === "all") {
+        setZenDispatchProjectId(null);
+      } else {
+        setZenDispatchProjectId(targetProjectId);
+      }
+      updatePrefs((prev) => ({
+        ...prev,
+        lastProjectId: targetProjectId,
+        listScope: isCosmos ? prev.listScope : "project",
+      }));
       const targetCluster = clustersRef.current.find(
         (c) => c.project.id === targetProjectId
       );
@@ -575,78 +570,97 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         nextNode?.state === "running" ? nextNode.cardKey : null
       );
       if (opts?.engageDrawer === true) {
-        lastSyncRef.current = null;
+        resetLastSync();
         setDrawerEngaged(true);
       }
       resetTracking(nextNode?.worker ?? null);
       setActiveCardKey(nextNode?.cardKey ?? null);
     },
     [
+      animatingRef,
       sfxEnabled,
       clearPendingWake,
       clearZenHiredSolo,
       setZenDispatchProjectId,
       updatePrefs,
+      resetLastSync,
       resetTracking,
     ]
   );
 
-  const handleStepWorker = useCallback(
-    (delta: number) => {
-      if (
-        zenHiringState ||
-        hiredSolo ||
-        animatingRef.current ||
-        filteredActiveNodes.length === 0
-      ) {
+  const handleSelectProjectScope = useCallback(
+    (scopeOrProjectId: "all" | string) => {
+      if (scopeOrProjectId === "all") {
+        if (animatingRef.current) return;
+        clearPendingWake();
+        clearZenHiredSolo();
+        setZenDispatchProjectId(null);
+        updatePrefs((prev) => ({ ...prev, listScope: "all" }));
+        setSelectedWhileRunningKey(null);
+        setActiveCardKey(null);
         return;
       }
-      clearPendingWake();
-      if (!drawerEngagedRef.current) {
-        const first = filteredActiveNodes[0];
-        if (!first) return;
-        playZenLeverSfx(sfxEnabled);
-        setSelectedWhileRunningKey(
-          first.state === "running" ? first.cardKey : null
-        );
-        lastSyncRef.current = null;
-        setDrawerEngaged(true);
-        resetTracking(first.worker);
-        setActiveCardKey(first.cardKey);
-        return;
-      }
-      if (filteredActiveNodes.length <= 1) {
-        triggerFloat("현재 프로젝트의 유일한 대기 일꾼", "var(--text-secondary)");
-        return;
-      }
-      playZenLeverSfx(sfxEnabled);
-      const curIdx = activeNode
-        ? filteredActiveNodes.findIndex((n) => n.cardKey === activeNode.cardKey)
-        : 0;
-      const nextIdx = stepDispatchIndex(
-        Math.max(0, curIdx),
-        filteredActiveNodes.length,
-        delta
-      );
-      const nextNode = filteredActiveNodes[nextIdx];
-      if (!nextNode) return;
-      setSelectedWhileRunningKey(
-        nextNode.state === "running" ? nextNode.cardKey : null
-      );
-      resetTracking(nextNode.worker);
-      setActiveCardKey(nextNode.cardKey);
+      handleActivateProject(scopeOrProjectId, null);
     },
     [
-      zenHiringState,
-      hiredSolo,
-      filteredActiveNodes,
-      activeNode,
-      sfxEnabled,
+      animatingRef,
       clearPendingWake,
-      triggerFloat,
-      resetTracking,
+      clearZenHiredSolo,
+      setZenDispatchProjectId,
+      updatePrefs,
+      handleActivateProject,
     ]
   );
+
+  const handleConfirmListSelection = useCallback(() => {
+    if (!activeNode) return;
+    handleSelectNode(activeNode, { engageDrawer: true });
+  }, [activeNode, handleSelectNode]);
+
+  const applyLiveSearchMatch = useCallback(
+    (nextQuery: string) => {
+      if (!nextQuery.trim()) return;
+      const isFormalAll =
+        dispatchViewModeRef.current === "list" &&
+        effectiveListScopeRef.current === "all";
+      const warpMatch = findCrossProjectWarpMatch(
+        clustersRef.current,
+        isFormalAll ? null : resolvedProjectIdRef.current,
+        nextQuery,
+        filterRef.current,
+        includeRunningRef.current
+      );
+      if (!warpMatch) return;
+      if (!isFormalAll && warpMatch.isCrossProject && warpMatch.shouldAutoWarp) {
+        handleActivateProject(warpMatch.projectId, warpMatch.cardKey, {
+          engageDrawer: false,
+        });
+      } else if (
+        (isFormalAll || !warpMatch.isCrossProject) &&
+        warpMatch.exactPr &&
+        warpMatch.cardKey !== activeCardKeyRef.current
+      ) {
+        handleSelectNode(warpMatch.node, { engageDrawer: false });
+      }
+    },
+    [handleActivateProject, handleSelectNode]
+  );
+
+  const handleFormalSearchChange = useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery);
+      applyLiveSearchMatch(nextQuery);
+    },
+    [applyLiveSearchMatch]
+  );
+
+  const handleHireNewForCurrentScope = useCallback(() => {
+    const targetProjectId =
+      effectiveListScopeRef.current === "project"
+        ? resolvedProjectIdRef.current
+        : activeNodeProjectIdRef.current ?? resolvedProjectIdRef.current;
+    if (targetProjectId) setCreateWorktreeProjectId(targetProjectId);
+  }, [setCreateWorktreeProjectId]);
 
   const handleDialSearchChar = useCallback(
     (ch: string) => {
@@ -665,22 +679,9 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
           }
         });
       }
-      const warpMatch = findCrossProjectWarpMatch(
-        clustersRef.current,
-        resolvedProjectIdRef.current,
-        nextQuery,
-        filterRef.current,
-        includeRunningRef.current
-      );
-      if (warpMatch?.isCrossProject && warpMatch.shouldAutoWarp) {
-        handleActivateProject(warpMatch.projectId, warpMatch.cardKey, {
-          engageDrawer: false,
-        });
-      } else if (warpMatch && !warpMatch.isCrossProject && warpMatch.exactPr) {
-        handleSelectNode(warpMatch.node, { engageDrawer: false });
-      }
+      applyLiveSearchMatch(nextQuery);
     },
-    [scheduleRaf, handleActivateProject, handleSelectNode]
+    [scheduleRaf, applyLiveSearchMatch]
   );
 
   const handleReshuffle = useCallback(() => {
@@ -726,10 +727,13 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     zenSkipNonce,
     zenPrevNonce,
     zenApproveNonce,
+    enableListArrowNav: dispatchViewMode === "list",
     onConfirmHire: handleConfirmHire,
     onStepWorker: handleStepWorker,
     onWakeDormantAi: handleWakeDormantAi,
     onDialSearchChar: handleDialSearchChar,
+    onMoveListCursor: handleMoveListCursor,
+    onConfirmListSelection: handleConfirmListSelection,
   });
 
   if (zenHiringState) {
@@ -767,6 +771,12 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     );
   }
 
+  const stageSelectedCardKey = drawerEngaged
+    ? activeNode?.cardKey ?? null
+    : activeCardKey;
+  const stageLaunchingCardKey =
+    launchingCard?.cardKey ?? dispatchedWorkerPending?.cardKey ?? null;
+
   return (
     <div className="flex-1 min-h-0 flex flex-col relative">
       {floatNotice && (
@@ -779,39 +789,67 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
         </div>
       )}
 
-      <ZenDispatchCosmosStage
-        clusters={clusters}
-        activeCluster={activeCluster}
-        filteredActiveNodes={filteredActiveNodes}
-        selectedCardKey={drawerEngaged ? activeNode?.cardKey ?? null : activeCardKey}
-        launchingCardKey={
-          launchingCard?.cardKey ?? dispatchedWorkerPending?.cardKey ?? null
-        }
-        wakingCardKey={wakingCardKey}
-        seed={prefs.seed}
-        motionEnabled={prefs.motionEnabled}
-        rapidFire={prefs.rapidFire}
-        includeRunning={includeRunning}
-        filter={filter}
-        searchQuery={searchQuery}
-        dispatchTrailEvent={dispatchTrailEvent}
-        onSelectNode={handleSelectNode}
-        onActivateProject={handleActivateProject}
-        onHireNew={setCreateWorktreeProjectId}
-        onAddProject={handleOpenNewProject}
-        onReshuffle={handleReshuffle}
-        onToggleMotion={handleToggleMotion}
-        onToggleRapidFire={handleToggleRapidFire}
-        onToggleIncludeRunning={handleToggleIncludeRunning}
-        onChangeFilter={setFilter}
-        onChangeSearchQuery={setSearchQuery}
-        onReturnToTerminal={handleReturnToTerminal}
-        onReviewFix={handleReviewFixNode}
-        onWakeAi={handleWakeNode}
-        onEditNode={handleEditNode}
-        onDiffNode={handleDiffNode}
-        onTeardownNode={handleTeardownNode}
-      />
+      {dispatchViewMode === "list" ? (
+        <ZenDispatchFormalStage
+          clusters={clusters}
+          listScope={effectiveListScope}
+          activeProjectId={resolvedProjectId}
+          listData={formalListData}
+          selectedCardKey={stageSelectedCardKey}
+          launchingCardKey={stageLaunchingCardKey}
+          wakingCardKey={wakingCardKey}
+          rapidFire={prefs.rapidFire}
+          includeRunning={includeRunning}
+          filter={filter}
+          searchQuery={searchQuery}
+          onSelectScope={handleSelectProjectScope}
+          onSelectNode={handleSelectNode}
+          onActivateProject={handleActivateProject}
+          onHireNew={handleHireNewForCurrentScope}
+          onToggleRapidFire={handleToggleRapidFire}
+          onToggleIncludeRunning={handleToggleIncludeRunning}
+          onChangeFilter={setFilter}
+          onChangeSearchQuery={handleFormalSearchChange}
+          onReturnToTerminal={handleReturnToTerminal}
+          onReviewFix={handleReviewFixNode}
+          onWakeAi={handleWakeNode}
+          onEditNode={handleEditNode}
+          onDiffNode={handleDiffNode}
+          onTeardownNode={handleTeardownNode}
+        />
+      ) : (
+        <ZenDispatchCosmosStage
+          clusters={clusters}
+          activeCluster={activeCluster}
+          filteredActiveNodes={filteredActiveNodes}
+          selectedCardKey={stageSelectedCardKey}
+          launchingCardKey={stageLaunchingCardKey}
+          wakingCardKey={wakingCardKey}
+          seed={prefs.seed}
+          motionEnabled={prefs.motionEnabled}
+          rapidFire={prefs.rapidFire}
+          includeRunning={includeRunning}
+          filter={filter}
+          searchQuery={searchQuery}
+          dispatchTrailEvent={dispatchTrailEvent}
+          onSelectNode={handleSelectNode}
+          onActivateProject={handleActivateProject}
+          onHireNew={setCreateWorktreeProjectId}
+          onAddProject={handleOpenNewProject}
+          onReshuffle={handleReshuffle}
+          onToggleMotion={handleToggleMotion}
+          onToggleRapidFire={handleToggleRapidFire}
+          onToggleIncludeRunning={handleToggleIncludeRunning}
+          onChangeFilter={setFilter}
+          onChangeSearchQuery={setSearchQuery}
+          onReturnToTerminal={handleReturnToTerminal}
+          onReviewFix={handleReviewFixNode}
+          onWakeAi={handleWakeNode}
+          onEditNode={handleEditNode}
+          onDiffNode={handleDiffNode}
+          onTeardownNode={handleTeardownNode}
+        />
+      )}
     </div>
   );
 });

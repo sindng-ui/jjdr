@@ -21,6 +21,9 @@ interface UseZenDispatchCelebrationParams {
   prefsRef: React.RefObject<ZenDispatchCosmosPrefs>;
   activeClusterRef: React.RefObject<CosmosProjectCluster | null>;
   filterRef: React.RefObject<CosmosFilterMode>;
+  pickNextRapidFireCandidateRef?: React.RefObject<
+    (dispatchedCardKey: string) => CosmosWorkerNode | null
+  >;
   resetTracking: (nextWorker?: ZenDispatchWorker | null) => void;
   onRapidFireAdvance: (nextCandidate: CosmosWorkerNode | null) => void;
 }
@@ -36,6 +39,7 @@ export function useZenDispatchCelebration({
   prefsRef,
   activeClusterRef,
   filterRef,
+  pickNextRapidFireCandidateRef,
   resetTracking,
   onRapidFireAdvance,
 }: UseZenDispatchCelebrationParams) {
@@ -166,18 +170,19 @@ export function useZenDispatchCelebration({
         setThumpActive(false);
         setStampLabel(null);
         setLaunchingCard(null);
+        setDispatchTrailEvent(null);
         animatingRef.current = false;
 
         if (prefsRef.current.rapidFire && !hiredSolo) {
-          const latestCluster = activeClusterRef.current;
-          const latestFilter = filterRef.current;
-          const nextCandidate =
-            latestCluster?.nodes.find(
-              (n) =>
-                n.cardKey !== worker.cardKey &&
-                n.state !== "running" &&
-                passesCosmosFilter(n, latestFilter, false)
-            ) ?? null;
+          const customPicker = pickNextRapidFireCandidateRef?.current;
+          const nextCandidate = customPicker
+            ? customPicker(worker.cardKey)
+            : activeClusterRef.current?.nodes.find(
+                (n) =>
+                  n.cardKey !== worker.cardKey &&
+                  n.state !== "running" &&
+                  passesCosmosFilter(n, filterRef.current, false)
+              ) ?? null;
           onRapidFireAdvance(nextCandidate);
         } else {
           returnToZenInbox();
@@ -190,6 +195,7 @@ export function useZenDispatchCelebration({
       prefsRef,
       activeClusterRef,
       filterRef,
+      pickNextRapidFireCandidateRef,
       resetTracking,
       triggerFloat,
       onRapidFireAdvance,

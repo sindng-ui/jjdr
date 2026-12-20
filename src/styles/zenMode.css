@@ -242,7 +242,8 @@
   .zen-dispatch-orbit-slow,
   .zen-dispatch-pulsar,
   .zen-dispatch-core-arrive,
-  .zen-dispatch-reticle {
+  .zen-dispatch-reticle,
+  .zen-dispatch-formal-stamp {
     animation: none !important;
   }
 }
@@ -460,6 +461,47 @@
 .zen-dispatch-pr-num {
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.025em;
+}
+
+/* Zen Dispatch Formal Switchboard List (Option B, Zero-Blur) */
+.zen-dispatch-formal-row {
+  transition: background-color 120ms ease;
+}
+
+.zen-dispatch-formal-row:hover {
+  background: var(--card-hover-bg);
+}
+
+.zen-dispatch-formal-row:focus-visible {
+  outline: 1.5px solid var(--accent-border);
+  outline-offset: -1.5px;
+}
+
+.zen-dispatch-formal-hover-overlay {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.zen-dispatch-formal-row:hover .zen-dispatch-formal-hover-overlay,
+.zen-dispatch-formal-row:focus-within .zen-dispatch-formal-hover-overlay {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@keyframes zenDispatchFormalStamp {
+  0% {
+    transform: scale(1.25) rotate(-6deg);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1) rotate(-2deg);
+    opacity: 1;
+  }
+}
+
+.zen-dispatch-formal-stamp {
+  animation: zenDispatchFormalStamp 210ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Zero-Blur breathing translucent surfaces for Scenic Time to Chill HUD */

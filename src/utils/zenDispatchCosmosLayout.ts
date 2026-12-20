@@ -26,11 +26,16 @@ export interface CosmosLayoutResult {
   overflowCount: number;
 }
 
+export type ZenDispatchViewMode = "list" | "cosmos";
+export type ZenDispatchListScope = "all" | "project";
+
 export interface ZenDispatchCosmosPrefs {
   lastProjectId: string | null;
   motionEnabled: boolean;
   rapidFire: boolean;
   seed: number;
+  viewMode: ZenDispatchViewMode;
+  listScope: ZenDispatchListScope;
 }
 
 export function mulberry32(seed: number): () => number {
@@ -312,7 +317,17 @@ const DEFAULT_COSMOS_PREFS: ZenDispatchCosmosPrefs = {
   motionEnabled: true,
   rapidFire: false,
   seed: 2026,
+  viewMode: "cosmos",
+  listScope: "all",
 };
+
+function normalizeViewMode(raw: unknown): ZenDispatchViewMode {
+  return raw === "list" ? "list" : "cosmos";
+}
+
+function normalizeListScope(raw: unknown): ZenDispatchListScope {
+  return raw === "project" ? "project" : "all";
+}
 
 export function readStoredDispatchCosmosPrefs(): ZenDispatchCosmosPrefs {
   if (typeof window === "undefined") return { ...DEFAULT_COSMOS_PREFS };
@@ -333,6 +348,8 @@ export function readStoredDispatchCosmosPrefs(): ZenDispatchCosmosPrefs {
         typeof parsed.seed === "number" && Number.isFinite(parsed.seed)
           ? Math.floor(parsed.seed) >>> 0
           : DEFAULT_COSMOS_PREFS.seed,
+      viewMode: normalizeViewMode(parsed.viewMode),
+      listScope: normalizeListScope(parsed.listScope),
     };
   } catch {
     return { ...DEFAULT_COSMOS_PREFS };
@@ -351,6 +368,8 @@ export function writeStoredDispatchCosmosPrefs(
       motionEnabled: Boolean(prefs.motionEnabled),
       rapidFire: Boolean(prefs.rapidFire),
       seed: Number.isFinite(prefs.seed) ? Math.floor(prefs.seed) >>> 0 : 2026,
+      viewMode: normalizeViewMode(prefs.viewMode),
+      listScope: normalizeListScope(prefs.listScope),
     };
     window.localStorage.setItem(
       ZEN_DISPATCH_COSMOS_PREFS_KEY,
@@ -359,4 +378,16 @@ export function writeStoredDispatchCosmosPrefs(
   } catch {
     // ignore storage quota/privacy errors
   }
+}
+
+export function readStoredDispatchViewMode(): ZenDispatchViewMode {
+  return readStoredDispatchCosmosPrefs().viewMode;
+}
+
+export function writeStoredDispatchViewMode(mode: ZenDispatchViewMode): void {
+  const current = readStoredDispatchCosmosPrefs();
+  writeStoredDispatchCosmosPrefs({
+    ...current,
+    viewMode: normalizeViewMode(mode),
+  });
 }

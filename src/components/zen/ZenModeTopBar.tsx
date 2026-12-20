@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo } from "react";
-import { Inbox, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
+import { Inbox, List, Orbit, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
 import type { ZenModeTab } from "../../store/useUiStore";
 import type { ZenCardStyle } from "../../utils/zenQueue";
+import type { ZenDispatchViewMode } from "../../utils/zenDispatchCosmos";
 import type { ChillBackdropConfig } from "../../utils/zenChillBackdrop";
 import { ZenChillBackdropPicker } from "./ZenChillBackdropPicker";
 import {
@@ -14,6 +15,7 @@ interface ZenModeTopBarProps {
   actionableCount: number;
   totalDispatchAvailable: number;
   styleMode: ZenCardStyle;
+  dispatchViewMode: ZenDispatchViewMode;
   isAllClearStage: boolean;
   chillConfig: ChillBackdropConfig;
   peekSceneryOnly: boolean;
@@ -23,6 +25,7 @@ interface ZenModeTopBarProps {
   onSelectInbox: () => void;
   onSelectDispatch: () => void;
   onChangeStyle: (style: ZenCardStyle) => void;
+  onChangeDispatchViewMode: (mode: ZenDispatchViewMode) => void;
   onChangeChillConfig: (next: ChillBackdropConfig) => void;
   onTogglePeekScenery: () => void;
   onPhotoChanged: () => void;
@@ -35,6 +38,7 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   actionableCount,
   totalDispatchAvailable,
   styleMode,
+  dispatchViewMode,
   isAllClearStage,
   chillConfig,
   peekSceneryOnly,
@@ -44,6 +48,7 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   onSelectInbox,
   onSelectDispatch,
   onChangeStyle,
+  onChangeDispatchViewMode,
   onChangeChillConfig,
   onTogglePeekScenery,
   onPhotoChanged,
@@ -106,6 +111,34 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
     []
   );
 
+  const dispatchStyleOptions = useMemo<
+    ReadonlyArray<SlidingPillOption<ZenDispatchViewMode>>
+  >(
+    () => [
+      {
+        value: "cosmos",
+        title: "1-Screen 차분한 우주 스위치보드",
+        label: (
+          <>
+            <Orbit className="w-3 h-3" />
+            <span>우주</span>
+          </>
+        ),
+      },
+      {
+        value: "list",
+        title: "고정 우선순위 스위치보드 리스트 (좁은 폭 최적화)",
+        label: (
+          <>
+            <List className="w-3 h-3" />
+            <span>리스트</span>
+          </>
+        ),
+      },
+    ],
+    []
+  );
+
   const handleSelectZenTab = useCallback(
     (next: ZenModeTab) => {
       if (next === "inbox") onSelectInbox();
@@ -123,12 +156,21 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
           onChange={handleSelectZenTab}
         />
 
-        <SlidingPillTabs
-          options={styleOptions}
-          value={styleMode}
-          onChange={onChangeStyle}
-          size="xs"
-        />
+        {zenModeTab === "dispatch" ? (
+          <SlidingPillTabs
+            options={dispatchStyleOptions}
+            value={dispatchViewMode}
+            onChange={onChangeDispatchViewMode}
+            size="xs"
+          />
+        ) : (
+          <SlidingPillTabs
+            options={styleOptions}
+            value={styleMode}
+            onChange={onChangeStyle}
+            size="xs"
+          />
+        )}
       </div>
 
       <div className="flex items-center gap-2">

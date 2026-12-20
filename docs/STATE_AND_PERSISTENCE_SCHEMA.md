@@ -44,7 +44,7 @@
 | `localStorage` | `utils/outgoingOpenPrs.ts` | `My Open PRs` 전체(Repo별) 보기 정렬(`repoSort`), 수동 Repo 순서(`manualRepoOrder`), 접힌 Repo(`collapsedRepos`) (`jjdr.outgoing_prs_view.v1`) | `manualRepoOrder` 최대 **100건**, `collapsedRepos` 최대 **100건** | `S6-2` |
 | `localStorage` | `utils/zenChillBackdrop.ts`, `zenChillOverview.ts`, `zenSound.ts` | Scenic 씬/무드, 개요 표시 모드, 사운드 볼륨/음소거 | 경량 JSON | `S5-4`, `S5-5` |
 | `localStorage` | `utils/zenQueue.ts` | Zen Inbox 스킵/우선순위 보조 상태 | 경량 JSON | `S5-2` |
-| `localStorage` | `utils/zenDispatchCosmosLayout.ts` | Zen Dispatch 우주 스위치보드 프리퍼런스(`jjdr.zen_dispatch_cosmos.v1`: `lastProjectId` 120자 캡, `motionEnabled`, `rapidFire`, `seed`) | 경량 단일 JSON | `S5-3` |
+| `localStorage` | `utils/zenDispatchCosmosLayout.ts` | Zen Dispatch 스위치보드 프리퍼런스(`jjdr.zen_dispatch_cosmos.v1`: `viewMode`: `"cosmos"` 기본 \| `"list"`, `listScope`: `"all"` 기본 \| `"project"`, `lastProjectId` 120자 캡, `motionEnabled`, `rapidFire`, `seed`) | 경량 단일 JSON (레거시 하위 호환) | `S5-3` |
 | `localStorage` | `utils/zenRecap.ts` | 일일 완료 작업 Recap 로그 | 일일 최대 **200건** 상한 | `S5-6` |
 | `IndexedDB` | `utils/zenPhotoStore.ts` | 사용자 업로드 커스텀 Chill 배경 사진 Blob | 1920×1080 리사이즈 후 임시 캔버스 즉시 해제 | `S5-5` |
 
