@@ -21,6 +21,8 @@ import {
   buildFormalDispatchList,
   FORMAL_COMPACT_MAX_PX,
   FORMAL_WIDE_MIN_PX,
+  formatFormalRowSubtitle,
+  formatFormalSectionHint,
   pickNextFormalRapidFireCandidate,
   resolveFormalWidthTier,
 } from "./zenDispatchFormal";
@@ -460,5 +462,134 @@ describe("zenDispatchFormal (Option B Narrow-First Switchboard)", () => {
     expect(match?.isCrossProject).toBe(true);
     expect(match?.exactPr).toBe(true);
     expect(match?.shouldAutoWarp).toBe(false);
+  });
+
+  it("deduplicates redundant branch/label subtitles and preserves PR title, note, and dirty count", () => {
+    const proj = makeProject("p-a", "jjdr");
+    const lanes: MatrixProjectLane[] = [
+      {
+        project: proj,
+        cells: [
+          makeCell(proj, "/repos/w-dup", "1002"),
+          {
+            ...makeCell(proj, "/repos/w-dirty", "main"),
+            worktree: makeWorktree("/repos/w-dirty", "main", {
+              is_main: true,
+              dirty_count: 3,
+            }),
+          },
+          {
+            ...makeCell(proj, "/repos/w-merged-dirty", "333", {
+              isMerged: true,
+            }),
+            worktree: makeWorktree("/repos/w-merged-dirty", "333", {
+              is_merged: true,
+              dirty_count: 2,
+            }),
+          },
+          makeCell(proj, "/repos/w-pr", "222"),
+          makeCell(proj, "/repos/w-alias", "feat/auth"),
+        ],
+      },
+    ];
+    const rev = makeAuthoredReview(
+      "https://github.com/org/jjdr",
+      6,
+      "222",
+      "commented"
+    );
+    const clusters = enrichDispatchWorkersWithPr(lanes, {
+      worktreeMeta: {
+        "/repos/w-alias": {
+          display_name: "Auth Refactor",
+          note: "체크리스트 확인",
+        },
+        "/repos/w-pr": {
+          note: "용인 날씨",
+        },
+      },
+      authoredReviewsByBranch: { "222": [rev] },
+      authoredReviewsByPr: { 6: [rev] },
+    });
+    const list = buildFormalDispatchList({
+      clusters,
+      listScope: "all",
+      activeProjectId: proj.id,
+      filter: "all",
+      includeRunning: false,
+      searchQuery: "",
+    });
+    const byBranch = (b: string) =>
+      list.flatNodes.find((n) => n.worker.worktree.branch === b)!;
+
+    expect(formatFormalRowSubtitle(byBranch("1002"))).toBe("");
+    expect(formatFormalRowSubtitle(byBranch("main"))).toBe("수정 파일 3개");
+    expect(formatFormalRowSubtitle(byBranch("333"))).toBe("");
+    expect(formatFormalRowSubtitle(byBranch("222"))).toBe(
+      "PR #6 title · 용인 날씨"
+    );
+    expect(formatFormalRowSubtitle(byBranch("feat/auth"))).toBe(
+      "feat/auth · 체크리스트 확인"
+    );
+  });
+
+  it("formats section header hints including merged/empty breakdown for reserve", () => {
+    const proj = makeProject("p-a", "jjdr");
+    const lanes: MatrixProjectLane[] = [
+      {
+        project: proj,
+        cells: [
+          makeCell(proj, "/repos/w-urgent", "fix/bug"),
+          makeCell(proj, "/repos/w-ready", "feat/ok"),
+          makeCell(proj, "/repos/w-empty", "main", { hasAi: false }),
+          makeCell(proj, "/repos/w-m1", "done-1", { isMerged: true }),
+          makeCell(proj, "/repos/w-m2", "done-2", { isMerged: true }),
+        ],
+      },
+    ];
+    const rev = makeAuthoredReview(
+      "https://github.com/org/jjdr",
+      10,
+      "fix/bug",
+      "changes_requested"
+    );
+    const clusters = enrichDispatchWorkersWithPr(lanes, {
+      authoredReviewsByBranch: { "fix/bug": [rev] },
+      authoredReviewsByPr: { 10: [rev] },
+    });
+    const list = buildFormalDispatchList({
+      clusters,
+      listScope: "all",
+      activeProjectId: proj.id,
+      filter: "all",
+      includeRunning: false,
+      searchQuery: "",
+    });
+
+    expect(formatFormalSectionHint(list.sections[0])).toBe(
+      "코멘트·수정요청 우선 처리"
+    );
+    expect(formatFormalSectionHint(list.sections[1])).toBe(
+      "클릭·Enter 즉시 작업 지시"
+    );
+    expect(formatFormalSectionHint(list.sections[2])).toBe(
+      "정리 가능 2 · 빈 슬롯 1"
+    );
+
+    // Merged-only & empty-only reserve cases
+    expect(
+      formatFormalSectionHint({
+        ...list.sections[2],
+        nodes: list.sections[2].nodes.filter((n) => n.worker.worktree.is_merged),
+      })
+    ).toBe("정리 가능 2");
+    expect(
+      formatFormalSectionHint({
+        ...list.sections[2],
+        nodes: list.sections[2].nodes.filter(
+          (n) => !n.worker.worktree.is_merged
+        ),
+      })
+    ).toBe("빈 슬롯 1");
   });
 });

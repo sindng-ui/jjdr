@@ -1,7 +1,11 @@
 import React, { useCallback } from "react";
 import { FileDiff, Pencil, Play, Trash2, Zap } from "lucide-react";
 import type { CosmosWorkerNode } from "../../utils/zenDispatchCosmos";
-import type { FormalWidthTier } from "../../utils/zenDispatchFormal";
+import {
+  formatFormalRowSubtitle,
+  type FormalSectionKey,
+  type FormalWidthTier,
+} from "../../utils/zenDispatchFormal";
 import { getCosmosPrTone } from "./ZenDispatchPlanetNode";
 
 const AUX_BTN_STYLE: React.CSSProperties = {
@@ -14,6 +18,66 @@ const HOVER_OVERLAY_STYLE: React.CSSProperties = {
   background: "var(--modal-bg)",
   borderColor: "var(--card-border)",
   boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
+};
+
+const WAKE_BTN_STYLE: React.CSSProperties = {
+  background: "var(--accent-soft)",
+  color: "var(--accent)",
+  border: "1px solid var(--accent-border)",
+};
+
+const STAMP_BADGE_STYLE: React.CSSProperties = {
+  background: "var(--modal-bg)",
+  color: "var(--ready-fg)",
+  border: "1.5px solid var(--ready-fg)",
+};
+
+const MERGED_BADGE_STYLE: React.CSSProperties = {
+  background: "var(--ready-soft)",
+  color: "var(--ready-fg)",
+  border: "1px solid var(--ready-border)",
+};
+
+const EMPTY_SLOT_CHIP_STYLE: React.CSSProperties = {
+  background: "transparent",
+  color: "var(--text-muted)",
+  borderColor: "var(--pill-border)",
+};
+
+const ROOT_SLOT_CHIP_STYLE: React.CSSProperties = {
+  background: "var(--accent-soft)",
+  color: "var(--accent)",
+  border: "1px solid var(--accent-border)",
+};
+
+const BRANCH_SLOT_CHIP_STYLE: React.CSSProperties = {
+  background: "var(--ready-soft)",
+  color: "var(--ready-fg)",
+  border: "1px solid var(--ready-border)",
+};
+
+const INLINE_ROOT_TAG_STYLE: React.CSSProperties = {
+  background: "var(--input-bg)",
+  color: "var(--text-muted)",
+  border: "1px solid var(--divider)",
+};
+
+const EMPTY_PILL_STYLE: React.CSSProperties = {
+  background: "var(--input-bg)",
+  color: "var(--text-muted)",
+  border: "1px solid var(--pill-border)",
+};
+
+const AGENT_IDLE_PILL_STYLE: React.CSSProperties = {
+  background: "var(--input-bg)",
+  color: "var(--ready-fg)",
+  border: "1px solid var(--divider)",
+};
+
+const AGENT_RUNNING_PILL_STYLE: React.CSSProperties = {
+  background: "var(--run-soft)",
+  color: "var(--run-fg)",
+  border: "1px solid var(--run-border)",
 };
 
 function getWorkerDotColor(state: CosmosWorkerNode["state"]): string {
@@ -32,8 +96,22 @@ function formatAgentReadyLabel(node: CosmosWorkerNode): string {
   return node.worker.worktree.is_merged ? "정리 가능" : "빈 슬롯";
 }
 
+function resolveCol1Width(
+  showProjectBadge: boolean,
+  widthTier: FormalWidthTier
+): string {
+  if (!showProjectBadge) {
+    return widthTier === "compact" ? "62px" : "72px";
+  }
+  if (widthTier === "wide") return "138px";
+  if (widthTier === "medium") return "114px";
+  return "94px";
+}
+
 interface ZenDispatchFormalRowProps {
   node: CosmosWorkerNode;
+  sectionKey: FormalSectionKey;
+  isFirst: boolean;
   widthTier: FormalWidthTier;
   showProjectBadge: boolean;
   isSelected: boolean;
@@ -49,6 +127,8 @@ interface ZenDispatchFormalRowProps {
 
 export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
   node,
+  sectionKey,
+  isFirst,
   widthTier,
   showProjectBadge,
   isSelected,
@@ -69,6 +149,7 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
   );
   const isMerged = node.worker.worktree.is_merged;
   const isMain = node.worker.worktree.is_main;
+  const isReserve = sectionKey === "reserve";
   const isUrgent =
     !isMerged &&
     (node.reviewStatus === "changes_requested" ||
@@ -79,6 +160,10 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
   const project = node.worker.project;
   const dirtyCount = node.worker.worktree.dirty_count;
   const isCompact = widthTier === "compact";
+  const isWide = widthTier === "wide";
+  const subtitle = formatFormalRowSubtitle(node);
+  const col1Width = resolveCol1Width(showProjectBadge, widthTier);
+  const pyCls = isReserve ? "py-2" : "py-2.5";
 
   const handleClick = useCallback(() => onSelect(node), [onSelect, node]);
   const handleKeyDown = useCallback(
@@ -91,17 +176,41 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
     },
     [onSelect, node]
   );
-  const handleFixClick = useCallback((e: React.MouseEvent) => { e.stopPropagation(); onReviewFix(node); }, [onReviewFix, node]);
-  const handleWakeClick = useCallback((e: React.MouseEvent) => { e.stopPropagation(); onWakeAi(node); }, [onWakeAi, node]);
-  const handleEditClick = useCallback((e: React.MouseEvent) => { e.stopPropagation(); onEdit(node); }, [onEdit, node]);
-  const handleDiffClick = useCallback((e: React.MouseEvent) => { e.stopPropagation(); onDiff(node); }, [onDiff, node]);
-  const handleTeardownClick = useCallback((e: React.MouseEvent) => { e.stopPropagation(); onTeardown(node); }, [onTeardown, node]);
-
-  const stripeColor = isSelected
-    ? "var(--accent)"
-    : isUrgent && tone
-    ? tone.fg
-    : "transparent";
+  const handleFixClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onReviewFix(node);
+    },
+    [onReviewFix, node]
+  );
+  const handleWakeClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onWakeAi(node);
+    },
+    [onWakeAi, node]
+  );
+  const handleEditClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onEdit(node);
+    },
+    [onEdit, node]
+  );
+  const handleDiffClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onDiff(node);
+    },
+    [onDiff, node]
+  );
+  const handleTeardownClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onTeardown(node);
+    },
+    [onTeardown, node]
+  );
 
   const tooltip = [
     project.name,
@@ -113,14 +222,14 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
     .filter(Boolean)
     .join(" · ");
 
-  const ctaSizeCls = isCompact ? "w-7 h-7" : "px-2 py-1";
+  const ctaSizeCls = isCompact ? "w-7 h-7" : "px-2.5 py-1";
   const primaryCta =
     hasActionable && tone ? (
       <button
         type="button"
         onClick={handleFixClick}
         title="리뷰 지적 반영 프롬프트 열기"
-        className={`inline-flex items-center justify-center gap-1 rounded-lg text-xs font-bold cursor-pointer shrink-0 ${ctaSizeCls}`}
+        className={`inline-flex items-center justify-center gap-1 rounded-lg text-xs font-extrabold cursor-pointer shrink-0 ${ctaSizeCls}`}
         style={{
           background: tone.bg,
           color: tone.fg,
@@ -135,7 +244,7 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
         type="button"
         onClick={handleTeardownClick}
         title="머지된 워크트리 정리"
-        className={`inline-flex items-center justify-center gap-1 rounded-lg text-xs font-bold cursor-pointer shrink-0 ${ctaSizeCls}`}
+        className={`inline-flex items-center justify-center gap-1 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${ctaSizeCls}`}
         style={AUX_BTN_STYLE}
       >
         <Trash2 className="w-3 h-3 shrink-0" />
@@ -148,23 +257,33 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
         onClick={handleWakeClick}
         title="AI 깨우기"
         className={`inline-flex items-center justify-center gap-1 rounded-lg text-xs font-bold cursor-pointer shrink-0 disabled:opacity-50 ${ctaSizeCls}`}
-        style={{
-          background: "var(--accent-soft)",
-          color: "var(--accent)",
-          border: "1px solid var(--accent-border)",
-        }}
+        style={WAKE_BTN_STYLE}
       >
         <Play className="w-3 h-3 shrink-0" />
         {!isCompact && <span>깨우기</span>}
       </button>
+    ) : sectionKey === "ready" && node.state !== "running" ? (
+      <span
+        aria-hidden="true"
+        className={`zen-dispatch-formal-dispatch-ghost inline-flex items-center justify-center rounded-lg text-xs font-bold shrink-0 ${ctaSizeCls}`}
+      >
+        {isCompact ? "↵" : "지시 ↵"}
+      </span>
     ) : null;
 
-  const hasPrimaryCta = Boolean(primaryCta);
-  const hoverRightCls = hasPrimaryCta
+  const hasRightCta = Boolean(primaryCta);
+  const isWakeCta =
+    !(hasActionable && tone) &&
+    !(isMerged && !isMain) &&
+    node.state === "empty" &&
+    !isMerged;
+  const hoverRightCls = hasRightCta
     ? isCompact
-      ? "right-[46px]"
-      : "right-[90px]"
-    : "right-2";
+      ? "right-[44px]"
+      : isWakeCta
+      ? "right-[98px]"
+      : "right-[88px]"
+    : "right-2.5";
 
   const hoverAuxOverlay = (
     <div
@@ -210,11 +329,7 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
   const stampBadge = isLaunching ? (
     <span
       className="zen-dispatch-formal-stamp shrink-0 px-2 py-0.5 rounded-full font-mono-code text-[10px] font-black tracking-wider"
-      style={{
-        background: "var(--modal-bg)",
-        color: "var(--ready-fg)",
-        border: "1.5px solid var(--ready-fg)",
-      }}
+      style={STAMP_BADGE_STYLE}
     >
       DISPATCHED!
     </span>
@@ -226,11 +341,7 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
         className="zen-dispatch-pr-num inline-flex items-center px-1.5 py-0.5 rounded-md font-mono-code text-xs font-black leading-none shrink-0"
         style={
           isMerged
-            ? {
-                background: "var(--ready-soft)",
-                color: "var(--ready-fg)",
-                border: "1px solid var(--ready-border)",
-              }
+            ? MERGED_BADGE_STYLE
             : tone
             ? {
                 background: tone.bg,
@@ -244,20 +355,48 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
       </span>
     ) : null;
 
+  const singleScopeSlotChip = prBadge ?? (
+    isMerged ? (
+      <span
+        className="font-mono-code inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none shrink-0"
+        style={MERGED_BADGE_STYLE}
+      >
+        MERGED
+      </span>
+    ) : node.state === "empty" ? (
+      <span
+        className="font-mono-code inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold leading-none border border-dashed shrink-0"
+        style={EMPTY_SLOT_CHIP_STYLE}
+      >
+        EMPTY
+      </span>
+    ) : isMain ? (
+      <span
+        className="font-mono-code inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none shrink-0"
+        style={ROOT_SLOT_CHIP_STYLE}
+      >
+        ROOT
+      </span>
+    ) : (
+      <span
+        className="font-mono-code inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none shrink-0"
+        style={BRANCH_SLOT_CHIP_STYLE}
+      >
+        BRANCH
+      </span>
+    )
+  );
+
   const statusPill = isMerged ? (
     <span
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono-code font-bold truncate max-w-full"
-      style={{
-        background: "var(--ready-soft)",
-        color: "var(--ready-fg)",
-        border: "1px solid var(--ready-border)",
-      }}
+      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono-code font-bold truncate max-w-[118px]"
+      style={MERGED_BADGE_STYLE}
     >
       MERGED
     </span>
   ) : tone ? (
     <span
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold truncate max-w-full"
+      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold truncate max-w-[128px]"
       style={{
         background: tone.bg,
         color: tone.fg,
@@ -266,47 +405,57 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
     >
       {tone.label}
     </span>
+  ) : node.state === "empty" ? (
+    <span
+      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium truncate max-w-[118px]"
+      style={EMPTY_PILL_STYLE}
+    >
+      빈 슬롯
+    </span>
   ) : (
     <span
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium truncate max-w-full"
-      style={{
-        background: "var(--input-bg)",
-        color: "var(--text-muted)",
-        border: "1px solid var(--pill-border)",
-      }}
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono-code font-semibold truncate max-w-[124px]"
+      style={
+        node.state === "running"
+          ? AGENT_RUNNING_PILL_STYLE
+          : AGENT_IDLE_PILL_STYLE
+      }
     >
-      {node.state === "empty" ? "빈 슬롯" : "일반"}
+      <span
+        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+          node.state === "running" ? "zen-dispatch-pulsar" : ""
+        }`}
+        style={{ background: dotColor }}
+      />
+      <span className="truncate">{workerStatusLabel}</span>
     </span>
   );
 
-  const statusDot = (
-    <span
-      className={`w-2 h-2 rounded-full shrink-0 ${
-        node.state === "running" ? "zen-dispatch-pulsar" : ""
-      }`}
-      style={{ background: dotColor }}
-      title={workerStatusLabel}
-    />
-  );
+  const showStatusPill =
+    isWide ||
+    (widthTier === "medium" && (isUrgent || node.state === "running"));
 
-  const prCell = (
-    <div className="min-w-0">
-      {prBadge ?? (
-        <span
-          className="font-mono-code text-xs"
-          style={{ color: "var(--text-faint)" }}
-        >
-          —
-        </span>
-      )}
-    </div>
-  );
+  const col1BarColor = isSelected
+    ? "var(--accent)"
+    : showProjectBadge
+    ? project.color
+    : isUrgent && tone
+    ? tone.fg
+    : sectionKey === "ready"
+    ? "var(--ready-fg)"
+    : "var(--text-faint)";
 
-  const rowClassName = isCompact
-    ? "zen-dispatch-formal-row relative px-3.5 py-2 cursor-pointer outline-none"
-    : widthTier === "medium"
-    ? "zen-dispatch-formal-row relative grid grid-cols-[12px_64px_1fr_104px_auto] items-center gap-2 px-3.5 py-2 cursor-pointer outline-none text-xs"
-    : "zen-dispatch-formal-row relative grid grid-cols-[12px_74px_1.5fr_132px_104px_84px] items-center gap-2.5 px-4 py-2.5 cursor-pointer outline-none text-xs";
+  const col1BarOpacity =
+    isSelected || sectionKey === "urgent" ? 1 : isReserve ? 0.55 : 0.92;
+
+  const col1Bg = isSelected
+    ? undefined
+    : showProjectBadge
+    ? `color-mix(in srgb, ${project.color} ${isReserve ? "6%" : "10%"}, var(--input-bg))`
+    : "var(--input-bg)";
+
+  const showInlineRootTag =
+    isMain && (showProjectBadge || node.prNumber !== null);
 
   return (
     <div
@@ -316,161 +465,114 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
       aria-pressed={isSelected}
       data-formal-card-key={node.cardKey}
       data-active={isSelected ? "true" : "false"}
+      data-urgent={sectionKey === "urgent" ? "true" : undefined}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
-      className={rowClassName}
-      style={{ background: isSelected ? "var(--accent-soft)" : undefined }}
+      className="zen-dispatch-formal-row relative grid items-stretch cursor-pointer outline-none text-xs"
+      style={{
+        gridTemplateColumns: `${col1Width} minmax(0, 1fr) auto`,
+        background: isSelected ? "var(--accent-soft)" : undefined,
+        borderTop: isFirst ? undefined : "1px solid var(--divider)",
+      }}
     >
-      <span
-        aria-hidden="true"
-        className={`absolute left-0 ${
-          widthTier === "wide" ? "top-1.5 bottom-1.5" : "top-1 bottom-1"
-        } w-[3px] rounded-full`}
-        style={{ background: stripeColor }}
-      />
+      {/* Col 1: Full-height Project Tinted Identity Zone (All Scope) or Compact Type Slot (Single Scope) */}
+      <div
+        className={`relative min-w-0 ${
+          isCompact ? "pl-3 pr-2" : "pl-3.5 pr-2.5"
+        } ${pyCls} border-r flex flex-col justify-center gap-1`}
+        style={{
+          background: col1Bg,
+          borderColor: "var(--divider)",
+        }}
+        title={
+          showProjectBadge
+            ? `${project.name}${node.prNumber ? ` #${node.prNumber}` : ""}`
+            : undefined
+        }
+      >
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-0 bottom-0 w-[3.5px]"
+          style={{
+            background: col1BarColor,
+            opacity: col1BarOpacity,
+          }}
+        />
 
-      {isCompact ? (
-        <>
-          <div className="flex items-center gap-1.5 min-w-0">
-            {statusDot}
-            {prBadge}
+        {showProjectBadge ? (
+          <>
             <span
-              className="text-xs font-bold truncate flex-1 min-w-0"
-              style={{ color: "var(--text-primary)" }}
+              className="font-mono-code text-xs font-extrabold truncate leading-tight"
+              style={{
+                color: isReserve
+                  ? "var(--text-secondary)"
+                  : `color-mix(in srgb, ${project.color} 68%, var(--text-primary))`,
+              }}
             >
-              {node.label}
+              {project.name}
             </span>
-            {stampBadge}
-            {primaryCta}
-          </div>
-          <div
-            className="pl-3.5 mt-0.5 flex items-center gap-1.5 text-[11px] truncate"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {showProjectBadge && (
-              <>
-                <span className="inline-flex items-center gap-1 shrink-0 min-w-0">
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: project.color }}
-                  />
-                  <span className="truncate max-w-[96px]">{project.name}</span>
-                </span>
-                <span className="opacity-45">·</span>
-              </>
-            )}
-            {isUrgent && tone ? (
-              <>
-                <span className="font-semibold truncate" style={{ color: tone.fg }}>
-                  {tone.label}
-                </span>
-                <span className="opacity-45">·</span>
-              </>
-            ) : isMerged ? (
-              <>
-                <span
-                  className="font-mono-code font-bold shrink-0"
-                  style={{ color: "var(--ready-fg)" }}
-                >
-                  MERGED
-                </span>
-                <span className="opacity-45">·</span>
-              </>
-            ) : node.reviewStatus === "approved" ? (
-              <>
-                <span
-                  className="font-semibold shrink-0"
-                  style={{ color: "var(--ready-fg)" }}
-                >
-                  승인됨
-                </span>
-                <span className="opacity-45">·</span>
-              </>
-            ) : null}
-            <span className="font-mono-code truncate">{workerStatusLabel}</span>
-          </div>
-        </>
-      ) : widthTier === "medium" ? (
-        <>
-          {statusDot}
-          {prCell}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {showProjectBadge && (
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: project.color }}
-                  title={project.name}
-                />
-              )}
-              <span
-                className="font-bold truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {node.label}
-              </span>
-              {stampBadge}
-            </div>
-            <div
-              className="text-[11px] truncate"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {node.prTitle || node.worker.worktree.branch}
-            </div>
-          </div>
-          <div className="min-w-0">{statusPill}</div>
-          <div className="flex items-center justify-end min-w-[30px]">
-            {primaryCta}
-          </div>
-        </>
-      ) : (
-        <>
-          {statusDot}
-          {prCell}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                className="w-2 h-2 rounded-full shrink-0"
-                style={{ backgroundColor: project.color }}
-              />
-              <span
-                className="font-bold truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {node.label}
-              </span>
-              {showProjectBadge && (
-                <span
-                  className="font-mono-code text-[11px] shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  ({project.name})
-                </span>
-              )}
-              {stampBadge}
-            </div>
-            <div
-              className="text-[11px] truncate"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {node.prTitle || node.worker.worktree.branch}
-              {node.note ? ` · ${node.note}` : ""}
-            </div>
-          </div>
-          <div className="min-w-0">{statusPill}</div>
-          <div
-            className="flex items-center gap-1.5 font-mono-code text-[11px] truncate"
-            style={{ color: "var(--text-muted)" }}
-          >
+            {prBadge && <div className="flex items-center">{prBadge}</div>}
+          </>
+        ) : (
+          <div className="flex items-center">{singleScopeSlotChip}</div>
+        )}
+      </div>
+
+      {/* Col 2: Aligned Worktree Name + Non-redundant Subtitle */}
+      <div
+        className={`min-w-0 ${
+          isCompact ? "pl-2.5 pr-1.5" : "pl-3 pr-2"
+        } ${pyCls} flex flex-col justify-center`}
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          {node.state === "running" && (
             <span
-              className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ background: dotColor }}
+              className="w-2 h-2 rounded-full shrink-0 zen-dispatch-pulsar"
+              style={{ background: "var(--run-fg)" }}
+              title={workerStatusLabel}
             />
-            <span className="truncate">{workerStatusLabel}</span>
+          )}
+          <span
+            className={
+              isReserve
+                ? "text-[13px] font-bold tracking-tight truncate"
+                : "text-sm font-extrabold tracking-tight truncate"
+            }
+            style={{
+              color: isReserve ? "var(--text-secondary)" : "var(--text-primary)",
+            }}
+          >
+            {node.label}
+          </span>
+          {showInlineRootTag && (
+            <span
+              className="font-mono-code px-1.5 py-0.5 rounded text-[10px] font-bold leading-none shrink-0"
+              style={INLINE_ROOT_TAG_STYLE}
+            >
+              ROOT
+            </span>
+          )}
+          {stampBadge}
+        </div>
+        {subtitle && (
+          <div
+            className="mt-0.5 text-xs truncate"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {subtitle}
           </div>
-          <div className="flex items-center justify-end">{primaryCta}</div>
-        </>
-      )}
+        )}
+      </div>
+
+      {/* Col 3: Status Pill + Primary / Ghost CTA */}
+      <div
+        className={`flex items-center gap-2 ${
+          isCompact ? "pr-2.5" : "pr-3"
+        } ${pyCls} shrink-0`}
+      >
+        {showStatusPill && statusPill}
+        {primaryCta}
+      </div>
 
       {hoverAuxOverlay}
     </div>

@@ -134,7 +134,7 @@ export function buildFormalDispatchList({
       key: "urgent",
       title: "리뷰 대응 필요",
       nodes: urgent,
-      collapsible: false,
+      collapsible: true,
     });
   }
   if (ready.length > 0) {
@@ -142,7 +142,7 @@ export function buildFormalDispatchList({
       key: "ready",
       title: "바로 투입 가능",
       nodes: ready,
-      collapsible: false,
+      collapsible: true,
     });
   }
   if (reserve.length > 0) {
@@ -194,4 +194,57 @@ export function pickNextFormalRapidFireCandidate(
         passesCosmosFilter(n, filter, false)
     ) ?? null
   );
+}
+
+/**
+ * Formats a concise, non-redundant subtitle line for a Formal Dispatch row.
+ * Omits repeated branch/label text (`1002` under `1002`, `main` under `main`)
+ * and falls back to note or uncommitted dirty file count when meaningful.
+ */
+export function formatFormalRowSubtitle(node: CosmosWorkerNode): string {
+  const label = node.label.trim();
+  const prTitle = node.prTitle?.trim() || "";
+  const branch = node.worker.worktree.branch?.trim() || "";
+  const note = node.note.trim();
+  const dirty = node.worker.worktree.dirty_count;
+  const isMerged = node.worker.worktree.is_merged;
+
+  if (prTitle && prTitle !== label) {
+    return note ? `${prTitle} · ${note}` : prTitle;
+  }
+  if (branch && branch !== label) {
+    return note ? `${branch} · ${note}` : branch;
+  }
+  if (note) {
+    return note;
+  }
+  if (!isMerged && dirty > 0) {
+    return `수정 파일 ${dirty}개`;
+  }
+  return "";
+}
+
+/**
+ * Formats the short action/summary hint shown next to each section header.
+ * For the reserve section, breaks down merged teardown candidates vs empty slots.
+ */
+export function formatFormalSectionHint(
+  section: FormalDispatchSection
+): string {
+  if (section.key === "urgent") return "코멘트·수정요청 우선 처리";
+  if (section.key === "ready") return "클릭·Enter 즉시 작업 지시";
+
+  let mergedCount = 0;
+  let emptyCount = 0;
+  for (const node of section.nodes) {
+    if (node.worker.worktree.is_merged) {
+      mergedCount += 1;
+    } else if (node.state === "empty") {
+      emptyCount += 1;
+    }
+  }
+  const parts: string[] = [];
+  if (mergedCount > 0) parts.push(`정리 가능 ${mergedCount}`);
+  if (emptyCount > 0) parts.push(`빈 슬롯 ${emptyCount}`);
+  return parts.join(" · ");
 }

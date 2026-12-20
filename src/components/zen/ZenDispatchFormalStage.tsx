@@ -1,5 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  Zap,
+} from "lucide-react";
 import type {
   CosmosFilterMode,
   CosmosProjectCluster,
@@ -7,6 +13,7 @@ import type {
   ZenDispatchListScope,
 } from "../../utils/zenDispatchCosmos";
 import {
+  formatFormalSectionHint,
   resolveFormalWidthTier,
   type FormalDispatchBuildResult,
   type FormalSectionKey,
@@ -18,11 +25,60 @@ import {
 } from "./ZenDispatchFormalHeader";
 import { ZenDispatchFormalRow } from "./ZenDispatchFormalRow";
 
-const SECTION_DOT_COLOR: Record<FormalSectionKey, string> = {
-  urgent: "var(--action-fg)",
-  ready: "var(--ready-fg)",
-  reserve: "var(--text-muted)",
+interface FormalSectionVisualSpec {
+  fg: string;
+  titleColor: string;
+  soft: string;
+  border: string;
+  cardBg: string;
+  cardShadow?: string;
+  cardOpacity: number;
+}
+
+const SECTION_STYLE: Record<FormalSectionKey, FormalSectionVisualSpec> = {
+  urgent: {
+    fg: "var(--action-fg)",
+    titleColor: "var(--action-fg)",
+    soft: "var(--action-soft)",
+    border: "var(--action-border)",
+    cardBg: "var(--modal-bg)",
+    cardShadow: "var(--card-shadow)",
+    cardOpacity: 1,
+  },
+  ready: {
+    fg: "var(--ready-fg)",
+    titleColor: "var(--ready-fg)",
+    soft: "var(--ready-soft)",
+    border: "var(--ready-border)",
+    cardBg: "var(--modal-bg)",
+    cardShadow: "var(--card-shadow)",
+    cardOpacity: 1,
+  },
+  reserve: {
+    fg: "var(--text-muted)",
+    titleColor: "var(--text-secondary)",
+    soft: "var(--modal-bg)",
+    border: "var(--card-border)",
+    cardBg: "var(--modal-footer)",
+    cardOpacity: 0.9,
+  },
 };
+
+const INITIAL_COLLAPSED_SECTIONS: Record<FormalSectionKey, boolean> = {
+  urgent: false,
+  ready: false,
+  reserve: false,
+};
+
+function renderSectionIcon(key: FormalSectionKey, color: string) {
+  if (key === "urgent") {
+    return <AlertCircle className="w-3 h-3 shrink-0" style={{ color }} />;
+  }
+  if (key === "ready") {
+    return <Zap className="w-3 h-3 shrink-0" style={{ color }} />;
+  }
+  return <Archive className="w-3 h-3 shrink-0" style={{ color }} />;
+}
 
 interface ZenDispatchFormalStageProps {
   clusters: readonly CosmosProjectCluster[];
@@ -91,10 +147,13 @@ export const ZenDispatchFormalStage = React.memo(
     const listScrollRef = useRef<HTMLDivElement>(null);
     const selectedCardKeyRef = useRef(selectedCardKey);
     selectedCardKeyRef.current = selectedCardKey;
+    const prevSelectedCardKeyRef = useRef<string | null>(selectedCardKey);
     const listDataRef = useRef(listData);
     listDataRef.current = listData;
     const [widthTier, setWidthTier] = useState<FormalWidthTier>("medium");
-    const [reserveCollapsed, setReserveCollapsed] = useState(false);
+    const [collapsedBySection, setCollapsedBySection] = useState<
+      Record<FormalSectionKey, boolean>
+    >(INITIAL_COLLAPSED_SECTIONS);
 
     // 0-reflow container-width tier tracking via ResizeObserver `contentRect.width`
     useEffect(() => {
@@ -115,19 +174,38 @@ export const ZenDispatchFormalStage = React.memo(
       return () => ro.disconnect();
     }, []);
 
-    // Auto-expand collapsed reserve section when keyboard navigation or PR dialer targets a reserve row
+    // Auto-expand a collapsed section ONLY when `selectedCardKey` actually changes
+    // (never override a user's manual collapse click on the current section).
     useEffect(() => {
-      if (!reserveCollapsed || !selectedCardKey) return;
-      const reserveSection = listData.sections.find((s) => s.key === "reserve");
-      if (reserveSection?.nodes.some((n) => n.cardKey === selectedCardKey)) {
-        setReserveCollapsed(false);
-      }
-    }, [reserveCollapsed, selectedCardKey, listData.sections]);
+      const prevKey = prevSelectedCardKeyRef.current;
+      prevSelectedCardKeyRef.current = selectedCardKey;
+      if (!selectedCardKey || selectedCardKey === prevKey) return;
+      const targetSection = listData.sections.find((sec) =>
+        sec.nodes.some((n) => n.cardKey === selectedCardKey)
+      );
+      if (!targetSection) return;
+      setCollapsedBySection((prev) =>
+        prev[targetSection.key]
+          ? { ...prev, [targetSection.key]: false }
+          : prev
+      );
+    }, [selectedCardKey, listData.sections]);
 
-    // Keep keyboard-selected row visible without smooth-scroll thrashing
+    const selectedSectionKey = useMemo<FormalSectionKey | null>(() => {
+      if (!selectedCardKey) return null;
+      const found = listData.sections.find((sec) =>
+        sec.nodes.some((n) => n.cardKey === selectedCardKey)
+      );
+      return found?.key ?? null;
+    }, [selectedCardKey, listData.sections]);
+
+    const isSelectedSectionExpanded =
+      selectedSectionKey !== null && !collapsedBySection[selectedSectionKey];
+
+    // Keep keyboard-selected row visible without smooth-scroll thrashing or unrelated collapse queries
     useEffect(() => {
       const container = listScrollRef.current;
-      if (!selectedCardKey || !container) return;
+      if (!selectedCardKey || !isSelectedSectionExpanded || !container) return;
       if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
         const target = container.querySelector<HTMLElement>(
           `[data-formal-card-key="${CSS.escape(selectedCardKey)}"]`
@@ -146,7 +224,15 @@ export const ZenDispatchFormalStage = React.memo(
           break;
         }
       }
-    }, [selectedCardKey, reserveCollapsed]);
+    }, [selectedCardKey, isSelectedSectionExpanded]);
+
+    const sectionHints = useMemo(() => {
+      const hints: Partial<Record<FormalSectionKey, string>> = {};
+      for (const section of listData.sections) {
+        hints[section.key] = formatFormalSectionHint(section);
+      }
+      return hints;
+    }, [listData.sections]);
 
     const handleSelectRow = useCallback(
       (node: CosmosWorkerNode) => {
@@ -186,8 +272,11 @@ export const ZenDispatchFormalStage = React.memo(
       onChangeFilter("all");
     }, [onChangeSearchQuery, onChangeFilter]);
 
-    const handleToggleReserve = useCallback(() => {
-      setReserveCollapsed((prev) => !prev);
+    const handleToggleSection = useCallback((key: FormalSectionKey) => {
+      setCollapsedBySection((prev) => ({
+        ...prev,
+        [key]: !prev[key],
+      }));
     }, []);
 
     const showProjectBadge = listScope === "all" && clusters.length >= 2;
@@ -195,6 +284,7 @@ export const ZenDispatchFormalStage = React.memo(
       filter !== "all" || searchQuery.trim().length > 0;
 
     const isWide = widthTier === "wide";
+    const isCompact = widthTier === "compact";
     const hPad = isWide ? "px-4" : "px-3.5";
 
     return (
@@ -217,8 +307,7 @@ export const ZenDispatchFormalStage = React.memo(
           className="flex-1 min-h-0 flex flex-col rounded-[28px] overflow-hidden border"
           style={{
             borderColor: "var(--card-border)",
-            background:
-              "color-mix(in srgb, var(--modal-bg) 68%, var(--shell-solid))",
+            background: "var(--modal-bg)",
           }}
         >
           <ZenDispatchFormalFilterBar
@@ -237,25 +326,11 @@ export const ZenDispatchFormalStage = React.memo(
           <div
             ref={listScrollRef}
             className="flex-1 min-h-0 overflow-y-auto"
+            style={{
+              background:
+                "color-mix(in srgb, var(--modal-footer) 78%, var(--shell-solid))",
+            }}
           >
-            {isWide && listData.sections.length > 0 && (
-              <div
-                className="sticky top-0 z-30 grid grid-cols-[12px_74px_1.5fr_132px_104px_84px] items-center gap-2.5 px-4 py-1.5 border-b text-[11px] font-bold"
-                style={{
-                  background: "var(--modal-footer)",
-                  borderColor: "var(--divider)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <span />
-                <span>PR</span>
-                <span>워크트리 / 작업 내용</span>
-                <span>리뷰 · 상태</span>
-                <span>AI 워커</span>
-                <span className="text-right">액션</span>
-              </div>
-            )}
-
             {listData.sections.length === 0 ? (
               <div className="py-12 px-4 flex flex-col items-center justify-center text-center gap-2.5">
                 <p
@@ -317,102 +392,136 @@ export const ZenDispatchFormalStage = React.memo(
                 </div>
               </div>
             ) : (
-              listData.sections.map((section, secIdx) => {
-                const collapsed = section.collapsible && reserveCollapsed;
-                return (
-                  <div key={section.key}>
-                    <div
-                      role={section.collapsible ? "button" : undefined}
-                      tabIndex={section.collapsible ? 0 : undefined}
-                      onClick={
-                        section.collapsible ? handleToggleReserve : undefined
-                      }
-                      onKeyDown={
-                        section.collapsible
-                          ? (e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                handleToggleReserve();
-                              }
-                            }
-                          : undefined
-                      }
-                      className={`${hPad} py-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold ${
-                        section.collapsible ? "cursor-pointer" : ""
-                      }`}
-                      style={{
-                        background: "var(--modal-footer)",
-                        borderTop:
-                          secIdx > 0 ? "1px solid var(--divider)" : undefined,
-                        borderBottom: "1px solid var(--divider)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: SECTION_DOT_COLOR[section.key] }}
-                        />
-                        <span className="truncate">{section.title}</span>
-                        <span
-                          className="font-mono-code tabular-nums"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {section.nodes.length}
-                        </span>
-                      </div>
-                      {section.collapsible && (
-                        <span
-                          className="inline-flex items-center gap-0.5 font-mono-code text-[10px] shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {collapsed ? (
-                            <>
-                              <span>펼치기</span>
-                              <ChevronRight className="w-3 h-3" />
-                            </>
-                          ) : (
-                            <>
-                              <span>접기</span>
-                              <ChevronDown className="w-3 h-3" />
-                            </>
-                          )}
-                        </span>
-                      )}
-                    </div>
+              <div className={isCompact ? "p-2.5 space-y-3" : "p-3.5 space-y-4"}>
+                {listData.sections.map((section) => {
+                  const collapsed =
+                    section.collapsible && collapsedBySection[section.key];
+                  const spec = SECTION_STYLE[section.key];
+                  const hint = sectionHints[section.key] ?? "";
 
-                    {!collapsed && (
+                  return (
+                    <section key={section.key} className="space-y-1.5">
+                      {/* High-contrast external section header (distinct from child rows) */}
                       <div
-                        className="divide-y"
-                        style={{ borderColor: "var(--divider)" }}
+                        role={section.collapsible ? "button" : undefined}
+                        tabIndex={section.collapsible ? 0 : undefined}
+                        aria-expanded={
+                          section.collapsible ? !collapsed : undefined
+                        }
+                        onClick={
+                          section.collapsible
+                            ? () => handleToggleSection(section.key)
+                            : undefined
+                        }
+                        onKeyDown={
+                          section.collapsible
+                            ? (e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  handleToggleSection(section.key);
+                                }
+                              }
+                            : undefined
+                        }
+                        className={`px-1 flex items-center justify-between gap-2 ${
+                          section.collapsible ? "cursor-pointer" : ""
+                        }`}
                       >
-                        {section.nodes.map((node) => (
-                          <ZenDispatchFormalRow
-                            key={node.cardKey}
-                            node={node}
-                            widthTier={widthTier}
-                            showProjectBadge={showProjectBadge}
-                            isSelected={selectedCardKey === node.cardKey}
-                            isLaunching={launchingCardKey === node.cardKey}
-                            isWaking={wakingCardKey === node.cardKey}
-                            onSelect={handleSelectRow}
-                            onReviewFix={onReviewFix}
-                            onWakeAi={onWakeAi}
-                            onEdit={onEditNode}
-                            onDiff={onDiffNode}
-                            onTeardown={onTeardownNode}
-                          />
-                        ))}
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-5 h-5 rounded-md inline-flex items-center justify-center shrink-0 border"
+                            style={{
+                              background: spec.soft,
+                              borderColor: spec.border,
+                            }}
+                          >
+                            {renderSectionIcon(section.key, spec.fg)}
+                          </span>
+                          <span
+                            className="text-[13px] font-extrabold tracking-tight truncate"
+                            style={{ color: spec.titleColor }}
+                          >
+                            {section.title}
+                          </span>
+                          <span
+                            className="font-mono-code tabular-nums px-1.5 py-0.5 rounded-full text-[11px] font-extrabold leading-none shrink-0 border"
+                            style={{
+                              background: spec.soft,
+                              color: spec.titleColor,
+                              borderColor: spec.border,
+                            }}
+                          >
+                            {section.nodes.length}
+                          </span>
+                          {!isCompact && hint && (
+                            <span
+                              className="text-xs truncate"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              · {hint}
+                            </span>
+                          )}
+                        </div>
+                        {section.collapsible && (
+                          <span
+                            className="inline-flex items-center gap-0.5 font-mono-code text-[11px] shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {collapsed ? (
+                              <>
+                                <span>펼치기</span>
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </>
+                            ) : (
+                              <>
+                                <span>접기</span>
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </>
+                            )}
+                          </span>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })
+
+                      {!collapsed && (
+                        <div
+                          className="rounded-2xl overflow-hidden border"
+                          style={{
+                            background: spec.cardBg,
+                            borderColor: spec.border,
+                            boxShadow: spec.cardShadow,
+                            opacity: spec.cardOpacity,
+                          }}
+                        >
+                          {section.nodes.map((node, idx) => (
+                            <ZenDispatchFormalRow
+                              key={node.cardKey}
+                              node={node}
+                              sectionKey={section.key}
+                              isFirst={idx === 0}
+                              widthTier={widthTier}
+                              showProjectBadge={showProjectBadge}
+                              isSelected={selectedCardKey === node.cardKey}
+                              isLaunching={launchingCardKey === node.cardKey}
+                              isWaking={wakingCardKey === node.cardKey}
+                              onSelect={handleSelectRow}
+                              onReviewFix={onReviewFix}
+                              onWakeAi={onWakeAi}
+                              onEdit={onEditNode}
+                              onDiff={onDiffNode}
+                              onTeardown={onTeardownNode}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
             )}
           </div>
 
           {/* Slim footer hint (hidden on ultra-narrow widths to save vertical room) */}
-          {widthTier !== "compact" && (
+          {!isCompact && (
             <div
               className={`${hPad} py-1.5 border-t flex items-center justify-between gap-2 text-[11px] shrink-0`}
               style={{

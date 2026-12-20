@@ -468,6 +468,10 @@
   transition: background-color 120ms ease;
 }
 
+.zen-dispatch-formal-row[data-urgent="true"] {
+  background: color-mix(in srgb, var(--action-fg) 8%, transparent);
+}
+
 .zen-dispatch-formal-row:hover {
   background: var(--card-hover-bg);
 }
@@ -475,6 +479,20 @@
 .zen-dispatch-formal-row:focus-visible {
   outline: 1.5px solid var(--accent-border);
   outline-offset: -1.5px;
+}
+
+.zen-dispatch-formal-dispatch-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--divider);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.zen-dispatch-formal-row:hover .zen-dispatch-formal-dispatch-ghost,
+.zen-dispatch-formal-row[data-active="true"] .zen-dispatch-formal-dispatch-ghost {
+  background: var(--ready-soft);
+  color: var(--ready-fg);
+  border-color: var(--ready-border);
 }
 
 .zen-dispatch-formal-hover-overlay {

@@ -1,0 +1,35 @@
+Zen Dispatch Formal Switchboard List (A-P2) & Final-Check Hardening — Test Results
+Date: 2026-12-20
+Version: v0.8.8
+
+1. Unit & Regression Test Suite (`npm run test`)
+   - Result: PASS
+   - Test Files: 83 passed (83)
+   - Tests: 422 passed (422)
+   - Highlight: `src/utils/zenDispatchFormal.test.ts` — 9 passed (9)
+     * 3-tier container width classification (`compact` / `medium` / `wide`)
+     * localStorage prefs migration & persistence
+     * Deterministic 3-section grouping (`urgent` -> `ready` -> `reserve`) & `collapsible: true`
+     * Cross-project PR warp match & rapidFire standby candidate selection
+     * `formatFormalRowSubtitle` duplicate branch/label removal, PR title, note & dirty fallback
+     * `formatFormalSectionHint` merged teardown vs empty slot breakdown
+
+2. Performance Contracts Guardrail (`npm run check:perf`)
+   - Result: PASS
+   - Test Files: 6 passed (6)
+   - Tests: 46 passed (46)
+   - Verified: Zero-Blur (0 violations), 900-line ceiling on all source files, store subscription isolation
+
+3. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS
+   - Mapped entries: 451
+   - Updated: `docs/app_map/frontend_zen.md`, `docs/UI_SCENARIOS.md` (`S5-3`), `docs/TEST_COVERAGE_MATRIX.md`
+
+4. TypeScript & Production Build (`npm run build` / `tsc && vite build`)
+   - Result: PASS (exit code 0, built in 22.58s)
+
+5. Final-Check 4-Axis Audit Fixes Applied & Re-verified
+   - Fixed manual section collapse snap-back via `prevSelectedCardKeyRef` (auto-expand only on `selectedCardKey` change)
+   - Scoped `scrollIntoView` effect to `[selectedCardKey, isSelectedSectionExpanded]` and memoized `sectionHints`
+   - Moved urgent row tint to `.zen-dispatch-formal-row[data-urgent="true"]` CSS rule so `:hover` highlight works
+   - Widened `hoverAuxOverlay` clearance (`right-[98px]`) for `▶ 깨우기` rows to prevent overlap
