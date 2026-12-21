@@ -1,8 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
+use serde_json::json;
 use tokio::sync::Notify;
 
+use super::client::HerdrClient;
 use super::codex_screen::CodexScreenState;
 use super::types::{Terminal, TerminalPreview};
 use crate::gemini::state::GeminiStateEngine;
@@ -12,6 +15,7 @@ pub const FG_SYNC_INTERVAL_SECS: u64 = 8;
 pub const BG_SYNC_INTERVAL_SECS: u64 = 30;
 pub const BG_WAKE_MIN_COOLDOWN_MS: u64 = 3_000;
 pub const PREVIEW_READ_LINES: u32 = 120;
+pub const MAX_TRACKED_SYNTH_FINISHED: usize = 256;
 
 /// Returns true only when BG power-save is enabled and enough time has elapsed since
 /// the previous sync, preventing Alt-Tab rapid focus bounces from hammering `terminal.list`.
@@ -84,6 +88,164 @@ pub fn fnv1a_64(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+/// Resolve a non-live terminal's `finished_ms` timestamp, preserving any previously observed
+/// completion timestamp or synthesizing `now_ms` when `herdr-core` omits `finished_ms`.
+pub fn resolve_non_live_finished_ms(
+    incoming_finished_ms: Option<u64>,
+    existing_finished_ms: Option<u64>,
+    now_ms: u64,
+) -> u64 {
+    incoming_finished_ms.or(existing_finished_ms).unwrap_or(now_ms)
+}
+
+/// Returns true when a non-live terminal has exceeded `FINISHED_TERMINAL_RETENTION_MS` (5 min).
+pub fn is_finished_terminal_expired(
+    state: &str,
+    finished_ms: Option<u64>,
+    now_ms: u64,
+) -> bool {
+    state != "live"
+        && finished_ms
+            .map(|ms| now_ms.saturating_sub(ms) >= FINISHED_TERMINAL_RETENTION_MS)
+            .unwrap_or(false)
+}
+
+/// Bounded tracker remembering synthesized completion timestamps for non-live terminals whose
+/// `herdr-core` record omits `finished_ms`. Prevents expired terminals from resurrecting for
+/// another 5 minutes when `terminal.rm` is throttled (cap 4/sync) or transiently fails.
+#[derive(Default)]
+pub struct FinishedTimestampTracker {
+    entries: HashMap<String, u64>,
+}
+
+impl FinishedTimestampTracker {
+    pub fn observe_non_live(
+        &mut self,
+        addr: &str,
+        incoming_finished_ms: Option<u64>,
+        existing_finished_ms: Option<u64>,
+        now_ms: u64,
+    ) -> u64 {
+        if let Some(ms) = incoming_finished_ms {
+            self.entries.remove(addr);
+            return ms;
+        }
+        let resolved = existing_finished_ms
+            .or_else(|| self.entries.get(addr).copied())
+            .unwrap_or(now_ms);
+        if !self.entries.contains_key(addr) && self.entries.len() >= MAX_TRACKED_SYNTH_FINISHED {
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, &ts)| ts)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest_key);
+            }
+        }
+        self.entries.insert(addr.to_string(), resolved);
+        resolved
+    }
+
+    pub fn mark_live(&mut self, addr: &str) {
+        self.entries.remove(addr);
+    }
+
+    pub fn retain_seen(&mut self, seen: &HashSet<String>) {
+        self.entries.retain(|a, _| seen.contains(a));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Mark previously-live terminals absent from `live_set` as finished, then collect and evict
+/// all expired finished terminals from primary sync maps (queuing up to 4 for `terminal.rm`).
+#[allow(clippy::too_many_arguments)]
+pub fn evict_expired_from_sync_maps(
+    map: &mut HashMap<String, Terminal>,
+    dirty: &mut HashSet<String>,
+    engine: &mut GeminiStateEngine,
+    live_set: &HashSet<String>,
+    herdr_rm_addrs: &mut Vec<String>,
+    now: u64,
+) -> Vec<String> {
+    for (addr, prev) in map.iter_mut() {
+        if prev.state == "live" && !live_set.contains(addr) {
+            prev.state = "finished".to_string();
+            if prev.finished_ms.is_none() {
+                prev.finished_ms = Some(now);
+            }
+            dirty.insert(addr.clone());
+        }
+    }
+    let expired: Vec<String> = map
+        .iter()
+        .filter(|(_, t)| is_finished_terminal_expired(&t.state, t.finished_ms, now))
+        .map(|(a, _)| a.clone())
+        .collect();
+    for addr in &expired {
+        map.remove(addr);
+        dirty.remove(addr);
+        engine.remove_terminal(addr);
+        if herdr_rm_addrs.len() < 4 {
+            herdr_rm_addrs.push(addr.clone());
+        }
+    }
+    expired
+}
+
+/// Resolve a non-live terminal's `finished_ms` via `tracker` and evict it immediately if expired.
+/// Returns `true` if expired (caller should skip re-insertion).
+#[allow(clippy::too_many_arguments)]
+pub fn handle_incoming_non_live(
+    t: &mut Terminal,
+    addr: &str,
+    map: &mut HashMap<String, Terminal>,
+    dirty: &mut HashSet<String>,
+    engine: &mut GeminiStateEngine,
+    tracker: Option<&mut FinishedTimestampTracker>,
+    herdr_rm_addrs: &mut Vec<String>,
+    already_evicted: &mut Vec<String>,
+    now: u64,
+) -> bool {
+    let prev_fin = map.get(addr).and_then(|p| p.finished_ms);
+    let fin_ms = match tracker {
+        Some(tr) => tr.observe_non_live(addr, t.finished_ms, prev_fin, now),
+        None => resolve_non_live_finished_ms(t.finished_ms, prev_fin, now),
+    };
+    t.finished_ms = Some(fin_ms);
+    if !is_finished_terminal_expired(&t.state, t.finished_ms, now) {
+        return false;
+    }
+    if herdr_rm_addrs.len() < 4 {
+        herdr_rm_addrs.push(addr.to_string());
+    }
+    if map.remove(addr).is_some() {
+        dirty.remove(addr);
+        engine.remove_terminal(addr);
+        already_evicted.push(addr.to_string());
+    }
+    true
+}
+
+/// Reclaim expired `keep: true` finished terminals from `herdr-core` with a strict per-call timeout.
+pub async fn reap_expired_herdr_terminals(client: &HerdrClient, addrs: Vec<String>) {
+    for addr in addrs {
+        let _ = tokio::time::timeout(
+            Duration::from_millis(800),
+            client.call("terminal.rm", json!({ "terminal": addr })),
+        )
+        .await;
+    }
 }
 
 /// Evicts terminals that remained in `finished` state past `FINISHED_TERMINAL_RETENTION_MS`,
@@ -259,5 +421,58 @@ mod tests {
         assert!(!should_sync_on_bg_wake(true, base, base + BG_WAKE_MIN_COOLDOWN_MS - 1));
         assert!(should_sync_on_bg_wake(true, base, base + BG_WAKE_MIN_COOLDOWN_MS));
         assert!(should_sync_on_bg_wake(true, 0, base));
+    }
+
+    #[test]
+    fn resolves_missing_finished_ms_and_detects_expired_non_live_terminals() {
+        let now = 10_000_000u64;
+        assert_eq!(resolve_non_live_finished_ms(Some(500), Some(100), now), 500);
+        assert_eq!(resolve_non_live_finished_ms(None, Some(100), now), 100);
+        assert_eq!(resolve_non_live_finished_ms(None, None, now), now);
+
+        assert!(!is_finished_terminal_expired("live", Some(0), now));
+        assert!(!is_finished_terminal_expired(
+            "finished",
+            Some(now - FINISHED_TERMINAL_RETENTION_MS + 1),
+            now
+        ));
+        assert!(is_finished_terminal_expired(
+            "finished",
+            Some(now - FINISHED_TERMINAL_RETENTION_MS),
+            now
+        ));
+        assert!(!is_finished_terminal_expired("finished", None, now));
+    }
+
+    #[test]
+    fn finished_timestamp_tracker_prevents_resurrection_and_enforces_cap() {
+        let mut tracker = FinishedTimestampTracker::default();
+        let t0 = 1_000_000u64;
+
+        // First observation without finished_ms synthesizes t0
+        let first = tracker.observe_non_live("term-ghost", None, None, t0);
+        assert_eq!(first, t0);
+
+        // After 5m, terminal was removed from primary map (existing=None) while terminal.rm
+        // is still pending; next sync MUST remember t0 instead of re-synthesizing now.
+        let t_expired = t0 + FINISHED_TERMINAL_RETENTION_MS + 8_000;
+        let second = tracker.observe_non_live("term-ghost", None, None, t_expired);
+        assert_eq!(second, t0);
+        assert!(is_finished_terminal_expired("finished", Some(second), t_expired));
+
+        // Once herdr-core drops the terminal from terminal.list, retain_seen frees memory
+        tracker.retain_seen(&HashSet::new());
+        assert_eq!(tracker.len(), 0);
+
+        // Enforces MAX_TRACKED_SYNTH_FINISHED bounded cap
+        for i in 0..(MAX_TRACKED_SYNTH_FINISHED + 32) {
+            tracker.observe_non_live(&format!("term-{}", i), None, None, t0 + i as u64);
+        }
+        assert_eq!(tracker.len(), MAX_TRACKED_SYNTH_FINISHED);
+        // Oldest entries (0..32) were evicted while newest remain
+        assert_eq!(
+            tracker.observe_non_live(&format!("term-{}", MAX_TRACKED_SYNTH_FINISHED + 31), None, None, t0 + 999_999),
+            t0 + (MAX_TRACKED_SYNTH_FINISHED + 31) as u64
+        );
     }
 }

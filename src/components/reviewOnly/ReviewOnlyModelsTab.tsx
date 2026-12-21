@@ -280,8 +280,9 @@ export const ReviewOnlyModelsTab = React.memo(function ReviewOnlyModelsTab({
             }
             className="jjdr-input px-2.5 py-1 rounded-xl text-[11px]"
           >
-            <option value="on_ack">확인(Ack) 클릭 후 정리</option>
+            <option value="on_ack">10분 후 자동 확인·정리 (추천)</option>
             <option value="immediate">GH 코멘트 확인 즉시 정리</option>
+            <option value="manual">수동 확인(Ack) 전까지 유지</option>
           </select>
         </div>
 

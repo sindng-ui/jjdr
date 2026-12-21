@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   RerequestTeamReviewResult,
   ReviewModelTier,
+  WorktreeCardMeta,
 } from "../types/domain";
 import { isTauriRuntime } from "./tauriBridge";
 
@@ -50,4 +51,12 @@ export async function rerequestAuthoredTeamReviews(
  */
 export async function retryAutoReviewNow(requestId: string): Promise<void> {
   return invoke<void>("retry_auto_review_now", { requestId });
+}
+
+/** Pure in-memory read of persisted `worktree_meta` (zero disk I/O, zero `herdr` RPC, zero poller wakeup). */
+export async function getWorktreeMeta(): Promise<
+  Record<string, WorktreeCardMeta>
+> {
+  if (!isTauriRuntime()) return {};
+  return invoke<Record<string, WorktreeCardMeta>>("get_worktree_meta");
 }

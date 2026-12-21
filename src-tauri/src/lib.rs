@@ -143,6 +143,12 @@ pub fn run() {
         }));
     }
     let attach = Arc::new(AttachManager::new());
+    {
+        let attach_for_ar = attach.clone();
+        auto_review.set_attached_checker(Arc::new(move |addr| {
+            attach_for_ar.is_address_attached_nonblocking(addr)
+        }));
+    }
     let file_index = Arc::new(FileIndexStore::new());
     let symbol_index = Arc::new(SymbolIndexStore::new(store.local_dir()));
 
@@ -266,6 +272,7 @@ pub fn run() {
             commands::system::reconnect_herdr,
             commands::system::list_templates,
             commands::system::load_persisted_bundle,
+            commands::system::get_worktree_meta,
             commands::system::save_ui_state,
             commands::system::save_settings,
             commands::system::update_tray_summary,

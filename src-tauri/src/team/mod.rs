@@ -1,6 +1,7 @@
 pub mod author;
 pub mod author_assign;
 pub mod authored_tracker;
+pub mod auto_ack;
 pub mod baseline;
 pub mod comment_footer;
 pub mod completion;

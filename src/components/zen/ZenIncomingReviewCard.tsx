@@ -11,8 +11,10 @@ import type { AutoReviewJob } from "../../types/domain";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { formatCompactElapsed } from "../../utils/format";
 import {
+  formatAutoAckCountdown,
   formatCompletionEvidenceBadge,
   formatRetryCountdown,
+  isAutoAckCandidate,
   normalizeReviewModelTier,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
@@ -73,6 +75,7 @@ const PHASE_META: Record<
 
 interface ZenIncomingReviewCardProps {
   job: AutoReviewJob;
+  autoAckEnabled?: boolean;
   nowMs?: number;
   isBusy: boolean;
   isRerunning: boolean;
@@ -88,6 +91,7 @@ interface ZenIncomingReviewCardProps {
 export const ZenIncomingReviewCard = React.memo(
   function ZenIncomingReviewCard({
     job,
+    autoAckEnabled = false,
     nowMs,
     isBusy,
     isRerunning,
@@ -134,6 +138,13 @@ export const ZenIncomingReviewCard = React.memo(
     const evidenceBadge =
       job.phase === "ready_for_ack" || job.phase === "acked" || isGhMissing
         ? formatCompletionEvidenceBadge(job.completion_evidence)
+        : null;
+    const autoAckCountdown =
+      autoAckEnabled && isAutoAckCandidate(job)
+        ? formatAutoAckCountdown(
+            job.ready_for_ack_since_ms ?? job.updated_ms,
+            effectiveNowMs
+          )
         : null;
     const requestedTier = normalizeReviewModelTier(job.requested_tier);
     const actualTier = normalizeReviewModelTier(
@@ -219,6 +230,19 @@ export const ZenIncomingReviewCard = React.memo(
                   title={evidenceBadge.tooltip}
                 >
                   {evidenceBadge.label}
+                </span>
+              )}
+              {autoAckCountdown && (
+                <span
+                  className="inline-flex items-center text-[10px] font-mono-code font-semibold px-2 py-0.5 rounded-full"
+                  style={{
+                    background: "var(--pill-bg)",
+                    border: "1px solid var(--pill-border)",
+                    color: "var(--text-secondary)",
+                  }}
+                  title="수동 확인이 없으면 10분 후 자동 확인·세션 종료·Worktree 정리가 진행됩니다 (터미널 열람·작업 중에는 자동 유예)"
+                >
+                  {autoAckCountdown}
                 </span>
               )}
               <span

@@ -13,7 +13,9 @@ import {
   rerunAutoReviewAsRereview,
 } from "../../services/tauriBridge";
 import { retryAutoReviewNow } from "../../services/tauriTeamBridge";
+import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { isAutoAckCandidate } from "../../utils/teamReviews";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
   createDefaultCompletedFilter,
@@ -55,6 +57,10 @@ export const ZenIncomingReviewsColumn = React.memo(
     receivingOff = false,
     nowMs,
   }: ZenIncomingReviewsColumnProps) {
+    const ackTeardownMode = useAppStore(
+      (s) => s.settings.team?.ack_teardown_mode ?? "on_ack"
+    );
+    const autoAckEnabled = ackTeardownMode !== "manual";
     const [busyId, setBusyId] = useState<string | null>(null);
     const [rerunningId, setRerunningId] = useState<string | null>(null);
     const [clearingHistory, setClearingHistory] = useState(false);
@@ -410,8 +416,10 @@ export const ZenIncomingReviewsColumn = React.memo(
                     <ZenIncomingReviewCard
                       key={job.request_id}
                       job={job}
+                      autoAckEnabled={autoAckEnabled}
                       nowMs={
-                        job.phase === "queued" && job.next_retry_ms != null
+                        (job.phase === "queued" && job.next_retry_ms != null) ||
+                        (autoAckEnabled && isAutoAckCandidate(job))
                           ? nowMs
                           : undefined
                       }

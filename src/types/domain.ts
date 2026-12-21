@@ -182,7 +182,7 @@ export interface TeamOrchestrationSettings {
   fallback_model?: string;
   global_max_auto_review_workers: number;
   per_project_max_workers: number;
-  ack_teardown_mode: "on_ack" | "immediate" | string;
+  ack_teardown_mode: "on_ack" | "immediate" | "manual" | string;
   review_prompt_template: string;
   rereview_prompt_template: string;
   comment_fix_prompt_template?: string;
@@ -323,6 +323,7 @@ export interface AutoReviewJob {
   cleanup_worktree_path?: string | null;
   retry_count?: number;
   next_retry_ms?: number | null;
+  ready_for_ack_since_ms?: number | null;
 }
 
 export interface PromptPreset {

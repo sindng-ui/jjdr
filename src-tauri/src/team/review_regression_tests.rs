@@ -118,6 +118,7 @@ fn sample_job(id: &str, user_triggered: bool, created_ms: i64) -> AutoReviewJob 
         baseline_review_ids: Vec::new(),
         baseline_comment_ids: Vec::new(),
         user_triggered,
+        ready_for_ack_since_ms: None,
     }
 }
 

@@ -193,7 +193,11 @@ export function normalizeTeamSettings(
       def.per_project_max_workers
     ),
     ack_teardown_mode:
-      raw.ack_teardown_mode === "immediate" ? "immediate" : "on_ack",
+      raw.ack_teardown_mode === "immediate"
+        ? "immediate"
+        : raw.ack_teardown_mode === "manual"
+        ? "manual"
+        : "on_ack",
     review_prompt_template:
       typeof raw.review_prompt_template === "string" &&
       raw.review_prompt_template.trim().length > 0

@@ -5,12 +5,15 @@ import {
   extractPrUrlHintFromInput,
   findAuthoredReviewForCard,
   formatAssignmentChip,
+  formatAutoAckCountdown,
   formatCompletionEvidenceBadge,
   formatReviewRequestOutcomeToast,
   formatRetryCountdown,
+  isAutoAckCandidate,
   isRequestedAssignmentStale,
   mergeAndSortReviewerCandidates,
   normalizeRepoKey,
+  READY_FOR_ACK_AUTO_ACK_DELAY_MS,
   REQUESTED_STALE_WARN_MS,
   resolveAssignmentRequestedMs,
   resolveReviewerTiersPayload,
@@ -365,5 +368,53 @@ describe("teamReviews utilities", () => {
     ).toBe("https://github.sec.samsung.net/mobile/jjdr/pull/343");
     expect(extractPrUrlHintFromInput("343")).toBeNull();
     expect(extractPrUrlHintFromInput("#343")).toBeNull();
+  });
+
+  it("identifies verified GH auto-ack candidates and formats 10-minute countdown", () => {
+    expect(
+      isAutoAckCandidate({
+        phase: "ready_for_ack",
+        review_verified: true,
+        completion_evidence: "gh_and_md",
+        cleanup_stage: null,
+      })
+    ).toBe(true);
+    expect(
+      isAutoAckCandidate({
+        phase: "ready_for_ack",
+        review_verified: true,
+        completion_evidence: "gh_only",
+        cleanup_stage: null,
+      })
+    ).toBe(true);
+    expect(
+      isAutoAckCandidate({
+        phase: "ready_for_ack",
+        review_verified: true,
+        completion_evidence: "md_only",
+        cleanup_stage: null,
+      })
+    ).toBe(false);
+    expect(
+      isAutoAckCandidate({
+        phase: "failed",
+        review_verified: false,
+        completion_evidence: "gh_missing",
+        cleanup_stage: null,
+      })
+    ).toBe(false);
+    expect(
+      isAutoAckCandidate({
+        phase: "ready_for_ack",
+        review_verified: true,
+        completion_evidence: "gh_and_md",
+        cleanup_stage: "deleting_worktree",
+      })
+    ).toBe(false);
+
+    const start = 1_000_000;
+    expect(formatAutoAckCountdown(start, start + 120_000)).toBe("약 8분 후 자동 확인");
+    expect(formatAutoAckCountdown(start, start + READY_FOR_ACK_AUTO_ACK_DELAY_MS - 30_000)).toBe("1분 이내 자동 확인");
+    expect(formatAutoAckCountdown(start, start + READY_FOR_ACK_AUTO_ACK_DELAY_MS)).toBe("곧 자동 확인");
   });
 });

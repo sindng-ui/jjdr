@@ -836,6 +836,7 @@ impl AutoReviewOrchestrator {
         updated.last_error = warning;
         updated.review_duration_ms = Some(duration_ms);
         updated.updated_ms = now_ms;
+        updated.ready_for_ack_since_ms = Some(now_ms);
         if let Ok(mut guard) = self.jobs.lock() {
             guard.upsert(updated.clone());
         }
@@ -848,6 +849,7 @@ impl AutoReviewOrchestrator {
         if allow_immediate_ack && team.ack_teardown_mode == "immediate" {
             let _ = self.ack_job(app, &updated.request_id).await;
         } else {
+            self.poll_wakeup.notify_one();
             self.trigger_dispatch_next_queued(app);
         }
     }

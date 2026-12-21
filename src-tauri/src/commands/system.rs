@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -5,7 +6,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State};
 
 use crate::herdr::types::{HerdrHealth, StateBatchPayload, TemplateInfo, TemplatesResult};
-use crate::store::projects::{AppSettings, PersistedBundle, PersistedUiState};
+use crate::store::projects::{AppSettings, PersistedBundle, PersistedUiState, WorktreeCardMeta};
 use crate::AppState;
 
 #[tauri::command]
@@ -54,6 +55,14 @@ pub async fn load_persisted_bundle(state: State<'_, AppState>) -> Result<Persist
     Ok(bundle)
 }
 
+/// Pure in-memory read of `worktree_meta` (zero disk I/O, zero `herdr` RPC, zero poller wakeup).
+#[tauri::command]
+pub async fn get_worktree_meta(
+    state: State<'_, AppState>,
+) -> Result<HashMap<String, WorktreeCardMeta>, String> {
+    Ok(state.store.get_worktree_meta().await)
+}
+
 #[tauri::command]
 pub async fn save_ui_state(
     state: State<'_, AppState>,
@@ -87,6 +96,9 @@ pub async fn save_settings(
         || settings.team.global_max_auto_review_workers > prev_team.global_max_auto_review_workers
         || settings.team.per_project_max_workers > prev_team.per_project_max_workers;
 
+    settings.team.ack_teardown_mode =
+        crate::store::team_settings::normalize_ack_teardown_mode(&settings.team.ack_teardown_mode);
+    let ack_mode_changed = prev_team.ack_teardown_mode != settings.team.ack_teardown_mode;
     let symbol_enabled = settings.symbol_index_enabled;
     let saved = settings.clone();
     state.store.save_settings(&state.herdr, settings).await;
@@ -108,6 +120,9 @@ pub async fn save_settings(
     );
     if saved.team.enabled && !saved.team.auto_review_paused && resumed_or_cap_increased {
         state.auto_review.trigger_dispatch_next_queued(&app);
+    }
+    if ack_mode_changed {
+        state.auto_review.notify_wakeup();
     }
     Ok(saved)
 }

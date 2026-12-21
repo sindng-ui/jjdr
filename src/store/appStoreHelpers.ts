@@ -132,7 +132,9 @@ export function isSameAutoReviewJobs(
       x.cleanup_stage !== y.cleanup_stage ||
       x.cleanup_worktree_path !== y.cleanup_worktree_path ||
       x.retry_count !== y.retry_count ||
-      x.next_retry_ms !== y.next_retry_ms
+      x.next_retry_ms !== y.next_retry_ms ||
+      (x.ready_for_ack_since_ms ?? null) !== (y.ready_for_ack_since_ms ?? null) ||
+      (x.review_verified ?? null) !== (y.review_verified ?? null)
     ) {
       return false;
     }
@@ -185,6 +187,22 @@ export function isSameHealth(a: HerdrHealth, b: HerdrHealth): boolean {
     a.core_name === b.core_name &&
     a.error === b.error &&
     a.hint === b.hint
+  );
+}
+
+export function isSameWorktreeMetaEntry(
+  a: WorktreeCardMeta | null | undefined,
+  b: WorktreeCardMeta | null | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    (a.display_name ?? null) === (b.display_name ?? null) &&
+    (a.note ?? null) === (b.note ?? null) &&
+    (a.mission_kind ?? null) === (b.mission_kind ?? null) &&
+    (a.pr_number ?? null) === (b.pr_number ?? null) &&
+    (a.pr_url ?? null) === (b.pr_url ?? null) &&
+    (a.pr_badge_hidden ?? null) === (b.pr_badge_hidden ?? null)
   );
 }
 

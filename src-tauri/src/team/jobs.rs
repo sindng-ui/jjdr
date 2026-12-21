@@ -130,6 +130,10 @@ pub struct AutoReviewJob {
     /// allowing queued dispatch even while automatic incoming receiving is paused.
     #[serde(default)]
     pub user_triggered: bool,
+    /// Epoch ms when this job entered verified `ReadyForAck` (or was last deferred while viewed/working).
+    /// Used for 10-minute automatic ack & cleanup; falls back to `updated_ms` for legacy records.
+    #[serde(default)]
+    pub ready_for_ack_since_ms: Option<i64>,
 }
 
 /// Deterministic decision when an incoming GitHub review request arrives for `(repo, pr, head_sha)`.

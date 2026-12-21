@@ -128,7 +128,11 @@ export const TeamReviewSettingsBridgeCard = React.memo(
         >
           동시 상한: PC {team.global_max_auto_review_workers} / 프로젝트{" "}
           {team.per_project_max_workers} · Worktree 정리:{" "}
-          {team.ack_teardown_mode === "immediate" ? "완료 즉시" : "Zen Ack 시"}
+          {team.ack_teardown_mode === "immediate"
+            ? "완료 즉시"
+            : team.ack_teardown_mode === "manual"
+            ? "수동 Ack 시"
+            : "10분 후 자동 확인"}
         </div>
       </div>
     );

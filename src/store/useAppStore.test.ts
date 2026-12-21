@@ -124,6 +124,12 @@ describe("useAppStore pruning and bounded maps", () => {
 
     afterBatch.mergeWorktreeMeta({});
     expect(useAppStore.getState().worktreeMeta).toBe(afterBatch.worktreeMeta);
+    // Identical non-empty meta entry must also preserve reference equality (0-rerender)
+    afterBatch.mergeWorktreeMeta({ "k:/repo/wt-1": { display_name: "Alpha" } });
+    expect(useAppStore.getState().worktreeMeta).toBe(afterBatch.worktreeMeta);
+    // Mutating a field updates worktreeMeta cleanly
+    afterBatch.mergeWorktreeMeta({ "k:/repo/wt-1": { display_name: "Beta" } });
+    expect(useAppStore.getState().worktreeMeta["k:/repo/wt-1"]?.display_name).toBe("Beta");
   });
 
   it("survives 500 churn cycles with bounded ackTurns, ackedSnapshots, and autoMissionByWorktree", () => {
@@ -348,6 +354,25 @@ describe("useAppStore pruning and bounded maps", () => {
     expect(
       useAppStore.getState().autoReviewJobsByWorktree["k:/repo-rev-pr77-abc"]?.request_id
     ).toBe("req-wt-1");
+
+    // Deferring 10m auto-ack mutates only `ready_for_ack_since_ms` (same updated_ms/phase)
+    // and must trigger a store update, while identical fields keep reference equality.
+    const readyJob = {
+      ...baseJob,
+      phase: "ready_for_ack" as const,
+      review_verified: true,
+      completion_evidence: "gh_and_md",
+      ready_for_ack_since_ms: 10_000,
+    };
+    useAppStore.getState().setAutoReviewJobs([readyJob]);
+    const refAfterReady = useAppStore.getState().autoReviewJobs;
+    useAppStore.getState().setAutoReviewJobs([{ ...readyJob }]);
+    expect(useAppStore.getState().autoReviewJobs).toBe(refAfterReady);
+    useAppStore.getState().setAutoReviewJobs([
+      { ...readyJob, ready_for_ack_since_ms: 610_000 },
+    ]);
+    expect(useAppStore.getState().autoReviewJobs).not.toBe(refAfterReady);
+    expect(useAppStore.getState().autoReviewJobs[0]?.ready_for_ack_since_ms).toBe(610_000);
     unsub();
   });
 });

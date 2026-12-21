@@ -84,8 +84,16 @@ export function recoverXtermSurface({
   const hostVisible = Boolean(
     hostEl && hostEl.clientWidth >= 40 && hostEl.clientHeight >= 40
   );
+  let fitted = false;
   if (webglAddonRef.current && hostVisible) {
-    const health = inspectWebglCanvasHealth(hostEl);
+    let health = inspectWebglCanvasHealth(hostEl);
+    if (health === "zero_size") {
+      // Returning from `display: none` (hiddenGrace) can transiently report a 0x0 WebGL canvas
+      // until `fitNow()` resizes it; fit first before assuming the WebGL renderer is broken.
+      fitNow();
+      fitted = true;
+      health = inspectWebglCanvasHealth(hostEl);
+    }
     if (health === "context_lost" || health === "zero_size") {
       try {
         webglAddonRef.current.dispose();
@@ -114,7 +122,9 @@ export function recoverXtermSurface({
   } catch {
     // ignore
   }
-  fitNow();
+  if (!fitted) {
+    fitNow();
+  }
   return "repainted";
 }
 

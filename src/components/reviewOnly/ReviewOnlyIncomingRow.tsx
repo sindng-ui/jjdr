@@ -13,8 +13,10 @@ import { useAppStore } from "../../store/useAppStore";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { formatCompactElapsed, formatElapsed } from "../../utils/format";
 import {
+  formatAutoAckCountdown,
   formatCompletionEvidenceBadge,
   formatRetryCountdown,
+  isAutoAckCandidate,
   normalizeReviewModelTier,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
@@ -79,6 +81,7 @@ function isPermissionBlocked(
 
 interface ReviewOnlyIncomingRowProps {
   job: AutoReviewJob;
+  autoAckEnabled?: boolean;
   nowMs: number;
   isTerminalSelected: boolean;
   isBusy: boolean;
@@ -101,6 +104,7 @@ interface ReviewOnlyIncomingRowProps {
  */
 export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
   job,
+  autoAckEnabled = false,
   nowMs,
   isTerminalSelected,
   isBusy,
@@ -189,6 +193,13 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
   const retryCountdown = isRetryDeferred
     ? formatRetryCountdown(job.next_retry_ms!, nowMs)
     : null;
+  const autoAckCountdown =
+    autoAckEnabled && isAutoAckCandidate(job)
+      ? formatAutoAckCountdown(
+          job.ready_for_ack_since_ms ?? job.updated_ms,
+          nowMs
+        )
+      : null;
 
   const monsterMood =
     job.phase === "failed" || isBlockedPermission
@@ -283,6 +294,19 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
                   }}
                 >
                   {evidenceBadge.label}
+                </span>
+              )}
+              {autoAckCountdown && (
+                <span
+                  className="px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-semibold shrink-0"
+                  style={{
+                    background: "var(--pill-bg)",
+                    color: "var(--text-secondary)",
+                    border: "1px solid var(--pill-border)",
+                  }}
+                  title="수동 확인이 없으면 10분 후 자동 확인·세션 종료·Worktree 정리가 진행됩니다 (터미널 열람·작업 중에는 자동 유예)"
+                >
+                  {autoAckCountdown}
                 </span>
               )}
             </div>

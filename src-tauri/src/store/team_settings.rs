@@ -115,7 +115,7 @@ pub struct TeamOrchestrationSettings {
     /// Per-project concurrent cap (1..=3, default 3).
     #[serde(default = "default_per_project_max_workers")]
     pub per_project_max_workers: u32,
-    /// Ephemeral worktree cleanup timing: "on_ack" (default) | "immediate".
+    /// Ephemeral worktree cleanup timing: "on_ack" (default: auto-ack after 10m) | "immediate" | "manual".
     #[serde(default = "default_ack_teardown_mode")]
     pub ack_teardown_mode: String,
 
@@ -274,7 +274,7 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             model_tier_low,
             global_max_auto_review_workers: raw.global_max_auto_review_workers,
             per_project_max_workers: raw.per_project_max_workers,
-            ack_teardown_mode: raw.ack_teardown_mode,
+            ack_teardown_mode: normalize_ack_teardown_mode(&raw.ack_teardown_mode),
             review_prompt_template: raw.review_prompt_template,
             rereview_prompt_template: raw.rereview_prompt_template,
             comment_fix_prompt_template: raw.comment_fix_prompt_template,
@@ -302,6 +302,16 @@ fn default_per_project_max_workers() -> u32 {
 }
 fn default_ack_teardown_mode() -> String {
     "on_ack".to_string()
+}
+pub fn normalize_ack_teardown_mode(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("immediate") {
+        "immediate".to_string()
+    } else if trimmed.eq_ignore_ascii_case("manual") {
+        "manual".to_string()
+    } else {
+        "on_ack".to_string()
+    }
 }
 fn default_review_prompt() -> String {
     DEFAULT_AUTO_REVIEW_PROMPT.to_string()
@@ -537,5 +547,15 @@ mod tests {
         stale_none.enabled_since_ms = None;
         assert!(!apply_receiving_cutoff_transition(&resumed, &mut stale_none, 15_000));
         assert_eq!(stale_none.enabled_since_ms, Some(9_000));
+    }
+
+    #[test]
+    fn normalizes_ack_teardown_mode_safely() {
+        assert_eq!(normalize_ack_teardown_mode("on_ack"), "on_ack");
+        assert_eq!(normalize_ack_teardown_mode("immediate"), "immediate");
+        assert_eq!(normalize_ack_teardown_mode("manual"), "manual");
+        assert_eq!(normalize_ack_teardown_mode("MANUAL"), "manual");
+        assert_eq!(normalize_ack_teardown_mode("unknown"), "on_ack");
+        assert_eq!(normalize_ack_teardown_mode(""), "on_ack");
     }
 }

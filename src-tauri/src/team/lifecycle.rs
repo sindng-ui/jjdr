@@ -565,6 +565,7 @@ impl AutoReviewOrchestrator {
             job.phase = AutoReviewJobPhase::Acked;
             job.terminal_address = None;
             job.worktree_path = None;
+            job.ready_for_ack_since_ms = None;
             job.report_path = archived_report_path;
             job.last_error = None;
             if let Some(retry_wt) = retry_cleanup_wt {
@@ -582,6 +583,7 @@ impl AutoReviewOrchestrator {
             // Preserve original `updated_ms` so Failed FIFO eviction order stays intact
             job.terminal_address = None;
             job.worktree_path = None;
+            job.ready_for_ack_since_ms = None;
             job.report_path = archived_report_path;
             if let Some(retry_wt) = retry_cleanup_wt {
                 job.cleanup_stage = Some("retrying_delete".to_string());
@@ -607,6 +609,7 @@ impl AutoReviewOrchestrator {
                 job.phase = AutoReviewJobPhase::CleaningUp;
                 job.terminal_address = None;
                 job.worktree_path = None;
+                job.ready_for_ack_since_ms = None;
                 job.report_path = None;
                 job.cleanup_stage = Some("retrying_delete".to_string());
                 job.cleanup_worktree_path = Some(retry_wt);

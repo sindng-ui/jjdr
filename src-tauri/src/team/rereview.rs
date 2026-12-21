@@ -279,6 +279,7 @@ mod tests {
             baseline_review_ids: Vec::new(),
             baseline_comment_ids: Vec::new(),
             user_triggered: false,
+            ready_for_ack_since_ms: None,
         }
     }
 

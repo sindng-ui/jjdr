@@ -3,6 +3,8 @@ use std::collections::HashMap;
 #[cfg(not(test))]
 use std::path::{Path, PathBuf};
 #[cfg(not(test))]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(test))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(test))]
 use std::time::{Duration, Instant};
@@ -26,6 +28,11 @@ use crate::herdr::events::TerminalStateHub;
 use crate::store::projects::{PersistenceStore, ProjectConfig, WorktreeCardMeta};
 #[cfg(not(test))]
 use crate::store::team_settings::TeamOrchestrationSettings;
+#[cfg(not(test))]
+use crate::team::auto_ack::{
+    auto_ack_deadline_ms, collect_due_auto_ack_ids, is_auto_ack_eligible,
+    next_due_auto_ack_delay_ms,
+};
 #[cfg(not(test))]
 use crate::team::diagnostics::TeamDiagnosticLog;
 #[cfg(not(test))]
@@ -58,6 +65,19 @@ use crate::team::stuck_guard::StuckPreviewTracker;
 use crate::team::types::{normalize_github_id, ReviewRequestPayload};
 
 #[cfg(not(test))]
+pub type AttachedTerminalChecker = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
+#[cfg(not(test))]
+struct ResetAtomicBoolGuard(Arc<AtomicBool>);
+
+#[cfg(not(test))]
+impl Drop for ResetAtomicBoolGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(not(test))]
 pub struct AutoReviewOrchestrator {
     pub(crate) config_dir: PathBuf,
     pub(crate) store: Arc<PersistenceStore>,
@@ -84,6 +104,10 @@ pub struct AutoReviewOrchestrator {
     pub(crate) stuck_tracker: Mutex<StuckPreviewTracker>,
     /// Serializes 10-worktree cap check + eviction so concurrent workers never exceed the cap or double-evict.
     pub(crate) worktree_cap_lock: tokio::sync::Mutex<()>,
+    /// Prevents overlapping 10-minute auto-ack sweeps and keeps sibling Reviewing monitoring non-blocking.
+    auto_ack_running: Arc<AtomicBool>,
+    /// Non-blocking callback checking whether a terminal address is currently attached in the drawer.
+    attached_checker: Mutex<Option<AttachedTerminalChecker>>,
     pub(crate) poll_wakeup: Arc<Notify>,
     event_tx: mpsc::UnboundedSender<PollerOrchestratorEvent>,
     event_rx: Mutex<Option<mpsc::UnboundedReceiver<PollerOrchestratorEvent>>>,
@@ -122,6 +146,8 @@ impl AutoReviewOrchestrator {
             comment_nudge_attempts: Mutex::new(HashMap::new()),
             stuck_tracker: Mutex::new(StuckPreviewTracker::new()),
             worktree_cap_lock: tokio::sync::Mutex::new(()),
+            auto_ack_running: Arc::new(AtomicBool::new(false)),
+            attached_checker: Mutex::new(None),
             poll_wakeup: Arc::new(Notify::new()),
             event_tx,
             event_rx: Mutex::new(Some(event_rx)),
@@ -130,6 +156,129 @@ impl AutoReviewOrchestrator {
 
     pub fn event_sender(&self) -> mpsc::UnboundedSender<PollerOrchestratorEvent> {
         self.event_tx.clone()
+    }
+
+    pub fn set_attached_checker(&self, checker: AttachedTerminalChecker) {
+        if let Ok(mut g) = self.attached_checker.lock() {
+            *g = Some(checker);
+        }
+    }
+
+    pub fn notify_wakeup(&self) {
+        self.poll_wakeup.notify_one();
+    }
+
+    fn is_terminal_currently_attached(&self, addr: &str) -> bool {
+        let checker = self.attached_checker.lock().ok().and_then(|g| g.clone());
+        checker.map(|f| f(addr)).unwrap_or(false)
+    }
+
+    /// Trigger a non-blocking background sweep for verified `ReadyForAck` jobs past the 10-minute deadline.
+    pub(crate) fn trigger_process_due_auto_acks(self: &Arc<Self>, app: &AppHandle) {
+        if self
+            .auto_ack_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let orch = Arc::clone(self);
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _reset_guard = ResetAtomicBoolGuard(Arc::clone(&orch.auto_ack_running));
+            orch.process_due_auto_acks(&app_clone).await;
+        });
+    }
+
+    async fn process_due_auto_acks(self: &Arc<Self>, app: &AppHandle) {
+        let ack_mode = self.store.get_settings().await.team.ack_teardown_mode;
+        let now_ms = Utc::now().timestamp_millis();
+        let due_ids = self
+            .jobs
+            .lock()
+            .map(|g| collect_due_auto_ack_ids(g.jobs(), &ack_mode, now_ms))
+            .unwrap_or_default();
+        if due_ids.is_empty() {
+            return;
+        }
+        let mut any_deferred = false;
+        for req_id in due_ids {
+            let cur_now = Utc::now().timestamp_millis();
+            let Some(job) = self.jobs.lock().ok().and_then(|g| g.find(&req_id).cloned()) else {
+                continue;
+            };
+            if !is_auto_ack_eligible(&job, &ack_mode) || cur_now < auto_ack_deadline_ms(&job) {
+                continue;
+            }
+            if let Some(ref addr) = job.terminal_address {
+                let is_attached = self.is_terminal_currently_attached(addr);
+                let is_working = self
+                    .hub
+                    .get_terminal_and_preview(addr)
+                    .await
+                    .0
+                    .map(|t| {
+                        t.state == "live"
+                            && t.status
+                                .as_ref()
+                                .map(|s| {
+                                    s.state.eq_ignore_ascii_case("working")
+                                        || s.state.eq_ignore_ascii_case("running")
+                                })
+                                .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if is_attached || is_working {
+                    let mut deferred = job.clone();
+                    deferred.ready_for_ack_since_ms = Some(cur_now);
+                    let mut updated_this = false;
+                    if let Ok(mut g) = self.jobs.lock() {
+                        if g.find(&req_id)
+                            .map(|j| j.phase == AutoReviewJobPhase::ReadyForAck)
+                            .unwrap_or(false)
+                        {
+                            g.upsert(deferred);
+                            updated_this = true;
+                            any_deferred = true;
+                        }
+                    }
+                    if updated_this {
+                        self.emit_jobs(app);
+                        info!(
+                            "Deferred 10m auto-ack for PR #{} ({}) because terminal {} is active (attached={}, working={})",
+                            job.pr_number, req_id, addr, is_attached, is_working
+                        );
+                    }
+                    continue;
+                }
+            }
+            let still_eligible = self
+                .jobs
+                .lock()
+                .ok()
+                .and_then(|g| g.find(&req_id).map(|j| is_auto_ack_eligible(j, &ack_mode)))
+                .unwrap_or(false);
+            if !still_eligible {
+                continue;
+            }
+            info!(
+                "Auto-acking verified ReadyForAck PR #{} ({}) after 10 minutes idle",
+                job.pr_number, req_id
+            );
+            if self.ack_job(app, &req_id).await.is_ok() {
+                self.diagnostics.record(
+                    "lifecycle",
+                    "auto_acked",
+                    &job.repo_url,
+                    job.pr_number,
+                    "idle_10m_auto_ack",
+                    Some("GitHub 코멘트 검증 완료 후 10분 경과로 자동 확인 및 세션·Worktree 정리".to_string()),
+                );
+            }
+        }
+        if any_deferred {
+            self.poll_wakeup.notify_one();
+        }
     }
 
     /// Lightweight lock-only check used by `GithubReviewPoller` to skip `/reviews` API calls
@@ -279,7 +428,7 @@ impl AutoReviewOrchestrator {
             tauri::async_runtime::spawn(async move {
                 loop {
                     let now_ms = Utc::now().timestamp_millis();
-                    let (has_reviewing, has_queued) = orch
+                    let (has_reviewing, has_queued, has_ready_for_ack) = orch
                         .jobs
                         .lock()
                         .map(|g| {
@@ -291,70 +440,111 @@ impl AutoReviewOrchestrator {
                                 .jobs()
                                 .iter()
                                 .any(|j| j.phase == AutoReviewJobPhase::Queued);
-                            (reviewing, queued)
+                            let ready = g
+                                .jobs()
+                                .iter()
+                                .any(|j| j.phase == AutoReviewJobPhase::ReadyForAck);
+                            (reviewing, queued, ready)
                         })
-                        .unwrap_or((false, false));
+                        .unwrap_or((false, false, false));
                     if !has_reviewing {
-                        if !has_queued {
+                        if !has_queued && !has_ready_for_ack {
                             orch.poll_wakeup.notified().await;
                             continue;
                         }
                         let team = orch.store.get_settings().await.team;
-                        if !team.enabled || team.auto_review_paused {
-                            tokio::select! {
-                                _ = tokio::time::sleep(Duration::from_secs(30)) => {},
-                                _ = orch.poll_wakeup.notified() => {},
-                            }
-                            continue;
+                        let auto_ack_wait_ms = if has_ready_for_ack {
+                            orch.jobs.lock().ok().and_then(|g| {
+                                next_due_auto_ack_delay_ms(
+                                    g.jobs(),
+                                    &team.ack_teardown_mode,
+                                    now_ms,
+                                )
+                            })
+                        } else {
+                            None
+                        };
+                        if auto_ack_wait_ms == Some(0) {
+                            orch.trigger_process_due_auto_acks(&app_mon);
                         }
-                        if let Some(until_ms) = orch
+
+                        let queued_wait_ms: Option<u64> = if !has_queued {
+                            None
+                        } else if !team.enabled || team.auto_review_paused {
+                            Some(30_000)
+                        } else if let Some(until_ms) = orch
                             .api
                             .is_rate_limited_now()
                             .or_else(|| orch.api.is_graphql_rate_limited_now())
                         {
                             let server_now = orch.api.estimated_server_now_ms();
-                            let wait_ms = until_ms
-                                .saturating_sub(server_now)
-                                .saturating_add(3_000)
-                                .clamp(1_000, 60_000) as u64;
+                            Some(
+                                until_ms
+                                    .saturating_sub(server_now)
+                                    .saturating_add(3_000)
+                                    .clamp(1_000, 60_000) as u64,
+                            )
+                        } else {
+                            let due = orch.jobs.lock().ok().and_then(|g| {
+                                next_due_queued_delay_ms(
+                                    g.jobs(),
+                                    now_ms,
+                                    team.global_max_auto_review_workers,
+                                    team.per_project_max_workers,
+                                )
+                            });
+                            if due == Some(0) {
+                                orch.trigger_dispatch_next_queued(&app_mon);
+                            }
+                            due
+                        };
+
+                        if auto_ack_wait_ms == Some(0) || queued_wait_ms == Some(0) {
                             tokio::select! {
-                                _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {},
+                                _ = tokio::time::sleep(Duration::from_secs(2)) => {},
                                 _ = orch.poll_wakeup.notified() => {},
                             }
                             continue;
                         }
-                        let retry_wait_ms = orch.jobs.lock().ok().and_then(|g| {
-                            next_due_queued_delay_ms(
-                                g.jobs(),
-                                now_ms,
-                                team.global_max_auto_review_workers,
-                                team.per_project_max_workers,
-                            )
-                        });
-                        match retry_wait_ms {
+                        let next_wait_ms = match (auto_ack_wait_ms, queued_wait_ms) {
+                            (Some(a), Some(q)) => Some(a.min(q)),
+                            (Some(a), None) => Some(a),
+                            (None, Some(q)) => Some(q),
+                            (None, None) => None,
+                        };
+                        match next_wait_ms {
                             None => {
                                 orch.poll_wakeup.notified().await;
-                                continue;
-                            }
-                            Some(0) => {
-                                orch.trigger_dispatch_next_queued(&app_mon);
-                                tokio::select! {
-                                    _ = tokio::time::sleep(Duration::from_secs(2)) => {},
-                                    _ = orch.poll_wakeup.notified() => {},
-                                }
-                                continue;
                             }
                             Some(wait_ms) => {
-                                let sleep_ms = wait_ms.clamp(250, 60_000);
+                                let sleep_ms = wait_ms.clamp(250, 600_000);
                                 tokio::select! {
                                     _ = tokio::time::sleep(Duration::from_millis(sleep_ms)) => {},
                                     _ = orch.poll_wakeup.notified() => {},
                                 }
-                                continue;
                             }
                         }
+                        continue;
                     }
                     orch.poll_active_jobs(&app_mon).await;
+                    if has_ready_for_ack {
+                        let ack_mode = orch.store.get_settings().await.team.ack_teardown_mode;
+                        let has_due_ack = orch
+                            .jobs
+                            .lock()
+                            .ok()
+                            .and_then(|g| {
+                                next_due_auto_ack_delay_ms(
+                                    g.jobs(),
+                                    &ack_mode,
+                                    Utc::now().timestamp_millis(),
+                                )
+                            })
+                            == Some(0);
+                        if has_due_ack {
+                            orch.trigger_process_due_auto_acks(&app_mon);
+                        }
+                    }
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(2)) => {},
                         _ = orch.poll_wakeup.notified() => {},
@@ -631,6 +821,7 @@ impl AutoReviewOrchestrator {
             baseline_review_ids: Vec::new(),
             baseline_comment_ids: Vec::new(),
             user_triggered: false,
+            ready_for_ack_since_ms: None,
         };
 
         let claimed_for_launch = {

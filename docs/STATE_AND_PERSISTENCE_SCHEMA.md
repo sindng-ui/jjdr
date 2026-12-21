@@ -12,12 +12,12 @@
 | :--- | :--- | :--- | :--- | :---: |
 | `projects.json` | `store/projects.rs` | 등록 프로젝트 목록·색상·기본 에이전트·그룹·순서 | 비동기 JSON 쓰기 + `herdr` `doc.set("jjdr.*")` 동기화 | `S0-1`, `S7-6` |
 | `ui_state.json` | `store/projects.rs` | 접힌 프로젝트, 워크트리 커스텀 순서, `worktree_meta`(`display_name`, `note`, `mission_kind`, `pr_number`, `pr_url`, `pr_badge_hidden`), 선택 상태 등 | 비동기 JSON 쓰기 (`worktree_meta` 최대 **400건**, `#[serde(default)]` 하위 호환) | `S0-1`, `S2-3`, `S2-5` |
-| `settings.json` | `store/projects.rs`, `store/team_settings.rs` | `app_mode`(`"full"` 기본 \| `"review_only"`), 테마, Scrollback/Attach History, 팀 리뷰 설정(`watched_repo_urls` 최대 32, `allow_repoless_auto_review` 기본 `false`·Review-Only 또는 로컬 프로젝트 0개 시 자동 활성, `repoless_checkout_mode`: `"shallow_clone"` 기본 \| `"gh_only"`), `skipped_update_version` | 비동기 JSON 쓰기 (`#[serde(default)]` 하위 호환, `0` 이하는 기본값 복원, `extra_watched_repos` 최대 32) | `S0-3`, `S6-6`, `S7-7`, `S9-4` |
+| `settings.json` | `store/projects.rs`, `store/team_settings.rs` | `app_mode`(`"full"` 기본 \| `"review_only"`), 테마, Scrollback/Attach History, 팀 리뷰 설정(`ack_teardown_mode`: `"on_ack"` 10분 자동 확인·삭제 기본 \| `"immediate"` \| `"manual"`, `watched_repo_urls` 최대 32, `allow_repoless_auto_review` 기본 `false`·Review-Only 또는 로컬 프로젝트 0개 시 자동 활성, `repoless_checkout_mode`: `"shallow_clone"` 기본 \| `"gh_only"`), `skipped_update_version` | 비동기 JSON 쓰기 (`#[serde(default)]` 하위 호환, `0` 이하는 기본값 복원, `extra_watched_repos` 최대 32) | `S0-3`, `S6-6`, `S7-7`, `S9-4` |
 | `auto_approve.json` | `herdr/auto_approve.rs` | 자동승인 활성화 여부(`enabled`), 대상 범위(`scope`: `"auto_review_only"` 기본값 \| `"all"`), Codex Daybreak 자동 계속(`codex_daybreak_auto_continue`) | 원자적 JSON 저장 (`#[serde(default)]` 레거시 호환) | `S1-2` |
 | `state.json` | `gemini/disk_io.rs` | Gemini 브릿지 세션 상태 스냅샷 | 비동기 디스크 I/O | `S9-3` |
 | `endpoint.json` | `gemini/bridge.rs` | 로컬 UDP 브릿지 포트 & 인증 토큰 | 기동 시 갱신 | `S9-3` |
 | `~/.gemini/settings.json` | `gemini/installer.rs` | Gemini CLI 3-이벤트 턴 경계 훅 등록 | 비파괴적(non-destructive) 병합·제거 | `S7-7`, `S9-3` |
-| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms`, `cleanup_stage`, `cleanup_worktree_path`, `completion_evidence: gh_and_md \| gh_only \| gh_missing` 포함) | Acked 최대 **100**, Failed 최대 **50** (`worktree_path`/`cleanup_worktree_path` 보유 잡은 자동 FIFO 축출에서 제외, `#[serde(default)]` 호환, 초과 시 아카이브 리포트 동시 삭제) | `S6-3`, `S2-4` |
+| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms`, `ready_for_ack_since_ms`, `cleanup_stage`, `cleanup_worktree_path`, `completion_evidence: gh_and_md \| gh_only \| gh_missing` 포함) | Acked 최대 **100**, Failed 최대 **50** (`worktree_path`/`cleanup_worktree_path` 보유 잡은 자동 FIFO 축출에서 제외, `#[serde(default)]` 호환, 초과 시 아카이브 리포트 동시 삭제) | `S6-3`, `S2-4` |
 | `auto_review_baseline.json` | `team/baseline.rs` | 자동 리뷰 활성화 시점 기준선(이전 수동 요청 무시용) | JSON 영속 | `S6-1`, `S6-3` |
 | `auto_review_dismissed.json` | `team/dismissed.rs` | 사용자가 숨긴 리뷰 요청 ID 목록 | 유계 FIFO 상한 | `S6-1` |
 | `authored_prs.json` | `team/authored_tracker.rs` | 내가 리뷰 요청한 Outgoing PR 영속 추적 (`repo_url`, `pr_number`, `tracked_at_ms`, `#[serde(default)]` `reviewers`/`reviewer_ts`/`reviewer_tiers`/`head_sha`) | `disk_io` 비동기 FIFO atomic 쓰기, 최대 **64건** 최신순 유지 (확정 `closed`/`merged`·`404`/`410` 또는 jjdr 전 리뷰어 취소 시에만 삭제) | `S6-1`, `S6-2` |
@@ -85,7 +85,7 @@ stateDiagram-v2
     Running --> Superseded: "새 커밋 Push / 재요청"
     Running --> Failed: "GH 코멘트 미등록(gh_missing: Worktree 보존) / 오류"
     FallbackRunning --> Failed: "최종 실패 / GH 미등록(Worktree 보존)"
-    Completed --> CleaningUp: "사용자 Ack (stopping_session → deleting_worktree)"
+    Completed --> CleaningUp: "사용자 Ack 또는 10분 경과 자동 확인 (stopping_session → deleting_worktree)"
     CleaningUp --> Acked: "Worktree 삭제 완료 (jjdr:team-worktree-removed)"
     Failed --> [*]: "최대 50건 유지 후 정리 (gh_missing 최후순위 Evict)"
 ```

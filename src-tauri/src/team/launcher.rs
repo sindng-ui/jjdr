@@ -168,20 +168,22 @@ impl AutoReviewOrchestrator {
             .to_string();
 
         let norm_wt = normalize_path(&wt_path);
-        let review_note = if job.is_rereview {
-            format!("Re-Review #{} · by @{}", job.review_round.max(2), job.author_id)
-        } else {
-            format!("Auto-Review · by @{}", job.author_id)
-        };
-        let meta = WorktreeCardMeta {
-            display_name: Some(format!("PR #{} · {}", job.pr_number, job.pr_title)),
-            note: Some(review_note),
-            mission_kind: Some("review".to_string()),
-            pr_number: Some(job.pr_number as u32),
-            pr_url: Some(job.pr_url.clone()),
-            pr_badge_hidden: None,
-        };
-        self.save_worktree_meta(norm_wt.clone(), Some(meta)).await;
+        if !created_new_wt {
+            let review_note = if job.is_rereview {
+                format!("Re-Review #{} · by @{}", job.review_round.max(2), job.author_id)
+            } else {
+                format!("Auto-Review · by @{}", job.author_id)
+            };
+            let meta = WorktreeCardMeta {
+                display_name: Some(format!("PR #{} · {}", job.pr_number, job.pr_title)),
+                note: Some(review_note),
+                mission_kind: Some("review".to_string()),
+                pr_number: Some(job.pr_number as u32),
+                pr_url: Some(job.pr_url.clone()),
+                pr_badge_hidden: None,
+            };
+            self.save_worktree_meta(norm_wt.clone(), Some(meta)).await;
+        }
 
         let req_payload = ReviewRequestPayload {
             request_id: job.request_id.clone(),

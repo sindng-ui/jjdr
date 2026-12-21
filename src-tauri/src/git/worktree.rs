@@ -126,11 +126,12 @@ pub async fn list_worktrees_with_status(
         let sem = git_inspect_semaphore();
         join_set.spawn(async move {
             let _permit = sem.acquire_owned().await.ok();
-            let (dirty_count, added_lines, deleted_lines, changed_files) = if is_bare {
-                (0, 0, 0, Vec::new())
-            } else {
-                inspect_worktree_changes(Path::new(&wt_path), &default_b, is_main).await
-            };
+            let (dirty_count, added_lines, deleted_lines, changed_files) =
+                if is_bare || is_auto_review_worktree_dir(&wt_path) {
+                    (0, 0, 0, Vec::new())
+                } else {
+                    inspect_worktree_changes(Path::new(&wt_path), &default_b, is_main).await
+                };
             (
                 idx,
                 WorktreeInfo {
@@ -276,6 +277,13 @@ fn normalize_windows_rd_path(dir: &Path) -> String {
     dir.to_string_lossy().replace('/', "\\")
 }
 
+/// Serialize physical background directory wipes (1 at a time) so 50+ ephemeral worktree
+/// deletions never hammer Windows NTFS & Defender concurrently.
+fn bg_dir_remove_semaphore() -> Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(1))).clone()
+}
+
 #[cfg(windows)]
 async fn remove_dir_force_windows(dir: &Path) {
     // Fallback to native Windows `rd /s /q` which handles long paths / read-only attributes reliably.
@@ -284,32 +292,38 @@ async fn remove_dir_force_windows(dir: &Path) {
     let mut cmd = tokio::process::Command::new("cmd");
     cmd.args(["/C", "rd", "/s", "/q"])
         .arg(&win_path)
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
         .creation_flags(0x08000000); // CREATE_NO_WINDOW
-    let _ = cmd.status().await;
+    let _ = tokio::time::timeout(Duration::from_secs(60), cmd.status()).await;
 }
 
-/// Remove a detached trash directory quietly in the background (with retry on transient Windows locks).
+/// Remove a detached trash directory quietly in the background (serialized, with retry on transient Windows locks).
 pub(crate) async fn remove_dir_in_background(dir: PathBuf) {
+    let sem = bg_dir_remove_semaphore();
+    let _permit = sem.acquire_owned().await.ok();
     let retry_delays_ms = [400u64, 1000, 2000, 4000, 8000];
     for delay_ms in retry_delays_ms {
-        if !dir.exists() {
+        if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
             return;
         }
-        if tokio::fs::remove_dir_all(&dir).await.is_ok() || !dir.exists() {
+        if tokio::fs::remove_dir_all(&dir).await.is_ok()
+            || !tokio::fs::try_exists(&dir).await.unwrap_or(false)
+        {
             return;
         }
         #[cfg(windows)]
         {
             remove_dir_force_windows(&dir).await;
-            if !dir.exists() {
+            if !tokio::fs::try_exists(&dir).await.unwrap_or(false) {
                 return;
             }
         }
         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
     }
-    if dir.exists() {
+    if tokio::fs::try_exists(&dir).await.unwrap_or(false) {
         tracing::warn!(
             "Background trash dir removal still lingering after retries: {}",
             dir.display()

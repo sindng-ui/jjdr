@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -40,20 +40,136 @@ pub enum HerdrError {
     Serde(#[from] serde_json::Error),
 }
 
-const MAX_EARLY_FRAMES_PER_CHANNEL: usize = 16_384;
-const MAX_EARLY_BYTES_PER_CHANNEL: usize = 16 * 1024 * 1024;
+const MAX_EARLY_CHANNELS: usize = 16;
+const MAX_EARLY_FRAMES_PER_CHANNEL: usize = 4_096;
+const MAX_EARLY_BYTES_PER_CHANNEL: usize = 4 * 1024 * 1024;
+const MAX_TOTAL_EARLY_BYTES: usize = 8 * 1024 * 1024;
+const EARLY_FRAME_TTL: Duration = Duration::from_secs(10);
+
+type PendingRpcMap = std::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>;
+
+/// RAII guard that synchronously removes a pending RPC waiter if `HerdrClient::call()` is cancelled
+/// or timed out by an outer `tokio::time::timeout` (e.g., `preview.rs` 1.5s timeout).
+struct PendingRpcGuard {
+    pending: Arc<PendingRpcMap>,
+    id: u64,
+    active: bool,
+}
+
+impl PendingRpcGuard {
+    fn new(pending: Arc<PendingRpcMap>, id: u64) -> Self {
+        Self {
+            pending,
+            id,
+            active: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for PendingRpcGuard {
+    fn drop(&mut self) {
+        if self.active {
+            if let Ok(mut map) = self.pending.lock() {
+                map.remove(&self.id);
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 struct EarlyFrameBuffer {
     pending: HashMap<u32, Vec<Frame>>,
     pending_bytes: HashMap<u32, usize>,
+    pending_since: HashMap<u32, Instant>,
+    total_pending_bytes: usize,
     closed: VecDeque<u32>,
+}
+
+impl EarlyFrameBuffer {
+    fn prune_expired(&mut self, now: Instant) {
+        let expired: Vec<u32> = self
+            .pending_since
+            .iter()
+            .filter(|(_, &since)| now.saturating_duration_since(since) >= EARLY_FRAME_TTL)
+            .map(|(&ch, _)| ch)
+            .collect();
+        for ch in expired {
+            self.pending.remove(&ch);
+            self.pending_since.remove(&ch);
+            if let Some(bytes) = self.pending_bytes.remove(&ch) {
+                self.total_pending_bytes = self.total_pending_bytes.saturating_sub(bytes);
+            }
+        }
+    }
+
+    fn push_frame(&mut self, frame: Frame, now: Instant) {
+        self.prune_expired(now);
+        let ch = frame.channel;
+        if self.closed.contains(&ch) {
+            return;
+        }
+        if !self.pending.contains_key(&ch) && self.pending.len() >= MAX_EARLY_CHANNELS {
+            return;
+        }
+        let frame_len = frame.payload.len();
+        let used_bytes = self.pending_bytes.get(&ch).copied().unwrap_or(0);
+        if used_bytes.saturating_add(frame_len) > MAX_EARLY_BYTES_PER_CHANNEL
+            || self.total_pending_bytes.saturating_add(frame_len) > MAX_TOTAL_EARLY_BYTES
+        {
+            return;
+        }
+        let entry = self.pending.entry(ch).or_default();
+        if entry.len() >= MAX_EARLY_FRAMES_PER_CHANNEL {
+            return;
+        }
+        entry.push(frame);
+        self.pending_since.entry(ch).or_insert(now);
+        self.pending_bytes
+            .insert(ch, used_bytes.saturating_add(frame_len));
+        self.total_pending_bytes = self.total_pending_bytes.saturating_add(frame_len);
+    }
+
+    fn take_channel(&mut self, ch: u32, now: Instant) -> Option<Vec<Frame>> {
+        self.prune_expired(now);
+        self.closed.retain(|&c| c != ch);
+        self.pending_since.remove(&ch);
+        if let Some(bytes) = self.pending_bytes.remove(&ch) {
+            self.total_pending_bytes = self.total_pending_bytes.saturating_sub(bytes);
+        }
+        self.pending.remove(&ch)
+    }
+
+    fn remove_and_mark_closed(&mut self, ch: u32) {
+        self.pending.remove(&ch);
+        self.pending_since.remove(&ch);
+        if let Some(bytes) = self.pending_bytes.remove(&ch) {
+            self.total_pending_bytes = self.total_pending_bytes.saturating_sub(bytes);
+        }
+        if !self.closed.contains(&ch) {
+            if self.closed.len() >= 64 {
+                self.closed.pop_front();
+            }
+            self.closed.push_back(ch);
+        }
+    }
+
+    fn clear_all(&mut self) {
+        self.pending.clear();
+        self.pending_bytes.clear();
+        self.pending_since.clear();
+        self.total_pending_bytes = 0;
+        self.closed.clear();
+    }
 }
 
 struct ActiveConnection {
     tx: mpsc::UnboundedSender<Frame>,
     data_tx: mpsc::UnboundedSender<Frame>,
-    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>>,
+    pending: Arc<PendingRpcMap>,
     channels: Arc<RwLock<HashMap<u32, (u64, mpsc::UnboundedSender<Frame>)>>>,
     early_frames: Arc<Mutex<EarlyFrameBuffer>>,
     child: Arc<Mutex<Option<Child>>>,
@@ -158,7 +274,8 @@ impl HerdrClient {
         cmd.args(["connect"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -260,8 +377,7 @@ impl HerdrClient {
 
         let (tx, mut ctrl_rx) = mpsc::unbounded_channel::<Frame>();
         let (data_tx, mut data_rx) = mpsc::unbounded_channel::<Frame>();
-        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let pending: Arc<PendingRpcMap> = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let channels: Arc<RwLock<HashMap<u32, (u64, mpsc::UnboundedSender<Frame>)>>> =
             Arc::new(RwLock::new(HashMap::new()));
         let early_frames: Arc<Mutex<EarlyFrameBuffer>> =
@@ -321,24 +437,7 @@ impl HerdrClient {
                                 let _ = ch_tx.send(frame);
                             } else {
                                 let mut early = early_r.lock().await;
-                                if !early.closed.contains(&frame.channel)
-                                    && (early.pending.contains_key(&frame.channel)
-                                        || early.pending.len() < 32)
-                                {
-                                    let ch = frame.channel;
-                                    let frame_len = frame.payload.len();
-                                    let used_bytes = early.pending_bytes.get(&ch).copied().unwrap_or(0);
-                                    let entry = early.pending.entry(ch).or_default();
-                                    if entry.len() < MAX_EARLY_FRAMES_PER_CHANNEL
-                                        && used_bytes.saturating_add(frame_len)
-                                            <= MAX_EARLY_BYTES_PER_CHANNEL
-                                    {
-                                        entry.push(frame);
-                                        early
-                                            .pending_bytes
-                                            .insert(ch, used_bytes.saturating_add(frame_len));
-                                    }
-                                }
+                                early.push_frame(frame, Instant::now());
                             }
                         }
                     }
@@ -358,16 +457,22 @@ impl HerdrClient {
                     }
                 }
             }
+            // Explicitly kill the child process if still alive so broken pipes never leave orphan `hc connect`.
+            {
+                let mut child_guard = active_r.child.lock().await;
+                if let Some(mut c) = child_guard.take() {
+                    let _ = c.kill().await;
+                }
+            }
             // Wake up any awaiting RPC calls with disconnect error
-            let mut map = pending_r.lock().await;
-            for (_, waiter) in map.drain() {
-                let _ = waiter.send(Err(HerdrError::NotConnected));
+            if let Ok(mut map) = pending_r.lock() {
+                for (_, waiter) in map.drain() {
+                    let _ = waiter.send(Err(HerdrError::NotConnected));
+                }
             }
             channels_r.write().await.clear();
             let mut early = early_r.lock().await;
-            early.pending.clear();
-            early.pending_bytes.clear();
-            early.closed.clear();
+            early.clear_all();
         });
 
         *self.conn.write().await = Some(active);
@@ -406,20 +511,25 @@ impl HerdrClient {
         let bytes = serde_json::to_vec(&req)?;
 
         let (resp_tx, resp_rx) = oneshot::channel();
-        active.pending.lock().await.insert(id, resp_tx);
+        if let Ok(mut map) = active.pending.lock() {
+            map.insert(id, resp_tx);
+        }
+        let mut guard = PendingRpcGuard::new(Arc::clone(&active.pending), id);
 
         if active.tx.send(Frame::data(RPC_CHANNEL, bytes)).is_err() {
-            active.pending.lock().await.remove(&id);
             return Err(HerdrError::NotConnected);
         }
 
         match tokio::time::timeout(Duration::from_secs(20), resp_rx).await {
-            Ok(Ok(res)) => res,
-            Ok(Err(_)) => Err(HerdrError::NotConnected),
-            Err(_) => {
-                active.pending.lock().await.remove(&id);
-                Err(HerdrError::Timeout)
+            Ok(Ok(res)) => {
+                guard.disarm();
+                res
             }
+            Ok(Err(_)) => {
+                guard.disarm();
+                Err(HerdrError::NotConnected)
+            }
+            Err(_) => Err(HerdrError::Timeout),
         }
     }
 
@@ -447,6 +557,7 @@ impl HerdrClient {
     pub async fn prepare_for_attach(&self) {
         if let Some(active) = self.conn.read().await.clone() {
             let mut early = active.early_frames.lock().await;
+            early.prune_expired(Instant::now());
             early.closed.clear();
         }
     }
@@ -474,9 +585,7 @@ impl HerdrClient {
         let mut ch_guard = active.channels.write().await;
         let buffered = {
             let mut early = active.early_frames.lock().await;
-            early.closed.retain(|&c| c != channel);
-            early.pending_bytes.remove(&channel);
-            early.pending.remove(&channel)
+            early.take_channel(channel, Instant::now())
         };
         if let Some(frames) = buffered {
             for f in frames {
@@ -491,14 +600,7 @@ impl HerdrClient {
         if let Some(active) = self.conn.read().await.clone() {
             active.channels.write().await.remove(&channel);
             let mut early = active.early_frames.lock().await;
-            early.pending.remove(&channel);
-            early.pending_bytes.remove(&channel);
-            if !early.closed.contains(&channel) {
-                if early.closed.len() >= 64 {
-                    early.closed.pop_front();
-                }
-                early.closed.push_back(channel);
-            }
+            early.remove_and_mark_closed(channel);
         }
     }
 
@@ -516,14 +618,7 @@ impl HerdrClient {
             }
             ch_guard.remove(&channel);
             let mut early = active.early_frames.lock().await;
-            early.pending.remove(&channel);
-            early.pending_bytes.remove(&channel);
-            if !early.closed.contains(&channel) {
-                if early.closed.len() >= 64 {
-                    early.closed.pop_front();
-                }
-                early.closed.push_back(channel);
-            }
+            early.remove_and_mark_closed(channel);
         }
     }
 
@@ -557,7 +652,7 @@ impl HerdrClient {
 }
 
 async fn handle_rpc_frame(
-    pending: &Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, HerdrError>>>>>,
+    pending: &Arc<PendingRpcMap>,
     payload: &[u8],
 ) {
     let val: Value = match serde_json::from_slice(payload) {
@@ -569,7 +664,7 @@ async fn handle_rpc_frame(
     };
 
     if let Some(id) = val.get("id").and_then(|v| v.as_u64()) {
-        let waiter = pending.lock().await.remove(&id);
+        let waiter = pending.lock().ok().and_then(|mut map| map.remove(&id));
         if let Some(tx) = waiter {
             if let Some(err_obj) = val.get("error") {
                 let _ = tx.send(Err(parse_rpc_error(err_obj)));
@@ -613,4 +708,59 @@ pub fn build_hc_command() -> Command {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_frame_buffer_enforces_global_cap_and_ttl_eviction() {
+        let mut buf = EarlyFrameBuffer::default();
+        let t0 = Instant::now();
+
+        // Fill up to global 8 MiB ceiling across 3 channels (3 MiB + 3 MiB + 2 MiB = 8 MiB)
+        buf.push_frame(Frame::data(1, vec![0u8; 3 * 1024 * 1024]), t0);
+        buf.push_frame(Frame::data(2, vec![0u8; 3 * 1024 * 1024]), t0);
+        buf.push_frame(Frame::data(3, vec![0u8; 2 * 1024 * 1024]), t0);
+        assert_eq!(buf.total_pending_bytes, 8 * 1024 * 1024);
+
+        // Additional frame exceeding 8 MiB global cap is rejected (never grows to 512 MiB)
+        buf.push_frame(Frame::data(4, vec![0u8; 1024]), t0);
+        assert!(!buf.pending.contains_key(&4));
+        assert_eq!(buf.total_pending_bytes, 8 * 1024 * 1024);
+
+        // After 10s TTL elapses, stale channels are evicted automatically and new channels succeed
+        let t_later = t0 + EARLY_FRAME_TTL + Duration::from_millis(1);
+        buf.push_frame(Frame::data(4, vec![1u8; 2048]), t_later);
+        assert!(buf.pending.contains_key(&4));
+        assert!(!buf.pending.contains_key(&1));
+        assert_eq!(buf.total_pending_bytes, 2048);
+
+        // Taking channel drains frames and zeroes total_pending_bytes
+        let drained = buf.take_channel(4, t_later).expect("frames for ch 4");
+        assert_eq!(drained.len(), 1);
+        assert_eq!(buf.total_pending_bytes, 0);
+    }
+
+    #[test]
+    fn pending_rpc_guard_removes_entry_synchronously_on_drop() {
+        let map: Arc<PendingRpcMap> = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let (tx, _rx) = oneshot::channel();
+        map.lock().unwrap().insert(42, tx);
+        {
+            let _guard = PendingRpcGuard::new(Arc::clone(&map), 42);
+            assert!(map.lock().unwrap().contains_key(&42));
+        }
+        assert!(!map.lock().unwrap().contains_key(&42));
+
+        // Disarmed guard leaves entry untouched (handled by normal response path)
+        let (tx2, _rx2) = oneshot::channel();
+        map.lock().unwrap().insert(99, tx2);
+        {
+            let mut guard = PendingRpcGuard::new(Arc::clone(&map), 99);
+            guard.disarm();
+        }
+        assert!(map.lock().unwrap().contains_key(&99));
+    }
 }

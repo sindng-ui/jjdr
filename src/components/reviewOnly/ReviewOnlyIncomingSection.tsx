@@ -31,6 +31,10 @@ export const ReviewOnlyIncomingSection = React.memo(
       (s) => s.setMarkdownViewerTarget
     );
     const setAutoReviewJobs = useAppStore((s) => s.setAutoReviewJobs);
+    const ackTeardownMode = useAppStore(
+      (s) => s.settings.team?.ack_teardown_mode ?? "on_ack"
+    );
+    const autoAckEnabled = ackTeardownMode !== "manual";
 
     const terminalTargetRequestId = useReviewOnlyUiStore(
       (s) => s.reviewTerminalTarget?.requestId ?? null
@@ -233,6 +237,7 @@ export const ReviewOnlyIncomingSection = React.memo(
               <ReviewOnlyIncomingRow
                 key={job.request_id}
                 job={job}
+                autoAckEnabled={autoAckEnabled}
                 nowMs={nowMs}
                 isTerminalSelected={
                   terminalTargetRequestId === job.request_id

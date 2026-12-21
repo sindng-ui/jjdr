@@ -296,6 +296,23 @@ impl PersistenceStore {
         self.doc_versions.write().await.remove(name);
     }
 
+    /// Invalidate cached version only if the incoming event version is strictly newer than our cached
+    /// version (or version is absent). Prevents self-echoed `"doc"` events from wiping our own cache.
+    pub async fn invalidate_doc_version_if_newer(
+        &self,
+        name: &str,
+        event_version: Option<u64>,
+    ) -> bool {
+        let mut versions = self.doc_versions.write().await;
+        if let (Some(ev), Some(&cached)) = (event_version, versions.get(name)) {
+            if ev <= cached {
+                return false;
+            }
+        }
+        versions.remove(name);
+        true
+    }
+
     /// Clear all cached document versions (e.g. after reconnecting to `herdr-core`).
     pub async fn clear_doc_versions(&self) {
         self.doc_versions.write().await.clear();
@@ -353,6 +370,11 @@ impl PersistenceStore {
 
     pub async fn get_settings(&self) -> AppSettings {
         self.settings.read().await.clone()
+    }
+
+    /// Pure in-memory read of `worktree_meta` (zero disk I/O, zero `herdr` RPC).
+    pub async fn get_worktree_meta(&self) -> HashMap<String, WorktreeCardMeta> {
+        self.ui_state.read().await.worktree_meta.clone()
     }
 
     pub async fn is_bg_power_save_enabled(&self) -> bool {

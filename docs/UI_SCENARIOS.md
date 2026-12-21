@@ -224,9 +224,9 @@
 
 ### `S6-3` Incoming 자동 리뷰 오케스트레이션 & Rate Limit 5단계 방어
 - **진입 트리거**: GitHub 폴러가 `jjdr` 마커가 포함된 리뷰 요청 감지
-- **핵심 흐름**: Rate Limit 차단 시 대기 큐 점유를 멈추고 해제 시 자동 재개하며, 잔여량 `<500` 시 동시 실행 상한을 1개로 자동 축소, 다중 런치 시 6초 스태거링으로 `gh` 버스트를 분산. 로컬 체크아웃 시 공유 폴러 캐시와 로컬 `git diff --stat`으로 `.jjdr-review/pr-<N>-context.md`(48KB 상한, 0 API)를 사전 생성하고 AI 프롬프트에 로컬 git 우선·최종 제출 1회만 `gh` 사용하도록 안내. `detect_quota_exhausted`에서 GitHub REST/GraphQL/`gh` Rate Limit 에러를 제외해 AI LLM 하급 Fallback 오발동을 차단하고, `monitor.rs`에서 `detect_github_rate_limit_in_terminal` 감지 시 리셋 시각을 인지한 자동 재시도(`compute_rate_limit_aware_retry_delay_secs`)로 전환. 베이스라인/완료 검증도 공유 ETag 캐시(`fetch_pr_reviews_with_cache`)를 재사용하며, 완료 시 메타 푸터 첨부·미등록 시 8초 유예 → 1회 넛지 → `Failed(gh_missing)` 워크트리 보존.
-- **연관 핵심 파일**: `src-tauri/src/git/{inspect,pr_worktree,worktree}.rs`, `src-tauri/src/team/{orchestrator,launcher,pr_context,retry,stuck_guard,monitor,lifecycle,recovery,github_api,poller_cache,rate_limit,reject,report_archive,completion,comment_footer,jobs}.rs`, `src/components/zen/{ZenIncomingReviewCard,ZenOutgoingReviewCard,settings/ZenReviewDiagnosticsPanel}.tsx`
-- **성능·UX 불변식**: `idle_with_report`·API 일시 오류·런치 재시도 지수 백오프(유휴 0% CPU), `Semaphore(3)` + 30s HTTP 타임아웃, `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한(`worktree_path`/`cleanup_worktree_path` 보유 잡 축출 보호).
+- **핵심 흐름**: Rate Limit 차단 시 대기 큐 점유를 멈추고 해제 시 자동 재개하며, 잔여량 `<500` 시 동시 실행 상한을 1개로 자동 축소, 다중 런치 시 6초 스태거링으로 `gh` 버스트를 분산. 로컬 체크아웃 시 공유 폴러 캐시와 로컬 `git diff --stat`으로 `.jjdr-review/pr-<N>-context.md`(48KB 상한, 0 API)를 사전 생성하고 AI 프롬프트에 로컬 git 우선·최종 제출 1회만 `gh` 사용하도록 안내. `detect_quota_exhausted`에서 GitHub REST/GraphQL/`gh` Rate Limit 에러를 제외해 AI LLM 하급 Fallback 오발동을 차단하고, `monitor.rs`에서 `detect_github_rate_limit_in_terminal` 감지 시 리셋 시각을 인지한 자동 재시도(`compute_rate_limit_aware_retry_delay_secs`)로 전환. 베이스라인/완료 검증도 공유 ETag 캐시(`fetch_pr_reviews_with_cache`)를 재사용하며, 완료 시 메타 푸터 첨부·미등록 시 8초 유예 → 1회 넛지 → `Failed(gh_missing)` 워크트리 보존. **GitHub 코멘트 등록이 검증된 완료 대기(`ReadyForAck`: `gh_and_md`/`gh_only`) 잡은 기본(`on_ack`) 설정에서 10분 경과 시 자동 확인(Ack) 및 리포트 아카이브·AI 세션 종료·임시 Worktree 삭제를 수행하며(터미널 열람·후속 `working` 중에는 10분 자동 유예, `manual` 옵션 선택 시 수동 유지), 카드에 `약 N분 후 자동 확인` 카운트다운 칩을 표시.**
+- **연관 핵심 파일**: `src-tauri/src/git/{inspect,pr_worktree,worktree}.rs`, `src-tauri/src/team/{auto_ack,orchestrator,launcher,pr_context,retry,stuck_guard,monitor,lifecycle,recovery,github_api,poller_cache,rate_limit,reject,report_archive,completion,comment_footer,jobs}.rs`, `src/components/zen/{ZenIncomingReviewCard,ZenOutgoingReviewCard,settings/ZenReviewDiagnosticsPanel}.tsx`
+- **성능·UX 불변식**: `idle_with_report`·API 일시 오류·런치 재시도 지수 백오프 및 10분 자동 확인(유휴 0% CPU 이벤트 루프, 비블로킹 `AtomicBool` 가드, 조건부 60초 틱 전달), `Semaphore(3)` + 30s HTTP 타임아웃, `?since=` 1회 요청, 보조 맵 128건 상한, `tokio::fs::metadata` 비동기화, Acked 100 / Failed 50 상한(`worktree_path`/`cleanup_worktree_path` 보유 잡 축출 보호).
 
 ### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
 - **진입 트리거**: `[수동 리뷰 요청]` 버튼(`ManualPrReviewModal`) 또는 내 PR Push 감지 시 하단 `PrReviewPromptBar`
@@ -242,7 +242,7 @@
 
 ### `S6-6` 풀-폭 팀 리뷰 세부 설정 워크스페이스
 - **진입 트리거**: `ZenReviewsView` 내 `[세부 설정]` 클릭
-- **핵심 흐름**: 프롬프트 템플릿, 3-Tier 모델 매핑, 감시 레포(`extra_watched_repos` 최대 32개) 편집 및 저장. `Escape`로 대시보드 복귀.
+- **핵심 흐름**: 프롬프트 템플릿, 3-Tier 모델 매핑, 임시 Worktree 정리 시점(`on_ack` 10분 후 자동 확인·삭제 / `immediate` 완료 즉시 삭제 / `manual` 수동 유지), 감시 레포(`extra_watched_repos` 최대 32개) 편집 및 저장. `Escape`로 대시보드 복귀.
 - **연관 핵심 파일**: `src/components/zen/ZenReviewSettingsWorkspace.tsx`, `src-tauri/src/store/team_settings.rs`
 - **성능·UX 불변식**: 설정 변경 시에만 저장 활성화.
 

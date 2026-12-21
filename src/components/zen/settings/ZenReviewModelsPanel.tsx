@@ -348,13 +348,18 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
               onChange={(e) =>
                 onPatchTeam({
                   ack_teardown_mode:
-                    e.target.value === "immediate" ? "immediate" : "on_ack",
+                    e.target.value === "immediate"
+                      ? "immediate"
+                      : e.target.value === "manual"
+                      ? "manual"
+                      : "on_ack",
                 })
               }
               className="jjdr-input w-full px-3.5 py-2.5 rounded-xl text-sm font-medium"
             >
-              <option value="on_ack">Zen 도장(Ack) 시 삭제 (추천)</option>
+              <option value="on_ack">10분 후 자동 확인·삭제 (추천)</option>
               <option value="immediate">AI 완료 즉시 삭제</option>
+              <option value="manual">수동 도장(Ack) 전까지 유지</option>
             </select>
           </label>
         </div>

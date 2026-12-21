@@ -45,6 +45,7 @@ import {
   isSameHealth,
   isSameMyOpenPrs,
   isSameTeamSnapshot,
+  isSameWorktreeMetaEntry,
   normalizeAppSettings,
   normalizeWorktreeMetaEntry,
   omitRecordKey,
@@ -826,6 +827,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             delete next[k];
           }
         } else {
+          if (isSameWorktreeMetaEntry(next[k], normalized)) {
+            continue;
+          }
           if (!changed) {
             next = { ...next };
             changed = true;

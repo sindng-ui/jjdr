@@ -163,7 +163,7 @@ export function useXtermSession(
       return;
     }
     lastSentFocusRef.current = { ch: channel, focused };
-    void focusTerminal(channel, focused);
+    void focusTerminal(channel, focused).catch(() => {});
   }, []);
 
   const fitNow = useCallback(() => {
@@ -189,7 +189,7 @@ export function useXtermSession(
         const prev = lastSentSizeRef.current;
         if (!prev || prev.ch !== ch || prev.cols !== term.cols || prev.rows !== term.rows) {
           lastSentSizeRef.current = { ch, cols: term.cols, rows: term.rows };
-          void resizeTerminal(ch, term.cols, term.rows);
+          void resizeTerminal(ch, term.cols, term.rows).catch(() => {});
         }
       }
     } catch {
@@ -464,7 +464,7 @@ export function useXtermSession(
       if (activeChannelRef.current !== null) {
         const ch = activeChannelRef.current;
         activeChannelRef.current = null;
-        void detachTerminal(ch);
+        void detachTerminal(ch).catch(() => {});
       }
       if (webglAddonRef.current) {
         try {
@@ -582,6 +582,7 @@ export function useXtermSession(
     resetQueue(gen);
 
     const prevCh = activeChannelRef.current;
+    let prevChHandedOff = false;
     if (prevCh !== null) {
       activeChannelRef.current = null;
       lastSentSizeRef.current = null;
@@ -596,6 +597,7 @@ export function useXtermSession(
     if (!attachedAddress) {
       deferredAttachWhileHiddenRef.current = false;
       if (prevCh !== null) {
+        prevChHandedOff = true;
         void detachTerminal(prevCh).catch(() => {});
       }
       isStage1TruncatedRef.current = false;
@@ -615,6 +617,7 @@ export function useXtermSession(
     // resume immediately when hiddenGrace clears.
     if (prevHiddenGraceRef.current) {
       if (prevCh !== null) {
+        prevChHandedOff = true;
         void detachTerminal(prevCh).catch(() => {});
       }
       deferredAttachWhileHiddenRef.current = true;
@@ -661,12 +664,18 @@ export function useXtermSession(
     const timer = setTimeout(() => {
       const connectStream = async () => {
         if (cancelled || gen !== attachGenRef.current) {
-          if (prevCh !== null) void detachTerminal(prevCh).catch(() => {});
+          if (prevCh !== null && !prevChHandedOff) {
+            prevChHandedOff = true;
+            void detachTerminal(prevCh).catch(() => {});
+          }
           return;
         }
         const currentTerm = termRef.current;
         if (!currentTerm) {
-          if (prevCh !== null) void detachTerminal(prevCh).catch(() => {});
+          if (prevCh !== null && !prevChHandedOff) {
+            prevChHandedOff = true;
+            void detachTerminal(prevCh).catch(() => {});
+          }
           return;
         }
 
@@ -684,6 +693,7 @@ export function useXtermSession(
           const attachRows = Math.max(5, currentTerm.rows || 30);
           const resetStream = pendingResetStreamRef.current;
           pendingResetStreamRef.current = false;
+          prevChHandedOff = true;
           const res = await attachTerminalV2({
             address: attachedAddress,
             cols: attachCols,
@@ -804,6 +814,10 @@ export function useXtermSession(
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (prevCh !== null && !prevChHandedOff) {
+        prevChHandedOff = true;
+        void detachTerminal(prevCh).catch(() => {});
+      }
       if (rafAttachId !== null) cancelAnimationFrame(rafAttachId);
       if (fallbackFitTimer !== null) clearTimeout(fallbackFitTimer);
       if (blankCheckTimer !== null) clearTimeout(blankCheckTimer);

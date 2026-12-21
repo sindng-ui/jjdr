@@ -144,6 +144,7 @@ impl AutoReviewOrchestrator {
                             done_job.completion_evidence = Some("gh_and_md".to_string());
                             done_job.review_duration_ms = Some(duration_ms);
                             done_job.updated_ms = now_ms;
+                            done_job.ready_for_ack_since_ms = Some(now_ms);
                             if let Ok(mut g) = self.jobs.lock() {
                                 g.upsert(done_job.clone());
                             }
@@ -180,6 +181,7 @@ impl AutoReviewOrchestrator {
                             done_job.completion_evidence = Some("gh_only".to_string());
                             done_job.review_duration_ms = Some(duration_ms);
                             done_job.updated_ms = now_ms;
+                            done_job.ready_for_ack_since_ms = Some(now_ms);
                             if let Ok(mut g) = self.jobs.lock() {
                                 g.upsert(done_job.clone());
                             }
@@ -233,6 +235,7 @@ impl AutoReviewOrchestrator {
                             done_job.completion_evidence = Some("gh_only".to_string());
                             done_job.review_duration_ms = Some(duration_ms);
                             done_job.updated_ms = now_ms;
+                            done_job.ready_for_ack_since_ms = Some(now_ms);
                             if let Ok(mut g) = self.jobs.lock() {
                                 g.upsert(done_job.clone());
                             }

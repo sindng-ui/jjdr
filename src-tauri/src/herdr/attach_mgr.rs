@@ -71,6 +71,15 @@ impl AttachManager {
         self.active_channels.lock().await.len()
     }
 
+    /// Non-blocking check whether any active PTY attach channel is currently bound to `addr`.
+    /// Returns `false` if lock is momentarily contended (safe fallback; never blocks caller).
+    pub fn is_address_attached_nonblocking(&self, addr: &str) -> bool {
+        self.active_channels
+            .try_lock()
+            .map(|map| map.values().any(|a| a == addr))
+            .unwrap_or(false)
+    }
+
     /// Lazily connect the dedicated stream pipe (`hc connect`) so heavy terminal output
     /// never head-of-line blocks control RPCs (`events.subscribe`, `terminal.list`, `doc.set`).
     pub async fn ensure_stream_connected(

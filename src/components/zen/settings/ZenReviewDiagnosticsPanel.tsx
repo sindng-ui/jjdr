@@ -35,6 +35,12 @@ const KIND_META: Record<
     fg: "var(--ready-fg)",
     border: "var(--ready-border)",
   },
+  auto_acked: {
+    label: "Auto Acked",
+    bg: "var(--ready-soft)",
+    fg: "var(--ready-fg)",
+    border: "var(--ready-border)",
+  },
   failed: {
     label: "Failed",
     bg: "var(--action-soft)",
@@ -95,6 +101,7 @@ const FILTER_OPTIONS = [
   { id: "skipped", label: "Skipped" },
   { id: "rerequested", label: "Re-Requested" },
   { id: "completed", label: "Verified" },
+  { id: "auto_acked", label: "Auto Acked" },
   { id: "failed", label: "Failed" },
   { id: "cancelled", label: "Cancelled" },
 ] as const;

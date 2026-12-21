@@ -29,7 +29,10 @@ import {
   updateTraySummary,
 } from "../services/tauriBridge";
 import { listenWorktreeBatchTeardownResult } from "../services/tauriMaintenanceBridge";
-import { listenTeamWorktreeRemoved } from "../services/tauriTeamBridge";
+import {
+  getWorktreeMeta,
+  listenTeamWorktreeRemoved,
+} from "../services/tauriTeamBridge";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
@@ -56,7 +59,9 @@ export function useHerdrSync() {
   const worktreeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const worktreeRefreshInFlightRef = useRef<boolean>(false);
   const worktreesDirtyWhileBgRef = useRef<boolean>(false);
+  const pendingWorktreeRefreshRef = useRef<{ needed: boolean; pruneAcking: boolean }>({ needed: false, pruneAcking: false });
   const scheduleWorktreesRefreshRef = useRef<(() => void) | null>(null);
+  const refreshWorktreesAndMetaRef = useRef<((pruneAcking: boolean) => void) | null>(null);
   const liveTeamSnapReceivedRef = useRef<boolean>(false);
   const liveJobsReceivedRef = useRef<boolean>(false);
   const liveAuthoredReceivedRef = useRef<boolean>(false);
@@ -235,48 +240,72 @@ export function useHerdrSync() {
       }
     };
 
+    const drainPendingWorktreeRefresh = () => {
+      worktreeRefreshInFlightRef.current = false;
+      const pending = pendingWorktreeRefreshRef.current;
+      if (!active || !pending.needed) return;
+      const nextPrune = pending.pruneAcking;
+      pending.needed = false;
+      pending.pruneAcking = false;
+      refreshWorktreesAndMeta(nextPrune);
+    };
+
+    const refreshWorktreesAndMeta = (pruneAcking: boolean) => {
+      if (!active) return;
+      if (document.hidden || isMainInBackgroundRef.current) {
+        worktreesDirtyWhileBgRef.current = true;
+        if (pruneAcking) pendingWorktreeRefreshRef.current.pruneAcking = true;
+        return;
+      }
+      if (worktreeRefreshInFlightRef.current) {
+        pendingWorktreeRefreshRef.current.needed = true;
+        if (pruneAcking) pendingWorktreeRefreshRef.current.pruneAcking = true;
+        return;
+      }
+      const shouldPruneAcking = pruneAcking || pendingWorktreeRefreshRef.current.pruneAcking;
+      pendingWorktreeRefreshRef.current.needed = false;
+      pendingWorktreeRefreshRef.current.pruneAcking = false;
+      worktreeRefreshInFlightRef.current = true;
+      lastWorktreesRefreshAtRef.current = Date.now();
+      void Promise.all([listAllWorktrees().catch(() => null), getWorktreeMeta().catch(() => null)])
+        .then(([rawMap, meta]) => {
+          if (!active) return;
+          const app = useAppStore.getState();
+          if (rawMap) {
+            const map = filterRecentlyRemovedWorktrees(rawMap);
+            const sig = JSON.stringify(map);
+            if (sig !== lastWorktreesJsonRef.current) {
+              lastWorktreesJsonRef.current = sig;
+              app.setWorktreesByProject(map);
+            }
+            if (shouldPruneAcking) {
+              const livePaths = new Set<string>();
+              for (const list of Object.values(map)) for (const wt of list) livePaths.add(normalizePath(wt.path));
+              for (const ackPath of Object.keys(app.ackingAutoReviewPaths)) {
+                if (!livePaths.has(ackPath)) app.clearAutoReviewAcking(ackPath);
+              }
+            }
+          }
+          if (meta) app.mergeWorktreeMeta(meta);
+        })
+        .finally(drainPendingWorktreeRefresh);
+    };
+
     const scheduleWorktreesRefresh = () => {
       if (document.hidden || isMainInBackgroundRef.current) {
-        // Defer background Git worktree scans during AFK/Auto-Approve; flush once on foreground return
         worktreesDirtyWhileBgRef.current = true;
         return;
       }
-      if (worktreeRefreshTimerRef.current) {
-        return;
-      }
+      if (worktreeRefreshTimerRef.current) return;
       const sinceLast = Date.now() - lastWorktreesRefreshAtRef.current;
       const delay = Math.max(1500, WORKTREE_REFRESH_COOLDOWN_MS - sinceLast);
       worktreeRefreshTimerRef.current = setTimeout(() => {
         worktreeRefreshTimerRef.current = null;
-        if (
-          !active ||
-          worktreeRefreshInFlightRef.current ||
-          document.hidden ||
-          isMainInBackgroundRef.current
-        ) {
-          if (document.hidden || isMainInBackgroundRef.current) {
-            worktreesDirtyWhileBgRef.current = true;
-          }
-          return;
-        }
-        worktreeRefreshInFlightRef.current = true;
-        lastWorktreesRefreshAtRef.current = Date.now();
-        void listAllWorktrees()
-          .then((rawMap) => {
-            if (!active) return;
-            const map = filterRecentlyRemovedWorktrees(rawMap);
-            const sig = JSON.stringify(map);
-            if (sig === lastWorktreesJsonRef.current) return;
-            lastWorktreesJsonRef.current = sig;
-            useAppStore.getState().setWorktreesByProject(map);
-          })
-          .catch(() => {})
-          .finally(() => {
-            worktreeRefreshInFlightRef.current = false;
-          });
+        refreshWorktreesAndMeta(false);
       }, delay);
     };
     scheduleWorktreesRefreshRef.current = scheduleWorktreesRefresh;
+    refreshWorktreesAndMetaRef.current = refreshWorktreesAndMeta;
 
     const bootstrap = async () => {
       try {
@@ -440,9 +469,7 @@ export function useHerdrSync() {
           useAppStore.getState().setWorktreesByProject(map);
         })
         .catch(() => {})
-        .finally(() => {
-          worktreeRefreshInFlightRef.current = false;
-        });
+        .finally(drainPendingWorktreeRefresh);
     }, 45_000);
 
     return () => {
@@ -512,31 +539,7 @@ export function useHerdrSync() {
     const runTeamDirtyRefresh = () => {
       if (!active) return;
       lastTeamDirtyMs = Date.now();
-      void Promise.all([
-        listAllWorktrees().catch(() => null),
-        loadPersistedBundle().catch(() => null),
-      ]).then(([wts, bundle]) => {
-        if (!active) return;
-        const app = useAppStore.getState();
-        if (wts) {
-          const filteredWts = filterRecentlyRemovedWorktrees(wts);
-          lastWorktreesJsonRef.current = JSON.stringify(filteredWts);
-          app.setWorktreesByProject(filteredWts);
-          // Prune any optimistic acking markers whose worktree is already gone
-          const livePaths = new Set<string>();
-          for (const list of Object.values(filteredWts)) {
-            for (const wt of list) livePaths.add(normalizePath(wt.path));
-          }
-          for (const ackPath of Object.keys(app.ackingAutoReviewPaths)) {
-            if (!livePaths.has(ackPath)) {
-              app.clearAutoReviewAcking(ackPath);
-            }
-          }
-        }
-        if (bundle?.ui_state?.worktree_meta) {
-          app.mergeWorktreeMeta(bundle.ui_state.worktree_meta);
-        }
-      });
+      refreshWorktreesAndMetaRef.current?.(true);
     };
 
     void listenTeamWorktreesDirty(() => {

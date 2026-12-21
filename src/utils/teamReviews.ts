@@ -1,4 +1,5 @@
 import type {
+  AutoReviewJob,
   GithubReviewerCandidate,
   ReviewAssignmentStatus,
   ReviewAssignmentView,
@@ -741,4 +742,42 @@ export function extractPrUrlHintFromInput(raw: string): string | null {
     return `https://${trimmed}`;
   }
   return null;
+}
+
+/** 10-minute grace window before verified `ready_for_ack` auto-reviews are automatically acked & cleaned up. */
+export const READY_FOR_ACK_AUTO_ACK_DELAY_MS = 10 * 60 * 1000;
+
+/**
+ * Returns true when an auto-review job is eligible for 10-minute automatic ack & cleanup
+ * (mirrors Rust `team::auto_ack::is_auto_ack_eligible`).
+ */
+export function isAutoAckCandidate(
+  job: Pick<
+    AutoReviewJob,
+    "phase" | "review_verified" | "completion_evidence" | "cleanup_stage"
+  >
+): boolean {
+  return (
+    job.phase === "ready_for_ack" &&
+    job.review_verified === true &&
+    (job.completion_evidence === "gh_and_md" ||
+      job.completion_evidence === "gh_only") &&
+    !job.cleanup_stage
+  );
+}
+
+/** Format remaining time until automatic ack & cleanup for a verified `ready_for_ack` card. */
+export function formatAutoAckCountdown(
+  readySinceMs: number,
+  nowMs: number = Date.now()
+): string {
+  const remainingMs = readySinceMs + READY_FOR_ACK_AUTO_ACK_DELAY_MS - nowMs;
+  if (remainingMs <= 0) {
+    return "곧 자동 확인";
+  }
+  if (remainingMs < 60_000) {
+    return "1분 이내 자동 확인";
+  }
+  const mins = Math.ceil(remainingMs / 60_000);
+  return `약 ${mins}분 후 자동 확인`;
 }

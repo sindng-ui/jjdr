@@ -201,4 +201,11 @@ describe("teamSettings utilities", () => {
       validateTeamSettings({ ...def, enabled: true, poll_interval_secs: 601 })
     ).not.toBeNull();
   });
+
+  it("normalizes ack_teardown_mode across on_ack, immediate, manual, and unknown values", () => {
+    expect(normalizeTeamSettings({ ack_teardown_mode: "on_ack" }).ack_teardown_mode).toBe("on_ack");
+    expect(normalizeTeamSettings({ ack_teardown_mode: "immediate" }).ack_teardown_mode).toBe("immediate");
+    expect(normalizeTeamSettings({ ack_teardown_mode: "manual" }).ack_teardown_mode).toBe("manual");
+    expect(normalizeTeamSettings({ ack_teardown_mode: "legacy_unknown" }).ack_teardown_mode).toBe("on_ack");
+  });
 });

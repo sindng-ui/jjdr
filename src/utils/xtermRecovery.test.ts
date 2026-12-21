@@ -123,6 +123,73 @@ describe("xtermRecovery", () => {
     expect(fitNow).toHaveBeenCalledTimes(1);
   });
 
+  it("recovers zero-size WebGL canvas via fitNow before falling back to DOM", () => {
+    const term = makeFakeTerm(["hello"]);
+    const dispose = vi.fn();
+    const webglAddonRef = { current: { dispose } as unknown as WebglAddon | null };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ isContextLost: () => false }),
+    };
+    const fitNow = vi.fn(() => {
+      canvas.width = 640;
+      canvas.height = 400;
+    });
+    const onFallbackDom = vi.fn();
+    const hostEl = {
+      style: { opacity: "0" },
+      clientWidth: 640,
+      clientHeight: 400,
+      querySelector: () => canvas,
+    } as unknown as HTMLElement;
+
+    const result = recoverXtermSurface({
+      term,
+      hostEl,
+      webglAddonRef,
+      fitNow,
+      onFallbackDom,
+    });
+
+    expect(result).toBe("repainted");
+    expect(fitNow).toHaveBeenCalledTimes(1);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(onFallbackDom).not.toHaveBeenCalled();
+    expect(webglAddonRef.current).not.toBeNull();
+  });
+
+  it("falls back to DOM when WebGL canvas remains zero-size even after fitNow", () => {
+    const term = makeFakeTerm(["hello"]);
+    const dispose = vi.fn();
+    const webglAddonRef = { current: { dispose } as unknown as WebglAddon | null };
+    const fitNow = vi.fn();
+    const onFallbackDom = vi.fn();
+    const hostEl = {
+      style: { opacity: "0" },
+      clientWidth: 640,
+      clientHeight: 400,
+      querySelector: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({ isContextLost: () => false }),
+      }),
+    } as unknown as HTMLElement;
+
+    const result = recoverXtermSurface({
+      term,
+      hostEl,
+      webglAddonRef,
+      fitNow,
+      onFallbackDom,
+    });
+
+    expect(result).toBe("dom_fallback");
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(onFallbackDom).toHaveBeenCalledTimes(1);
+    expect(webglAddonRef.current).toBeNull();
+  });
+
   it("gates silent blank self-heal to live sessions with backend content once per address", () => {
     expect(
       shouldAttemptBlankSelfHeal({

@@ -15,10 +15,12 @@ use super::client::HerdrClient;
 use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
 use super::preview::spawn_preview_worker;
 pub use super::state_gc::{
-    evict_expired_finished_in_maps, should_sync_on_bg_wake, BgWakeController,
-    BG_SYNC_INTERVAL_SECS, BG_WAKE_MIN_COOLDOWN_MS, FINISHED_TERMINAL_RETENTION_MS,
-    FG_SYNC_INTERVAL_SECS,
+    evict_expired_finished_in_maps, evict_expired_from_sync_maps, is_finished_terminal_expired,
+    reap_expired_herdr_terminals, resolve_non_live_finished_ms, should_sync_on_bg_wake,
+    BgWakeController, FinishedTimestampTracker, BG_SYNC_INTERVAL_SECS, BG_WAKE_MIN_COOLDOWN_MS,
+    FINISHED_TERMINAL_RETENTION_MS, FG_SYNC_INTERVAL_SECS,
 };
+use super::state_gc::handle_incoming_non_live;
 #[cfg(not(test))]
 pub use super::supervisor::spawn_herdr_supervisor;
 use super::types::{StateBatchPayload, Status, Terminal, TerminalPreview};
@@ -50,6 +52,7 @@ pub struct TerminalStateHub {
     pending_normal_previews: std::sync::Mutex<HashSet<String>>,
     pending_delayed_previews: Arc<std::sync::Mutex<HashSet<String>>>,
     force_recheck_previews: std::sync::Mutex<HashSet<String>>,
+    finished_ts_tracker: std::sync::Mutex<FinishedTimestampTracker>,
     sync_cycle_counter: AtomicU64,
     preview_rxs: tokio::sync::Mutex<
         Option<(
@@ -86,6 +89,7 @@ impl TerminalStateHub {
             pending_normal_previews: std::sync::Mutex::new(HashSet::new()),
             pending_delayed_previews: Arc::new(std::sync::Mutex::new(HashSet::new())),
             force_recheck_previews: std::sync::Mutex::new(HashSet::new()),
+            finished_ts_tracker: std::sync::Mutex::new(FinishedTimestampTracker::default()),
             sync_cycle_counter: AtomicU64::new(0),
             preview_rxs: tokio::sync::Mutex::new(Some((urgent_preview_rx, normal_preview_rx))),
             dirty_notify: Notify::new(),
@@ -501,19 +505,34 @@ impl TerminalStateHub {
                 if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val) {
                     let sync_tick = self.sync_cycle_counter.fetch_add(1, Ordering::Relaxed);
                     let mut preview_targets: Vec<String> = Vec::new();
+                    let mut herdr_rm_addrs: Vec<String> = Vec::new();
                     let (mut should_notify, expired_addrs) = {
                         let mut map = self.terminals.write().await;
                         let mut dirty = self.dirty_terminals.write().await;
                         let mut engine = self.gemini_state.write().await;
                         let now = now_ms();
                         let mut live_set = HashSet::new();
+                        let mut seen_in_list = HashSet::with_capacity(terms.len());
+                        let mut already_evicted: Vec<String> = Vec::new();
                         {
                             // Acquire read guards once outside the loop (eliminates O(N) async lock churn)
                             let codex_guard = self.codex_state.read().await;
                             let previews_guard = self.previews.read().await;
+                            let mut fin_tracker = self.finished_ts_tracker.lock().ok();
                             for mut t in terms {
                                 let addr = t.address.clone();
+                                seen_in_list.insert(addr.clone());
                                 let is_live = t.state == "live";
+                                if !is_live {
+                                    if handle_incoming_non_live(
+                                        &mut t, &addr, &mut map, &mut dirty, &mut engine,
+                                        fin_tracker.as_deref_mut(), &mut herdr_rm_addrs, &mut already_evicted, now,
+                                    ) {
+                                        continue;
+                                    }
+                                } else if let Some(tr) = fin_tracker.as_deref_mut() {
+                                    tr.mark_live(&addr);
+                                }
                                 live_set.insert(addr.clone());
                                 engine.observe_native_terminal(&mut t, now);
                                 codex_guard.overlay_terminal(&mut t);
@@ -572,33 +591,10 @@ impl TerminalStateHub {
                                     preview_targets.push(addr);
                                 }
                             }
+                            if let Some(tr) = fin_tracker.as_deref_mut() { tr.retain_seen(&seen_in_list); }
                         }
-                        // Mark previously-live terminals that disappeared from live list as finished
-                        for (addr, prev) in map.iter_mut() {
-                            if prev.state == "live" && !live_set.contains(addr) {
-                                prev.state = "finished".to_string();
-                                if prev.finished_ms.is_none() {
-                                    prev.finished_ms = Some(now);
-                                }
-                                dirty.insert(addr.clone());
-                            }
-                        }
-                        // Collect & remove expired finished terminals here, then clean secondary maps after releasing primary locks
-                        let expired: Vec<String> = map
-                            .iter()
-                            .filter(|(_, t)| {
-                                t.state != "live"
-                                    && t.finished_ms
-                                        .map(|ms| now.saturating_sub(ms) >= FINISHED_TERMINAL_RETENTION_MS)
-                                        .unwrap_or(false)
-                            })
-                            .map(|(a, _)| a.clone())
-                            .collect();
-                        for addr in &expired {
-                            map.remove(addr);
-                            dirty.remove(addr);
-                            engine.remove_terminal(addr);
-                        }
+                        let mut expired = evict_expired_from_sync_maps(&mut map, &mut dirty, &mut engine, &live_set, &mut herdr_rm_addrs, now);
+                        expired.extend(already_evicted);
                         (!dirty.is_empty(), expired)
                     };
                     if !expired_addrs.is_empty() {
@@ -613,6 +609,9 @@ impl TerminalStateHub {
                     }
                     if should_notify {
                         self.notify_dirty();
+                    }
+                    if !herdr_rm_addrs.is_empty() {
+                        reap_expired_herdr_terminals(client, herdr_rm_addrs).await;
                     }
                 }
             }
@@ -648,6 +647,7 @@ impl TerminalStateHub {
         if let Ok(mut fr) = self.force_recheck_previews.lock() {
             fr.retain(|a| keep_addrs.contains(a));
         }
+        if let Ok(mut tr) = self.finished_ts_tracker.lock() { tr.retain_seen(&keep_addrs); }
         *self.seq.write().await = seq;
         *self.full_sync_pending.write().await = true;
         self.notify_dirty();
@@ -688,12 +688,12 @@ impl TerminalStateHub {
                 return;
             }
             "doc" => {
-                if let Some(doc_name) = raw.get("name").and_then(|v| v.as_str()) {
-                    store.invalidate_doc_version(doc_name).await;
-                } else {
-                    store.clear_doc_versions().await;
-                }
-                let _ = tauri::Emitter::emit_to(app, "main", DOC_CHANGED_EVENT, raw.clone());
+                let ev_ver = raw.get("version").and_then(|v| v.as_u64());
+                let ext = match raw.get("name").and_then(|v| v.as_str()) {
+                    Some(n) => store.invalidate_doc_version_if_newer(n, ev_ver).await,
+                    None => { store.clear_doc_versions().await; true }
+                };
+                if ext { let _ = tauri::Emitter::emit_to(app, "main", DOC_CHANGED_EVENT, raw.clone()); }
                 return;
             }
             "removed" => {
