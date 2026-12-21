@@ -121,6 +121,7 @@ export function isSameAutoReviewJobs(
       x.request_id !== y.request_id ||
       x.phase !== y.phase ||
       x.updated_ms !== y.updated_ms ||
+      x.worktree_path !== y.worktree_path ||
       x.terminal_address !== y.terminal_address ||
       x.report_path !== y.report_path ||
       x.last_error !== y.last_error ||

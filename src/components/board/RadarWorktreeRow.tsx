@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   Check,
@@ -23,10 +23,14 @@ import { pickPreferredWorktreeSession } from "../../utils/worktreeSessions";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
 import {
   approveTerminal,
+  cancelAutoReviewJob,
   launchSession,
+  listProjectWorktrees,
+  teardownWorktree,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
 import {
+  extractAutoReviewPrNumberFromPath,
   resolveAutoReviewRowStatus,
   type AutoReviewRowStatus,
 } from "../../utils/radarAutoReview";
@@ -34,6 +38,11 @@ import {
   resolveWorktreePrBadge,
   selectWorktreeMatchedOpenPr,
 } from "../../utils/worktreePrBadge";
+import {
+  resolveWorktreeOutgoingReviewStatus,
+  selectWorktreeAuthoredReview,
+  type WorktreeOutgoingReviewSummary,
+} from "../../utils/worktreeReviewStatus";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import {
   releaseWorktreeLaunch,
@@ -51,6 +60,35 @@ interface RadarWorktreeRowProps {
   showProjectBadge?: boolean;
   unreorderable?: boolean;
   autoReviewJob?: AutoReviewJob | null;
+}
+
+function getReviewStatusPalette(tone: WorktreeOutgoingReviewSummary["tone"]) {
+  if (tone === "action") {
+    return {
+      bg: "var(--action-soft)",
+      border: "var(--action-border)",
+      fg: "var(--action-fg)",
+    };
+  }
+  if (tone === "run") {
+    return {
+      bg: "var(--run-soft)",
+      border: "var(--run-border)",
+      fg: "var(--run-fg)",
+    };
+  }
+  if (tone === "warn") {
+    return {
+      bg: "var(--warn-soft)",
+      border: "var(--warn-border)",
+      fg: "var(--warn-fg)",
+    };
+  }
+  return {
+    bg: "var(--ready-soft)",
+    border: "var(--ready-border)",
+    fg: "var(--ready-fg)",
+  };
 }
 
 function renderAutoReviewStatusPill(status: AutoReviewRowStatus) {
@@ -147,6 +185,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     }))
   );
   const [ackFlash, setAckFlash] = useState(false);
+  const [cleaningOrphan, setCleaningOrphan] = useState(false);
   const ackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -169,6 +208,26 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       s.myOpenPrByProjectBranch
     )
   );
+  const authoredReview = useAppStore((s) =>
+    selectWorktreeAuthoredReview(s, {
+      isMain: worktree.is_main,
+      isAutoReview: showProjectBadge,
+      project,
+      branch: worktree.branch,
+      prNumber:
+        cardMeta?.pr_number ??
+        (cardMeta?.pr_badge_hidden ? null : matchedOpenPr?.pr_number ?? null),
+      prUrl: cardMeta?.pr_url ?? matchedOpenPr?.pr_url ?? null,
+      expectedRepoUrl: matchedOpenPr?.repo_url ?? null,
+    })
+  );
+  const reviewStatus = useMemo(
+    () =>
+      cardMeta?.pr_badge_hidden && !cardMeta?.pr_number
+        ? null
+        : resolveWorktreeOutgoingReviewStatus(authoredReview),
+    [authoredReview, cardMeta?.pr_badge_hidden, cardMeta?.pr_number]
+  );
 
   const attachTarget = pickPreferredWorktreeSession(sessions, rememberedAddr);
   const isTargetLive = attachTarget?.terminal.state === "live";
@@ -177,6 +236,10 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     ? resolveAutoReviewRowStatus(autoReviewJob, isAutoReviewAcking, Boolean(isLive))
     : null;
   const isAutoReviewCleaning = Boolean(autoReviewStatus?.isCleaning);
+  const canCleanupOrphanAutoReview =
+    showProjectBadge &&
+    ((autoReviewJob === null && !isLive) ||
+      autoReviewJob?.cleanup_stage === "delete_failed");
 
   const bucket = session?.bucket ?? "idle";
   const isStandby = !session || bucket === "idle";
@@ -188,8 +251,22 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   );
 
   const displayName = cardMeta?.display_name?.trim() || "";
+  const parsedAutoPrNum =
+    showProjectBadge && !displayName && !worktree.branch
+      ? extractAutoReviewPrNumberFromPath(worktree.path)
+      : null;
   const branchText = worktree.branch || "(detached)";
-  const titleText = displayName || branchText;
+  const titleText =
+    displayName ||
+    (showProjectBadge && !worktree.branch
+      ? autoReviewJob
+        ? `PR #${autoReviewJob.pr_number}${
+            autoReviewJob.pr_title ? ` · ${autoReviewJob.pr_title}` : ""
+          }`
+        : parsedAutoPrNum
+        ? `PR #${parsedAutoPrNum} (임시 리뷰)`
+        : "(detached)"
+      : branchText);
   const prBadge = resolveWorktreePrBadge({
     isMain: worktree.is_main,
     worktreePath: worktree.path,
@@ -198,6 +275,41 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     matchedOpenPr,
     showProjectBadge,
   });
+  const reviewPalette = reviewStatus ? getReviewStatusPalette(reviewStatus.tone) : null;
+
+  const handleCleanupOrphanAutoReview = async (
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    e.stopPropagation();
+    if (cleaningOrphan) return;
+    setCleaningOrphan(true);
+    const app = useAppStore.getState();
+    const ui = useUiStore.getState();
+    try {
+      if (autoReviewJob?.request_id) {
+        await cancelAutoReviewJob(autoReviewJob.request_id);
+        ui.showToast("임시 자동 리뷰 Worktree 정리를 시작했습니다.", "info", 2200);
+      } else {
+        app.markWorktreeRemoving(project.id, normWtPath);
+        await teardownWorktree({
+          project_id: project.id,
+          worktree_path: worktree.path,
+          branch_name: worktree.branch || undefined,
+          force: true,
+          delete_branch: false,
+          terminal_addresses: sessions.map((s) => s.address),
+        });
+        const latest = await listProjectWorktrees(project.id).catch(() => null);
+        app.finishWorktreeRemoving(project.id, normWtPath, latest);
+        ui.showToast("남아있던 임시 리뷰 Worktree를 정리했습니다.", "success", 2200);
+      }
+    } catch (err) {
+      app.finishWorktreeRemoving(project.id, normWtPath, null);
+      ui.showToast(`Worktree 정리 실패: ${String(err)}`, "error", 3200);
+    } finally {
+      setCleaningOrphan(false);
+    }
+  };
 
   const openOrLaunch = async () => {
     const ui = useUiStore.getState();
@@ -469,15 +581,65 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
                   branch: worktree.branch,
                 });
               }}
-              className="shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold cursor-pointer transition-opacity hover:opacity-80"
-              style={{
-                background: "var(--accent-soft)",
-                border: "1px solid var(--accent-border)",
-                color: "var(--accent)",
-              }}
-              title={prBadge.tooltip}
+              className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-extrabold cursor-pointer transition-opacity hover:opacity-80"
+              style={
+                reviewPalette
+                  ? {
+                      background: reviewPalette.bg,
+                      border: `1px solid ${reviewPalette.border}`,
+                      color: reviewPalette.fg,
+                    }
+                  : {
+                      background: "var(--accent-soft)",
+                      border: "1px solid var(--accent-border)",
+                      color: "var(--accent)",
+                    }
+              }
+              title={
+                reviewStatus
+                  ? `${prBadge.tooltip}\n${reviewStatus.tooltip}`
+                  : prBadge.tooltip
+              }
             >
-              #{prBadge.prNumber}
+              <span>#{prBadge.prNumber}</span>
+              {reviewStatus && (
+                <>
+                  <span className="opacity-55">·</span>
+                  <span className="font-sans text-[10px] font-bold tracking-tight">
+                    {reviewStatus.compactChipLabel}
+                  </span>
+                </>
+              )}
+            </button>
+          )}
+
+          {!prBadge && reviewStatus && reviewPalette && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                usePrBadgePopoverStore.getState().open({
+                  x: rect.left,
+                  y: rect.bottom + 6,
+                  projectId: project.id,
+                  projectName: project.name,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                });
+              }}
+              className="inline-flex items-center shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-80"
+              style={{
+                background: reviewPalette.bg,
+                border: `1px solid ${reviewPalette.border}`,
+                color: reviewPalette.fg,
+              }}
+              title={`${reviewStatus.tooltip} (PR #${reviewStatus.prNumber} · 클릭하여 설정)`}
+            >
+              {reviewStatus.shortLabel}
             </button>
           )}
 
@@ -553,7 +715,24 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           className="flex items-center gap-1.5 shrink-0"
         >
           {autoReviewStatus && isAutoReviewCleaning ? (
-            renderAutoReviewStatusPill(autoReviewStatus)
+            <>
+              {renderAutoReviewStatusPill(autoReviewStatus)}
+              {canCleanupOrphanAutoReview && (
+                <button
+                  type="button"
+                  disabled={cleaningOrphan}
+                  onClick={(e) => void handleCleanupOrphanAutoReview(e)}
+                  title="임시 자동 리뷰 Worktree 즉시 정리"
+                  className="px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{
+                    background: "var(--action-fg)",
+                    color: "#ffffff",
+                  }}
+                >
+                  {cleaningOrphan ? "정리 중" : "정리"}
+                </button>
+              )}
+            </>
           ) : canQuickApprove && session ? (
             <button
               type="button"
@@ -636,7 +815,25 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               {session.agentLabel} · {formatElapsed(session.elapsedMs)}
             </span>
           ) : autoReviewStatus ? (
-            renderAutoReviewStatusPill(autoReviewStatus)
+            <>
+              {renderAutoReviewStatusPill(autoReviewStatus)}
+              {canCleanupOrphanAutoReview && (
+                <button
+                  type="button"
+                  disabled={cleaningOrphan}
+                  onClick={(e) => void handleCleanupOrphanAutoReview(e)}
+                  title="남아있는 임시 자동 리뷰 Worktree 즉시 정리"
+                  className="px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{
+                    background: "var(--pill-bg)",
+                    border: "1px solid var(--pill-border)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {cleaningOrphan ? "정리 중" : "정리"}
+                </button>
+              )}
+            </>
           ) : null}
 
           {isAttached && (

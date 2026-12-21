@@ -4,6 +4,8 @@ use std::sync::Arc;
 #[cfg(not(test))]
 use chrono::Utc;
 #[cfg(not(test))]
+use serde_json::json;
+#[cfg(not(test))]
 use tauri::AppHandle;
 #[cfg(not(test))]
 use tracing::{info, warn};
@@ -57,6 +59,12 @@ pub fn is_transient_launch_error(err: &str) -> bool {
 
     low.contains("timed out")
         || low.contains("timeout")
+        || low.contains("context deadline exceeded")
+        || low.contains("i/o timeout")
+        || low.contains("tls handshake timeout")
+        || low.contains("graphql")
+        || low.contains("http2")
+        || low.contains("unexpected eof")
         || low.contains("could not resolve host")
         || low.contains("failed to connect")
         || low.contains("unable to access")
@@ -87,6 +95,33 @@ pub fn compute_transient_retry_delay_secs(next_retry_count: u32) -> Option<u64> 
     TRANSIENT_RETRY_DELAYS_SECS
         .get((next_retry_count - 1) as usize)
         .copied()
+}
+
+/// Rate-limit-aware retry backoff: when an error is a GitHub primary/secondary rate limit
+/// and we know the circuit-breaker deadline (`blocked_until_ms`) or quota reset (`reset_ms`),
+/// waits until that reset (+5s safety buffer, clamped to `[60, 900]` seconds) if longer than
+/// the standard exponential schedule so retries do not hammer a depleted bucket prematurely.
+pub fn compute_rate_limit_aware_retry_delay_secs(
+    next_retry_count: u32,
+    err: &str,
+    blocked_until_ms: i64,
+    reset_ms: Option<i64>,
+    server_now_ms: i64,
+) -> Option<u64> {
+    let base = compute_transient_retry_delay_secs(next_retry_count)?;
+    if !is_rate_limit_error_text(err) {
+        return Some(base);
+    }
+    let deadline_ms = if blocked_until_ms > server_now_ms {
+        Some(blocked_until_ms)
+    } else {
+        reset_ms.filter(|&r| r > server_now_ms)
+    };
+    if let Some(target_ms) = deadline_ms {
+        let wait_secs = ((target_ms - server_now_ms + 999) / 1_000).saturating_add(5) as u64;
+        return Some(base.max(wait_secs).clamp(60, 900));
+    }
+    Some(base.max(120))
 }
 
 /// Format backoff delay into concise Korean text for UI & diagnostic messages.
@@ -164,13 +199,26 @@ impl AutoReviewOrchestrator {
     ) {
         let next_retry_count = job.retry_count.saturating_add(1);
         if is_transient_launch_error(&err) {
-            if let Some(delay_secs) = compute_transient_retry_delay_secs(next_retry_count) {
+            let effective_blocked_until = self
+                .api
+                .blocked_until_ms()
+                .max(self.api.graphql_blocked_until_ms());
+            if let Some(delay_secs) = compute_rate_limit_aware_retry_delay_secs(
+                next_retry_count,
+                &err,
+                effective_blocked_until,
+                self.api.effective_reset_ms(),
+                self.api.estimated_server_now_ms(),
+            ) {
                 let now_ms = Utc::now().timestamp_millis();
                 let next_due = now_ms.saturating_add((delay_secs as i64) * 1_000);
                 let delay_label = format_retry_delay_ko(delay_secs);
+                let old_terminal_addr = job.terminal_address.clone();
 
                 let mut deferred = job.clone();
                 deferred.phase = AutoReviewJobPhase::Queued;
+                deferred.terminal_address = None;
+                deferred.review_started_ms = None;
                 deferred.retry_count = next_retry_count;
                 deferred.next_retry_ms = Some(next_due);
                 deferred.last_error = Some(format!(
@@ -206,6 +254,35 @@ impl AutoReviewOrchestrator {
                     self.sync_review_keep_awake();
                     self.trigger_dispatch_next_queued(app);
                     return;
+                }
+                if let Some(old_addr) = old_terminal_addr {
+                    let _ = self
+                        .herdr
+                        .call("terminal.kill", json!({ "terminal": old_addr }))
+                        .await;
+                    let _ = self
+                        .herdr
+                        .call("terminal.rm", json!({ "terminal": old_addr }))
+                        .await;
+                    self.hub.sync_terminals_now(&self.herdr).await;
+                }
+                if let Ok(mut g) = self.trust_attempts.lock() {
+                    g.remove(&job.request_id);
+                }
+                if let Ok(mut g) = self.missing_terminal_since.lock() {
+                    g.remove(&job.request_id);
+                }
+                if let Ok(mut g) = self.idle_gh_check_backoff.lock() {
+                    g.remove(&job.request_id);
+                }
+                if let Ok(mut g) = self.comment_missing_grace.lock() {
+                    g.remove(&job.request_id);
+                }
+                if let Ok(mut g) = self.comment_nudge_attempts.lock() {
+                    g.remove(&job.request_id);
+                }
+                if let Ok(mut g) = self.stuck_tracker.lock() {
+                    g.remove(&job.request_id);
                 }
                 warn!(
                     "Auto-review PR #{} ({}) hit transient {} error — scheduling retry {}/{} in {}s: {}",
@@ -450,5 +527,40 @@ mod tests {
         let capped = vec![creating, mk_queued_job("j0", None)];
         assert_eq!(next_due_queued_delay_ms(&capped, 50_000, 1, 1), None);
         assert_eq!(next_due_queued_delay_ms(&capped, 50_000, 2, 2), Some(0));
+    }
+
+    #[test]
+    fn rate_limit_aware_retry_delay_respects_reset_and_new_transient_patterns() {
+        let now = 1_700_000_000_000;
+        assert!(is_transient_launch_error("Post https://api.github.com/graphql: context deadline exceeded"));
+        assert!(is_transient_launch_error("stream error: HTTP2 protocol error"));
+
+        // Non-rate-limit transient error keeps standard exponential delay (60s)
+        assert_eq!(
+            compute_rate_limit_aware_retry_delay_secs(1, "git fetch timed out", 0, None, now),
+            Some(60)
+        );
+        // Rate-limit error with active circuit-breaker deadline waits until blocked_until + 5s
+        assert_eq!(
+            compute_rate_limit_aware_retry_delay_secs(
+                1,
+                "GitHub API rate limit exceeded",
+                now + 240_000,
+                None,
+                now
+            ),
+            Some(245)
+        );
+        // Rate-limit error with reset_ms capped at 900s
+        assert_eq!(
+            compute_rate_limit_aware_retry_delay_secs(
+                1,
+                "HTTP 429 too many requests",
+                0,
+                Some(now + 2_000_000),
+                now
+            ),
+            Some(900)
+        );
     }
 }

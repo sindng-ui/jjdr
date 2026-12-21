@@ -98,14 +98,18 @@ function formatAgentReadyLabel(node: CosmosWorkerNode): string {
 
 function resolveCol1Width(
   showProjectBadge: boolean,
-  widthTier: FormalWidthTier
+  widthTier: FormalWidthTier,
+  projectColWidthPx?: number
 ): string {
   if (!showProjectBadge) {
     return widthTier === "compact" ? "62px" : "72px";
   }
-  if (widthTier === "wide") return "138px";
-  if (widthTier === "medium") return "114px";
-  return "94px";
+  if (projectColWidthPx && Number.isFinite(projectColWidthPx)) {
+    return `${projectColWidthPx}px`;
+  }
+  if (widthTier === "wide") return "184px";
+  if (widthTier === "medium") return "148px";
+  return "118px";
 }
 
 interface ZenDispatchFormalRowProps {
@@ -114,6 +118,7 @@ interface ZenDispatchFormalRowProps {
   isFirst: boolean;
   widthTier: FormalWidthTier;
   showProjectBadge: boolean;
+  projectColWidthPx?: number;
   isSelected: boolean;
   isLaunching: boolean;
   isWaking: boolean;
@@ -131,6 +136,7 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
   isFirst,
   widthTier,
   showProjectBadge,
+  projectColWidthPx,
   isSelected,
   isLaunching,
   isWaking,
@@ -162,7 +168,11 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
   const isCompact = widthTier === "compact";
   const isWide = widthTier === "wide";
   const subtitle = formatFormalRowSubtitle(node);
-  const col1Width = resolveCol1Width(showProjectBadge, widthTier);
+  const col1Width = resolveCol1Width(
+    showProjectBadge,
+    widthTier,
+    projectColWidthPx
+  );
   const pyCls = isReserve ? "py-2" : "py-2.5";
 
   const handleClick = useCallback(() => onSelect(node), [onSelect, node]);

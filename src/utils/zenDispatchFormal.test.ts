@@ -19,6 +19,7 @@ import {
 } from "./zenDispatchCosmos";
 import {
   buildFormalDispatchList,
+  computeFormalProjectColWidthPx,
   FORMAL_COMPACT_MAX_PX,
   FORMAL_WIDE_MIN_PX,
   formatFormalRowSubtitle,
@@ -591,5 +592,26 @@ describe("zenDispatchFormal (Option B Narrow-First Switchboard)", () => {
         ),
       })
     ).toBe("빈 슬롯 1");
+  });
+
+  it("computes wider clamped project column widths across responsive tiers", () => {
+    const shortProj = makeProject("p-s", "api");
+    const longProj = makeProject("p-l", "very-long-monorepo-project-service-name");
+    const shortClusters = enrichDispatchWorkersWithPr(
+      [{ project: shortProj, cells: [makeCell(shortProj, "/repos/a", "main")] }],
+      {}
+    );
+    const longClusters = enrichDispatchWorkersWithPr(
+      [{ project: longProj, cells: [makeCell(longProj, "/repos/b", "main")] }],
+      {}
+    );
+
+    expect(computeFormalProjectColWidthPx(shortClusters, "wide")).toBe(184);
+    expect(computeFormalProjectColWidthPx(shortClusters, "medium")).toBe(148);
+    expect(computeFormalProjectColWidthPx(shortClusters, "compact")).toBe(118);
+
+    expect(computeFormalProjectColWidthPx(longClusters, "wide")).toBe(228);
+    expect(computeFormalProjectColWidthPx(longClusters, "medium")).toBe(180);
+    expect(computeFormalProjectColWidthPx(longClusters, "compact")).toBe(140);
   });
 });

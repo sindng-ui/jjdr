@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  extractAutoReviewPrNumberFromPath,
   isAutoReviewWorktreePath,
   partitionRadarLanesForAutoReview,
   resolveAutoReviewRowStatus,
@@ -7,10 +8,13 @@ import {
 import type { AutoReviewJob, MatrixProjectLane } from "../types/domain";
 
 describe("radarAutoReview", () => {
-  it("recognizes ephemeral auto-review worktree paths", () => {
+  it("recognizes ephemeral auto-review worktree paths and extracts PR numbers", () => {
     expect(isAutoReviewWorktreePath("K:/repo/jjdr-rev-pr412-ab12cd99")).toBe(true);
     expect(isAutoReviewWorktreePath("K:\\repo\\jjdr-rev-pr7-deadbeef\\")).toBe(true);
     expect(isAutoReviewWorktreePath("K:/repo/jjdr-feature-auth")).toBe(false);
+    expect(extractAutoReviewPrNumberFromPath("K:/repo/jjdr-rev-pr412-ab12cd99")).toBe(412);
+    expect(extractAutoReviewPrNumberFromPath("K:\\repo\\jjdr-rev-pr7-deadbeef\\")).toBe(7);
+    expect(extractAutoReviewPrNumberFromPath("K:/repo/jjdr-feature-auth")).toBeNull();
   });
 
   it("extracts auto-review worktrees into top-level list and removes them from user lanes", () => {

@@ -6,11 +6,11 @@ pub const DEFAULT_RATE_LIMIT_BLOCK_MS: i64 = 60 * 1_000;
 
 /// Minimum interval between sub-resource (`/reviews`, `/issues/comments`) re-checks on an
 /// unchanged PR (HTTP 304 on `/pulls`) when a reviewer is still pending (`Requested`).
-pub const UNCHANGED_PR_PENDING_SUBCHECK_FG_MS: i64 = 2 * 60 * 1_000;
-pub const UNCHANGED_PR_PENDING_SUBCHECK_BG_MS: i64 = 4 * 60 * 1_000;
+pub const UNCHANGED_PR_PENDING_SUBCHECK_FG_MS: i64 = 3 * 60 * 1_000;
+pub const UNCHANGED_PR_PENDING_SUBCHECK_BG_MS: i64 = 6 * 60 * 1_000;
 /// Minimum interval when all reviewers on an unchanged PR have already completed.
-pub const UNCHANGED_PR_DONE_SUBCHECK_FG_MS: i64 = 10 * 60 * 1_000;
-pub const UNCHANGED_PR_DONE_SUBCHECK_BG_MS: i64 = 15 * 60 * 1_000;
+pub const UNCHANGED_PR_DONE_SUBCHECK_FG_MS: i64 = 12 * 60 * 1_000;
+pub const UNCHANGED_PR_DONE_SUBCHECK_BG_MS: i64 = 20 * 60 * 1_000;
 
 /// Returns `true` when response `X-RateLimit-*` headers belong to the primary REST API bucket
 /// (5,000 req/hr) rather than the separate Search API bucket (30 req/min).
@@ -42,6 +42,7 @@ pub fn is_rate_limit_error_text(msg: &str) -> bool {
     low.contains("rate limit")
         || low.contains("secondary rate limit")
         || low.contains("abuse detection")
+        || low.contains("x-ratelimit")
         || low.contains("retry-after")
         || low.contains("http 429")
         || low.contains("too many requests")
@@ -101,6 +102,31 @@ pub fn compute_adaptive_poll_interval_secs(
     blocked_until_ms: i64,
     now_ms: i64,
 ) -> u64 {
+    compute_adaptive_poll_interval_with_load_secs(
+        base_secs,
+        in_bg,
+        remaining,
+        reset_ms,
+        blocked_until_ms,
+        now_ms,
+        0,
+    )
+}
+
+/// Load-aware adaptive GitHub poll interval:
+/// - Active circuit breaker takes absolute precedence
+/// - Yields polling cadence (>= 120s) when 4+ AI workers are concurrently active so user/review
+///   workers share the GitHub REST + GraphQL budget smoothly
+/// - Multi-tier conservation thresholds (`<1500 -> 120s`, `<500 -> 180s`, `<200 -> 300s`, `<=50 -> reset`)
+pub fn compute_adaptive_poll_interval_with_load_secs(
+    base_secs: u64,
+    in_bg: bool,
+    remaining: Option<u32>,
+    reset_ms: Option<i64>,
+    blocked_until_ms: i64,
+    now_ms: i64,
+    active_workers: usize,
+) -> u64 {
     let base = base_secs.max(30);
 
     if blocked_until_ms > now_ms {
@@ -110,19 +136,25 @@ pub fn compute_adaptive_poll_interval_secs(
 
     let mut interval = if in_bg { base.max(120) } else { base };
 
+    if active_workers >= 4 {
+        interval = interval.max(120);
+    }
+
     if let Some(rem) = remaining {
         if rem <= 50 {
             let until_reset = reset_ms
                 .filter(|&r| r > now_ms)
                 .map(|r| ((r - now_ms + 999) / 1_000).saturating_add(2) as u64);
             let target = match until_reset {
-                Some(secs) => secs.clamp(120, 600),
+                Some(secs) => secs.clamp(180, 600),
                 None => 300,
             };
             interval = interval.max(target);
         } else if rem < 200 {
-            interval = interval.max(180);
+            interval = interval.max(300);
         } else if rem < 500 {
+            interval = interval.max(180);
+        } else if rem < 1500 {
             interval = interval.max(120);
         }
     }
@@ -151,6 +183,35 @@ pub fn should_poll_unchanged_pr_subresources(
         (false, true) => UNCHANGED_PR_DONE_SUBCHECK_BG_MS,
     };
     now_ms.saturating_sub(last_checked_ms) >= cooldown
+}
+
+/// Applies a bounded `>= 120s` polling yield under GraphQL pressure without stretching
+/// REST polling to 10 minutes when REST `core` quota is healthy (preserves 5m `/rate_limit`
+/// recovery probing and incoming/completion responsiveness).
+pub fn adjust_poll_interval_for_graphql_pressure(
+    rest_interval_secs: u64,
+    graphql_remaining: Option<u32>,
+    graphql_blocked: bool,
+) -> u64 {
+    if graphql_blocked || graphql_remaining.map(|r| r < 1000).unwrap_or(false) {
+        rest_interval_secs.max(120)
+    } else {
+        rest_interval_secs
+    }
+}
+
+/// Adaptive freshness window for reusing poller's `my_open_prs` cache in `[+ Request Review]`:
+/// keeps freshly created PRs visible within 25s under healthy quota, while extending to 90s
+/// only under GitHub rate-limit or low-quota (`< 1000`) pressure to conserve GraphQL calls.
+pub fn resolve_open_pr_poller_cache_ttl_ms(
+    is_rate_limited: bool,
+    effective_remaining: Option<u32>,
+) -> i64 {
+    if is_rate_limited || effective_remaining.map(|r| r < 1000).unwrap_or(false) {
+        90_000
+    } else {
+        25_000
+    }
 }
 
 #[cfg(test)]
@@ -221,16 +282,25 @@ mod tests {
             120
         );
         assert_eq!(
-            compute_adaptive_poll_interval_secs(60, false, Some(450), None, 0, now),
+            compute_adaptive_poll_interval_secs(60, false, Some(1200), None, 0, now),
             120
         );
         assert_eq!(
-            compute_adaptive_poll_interval_secs(60, false, Some(150), None, 0, now),
+            compute_adaptive_poll_interval_secs(60, false, Some(450), None, 0, now),
             180
+        );
+        assert_eq!(
+            compute_adaptive_poll_interval_secs(60, false, Some(150), None, 0, now),
+            300
         );
         assert_eq!(
             compute_adaptive_poll_interval_secs(60, false, Some(20), Some(now + 240_000), 0, now),
             242
+        );
+        // High worker load yields poller cadence even with healthy quota
+        assert_eq!(
+            compute_adaptive_poll_interval_with_load_secs(60, false, Some(4000), None, 0, now, 5),
+            120
         );
         // Active circuit breaker takes precedence
         assert_eq!(
@@ -274,5 +344,22 @@ mod tests {
         assert!(!should_update_primary_rate_limit(false, Some("search")));
         assert!(should_update_primary_rate_limit(false, Some("core")));
         assert!(should_update_primary_rate_limit(false, None));
+    }
+
+    #[test]
+    fn resolves_adaptive_open_pr_poller_cache_ttl_based_on_quota_pressure() {
+        assert_eq!(resolve_open_pr_poller_cache_ttl_ms(false, None), 25_000);
+        assert_eq!(resolve_open_pr_poller_cache_ttl_ms(false, Some(4500)), 25_000);
+        assert_eq!(resolve_open_pr_poller_cache_ttl_ms(false, Some(1000)), 25_000);
+        assert_eq!(resolve_open_pr_poller_cache_ttl_ms(false, Some(999)), 90_000);
+        assert_eq!(resolve_open_pr_poller_cache_ttl_ms(true, Some(4500)), 90_000);
+    }
+
+    #[test]
+    fn adjusts_rest_poll_interval_moderately_under_graphql_pressure() {
+        assert_eq!(adjust_poll_interval_for_graphql_pressure(60, Some(4000), false), 60);
+        assert_eq!(adjust_poll_interval_for_graphql_pressure(60, Some(500), false), 120);
+        assert_eq!(adjust_poll_interval_for_graphql_pressure(60, Some(0), true), 120);
+        assert_eq!(adjust_poll_interval_for_graphql_pressure(300, Some(0), true), 300);
     }
 }

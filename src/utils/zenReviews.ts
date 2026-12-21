@@ -294,6 +294,146 @@ export function writeReviewsHistoryOpen(state: ReviewsHistoryOpenState): void {
   }
 }
 
+export type OutgoingReviewGroupKey = "waiting" | "action_needed" | "other";
+
+export interface OutgoingReviewGroup {
+  key: OutgoingReviewGroupKey;
+  label: string;
+  description: string;
+  tone: "run" | "action" | "ready";
+  items: ReviewRequestWithAssignments[];
+}
+
+export type OutgoingGroupsCollapsedState = Record<OutgoingReviewGroupKey, boolean>;
+
+const OUTGOING_GROUPS_COLLAPSED_KEY = "jjdr.zen_outgoing_groups_collapsed.v1";
+const DEFAULT_OUTGOING_GROUPS_COLLAPSED: OutgoingGroupsCollapsedState = {
+  waiting: false,
+  action_needed: false,
+  other: false,
+};
+
+export function readOutgoingGroupsCollapsed(): OutgoingGroupsCollapsedState {
+  try {
+    const raw = window.localStorage.getItem(OUTGOING_GROUPS_COLLAPSED_KEY);
+    if (!raw) return { ...DEFAULT_OUTGOING_GROUPS_COLLAPSED };
+    const parsed = JSON.parse(raw) as Partial<OutgoingGroupsCollapsedState>;
+    return {
+      waiting: Boolean(parsed?.waiting),
+      action_needed: Boolean(parsed?.action_needed),
+      other: Boolean(parsed?.other),
+    };
+  } catch {
+    return { ...DEFAULT_OUTGOING_GROUPS_COLLAPSED };
+  }
+}
+
+export function writeOutgoingGroupsCollapsed(
+  state: OutgoingGroupsCollapsedState
+): void {
+  try {
+    window.localStorage.setItem(
+      OUTGOING_GROUPS_COLLAPSED_KEY,
+      JSON.stringify({
+        waiting: Boolean(state.waiting),
+        action_needed: Boolean(state.action_needed),
+        other: Boolean(state.other),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Classifies an outgoing PR review into one of 3 priority stages:
+ * 1. `waiting` ("리뷰 받는 중"): At least one requested reviewer has not responded yet.
+ * 2. `action_needed` ("확인 · 수정 필요"): All reviewers responded, and at least one left
+ *    `changes_requested` or `commented`.
+ * 3. `other` ("승인 완료 · 기타"): All remaining PRs (all approved, dismissed, empty assignments).
+ */
+export function classifyOutgoingReviewStage(
+  item: ReviewRequestWithAssignments
+): OutgoingReviewGroupKey {
+  if (item.assignments.some((a) => a.status === "requested")) {
+    return "waiting";
+  }
+  if (
+    item.assignments.length > 0 &&
+    item.assignments.some(
+      (a) => a.status === "changes_requested" || a.status === "commented"
+    )
+  ) {
+    return "action_needed";
+  }
+  return "other";
+}
+
+/**
+ * Groups outgoing PR reviews into the 3 ordered priority buckets (omitting empty buckets).
+ */
+export function groupOutgoingReviewsByStage(
+  reviews: readonly ReviewRequestWithAssignments[]
+): OutgoingReviewGroup[] {
+  const waiting: ReviewRequestWithAssignments[] = [];
+  const actionNeeded: ReviewRequestWithAssignments[] = [];
+  const other: ReviewRequestWithAssignments[] = [];
+
+  for (const item of reviews) {
+    const stage = classifyOutgoingReviewStage(item);
+    if (stage === "waiting") waiting.push(item);
+    else if (stage === "action_needed") actionNeeded.push(item);
+    else other.push(item);
+  }
+
+  waiting.sort(
+    (a, b) => latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a)
+  );
+  actionNeeded.sort((a, b) => {
+    const aChanges = a.assignments.some((x) => x.status === "changes_requested")
+      ? 0
+      : 1;
+    const bChanges = b.assignments.some((x) => x.status === "changes_requested")
+      ? 0
+      : 1;
+    if (aChanges !== bChanges) return aChanges - bChanges;
+    return latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a);
+  });
+  other.sort(
+    (a, b) => latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a)
+  );
+
+  const groups: OutgoingReviewGroup[] = [];
+  if (waiting.length > 0) {
+    groups.push({
+      key: "waiting",
+      label: "리뷰 받는 중",
+      description: "리뷰어 응답을 기다리고 있는 PR",
+      tone: "run",
+      items: waiting,
+    });
+  }
+  if (actionNeeded.length > 0) {
+    groups.push({
+      key: "action_needed",
+      label: "확인 · 수정 필요",
+      description: "모든 리뷰어 응답 완료 — 코멘트/수정요청 확인 필요",
+      tone: "action",
+      items: actionNeeded,
+    });
+  }
+  if (other.length > 0) {
+    groups.push({
+      key: "other",
+      label: "승인 완료 · 기타",
+      description: "승인 완료 또는 리뷰어 미배정 PR",
+      tone: "ready",
+      items: other,
+    });
+  }
+  return groups;
+}
+
 /**
  * Parse a raw PR number (`"3"`, `"#3"`) or full GitHub/GHE PR URL into a positive PR number.
  */

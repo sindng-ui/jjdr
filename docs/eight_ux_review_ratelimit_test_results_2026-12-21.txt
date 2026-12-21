@@ -1,0 +1,656 @@
+=== 1. npm run test ===
+
+> jjdr@0.8.8 test
+> vitest run
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mK:/Antigravity_Projects/gitbase/jjdr[39m
+
+ [32m✓[39m src/utils/xtermInputQueue.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 65[2mms[22m[39m
+ [32m✓[39m src/utils/outgoingOpenPrs.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/utils/markdownRenderer.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 50[2mms[22m[39m
+ [32m✓[39m src/utils/geminiSimulation.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/utils/markdownWorkerClient.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 89[2mms[22m[39m
+ [32m✓[39m src/utils/zenDispatchCosmos.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 35[2mms[22m[39m
+ [32m✓[39m src/utils/zenDispatchFormal.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+(node:22032) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25592) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/utils/prWorkingStatus.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/reviewHardening.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 116[2mms[22m[39m
+(node:22408) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25532) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/hooks/useRelativeTimeTick.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/store/useUiStore.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/workers/dashboardLogic.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/zenSimulation.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/workers/dashboardIncremental.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m scripts/archive-old-plans.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/store/useAppStore.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 415[2mms[22m[39m
+ [32m✓[39m src/utils/xtermImeBridge.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/zenChillOverview.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+(node:23592) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/utils/docSplitWorkspace.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/utils/missionDetector.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/teamReviews.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/xtermImeShiftEnter.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/xtermRevealGate.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m scripts/generate-latest-manifest.test.mjs [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/utils/zenReviews.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/teamSettings.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/utils/workerPersona.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+(node:25568) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/utils/sessionAck.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+(node:24296) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/utils/markdownLinkResolver.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/zenChillBackdrop.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/zenDispatch.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/utils/shortcutActions.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/incomingCompletedFilter.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/updatePolicy.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/companionLayout.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/autoRerequest.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/worktreePrBadge.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/xtermRecovery.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/terminalSplit.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/worktreeReviewStatus.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/reconcileDashboard.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/radarAutoReview.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+(node:24308) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/utils/__tests__/symbolClickTarget.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/zenChillAudio.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/zenRecap.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/utils/quickReply.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/shellFavorites.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m scripts/generate-release-notes.test.mjs [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/zenDispatchSearch.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/bgOverlay.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+(node:24212) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/hooks/useReviewCommentNotifier.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/performanceSettings.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/zenSound.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/xtermFit.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/zenQueue.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/workspaceSearch.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/spatialNav.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+(node:23636) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/utils/xtermHelpers.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/autoReviewTimeout.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/hooks/__tests__/useCodeNavigationHistory.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/perfMetrics.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/themes.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/__tests__/bgOverlay.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/lastSearchResults.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/hooks/usePointerReorder.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/modalGuard.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/codeLineHighlights.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/codeHighlighter.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/performanceContracts.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 3440[2mms[22m[39m
+   [33m[2m✓[22m[39m JJDR Performance Contracts (Static Architecture Guardrails)[2m > [22menforces Zero-Blur across all frontend styles, components, hooks, and utils [33m 427[2mms[22m[39m
+   [33m[2m✓[22m[39m JJDR Performance Contracts (Static Architecture Guardrails)[2m > [22menforces strict 900-line ceiling on every frontend and Rust source file [33m 627[2mms[22m[39m
+   [33m[2m✓[22m[39m JJDR Performance Contracts (Static Architecture Guardrails)[2m > [22mforbids whole-map non-atomic store subscriptions in always-live UI views, hooks, and App.tsx [33m 355[2mms[22m[39m
+   [33m[2m✓[22m[39m JJDR Performance Contracts (Static Architecture Guardrails)[2m > [22mensures every infinite CSS and Tailwind animation in the main window is paused under [data-jjdr-idle='true'] [33m 879[2mms[22m[39m
+   [33m[2m✓[22m[39m JJDR Performance Contracts (Static Architecture Guardrails)[2m > [22mforbids `.liveDigest ??` fallback (must check `!== undefined` to preserve empty-string digests) [33m 759[2mms[22m[39m
+ [32m✓[39m src/utils/worktreeSessions.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/hooks/useCodeViewerTabs.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/zenPixelEasterEggs.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/utils/markdownFind.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/reviewOnlyLayout.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/uiZoom.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/zenPhotoStore.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/prWorktreeActions.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/format.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/xtermPaste.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/agents.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/quickOpenMode.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/commentFixCopy.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+ [32m✓[39m src/utils/terminalFont.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/xtermStageSwitch.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 2[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m84 passed[39m[22m[90m (84)[39m
+[2m      Tests [22m [1m[32m428 passed[39m[22m[90m (428)[39m
+[2m   Start at [22m 23:48:04
+[2m   Duration [22m 4.72s[2m (transform 2.87s, setup 0ms, collect 6.04s, tests 4.59s, environment 11ms, prepare 9.43s)[22m
+
+
+EXIT=0
+
+=== 2. npm run check:perf ===
+
+> jjdr@0.8.8 check:perf
+> vitest run src/utils/performanceContracts.test.ts src/workers/dashboardIncremental.test.ts src/utils/reconcileDashboard.test.ts src/utils/performanceSettings.test.ts src/store/useAppStore.test.ts src/store/useUiStore.test.ts
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mK:/Antigravity_Projects/gitbase/jjdr[39m
+
+ [32m✓[39m src/utils/performanceSettings.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/reconcileDashboard.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+(node:18992) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:25776) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m src/store/useUiStore.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/workers/dashboardIncremental.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/store/useAppStore.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 300[2mms[22m[39m
+ [32m✓[39m src/utils/performanceContracts.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 877[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m6 passed[39m[22m[90m (6)[39m
+[2m      Tests [22m [1m[32m46 passed[39m[22m[90m (46)[39m
+[2m   Start at [22m 23:48:11
+[2m   Duration [22m 1.45s[2m (transform 362ms, setup 0ms, collect 721ms, tests 1.20s, environment 1ms, prepare 630ms)[22m
+
+
+EXIT=0
+
+=== 3. npm run check:map ===
+
+> jjdr@0.8.8 check:map
+> node scripts/check-app-map.mjs
+
+=== APP_MAP Integrity Check ===
+  APP_MAP.md                                 81 lines   11.6 KB
+  docs/app_map/backend_core.md               95 lines   24.3 KB
+  docs/app_map/backend_gemini.md             37 lines    7.8 KB
+  docs/app_map/backend_symbols.md            39 lines    6.1 KB
+  docs/app_map/backend_team.md               79 lines   27.7 KB
+  docs/app_map/frontend_core.md             128 lines   29.9 KB
+  docs/app_map/frontend_modals_viewers.md   114 lines   21.6 KB
+  docs/app_map/frontend_team.md             101 lines   25.6 KB
+  docs/app_map/frontend_views.md             75 lines   14.8 KB
+  docs/app_map/frontend_zen.md               89 lines   27.4 KB
+
+Mapped entries: 453 | Checked in 25ms
+
+PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.
+
+EXIT=0
+
+=== 4. npm run build ===
+
+> jjdr@0.8.8 build
+> tsc && vite build
+
+[36mvite v6.4.6 [32mbuilding for production...[36m[39m
+transforming...
+[32m✓[39m 3500 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[22m[32mindex.html                                       [39m[1m[2m    1.15 kB[22m[1m[22m[2m │ gzip:   0.59 kB[22m
+[2mdist/[22m[32massets/dashboardWorker-C_gPaCLD.js               [39m[1m[2m   12.82 kB[22m[1m[22m
+[2mdist/[22m[32massets/markdownWorker-CSgpyKVx.js                [39m[1m[2m   67.46 kB[22m[1m[22m
+[2mdist/[22m[35massets/CodeViewerModal-y3DAZPEl.css              [39m[1m[2m    2.23 kB[22m[1m[22m[2m │ gzip:   0.76 kB[22m
+[2mdist/[22m[35massets/useXtermSession-DhzMnp0v.css              [39m[1m[2m    4.11 kB[22m[1m[22m[2m │ gzip:   1.67 kB[22m
+[2mdist/[22m[35massets/githubMarkdown-dQS6yTqp.css               [39m[1m[2m    7.87 kB[22m[1m[22m[2m │ gzip:   1.95 kB[22m
+[2mdist/[22m[35massets/App-DSkNYim2.css                          [39m[1m[2m    9.48 kB[22m[1m[22m[2m │ gzip:   2.14 kB[22m
+[2mdist/[22m[35massets/index-JAAno5NQ.css                        [39m[1m[2m   76.97 kB[22m[1m[22m[2m │ gzip:  15.18 kB[22m
+[2mdist/[22m[36massets/index-DuX1ukWS.js                         [39m[1m[2m    0.17 kB[22m[1m[22m[2m │ gzip:   0.16 kB[22m
+[2mdist/[22m[36massets/chunk-2Q5K7J3B-NlCfRgxI.js                [39m[1m[2m    0.19 kB[22m[1m[22m[2m │ gzip:   0.16 kB[22m
+[2mdist/[22m[36massets/chunk-JWPE2WC7-C8HgIpEB.js                [39m[1m[2m    0.23 kB[22m[1m[22m[2m │ gzip:   0.17 kB[22m
+[2mdist/[22m[36massets/chunk-XXDRQBXY-ByB93yJB.js                [39m[1m[2m    0.23 kB[22m[1m[22m[2m │ gzip:   0.21 kB[22m
+[2mdist/[22m[36massets/chunk-5VM5RSS4-CMFK3Wea.js                [39m[1m[2m    0.37 kB[22m[1m[22m[2m │ gzip:   0.27 kB[22m
+[2mdist/[22m[36massets/skip-forward-BBR3Wpc0.js                  [39m[1m[2m    0.37 kB[22m[1m[22m[2m │ gzip:   0.29 kB[22m
+[2mdist/[22m[36massets/activity-Drg9ICJM.js                      [39m[1m[2m    0.41 kB[22m[1m[22m[2m │ gzip:   0.31 kB[22m
+[2mdist/[22m[36massets/git-commit-horizontal-C1wbS6Wv.js         [39m[1m[2m    0.43 kB[22m[1m[22m[2m │ gzip:   0.30 kB[22m
+[2mdist/[22m[36massets/log-out-D0BmPd1g.js                       [39m[1m[2m    0.43 kB[22m[1m[22m[2m │ gzip:   0.32 kB[22m
+[2mdist/[22m[36massets/chunk-KTR4FSNJ-BbZ2tiuv.js                [39m[1m[2m    0.47 kB[22m[1m[22m[2m │ gzip:   0.33 kB[22m
+[2mdist/[22m[36massets/chunk-CNRTWJTD-C3mMcOMx.js                [39m[1m[2m    0.51 kB[22m[1m[22m[2m │ gzip:   0.36 kB[22m
+[2mdist/[22m[36massets/folder-git-2-DdnNZuEV.js                  [39m[1m[2m    0.53 kB[22m[1m[22m[2m │ gzip:   0.36 kB[22m
+[2mdist/[22m[36massets/swimlanesDiagram-UCCPES4V-ClDse4-P.js     [39m[1m[2m    0.63 kB[22m[1m[22m[2m │ gzip:   0.41 kB[22m
+[2mdist/[22m[36massets/fileTypes-BgKo3-e-.js                     [39m[1m[2m    0.63 kB[22m[1m[22m[2m │ gzip:   0.40 kB[22m
+[2mdist/[22m[36massets/infoDiagram-EZ3ZOAHP-DDDjb2JA.js          [39m[1m[2m    0.66 kB[22m[1m[22m[2m │ gzip:   0.45 kB[22m
+[2mdist/[22m[36massets/sliders-horizontal-Cqd-5KB3.js            [39m[1m[2m    0.76 kB[22m[1m[22m[2m │ gzip:   0.37 kB[22m
+[2mdist/[22m[36massets/quickOpenMode-BuIqMz81.js                 [39m[1m[2m    1.36 kB[22m[1m[22m[2m │ gzip:   0.61 kB[22m
+[2mdist/[22m[36massets/SymbolIndexBadge-DaNcNtNd.js              [39m[1m[2m    1.46 kB[22m[1m[22m[2m │ gzip:   0.77 kB[22m
+[2mdist/[22m[36massets/sizeCapture-2Q2CQKSF-qdChghqS.js          [39m[1m[2m    1.50 kB[22m[1m[22m[2m │ gzip:   0.76 kB[22m
+[2mdist/[22m[36massets/railroadDiagram-JIZHGYPL-_invhKdO.js      [39m[1m[2m    1.68 kB[22m[1m[22m[2m │ gzip:   0.80 kB[22m
+[2mdist/[22m[36massets/tauriSymbolSearchBridge-6o672W-r.js       [39m[1m[2m    1.74 kB[22m[1m[22m[2m │ gzip:   0.65 kB[22m
+[2mdist/[22m[36massets/chunk-D5HYT7QG-BSYC3xRQ.js                [39m[1m[2m    1.88 kB[22m[1m[22m[2m │ gzip:   0.83 kB[22m
+[2mdist/[22m[36massets/abnfDiagram-XWFEHMT6-aJRhxO5D.js          [39m[1m[2m    1.88 kB[22m[1m[22m[2m │ gzip:   0.94 kB[22m
+[2mdist/[22m[36massets/pegDiagram-D4NLKWP3-eKYjDCa2.js           [39m[1m[2m    2.03 kB[22m[1m[22m[2m │ gzip:   0.97 kB[22m
+[2mdist/[22m[36massets/ebnfDiagram-N527522P-CZFLq_gE.js          [39m[1m[2m    2.08 kB[22m[1m[22m[2m │ gzip:   0.92 kB[22m
+[2mdist/[22m[36massets/useResizableModalWidth--_S42FYI.js        [39m[1m[2m    2.28 kB[22m[1m[22m[2m │ gzip:   1.03 kB[22m
+[2mdist/[22m[36massets/DiffPreviewModal-CSCtJjEw.js              [39m[1m[2m    2.68 kB[22m[1m[22m[2m │ gzip:   1.25 kB[22m
+[2mdist/[22m[36massets/WorkspaceSearchPreviewPane-l1gnPCup.js    [39m[1m[2m    3.33 kB[22m[1m[22m[2m │ gzip:   1.55 kB[22m
+[2mdist/[22m[36massets/diagram-WERXNKYE-CV-ZUaxR.js              [39m[1m[2m    4.35 kB[22m[1m[22m[2m │ gzip:   1.93 kB[22m
+[2mdist/[22m[36massets/pieDiagram-36ENHN4W-Dp6nEe8H.js           [39m[1m[2m    5.17 kB[22m[1m[22m[2m │ gzip:   2.21 kB[22m
+[2mdist/[22m[36massets/bpmnIcons-APHXDYXF-ByGoYv9M.js            [39m[1m[2m    5.21 kB[22m[1m[22m[2m │ gzip:   1.16 kB[22m
+[2mdist/[22m[36massets/GithubPreflightResultBox-CW0oTMVQ.js      [39m[1m[2m    5.72 kB[22m[1m[22m[2m │ gzip:   2.60 kB[22m
+[2mdist/[22m[36massets/chunk-3GCGMST5-CZfEtsKu.js                [39m[1m[2m    5.73 kB[22m[1m[22m[2m │ gzip:   2.66 kB[22m
+[2mdist/[22m[36massets/diagram-7YQZDPLS-CZSUJcd3.js              [39m[1m[2m    6.15 kB[22m[1m[22m[2m │ gzip:   2.67 kB[22m
+[2mdist/[22m[36massets/PerfProfilerHud-CPpNSX_w.js               [39m[1m[2m    6.41 kB[22m[1m[22m[2m │ gzip:   2.22 kB[22m
+[2mdist/[22m[36massets/BatchTeardownModal-DIx-n7K-.js            [39m[1m[2m    6.70 kB[22m[1m[22m[2m │ gzip:   2.34 kB[22m
+[2mdist/[22m[36massets/ReviewTerminalInspector-DV6qpT4p.js       [39m[1m[2m    6.77 kB[22m[1m[22m[2m │ gzip:   2.66 kB[22m
+[2mdist/[22m[36massets/ManualPrReviewModal-CABrceAi.js           [39m[1m[2m    7.08 kB[22m[1m[22m[2m │ gzip:   2.84 kB[22m
+[2mdist/[22m[36massets/codeHighlighter-DWNEW9OI.js               [39m[1m[2m    8.29 kB[22m[1m[22m[2m │ gzip:   3.04 kB[22m
+[2mdist/[22m[36massets/diagram-RJJCUUZO-BRoqca-A.js              [39m[1m[2m    8.29 kB[22m[1m[22m[2m │ gzip:   3.72 kB[22m
+[2mdist/[22m[36massets/CreateWorktreeModal-CRUhMunF.js           [39m[1m[2m    8.89 kB[22m[1m[22m[2m │ gzip:   2.99 kB[22m
+[2mdist/[22m[36massets/DocTerminalLeftPane-C2SmtsGk.js           [39m[1m[2m    9.02 kB[22m[1m[22m[2m │ gzip:   3.40 kB[22m
+[2mdist/[22m[36massets/UpdateModal-JjDTZ2x7.js                   [39m[1m[2m    9.03 kB[22m[1m[22m[2m │ gzip:   3.33 kB[22m
+[2mdist/[22m[36massets/cynefinDiagram-NJNITYFG-Cmv8eV7V.js       [39m[1m[2m   10.17 kB[22m[1m[22m[2m │ gzip:   3.68 kB[22m
+[2mdist/[22m[36massets/ZenRecapModal-BgtwdYQA.js                 [39m[1m[2m   10.46 kB[22m[1m[22m[2m │ gzip:   3.14 kB[22m
+[2mdist/[22m[36massets/chunk-EBZ3SEQC-BPLKXGtV.js                [39m[1m[2m   10.52 kB[22m[1m[22m[2m │ gzip:   4.37 kB[22m
+[2mdist/[22m[36massets/diagram-YHHI257C-BZ01VRoA.js              [39m[1m[2m   11.09 kB[22m[1m[22m[2m │ gzip:   4.33 kB[22m
+[2mdist/[22m[36massets/GlobalQuickDispatchPopover-BCmMM3Ss.js    [39m[1m[2m   11.33 kB[22m[1m[22m[2m │ gzip:   4.01 kB[22m
+[2mdist/[22m[36massets/StandaloneShellFavoriteModal-DCI00cwE.js  [39m[1m[2m   11.36 kB[22m[1m[22m[2m │ gzip:   3.60 kB[22m
+[2mdist/[22m[36massets/ProjectModal-BFhWtjz5.js                  [39m[1m[2m   12.24 kB[22m[1m[22m[2m │ gzip:   3.81 kB[22m
+[2mdist/[22m[36massets/ShortcutGuideModal-A5uTQubR.js            [39m[1m[2m   15.17 kB[22m[1m[22m[2m │ gzip:   6.11 kB[22m
+[2mdist/[22m[36massets/chunk-7U7NFRK5-BmSu90fW.js                [39m[1m[2m   15.73 kB[22m[1m[22m[2m │ gzip:   4.41 kB[22m
+[2mdist/[22m[36massets/diagram-YR4HJLHV-CmKAYHxV.js              [39m[1m[2m   16.38 kB[22m[1m[22m[2m │ gzip:   5.86 kB[22m
+[2mdist/[22m[36massets/ReviewerPickerModal-C5GyIMyz.js           [39m[1m[2m   16.88 kB[22m[1m[22m[2m │ gzip:   5.43 kB[22m
+[2mdist/[22m[36massets/ishikawaDiagram-S3EKX5GW-NjweQMkJ.js      [39m[1m[2m   17.54 kB[22m[1m[22m[2m │ gzip:   6.69 kB[22m
+[2mdist/[22m[36massets/WorkspaceSearchModal-DdZ6aCNp.js          [39m[1m[2m   19.72 kB[22m[1m[22m[2m │ gzip:   6.51 kB[22m
+[2mdist/[22m[36massets/QuickFileModal-C8RO5ec-.js                [39m[1m[2m   20.18 kB[22m[1m[22m[2m │ gzip:   6.43 kB[22m
+[2mdist/[22m[36massets/kanban-definition-BH5XI6FM-CJ9q6zrZ.js    [39m[1m[2m   20.37 kB[22m[1m[22m[2m │ gzip:   7.25 kB[22m
+[2mdist/[22m[36massets/mindmap-definition-WVAN44T4-8HckrfCT.js   [39m[1m[2m   22.86 kB[22m[1m[22m[2m │ gzip:   7.67 kB[22m
+[2mdist/[22m[36massets/journeyDiagram-POQNLL5X-BKjXl5Fz.js       [39m[1m[2m   23.62 kB[22m[1m[22m[2m │ gzip:   8.38 kB[22m
+[2mdist/[22m[36massets/graph-D8UmR1vK.js                         [39m[1m[2m   23.89 kB[22m[1m[22m[2m │ gzip:   8.30 kB[22m
+[2mdist/[22m[36massets/ZenReviewDiagnosticsPanel-BP9c0_kP.js     [39m[1m[2m   24.15 kB[22m[1m[22m[2m │ gzip:   7.79 kB[22m
+[2mdist/[22m[36massets/wardleyDiagram-F3OXNVQS-CHfkRXyr.js       [39m[1m[2m   25.58 kB[22m[1m[22m[2m │ gzip:   6.84 kB[22m
+[2mdist/[22m[36massets/gitGraphDiagram-VXDFKS5L-CphCgA3b.js      [39m[1m[2m   29.49 kB[22m[1m[22m[2m │ gzip:   8.74 kB[22m
+[2mdist/[22m[36massets/erDiagram-K3K3BIDK-BbeP0yS0.js            [39m[1m[2m   30.77 kB[22m[1m[22m[2m │ gzip:  10.62 kB[22m
+[2mdist/[22m[36massets/timeline-definition-7Z437IG3-BwYSvEca.js  [39m[1m[2m   30.93 kB[22m[1m[22m[2m │ gzip:  10.22 kB[22m
+[2mdist/[22m[36massets/requirementDiagram-AXW2TVFA-D_7lN2dm.js   [39m[1m[2m   31.12 kB[22m[1m[22m[2m │ gzip:   9.81 kB[22m
+[2mdist/[22m[36massets/CompanionRailView-D0XlyIt_.js             [39m[1m[2m   32.44 kB[22m[1m[22m[2m │ gzip:   8.60 kB[22m
+[2mdist/[22m[36massets/AttachedTerminalDrawer-CoYenyi1.js        [39m[1m[2m   33.04 kB[22m[1m[22m[2m │ gzip:  10.47 kB[22m
+[2mdist/[22m[36massets/quadrantDiagram-ZQUDMS73-BuGNZDMJ.js      [39m[1m[2m   34.02 kB[22m[1m[22m[2m │ gzip:   9.99 kB[22m
+[2mdist/[22m[36massets/MarkdownViewerModal-povOVd73.js           [39m[1m[2m   36.10 kB[22m[1m[22m[2m │ gzip:  11.60 kB[22m
+[2mdist/[22m[36massets/index-Ce-ygHqM.js                         [39m[1m[2m   37.04 kB[22m[1m[22m[2m │ gzip:  11.06 kB[22m
+[2mdist/[22m[36massets/sankeyDiagram-FBCJTAIF-ChMYKSYe.js        [39m[1m[2m   39.99 kB[22m[1m[22m[2m │ gzip:  15.16 kB[22m
+[2mdist/[22m[36massets/d3-scale-4DPf7zan.js                      [39m[1m[2m   41.33 kB[22m[1m[22m[2m │ gzip:  15.14 kB[22m
+[2mdist/[22m[36massets/stateDiagram-v2-ATKHQDJO-B49UUbsA.js      [39m[1m[2m   41.82 kB[22m[1m[22m[2m │ gzip:  14.04 kB[22m
+[2mdist/[22m[36massets/vennDiagram-SHRQU5PJ-C9WdlDBO.js          [39m[1m[2m   42.06 kB[22m[1m[22m[2m │ gzip:  15.75 kB[22m
+[2mdist/[22m[36massets/blockDiagram-BEDRHYPZ-D8Y_nTDa.js         [39m[1m[2m   42.78 kB[22m[1m[22m[2m │ gzip:  14.10 kB[22m
+[2mdist/[22m[36massets/xychartDiagram-GDYJKCDI-BCoPynQJ.js       [39m[1m[2m   43.61 kB[22m[1m[22m[2m │ gzip:  12.26 kB[22m
+[2mdist/[22m[36massets/dagre-KIHZ2IZ3-DfoYHxzh.js                [39m[1m[2m   46.26 kB[22m[1m[22m[2m │ gzip:  16.52 kB[22m
+[2mdist/[22m[36massets/ZenChillBackdropCanvas-C-KFvuy2.js        [39m[1m[2m   46.63 kB[22m[1m[22m[2m │ gzip:  16.70 kB[22m
+[2mdist/[22m[36massets/classDiagram-v2-KXABOMEV-DQ563N_m.js      [39m[1m[2m   49.95 kB[22m[1m[22m[2m │ gzip:  16.09 kB[22m
+[2mdist/[22m[36massets/ganttDiagram-3PRQTZWP-C9epHxtJ.js         [39m[1m[2m   53.23 kB[22m[1m[22m[2m │ gzip:  18.34 kB[22m
+[2mdist/[22m[36massets/render-VIF2ZAQL-BhzPTdcQ.js               [39m[1m[2m   63.36 kB[22m[1m[22m[2m │ gzip:  26.64 kB[22m
+[2mdist/[22m[36massets/c4Diagram-M2UUVUY5-D_vWfx9k.js            [39m[1m[2m   65.89 kB[22m[1m[22m[2m │ gzip:  18.93 kB[22m
+[2mdist/[22m[36massets/flowDiagram-Z6JWZHQI-DTrjIN5C.js          [39m[1m[2m   66.40 kB[22m[1m[22m[2m │ gzip:  21.48 kB[22m
+[2mdist/[22m[36massets/SettingsModal-DZddFDAw.js                 [39m[1m[2m   69.61 kB[22m[1m[22m[2m │ gzip:  16.71 kB[22m
+[2mdist/[22m[36massets/CodeViewerModal-Ckue7ucL.js               [39m[1m[2m   71.06 kB[22m[1m[22m[2m │ gzip:  19.89 kB[22m
+[2mdist/[22m[36massets/ReviewOnlyAppShell-DCkvufZ1.js            [39m[1m[2m   73.10 kB[22m[1m[22m[2m │ gzip:  18.67 kB[22m
+[2mdist/[22m[36massets/diagram-QBROCOUO-DyPi91EP.js              [39m[1m[2m   81.19 kB[22m[1m[22m[2m │ gzip:  25.19 kB[22m
+[2mdist/[22m[36massets/cose-bilkent-JH36ORCC-D4UxUgra.js         [39m[1m[2m   81.78 kB[22m[1m[22m[2m │ gzip:  22.52 kB[22m
+[2mdist/[22m[36massets/ZenReviewsView-ChoxeybA.js                [39m[1m[2m   85.79 kB[22m[1m[22m[2m │ gzip:  21.27 kB[22m
+[2mdist/[22m[36massets/githubMarkdown-BwzuNR5m.js                [39m[1m[2m   93.07 kB[22m[1m[22m[2m │ gzip:  31.17 kB[22m
+[2mdist/[22m[36massets/sequenceDiagram-3LA2ROMG-CGdI5X72.js      [39m[1m[2m  119.00 kB[22m[1m[22m[2m │ gzip:  32.03 kB[22m
+[2mdist/[22m[36massets/swimlanes-YQL5WMAO-BTfr11sb.js            [39m[1m[2m  128.98 kB[22m[1m[22m[2m │ gzip:  47.44 kB[22m
+[2mdist/[22m[36massets/grid-E2QIVN74-DMNsnUU9.js                 [39m[1m[2m  132.92 kB[22m[1m[22m[2m │ gzip:  42.97 kB[22m
+[2mdist/[22m[36massets/architectureDiagram-CSQXQB3N-Dj_EJx3p.js  [39m[1m[2m  151.90 kB[22m[1m[22m[2m │ gzip:  43.20 kB[22m
+[2mdist/[22m[36massets/usecaseDiagram-RDK6N6HP-CEjzZWXP.js       [39m[1m[2m  190.01 kB[22m[1m[22m[2m │ gzip:  50.81 kB[22m
+[2mdist/[22m[36massets/katex-DLSO0Xi6.js                         [39m[1m[2m  261.72 kB[22m[1m[22m[2m │ gzip:  77.89 kB[22m
+[2mdist/[22m[36massets/index-C-SYlG67.js                         [39m[1m[2m  290.20 kB[22m[1m[22m[2m │ gzip:  90.88 kB[22m
+[2mdist/[22m[36massets/useXtermSession-CSyoudRy.js               [39m[1m[2m  420.61 kB[22m[1m[22m[2m │ gzip: 107.55 kB[22m
+[2mdist/[22m[36massets/cytoscape.esm-Cm0uQArZ.js                 [39m[1m[2m  451.13 kB[22m[1m[22m[2m │ gzip: 144.51 kB[22m
+[2mdist/[22m[36massets/mermaid.core-jlQ9UF_n.js                  [39m[1m[33m  649.50 kB[39m[22m[2m │ gzip: 156.88 kB[22m
+[2mdist/[22m[36massets/cynefin-EF2NZ3EQ-BLFoKPHf.js              [39m[1m[33m  654.46 kB[39m[22m[2m │ gzip: 139.14 kB[22m
+[2mdist/[22m[36massets/App-CU9j91zX.js                           [39m[1m[33m  697.10 kB[39m[22m[2m │ gzip: 185.94 kB[22m
+[2mdist/[22m[36massets/elk-O5DQBFGD-C9Hg_MTX.js                  [39m[1m[33m1,518.08 kB[39m[22m[2m │ gzip: 465.39 kB[22m
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[32m✓ built in 20.03s[39m
+
+EXIT=0
+
+=== 5. cargo test ===
+   Compiling jjdr v0.7.11 (K:\Antigravity_Projects\gitbase\jjdr\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.94s
+     Running unittests src\lib.rs (target\debug\deps\jjdr_lib-38f3bb4dbe645305.exe)
+
+running 319 tests
+test gemini::bridge::tests::maps_session_events_and_ignores_unknown_events ... ok
+test gemini::bridge::tests::validates_loopback_token_strictly ... ok
+test gemini::bridge::tests::maps_before_agent_notification_and_after_agent_accurately ... ok
+test gemini::bridge::tests::distinguishes_permission_vs_question_notifications_and_fallbacks ... ok
+test gemini::fingerprint::tests::stable_fingerprint_ignores_braille_and_mcp_status_flicker ... ok
+test gemini::fingerprint::tests::stable_fingerprint_detects_genuine_new_conversation_content ... ok
+test gemini::installer::tests::escapes_spaces_and_single_quotes_in_endpoint_path ... ok
+test gemini::fingerprint::tests::stable_fingerprint_ignores_footer_resize_timers_and_context_percent_drift ... ok
+test gemini::installer::tests::strictly_registers_only_3_turn_boundary_events_with_5s_timeout ... ok
+test gemini::installer::tests::non_destructively_merges_and_removes_only_jjdr_hooks ... ok
+test gemini::screen::tests::adversarial_code_diff_gt_lines_do_not_falsely_trigger_done_while_working ... ok
+test gemini::screen::tests::adversarial_radio_cursor_gt_or_chevron_on_allow_once_still_detects_blocked ... ok
+test gemini::screen::tests::active_live_cancel_spinner_above_boxed_input_bar_still_detects_working ... ok
+test gemini::screen::tests::boxed_input_bar_above_4_line_footer_is_recognized_as_active_input_and_suppresses_mcp_braille_false_working ... ok
+test gemini::screen::tests::confirmation_dialog_above_visible_input_bar_stays_blocked_permission ... ok
+test gemini::screen::tests::despair_prose_mentioning_api_error_before_prompt_triggers_done_not_error ... ok
+test gemini::screen::tests::detects_active_input_bar_above_wrapped_narrow_footer ... ok
+test gemini::screen::tests::detects_dynamic_braille_spinner_and_ignores_press_ctrl_c_during_working ... ok
+test gemini::screen::tests::detects_api_quota_auth_and_deprecated_errors ... ok
+test gemini::screen::tests::detects_modern_confirmation_without_header_via_option_pair ... ok
+test gemini::screen::tests::detects_legacy_tool_permission_prompt_as_blocked_permission ... ok
+test gemini::screen::tests::detects_modern_v03x_multiline_allow_once_confirmation ... ok
+test gemini::screen::tests::detects_working_to_done_transition_when_prompt_returns ... ok
+test gemini::screen::tests::detects_waiting_for_model_and_mcp_connecting_as_working ... ok
+test gemini::screen::tests::detects_spinner_10_lines_above_input_behind_tall_tool_card_and_geometric_spinner ... ok
+test gemini::screen::tests::detects_working_spinner_11_lines_above_bottom_with_boxed_input_and_tall_footer ... ok
+test gemini::screen::tests::ignores_historical_permission_in_scrollback_once_input_prompt_returns ... ok
+test gemini::screen::tests::returns_none_on_steady_idle_prompt_to_avoid_status_churn ... ok
+test gemini::installer::tests::despair_refuses_to_overwrite_corrupted_json_settings_file ... ok
+test gemini::screen::tests::detects_tall_boxed_critical_security_warning_prompt_as_blocked_permission ... ok
+test gemini::screen::tests::parses_ansi_colored_pty_spinner_and_cancel_hint ... ok
+test gemini::state::done_gate_tests::dropped_after_agent_recovers_fast_when_title_is_ready_and_screen_quiet ... ok
+test gemini::screen::tests::long_prose_mentioning_esc_to_cancel_on_idle_screen_does_not_false_trigger_working ... ok
+test gemini::state::done_gate_tests::after_agent_followed_by_auto_nudge_before_agent_never_flashes_done ... ok
+test gemini::state::done_gate_tests::after_agent_holds_while_output_moves_and_commits_after_quiet_confirm ... ok
+test gemini::state::done_gate_tests::fast_turn_done_does_not_fire_on_prompt_echo_at_1_5s_and_completes_after_quiescence ... ok
+test gemini::state::done_gate_tests::osc0_working_and_silent_working_titles_veto_all_done_paths_and_self_heal_done ... ok
+test gemini::state::done_gate_tests::diagnostics_report_osc0_title_signal_and_pending_done_verify_flag ... ok
+test gemini::state::done_gate_tests::after_agent_with_background_process_holds_during_output_and_settles_after_6s_quiet ... ok
+test gemini::state::done_gate_tests::shell_hosted_gemini_stays_protected_when_foreground_switches_to_child_process ... ok
+test gemini::state::done_gate_tests::shell_or_diff_output_with_high_risk_or_security_warning_never_triggers_fake_blocked ... ok
+test gemini::state::loop_tests::after_agent_without_before_agent_after_user_prompt_completes_and_bumps_turn ... ok
+test gemini::state::done_gate_tests::shell_30s_inactivity_action_required_title_vetoes_done_without_fake_blocked ... ok
+test gemini::state::loop_tests::despair_unprompted_single_tick_spinner_flicker_after_ack_never_triggers_working_or_done ... ok
+test gemini::state::loop_tests::despair_t10f_ghost_native_working_done_turn_churn_after_ack_is_completely_suppressed ... ok
+test gemini::state::loop_tests::external_terminal_genuine_2_tick_work_after_ack_still_detects_working_and_done ... ok
+test gemini::state::done_gate_tests::silent_shell_with_tab_to_focus_and_toggle_spinner_never_triggers_done_past_two_minutes ... ok
+test gemini::state::done_gate_tests::two_frame_toggle_spinner_identical_frame_sampling_cannot_trigger_done ... ok
+test gemini::state::loop_tests::fast_screen_only_turn_after_user_prompt_with_changed_screen_completes ... ok
+test gemini::state::loop_tests::despair_cleared_stamp_absorbs_pane_close_redraw_footer_drift_and_never_loops ... ok
+test gemini::state::loop_tests::hook_authorized_session_recovers_to_done_when_after_agent_hook_drops ... ok
+test gemini::state::loop_tests::screen_working_blocks_ghost_native_done_without_hook_authority ... ok
+test gemini::state::loop_tests::native_idle_cannot_overwrite_unacked_done_or_reset_synthetic_turn ... ok
+test gemini::state::loop_tests::premature_done_self_heals_back_to_working_while_ignoring_brief_redraw_ghost ... ok
+test gemini::state::loop_tests::long_running_spinner_timer_updates_never_trigger_hook_done_fallback ... ok
+test gemini::state::loop_tests::jjdr_user_prompt_submission_unlocks_ack_immediately_for_genuine_new_turn ... ok
+test gemini::state::loop_tests::two_tick_hook_done_fallback_returns_recheck_delay_on_first_observation ... ok
+test gemini::state::tests::despair_ambiguous_cwd_skips_dead_and_non_gemini_and_picks_latest_live ... ok
+test gemini::state::loop_tests::transition_ring_buffer_is_bounded_and_exposed_in_diagnostics ... ok
+test gemini::state::tests::despair_overlay_never_revives_crashed_or_finished_terminal ... ok
+test gemini::state::tests::adversarial_detects_unlabeled_external_node_gemini_cli_process ... ok
+test gemini::state::tests::adversarial_interrupt_and_esc_cancel_return_to_idle_without_false_ready ... ok
+test gemini::state::tests::despair_rejects_out_of_order_stale_packets_and_deduplicates_double_after_agent ... ok
+test gemini::state::tests::full_single_turn_hook_lifecycle_with_permission_and_user_approval ... ok
+test gemini::state::tests::hook_authority_persists_past_15s_and_prevents_chill_false_done_popup ... ok
+test gemini::state::tests::hook_working_blocks_ghost_native_done_and_allows_native_blocked ... ok
+test gemini::state::tests::matches_dual_gemini_in_same_worktree_strictly_by_tag_and_id ... ok
+test gemini::state::tests::matches_windows_cwd_case_and_slash_insensitively ... ok
+test gemini::state::tests::multi_turn_increments_synthetic_turn_monotonically ... ok
+test gemini::state::tests::hook_done_fallback_resets_when_screen_keeps_changing_and_records_diagnostic ... ok
+test gemini::state::tests::never_interferes_with_claude_or_shell_or_finished_terminals ... ok
+test gemini::state::tests::screen_fallback_respects_15s_hook_window_except_blocked_recovery ... ok
+test gemini::title::tests::parses_all_dynamic_gemini_cli_osc0_title_prefixes ... ok
+test gemini::title::tests::signal_helpers_classify_busy_and_known_accurately ... ok
+test gemini::title::tests::returns_unknown_for_static_empty_or_non_gemini_titles ... ok
+test git::inspect::tests::truncate_utf8_bytes_never_splits_multibyte_korean_char ... ok
+test gemini::state::tests::user_ack_locks_screen_and_prevents_infinite_reopen_in_both_hook_and_screen_modes ... ok
+test gemini::state::tests::screen_only_mode_complete_lifecycle_without_any_hooks ... ok
+test git::pr_worktree::tests::skips_sha_fallback_on_timeout_network_auth_or_lock_errors ... ok
+test git::pr_worktree::tests::builds_and_recognizes_ephemeral_auto_review_dirs_safely ... ok
+test git::worktree::tests::builds_sibling_trash_dir_on_same_parent ... ok
+test git::worktree::tests::normalizes_windows_rd_path_slashes_to_backslashes ... ok
+test git::worktree::tests::detects_merge_overlap_across_worktrees ... ok
+test git::repoless_worktree::tests::builds_repoless_worktree_matching_auto_review_pattern ... ok
+test git::repoless_worktree::tests::builds_sanitized_managed_bare_repo_path_and_https_url ... ok
+test git::worktree::tests::parses_porcelain_worktrees ... ok
+test herdr::attach_mgr::tests::slot_generations_increment_independently_for_primary_and_split ... ok
+test herdr::auto_approve::tests::matches_only_live_permission_approval_confirm_blocked ... ok
+test herdr::auto_approve::tests::codex_daybreak_auto_continue_caps_at_two_attempts_per_session ... ok
+test herdr::auto_approve::tests::reports_exhausted_addr_exactly_once_after_max_attempts_on_same_stamp ... ok
+test herdr::auto_approve::tests::deduplicates_same_stamp_respects_cooldown_and_reapproves_after_working ... ok
+test herdr::auto_approve::tests::retries_same_stamp_once_after_retry_delay_and_reports_cooldown_wakeup ... ok
+test herdr::auto_approve::tests::review_keep_awake_coordinates_sleep_guard_independently_of_auto_approve_toggle ... ok
+test herdr::auto_approve::tests::revision_increases_monotonically_and_release_preserves_zero_disk_mutation ... ok
+test git::pr_worktree::tests::avoids_collision_when_existing_worktree_dir_lingers ... ok
+test herdr::attach_mgr::tests::cleanup_channel_maps_evicts_all_five_maps_for_target_channel_only ... ok
+test herdr::attach_mgr::tests::cleanup_channel_maps_if_token_ignores_stale_task_after_channel_reuse ... ok
+test herdr::codex_screen::tests::detects_codex_approval_prompt ... ok
+test herdr::codex_screen::tests::detects_codex_daybreak_cybersecurity_block_above_idle_composer ... ok
+test herdr::auto_approve::tests::scope_defaults_to_auto_review_only_and_filters_dev_worktrees ... ok
+test herdr::codex_screen::tests::detects_codex_question_prompt ... ok
+test herdr::codex_screen::tests::ignores_stale_codex_daybreak_when_newer_response_follows ... ok
+test herdr::codex_screen::tests::ignores_stale_scrollback_above_idle_composer ... ok
+test herdr::naming::tests::sanitizes_leading_dash_and_non_ascii_names ... ok
+test herdr::naming::tests::treats_herdr_already_named_error_as_recoverable ... ok
+test herdr::naming::tests::truncates_long_names_cleanly ... ok
+test herdr::auto_approve::tests::enforces_record_cap_and_resets_count_on_reenable ... ok
+test herdr::codex_screen::tests::retain_addresses_and_suppress_pruning_keep_maps_bounded ... ok
+test herdr::protocol::tests::smart_preview_filters_modern_cli_footers ... ok
+test herdr::protocol::tests::strip_ansi_preserves_multibyte_utf8_and_fast_paths_plain_text ... ok
+test herdr::protocol::tests::strip_ansi_removes_csi_and_osc ... ok
+test herdr::protocol::tests::frame_roundtrip_all_kinds ... ok
+test herdr::sleep_guard::tests::defaults_to_inactive_and_toggles_idempotently ... ok
+test herdr::protocol::tests::smart_preview_filters_tui_chrome_and_keeps_answer ... ok
+test herdr::protocol::tests::frame_large_payload_roundtrip ... ok
+test herdr::smart_approve::tests::ansi_colored_no_first_still_resolves_down_enter ... ok
+test herdr::smart_approve::tests::empty_or_unknown_screen_falls_back_to_enter ... ok
+test herdr::smart_approve::tests::boxed_gemini_security_warning_with_neutral_selected_moves_to_yes ... ok
+test herdr::smart_approve::tests::default_yes_first_sends_only_enter ... ok
+test herdr::smart_approve::tests::boxed_gemini_security_warning_with_no_selected_first_sends_down_enter ... ok
+test herdr::smart_approve::tests::gemini_loop_detection_dialog_moves_to_disable_loop ... ok
+test herdr::smart_approve::tests::gemini_multiline_description_menu_still_groups_options ... ok
+test herdr::smart_approve::tests::horizontal_no_yes_sends_right_then_enter ... ok
+test herdr::smart_approve::tests::no_first_without_numbers_sends_down_then_enter ... ok
+test herdr::smart_approve::tests::no_first_yes_second_sends_down_then_enter ... ok
+test herdr::smart_approve::tests::yes_above_selected_no_sends_up_then_enter ... ok
+test herdr::smart_approve::tests::yn_text_prompt_sends_y_then_enter ... ok
+test herdr::state_gc::tests::bg_wake_sync_respects_power_save_flag_and_min_cooldown ... ok
+test herdr::state_gc::tests::evicts_finished_terminals_only_after_retention_window ... ok
+test herdr::state_gc::tests::skips_unchanged_screen_signatures ... ok
+test herdr::state_gc::tests::background_controller_scales_intervals_and_wakes_immediately_on_focus ... ok
+test herdr::state_gc::tests::fnv1a_hash_is_deterministic_and_sensitive_to_edits ... ok
+test store::file_index::tests::computes_minimal_delta_for_sibling_worktree ... ok
+test store::overlay::tests::clamps_to_work_area_when_screen_is_smaller_than_window ... ok
+test store::overlay::tests::computes_bottom_center_and_bottom_right_on_secondary_monitor ... ok
+test store::overlay::tests::computes_top_center_position_in_work_area ... ok
+test store::overlay::tests::normalizes_unknown_position_to_top_center ... ok
+test store::file_matcher::tests::fuzzy_ranks_basename_matches_above_deep_path_matches ... ok
+test store::file_matcher::tests::search_merges_base_and_delta_correctly ... ok
+test store::overlay::tests::resolves_dimensions_for_living_pill_modes ... ok
+test store::overlay::tests::skips_overlay_window_reconfigure_when_visible_mode_and_position_match ... ok
+test store::overlay::tests::treats_covered_window_on_same_monitor_as_obscured ... ok
+test store::overlay::tests::treats_small_overlapping_popup_as_still_visible ... ok
+test store::overlay::tests::treats_unoccluded_or_dual_monitor_window_as_visible ... ok
+test store::projects::tests::normalizes_and_clamps_performance_settings ... ok
+test store::projects::tests::normalizes_app_mode_with_legacy_fallback ... ok
+test store::projects::tests::reorders_projects_and_keeps_missing_ones ... ok
+test store::projects::tests::worktree_card_meta_deserializes_legacy_and_pr_badge_hidden ... ok
+test store::team_settings::tests::clamps_poll_interval_safely ... ok
+test store::team_settings::tests::legacy_settings_json_migrates_primary_and_fallback_to_3tier_cleanly ... ok
+test store::team_settings::tests::explicit_3tier_settings_do_not_get_overwritten_by_legacy_fields ... ok
+test store::file_matcher::tests::supports_glob_patterns_like_star_cpp_and_mixed_tokens ... ok
+test store::team_settings::tests::preserves_explicitly_empty_rereview_prompt_for_fallback ... ok
+test store::file_matcher::tests::supports_explicit_and_slash_regex_with_safe_error_reporting ... ok
+test store::team_settings::tests::receiving_off_to_on_advances_cutoff_to_resume_time ... ok
+test store::team_settings::tests::deserializes_custom_comment_fix_prompt_template ... ok
+test store::window_bounds::tests::clamps_primary_monitor_with_bottom_taskbar ... ok
+test store::window_bounds::tests::trims_1px_when_work_area_equals_full_monitor_to_avoid_dwm_fullscreen_trap ... ok
+test store::window_bounds::tests::clamps_left_side_taskbar_work_area_accurately ... ok
+test store::window_bounds::tests::clamps_negative_coordinate_left_monitor_with_mixed_dpi_and_top_taskbar ... ok
+test store::projects::tests::doc_version_cache_supports_targeted_invalidation_and_clear ... ok
+test symbols::tests::ranking_prioritizes_qualifier_and_cpp_pair_definition ... ok
+test symbols::tests::skips_generated_files ... ok
+test symbols::tests::parses_python_symbols_and_imports_accurately ... ok
+test git::repoless_worktree::tests::gh_only_workspace_creates_and_clears_idle_cache_preserving_active ... ok
+test symbols::tests::workspace_symbol_fuzzy_scoring_ranks_camelcase_and_prefix ... ok
+test team::author::tests::normalize_reviewers_dedupes_excludes_self_and_caps ... ok
+test symbols::tests::symbol_store_evict_idle_projects_is_zero_cost_when_empty ... ok
+test team::author::tests::track_b_gate_accepts_recent_open_non_draft_own_pr_and_blocks_false_positives ... ok
+test symbols::tests::parses_csharp_cpp_ts_rust_symbols_accurately ... ok
+test symbols::tests::disk_cache_roundtrip_preserves_symbols ... ok
+test team::authored_tracker::tests::loads_legacy_json_without_reviewer_meta_and_syncs_from_live_marker ... ok
+test team::comment_footer::tests::builds_footer_and_appends_idempotently ... ok
+test herdr::auto_approve::tests::persists_and_loads_enabled_state_safely ... ok
+test gemini::installer::tests::despair_handles_utf8_bom_and_malformed_hook_shapes_without_data_loss ... ok
+test team::comment_footer::tests::formats_korean_duration_across_units ... ok
+test team::completion::tests::classifies_verified_evidence_tiers_accurately ... ok
+test gemini::screen::tests::despair_survives_empty_null_bytes_broken_ansi_and_50k_line_flood_fast ... ok
+test team::completion::tests::computes_idle_gh_backoff_sequence ... ok
+test team::completion::tests::detects_pending_draft_review_for_reviewer_only ... ok
+test team::completion::tests::matches_github_review_and_issue_comment_evidence_by_timestamp ... ok
+test team::completion::tests::rejects_ghost_completions_without_report_or_github_review ... ok
+test team::diagnostics::tests::deduplicates_repeated_poll_skips_and_bounds_ring_buffer ... ok
+test team::authored_tracker::tests::persists_reviewer_meta_builds_fallback_marker_and_removes_reviewers ... ok
+test team::baseline::tests::persists_baseline_and_resets_when_re_enabled ... ok
+test team::duplicate_guard::tests::allows_first_time_jjdr_request_even_if_reviewer_left_manual_pre_jjdr_gh_review ... ok
+test team::duplicate_guard::tests::blocks_same_sha_duplicate_for_gh_review_and_jjdr_comment ... ok
+test team::duplicate_guard::tests::allows_retry_after_failed_tier_upgrade_and_checks_comment_review_tier_tag ... ok
+test team::duplicate_guard::tests::allows_new_commit_push_and_model_tier_upgrade ... ok
+test team::duplicate_guard::tests::handles_legacy_issue_comment_and_ignores_dismissed_or_missing ... ok
+test team::github_api::tests::resolves_github_dot_com_and_enterprise_api_bases ... ok
+test team::disk_io::tests::writes_and_overwrites_json_atomically_without_leaving_tmp_files ... ok
+test team::identity::tests::device_id_is_created_once_and_persisted ... ok
+test team::identity::tests::extracts_enterprise_host_from_normalized_repo ... ok
+test team::github_api::tests::conditional_etag_returns_200_then_304_and_tracks_rate_limit ... ok
+test team::dismissed::tests::persists_dismissed_timestamps_and_unblocks_newer_rerequests ... ok
+test team::github_api::tests::clearing_open_pulls_etag_via_canonical_url_forces_fresh_fetch ... ok
+test team::identity::tests::parses_gh_hosts_yml_and_auth_status ... ok
+test team::identity::tests::normalizes_github_host_variants ... ok
+test team::github_api::tests::clear_etags_for_pr_uses_exact_pr_number_boundary_and_syncs_server_clock ... ok
+test team::identity::tests::selects_preferred_host_for_corporate_intranet_and_public_github ... ok
+test team::jobs::tests::decides_same_sha_rerequest_vs_duplicate_cleanly ... ok
+test team::jobs::tests::detects_superseded_stale_sha_jobs_without_touching_ready_for_ack ... ok
+test team::jobs::tests::cleaning_up_delete_failed_does_not_permanently_block_newer_rerequest ... ok
+test team::jobs::tests::atomic_claim_prevents_double_launch_and_enforces_worker_caps ... ok
+test team::jobs::tests::pick_next_queued_job_at_defers_backoff_jobs_until_due_time_and_allows_others ... ok
+test team::jobs::tests::startup_reconcile_covers_reboot_and_offline_cutoff_cases ... ok
+test team::jobs::tests::persists_and_reloads_job_journal ... ok
+test team::jobs::tests::enforces_dual_global_and_per_project_caps_with_fifo_order ... ok
+test team::jobs::tests::worktree_cap_counts_creating_wt_jobs_toward_limit ... ok
+test team::jobs::tests::worktree_cap_evicts_oldest_non_active_jobs_and_never_evicts_running_jobs ... ok
+test team::jobs::tests::worktree_cap_protects_gh_missing_failed_worktrees_until_ready_for_ack_evicted ... ok
+test team::manual_rereview::tests::generates_unique_manual_rereview_request_ids ... ok
+test team::manual_rereview::tests::computes_monotonic_rereview_rounds_across_local_and_github_history ... ok
+test team::marker::tests::handles_empty_pr_body_cleanly ... ok
+test team::model_routing::tests::blocks_fallback_when_already_low_or_identical_to_low_spec ... ok
+test team::model_routing::tests::resolves_each_tier_independently_with_sanitized_models ... ok
+test team::model_routing::tests::supports_same_cli_model_downgrade_fallback_even_with_inherited_agent ... ok
+test team::poller_authored::tests::detects_per_pr_snapshot_change_by_sha_or_updated_at ... ok
+test team::marker::tests::legacy_v1_and_v2_markers_without_tiers_default_to_medium ... ok
+test team::marker::tests::upserts_merges_and_removes_hidden_marker_with_per_reviewer_tiers ... ok
+test team::poller_authored::tests::merges_issue_comments_by_id_deduplicating_and_updating_in_place ... ok
+test team::poller_authored::tests::merges_concurrent_optimistic_upserts_and_cancellations_by_generation ... ok
+test team::poller_authored::tests::detects_unconfirmed_marker_reviewer_across_all_github_surfaces ... ok
+test team::poller_authored::tests::fetches_issue_comments_in_bg_only_while_a_reviewer_is_still_requested ... ok
+test team::poller_cache::tests::distinguishes_30_plus_overflow_open_pr_from_closed_or_unrequested ... ok
+test team::poller_cache::tests::evicts_oldest_half_and_returns_evicted_keys_for_etag_sync ... ok
+test team::poller_cache::tests::issue_comment_cache_respects_custom_capacity_and_evicts_oldest_half ... ok
+test team::poller_classifier::tests::adding_or_cancelling_another_teammate_never_retriggers_pre_enable_baseline_reviewer ... ok
+test team::poller_classifier::tests::changes_requested_on_older_commit_then_commented_on_head_transitions_to_commented ... ok
+test team::poller_classifier::tests::builds_authored_review_statuses_only_for_jjdr_requested_reviewers ... ok
+test team::poller_classifier::tests::changes_requested_then_rerequest_then_commented_review_transitions_to_commented ... ok
+test team::poller_classifier::tests::changes_requested_then_rerequest_then_issue_comment_transitions_to_commented ... ok
+test team::poller_classifier::tests::issue_comment_keeps_commented_status_and_uses_created_at_until_explicit_rerequest ... ok
+test team::poller_classifier::tests::per_reviewer_effective_sha_gates_sticky_issue_comment_and_new_commit_push ... ok
+test team::poller_classifier::tests::propagates_per_reviewer_model_tiers_to_outgoing_and_incoming_payloads ... ok
+test team::poller_classifier::tests::recent_rerequest_promotes_previously_commented_reviewer_during_github_replica_lag ... ok
+test team::poller_classifier::tests::does_not_cancel_in_flight_job_when_reviewer_just_submitted_review_comment ... ok
+test team::poller_classifier::tests::explicit_same_sha_rerequest_bypasses_already_reviewed_when_newer_than_submission ... ok
+test team::poller_classifier::tests::recognizes_pending_draft_review_as_requested_in_progress ... ok
+test team::poller_classifier::tests::requires_jjdr_marker_and_blocks_pre_enable_or_manual_github_requests ... ok
+test team::poller_classifier::tests::restores_outgoing_review_from_fallback_marker_when_pr_body_marker_stripped ... ok
+test team::poller_classifier::tests::retains_jjdr_marked_reviewer_with_hint_when_absent_from_github_requested_reviewers ... ok
+test team::poller_classifier::tests::same_round_inline_comment_after_changes_requested_without_rerequest_keeps_changes_requested ... ok
+test team::pr_context::tests::builds_api_saving_notice_pointing_to_local_context_and_git_diff ... ok
+test team::poller_discovery::tests::caps_watched_repo_entries_at_limit ... ok
+test team::rate_limit::tests::adapts_poll_interval_to_quota_background_and_circuit_breaker ... ok
+test team::rate_limit::tests::isolates_search_bucket_rate_limit_headers_from_primary_quota ... ok
+test team::pr_context::tests::builds_bounded_local_pr_context_markdown_under_48kb ... ok
+test team::poller_discovery::tests::extracts_repo_url_from_github_and_ghe_search_items ... ok
+test team::poller_discovery::tests::normalizes_shorthand_and_full_watched_repo_urls ... ok
+test team::rate_limit::tests::parses_429_and_403_rate_limit_blocks_with_retry_after_and_reset ... ok
+test team::rate_limit::tests::throttles_unchanged_pr_subresources_while_keeping_fresh_pulls_immediate ... ok
+test team::reject::tests::assembles_auto_review_argv_with_custom_and_inherited_cli_options ... ok
+test team::reject::tests::builds_review_agent_argv_with_sanitized_canonical_model_flags ... ok
+test team::reject::tests::layer2_reject_covers_all_rules_and_happy_pass ... ok
+test team::reject::tests::separates_github_api_rate_limit_from_ai_llm_quota_exhaustion ... ok
+test team::remotes::tests::builds_transport_matched_parent_fetch_url ... ok
+test team::remotes::tests::extracts_repo_url_from_pr_urls_including_subpaths ... ok
+test team::remotes::tests::parses_gh_parent_repo_from_owner_and_name_or_url ... ok
+test team::reject::tests::detects_quota_and_trust_prompts_without_diff_false_positives ... ok
+test team::remotes::tests::format_gh_repo_arg_rejects_flag_injection_and_incomplete_paths ... ok
+test team::remotes::tests::parses_multi_remote_output_preferring_fetch_and_canonical_order ... ok
+test team::remotes::tests::fork_probe_skips_org_repos_and_repos_with_upstream_remote ... ok
+test team::rereview::tests::classifies_first_review_ignoring_other_reviewers_and_pending_drafts ... ok
+test team::rereview::tests::classifies_second_and_third_reviews_with_latest_commit_sha ... ok
+test team::rereview::tests::counts_dismissed_prior_review_as_rereview ... ok
+test team::rereview::tests::merges_local_completed_jobs_without_counting_superseded_or_failed_jobs ... ok
+test team::rereview::tests::selects_and_renders_first_vs_rereview_prompts_with_empty_fallback ... ok
+test team::retry::tests::classifies_transient_vs_permanent_launch_errors ... ok
+test team::retry::tests::computes_exponential_backoff_delays_and_due_timers ... ok
+test team::retry::tests::rate_limit_aware_retry_delay_respects_reset_and_new_transient_patterns ... ok
+test team::report_archive::tests::archives_reuses_removes_and_prunes_review_reports_safely ... ok
+test team::review_regression_tests::p0_2_clock_skew_alignment_preserves_post_enable_requests_and_grace_window ... ok
+test team::review_regression_tests::p0_3_strict_reviews_fetch_never_returns_stale_empty_cache_on_error ... ok
+test team::jobs::tests::journal_eviction_never_drops_jobs_still_holding_worktree_paths ... ok
+test team::review_regression_tests::p0_4_rereview_excludes_prior_round_baseline_review_and_comment_ids ... ok
+test team::review_regression_tests::p1_10_and_p2_24_preserves_mandatory_cli_flags_for_codex_and_agy ... ok
+test team::review_regression_tests::p1_12_pending_draft_without_local_md_returns_comment_missing ... ok
+test team::review_regression_tests::p1_7_and_8_blocks_draft_pr_and_excludes_pr_author_from_candidates ... ok
+test team::review_regression_tests::p2_16_casual_short_comment_does_not_block_duplicate_guard ... ok
+test team::review_regression_tests::p1_9_partial_422_fallback_assigns_valid_reviewer_and_reports_invalid ... ok
+test team::review_regression_tests::r1_force_rerequest_marker_roundtrip_and_one_shot_incoming_acceptance ... ok
+test team::review_regression_tests::r1_stripped_marker_explicit_tier_upgrade_not_blocked_by_untagged_review ... ok
+test team::review_regression_tests::p2_25_user_triggered_rereview_is_picked_while_receiving_paused ... ok
+test team::review_regression_tests::r2_read_replica_lag_preserves_recent_rerequest_and_monotonic_tracker ... ok
+test team::review_regression_tests::r3_post_requested_reviewers_detects_silently_dropped_reviewer ... ok
+test team::review_regression_tests::r4_missing_timestamps_fallback_to_created_ms_so_rerequest_becomes_requested ... ok
+test team::reviewers::tests::builds_candidates_excluding_self_and_bots_and_marking_requested ... ok
+test team::stuck_guard::tests::detects_stalled_preview_after_10_minutes_and_resets_on_activity ... ok
+test team::reviewers::tests::falls_back_from_403_collaborators_to_assignees ... ok
+test team::types::tests::builds_deterministic_github_request_id ... ok
+test team::authored_tracker::tests::tracks_persists_dedups_untracks_and_caps_at_64 ... ok
+test team::types::tests::normalizes_enterprise_https_and_ssh_variants_identically ... ok
+test team::types::tests::normalizes_github_ids_and_splits_repo ... ok
+test update::github::tests::mock_http_check_reports_up_to_date_and_handles_http_errors ... ok
+test update::github::tests::mock_http_check_detects_newer_release_and_notes ... ok
+test update::github::tests::ignores_draft_and_prerelease_payloads ... ok
+test update::github::tests::selects_nsis_exe_before_msi_and_ignores_signatures ... ok
+test update::installer::tests::sanitizes_asset_filename_against_traversal ... ok
+test update::installer::tests::validates_allowed_download_url_schemes ... ok
+test update::semver::tests::compares_major_minor_patch_numerically ... ok
+test update::semver::tests::handles_prerelease_and_build_metadata ... ok
+test update::installer::tests::mock_http_downloads_installer_and_tracks_progress ... ok
+test update::semver::tests::normalizes_v_prefix_and_whitespace ... ok
+test update::semver::tests::rejects_invalid_version_strings ... ok
+test update::web_fallback::tests::extracts_tag_from_redirect_url_or_html ... ok
+test update::web_fallback::tests::extracts_windows_installer_assets_from_expanded_html ... ok
+test update::web_fallback::tests::falls_back_to_conventional_nsis_asset_when_expanded_html_empty ... ok
+test update::win_http::tests::parses_progress_tokens_with_known_and_unknown_total ... ok
+test team::jobs::tests::evicting_old_acked_history_removes_archived_report_file ... ok
+test symbols::tests::stress_synthetic_20k_csharp_and_10k_cpp_memory_budget ... ok
+test team::dismissed::tests::enforces_bounded_entry_cap_evicting_oldest ... ok
+test team::author::tests::prompted_pr_store_persists_and_enforces_cap ... ok
+test team::review_regression_tests::idea_1_preflight_enriches_github_test_result ... ok
+test team::remotes::tests::real_git_fork_repo_matches_upstream_for_reviewer_and_author ... ok
+test team::review_regression_tests::p0_1_repoless_bare_repo_sets_and_repairs_origin_remote_without_token ... ok
+test gemini::installer::tests::windows_inline_powershell_hook_sends_valid_udp_and_clean_stdout ... ok
+test gemini::installer::tests::despair_windows_hook_survives_corrupt_stdin_100kb_payload_broken_endpoint_and_closed_port ... ok
+
+test result: ok. 319 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.80s
+
+     Running unittests src\main.rs (target\debug\deps\jjdr-993f526d95832ef7.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests jjdr_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+EXIT=0
+
+=== 6. cargo check ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.74s
+
+EXIT=0
+

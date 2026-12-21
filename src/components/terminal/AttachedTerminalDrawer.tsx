@@ -5,9 +5,11 @@ import { useUiStore } from "../../store/useUiStore";
 import {
   killTerminal,
   launchSession,
+  openExternalUrl,
   openInExplorer,
   popoutExternalTerminal,
 } from "../../services/tauriBridge";
+import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { TerminalSessionTabs } from "./TerminalSessionTabs";
 import { TerminalDrawerHeader } from "./TerminalDrawerHeader";
 import { TerminalPresetBar } from "./TerminalPresetBar";
@@ -69,6 +71,11 @@ export const AttachedTerminalDrawer = React.memo(
       activeSplitDirection,
       selectedWorktreeInfo,
       activeDisplayName,
+      activePrBadge,
+      activeProjectId,
+      activeProjectName,
+      activeWtPath,
+      activeBranch,
       worktreeShellCount,
     } = useDrawerWorkspaceSlots();
 
@@ -471,6 +478,42 @@ export const AttachedTerminalDrawer = React.memo(
       [primaryStreamAddr]
     );
 
+    const handlePrBadgeClick = useMemo(() => {
+      if (!activePrBadge) return undefined;
+      if (activePrBadge.isAutoReview) {
+        if (!activePrBadge.prUrl) return undefined;
+        const url = activePrBadge.prUrl;
+        return () => void openExternalUrl(url);
+      }
+      if (activePrBadge.canEdit && activeProjectId && activeWtPath) {
+        const projectId = activeProjectId;
+        const projectName = activeProjectName || "Project";
+        const worktreePath = activeWtPath;
+        const branch = activeBranch || "";
+        return (rect: DOMRect) => {
+          usePrBadgePopoverStore.getState().open({
+            x: rect.left,
+            y: rect.bottom + 6,
+            projectId,
+            projectName,
+            worktreePath,
+            branch,
+          });
+        };
+      }
+      if (activePrBadge.prUrl) {
+        const url = activePrBadge.prUrl;
+        return () => void openExternalUrl(url);
+      }
+      return undefined;
+    }, [
+      activePrBadge,
+      activeProjectId,
+      activeProjectName,
+      activeWtPath,
+      activeBranch,
+    ]);
+
     const handleOpenPresetSettings = useCallback(
       () => openSettingsAt("general", "settings-prompt-presets"),
       [openSettingsAt]
@@ -562,12 +605,14 @@ export const AttachedTerminalDrawer = React.memo(
             session={session}
             attachedAddress={primaryStreamAddr}
             displayName={activeDisplayName}
+            prBadge={activePrBadge}
             fallbackTitle={selectedWorktreeInfo?.project.name}
             fallbackBranch={selectedWorktreeInfo?.worktree.branch}
             statusText={statusText}
             rendererMode={rendererMode}
             isRadarMode={isRadarMode}
             isStage1Truncated={isStage1Truncated}
+            onPrBadgeClick={handlePrBadgeClick}
             onLoadFullHistory={primaryStreamAddr ? loadFullHistory : undefined}
             onForceRefresh={primaryStreamAddr ? forceRefresh : undefined}
             onOpenDiff={handleOpenDiff}

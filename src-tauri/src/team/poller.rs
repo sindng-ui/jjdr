@@ -34,7 +34,7 @@ use crate::team::identity::resolve_preferred_github_host;
 #[cfg(not(test))]
 use crate::team::poller_discovery::{discover_active_pr_repos, normalize_watched_repo_entries};
 use crate::team::poller_discovery::DiscoveryState;
-use crate::team::poller_cache::{PrIssueCommentCache, PrReviewCache};
+use crate::team::poller_cache::{PollerSharedCaches, PrIssueCommentCache, PrReviewCache};
 pub use crate::team::poller_classifier::{
     build_authored_review_entry, build_authored_review_entry_with_comments,
     build_authored_review_entry_with_fallback_marker,
@@ -43,7 +43,9 @@ pub use crate::team::poller_classifier::{
     should_cancel_dropped_incoming_review,
 };
 #[cfg(not(test))]
-use crate::team::rate_limit::compute_adaptive_poll_interval_secs;
+use crate::team::rate_limit::{
+    adjust_poll_interval_for_graphql_pressure, compute_adaptive_poll_interval_with_load_secs,
+};
 #[cfg(not(test))]
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
@@ -74,6 +76,7 @@ pub enum PollerOrchestratorEvent {
 
 pub(crate) type HandledIncomingChecker =
     Arc<dyn Fn(&str, u64, &str, i64, ReviewModelTier, bool) -> bool + Send + Sync>;
+pub(crate) type ActiveWorkerCounter = Arc<dyn Fn() -> usize + Send + Sync>;
 
 /// Background GitHub / GHE ETag polling runtime for automated team PR reviews.
 pub struct GithubReviewPoller {
@@ -84,13 +87,13 @@ pub struct GithubReviewPoller {
     pub(crate) detected_github_id: Arc<RwLock<Option<String>>>,
     /// Per-repo latest open pulls snapshot cached in memory so `304 Not Modified` preserves state.
     #[allow(dead_code)]
-    pub(crate) pulls_by_repo: RwLock<HashMap<String, Vec<GhRestPull>>>,
+    pub(crate) pulls_by_repo: Arc<RwLock<HashMap<String, Vec<GhRestPull>>>>,
     /// Bounded LRU cache of per-PR GitHub reviews synchronized with `GithubApiClient` ETags.
     #[allow(dead_code)]
-    pub(crate) reviews_cache: RwLock<PrReviewCache>,
+    pub(crate) reviews_cache: Arc<RwLock<PrReviewCache>>,
     /// Bounded cache of per-PR issue comments (`gh pr comment` path) synchronized with ETags.
     #[allow(dead_code)]
-    pub(crate) issue_comments_cache: RwLock<PrIssueCommentCache>,
+    pub(crate) issue_comments_cache: Arc<RwLock<PrIssueCommentCache>>,
     /// Additional normalized repos explicitly targeted by author review requests so fork/remote
     /// mismatches never cause requested PRs to drop out of `My Open PRs`.
     extra_watched_repos: RwLock<HashSet<String>>,
@@ -116,6 +119,7 @@ pub struct GithubReviewPoller {
     pub(crate) authored_tracker: Mutex<AuthoredPrTracker>,
     pub(crate) orchestrator_tx: Mutex<Option<mpsc::UnboundedSender<PollerOrchestratorEvent>>>,
     pub(crate) handled_incoming_checker: Mutex<Option<HandledIncomingChecker>>,
+    pub(crate) active_worker_counter: Mutex<Option<ActiveWorkerCounter>>,
     main_in_background: AtomicBool,
     pub(crate) needs_fg_authored_reconcile: AtomicBool,
     #[allow(dead_code)]
@@ -157,9 +161,9 @@ impl GithubReviewPoller {
                 last_error: None,
             }),
             detected_github_id: Arc::new(RwLock::new(None)),
-            pulls_by_repo: RwLock::new(HashMap::new()),
-            reviews_cache: RwLock::new(PrReviewCache::new()),
-            issue_comments_cache: RwLock::new(PrIssueCommentCache::with_capacity(128)),
+            pulls_by_repo: Arc::new(RwLock::new(HashMap::new())),
+            reviews_cache: Arc::new(RwLock::new(PrReviewCache::new())),
+            issue_comments_cache: Arc::new(RwLock::new(PrIssueCommentCache::with_capacity(128))),
             extra_watched_repos: RwLock::new(HashSet::new()),
             authored_reviews: RwLock::new(Vec::new()),
             my_open_prs: RwLock::new(Vec::new()),
@@ -180,6 +184,7 @@ impl GithubReviewPoller {
             authored_tracker: Mutex::new(AuthoredPrTracker::load(config_dir)),
             orchestrator_tx: Mutex::new(None),
             handled_incoming_checker: Mutex::new(None),
+            active_worker_counter: Mutex::new(None),
             main_in_background: AtomicBool::new(false),
             needs_fg_authored_reconcile: AtomicBool::new(false),
             authored_mutation_gen: AtomicU64::new(0),
@@ -200,6 +205,34 @@ impl GithubReviewPoller {
 
     pub fn detected_github_id_handle(&self) -> Arc<RwLock<Option<String>>> {
         Arc::clone(&self.detected_github_id)
+    }
+
+    pub fn shared_caches(&self) -> PollerSharedCaches {
+        PollerSharedCaches {
+            pulls_by_repo: Arc::clone(&self.pulls_by_repo),
+            reviews_cache: Arc::clone(&self.reviews_cache),
+            issue_comments_cache: Arc::clone(&self.issue_comments_cache),
+        }
+    }
+
+    pub fn set_active_worker_counter(&self, counter: ActiveWorkerCounter) {
+        if let Ok(mut g) = self.active_worker_counter.lock() {
+            *g = Some(counter);
+        }
+    }
+
+    pub async fn cached_my_open_prs_if_fresh(&self, max_age_ms: i64) -> Option<Vec<MyAuthoredOpenPr>> {
+        let snap = self.snapshot.read().await;
+        if !snap.enabled {
+            return None;
+        }
+        let last_ms = snap.last_poll_ms?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if now_ms.saturating_sub(last_ms) > max_age_ms {
+            return None;
+        }
+        drop(snap);
+        Some(self.my_open_prs.read().await.clone())
     }
 
     pub fn attach_orchestrator_tx(&self, tx: mpsc::UnboundedSender<PollerOrchestratorEvent>) {
@@ -279,9 +312,8 @@ impl GithubReviewPoller {
         let mut snap = self.snapshot.read().await.clone();
         snap.etag_hit_count = self.api.etag_hit_count();
         snap.total_poll_requests = self.api.total_request_count();
-        let rl = self.api.rate_limit_info();
-        snap.rate_limit_remaining = rl.remaining;
-        snap.rate_limit_reset_ms = rl.reset_ms;
+        snap.rate_limit_remaining = self.api.effective_remaining();
+        snap.rate_limit_reset_ms = self.api.effective_reset_ms();
         snap
     }
 
@@ -403,6 +435,9 @@ impl GithubReviewPoller {
                 return base_interval;
             }
         };
+
+        // Free (0-quota) probe of both REST `core` and `graphql` remaining budgets (5m cooldown).
+        self.api.probe_rate_limit_free(&preferred_host).await;
 
         let mut watched_repos =
             urls_from_scanned_remotes_with_forks(&scanned, Some(&github_id)).await;
@@ -832,14 +867,27 @@ impl GithubReviewPoller {
         )
         .await;
 
+        let active_workers = self
+            .active_worker_counter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(|f| f())
+            .unwrap_or(0);
         let rl = self.api.rate_limit_info();
-        compute_adaptive_poll_interval_secs(
+        let rest_interval = compute_adaptive_poll_interval_with_load_secs(
             base_interval as u64,
             in_bg,
             rl.remaining,
             rl.reset_ms,
             self.api.blocked_until_ms(),
             self.api.estimated_server_now_ms(),
+            active_workers,
+        );
+        adjust_poll_interval_for_graphql_pressure(
+            rest_interval,
+            rl.graphql_remaining,
+            self.api.is_graphql_rate_limited_now().is_some(),
         ) as u32
     }
 }

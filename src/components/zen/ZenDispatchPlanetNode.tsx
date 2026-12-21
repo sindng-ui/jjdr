@@ -257,6 +257,10 @@ export const ZenDispatchPlanetNode = React.memo(
     ) : null;
 
     const zIndex = isSpotlight ? 34 : isSelected ? 30 : 20 - layout.ring * 2;
+    const placeHoverActionBelow = layout.y < 18;
+    const hoverActionWrapCls = placeHoverActionBelow
+      ? "zen-dispatch-hover-action zen-dispatch-hover-action-below absolute top-full right-2 pt-1.5 z-20"
+      : "zen-dispatch-hover-action absolute bottom-full right-2 pb-1.5 z-20";
 
     return (
       <div
@@ -349,71 +353,73 @@ export const ZenDispatchPlanetNode = React.memo(
               </div>
             </div>
 
-            <div
-              className="zen-dispatch-hover-action absolute -top-3.5 right-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0"
-              style={{
-                background: "var(--modal-bg)",
-                borderColor: "var(--card-border)",
-                boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
-              }}
-            >
-              {hasActionable && (
-                <button
-                  type="button"
-                  onClick={handleFixClick}
-                  title="리뷰 지적 반영 프롬프트 열기"
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-full cursor-pointer"
-                  style={{
-                    background: tone.bg,
-                    color: tone.fg,
-                    border: `1px solid ${tone.border}`,
-                  }}
-                >
-                  <Zap className="w-3 h-3" />
-                </button>
-              )}
-              {node.state === "empty" && (
-                <button
-                  type="button"
-                  disabled={isWaking}
-                  onClick={handleWakeClick}
-                  title="AI 깨우기"
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-full cursor-pointer disabled:opacity-50"
-                  style={{
-                    background: "var(--accent-soft)",
-                    color: "var(--accent)",
-                    border: "1px solid var(--accent-border)",
-                  }}
-                >
-                  <Play className="w-2.5 h-2.5" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleEditClick}
-                title="워크트리 이름·PR 편집"
-                className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
+            <div className={hoverActionWrapCls}>
+              <div
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0"
                 style={{
-                  background: "var(--input-bg)",
-                  color: "var(--text-muted)",
-                  border: "1px solid var(--pill-border)",
+                  background: "var(--modal-bg)",
+                  borderColor: "var(--card-border)",
+                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
                 }}
               >
-                <Pencil className="w-2.5 h-2.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleDiffClick}
-                title="Diff 보기"
-                className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
-                style={{
-                  background: "var(--input-bg)",
-                  color: "var(--text-muted)",
-                  border: "1px solid var(--pill-border)",
-                }}
-              >
-                <FileDiff className="w-2.5 h-2.5" />
-              </button>
+                {hasActionable && (
+                  <button
+                    type="button"
+                    onClick={handleFixClick}
+                    title="리뷰 지적 반영 프롬프트 열기"
+                    className="inline-flex items-center justify-center w-6 h-6 rounded-full cursor-pointer"
+                    style={{
+                      background: tone.bg,
+                      color: tone.fg,
+                      border: `1px solid ${tone.border}`,
+                    }}
+                  >
+                    <Zap className="w-3 h-3" />
+                  </button>
+                )}
+                {node.state === "empty" && (
+                  <button
+                    type="button"
+                    disabled={isWaking}
+                    onClick={handleWakeClick}
+                    title="AI 깨우기"
+                    className="inline-flex items-center justify-center w-6 h-6 rounded-full cursor-pointer disabled:opacity-50"
+                    style={{
+                      background: "var(--accent-soft)",
+                      color: "var(--accent)",
+                      border: "1px solid var(--accent-border)",
+                    }}
+                  >
+                    <Play className="w-2.5 h-2.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleEditClick}
+                  title="워크트리 이름·PR 편집"
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
+                  style={{
+                    background: "var(--input-bg)",
+                    color: "var(--text-muted)",
+                    border: "1px solid var(--pill-border)",
+                  }}
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiffClick}
+                  title="Diff 보기"
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
+                  style={{
+                    background: "var(--input-bg)",
+                    color: "var(--text-muted)",
+                    border: "1px solid var(--pill-border)",
+                  }}
+                >
+                  <FileDiff className="w-2.5 h-2.5" />
+                </button>
+              </div>
             </div>
 
             {stampOverlay}
@@ -453,21 +459,23 @@ export const ZenDispatchPlanetNode = React.memo(
               MERGED
             </span>
             {!isMain && (
-              <button
-                type="button"
-                onClick={handleTeardownClick}
-                title="머지된 워크트리 정리"
-                className="zen-dispatch-hover-action absolute -top-3 right-2 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
-                style={{
-                  background: "var(--modal-bg)",
-                  color: "var(--text-secondary)",
-                  border: "1px solid var(--pill-border)",
-                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
-                }}
-              >
-                <Trash2 className="w-2.5 h-2.5" />
-                <span>정리</span>
-              </button>
+              <div className={hoverActionWrapCls}>
+                <button
+                  type="button"
+                  onClick={handleTeardownClick}
+                  title="머지된 워크트리 정리"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    background: "var(--modal-bg)",
+                    color: "var(--text-secondary)",
+                    border: "1px solid var(--pill-border)",
+                    boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
+                  }}
+                >
+                  <Trash2 className="w-2.5 h-2.5" />
+                  <span>정리</span>
+                </button>
+              </div>
             )}
             {stampOverlay}
           </div>
@@ -501,62 +509,36 @@ export const ZenDispatchPlanetNode = React.memo(
               {getStatusLabel(node.state)}
             </span>
 
-            <div
-              className="zen-dispatch-hover-action absolute -top-3.5 right-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0"
-              style={{
-                background: "var(--modal-bg)",
-                borderColor: "var(--card-border)",
-                boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
-              }}
-            >
-              {node.state === "empty" && (
-                <button
-                  type="button"
-                  disabled={isWaking}
-                  onClick={handleWakeClick}
-                  title="AI 깨우기"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer disabled:opacity-50"
-                  style={{
-                    background: "var(--accent-soft)",
-                    color: "var(--accent)",
-                    border: "1px solid var(--accent-border)",
-                  }}
-                >
-                  <Play className="w-2.5 h-2.5" />
-                  <span>깨우기</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleEditClick}
-                title="워크트리 이름·PR 편집"
-                className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
+            <div className={hoverActionWrapCls}>
+              <div
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border shrink-0"
                 style={{
-                  background: "var(--input-bg)",
-                  color: "var(--text-muted)",
-                  border: "1px solid var(--pill-border)",
+                  background: "var(--modal-bg)",
+                  borderColor: "var(--card-border)",
+                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.24)",
                 }}
               >
-                <Pencil className="w-2.5 h-2.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleDiffClick}
-                title="Diff 보기"
-                className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
-                style={{
-                  background: "var(--input-bg)",
-                  color: "var(--text-muted)",
-                  border: "1px solid var(--pill-border)",
-                }}
-              >
-                <FileDiff className="w-2.5 h-2.5" />
-              </button>
-              {!isMain && (
+                {node.state === "empty" && (
+                  <button
+                    type="button"
+                    disabled={isWaking}
+                    onClick={handleWakeClick}
+                    title="AI 깨우기"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                    style={{
+                      background: "var(--accent-soft)",
+                      color: "var(--accent)",
+                      border: "1px solid var(--accent-border)",
+                    }}
+                  >
+                    <Play className="w-2.5 h-2.5" />
+                    <span>깨우기</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={handleTeardownClick}
-                  title="워크트리 정리"
+                  onClick={handleEditClick}
+                  title="워크트리 이름·PR 편집"
                   className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
                   style={{
                     background: "var(--input-bg)",
@@ -564,9 +546,37 @@ export const ZenDispatchPlanetNode = React.memo(
                     border: "1px solid var(--pill-border)",
                   }}
                 >
-                  <Trash2 className="w-2.5 h-2.5" />
+                  <Pencil className="w-2.5 h-2.5" />
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={handleDiffClick}
+                  title="Diff 보기"
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
+                  style={{
+                    background: "var(--input-bg)",
+                    color: "var(--text-muted)",
+                    border: "1px solid var(--pill-border)",
+                  }}
+                >
+                  <FileDiff className="w-2.5 h-2.5" />
+                </button>
+                {!isMain && (
+                  <button
+                    type="button"
+                    onClick={handleTeardownClick}
+                    title="워크트리 정리"
+                    className="inline-flex items-center justify-center w-5 h-5 rounded-full cursor-pointer"
+                    style={{
+                      background: "var(--input-bg)",
+                      color: "var(--text-muted)",
+                      border: "1px solid var(--pill-border)",
+                    }}
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {stampOverlay}

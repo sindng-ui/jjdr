@@ -43,6 +43,8 @@ use crate::team::model_routing::resolve_worker_spec_for_tier;
 #[cfg(not(test))]
 use crate::team::poller::PollerOrchestratorEvent;
 #[cfg(not(test))]
+use crate::team::poller_cache::PollerSharedCaches;
+#[cfg(not(test))]
 use crate::team::reject::{evaluate_layer2_reject, PrLiveMeta};
 #[cfg(not(test))]
 use crate::team::remotes::match_project_for_repo;
@@ -62,6 +64,7 @@ pub struct AutoReviewOrchestrator {
     pub(crate) herdr: Arc<HerdrClient>,
     pub(crate) hub: Arc<TerminalStateHub>,
     pub(crate) api: Arc<GithubApiClient>,
+    pub(crate) shared_caches: PollerSharedCaches,
     pub(crate) diagnostics: Arc<TeamDiagnosticLog>,
     pub(crate) detected_github_id: Arc<RwLock<Option<String>>>,
     pub(crate) jobs: Mutex<AutoReviewJobStore>,
@@ -96,6 +99,7 @@ impl AutoReviewOrchestrator {
         api: Arc<GithubApiClient>,
         diagnostics: Arc<TeamDiagnosticLog>,
         detected_github_id: Arc<RwLock<Option<String>>>,
+        shared_caches: PollerSharedCaches,
     ) -> Arc<Self> {
         let (event_tx, event_rx) = mpsc::unbounded_channel();
         let store_jobs = AutoReviewJobStore::load(config_dir);
@@ -106,6 +110,7 @@ impl AutoReviewOrchestrator {
             herdr,
             hub,
             api,
+            shared_caches,
             diagnostics,
             detected_github_id,
             jobs: Mutex::new(store_jobs),
@@ -250,13 +255,13 @@ impl AutoReviewOrchestrator {
             });
         }
 
-        // 2b. Periodic 10-minute orphan auto-review worktree sweep (safe 120s min-age guard)
+        // 2b. Periodic 3-minute orphan auto-review worktree sweep (safe 120s min-age guard)
         {
             let orch = Arc::clone(self);
             let app_clean = app.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tokio::time::sleep(Duration::from_secs(600)).await;
+                    tokio::time::sleep(Duration::from_secs(180)).await;
                     let team_enabled = orch.store.get_settings().await.team.enabled;
                     if team_enabled || !orch.list_jobs().is_empty() {
                         orch.cleanup_true_orphan_review_worktrees(&app_clean, 120)
@@ -298,6 +303,22 @@ impl AutoReviewOrchestrator {
                         if !team.enabled || team.auto_review_paused {
                             tokio::select! {
                                 _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+                                _ = orch.poll_wakeup.notified() => {},
+                            }
+                            continue;
+                        }
+                        if let Some(until_ms) = orch
+                            .api
+                            .is_rate_limited_now()
+                            .or_else(|| orch.api.is_graphql_rate_limited_now())
+                        {
+                            let server_now = orch.api.estimated_server_now_ms();
+                            let wait_ms = until_ms
+                                .saturating_sub(server_now)
+                                .saturating_add(3_000)
+                                .clamp(1_000, 60_000) as u64;
+                            tokio::select! {
+                                _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {},
                                 _ = orch.poll_wakeup.notified() => {},
                             }
                             continue;

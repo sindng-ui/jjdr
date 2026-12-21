@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(not(test))]
 use std::sync::atomic::Ordering;
 
@@ -9,10 +9,10 @@ use tauri::{AppHandle, Emitter};
 
 #[cfg(not(test))]
 use crate::team::authored_tracker::{merge_body_marker_with_recent_tracker, TrackedAuthoredPr};
-use crate::team::github_api::{GhRestIssueComment, GhRestPull, GhRestReview};
+use crate::team::github_api::{parse_rfc3339_ms, GhRestIssueComment, GhRestPull, GhRestReview};
 #[cfg(not(test))]
 use crate::team::github_api::{
-    parse_rfc3339_ms, pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch,
+    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch,
 };
 use crate::team::marker::JjdrReviewMarker;
 #[cfg(not(test))]
@@ -44,6 +44,50 @@ const AUTHORED_FORCE_REFRESH_MAX_BACKOFF_MS: i64 = 600_000;
 const MAX_AUTHORED_FORCE_REFRESH_ENTRIES: usize = 128;
 #[cfg(not(test))]
 const MAX_CACHED_PULLS_PER_REPO: usize = 150;
+
+/// Returns true when an individual outgoing PR's metadata (`head.sha`, `updated_at`, or
+/// `requested_reviewers` membership) has changed since the last snapshot, preventing an unrelated
+/// PR update in the same repository from forcing `/reviews` + `/issues/comments` re-fetches on
+/// unchanged PRs while never delaying reviewer submission detection when optimistic timestamps lead.
+pub(crate) fn is_outgoing_pr_snapshot_changed(
+    pr: &GhRestPull,
+    prev: Option<&ReviewRequestWithAssignments>,
+) -> bool {
+    let Some(prev_entry) = prev else {
+        return true;
+    };
+    if !prev_entry
+        .request
+        .head_sha
+        .eq_ignore_ascii_case(pr.head.sha.trim())
+    {
+        return true;
+    }
+    let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+    if pr_updated_ms > prev_entry.request.updated_ms {
+        return true;
+    }
+
+    let author_norm = pr
+        .user
+        .as_ref()
+        .and_then(|u| normalize_github_id(&u.login))
+        .unwrap_or_default();
+    let live_requested: HashSet<String> = pr
+        .requested_reviewers
+        .iter()
+        .filter_map(|u| normalize_github_id(&u.login))
+        .filter(|id| id != &author_norm)
+        .collect();
+    let prev_requested: HashSet<String> = prev_entry
+        .assignments
+        .iter()
+        .filter(|a| a.status == ReviewAssignmentStatus::Requested)
+        .filter_map(|a| normalize_github_id(&a.reviewer_id))
+        .collect();
+
+    live_requested != prev_requested
+}
 
 /// Returns true if any non-author reviewer in `marker.reviewers` is absent from all three GitHub
 /// surfaces (`pr.requested_reviewers`, `reviews`, and `issue_comments`), indicating a possible
@@ -556,6 +600,7 @@ impl GithubReviewPoller {
         }
         let has_pending_requested =
             should_fetch_issue_comments_in_bg(pr, effective_marker_ref, prev_entry);
+        let pr_changed = is_outgoing_pr_snapshot_changed(pr, prev_entry);
         let last_sub_check = self
             .last_outgoing_sub_check
             .lock()
@@ -563,7 +608,7 @@ impl GithubReviewPoller {
             .and_then(|g| g.get(&pr_key).copied())
             .unwrap_or(0);
         let poll_subresources = should_poll_unchanged_pr_subresources(
-            pulls_fresh,
+            pr_changed,
             has_pending_requested,
             last_sub_check,
             now_ms,
@@ -571,8 +616,8 @@ impl GithubReviewPoller {
         );
 
         // O(1) zero-allocation reuse when `/pulls` was 304 Not Modified within cooldown and
-        // `prev_entry` already matches this PR's SHA, updated_at, and populated review cache.
-        if !poll_subresources {
+        // `prev_entry` already matches this PR's SHA, updated_at, requested_reviewers, and cache.
+        if !poll_subresources && !body_marker_lagged {
             if let Some(prev) = prev_entry {
                 let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
                 let sha_matches = prev
@@ -655,7 +700,7 @@ impl GithubReviewPoller {
                 repo_url,
                 pr.number,
                 earliest_marker_ts,
-                pulls_fresh,
+                pr_changed,
                 false,
             )
             .await

@@ -658,11 +658,22 @@ impl GithubReviewPoller {
                                 .await
                                 .get(&cand_repo)
                                 .and_then(|list| list.iter().find(|p| p.number == cand_pr).cloned());
-                            let pr_for_eval = match cached_pr {
-                                Some(p) => Some(p),
-                                None => self.api.fetch_pr_detail(&cand_repo, cand_pr).await.ok(),
+                            let pr_detail_opt = match cached_pr {
+                                Some(pr_detail) => Some(pr_detail),
+                                None => {
+                                    // Page-2+ tracked PR not yet cached in `pulls_by_repo`: fetch once
+                                    // (guarded by 5m cooldown) and seed the cache so future 304 ticks
+                                    // hit memory while never missing a `gh pr comment`.
+                                    match self.api.fetch_pr_detail(&cand_repo, cand_pr).await {
+                                        Ok(detail) => {
+                                            self.upsert_pulls_by_repo_slot(&cand_repo, &detail).await;
+                                            Some(detail)
+                                        }
+                                        Err(_) => None,
+                                    }
+                                }
                             };
-                            if let Some(pr_detail) = pr_for_eval {
+                            if let Some(pr_detail) = pr_detail_opt {
                                 let tracked_opt = tracked_authored_map.get(&key);
                                 if let Some(entry) = self
                                     .evaluate_outgoing_pr(

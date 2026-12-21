@@ -211,3 +211,52 @@ async fn clear_etags_for_pr_uses_exact_pr_number_boundary_and_syncs_server_clock
 
     server.await.unwrap();
 }
+
+#[test]
+fn rate_limit_probe_ignores_zero_limit_ghe_buckets_and_isolates_graphql_from_rest() {
+    use crate::team::github_api_types::{GhRateLimitBucket, GhRateLimitResources};
+
+    // 1. Corporate GHE with GraphQL disabled (`limit: 0, remaining: 0`): MUST ignore GraphQL
+    let mut info = RateLimitInfo::default();
+    let ghe_resp = GhRateLimitResponse {
+        resources: GhRateLimitResources {
+            core: Some(GhRateLimitBucket {
+                limit: 5000,
+                remaining: 4900,
+                reset: 1_800_000_000,
+            }),
+            graphql: Some(GhRateLimitBucket {
+                limit: 0,
+                remaining: 0,
+                reset: 1_800_003_600,
+            }),
+        },
+    };
+    let (core_zero, gql_zero) = apply_rate_limit_probe_snapshot(&mut info, &ghe_resp);
+    assert_eq!(core_zero, None);
+    assert_eq!(gql_zero, None);
+    assert_eq!(info.remaining, Some(4900));
+    assert_eq!(info.graphql_remaining, None);
+
+    // 2. Real GraphQL exhaustion while REST `core` is healthy: only GraphQL signals exhaustion
+    let mut info2 = RateLimitInfo::default();
+    let gql_exhausted = GhRateLimitResponse {
+        resources: GhRateLimitResources {
+            core: Some(GhRateLimitBucket {
+                limit: 5000,
+                remaining: 4500,
+                reset: 1_800_000_000,
+            }),
+            graphql: Some(GhRateLimitBucket {
+                limit: 5000,
+                remaining: 0,
+                reset: 1_800_003_600,
+            }),
+        },
+    };
+    let (core_zero2, gql_zero2) = apply_rate_limit_probe_snapshot(&mut info2, &gql_exhausted);
+    assert_eq!(core_zero2, None);
+    assert_eq!(gql_zero2, Some(1_800_003_600_000));
+    assert_eq!(info2.remaining, Some(4500));
+    assert_eq!(info2.graphql_remaining, Some(0));
+}

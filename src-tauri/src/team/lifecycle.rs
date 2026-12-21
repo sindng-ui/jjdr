@@ -351,7 +351,11 @@ impl AutoReviewOrchestrator {
         if let Some(ref addr) = job.terminal_address {
             kill_addrs.insert(addr.clone());
         }
-        if let Some(ref wt) = job.worktree_path {
+        let target_wt_for_kill = job
+            .worktree_path
+            .as_deref()
+            .or(job.cleanup_worktree_path.as_deref());
+        if let Some(wt) = target_wt_for_kill {
             let norm_wt = normalize_path(wt);
             let wt_prefix = format!("{}/", norm_wt);
             let term_map = self.hub.terminals.read().await;
@@ -479,6 +483,9 @@ impl AutoReviewOrchestrator {
                                 "Auto-review worktree background retry succeeded for PR #{} ({})",
                                 pr_num_retry, wt_retry
                             );
+                            orch_retry
+                                .save_worktree_meta(normalize_path(&wt_retry), None)
+                                .await;
                             if let Ok(mut g) = orch_retry.jobs.lock() {
                                 if let Some(j) = g.find(&req_id_retry).cloned() {
                                     if j.phase == AutoReviewJobPhase::CleaningUp {
@@ -527,12 +534,12 @@ impl AutoReviewOrchestrator {
                     );
                 });
             } else {
+                self.save_worktree_meta(norm_wt, None).await;
                 removed_wt_event = Some(TeamWorktreeRemovedEvent {
                     project_id: job.project_id.clone(),
                     worktree_path: wt.clone(),
                 });
             }
-            self.save_worktree_meta(norm_wt, None).await;
         }
 
         if let Ok(mut guard) = self.trust_attempts.lock() {
@@ -717,14 +724,33 @@ impl AutoReviewOrchestrator {
             if !team.enabled {
                 return;
             }
+            // Pause claiming new auto-review jobs while either REST or GraphQL quota is exhausted
+            // (new AI workers invoke `gh` CLI which uses GraphQL), while keeping REST polling and
+            // completion verification for already-running reviews completely unblocked.
+            if orch.api.is_rate_limited_now().is_some()
+                || orch.api.is_graphql_rate_limited_now().is_some()
+            {
+                return;
+            }
             let user_only = team.auto_review_paused;
             let now = Utc::now().timestamp_millis();
+            // Clamp concurrency to 1 when remaining REST/GraphQL quota is low (< 500) to avoid burst 403/429s.
+            let effective_global_cap = if orch
+                .api
+                .effective_remaining()
+                .map(|r| r < 500)
+                .unwrap_or(false)
+            {
+                1
+            } else {
+                team.global_max_auto_review_workers
+            };
             let mut claimed_ids: Vec<String> = Vec::new();
-            let max_slots = team.global_max_auto_review_workers.max(1) as usize;
+            let max_slots = effective_global_cap.max(1) as usize;
             if let Ok(mut g) = orch.jobs.lock() {
                 for _ in 0..max_slots {
                     match g.try_claim_next_queued_filtered(
-                        team.global_max_auto_review_workers,
+                        effective_global_cap,
                         team.per_project_max_workers,
                         now,
                         user_only,
@@ -739,10 +765,16 @@ impl AutoReviewOrchestrator {
             }
             orch.sync_review_keep_awake();
             orch.emit_jobs(&app_next);
-            for id in claimed_ids {
+            for (idx, id) in claimed_ids.into_iter().enumerate() {
                 let orch_i = Arc::clone(&orch);
                 let app_i = app_next.clone();
                 tauri::async_runtime::spawn(async move {
+                    if idx > 0 {
+                        tokio::time::sleep(Duration::from_secs((idx as u64) * 6)).await;
+                        if !orch_i.is_job_still_active_for_launch(&id) {
+                            return;
+                        }
+                    }
                     orch_i.launch_job(&app_i, &id, false, None).await;
                 });
             }

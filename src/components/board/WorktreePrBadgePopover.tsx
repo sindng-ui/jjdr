@@ -27,6 +27,10 @@ import {
   buildWorktreeMetaWithPrOverride,
   getWorktreePrBadgeMode,
 } from "../../utils/worktreePrBadge";
+import {
+  resolveWorktreeOutgoingReviewStatus,
+  selectWorktreeAuthoredReview,
+} from "../../utils/worktreeReviewStatus";
 
 interface WorktreePrBadgePopoverBodyProps {
   target: WorktreePrPopoverTarget;
@@ -49,6 +53,23 @@ const WorktreePrBadgePopoverBody = React.memo(
         : undefined
     );
     const myOpenPrs = useAppStore((s) => s.myOpenPrs);
+    const project = useAppStore((s) =>
+      s.projects.find((p) => p.id === target.projectId) ?? null
+    );
+    const authoredReview = useAppStore((s) =>
+      selectWorktreeAuthoredReview(s, {
+        isMain: false,
+        project,
+        branch: target.branch,
+        prNumber: cardMeta?.pr_number ?? autoOpenPr?.pr_number ?? null,
+        prUrl: cardMeta?.pr_url ?? autoOpenPr?.pr_url ?? null,
+        expectedRepoUrl: autoOpenPr?.repo_url ?? null,
+      })
+    );
+    const reviewStatus = useMemo(
+      () => resolveWorktreeOutgoingReviewStatus(authoredReview),
+      [authoredReview]
+    );
 
     const projectOpenPrs = useMemo(() => {
       return myOpenPrs
@@ -315,6 +336,93 @@ const WorktreePrBadgePopoverBody = React.memo(
             </button>
           </div>
         </div>
+
+        {/* Outgoing PR Review Status Summary Strip */}
+        {authoredReview && reviewStatus && (
+          <div
+            className="rounded-xl px-2.5 py-2 space-y-1.5"
+            style={{
+              background:
+                reviewStatus.tone === "action"
+                  ? "var(--action-soft)"
+                  : reviewStatus.tone === "run"
+                  ? "var(--run-soft)"
+                  : reviewStatus.tone === "warn"
+                  ? "var(--warn-soft)"
+                  : "var(--ready-soft)",
+              border: `1px solid ${
+                reviewStatus.tone === "action"
+                  ? "var(--action-border)"
+                  : reviewStatus.tone === "run"
+                  ? "var(--run-border)"
+                  : reviewStatus.tone === "warn"
+                  ? "var(--warn-border)"
+                  : "var(--ready-border)"
+              }`,
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+              <span
+                style={{
+                  color:
+                    reviewStatus.tone === "action"
+                      ? "var(--action-fg)"
+                      : reviewStatus.tone === "run"
+                      ? "var(--run-fg)"
+                      : reviewStatus.tone === "warn"
+                      ? "var(--warn-fg)"
+                      : "var(--ready-fg)",
+                }}
+              >
+                리뷰 상태 · {reviewStatus.shortLabel}
+              </span>
+              <span
+                className="font-mono-code text-[10px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                #{reviewStatus.prNumber}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {authoredReview.assignments.map((a) => {
+                const statusLabel =
+                  a.status === "changes_requested"
+                    ? "수정요청"
+                    : a.status === "requested"
+                    ? "대기"
+                    : a.status === "commented"
+                    ? "코멘트"
+                    : a.status === "approved"
+                    ? "승인"
+                    : "해제";
+                const fg =
+                  a.status === "changes_requested"
+                    ? "var(--action-fg)"
+                    : a.status === "requested"
+                    ? "var(--run-fg)"
+                    : a.status === "commented"
+                    ? "var(--warn-fg)"
+                    : a.status === "approved"
+                    ? "var(--ready-fg)"
+                    : "var(--text-muted)";
+                return (
+                  <span
+                    key={a.reviewer_id}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold"
+                    style={{
+                      background: "var(--modal-bg)",
+                      border: "1px solid var(--divider)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="truncate max-w-[96px]">@{a.reviewer_id}</span>
+                    <span style={{ color: fg }}>{statusLabel}</span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Manual input row */}
         <form onSubmit={handleSubmit} className="flex items-center gap-1.5">

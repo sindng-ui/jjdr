@@ -289,6 +289,7 @@ fn evicting_old_acked_history_removes_archived_report_file() {
     assert!(Path::new(&oldest_archived).is_file());
 
     let mut first = mk_job("r-0", "p1", 0, "sha0", AutoReviewJobPhase::Acked, 1);
+    first.worktree_path = None;
     first.report_path = Some(oldest_archived.clone());
     store.upsert(first);
 
@@ -301,6 +302,7 @@ fn evicting_old_acked_history_removes_archived_report_file() {
             AutoReviewJobPhase::Acked,
             (i + 10) as i64,
         );
+        j.worktree_path = None;
         j.report_path = None;
         store.upsert(j);
     }
@@ -517,4 +519,65 @@ fn cleaning_up_delete_failed_does_not_permanently_block_newer_rerequest() {
             prior_phase: AutoReviewJobPhase::CleaningUp
         }
     );
+}
+
+#[test]
+fn journal_eviction_never_drops_jobs_still_holding_worktree_paths() {
+    let dir = std::env::temp_dir().join(format!(
+        "jjdr_journal_evict_wt_{}",
+        uuid::Uuid::new_v4()
+    ));
+    let mut journal = AutoReviewJobStore::load(&dir);
+
+    let mut held_failed = mk_job(
+        "held-wt-fail",
+        "p1",
+        1,
+        "sha1",
+        AutoReviewJobPhase::Failed,
+        10,
+    );
+    held_failed.worktree_path = Some("K:/repos/jjdr-rev-pr1-abc123".to_string());
+    journal.upsert(held_failed);
+
+    let mut held_cleanup = mk_job(
+        "held-cleanup-fail",
+        "p1",
+        2,
+        "sha2",
+        AutoReviewJobPhase::Failed,
+        20,
+    );
+    held_cleanup.worktree_path = None;
+    held_cleanup.cleanup_worktree_path = Some("K:/repos/jjdr-rev-pr2-def456".to_string());
+    journal.upsert(held_cleanup);
+
+    // Insert 55 plain failed jobs without worktree paths to trigger MAX_FAILED_HISTORY (50) eviction.
+    for i in 0..55u64 {
+        let mut j = mk_job(
+            &format!("plain-fail-{}", i),
+            "p1",
+            100 + i,
+            &format!("sha-{}", i),
+            AutoReviewJobPhase::Failed,
+            1000 + i as i64,
+        );
+        j.worktree_path = None;
+        journal.upsert(j);
+    }
+
+    assert!(
+        journal.find("held-wt-fail").is_some(),
+        "job holding worktree_path must not be evicted"
+    );
+    assert!(
+        journal.find("held-cleanup-fail").is_some(),
+        "job holding cleanup_worktree_path must not be evicted"
+    );
+    assert!(
+        journal.find("plain-fail-0").is_none(),
+        "oldest plain failed job should be evicted"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

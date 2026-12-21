@@ -2,12 +2,12 @@
 
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
-> **자동 검증 스위트 현황 (기준일 2026-12-20)**:
-> - `npm run test` (Vitest): **83 files / 422 passed** (`zenDispatchFormal.test.ts` 9건 · `zenDispatchCosmos.test.ts` 12건 · `zenDispatch.test.ts` 9건 포함)
+> **자동 검증 스위트 현황 (기준일 2026-12-22)**:
+> - `npm run test` (Vitest): **84 files / 428 passed** (`worktreeReviewStatus.test.ts` 3건 · `zenReviews.test.ts` · `zenDispatchFormal.test.ts` 10건 · `zenDispatchCosmos.test.ts` 12건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (451 entries)
-> - `npm run build` (`tsc && vite build`): **PASS** (3499 modules)
-> - `cargo test` (Rust 백엔드): **313 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (453 entries)
+> - `npm run build` (`tsc && vite build`): **PASS**
+> - `cargo test` (Rust 백엔드): **322 passed**
 
 ---
 
@@ -25,13 +25,13 @@
 | `S2-1` | Radar 빈 상태 & 필터 0건 | `dashboardLogic.test.ts` | — | `dashboardIncremental.test.ts` | **Full** | 검색 0건 후 `Esc` 복귀 |
 | `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
 | `S2-3` | Project Nest / Solo / ROOT | `dashboardLogic.test.ts`, `useUiStore.test.ts` | — | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기 유지 |
-| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `sessionAck.test.ts` | `git::worktree::tests` (`prunable` 제외) | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, 완료 시 연속 삭제 상태 배지·10분 고아 청소·5초 유령 복원 차단 |
-| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 뱃지 수정 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts` | `store::projects` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR` 뱃지 클릭 팝오버 수동/숨김/복원 |
+| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `sessionAck.test.ts` | `git::worktree::tests`, `team::jobs::tests` | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, 완료/실패 시 메타 보존·3분 고아 청소·원클릭 `[정리]`·`PR #N (임시 리뷰)` 폴백 타이틀 |
+| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 리뷰 상태 뱃지 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts`, `worktreeReviewStatus.test.ts` | `store::projects` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR · 수정/리뷰중/코멘트/✓` 콤팩트 상태 통합 & 팝오버 리뷰어 스트립 |
 | `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제 |
 | `S2-7` | 좌우 패인 리사이즈 & Glance Stage | — | — | `performanceContracts.test.ts` | **Manual** | 분할선 60fps 드래그 & 0ms Glance 전환 |
 | `S2-8` | 독립 Shell Tray & 컨텍스트 메뉴 | `shellFavorites.test.ts`, `modalGuard.test.ts` | — | — | **Partial** | `Alt+Enter` 메뉴 키보드 탐색 |
 | `S3-1` | Attention Queue 4-Tier 인박스 | `dashboardLogic.test.ts`, `quickReply.test.ts` | — | `dashboardIncremental.test.ts`, `reconcileDashboard.test.ts` | **Full** | 4-Tier 정렬 및 `Ctrl+N` 점프 |
-| `S4-1` | 터미널 드로어 열기/리사이즈 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 경계 드래그 & 30초 유예 언마운트 |
+| `S4-1` | 터미널 드로어 열기/리사이즈 · 상단 `#PR` 배지 | `useUiStore.test.ts`, `worktreeReviewStatus.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 경계 드래그, 상단 `#PR` 고시인성 알약 배지 클릭 편집/열기 & 30초 유예 언마운트 |
 | `S4-2` | 워크스페이스 탭 & 프리셋 바 | `worktreeSessions.test.ts`, `quickReply.test.ts` | — | `useAppStore.test.ts` | **Full** | `Ctrl+Tab` 탭 순환 & `+Shell`/`+AI` |
 | `S4-3` | 세로/가로 배타적 Shell 분할 | `terminalSplit.test.ts`, `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+S`/`H` 분할 & `Alt+Arrow` 포커스 |
 | `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermImeBridge.test.ts`, `xtermRecovery.test.ts`, `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermInputQueue.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `herdr::attach_mgr`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 한글 IME 단발 엔터/중복 방지 + Codex PasteBurst + 빈 화면 자동 복구 |
@@ -42,8 +42,8 @@
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,authored_tracker,github_api,rate_limit,remotes,types}::tests` | — | **Full** | ETag 유지 Sync·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
-| `S6-2` | Outgoing PR & 자동 재리뷰 · 중복 요청 방지 · 강제 재요청 · 전체 Repo별 보기 · 수정 중 스피너 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `prWorkingStatus.test.ts`, `teamReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview,review_regression_tests}::tests` | — | **Full** | 요청한 PR↔전체(Repo별)·수정 중 스피너·1클릭 터미널 이동, 6종 정렬·드래그 수동 순서·Repo 접기, 1시간 지연, 중복 차단 시 15초 `강제 재요청` 오퍼·리플리카 지연 방어·201 미반영 경고 토스트, Push 자동 재리뷰 |
-| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{orchestrator,monitor,retry,rate_limit,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | 시계 오차 보정·strict `/reviews`·재-리뷰 baseline ID 제외·403/429 Rate Limit 백오프·PENDING 드래프트 Nudge·Pre-flight 자가진단 |
+| `S6-2` | Outgoing PR 3순위 묶음 · 자동 재리뷰 · 중복 요청 방지 · 강제 재요청 · 전체 Repo별 보기 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `prWorkingStatus.test.ts`, `teamReviews.test.ts`, `zenReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview,review_regression_tests}::tests` | — | **Full** | `리뷰 받는 중 → 확인 · 수정 필요 → 승인 완료 · 기타` 3순위 접이식 그룹, 요청한 PR↔전체(Repo별)·수정 중 스피너, 15초 `강제 재요청` 오퍼·Push 자동 재리뷰 |
+| `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{orchestrator,monitor,retry,rate_limit,pr_context,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | REST/GraphQL 격리·`fetch_pr_reviews_uncached_strict` 완료 검증·검증 base-diff 로컬 컨텍스트(`gh` 폴백 허용)·ETag 검증 베이스라인·403/429 리셋 인지 재시도(기존 터미널 정리)·PENDING 드래프트 Nudge |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
 | `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |

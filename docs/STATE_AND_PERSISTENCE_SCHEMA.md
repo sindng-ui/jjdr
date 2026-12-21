@@ -17,7 +17,7 @@
 | `state.json` | `gemini/disk_io.rs` | Gemini 브릿지 세션 상태 스냅샷 | 비동기 디스크 I/O | `S9-3` |
 | `endpoint.json` | `gemini/bridge.rs` | 로컬 UDP 브릿지 포트 & 인증 토큰 | 기동 시 갱신 | `S9-3` |
 | `~/.gemini/settings.json` | `gemini/installer.rs` | Gemini CLI 3-이벤트 턴 경계 훅 등록 | 비파괴적(non-destructive) 병합·제거 | `S7-7`, `S9-3` |
-| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms`, `cleanup_stage`, `cleanup_worktree_path`, `completion_evidence: gh_and_md \| gh_only \| gh_missing` 포함) | Acked 최대 **100**, Failed 최대 **50** (`#[serde(default)]` 호환, 초과 시 아카이브 리포트 동시 삭제; 워크트리 10개 상한 시 `gh_missing` 최후순위 Evict) | `S6-3`, `S2-4` |
+| `auto_review_jobs.json` | `team/jobs.rs` | 자동 리뷰 잡 이력 (`review_started_ms`, `review_duration_ms`, `cleanup_stage`, `cleanup_worktree_path`, `completion_evidence: gh_and_md \| gh_only \| gh_missing` 포함) | Acked 최대 **100**, Failed 최대 **50** (`worktree_path`/`cleanup_worktree_path` 보유 잡은 자동 FIFO 축출에서 제외, `#[serde(default)]` 호환, 초과 시 아카이브 리포트 동시 삭제) | `S6-3`, `S2-4` |
 | `auto_review_baseline.json` | `team/baseline.rs` | 자동 리뷰 활성화 시점 기준선(이전 수동 요청 무시용) | JSON 영속 | `S6-1`, `S6-3` |
 | `auto_review_dismissed.json` | `team/dismissed.rs` | 사용자가 숨긴 리뷰 요청 ID 목록 | 유계 FIFO 상한 | `S6-1` |
 | `authored_prs.json` | `team/authored_tracker.rs` | 내가 리뷰 요청한 Outgoing PR 영속 추적 (`repo_url`, `pr_number`, `tracked_at_ms`, `#[serde(default)]` `reviewers`/`reviewer_ts`/`reviewer_tiers`/`head_sha`) | `disk_io` 비동기 FIFO atomic 쓰기, 최대 **64건** 최신순 유지 (확정 `closed`/`merged`·`404`/`410` 또는 jjdr 전 리뷰어 취소 시에만 삭제) | `S6-1`, `S6-2` |
@@ -40,7 +40,7 @@
 | `localStorage` | `utils/uiZoom.ts` | UI 줌 배율 (`0.75` ~ `1.50`) | 기본 `1.0` | `S1-3` |
 | `localStorage` | `hooks/useResizableModalWidth.ts` | 리사이즈 가능한 모달 너비 | 키별 저장 | `S7-4`, `S7-5` |
 | `localStorage` | `hooks/useReviewCommentNotifier.ts` | 이미 알림 표시한 리뷰 코멘트 ID | 중복 팝업 방지 | `S6-7` |
-| `localStorage` | `utils/teamReviews.ts`, `utils/zenReviews.ts`, `utils/incomingCompletedFilter.ts` | 리뷰 필터·정렬·Completed 묶어보기(`jjdr.incoming_completed_view.v1`)·로컬 확인 상태 | 경량 JSON | `S6-1`, `S6-2` |
+| `localStorage` | `utils/teamReviews.ts`, `utils/zenReviews.ts`, `utils/incomingCompletedFilter.ts` | 리뷰 필터·정렬·Completed 묶어보기(`jjdr.incoming_completed_view.v1`)·`My Open PRs` 3순위 그룹 접기 상태(`jjdr.zen_outgoing_groups_collapsed.v1`, 3 boolean 키)·로컬 확인 상태 | 경량 JSON (고정 키) | `S6-1`, `S6-2` |
 | `localStorage` | `utils/outgoingOpenPrs.ts` | `My Open PRs` 전체(Repo별) 보기 정렬(`repoSort`), 수동 Repo 순서(`manualRepoOrder`), 접힌 Repo(`collapsedRepos`) (`jjdr.outgoing_prs_view.v1`) | `manualRepoOrder` 최대 **100건**, `collapsedRepos` 최대 **100건** | `S6-2` |
 | `localStorage` | `utils/zenChillBackdrop.ts`, `zenChillOverview.ts`, `zenSound.ts` | Scenic 씬/무드, 개요 표시 모드, 사운드 볼륨/음소거 | 경량 JSON | `S5-4`, `S5-5` |
 | `localStorage` | `utils/zenQueue.ts` | Zen Inbox 스킵/우선순위 보조 상태 | 경량 JSON | `S5-2` |

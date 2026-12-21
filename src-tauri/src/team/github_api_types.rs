@@ -14,6 +14,32 @@ pub enum EtagFetch<T> {
 pub struct RateLimitInfo {
     pub remaining: Option<u32>,
     pub reset_ms: Option<i64>,
+    pub graphql_remaining: Option<u32>,
+    pub graphql_reset_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GhRateLimitBucket {
+    #[serde(default)]
+    pub limit: u32,
+    #[serde(default)]
+    pub remaining: u32,
+    #[serde(default)]
+    pub reset: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GhRateLimitResources {
+    #[serde(default)]
+    pub core: Option<GhRateLimitBucket>,
+    #[serde(default)]
+    pub graphql: Option<GhRateLimitBucket>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GhRateLimitResponse {
+    #[serde(default)]
+    pub resources: GhRateLimitResources,
 }
 
 #[derive(Debug, Clone, Deserialize)]

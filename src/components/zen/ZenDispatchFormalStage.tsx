@@ -13,6 +13,7 @@ import type {
   ZenDispatchListScope,
 } from "../../utils/zenDispatchCosmos";
 import {
+  computeFormalProjectColWidthPx,
   formatFormalSectionHint,
   resolveFormalWidthTier,
   type FormalDispatchBuildResult,
@@ -280,6 +281,10 @@ export const ZenDispatchFormalStage = React.memo(
     }, []);
 
     const showProjectBadge = listScope === "all" && clusters.length >= 2;
+    const projectColWidthPx = useMemo(
+      () => computeFormalProjectColWidthPx(clusters, widthTier),
+      [clusters, widthTier]
+    );
     const hasFilterOrQuery =
       filter !== "all" || searchQuery.trim().length > 0;
 
@@ -500,6 +505,7 @@ export const ZenDispatchFormalStage = React.memo(
                               isFirst={idx === 0}
                               widthTier={widthTier}
                               showProjectBadge={showProjectBadge}
+                              projectColWidthPx={projectColWidthPx}
                               isSelected={selectedCardKey === node.cardKey}
                               isLaunching={launchingCardKey === node.cardKey}
                               isWaking={wakingCardKey === node.cardKey}

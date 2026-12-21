@@ -514,8 +514,66 @@ pub fn agent_supports_continue(agent_id: &str) -> bool {
     matches!(normalize_agent_base_bin(first).as_str(), "claude" | "agy")
 }
 
-/// Detect genuine API rate-limit / quota exhaustion errors from terminal preview/status lines.
-/// Ignores diff lines (`+`/`-`) so reviewing code that mentions "rate limit" does not false-trigger.
+/// Returns true when a terminal line represents a GitHub REST/GraphQL/`gh` CLI rate-limit error
+/// rather than an AI LLM provider quota exhaustion error.
+pub fn is_github_api_rate_limit_text(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    if low.contains("api rate limit exceeded")
+        || low.contains("secondary rate limit")
+        || low.contains("abuse detection")
+        || low.contains("x-ratelimit")
+    {
+        return true;
+    }
+    let has_strict_gh_endpoint = low.contains("api.github.com")
+        || low.contains("/api/v3")
+        || low.contains("graphql")
+        || low.contains("gh pr ")
+        || low.contains("gh api");
+    if !has_strict_gh_endpoint {
+        return false;
+    }
+    low.contains("rate limit")
+        || low.contains("http 429")
+        || low.contains("too many requests")
+        || low.contains("retry-after")
+        || low.contains("timeout")
+        || low.contains("timed out")
+        || low.contains("context deadline exceeded")
+}
+
+/// Detect GitHub API / `gh` CLI rate-limit errors in terminal preview/status lines
+/// (ignoring diff lines starting with `+`, `-`, or `@@`).
+pub fn detect_github_rate_limit_in_terminal(
+    status_msg: Option<&str>,
+    preview_lines: &[String],
+) -> Option<String> {
+    let mut candidates: Vec<&str> = Vec::new();
+    if let Some(m) = status_msg {
+        candidates.push(m);
+    }
+    for line in preview_lines.iter().rev().take(30) {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('+')
+            || trimmed.starts_with('-')
+            || trimmed.starts_with("@@")
+        {
+            continue;
+        }
+        candidates.push(trimmed);
+    }
+    for text in candidates {
+        if is_github_api_rate_limit_text(text) {
+            return Some(text.chars().take(160).collect());
+        }
+    }
+    None
+}
+
+/// Detect genuine AI LLM provider API rate-limit / quota exhaustion errors from terminal preview/status lines.
+/// Ignores diff lines (`+`/`-`) AND explicitly excludes GitHub REST/GraphQL/`gh` CLI rate-limit lines
+/// so GitHub throttling never falsely triggers a Low-tier LLM fallback switch.
 pub fn detect_quota_exhausted(status_msg: Option<&str>, preview_lines: &[String]) -> Option<String> {
     let mut candidates: Vec<&str> = Vec::new();
     if let Some(m) = status_msg {
@@ -534,6 +592,9 @@ pub fn detect_quota_exhausted(status_msg: Option<&str>, preview_lines: &[String]
     }
 
     for text in candidates {
+        if is_github_api_rate_limit_text(text) {
+            continue;
+        }
         let low = text.to_ascii_lowercase();
         let matched = low.contains("rate limit exceeded")
             || low.contains("rate_limit_error")
@@ -757,5 +818,38 @@ mod tests {
                 "Read .jjdr-review/prompt-1.md",
             ]
         );
+    }
+
+    #[test]
+    fn separates_github_api_rate_limit_from_ai_llm_quota_exhaustion() {
+        let gh_lines = vec![
+            "gh pr view 42 failed: GraphQL: API rate limit exceeded for user ID 12345".to_string(),
+            "HTTP 403: You have exceeded a secondary rate limit on api.github.com".to_string(),
+        ];
+        assert!(detect_quota_exhausted(None, &gh_lines).is_none());
+        assert!(detect_github_rate_limit_in_terminal(None, &gh_lines).is_some());
+
+        // Diff lines mentioning GitHub rate limit must still be ignored
+        let diff_lines = vec!["+ GraphQL: API rate limit exceeded".to_string()];
+        assert!(detect_github_rate_limit_in_terminal(None, &diff_lines).is_none());
+
+        // Genuine LLM quota errors still trigger `detect_quota_exhausted`
+        let llm_lines = vec!["Error: RESOURCE_EXHAUSTED: Gemini quota exceeded".to_string()];
+        assert!(detect_quota_exhausted(None, &llm_lines).is_some());
+        assert!(detect_github_rate_limit_in_terminal(None, &llm_lines).is_none());
+
+        let credit_lines = vec!["Anthropic API error: credit balance is too low".to_string()];
+        assert!(detect_quota_exhausted(None, &credit_lines).is_some());
+
+        // Reject false positives from generic test logs or non-rate-limit 403 permission errors
+        let false_pos_lines = vec![
+            "FAIL test_github_client_timeout: mock github webhook timed out".to_string(),
+            "HTTP 403: Resource not accessible by integration on api.github.com".to_string(),
+        ];
+        assert!(detect_github_rate_limit_in_terminal(None, &false_pos_lines).is_none());
+
+        // Genuine gh CLI timeout still triggers rate-limit/transient retry detection
+        let gh_timeout_lines = vec!["gh pr view 42 --repo org/repo timed out".to_string()];
+        assert!(detect_github_rate_limit_in_terminal(None, &gh_timeout_lines).is_some());
     }
 }

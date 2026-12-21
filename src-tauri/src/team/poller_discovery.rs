@@ -15,8 +15,8 @@ use crate::team::types::normalize_repo_url;
 pub const MAX_WATCHED_REPO_URLS: usize = 32;
 pub const MAX_DISCOVERED_REPOS: usize = 32;
 pub const DISCOVERY_COOLDOWN_EMPTY_MS: i64 = 180_000;
-pub const DISCOVERY_COOLDOWN_WITH_REPOS_MS: i64 = 300_000;
-pub const DISCOVERY_COOLDOWN_BG_MS: i64 = 600_000;
+pub const DISCOVERY_COOLDOWN_WITH_REPOS_MS: i64 = 600_000;
+pub const DISCOVERY_COOLDOWN_BG_MS: i64 = 1_200_000;
 
 /// Compute adaptive discovery cooldown so `/search/issues` (30 req/min limit) is never hammered.
 pub fn discovery_cooldown_ms(in_bg: bool, has_explicit_repos: bool) -> i64 {

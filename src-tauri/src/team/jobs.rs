@@ -321,12 +321,23 @@ impl AutoReviewJobStore {
             (AutoReviewJobPhase::Acked, MAX_ACKED_HISTORY),
             (AutoReviewJobPhase::Failed, MAX_FAILED_HISTORY),
         ] {
-            let count = self.jobs.iter().filter(|j| j.phase == target_phase).count();
+            let evictable = |j: &&AutoReviewJob| {
+                j.phase == target_phase
+                    && j.worktree_path
+                        .as_deref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                    && j.cleanup_worktree_path
+                        .as_deref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+            };
+            let count = self.jobs.iter().filter(evictable).count();
             if count > cap {
                 let mut ids: Vec<(i64, String)> = self
                     .jobs
                     .iter()
-                    .filter(|j| j.phase == target_phase)
+                    .filter(evictable)
                     .map(|j| (j.updated_ms, j.request_id.clone()))
                     .collect();
                 ids.sort_by_key(|(ts, _)| *ts);

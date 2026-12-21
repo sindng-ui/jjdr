@@ -316,6 +316,38 @@ describe("useAppStore pruning and bounded maps", () => {
     expect(notifications).toBe(1);
     useAppStore.getState().setTeamSnapshot({ ...snap });
     expect(notifications).toBe(1);
+
+    // Auto-review job updating `worktree_path` (same updated_ms/phase) must rebuild worktree index
+    const baseJob = {
+      request_id: "req-wt-1",
+      repo_url: "github.com/org/repo",
+      project_id: "p1",
+      project_name: "repo",
+      repo_path: "K:/repo",
+      pr_number: 77,
+      pr_url: "https://github.com/org/repo/pull/77",
+      pr_title: "Add feature",
+      base_branch: "main",
+      head_branch: "feat/x",
+      head_sha: "abc123",
+      author_id: "alice",
+      agent_id: "claude",
+      model: "claude-sonnet",
+      phase: "creating_wt" as const,
+      fallback_used: false,
+      resume_attempts: 0,
+      created_ms: 1000,
+      updated_ms: 1000,
+      worktree_path: null as string | null,
+    };
+    useAppStore.getState().setAutoReviewJobs([baseJob]);
+    expect(useAppStore.getState().autoReviewJobsByWorktree["k:/repo-rev-pr77-abc"]).toBeUndefined();
+    useAppStore.getState().setAutoReviewJobs([
+      { ...baseJob, worktree_path: "K:/repo-rev-pr77-abc" },
+    ]);
+    expect(
+      useAppStore.getState().autoReviewJobsByWorktree["k:/repo-rev-pr77-abc"]?.request_id
+    ).toBe("req-wt-1");
     unsub();
   });
 });

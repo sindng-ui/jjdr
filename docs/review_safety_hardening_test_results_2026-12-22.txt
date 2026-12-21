@@ -1,0 +1,117 @@
+=== JJDR Review Safety Hardening Verification (2026-12-22) ===
+
+[1] cargo check
+Checking jjdr v0.7.11 (K:\Antigravity_Projects\gitbase\jjdr\src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.81s
+EXIT=0
+
+[2] cargo test
+     Running unittests src\lib.rs (target\debug\deps\jjdr_lib-38f3bb4dbe645305.exe)
+running 321 tests
+test gemini::state::tests::despair_rejects_out_of_order_stale_packets_and_deduplicates_double_after_agent ... ok
+test herdr::auto_approve::tests::retries_same_stamp_once_after_retry_delay_and_reports_cooldown_wakeup ... ok
+test team::completion::tests::rejects_ghost_completions_without_report_or_github_review ... ok
+test team::duplicate_guard::tests::allows_retry_after_failed_tier_upgrade_and_checks_comment_review_tier_tag ... ok
+test team::github_api::tests::rate_limit_probe_ignores_zero_limit_ghe_buckets_and_isolates_graphql_from_rest ... ok
+test team::github_api::tests::resolves_github_dot_com_and_enterprise_api_bases ... ok
+test team::github_api::tests::clear_etags_for_pr_uses_exact_pr_number_boundary_and_syncs_server_clock ... ok
+test team::github_api::tests::conditional_etag_returns_200_then_304_and_tracks_rate_limit ... ok
+test team::github_api::tests::clearing_open_pulls_etag_via_canonical_url_forces_fresh_fetch ... ok
+test team::jobs::tests::cleaning_up_delete_failed_does_not_permanently_block_newer_rerequest ... ok
+test team::jobs::tests::worktree_cap_protects_gh_missing_failed_worktrees_until_ready_for_ack_evicted ... ok
+test team::poller_authored::tests::detects_per_pr_snapshot_change_by_sha_or_updated_at ... ok
+test team::poller_authored::tests::merges_concurrent_optimistic_upserts_and_cancellations_by_generation ... ok
+test team::poller_authored::tests::fetches_issue_comments_in_bg_only_while_a_reviewer_is_still_requested ... ok
+test team::poller_authored::tests::detects_unconfirmed_marker_reviewer_across_all_github_surfaces ... ok
+test team::poller_authored::tests::merges_issue_comments_by_id_deduplicating_and_updating_in_place ... ok
+test team::pr_context::tests::builds_bounded_local_pr_context_markdown_under_48kb ... ok
+test team::rate_limit::tests::adapts_poll_interval_to_quota_background_and_circuit_breaker ... ok
+test team::pr_context::tests::builds_soft_api_saving_notice_for_verified_and_unverified_base ... ok
+test team::rate_limit::tests::isolates_search_bucket_rate_limit_headers_from_primary_quota ... ok
+test team::rate_limit::tests::parses_429_and_403_rate_limit_blocks_with_retry_after_and_reset ... ok
+test team::rate_limit::tests::resolves_adaptive_open_pr_poller_cache_ttl_based_on_quota_pressure ... ok
+test team::rate_limit::tests::throttles_unchanged_pr_subresources_while_keeping_fresh_pulls_immediate ... ok
+test team::reject::tests::detects_quota_and_trust_prompts_without_diff_false_positives ... ok
+test team::reject::tests::layer2_reject_covers_all_rules_and_happy_pass ... ok
+test team::reject::tests::separates_github_api_rate_limit_from_ai_llm_quota_exhaustion ... ok
+test team::reject::tests::assembles_auto_review_argv_with_custom_and_inherited_cli_options ... ok
+test team::reject::tests::builds_review_agent_argv_with_sanitized_canonical_model_flags ... ok
+test team::remotes::tests::format_gh_repo_arg_rejects_flag_injection_and_incomplete_paths ... ok
+test team::rereview::tests::merges_local_completed_jobs_without_counting_superseded_or_failed_jobs ... ok
+test team::retry::tests::classifies_transient_vs_permanent_launch_errors ... ok
+test team::retry::tests::computes_exponential_backoff_delays_and_due_timers ... ok
+test team::retry::tests::rate_limit_aware_retry_delay_respects_reset_and_new_transient_patterns ... ok
+test update::semver::tests::rejects_invalid_version_strings ... ok
+test result: ok. 321 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.51s
+     Running unittests src\main.rs (target\debug\deps\jjdr-993f526d95832ef7.exe)
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+EXIT=0
+
+[3] npm run check:perf
+ [32m✓[39m src/utils/performanceSettings.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m src/utils/reconcileDashboard.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/store/useUiStore.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/workers/dashboardIncremental.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/store/useAppStore.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 290[2mms[22m[39m
+ [32m✓[39m src/utils/performanceContracts.test.ts [2m([22m[2m14 tests[22m[2m)[22m[33m 775[2mms[22m[39m
+[2m Test Files [22m [1m[32m6 passed[39m[22m[90m (6)[39m
+[2m      Tests [22m [1m[32m46 passed[39m[22m[90m (46)[39m
+[2m   Duration [22m 1.27s[2m (transform 366ms, setup 0ms, collect 729ms, tests 1.09s, environment 1ms, prepare 499ms)[22m
+EXIT=0
+
+[4] npm run check:map
+> jjdr@0.8.8 check:map
+> node scripts/check-app-map.mjs
+
+=== APP_MAP Integrity Check ===
+  APP_MAP.md                                 81 lines   11.6 KB
+  docs/app_map/backend_core.md               95 lines   24.4 KB
+  docs/app_map/backend_gemini.md             37 lines    7.8 KB
+  docs/app_map/backend_symbols.md            39 lines    6.1 KB
+  docs/app_map/backend_team.md               79 lines   28.2 KB
+  docs/app_map/frontend_core.md             128 lines   29.9 KB
+  docs/app_map/frontend_modals_viewers.md   114 lines   21.6 KB
+  docs/app_map/frontend_team.md             101 lines   25.6 KB
+  docs/app_map/frontend_views.md             75 lines   14.8 KB
+  docs/app_map/frontend_zen.md               89 lines   27.4 KB
+
+Mapped entries: 453 | Checked in 24ms
+
+PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.
+EXIT=0
+
+[5] Modified Rust File Line Counts (<= 900 ceiling)
+ 368  src-tauri/src/git/pr_worktree.rs
+ 563  src-tauri/src/git/worktree.rs
+ 362  src-tauri/src/team/pr_context.rs
+ 866  src-tauri/src/team/launcher.rs
+ 854  src-tauri/src/team/monitor.rs
+ 438  src-tauri/src/team/poller_cache.rs
+ 199  src-tauri/src/team/github_api_types.rs
+ 829  src-tauri/src/team/github_api.rs
+ 783  src-tauri/src/team/lifecycle.rs
+ 342  src-tauri/src/team/rate_limit.rs
+ 855  src-tauri/src/team/reject.rs
+ 566  src-tauri/src/team/retry.rs
+ 792  src-tauri/src/team/poller_authored.rs
+ 759  src-tauri/src/team/poller_reconcile.rs
+ 549  src-tauri/src/commands/team_author_helpers.rs
+ 456  src-tauri/src/lib.rs
+
+docs/app_map/backend_team.md bytes: 28837
+
+[6] Pre-verified in same turn: npm run test (84 files / 428 tests PASS), npm run build (PASS)
+
+
+=== Final-Check 5-Item Polish Re-Verification (2026-12-22) ===
+- npx tsc --noEmit: PASS (0 errors)
+- npm run test: 84 files / 428 tests PASS
+- npm run check:perf: 6 files / 46 tests PASS (Zero-Blur & <= 900 lines)
+- npm run check:map: 453 entries PASS (backend_team.md 28,882 bytes)
+- npm run build: PASS
+- cargo check: PASS (0 warnings)
+- cargo test: 322 passed / 0 failed (includes adjust_poll_interval_for_graphql_pressure UT)
+- Line counts: poller.rs=893, orchestrator.rs=700, rate_limit.rs=365, ZenOutgoingReviewsColumn.tsx=684

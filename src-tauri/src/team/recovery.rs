@@ -26,6 +26,8 @@ use crate::team::jobs::{
     decide_startup_reconcile_action, AutoReviewJobPhase, StartupReconcileAction,
 };
 #[cfg(not(test))]
+use crate::team::lifecycle::TeamWorktreeRemovedEvent;
+#[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
 use crate::team::report_archive::prune_orphan_archived_reports;
@@ -444,9 +446,21 @@ impl AutoReviewOrchestrator {
                         "Cleaning orphaned ephemeral auto-review worktree: {}",
                         wt_path
                     );
-                    let _ = remove_worktree(&proj.repo_path, &wt_path, None, true, false).await;
-                    self.save_worktree_meta(norm, None).await;
-                    cleaned_any = true;
+                    if remove_worktree(&proj.repo_path, &wt_path, None, true, false)
+                        .await
+                        .is_ok()
+                    {
+                        self.save_worktree_meta(norm, None).await;
+                        let _ = app.emit_to(
+                            "main",
+                            "jjdr:team-worktree-removed",
+                            TeamWorktreeRemovedEvent {
+                                project_id: proj.id.clone(),
+                                worktree_path: wt_path.clone(),
+                            },
+                        );
+                        cleaned_any = true;
+                    }
                 }
             }
         }

@@ -25,6 +25,42 @@ export function resolveFormalWidthTier(widthPx: number): FormalWidthTier {
   return "wide";
 }
 
+const FORMAL_PROJECT_COL_BOUNDS: Record<
+  FormalWidthTier,
+  { min: number; max: number }
+> = {
+  wide: { min: 184, max: 228 },
+  medium: { min: 148, max: 180 },
+  compact: { min: 118, max: 140 },
+};
+
+function estimateProjectNameWidthPx(name: string): number {
+  let width = 34; // color dot + horizontal padding + gap
+  for (let i = 0; i < name.length; i++) {
+    const code = name.charCodeAt(i);
+    width += code >= 0x1100 ? 11.2 : 7.2;
+  }
+  return Math.ceil(width);
+}
+
+/**
+ * Computes a shared left project-column width (px) across all Formal Dispatch rows
+ * so long project names remain legible while preserving strict vertical alignment.
+ */
+export function computeFormalProjectColWidthPx(
+  clusters: readonly CosmosProjectCluster[],
+  widthTier: FormalWidthTier
+): number {
+  const { min, max } = FORMAL_PROJECT_COL_BOUNDS[widthTier];
+  if (clusters.length === 0) return min;
+  let longest = 0;
+  for (const cluster of clusters) {
+    const est = estimateProjectNameWidthPx(cluster.project.name.trim());
+    if (est > longest) longest = est;
+  }
+  return Math.min(max, Math.max(min, longest));
+}
+
 export type FormalSectionKey = "urgent" | "ready" | "reserve";
 
 export interface FormalDispatchSection {

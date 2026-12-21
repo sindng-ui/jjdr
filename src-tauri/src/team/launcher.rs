@@ -21,7 +21,9 @@ use crate::git::inspect::run_git;
 #[cfg(not(test))]
 use crate::git::repoless_worktree::{create_repoless_pr_workspace, remove_repoless_workspace};
 #[cfg(not(test))]
-use crate::git::worktree::{create_detached_pr_worktree, normalize_path, remove_worktree};
+use crate::git::worktree::{
+    create_detached_pr_worktree, ensure_pr_base_ref_best_effort, normalize_path, remove_worktree,
+};
 #[cfg(not(test))]
 use crate::store::projects::WorktreeCardMeta;
 #[cfg(not(test))]
@@ -32,6 +34,13 @@ use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 use crate::team::model_routing::{resolve_fallback_worker_spec, resolve_worker_spec_for_tier};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
+#[cfg(not(test))]
+use crate::team::poller_cache::{fetch_pr_issue_comments_strict_etag, fetch_pr_reviews_strict};
+#[cfg(not(test))]
+use crate::team::pr_context::{
+    build_api_saving_review_notice, build_local_pr_context_markdown,
+    collect_verified_local_diff_context,
+};
 #[cfg(not(test))]
 use crate::team::reject::{
     agent_supports_continue, assemble_auto_review_argv, ensure_non_git_workspace_cli_flags,
@@ -49,7 +58,7 @@ const ABORTED_DURING_LAUNCH_SENTINEL: &str = "__aborted_during_launch__";
 
 #[cfg(not(test))]
 impl AutoReviewOrchestrator {
-    fn is_job_still_active_for_launch(&self, request_id: &str) -> bool {
+    pub(crate) fn is_job_still_active_for_launch(&self, request_id: &str) -> bool {
         self.jobs
             .lock()
             .ok()
@@ -216,7 +225,79 @@ impl AutoReviewOrchestrator {
                 _ => shallow_note,
             })
         } else {
-            recovery_notice.map(|s| s.to_string())
+            // Local git checkout: pre-materialize bounded PR metadata + prior reviews + git diff --stat
+            // into `.jjdr-review/pr-<N>-context.md` (0 extra GitHub API calls) and steer AI to local git.
+            let context_rel = format!(".jjdr-review/pr-{}-context.md", job.pr_number);
+            let context_abs = Path::new(&wt_path).join(&context_rel);
+            let pr_key = (job.repo_url.to_ascii_lowercase(), job.pr_number);
+            let cached_pr = self
+                .shared_caches
+                .pulls_by_repo
+                .read()
+                .await
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(&job.repo_url))
+                .and_then(|(_, list)| list.iter().find(|p| p.number == job.pr_number).cloned());
+            let cached_reviews = self
+                .shared_caches
+                .reviews_cache
+                .write()
+                .await
+                .get(&pr_key)
+                .unwrap_or_default();
+            let cached_comments = self
+                .shared_caches
+                .issue_comments_cache
+                .write()
+                .await
+                .get(&pr_key)
+                .unwrap_or_default();
+            let base_sha_opt = cached_pr
+                .as_ref()
+                .map(|p| p.base.sha.trim())
+                .filter(|s| !s.is_empty());
+            ensure_pr_base_ref_best_effort(
+                &job.repo_path,
+                job.fetch_remote.as_deref(),
+                &job.base_branch,
+                base_sha_opt,
+            )
+            .await;
+            let diff_ctx = collect_verified_local_diff_context(
+                &wt_path,
+                job.fetch_remote.as_deref(),
+                &job.base_branch,
+                base_sha_opt,
+            )
+            .await;
+            let ctx_md = build_local_pr_context_markdown(
+                job.pr_number,
+                &job.pr_title,
+                &job.pr_url,
+                &job.author_id,
+                &job.base_branch,
+                &job.head_branch,
+                &job.head_sha,
+                cached_pr.as_ref(),
+                &cached_reviews,
+                &cached_comments,
+                diff_ctx.diff_stat.as_deref(),
+            );
+            let _ = tokio::fs::create_dir_all(Path::new(&wt_path).join(".jjdr-review")).await;
+            let _ = tokio::fs::write(&context_abs, ctx_md).await;
+            let api_guard_note = build_api_saving_review_notice(
+                &context_rel,
+                diff_ctx.verified_base_ref.as_deref(),
+                job.pr_number,
+                &job.repo_url,
+                job.is_rereview,
+            );
+            Some(match recovery_notice {
+                Some(existing) if !existing.trim().is_empty() => {
+                    format!("{}\n{}", existing, api_guard_note)
+                }
+                _ => api_guard_note,
+            })
         };
         let prompt = render_review_prompt_for_job(
             &team,
@@ -462,43 +543,70 @@ impl AutoReviewOrchestrator {
         };
         let mut review_ids: Vec<u64> = Vec::new();
         let mut comment_ids: Vec<u64> = Vec::new();
-        if let Ok(crate::team::github_api::EtagFetch::Modified(reviews)) = self
-            .api
-            .fetch_pr_reviews_with_etag(&job.repo_url, job.pr_number, false)
-            .await
+        let pr_key = (job.repo_url.to_ascii_lowercase(), job.pr_number);
+
+        // Validate baseline via ETag (HTTP 304 = 0 quota when unchanged; HTTP 200 refreshes
+        // newly posted prior-round reviews/comments so round 2+ never misidentifies old IDs).
+        let reviews_list = match fetch_pr_reviews_strict(
+            &self.api,
+            &self.shared_caches.reviews_cache,
+            &job.repo_url,
+            job.pr_number,
+        )
+        .await
         {
-            for r in reviews {
-                let same_user = r
-                    .user
-                    .as_ref()
-                    .and_then(|u| normalize_github_id(&u.login))
-                    .as_deref()
-                    == Some(my_id.as_str());
-                if same_user && r.id > 0 && !review_ids.contains(&r.id) {
-                    review_ids.push(r.id);
-                    if review_ids.len() >= 64 {
-                        break;
-                    }
+            Ok(list) => list,
+            Err(_) => self
+                .shared_caches
+                .reviews_cache
+                .write()
+                .await
+                .get(&pr_key)
+                .unwrap_or_default(),
+        };
+        for r in reviews_list {
+            let same_user = r
+                .user
+                .as_ref()
+                .and_then(|u| normalize_github_id(&u.login))
+                .as_deref()
+                == Some(my_id.as_str());
+            if same_user && r.id > 0 && !review_ids.contains(&r.id) {
+                review_ids.push(r.id);
+                if review_ids.len() >= 64 {
+                    break;
                 }
             }
         }
-        if let Ok(comments) = self
-            .api
-            .fetch_pr_issue_comments(&job.repo_url, job.pr_number)
-            .await
+
+        let comments_list = match fetch_pr_issue_comments_strict_etag(
+            &self.api,
+            &self.shared_caches.issue_comments_cache,
+            &job.repo_url,
+            job.pr_number,
+        )
+        .await
         {
-            for c in comments.into_iter().rev() {
-                let same_user = c
-                    .user
-                    .as_ref()
-                    .and_then(|u| normalize_github_id(&u.login))
-                    .as_deref()
-                    == Some(my_id.as_str());
-                if same_user && c.id > 0 && !comment_ids.contains(&c.id) {
-                    comment_ids.push(c.id);
-                    if comment_ids.len() >= 64 {
-                        break;
-                    }
+            Ok(list) => list,
+            Err(_) => self
+                .shared_caches
+                .issue_comments_cache
+                .write()
+                .await
+                .get(&pr_key)
+                .unwrap_or_default(),
+        };
+        for c in comments_list.into_iter().rev() {
+            let same_user = c
+                .user
+                .as_ref()
+                .and_then(|u| normalize_github_id(&u.login))
+                .as_deref()
+                == Some(my_id.as_str());
+            if same_user && c.id > 0 && !comment_ids.contains(&c.id) {
+                comment_ids.push(c.id);
+                if comment_ids.len() >= 64 {
+                    break;
                 }
             }
         }
@@ -625,6 +733,24 @@ impl AutoReviewOrchestrator {
             self.cleanup_aborted_launch_worktree(job, &wt).await;
             return Err(ABORTED_DURING_LAUNCH_SENTINEL.to_string());
         }
+        // Immediately persist card metadata and emit updated job (with `worktree_path`)
+        // so Radar never renders `(detached)` + `정리 대기 중` while baseline API/terminal launch runs.
+        let norm_wt = normalize_path(&wt);
+        let review_note = if job.is_rereview {
+            format!("Re-Review #{} · by @{}", job.review_round.max(2), job.author_id)
+        } else {
+            format!("Auto-Review · by @{}", job.author_id)
+        };
+        let meta = WorktreeCardMeta {
+            display_name: Some(format!("PR #{} · {}", job.pr_number, job.pr_title)),
+            note: Some(review_note),
+            mission_kind: Some("review".to_string()),
+            pr_number: Some(job.pr_number as u32),
+            pr_url: Some(job.pr_url.clone()),
+            pr_badge_hidden: None,
+        };
+        self.save_worktree_meta(norm_wt, Some(meta)).await;
+        self.emit_jobs(app);
         Ok((wt, is_git_checkout))
     }
 

@@ -73,7 +73,7 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
     teamSettings?.github_id_override?.trim() || teamSnapshot?.github_id || null;
   const hasError = teamSnapshot?.state === "error";
   const rateLimitRemaining = teamSnapshot?.rate_limit_remaining ?? null;
-  const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 500;
+  const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 1000;
 
   const hasSettingsWarning = useMemo(() => {
     if (hasError) return true;
@@ -256,7 +256,11 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
                   teamSnapshot?.watched_repos.length ?? 0
                 }개${
                   rateLimitRemaining != null
-                    ? ` · API 잔여 ${rateLimitRemaining}`
+                    ? ` · API 잔여 ${rateLimitRemaining}${
+                        isRateLimitLow
+                          ? " (API 잔여량 부족 — 폴링/동시 실행 자동 절약 모드)"
+                          : ""
+                      }`
                     : ""
                 } · 클릭하여 즉시 동기화`
           }

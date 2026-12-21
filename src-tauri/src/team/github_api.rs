@@ -6,12 +6,13 @@ use std::time::Duration;
 use chrono::Utc;
 use serde::de::DeserializeOwned;
 use tokio::process::Command;
+use tokio::sync::Semaphore;
 
 pub use crate::team::github_api_types::{
     api_base_url_for_host, open_pulls_endpoint_url, parse_rfc3339_ms, percent_encode_query_value,
-    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch, GhRestBranchRef,
-    GhRestIssueComment, GhRestLabel, GhRestPull, GhRestReview, GhRestUser, GhUserSearchResponse,
-    RateLimitInfo,
+    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch, GhRateLimitResponse,
+    GhRestBranchRef, GhRestIssueComment, GhRestLabel, GhRestPull, GhRestReview, GhRestUser,
+    GhUserSearchResponse, RateLimitInfo,
 };
 use crate::team::github_api_types::canonical_host_key;
 use crate::team::rate_limit::{parse_rate_limit_block, should_update_primary_rate_limit};
@@ -19,17 +20,22 @@ use crate::team::types::split_normalized_repo;
 
 const MAX_ETAG_CACHE_ENTRIES: usize = 512;
 const MAX_REVIEW_PAGES: u8 = 10;
+const MAX_CONCURRENT_API_REQUESTS: usize = 3;
+const FREE_RATE_LIMIT_PROBE_COOLDOWN_MS: i64 = 5 * 60 * 1_000;
 
 /// In-process HTTP client for GitHub / GHE REST APIs with ETag (`If-None-Match` -> `304`) caching
 /// and zero subprocess overhead per poll tick.
 pub struct GithubApiClient {
     http: reqwest::Client,
+    api_semaphore: Semaphore,
     tokens: RwLock<HashMap<String, String>>,
     etags: RwLock<HashMap<String, String>>,
     rate_limit: RwLock<RateLimitInfo>,
     rate_limit_blocked_until_ms: AtomicI64,
+    graphql_blocked_until_ms: AtomicI64,
     search_blocked_until_ms: AtomicI64,
     server_clock_offset_ms: AtomicI64,
+    last_rate_limit_probe_ms: AtomicI64,
     etag_hits: AtomicU64,
     total_requests: AtomicU64,
 }
@@ -37,8 +43,8 @@ pub struct GithubApiClient {
 impl GithubApiClient {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(6))
-            .timeout(Duration::from_secs(12))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
             .tcp_keepalive(Duration::from_secs(30))
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(6)
@@ -48,12 +54,15 @@ impl GithubApiClient {
 
         Self {
             http,
+            api_semaphore: Semaphore::new(MAX_CONCURRENT_API_REQUESTS),
             tokens: RwLock::new(HashMap::new()),
             etags: RwLock::new(HashMap::new()),
             rate_limit: RwLock::new(RateLimitInfo::default()),
             rate_limit_blocked_until_ms: AtomicI64::new(0),
+            graphql_blocked_until_ms: AtomicI64::new(0),
             search_blocked_until_ms: AtomicI64::new(0),
             server_clock_offset_ms: AtomicI64::new(0),
+            last_rate_limit_probe_ms: AtomicI64::new(0),
             etag_hits: AtomicU64::new(0),
             total_requests: AtomicU64::new(0),
         }
@@ -150,6 +159,31 @@ impl GithubApiClient {
         self.rate_limit_blocked_until_ms.load(Ordering::Relaxed)
     }
 
+    /// Returns the active GraphQL quota exhaustion deadline (server epoch ms), separate from
+    /// REST `core` so GraphQL exhaustion never blocks REST polling or completion verification.
+    pub fn is_graphql_rate_limited_now(&self) -> Option<i64> {
+        let until = self.graphql_blocked_until_ms.load(Ordering::Relaxed);
+        if until > self.estimated_server_now_ms() {
+            Some(until)
+        } else {
+            None
+        }
+    }
+
+    pub fn graphql_blocked_until_ms(&self) -> i64 {
+        self.graphql_blocked_until_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn core_remaining(&self) -> Option<u32> {
+        self.rate_limit_info().remaining
+    }
+
+    fn record_graphql_rate_limit_block(&self, blocked_until_ms: i64) {
+        let _ = self
+            .graphql_blocked_until_ms
+            .fetch_max(blocked_until_ms, Ordering::Relaxed);
+    }
+
     fn record_rate_limit_block(&self, blocked_until_ms: i64, is_search: bool) {
         let target = if is_search {
             &self.search_blocked_until_ms
@@ -172,6 +206,91 @@ impl GithubApiClient {
             .read()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// Returns the stricter (minimum) remaining quota across REST (`core`) and `graphql`,
+    /// because `gh` CLI commands primarily consume GraphQL while jjdr's poller uses REST.
+    pub fn effective_remaining(&self) -> Option<u32> {
+        let info = self.rate_limit_info();
+        match (info.remaining, info.graphql_remaining) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Returns the reset timestamp corresponding to the tighter quota bucket (`core` vs `graphql`).
+    pub fn effective_reset_ms(&self) -> Option<i64> {
+        let info = self.rate_limit_info();
+        match (info.remaining, info.graphql_remaining) {
+            (Some(a), Some(b)) if b < a => info.graphql_reset_ms.or(info.reset_ms),
+            (None, Some(_)) => info.graphql_reset_ms.or(info.reset_ms),
+            _ => info.reset_ms.or(info.graphql_reset_ms),
+        }
+    }
+
+    /// Probes GitHub's zero-quota `GET /rate_limit` endpoint (at most once per 5 minutes)
+    /// to monitor both REST (`core`) and `graphql` remaining budgets without spending quota.
+    pub async fn probe_rate_limit_free(&self, host: &str) {
+        let now_ms = Utc::now().timestamp_millis();
+        let prev = self.last_rate_limit_probe_ms.load(Ordering::Relaxed);
+        if prev > 0 && now_ms.saturating_sub(prev) < FREE_RATE_LIMIT_PROBE_COOLDOWN_MS {
+            return;
+        }
+        if self
+            .last_rate_limit_probe_ms
+            .compare_exchange(prev, now_ms, Ordering::SeqCst, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let Ok(token) = self.resolve_token(host).await else {
+            return;
+        };
+        let url = format!("{}/rate_limit", api_base_url_for_host(host));
+        let Ok(resp) = self
+            .http
+            .get(&url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .bearer_auth(&token)
+            .send()
+            .await
+        else {
+            return;
+        };
+        if !resp.status().is_success() {
+            return;
+        }
+        self.update_server_clock_from_headers(resp.headers());
+        let Ok(parsed) = resp.json::<GhRateLimitResponse>().await else {
+            return;
+        };
+        let (core_zero_reset_ms, graphql_zero_reset_ms) = if let Ok(mut guard) =
+            self.rate_limit.write()
+        {
+            apply_rate_limit_probe_snapshot(&mut guard, &parsed)
+        } else {
+            (None, None)
+        };
+        let server_now = self.estimated_server_now_ms();
+        if let Some(reset_ms) = core_zero_reset_ms {
+            if reset_ms > server_now {
+                let capped = reset_ms
+                    .saturating_add(2_000)
+                    .min(server_now.saturating_add(crate::team::rate_limit::MAX_RATE_LIMIT_BLOCK_MS));
+                self.record_rate_limit_block(capped, false);
+            }
+        }
+        if let Some(reset_ms) = graphql_zero_reset_ms {
+            if reset_ms > server_now {
+                let capped = reset_ms
+                    .saturating_add(2_000)
+                    .min(server_now.saturating_add(crate::team::rate_limit::MAX_RATE_LIMIT_BLOCK_MS));
+                self.record_graphql_rate_limit_block(capped);
+            }
+        }
     }
 
     /// Clear cached ETags (e.g. when user changes config or forces a full refresh).
@@ -301,6 +420,21 @@ impl GithubApiClient {
                 "GitHub rate limit circuit breaker open ({}s remaining)",
                 wait_secs
             ));
+        }
+
+        let _permit = self
+            .api_semaphore
+            .acquire()
+            .await
+            .map_err(|_| "GitHub API semaphore closed".to_string())?;
+
+        #[cfg(not(test))]
+        if let Some(rem) = self.core_remaining() {
+            if rem < 300 {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            } else if rem < 1000 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
         }
 
         for attempt in 0..2 {
@@ -620,6 +754,40 @@ impl GithubApiClient {
             EtagFetch::NotModified => Ok(Vec::new()),
         }
     }
+}
+
+/// Pure helper applying a `GET /rate_limit` payload into `RateLimitInfo`, ignoring disabled
+/// buckets (`limit == 0`, e.g. corporate GHE with GraphQL disabled) and returning independent
+/// `(core_zero_reset_ms, graphql_zero_reset_ms)` exhaustion timestamps.
+pub(crate) fn apply_rate_limit_probe_snapshot(
+    info: &mut RateLimitInfo,
+    parsed: &GhRateLimitResponse,
+) -> (Option<i64>, Option<i64>) {
+    let mut core_zero_reset_ms = None;
+    let mut graphql_zero_reset_ms = None;
+
+    if let Some(core) = parsed.resources.core.as_ref().filter(|b| b.limit > 0) {
+        info.remaining = Some(core.remaining);
+        if core.reset > 0 {
+            let r_ms = core.reset.saturating_mul(1_000);
+            info.reset_ms = Some(r_ms);
+            if core.remaining == 0 {
+                core_zero_reset_ms = Some(r_ms);
+            }
+        }
+    }
+    if let Some(gql) = parsed.resources.graphql.as_ref().filter(|b| b.limit > 0) {
+        info.graphql_remaining = Some(gql.remaining);
+        if gql.reset > 0 {
+            let r_ms = gql.reset.saturating_mul(1_000);
+            info.graphql_reset_ms = Some(r_ms);
+            if gql.remaining == 0 {
+                graphql_zero_reset_ms = Some(r_ms);
+            }
+        }
+    }
+
+    (core_zero_reset_ms, graphql_zero_reset_ms)
 }
 
 async fn fetch_gh_auth_token(host: &str) -> Result<String, String> {

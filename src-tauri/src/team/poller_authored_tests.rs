@@ -179,3 +179,46 @@ fn fetches_issue_comments_in_bg_only_while_a_reviewer_is_still_requested() {
     // Still fetches if no previous snapshot exists yet
     assert!(should_fetch_issue_comments_in_bg(&pr_none_req, Some(&marker), None));
 }
+
+#[test]
+fn detects_per_pr_snapshot_change_by_sha_or_updated_at() {
+    let mut pr = mk_pr("alice", &["bob"]);
+    pr.head.sha = "abc123".into();
+    pr.updated_at = "2026-12-21T10:00:00Z".into();
+
+    let mut prev = mk_entry("github.corp.com/org/app", 42, "bob");
+    prev.request.head_sha = "abc123".into();
+    prev.request.updated_ms = parse_rfc3339_ms("2026-12-21T10:00:00Z").unwrap();
+
+    // Missing prior snapshot -> changed
+    assert!(is_outgoing_pr_snapshot_changed(&pr, None));
+    // Identical SHA and updated_at -> unchanged (skips sub-resource fan-out on unrelated repo PR edits)
+    assert!(!is_outgoing_pr_snapshot_changed(&pr, Some(&prev)));
+
+    // Newer updated_at -> changed
+    let mut pr_newer = pr.clone();
+    pr_newer.updated_at = "2026-12-21T10:05:00Z".into();
+    assert!(is_outgoing_pr_snapshot_changed(&pr_newer, Some(&prev)));
+
+    // Different head SHA -> changed
+    let mut pr_sha = pr.clone();
+    pr_sha.head.sha = "def456".into();
+    assert!(is_outgoing_pr_snapshot_changed(&pr_sha, Some(&prev)));
+
+    // Reviewer removed from `requested_reviewers` (e.g. just submitted review) even when
+    // `pr.updated_at` is behind an optimistic `prev.request.updated_ms` -> MUST detect change!
+    let mut prev_ahead = prev.clone();
+    prev_ahead.request.updated_ms += 10_000;
+    let mut pr_submitted = pr.clone();
+    pr_submitted.requested_reviewers.clear();
+    assert!(is_outgoing_pr_snapshot_changed(&pr_submitted, Some(&prev_ahead)));
+
+    // New reviewer added to `requested_reviewers` while `updated_ms` is unchanged -> changed!
+    let mut pr_added = pr.clone();
+    pr_added.requested_reviewers.push(GhRestUser {
+        login: "charlie".into(),
+        name: None,
+        avatar_url: None,
+    });
+    assert!(is_outgoing_pr_snapshot_changed(&pr_added, Some(&prev_ahead)));
+}

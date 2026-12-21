@@ -222,7 +222,7 @@ pub async fn create_detached_pr_worktree(
     // Prefer explicit `head_sha` when available in local git object DB to avoid FETCH_HEAD drift
     let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
 
-    run_git_with_timeout(
+    if let Err(err) = run_git_with_timeout(
         &root,
         &[
             "-c",
@@ -237,9 +237,85 @@ pub async fn create_detached_pr_worktree(
         ],
         PR_WORKTREE_ADD_TIMEOUT,
     )
-    .await?;
+    .await
+    {
+        // Best-effort rollback of any half-created directory / `.git/worktrees` entry so
+        // aborted or timed-out checkouts never linger as `(detached)` orphan worktrees.
+        let _ = super::worktree::remove_worktree(
+            &root.to_string_lossy(),
+            &target_str,
+            None,
+            true,
+            false,
+        )
+        .await;
+        let _ = run_git(&root, &["worktree", "prune"]).await;
+        if tokio::fs::try_exists(&target_dir).await.unwrap_or(false) {
+            let _ = tokio::fs::remove_dir_all(&target_dir).await;
+        }
+        return Err(err);
+    }
 
     Ok(target_str)
+}
+
+/// Best-effort fetch of a PR's base branch ref when `base_sha` is not already present locally.
+/// Uses the same per-repo fetch lock and a short timeout so local `git diff <base>...HEAD`
+/// can verify the exact PR base without ever blocking or failing an auto-review launch.
+pub async fn ensure_pr_base_ref_best_effort(
+    repo_path: &str,
+    fetch_remote: Option<&str>,
+    base_branch: &str,
+    base_sha: Option<&str>,
+) {
+    let root = PathBuf::from(repo_path);
+    let sha = base_sha.map(str::trim).filter(|s| !s.is_empty() && !s.starts_with('-'));
+    if let Some(s) = sha {
+        let spec = format!("{}^{{commit}}", s);
+        if run_git(&root, &["cat-file", "-e", &spec]).await.is_ok() {
+            return;
+        }
+    }
+    let base = base_branch.trim();
+    if base.is_empty() || base.starts_with('-') {
+        return;
+    }
+    let remote_target = fetch_remote
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("origin");
+    if remote_target.starts_with('-') {
+        return;
+    }
+
+    let lock = repo_fetch_lock(&root).await;
+    let _fetch_guard = lock.lock().await;
+
+    if let Some(s) = sha {
+        let spec = format!("{}^{{commit}}", s);
+        if run_git(&root, &["cat-file", "-e", &spec]).await.is_ok() {
+            return;
+        }
+    }
+
+    let refspec = format!("refs/heads/{}:refs/remotes/{}/{}", base, remote_target, base);
+    let _ = run_git_with_timeout(
+        &root,
+        &[
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=0",
+            "-c",
+            "fetch.recurseSubmodules=false",
+            "fetch",
+            "--no-tags",
+            remote_target,
+            &refspec,
+        ],
+        Duration::from_secs(15),
+    )
+    .await;
 }
 
 #[cfg(test)]

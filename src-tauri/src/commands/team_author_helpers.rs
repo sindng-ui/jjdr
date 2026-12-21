@@ -483,3 +483,67 @@ pub(crate) async fn inspect_remote_pr_for_review_request(
         skip_reason: None,
     })
 }
+
+/// Reuses fresh in-memory poller caches (`my_open_prs` + `pulls_by_repo`) for `list_my_open_prs`
+/// so opening the PR picker does not spawn a redundant `gh pr list` subprocess (GraphQL) when the
+/// poller already synced this project's repos within the adaptive freshness window.
+pub(crate) async fn try_list_my_open_prs_from_poller_cache(
+    poller: &GithubReviewPoller,
+    project_id: &str,
+) -> Option<Vec<MyOpenPrItem>> {
+    let is_rl = poller.api().is_rate_limited_now().is_some()
+        || poller.api().is_graphql_rate_limited_now().is_some();
+    let ttl_ms = crate::team::rate_limit::resolve_open_pr_poller_cache_ttl_ms(
+        is_rl,
+        poller.api().effective_remaining(),
+    );
+    let cached = poller.cached_my_open_prs_if_fresh(ttl_ms).await?;
+    let matching: Vec<_> = cached
+        .into_iter()
+        .filter(|pr| pr.project_ids.iter().any(|pid| pid == project_id))
+        .collect();
+    if matching.is_empty() {
+        return None;
+    }
+    let pulls_map = poller.shared_caches().pulls_by_repo;
+    let pulls_guard = pulls_map.read().await;
+    let mut items: Vec<MyOpenPrItem> = Vec::with_capacity(matching.len());
+    for pr in matching {
+        let rest_pr = pulls_guard
+            .iter()
+            .find(|(repo_key, _)| repo_key.eq_ignore_ascii_case(&pr.repo_url))
+            .and_then(|(_, list)| list.iter().find(|p| p.number == pr.pr_number));
+        let (base_branch, head_sha, is_draft, updated_at, already_requested_reviewers) =
+            if let Some(p) = rest_pr {
+                let reqs = p
+                    .requested_reviewers
+                    .iter()
+                    .filter_map(|u| normalize_github_id(&u.login))
+                    .collect();
+                (
+                    p.base.ref_name.clone(),
+                    p.head.sha.clone(),
+                    p.draft,
+                    p.updated_at.clone(),
+                    reqs,
+                )
+            } else {
+                let ts = chrono::DateTime::<Utc>::from_timestamp_millis(pr.updated_ms)
+                    .map(|dt| dt.to_rfc3339())
+                    .unwrap_or_default();
+                (String::new(), String::new(), false, ts, Vec::new())
+            };
+        items.push(MyOpenPrItem {
+            pr_number: pr.pr_number,
+            pr_url: pr.pr_url,
+            pr_title: pr.pr_title,
+            base_branch,
+            head_branch: pr.head_branch,
+            head_sha,
+            is_draft,
+            updated_at,
+            already_requested_reviewers,
+        });
+    }
+    Some(items)
+}

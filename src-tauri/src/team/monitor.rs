@@ -24,13 +24,19 @@ use crate::team::completion::{
     ZOMBIE_MISSING_TERMINAL_SECS,
 };
 #[cfg(not(test))]
-use crate::team::github_api::{parse_rfc3339_ms, EtagFetch};
+use crate::team::github_api::parse_rfc3339_ms;
 #[cfg(not(test))]
 use crate::team::jobs::{AutoReviewJob, AutoReviewJobPhase};
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
 #[cfg(not(test))]
-use crate::team::reject::{detect_folder_trust_prompt, detect_quota_exhausted};
+use crate::team::poller_cache::fetch_pr_reviews_uncached_strict;
+#[cfg(not(test))]
+use crate::team::rate_limit::is_rate_limit_error_text;
+#[cfg(not(test))]
+use crate::team::reject::{
+    detect_folder_trust_prompt, detect_github_rate_limit_in_terminal, detect_quota_exhausted,
+};
 #[cfg(not(test))]
 use crate::team::report_archive::report_file_is_substantive_async;
 #[cfg(not(test))]
@@ -575,6 +581,14 @@ impl AutoReviewOrchestrator {
                     self.fail_job_comment_missing(app, &job, full_reason).await;
                 }
                 TerminalCompletionOutcome::Failed { reason } => {
+                    if let Some(gh_rl) =
+                        detect_github_rate_limit_in_terminal(status_msg, &preview_lines)
+                            .or_else(|| is_rate_limit_error_text(&reason).then(|| reason.clone()))
+                    {
+                        self.schedule_transient_retry_or_fail(app, &job, gh_rl, "gh_rate_limit")
+                            .await;
+                        continue;
+                    }
                     if !report_ok
                         && !gh_ok
                         && self
@@ -638,12 +652,15 @@ impl AutoReviewOrchestrator {
         let mut has_pending_draft = false;
         let mut reviews_err: Option<String> = None;
 
-        match self
-            .api
-            .fetch_pr_reviews_with_etag(&job.repo_url, job.pr_number, false)
-            .await
+        match fetch_pr_reviews_uncached_strict(
+            &self.api,
+            &self.shared_caches.reviews_cache,
+            &job.repo_url,
+            job.pr_number,
+        )
+        .await
         {
-            Ok(EtagFetch::Modified(reviews)) => {
+            Ok(reviews) => {
                 has_pending_draft = has_pending_draft_review(&reviews, &my_id);
                 if let Some(rev) = find_latest_gh_review_evidence_excluding(
                     &reviews,
@@ -662,7 +679,6 @@ impl AutoReviewOrchestrator {
                     });
                 }
             }
-            Ok(EtagFetch::NotModified) => {}
             Err(err) => {
                 reviews_err = Some(err);
             }

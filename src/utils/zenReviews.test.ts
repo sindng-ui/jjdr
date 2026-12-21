@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyOutgoingReviewStage,
+  groupOutgoingReviewsByStage,
   parsePrNumberOrUrl,
   partitionIncomingAutoReviews,
   partitionOutgoingReviews,
@@ -152,5 +154,93 @@ describe("zenReviews utilities", () => {
     expect(parsePrNumberOrUrl("#42")).toBe(42);
     expect(parsePrNumberOrUrl("https://github.corp.com/org/repo/pull/123/files")).toBe(123);
     expect(parsePrNumberOrUrl("not-a-pr")).toBeNull();
+  });
+
+  it("groups outgoing PRs into 3 priority stages (waiting -> action_needed -> other)", () => {
+    const waitingMixed = makeAuthored(
+      "wait-mixed",
+      [
+        { reviewer: "alice", status: "requested" },
+        { reviewer: "bob", status: "changes_requested" },
+      ],
+      2000
+    );
+    const waitingSingle = makeAuthored(
+      "wait-single",
+      [{ reviewer: "alice", status: "requested" }],
+      5000
+    );
+    const actionCommented = makeAuthored(
+      "act-comment",
+      [
+        { reviewer: "alice", status: "approved" },
+        { reviewer: "bob", status: "commented" },
+      ],
+      6000
+    );
+    const actionChanges = makeAuthored(
+      "act-changes",
+      [
+        { reviewer: "alice", status: "commented" },
+        { reviewer: "bob", status: "changes_requested" },
+      ],
+      3000
+    );
+    const otherApproved = makeAuthored(
+      "other-approved",
+      [{ reviewer: "alice", status: "approved" }],
+      4000
+    );
+    const otherEmpty = makeAuthored("other-empty", [], 1000);
+    const otherDismissed = makeAuthored(
+      "other-dismissed",
+      [{ reviewer: "alice", status: "dismissed" }],
+      7000
+    );
+
+    expect(classifyOutgoingReviewStage(waitingMixed)).toBe("waiting");
+    expect(classifyOutgoingReviewStage(actionCommented)).toBe("action_needed");
+    expect(classifyOutgoingReviewStage(actionChanges)).toBe("action_needed");
+    expect(classifyOutgoingReviewStage(otherApproved)).toBe("other");
+    expect(classifyOutgoingReviewStage(otherEmpty)).toBe("other");
+    expect(classifyOutgoingReviewStage(otherDismissed)).toBe("other");
+
+    const groups = groupOutgoingReviewsByStage([
+      otherEmpty,
+      actionCommented,
+      waitingMixed,
+      otherApproved,
+      actionChanges,
+      waitingSingle,
+      otherDismissed,
+    ]);
+
+    expect(groups.map((g) => [g.key, g.label])).toEqual([
+      ["waiting", "리뷰 받는 중"],
+      ["action_needed", "확인 · 수정 필요"],
+      ["other", "승인 완료 · 기타"],
+    ]);
+    expect(groups[0].items.map((x) => x.request.request_id)).toEqual([
+      "wait-single",
+      "wait-mixed",
+    ]);
+    expect(groups[1].items.map((x) => x.request.request_id)).toEqual([
+      "act-changes",
+      "act-comment",
+    ]);
+    expect(groups[2].items.map((x) => x.request.request_id)).toEqual([
+      "other-dismissed",
+      "other-approved",
+      "other-empty",
+    ]);
+  });
+
+  it("omits empty stages when grouping outgoing PRs", () => {
+    const onlyWaiting = [
+      makeAuthored("w1", [{ reviewer: "alice", status: "requested" }], 1000),
+    ];
+    const groups = groupOutgoingReviewsByStage(onlyWaiting);
+    expect(groups.length).toBe(1);
+    expect(groups[0].key).toBe("waiting");
   });
 });

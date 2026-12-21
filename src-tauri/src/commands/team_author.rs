@@ -13,7 +13,8 @@ use crate::commands::team_author_helpers::{
     fetch_my_open_prs_for_local_project, format_reviewer_targets_desc,
     inspect_pr_remote_fallback_for_project, inspect_remote_pr_for_review_request,
     inspect_worktree_push_status_inner, open_pr_cache, open_pr_project_lock, pr_marker_lock,
-    short_sha_label, RerequestTeamReviewResult, OPEN_PR_CACHE_PRUNE_TTL, OPEN_PR_CACHE_TTL,
+    short_sha_label, try_list_my_open_prs_from_poller_cache, RerequestTeamReviewResult,
+    OPEN_PR_CACHE_PRUNE_TTL, OPEN_PR_CACHE_TTL,
 };
 pub use crate::commands::team_author_helpers::WorktreePushStatus;
 use crate::store::team_settings::ReviewModelTier;
@@ -753,6 +754,12 @@ pub async fn list_my_open_prs(
             if cached_at.elapsed() < OPEN_PR_CACHE_TTL {
                 return Ok(items.clone());
             }
+        }
+        drop(guard);
+        if let Some(poller_items) =
+            try_list_my_open_prs_from_poller_cache(&state.team_poller, &project_id).await
+        {
+            return Ok(poller_items);
         }
     }
 

@@ -394,6 +394,11 @@
     opacity 200ms ease;
 }
 
+.zen-dispatch-planet-anchor:hover,
+.zen-dispatch-planet-anchor:focus-within {
+  z-index: 36 !important;
+}
+
 .zen-dispatch-planet-anchor[data-dimmed="true"] {
   opacity: 0.2;
 }
@@ -446,8 +451,12 @@
 .zen-dispatch-hover-action {
   opacity: 0;
   pointer-events: none;
-  transform: translateY(2px);
+  transform: translateY(3px);
   transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.zen-dispatch-hover-action-below {
+  transform: translateY(-3px);
 }
 
 .zen-dispatch-planet-anchor:hover .zen-dispatch-hover-action,

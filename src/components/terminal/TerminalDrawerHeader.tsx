@@ -3,10 +3,12 @@ import {
   ArrowLeft,
   ExternalLink,
   FileDiff,
+  GitPullRequest,
   RefreshCw,
   X,
 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
+import type { TerminalHeaderPrBadge } from "../../utils/worktreeReviewStatus";
 import { useUiStore } from "../../store/useUiStore";
 import { DEFAULT_TERMINAL_FONT_SIZE } from "../../utils/terminalFont";
 import { StatusBadge } from "../shared/StatusBadge";
@@ -15,12 +17,14 @@ interface TerminalDrawerHeaderProps {
   session: EnrichedSession | null;
   attachedAddress: string | null;
   displayName?: string;
+  prBadge?: TerminalHeaderPrBadge | null;
   fallbackTitle?: string;
   fallbackBranch?: string;
   statusText: string;
   rendererMode?: "webgl" | "dom";
   isRadarMode?: boolean;
   isStage1Truncated?: boolean;
+  onPrBadgeClick?: (rect: DOMRect) => void;
   onLoadFullHistory?: () => void;
   onForceRefresh?: () => void;
   onOpenDiff?: () => void;
@@ -32,12 +36,14 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   session,
   attachedAddress,
   displayName,
+  prBadge = null,
   fallbackTitle,
   fallbackBranch,
   statusText,
   rendererMode = "webgl",
   isRadarMode = false,
   isStage1Truncated = false,
+  onPrBadgeClick,
   onLoadFullHistory,
   onForceRefresh,
   onOpenDiff,
@@ -73,6 +79,69 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
             status={session.terminal.status}
             compact
           />
+        )}
+        {prBadge && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPrBadgeClick?.(e.currentTarget.getBoundingClientRect());
+            }}
+            disabled={!onPrBadgeClick}
+            title={prBadge.tooltip}
+            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-mono-code font-extrabold tracking-tight shrink-0 transition-opacity hover:opacity-90 cursor-pointer disabled:cursor-default"
+            style={(() => {
+              const tone = prBadge.reviewStatus?.tone;
+              if (tone === "action") {
+                return {
+                  background: "var(--action-soft)",
+                  border: "1px solid var(--action-border)",
+                  color: "var(--action-fg)",
+                };
+              }
+              if (tone === "run") {
+                return {
+                  background: "var(--run-soft)",
+                  border: "1px solid var(--run-border)",
+                  color: "var(--run-fg)",
+                };
+              }
+              if (tone === "warn") {
+                return {
+                  background: "var(--warn-soft)",
+                  border: "1px solid var(--warn-border)",
+                  color: "var(--warn-fg)",
+                };
+              }
+              if (tone === "ready") {
+                return {
+                  background: "var(--ready-soft)",
+                  border: "1px solid var(--ready-border)",
+                  color: "var(--ready-fg)",
+                };
+              }
+              return {
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
+                color: "var(--accent)",
+              };
+            })()}
+          >
+            <GitPullRequest className="w-3.5 h-3.5 shrink-0" />
+            <span>#{prBadge.prNumber}</span>
+            {prBadge.isAutoReview ? (
+              <span className="text-[9.5px] font-sans font-extrabold uppercase tracking-wider opacity-85">
+                AUTO
+              </span>
+            ) : prBadge.reviewStatus ? (
+              <>
+                <span className="opacity-50">·</span>
+                <span className="text-[10.5px] font-sans font-bold">
+                  {prBadge.reviewStatus.compactChipLabel}
+                </span>
+              </>
+            ) : null}
+          </button>
         )}
         {showProjectPrefix && (
           <>

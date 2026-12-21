@@ -19,7 +19,8 @@ pub use super::inspect::{
     DiffDetail, RepoInspectInfo, WorktreeInfo,
 };
 pub use super::pr_worktree::{
-    build_auto_review_worktree_dir, create_detached_pr_worktree, is_auto_review_worktree_dir,
+    build_auto_review_worktree_dir, create_detached_pr_worktree, ensure_pr_base_ref_best_effort,
+    is_auto_review_worktree_dir,
 };
 
 /// Parse `git worktree list --porcelain` output into raw worktree entries,

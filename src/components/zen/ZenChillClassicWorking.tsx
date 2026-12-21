@@ -36,7 +36,7 @@ interface ZenChillClassicWorkingProps {
   onEditSession?: (session: EnrichedSession) => void;
 }
 
-const INITIAL_VISIBLE_LIMIT = 5;
+export const CHILL_CLASSIC_INITIAL_VISIBLE_LIMIT = 6;
 
 const FILTER_LABELS: Record<ChillWorkingCategory, string> = {
   my_pr: "My PR",
@@ -402,13 +402,13 @@ export const ZenChillClassicWorking = React.memo(function ZenChillClassicWorking
   const totalCount =
     buckets.totalRunningCount + buckets.pendingAutoReviewJobs.length;
   const filteredTotal = filteredWorkingItems.length + filteredPendingJobs.length;
-  const showAll = expanded || filteredTotal <= INITIAL_VISIBLE_LIMIT;
+  const showAll = expanded || filteredTotal <= CHILL_CLASSIC_INITIAL_VISIBLE_LIMIT;
   const visibleWorkingItems = showAll
     ? filteredWorkingItems
-    : filteredWorkingItems.slice(0, INITIAL_VISIBLE_LIMIT);
+    : filteredWorkingItems.slice(0, CHILL_CLASSIC_INITIAL_VISIBLE_LIMIT);
   const remainingSlots = showAll
     ? filteredPendingJobs.length
-    : Math.max(0, INITIAL_VISIBLE_LIMIT - visibleWorkingItems.length);
+    : Math.max(0, CHILL_CLASSIC_INITIAL_VISIBLE_LIMIT - visibleWorkingItems.length);
   const visiblePendingJobs = filteredPendingJobs.slice(0, remainingSlots);
   const hiddenCount =
     filteredTotal - (visibleWorkingItems.length + visiblePendingJobs.length);
@@ -575,7 +575,7 @@ export const ZenChillClassicWorking = React.memo(function ZenChillClassicWorking
           </div>
         ))}
 
-        {filteredTotal > INITIAL_VISIBLE_LIMIT && (
+        {filteredTotal > CHILL_CLASSIC_INITIAL_VISIBLE_LIMIT && (
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}

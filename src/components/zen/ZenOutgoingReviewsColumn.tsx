@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { Plus, Send } from "lucide-react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Plus, Send } from "lucide-react";
 import type {
   MyAuthoredOpenPr,
   ProjectConfig,
@@ -45,6 +45,13 @@ import {
   SlidingPillTabs,
   type SlidingPillOption,
 } from "../shared/SlidingPillTabs";
+import {
+  groupOutgoingReviewsByStage,
+  readOutgoingGroupsCollapsed,
+  writeOutgoingGroupsCollapsed,
+  type OutgoingGroupsCollapsedState,
+  type OutgoingReviewGroupKey,
+} from "../../utils/zenReviews";
 import { ZenOutgoingAllPrsPanel } from "./ZenOutgoingAllPrsPanel";
 import { ZenOutgoingReviewCard } from "./ZenOutgoingReviewCard";
 
@@ -97,11 +104,28 @@ export const ZenOutgoingReviewsColumn = React.memo(
     const [scope, setScope] = useState<OutgoingPrScope>(
       () => sessionOutgoingScope
     );
+    const [collapsedGroups, setCollapsedGroups] =
+      useState<OutgoingGroupsCollapsedState>(() => readOutgoingGroupsCollapsed());
+    const collapsedGroupsRef = useRef(collapsedGroups);
+    collapsedGroupsRef.current = collapsedGroups;
 
     const handleChangeScope = useCallback((next: OutgoingPrScope) => {
       sessionOutgoingScope = next;
       setScope(next);
     }, []);
+
+    const handleToggleGroup = useCallback((key: OutgoingReviewGroupKey) => {
+      const prev = collapsedGroupsRef.current;
+      const next = { ...prev, [key]: !prev[key] };
+      collapsedGroupsRef.current = next;
+      setCollapsedGroups(next);
+      writeOutgoingGroupsCollapsed(next);
+    }, []);
+
+    const groupedReviews = useMemo(
+      () => groupOutgoingReviewsByStage(reviews),
+      [reviews]
+    );
 
     const effectiveAllAuthored = allAuthoredReviews ?? reviews;
     const allOpenPrCount = useMemo(
@@ -538,39 +562,117 @@ export const ZenOutgoingReviewsColumn = React.memo(
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {reviews.map((item) => {
-                const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
-                const workingMatch = findRunningWorkerForPr(runningPrWorkers, {
-                  repoUrl: item.request.repo_url,
-                  prNumber: item.request.pr_number,
-                  headBranch: item.request.head_branch,
-                });
+            <div className="space-y-3">
+              {groupedReviews.map((group) => {
+                const isCollapsed = collapsedGroups[group.key];
+                const toneColor =
+                  group.tone === "action"
+                    ? "var(--action-fg)"
+                    : group.tone === "run"
+                    ? "var(--run-fg)"
+                    : "var(--ready-fg)";
+                const toneSoft =
+                  group.tone === "action"
+                    ? "var(--action-soft)"
+                    : group.tone === "run"
+                    ? "var(--run-soft)"
+                    : "var(--ready-soft)";
+                const toneBorder =
+                  group.tone === "action"
+                    ? "var(--action-border)"
+                    : group.tone === "run"
+                    ? "var(--run-border)"
+                    : "var(--ready-border)";
                 return (
-                  <ZenOutgoingReviewCard
-                    key={item.request.request_id}
-                    item={item}
-                    nowMs={nowMs}
-                    busyKey={
-                      busyKey && busyKey.includes(item.request.request_id)
-                        ? busyKey
-                        : null
-                    }
-                    workingMatch={workingMatch}
-                    onOpenWorkingTerminal={handleOpenWorkingTerminal}
-                    pendingRerequests={
-                      pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
-                    }
-                    forceOfferReviewers={forceOffersByPrKey[prKey]}
-                    onReplaceOrAdd={handleReplaceOrAdd}
-                    onRerequest={handleRerequest}
-                    onRerequestAll={handleRerequestAll}
-                    onCancel={handleCancel}
-                    onDismissCard={handleDismissCard}
-                    onRequestCommentFix={handleRequestCommentFix}
-                    onFollowupPush={handleFollowupPush}
-                    onCancelAutoRerequest={handleCancelAutoRerequest}
-                  />
+                  <div key={group.key} className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGroup(group.key)}
+                      title={group.description}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer"
+                      style={{
+                        background: "var(--card-idle-bg)",
+                        border: "1px solid var(--divider)",
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isCollapsed ? (
+                          <ChevronRight
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                        ) : (
+                          <ChevronDown
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                        )}
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ background: toneColor }}
+                        />
+                        <span
+                          className="text-[11.5px] font-extrabold tracking-tight truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {group.label}
+                        </span>
+                      </div>
+                      <span
+                        className="px-2 py-0.2 rounded-full text-[10.5px] font-mono-code font-bold shrink-0"
+                        style={{
+                          background: toneSoft,
+                          border: `1px solid ${toneBorder}`,
+                          color: toneColor,
+                        }}
+                      >
+                        {group.items.length}
+                      </span>
+                    </button>
+
+                    {!isCollapsed && (
+                      <div className="space-y-2.5">
+                        {group.items.map((item) => {
+                          const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
+                          const workingMatch = findRunningWorkerForPr(
+                            runningPrWorkers,
+                            {
+                              repoUrl: item.request.repo_url,
+                              prNumber: item.request.pr_number,
+                              headBranch: item.request.head_branch,
+                            }
+                          );
+                          return (
+                            <ZenOutgoingReviewCard
+                              key={item.request.request_id}
+                              item={item}
+                              nowMs={nowMs}
+                              busyKey={
+                                busyKey &&
+                                busyKey.includes(item.request.request_id)
+                                  ? busyKey
+                                  : null
+                              }
+                              workingMatch={workingMatch}
+                              onOpenWorkingTerminal={handleOpenWorkingTerminal}
+                              pendingRerequests={
+                                pendingByPrKey[prKey] ?? EMPTY_PENDING_REREQUESTS
+                              }
+                              forceOfferReviewers={forceOffersByPrKey[prKey]}
+                              onReplaceOrAdd={handleReplaceOrAdd}
+                              onRerequest={handleRerequest}
+                              onRerequestAll={handleRerequestAll}
+                              onCancel={handleCancel}
+                              onDismissCard={handleDismissCard}
+                              onRequestCommentFix={handleRequestCommentFix}
+                              onFollowupPush={handleFollowupPush}
+                              onCancelAutoRerequest={handleCancelAutoRerequest}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

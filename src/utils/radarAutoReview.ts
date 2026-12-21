@@ -8,7 +8,7 @@ import { normalizePath } from "../workers/dashboardLogic";
 
 export const AUTO_REVIEW_NEST_ID = "__auto_review__";
 
-const AUTO_REVIEW_WT_BASENAME_RE = /-rev-pr\d+-[a-z0-9]+$/i;
+const AUTO_REVIEW_WT_BASENAME_RE = /-rev-pr(\d+)-[a-z0-9]+$/i;
 
 /**
  * Mirrors Rust `is_auto_review_worktree_dir` (`<repo>-rev-pr<num>-<short_id>`).
@@ -18,6 +18,21 @@ export function isAutoReviewWorktreePath(path: string | null | undefined): boole
   const trimmed = path.replace(/[\\/]+$/, "");
   const base = trimmed.split(/[\\/]/).pop() ?? "";
   return AUTO_REVIEW_WT_BASENAME_RE.test(base);
+}
+
+/**
+ * Extracts PR number from an ephemeral auto-review worktree path (`...-rev-pr<N>-<short_id>`).
+ */
+export function extractAutoReviewPrNumberFromPath(
+  path: string | null | undefined
+): number | null {
+  if (!path) return null;
+  const trimmed = path.replace(/[\\/]+$/, "");
+  const base = trimmed.split(/[\\/]/).pop() ?? "";
+  const match = AUTO_REVIEW_WT_BASENAME_RE.exec(base);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 export interface RadarAutoReviewItem {

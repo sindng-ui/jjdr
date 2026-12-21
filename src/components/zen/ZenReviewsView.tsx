@@ -70,7 +70,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const etagHits = teamSnapshot?.etag_hit_count ?? 0;
   const hasError = teamSnapshot?.state === "error";
   const rateLimitRemaining = teamSnapshot?.rate_limit_remaining ?? null;
-  const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 500;
+  const isRateLimitLow = rateLimitRemaining !== null && rateLimitRemaining < 1000;
 
   const visibleAuthored = useMemo(
     () =>
@@ -333,6 +333,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
                     rateLimitRemaining != null
                       ? ` · API remaining: ${rateLimitRemaining}${
                           rateLimitResetMins ? ` (reset ~${rateLimitResetMins}m)` : ""
+                        }${
+                          isRateLimitLow
+                            ? " · API 잔여량 부족 — 폴링/동시 실행 자동 절약 모드"
+                            : ""
                         }`
                       : ""
                   }`

@@ -10,6 +10,11 @@ import {
   countWorktreeLiveShells,
   getWorktreeLiveSessions,
 } from "../utils/worktreeSessions";
+import { selectWorktreeMatchedOpenPr } from "../utils/worktreePrBadge";
+import {
+  resolveTerminalHeaderPrBadge,
+  selectWorktreeAuthoredReview,
+} from "../utils/worktreeReviewStatus";
 import type { ProjectConfig, WorktreeInfo } from "../types/domain";
 
 interface SelectedWorktreeLookup {
@@ -129,11 +134,88 @@ export function useDrawerWorkspaceSlots() {
 
   const activeWtPath = session?.worktreePath ?? selectedWorktreeInfo?.worktree.path ?? null;
   const activeProjectId = session?.projectId ?? selectedWorktreeInfo?.project.id ?? null;
+  const activeProjectName =
+    session?.projectName ?? selectedWorktreeInfo?.project.name ?? null;
+  const activeBranch =
+    session?.branch ??
+    session?.worktree?.branch ??
+    selectedWorktreeInfo?.worktree.branch ??
+    null;
+  const activeIsMain = Boolean(
+    session?.worktree?.is_main ?? selectedWorktreeInfo?.worktree.is_main
+  );
+  const activeNormWtPath = activeWtPath ? normalizePath(activeWtPath) : null;
 
-  const activeDisplayName = useAppStore((s) => {
-    if (!activeWtPath) return undefined;
-    return s.worktreeMeta[normalizePath(activeWtPath)]?.display_name?.trim() || undefined;
-  });
+  const activeCardMeta = useAppStore((s) =>
+    activeNormWtPath ? s.worktreeMeta[activeNormWtPath] : undefined
+  );
+  const activeDisplayName = activeCardMeta?.display_name?.trim() || undefined;
+  const activeAutoReviewJob = useAppStore((s) =>
+    activeNormWtPath ? s.autoReviewJobsByWorktree[activeNormWtPath] ?? null : null
+  );
+  const activeMatchedOpenPr = useAppStore((s) =>
+    selectWorktreeMatchedOpenPr(
+      activeIsMain,
+      activeProjectId,
+      activeBranch,
+      activeCardMeta,
+      s.myOpenPrs,
+      s.myOpenPrByProjectBranch
+    )
+  );
+  const activeAutoMission = useAppStore((s) =>
+    activeNormWtPath ? s.autoMissionByWorktree[activeNormWtPath] : undefined
+  );
+  const activeProject = useAppStore((s) =>
+    activeProjectId
+      ? s.projects.find((p) => p.id === activeProjectId) ?? null
+      : null
+  );
+  const activeAuthoredReview = useAppStore((s) =>
+    selectWorktreeAuthoredReview(s, {
+      isMain: activeIsMain,
+      isAutoReview: Boolean(activeAutoReviewJob),
+      project: activeProject,
+      branch: activeBranch,
+      prNumber:
+        activeCardMeta?.pr_number ??
+        (activeCardMeta?.pr_badge_hidden
+          ? null
+          : activeMatchedOpenPr?.pr_number ??
+            activeAutoMission?.prNumber ??
+            null),
+      prUrl:
+        activeCardMeta?.pr_url ??
+        activeMatchedOpenPr?.pr_url ??
+        activeAutoMission?.prUrl ??
+        null,
+      expectedRepoUrl: activeMatchedOpenPr?.repo_url ?? null,
+    })
+  );
+
+  const activePrBadge = useMemo(
+    () =>
+      resolveTerminalHeaderPrBadge({
+        isMain: activeIsMain,
+        projectId: activeProjectId,
+        worktreePath: activeWtPath,
+        cardMeta: activeCardMeta,
+        matchedOpenPr: activeMatchedOpenPr,
+        autoReviewJob: activeAutoReviewJob,
+        autoMission: activeAutoMission,
+        authoredReview: activeAuthoredReview,
+      }),
+    [
+      activeIsMain,
+      activeProjectId,
+      activeWtPath,
+      activeCardMeta,
+      activeMatchedOpenPr,
+      activeAutoReviewJob,
+      activeAutoMission,
+      activeAuthoredReview,
+    ]
+  );
 
   const worktreeShellCount = useMemo(() => {
     if (!activeWtPath) return 0;
@@ -152,6 +234,11 @@ export function useDrawerWorkspaceSlots() {
     activeSplitDirection,
     selectedWorktreeInfo,
     activeDisplayName,
+    activePrBadge,
+    activeProjectId,
+    activeProjectName,
+    activeWtPath,
+    activeBranch,
     worktreeShellCount,
   };
 }

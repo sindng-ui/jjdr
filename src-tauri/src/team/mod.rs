@@ -26,6 +26,7 @@ pub mod poller_cache;
 pub mod poller_classifier;
 pub mod poller_discovery;
 pub mod poller_reconcile;
+pub mod pr_context;
 pub mod preflight;
 pub mod rate_limit;
 pub mod recovery;

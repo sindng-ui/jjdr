@@ -108,6 +108,7 @@ pub fn run() {
         github_api,
         team_diagnostics.clone(),
         team_poller.detected_github_id_handle(),
+        team_poller.shared_caches(),
     );
     team_poller.attach_orchestrator_tx(auto_review.event_sender());
     {
@@ -117,6 +118,29 @@ pub fn run() {
                 ar.is_incoming_already_handled(repo, pr, sha, req_ts, tier, force)
             },
         ));
+    }
+    {
+        let hub_for_count = hub.clone();
+        team_poller.set_active_worker_counter(Arc::new(move || {
+            hub_for_count
+                .terminals
+                .try_read()
+                .map(|m| {
+                    m.values()
+                        .filter(|t| {
+                            t.state == "live"
+                                && t.status
+                                    .as_ref()
+                                    .map(|s| {
+                                        s.state.eq_ignore_ascii_case("working")
+                                            || s.state.eq_ignore_ascii_case("running")
+                                    })
+                                    .unwrap_or(false)
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        }));
     }
     let attach = Arc::new(AttachManager::new());
     let file_index = Arc::new(FileIndexStore::new());

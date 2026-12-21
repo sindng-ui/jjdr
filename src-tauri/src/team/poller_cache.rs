@@ -1,14 +1,23 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
-#[cfg(not(test))]
 use tokio::sync::RwLock;
 
 #[cfg(not(test))]
 use crate::team::github_api::EtagFetch;
 use crate::team::github_api::{
-    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, GhRestIssueComment, GhRestReview,
-    GithubApiClient,
+    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, GhRestIssueComment, GhRestPull,
+    GhRestReview, GithubApiClient,
 };
+
+/// Shared read/write cache handles owned by `GithubReviewPoller` and borrowed by
+/// `AutoReviewOrchestrator` without circular `Arc` references.
+#[derive(Clone)]
+pub struct PollerSharedCaches {
+    pub pulls_by_repo: Arc<RwLock<HashMap<String, Vec<GhRestPull>>>>,
+    pub reviews_cache: Arc<RwLock<PrReviewCache>>,
+    pub issue_comments_cache: Arc<RwLock<PrIssueCommentCache>>,
+}
 
 /// Bounded capacity for cached per-PR review/comment lists (synchronized with ETag eviction).
 pub const MAX_CACHED_PR_REVIEWS: usize = 256;
@@ -133,12 +142,12 @@ pub async fn fetch_pr_reviews_with_cache(
     repo_url: &str,
     pr_number: u64,
 ) -> Result<Vec<GhRestReview>, String> {
-    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, true).await
+    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, true, false).await
 }
 
 /// Strict variant that NEVER returns stale cached reviews on transient API/rate-limit errors.
-/// Must be used for cancellation reconciliation and incoming review gating so an error never
-/// masquerades as stale `vec![]`.
+/// Must be used for cancellation reconciliation, launch baseline capture, and incoming review
+/// gating so an error never masquerades as stale `vec![]`.
 #[cfg(not(test))]
 pub async fn fetch_pr_reviews_strict(
     api: &GithubApiClient,
@@ -146,7 +155,76 @@ pub async fn fetch_pr_reviews_strict(
     repo_url: &str,
     pr_number: u64,
 ) -> Result<Vec<GhRestReview>, String> {
-    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, false).await
+    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, false, false).await
+}
+
+/// Authoritative completion-verification variant: bypasses ETag (`use_etag = false`) so
+/// GitHub read-replica 304 lag can never hide a freshly posted review, NEVER falls back to
+/// stale cache on API error, and still refreshes `reviews_cache` on success.
+#[cfg(not(test))]
+pub async fn fetch_pr_reviews_uncached_strict(
+    api: &GithubApiClient,
+    cache: &RwLock<PrReviewCache>,
+    repo_url: &str,
+    pr_number: u64,
+) -> Result<Vec<GhRestReview>, String> {
+    fetch_pr_reviews_with_cache_mode(api, cache, repo_url, pr_number, false, true).await
+}
+
+/// Strict ETag-validated fetch for PR issue comments (`gh pr comment` path).
+/// Returns HTTP 304 (0 quota) when unchanged while immediately refreshing on new comments,
+/// and propagates `Err` on API failure instead of silently returning stale data.
+#[cfg(not(test))]
+pub async fn fetch_pr_issue_comments_strict_etag(
+    api: &GithubApiClient,
+    cache: &RwLock<PrIssueCommentCache>,
+    repo_url: &str,
+    pr_number: u64,
+) -> Result<Vec<GhRestIssueComment>, String> {
+    let key = (repo_url.to_ascii_lowercase(), pr_number);
+    let bypass_etag = {
+        let guard = cache.read().await;
+        guard.len_of(&key).map(|n| n >= 100).unwrap_or(false)
+    };
+    match api
+        .fetch_pr_issue_comments_with_etag(repo_url, pr_number, !bypass_etag)
+        .await?
+    {
+        EtagFetch::Modified(list) => {
+            let evicted = {
+                let mut guard = cache.write().await;
+                guard.insert(key, list.clone())
+            };
+            if !evicted.is_empty() {
+                clear_etags_for_evicted_issue_comments(api, &evicted);
+            }
+            Ok(list)
+        }
+        EtagFetch::NotModified => {
+            if let Some(cached) = cache.write().await.get(&key) {
+                return Ok(cached);
+            }
+            if let Some(url) = pr_issue_comments_endpoint_url(repo_url, pr_number) {
+                api.clear_etag_for_url(&url);
+            }
+            match api
+                .fetch_pr_issue_comments_with_etag(repo_url, pr_number, false)
+                .await?
+            {
+                EtagFetch::Modified(list) => {
+                    let evicted = {
+                        let mut guard = cache.write().await;
+                        guard.insert(key, list.clone())
+                    };
+                    if !evicted.is_empty() {
+                        clear_etags_for_evicted_issue_comments(api, &evicted);
+                    }
+                    Ok(list)
+                }
+                EtagFetch::NotModified => Ok(Vec::new()),
+            }
+        }
+    }
 }
 
 #[cfg(not(test))]
@@ -156,10 +234,11 @@ async fn fetch_pr_reviews_with_cache_mode(
     repo_url: &str,
     pr_number: u64,
     allow_stale_on_error: bool,
+    force_bypass_etag: bool,
 ) -> Result<Vec<GhRestReview>, String> {
     let key = (repo_url.to_ascii_lowercase(), pr_number);
     // Bypass page-1 ETag for large PRs (>= 100 cached reviews) via read lock with 0-clone len_of()
-    let bypass_etag = {
+    let bypass_etag = force_bypass_etag || {
         let guard = cache.read().await;
         guard.len_of(&key).map(|n| n >= 100).unwrap_or(false)
     };
