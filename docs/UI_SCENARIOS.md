@@ -69,9 +69,9 @@
 
 ### `S1-4` 전역 Quick Dispatch 팝오버
 - **진입 트리거**: 상단바/레일 빠른 출동 버튼 클릭
-- **핵심 흐름**: 현재 뷰를 떠나지 않고 프로젝트·워크트리·에이전트를 선택해 즉시 AI 세션 기동(`launch_session`).
-- **연관 핵심 파일**: `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/App.tsx`
-- **성능·UX 불변식**: `React.lazy` 지연 로드, `Escape` 1회로 즉시 닫힘.
+- **핵심 흐름**: 현재 뷰를 떠나지 않고 프로젝트·워크트리·에이전트를 선택해 즉시 AI 세션 기동(`launch_session`). `✨ 새 Worktree 생성` 선택 시 0ms로 팝오버를 즉시 닫고 Radar 해당 프로젝트 최상단에 Optimistic "생성 중..." 카드(`RadarCreatingWorktreeRow`)를 표시하며 백그라운드 생성·AI 출동·자동 재리뷰 예약을 완료.
+- **연관 핵심 파일**: `src/components/layout/GlobalQuickDispatchPopover.tsx`, `src/store/pendingWorktreeCreateStore.ts`, `src/App.tsx`
+- **성능·UX 불변식**: `React.lazy` 지연 로드, `Escape` 1회로 즉시 닫힘, 신규 워크트리 생성 시 팝오버 블로킹 0ms.
 
 ---
 
@@ -89,11 +89,11 @@
 - **연관 핵심 파일**: `src/components/board/RadarProjectDock.tsx`
 - **성능·UX 불변식**: `computedStructureToken` 기반 `WeakMap` 캐시로 280ms 프리뷰 틱에서 O(1) 히트.
 
-### `S2-3` Project Nest / Solo / ROOT 카드 그룹
-- **진입 트리거**: Radar 좌측 네비게이션 패인
-- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시.
-- **연관 핵심 파일**: `src/components/board/RadarProjectNest.tsx`, `src/components/board/RadarBoardView.tsx`
-- **성능·UX 불변식**: 프로젝트별 독립 `React.memo` 격리.
+### `S2-3` Project Nest / Solo / ROOT 카드 그룹 & Optimistic 생성 중 카드
+- **진입 트리거**: Radar 좌측 네비게이션 패인, `+ Worktree` 또는 Quick Dispatch 신규 Worktree 생성
+- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시. 새 Worktree 생성 시 접힌 프로젝트를 자동 펼치고 리스트 최상단에 `RadarCreatingWorktreeRow`를 0ms 즉시 표시해 백엔드 3단계 실시간 진행(`Worktree 생성 중` → `환경 초기화 중` → `AI 실행 중` → `목록 반영 중`)과 경과 초를 안내하며, 완료 시 실제 워크트리 행으로 무깜빡임 교체·실패 시 1.8초 빨간 `생성 실패`(+ `×` 즉시 닫기) 후 축소 퇴장. 헤더에도 `생성 N` 스피너 배지 제공.
+- **연관 핵심 파일**: `src/components/board/RadarProjectNest.tsx`, `src/components/board/RadarCreatingWorktreeRow.tsx`, `src/components/board/RadarBoardView.tsx`, `src/store/pendingWorktreeCreateStore.ts`, `src-tauri/src/commands/worktrees.rs`
+- **성능·UX 불변식**: 프로젝트별 독립 `React.memo` 격리, `pendingWorktreeCreateStore` 프로젝트별 O(1) 구독(유휴 시 0 리렌더·0 리스너), `mainInBackground` 시 1초 타이머 정지, 전역 20건 상한.
 
 ### `S2-4` PR Auto-Review 전용 Nest
 - **진입 트리거**: 진행 중·완료된 팀 자동 PR 리뷰 세션 존재 시 자동 분리 표시
@@ -103,7 +103,7 @@
 
 ### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환 · `#PR` 뱃지 & 리뷰 상태 표시
 - **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경, 카드 왼쪽 `#PR` 뱃지(또는 리뷰 상태 칩) 클릭
-- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장. 팀 모드 활성 시 각 Worktree 행은 `selectWorktreeAuthoredReview` + `resolveWorktreeOutgoingReviewStatus`로 Outgoing PR 리뷰 상태를 `#PR` 뱃지 내부에 결합(`#123 · 수정` / `리뷰중` / `코멘트` / `✓`, `#PR` 접두어 생략 시 단독 미니 칩, `pr_badge_hidden` 존중)해 1줄 공간에서 즉시 판별 가능. 클릭 시 인라인 팝오버(`WorktreePrBadgePopover`) 상단에 리뷰 상태·리뷰어별 1줄 요약 스트립과 함께 PR 번호 수동 입력·프로젝트 오픈 PR 원클릭 선택·GitHub 열기·자동 감지 복원·뱃지 숨김을 제공.
+- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장. 팀 모드 활성 시 각 Worktree 행은 `selectWorktreeAuthoredReview` + `resolveWorktreeOutgoingReviewStatus`로 Outgoing PR 리뷰 상태를 `#PR` 뱃지 내부에 결합(`#123 · 수정` / `리뷰중` / `코멘트` / `✓`, `#PR` 접두어 생략 시 단독 미니 칩, `pr_badge_hidden` 존중)해 1줄 공간에서 즉시 판별 가능하며, `'코멘트'`(`commented`) 색상은 Reviews·터미널 헤더·Zen Dispatch와 동일하게 초록(`ready` / `--ready-fg`)으로 통일. 클릭 시 인라인 팝오버(`WorktreePrBadgePopover`) 상단에 리뷰 상태·리뷰어별 1줄 요약 스트립과 함께 PR 번호 수동 입력·프로젝트 오픈 PR 원클릭 선택·GitHub 열기·자동 감지 복원·뱃지 숨김을 제공.
 - **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/components/board/WorktreePrBadgePopover.tsx`, `src/utils/{worktreePrBadge,worktreeReviewStatus}.ts`, `src/store/prBadgePopoverStore.ts`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
 - **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드. 팝오버 닫힘 시 0-cost·Zero-Blur, `selectWorktreeMatchedOpenPr`·`selectWorktreeAuthoredReview` O(1) 단일 참조 구독(팀 OFF/ROOT/자동리뷰 0-cost).
 
@@ -184,7 +184,7 @@
 - **핵심 흐름**:
   - **차분한 우주 스위치보드 (`cosmos`, 기본)**: Active 프로젝트 1개 중앙 코어 + 겹침 0% 3중 궤도 + 아래로 볼록(∪) 지평선 하단 다른 프로젝트 아크(미니 `#PR` 직행, 300ms 성간 전환) 및 하단 플로팅 검색 독. 각 행성 카드의 호버 액션 바(`⚡`/`AI 깨우기`/편집/Diff/`정리`)는 카드 상단 바깥쪽 투명 호버 브릿지(`bottom-full pb-1.5`, 상단 경계 `layout.y < 18` 시 하단 자동 플립)에 배치되어 카드 이름을 절대 가리지 않음.
   - **포멀 스위치보드 리스트 (`list`, 선택 — 시안 A-P2)**: 좁은 좌측 폭(터미널 65~78% 확대)에 최적화한 **`ResizeObserver` 3-Tier 컨테이너 반응형**(`compact <480px` / `medium 480~719px` / `wide >=720px`) 및 공유 좌측 프로젝트 컬럼 폭 계산(`computeFormalProjectColWidthPx`: wide `184~228px` / medium `148~180px` / compact `118~140px`)으로 긴 프로젝트명 가독성 확보. 상단 `전체` 통합 탭 + 프로젝트별 탭, 인라인 검색(`[data-jjdr-dispatch-search="true"]`)·필터(`전체`/`PR`/`수정`/`AI대기`/`작업중`), 어두운 리세스 트레이 위 **독립 플로팅 섹션 카드 3종**(**리뷰 대응 필요 → 바로 투입 가능 → 빈 슬롯·정리 대기**, 바깥 시맨틱 아이콘 배지 헤더·`정리 가능 N · 빈 슬롯 M` 요약 힌트·전 섹션 접기/펼치기 및 선택 행 자동 펼침). 각 행은 **2축 컬러 분리 A-P2 3열 구조**로 1열 풀하이트 프로젝트 틴트 존(`프로젝트명 + 세로 PR#`, 단일 프로젝트 스코프 시 컴팩트 유형 슬롯 `#PR`/`ROOT`/`BRANCH`/`MERGED`/`EMPTY` 자동 축소), 2열 `14px Bold` 워크트리명·`ROOT`·중복 제거 서브타이틀(`formatFormalRowSubtitle`), 3열 상태 필·상시 1차 CTA(`⚡`/`▶`/`🗑`)·`바로 투입 가능` 고스트 `지시 ↵` + 호버 플로팅 보조 액션(`편집`/`Diff`/`정리`) 제공. `↑/↓` 커서 이동 + `Enter` 터미널 Attach, 노클릭 `0-9`/`#` PR 다이얼러, `전체`/`프로젝트` 스코프 `연속배정(rapidFire)` 지원.
-  - **공통 보존**: 진입 직후 터미널 미자동 오픈, `Esc` 검색 지우기 → 1회 Inbox 복귀, 신규 고용(`ZenHiringStage` → `ZenDispatchSoloReveal` `HIRED!`) 및 0-프로젝트 빈 상태 100% 보존.
+  - **공통 보존**: 이전에 터미널이 열려 있던 경우(`openZenDispatch` 직전 열림 또는 `jjdr.zen_dispatch_cosmos.v1` `drawerOpen: true`) 우주·리스트 모드 진입 및 상호 전환 시 터미널 열림 상태를 유지(초기 복원 시 포커스 비강탈로 `↑/↓`·`0-9/#` PR 다이얼러·`Esc` 보호, `×`/`Ctrl+\``/`Alt+Esc` 명시적 닫기 시 `drawerOpen: false` 저장), `Esc` 검색 지우기 → 1회 Inbox 복귀, 신규 고용(`ZenHiringStage` → `ZenDispatchSoloReveal` `HIRED!`) 및 0-프로젝트 빈 상태 100% 보존. PR `'코멘트'` 색상은 Reviews/Radar와 동일하게 초록(`--ready-fg`)으로 통일.
 - **연관 핵심 파일**: `src/components/zen/{ZenModeTopBar,ZenDispatchView,ZenDispatchFormalStage,ZenDispatchFormalHeader,ZenDispatchFormalRow,ZenDispatchCosmosStage,ZenDispatchCosmosCanvas,ZenDispatchCosmosSvgLayer,ZenDispatchPlanetNode,ZenDispatchHorizonDock,ZenDispatchCosmosBars,ZenDispatchSoloReveal}.tsx`, `src/hooks/{useZenDispatchShortcuts,useZenDispatchDrawerSync,useZenDispatchActions,useZenDispatchMonitor,useZenDispatchCelebration,useCosmosStageMotion}.ts`, `src/utils/{zenDispatchFormal,zenDispatchCosmos,zenDispatchCosmosLayout,zenDispatch,zenSound}.ts`
 - **성능·UX 불변식**: Zero-Blur 전면 준수, 비활성 스테이지 완전 미마운트(`list` 모드 시 우주 `<canvas>`·60fps rAF 0-CPU/0-DOM), `computeDispatchLanesSig` `WeakMap`·`teamEnabled` 조건부 PR/리뷰 구독, 포멀 `ResizeObserver` `contentRect.width` 이산 티어 갱신(0-reflow)·`scrollIntoView({ behavior: "auto" })`, 우주 행성 호버 0-rerender(`ref`)·Active 14개 상한·`:root[data-jjdr-idle="true"]`/`low_power_animations`/`mainInBackground`/`prefers-reduced-motion` 0-CPU 정지, `localStorage`(`jjdr.zen_dispatch_cosmos.v1`) 영속화.
 

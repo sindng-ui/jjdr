@@ -28,6 +28,7 @@ import {
   getWorktreePrBadgeMode,
 } from "../../utils/worktreePrBadge";
 import {
+  getWorktreeReviewTonePalette,
   resolveWorktreeOutgoingReviewStatus,
   selectWorktreeAuthoredReview,
 } from "../../utils/worktreeReviewStatus";
@@ -338,42 +339,18 @@ const WorktreePrBadgePopoverBody = React.memo(
         </div>
 
         {/* Outgoing PR Review Status Summary Strip */}
-        {authoredReview && reviewStatus && (
+        {authoredReview && reviewStatus && (() => {
+          const summaryPalette = getWorktreeReviewTonePalette(reviewStatus.tone);
+          return (
           <div
             className="rounded-xl px-2.5 py-2 space-y-1.5"
             style={{
-              background:
-                reviewStatus.tone === "action"
-                  ? "var(--action-soft)"
-                  : reviewStatus.tone === "run"
-                  ? "var(--run-soft)"
-                  : reviewStatus.tone === "warn"
-                  ? "var(--warn-soft)"
-                  : "var(--ready-soft)",
-              border: `1px solid ${
-                reviewStatus.tone === "action"
-                  ? "var(--action-border)"
-                  : reviewStatus.tone === "run"
-                  ? "var(--run-border)"
-                  : reviewStatus.tone === "warn"
-                  ? "var(--warn-border)"
-                  : "var(--ready-border)"
-              }`,
+              background: summaryPalette.bg,
+              border: `1px solid ${summaryPalette.border}`,
             }}
           >
             <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
-              <span
-                style={{
-                  color:
-                    reviewStatus.tone === "action"
-                      ? "var(--action-fg)"
-                      : reviewStatus.tone === "run"
-                      ? "var(--run-fg)"
-                      : reviewStatus.tone === "warn"
-                      ? "var(--warn-fg)"
-                      : "var(--ready-fg)",
-                }}
-              >
+              <span style={{ color: summaryPalette.fg }}>
                 리뷰 상태 · {reviewStatus.shortLabel}
               </span>
               <span
@@ -400,9 +377,7 @@ const WorktreePrBadgePopoverBody = React.memo(
                     ? "var(--action-fg)"
                     : a.status === "requested"
                     ? "var(--run-fg)"
-                    : a.status === "commented"
-                    ? "var(--warn-fg)"
-                    : a.status === "approved"
+                    : a.status === "commented" || a.status === "approved"
                     ? "var(--ready-fg)"
                     : "var(--text-muted)";
                 return (
@@ -422,7 +397,8 @@ const WorktreePrBadgePopoverBody = React.memo(
               })}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Manual input row */}
         <form onSubmit={handleSubmit} className="flex items-center gap-1.5">

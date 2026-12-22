@@ -11,6 +11,11 @@ import {
 import type { MatrixProjectLane } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import {
+  EMPTY_PENDING_CREATIONS,
+  usePendingWorktreeCreateStore,
+} from "../../store/pendingWorktreeCreateStore";
+import { RadarCreatingWorktreeRow } from "./RadarCreatingWorktreeRow";
 import { RadarWorktreeRow } from "./RadarWorktreeRow";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { usePointerReorder } from "../../hooks/usePointerReorder";
@@ -52,6 +57,12 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
   const rootCardMode = useAppStore(
     (s) => s.settings.root_card_mode ?? "header_chip"
   );
+  const pendingCreations = usePendingWorktreeCreateStore(
+    (s) => s.byProjectId[project.id] ?? EMPTY_PENDING_CREATIONS
+  );
+  const handleDismissPending = useCallback((id: string) => {
+    usePendingWorktreeCreateStore.getState().removeCreation(id);
+  }, []);
 
   const [standbyExpanded, setStandbyExpanded] = useState(false);
 
@@ -256,6 +267,11 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
     return { needsCount: needs, readyCount: ready, runCount: run };
   }, [cells]);
 
+  const creatingCount = useMemo(
+    () => pendingCreations.filter((c) => c.status === "creating").length,
+    [pendingCreations]
+  );
+
   return (
     <section
       data-project-reorder-id={project.id}
@@ -323,8 +339,24 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
           </span>
 
           {/* Calm Pulse Summary */}
-          {(needsCount > 0 || readyCount > 0 || runCount > 0) && (
+          {(needsCount > 0 || readyCount > 0 || runCount > 0 || creatingCount > 0) && (
             <span className="inline-flex items-center gap-1.5 ml-1 font-mono-code text-[11px] font-bold tabular-nums shrink-0">
+              {creatingCount > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-sans text-[10.5px]"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                  title={`Worktree ${creatingCount}건 생성 중`}
+                >
+                  <span
+                    className="jjdr-run-spinner jjdr-run-spinner-xs shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>생성 {creatingCount}</span>
+                </span>
+              )}
               {needsCount > 0 && (
                 <span
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full"
@@ -492,6 +524,44 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       {/* Nested Worktrees with Clean Outliner Indent (terminates at └─ on last row) */}
       {!collapsed && (
         <div className="mt-2 ml-[21px] flex flex-col gap-1.5">
+          {pendingCreations.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              {pendingCreations.map((item, idx) => {
+                const isLast =
+                  idx === pendingCreations.length - 1 &&
+                  visibleCells.length === 0;
+                return (
+                  <div key={item.id} className="relative pl-3.5">
+                    {isLast ? (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
+                        style={{ borderColor: "var(--divider)" }}
+                      />
+                    ) : (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-0 -bottom-1.5 w-0 border-l"
+                          style={{ borderColor: "var(--divider)" }}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
+                          style={{ background: "var(--divider)" }}
+                        />
+                      </>
+                    )}
+                    <RadarCreatingWorktreeRow
+                      item={item}
+                      onDismiss={handleDismissPending}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div ref={listRef} className="flex flex-col gap-1.5">
             {visibleCells.map(({ worktree, sessions }, idx) => {
               const normId = normalizePath(worktree.path);

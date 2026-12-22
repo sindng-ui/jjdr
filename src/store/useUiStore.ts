@@ -395,8 +395,6 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenDispatchProjectId: projectId,
       zenDispatchStep: "browse_worker",
       zenHiredSolo: null,
-      attachedAddress: null,
-      terminalDrawerOpen: false,
     })),
   openZenReviews: () =>
     set((s) => ({

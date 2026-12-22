@@ -7,7 +7,10 @@ import { playZenLeverSfx } from "../utils/zenSound";
 interface UseZenDispatchDrawerSyncParams {
   drawerEngaged: boolean;
   drawerEngagedRef: React.RefObject<boolean>;
+  initialAutoRestoreFocusGuardRef: React.MutableRefObject<boolean>;
   setDrawerEngaged: (next: boolean) => void;
+  onPersistDrawerOpen: (open: boolean) => void;
+  onSyncSelectedProject?: (projectId: string) => void;
   activeCardKeyRef: React.RefObject<string | null>;
   setActiveCardKey: (next: string | null) => void;
   setSelectedWhileRunningKey: (next: string | null) => void;
@@ -43,7 +46,10 @@ interface UseZenDispatchDrawerSyncParams {
 export function useZenDispatchDrawerSync({
   drawerEngaged,
   drawerEngagedRef,
+  initialAutoRestoreFocusGuardRef,
   setDrawerEngaged,
+  onPersistDrawerOpen,
+  onSyncSelectedProject,
   activeCardKeyRef,
   setActiveCardKey,
   setSelectedWhileRunningKey,
@@ -86,9 +92,16 @@ export function useZenDispatchDrawerSync({
       if (wakingCardKeyRef.current && wakingCardKeyRef.current !== node.cardKey) {
         clearPendingWake();
       }
-      if (shouldEngage && !drawerEngagedRef.current) {
-        lastSyncRef.current = null;
-        setDrawerEngaged(true);
+      if (shouldEngage) {
+        initialAutoRestoreFocusGuardRef.current = false;
+        if (!drawerEngagedRef.current) {
+          lastSyncRef.current = null;
+          setDrawerEngaged(true);
+        }
+        onPersistDrawerOpen(true);
+      }
+      if (node.projectId) {
+        onSyncSelectedProject?.(node.projectId);
       }
       if (activeCardKeyRef.current === node.cardKey) {
         if (shouldEngage) {
@@ -124,8 +137,11 @@ export function useZenDispatchDrawerSync({
       animatingRef,
       wakingCardKeyRef,
       drawerEngagedRef,
+      initialAutoRestoreFocusGuardRef,
       activeCardKeyRef,
       setDrawerEngaged,
+      onPersistDrawerOpen,
+      onSyncSelectedProject,
       setActiveCardKey,
       setSelectedWhileRunningKey,
       clearPendingWake,
@@ -135,15 +151,34 @@ export function useZenDispatchDrawerSync({
     ]
   );
 
-  // Sync external drawer close (`×`, `Ctrl+\`, `Alt+Esc`) back to full-width view
+  // Sync external drawer close (`×`, `Ctrl+\`, `Alt+Esc`) back to full-width view.
+  // System closes during hiring / hire-confirm / 0-projects never wipe the user's drawer preference.
   useEffect(() => {
     const wasOpen = prevDrawerOpenRef.current;
     prevDrawerOpenRef.current = terminalDrawerOpen;
-    if (wasOpen && !terminalDrawerOpen && drawerEngagedRef.current && !isSolo) {
+    if (
+      wasOpen &&
+      !terminalDrawerOpen &&
+      drawerEngagedRef.current &&
+      !isSolo &&
+      !zenHiringStateActive &&
+      !isAwaitingHireConfirm &&
+      clustersLength > 0
+    ) {
       lastSyncRef.current = null;
       setDrawerEngaged(false);
+      onPersistDrawerOpen(false);
     }
-  }, [terminalDrawerOpen, isSolo, drawerEngagedRef, setDrawerEngaged]);
+  }, [
+    terminalDrawerOpen,
+    isSolo,
+    zenHiringStateActive,
+    isAwaitingHireConfirm,
+    clustersLength,
+    drawerEngagedRef,
+    setDrawerEngaged,
+    onPersistDrawerOpen,
+  ]);
 
   // Close drawer while hiring, awaiting hire confirmation, or no projects exist
   useEffect(() => {
@@ -188,11 +223,13 @@ export function useZenDispatchDrawerSync({
       const syncKey = `${effectiveWorker.cardKey}::${targetAddr}`;
       if (lastSyncRef.current !== syncKey) {
         lastSyncRef.current = syncKey;
+        const suppressFocus = initialAutoRestoreFocusGuardRef.current;
+        if (suppressFocus) initialAutoRestoreFocusGuardRef.current = false;
         selectCardAndAttach({
           cardKey: effectiveWorker.cardKey,
           address: targetAddr,
           attach: true,
-          focusTerminal: true,
+          focusTerminal: !suppressFocus,
         });
       }
       return;
@@ -202,6 +239,9 @@ export function useZenDispatchDrawerSync({
     const emptySyncKey = `${effectiveWorker.cardKey}::empty`;
     if (lastSyncRef.current !== emptySyncKey) {
       lastSyncRef.current = emptySyncKey;
+      if (initialAutoRestoreFocusGuardRef.current) {
+        initialAutoRestoreFocusGuardRef.current = false;
+      }
       selectCardAndAttach({
         cardKey: effectiveWorker.cardKey,
         address: null,
@@ -218,6 +258,7 @@ export function useZenDispatchDrawerSync({
     dispatchedWorkerPending,
     animatingRef,
     wakingCardKeyRef,
+    initialAutoRestoreFocusGuardRef,
     clearPendingWake,
     selectCardAndAttach,
   ]);
@@ -241,7 +282,9 @@ export function useZenDispatchDrawerSync({
           targetNode.state === "running" ? targetNode.cardKey : null
         );
         lastSyncRef.current = null;
+        initialAutoRestoreFocusGuardRef.current = false;
         setDrawerEngaged(true);
+        onPersistDrawerOpen(true);
         resetTracking(targetNode.worker);
         setActiveCardKey(targetNode.cardKey);
         return;
@@ -275,7 +318,9 @@ export function useZenDispatchDrawerSync({
       activeNode,
       sfxEnabled,
       drawerEngagedRef,
+      initialAutoRestoreFocusGuardRef,
       setDrawerEngaged,
+      onPersistDrawerOpen,
       setSelectedWhileRunningKey,
       setActiveCardKey,
       clearPendingWake,

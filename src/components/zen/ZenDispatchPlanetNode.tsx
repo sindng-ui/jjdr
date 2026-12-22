@@ -34,10 +34,10 @@ export function getCosmosPrTone(
   }
   if (reviewStatus === "commented") {
     return {
-      fg: "var(--warn-fg)",
-      bg: "color-mix(in srgb, var(--warn-fg) 16%, var(--modal-bg))",
-      soft: "color-mix(in srgb, var(--warn-fg) 12%, transparent)",
-      border: "var(--warn-fg)",
+      fg: "var(--ready-fg)",
+      bg: "color-mix(in srgb, var(--ready-fg) 16%, var(--modal-bg))",
+      soft: "color-mix(in srgb, var(--ready-fg) 12%, transparent)",
+      border: "var(--ready-fg)",
       label: `코멘트 ${Math.max(1, actionableCount)}`,
       urgent: false,
     };

@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from "react";
 import { GitBranch, SendHorizontal, Sparkles, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { usePendingWorktreeCreateStore } from "../../store/pendingWorktreeCreateStore";
 import {
   createWorktreeAndLaunch,
   launchSession,
+  listProjectWorktrees,
   sendTerminalKeys,
   sendTerminalText,
 } from "../../services/tauriBridge";
@@ -176,38 +178,133 @@ export const GlobalQuickDispatchPopover = React.memo(
           ? appendHiddenPushPrompt(clean, reviewFixContext.headBranch)
           : clean;
 
+      // Instant 0ms close + optimistic Radar "Creating..." row for new worktree creation
+      if (effectiveWorktreeTarget === NEW_WORKTREE_VALUE) {
+        const slug = clean
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 24);
+        const branchName = `feat/${slug || "task"}-${Date.now()
+          .toString(36)
+          .slice(-4)}`;
+        const snapProjectId = project.id;
+        const snapProjectName = project.name;
+        const snapDefaultBranch = project.default_branch;
+        const snapAgent = project.default_agent || "claude";
+        const parsedAgentArgv = snapAgent.split(/\s+/).filter(Boolean);
+        const snapLaunchArgv = parsedAgentArgv.length > 0 ? parsedAgentArgv : ["claude"];
+        const snapAttachAutoRerequest = shouldAttachAutoRerequest;
+        const snapReviewFixContext = reviewFixContext;
+        const snapSelectedCandidates = selectedCandidates;
+        const snapSelectedHandlesLabel = selectedHandlesLabel;
+
+        const uiNow = useUiStore.getState();
+        if (uiNow.collapsedProjects[snapProjectId]) {
+          uiNow.toggleProjectCollapsed(snapProjectId);
+        }
+        const requestId = usePendingWorktreeCreateStore.getState().startCreation({
+          projectId: snapProjectId,
+          branchName,
+          baseBranch: snapDefaultBranch,
+          agentLabel: snapAgent,
+          prNumber: snapReviewFixContext?.prNumber ?? null,
+        });
+        closeQuickDispatch();
+        uiNow.showToast(
+          `${snapProjectName} 새 Worktree '${branchName}' 생성 시작...`,
+          "info",
+          2600
+        );
+
+        void createWorktreeAndLaunch({
+          project_id: snapProjectId,
+          branch_name: branchName,
+          base_branch: snapDefaultBranch,
+          launch_argv: snapLaunchArgv,
+          initial_prompt: finalPrompt,
+          request_id: requestId,
+        })
+          .then(async (created) => {
+            usePendingWorktreeCreateStore
+              .getState()
+              .updatePhase(requestId, "syncing");
+            const normWt = normalizePath(created.worktree_path);
+            const appStore = useAppStore.getState();
+            appStore.recordLastAgent(normWt, snapLaunchArgv);
+            appStore.recordWorktreePromptMission(normWt, clean);
+
+            const updatedWts = await listProjectWorktrees(snapProjectId).catch(
+              () => null
+            );
+            const latestStore = useAppStore.getState();
+            if (updatedWts) {
+              latestStore.setProjectWorktrees(snapProjectId, updatedWts);
+            }
+            const prevOrder =
+              latestStore.worktreeOrderByProject[snapProjectId] ?? [];
+            const allNormPaths = (
+              updatedWts ?? latestStore.worktreesByProject[snapProjectId] ?? []
+            ).map((w) => normalizePath(w.path));
+            const nextOrder: string[] = [normWt];
+            for (const p of prevOrder) {
+              if (p !== normWt && !nextOrder.includes(p)) nextOrder.push(p);
+            }
+            for (const p of allNormPaths) {
+              if (p !== normWt && !nextOrder.includes(p)) nextOrder.push(p);
+            }
+            latestStore.setProjectWorktreeOrder(snapProjectId, nextOrder);
+            usePendingWorktreeCreateStore.getState().removeCreation(requestId);
+
+            const uiState = useUiStore.getState();
+            if (snapAttachAutoRerequest && snapReviewFixContext) {
+              const nowMs = Date.now();
+              uiState.upsertPendingAutoRerequests(
+                snapSelectedCandidates.map((cand) => ({
+                  id: makeAutoRerequestKey(
+                    snapReviewFixContext.repoUrl,
+                    snapReviewFixContext.prNumber,
+                    cand.reviewerId
+                  ),
+                  repoUrl: snapReviewFixContext.repoUrl,
+                  prNumber: snapReviewFixContext.prNumber,
+                  prUrl: snapReviewFixContext.prUrl,
+                  headBranch: snapReviewFixContext.headBranch,
+                  baseHeadSha: snapReviewFixContext.baseHeadSha,
+                  reviewerId: cand.reviewerId,
+                  modelTier: cand.modelTier,
+                  worktreePath: created.worktree_path,
+                  terminalAddress: created.terminal_address ?? null,
+                  createdAtMs: nowMs,
+                  state: "waiting" as const,
+                }))
+              );
+            }
+            uiState.showToast(
+              snapAttachAutoRerequest && snapReviewFixContext
+                ? `${snapProjectName} 새 Worktree AI 출동 · Push 후 ${snapSelectedHandlesLabel} 자동 재리뷰 예약`
+                : `${snapProjectName} 새 Worktree AI 출동 시작 (백그라운드)`,
+              "success",
+              2600
+            );
+          })
+          .catch((err) => {
+            usePendingWorktreeCreateStore
+              .getState()
+              .failCreation(requestId, String(err));
+            useUiStore
+              .getState()
+              .showToast(`출동 실패: ${String(err)}`, "error", 3200);
+          });
+        return;
+      }
+
       setBusy(true);
       try {
         let dispatchedWorktreePath: string | null = null;
         let dispatchedTerminalAddress: string | null = null;
 
-        if (effectiveWorktreeTarget === NEW_WORKTREE_VALUE) {
-          const slug = clean
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "")
-            .slice(0, 24);
-          const branchName = `feat/${slug || "task"}-${Date.now()
-            .toString(36)
-            .slice(-4)}`;
-
-          const created = await createWorktreeAndLaunch({
-            project_id: project.id,
-            branch_name: branchName,
-            base_branch: project.default_branch,
-            launch_argv: [project.default_agent || "claude"],
-            initial_prompt: finalPrompt,
-          });
-          dispatchedWorktreePath = created.worktree_path;
-          dispatchedTerminalAddress = created.terminal_address ?? null;
-          showToast(
-            shouldAttachAutoRerequest && reviewFixContext
-              ? `${project.name} 새 Worktree AI 출동 · Push 후 ${selectedHandlesLabel} 자동 재리뷰 예약`
-              : `${project.name} 새 Worktree AI 출동 시작 (백그라운드)`,
-            "success",
-            2600
-          );
-        } else if (liveAiSessionInTarget) {
+        if (liveAiSessionInTarget) {
           await sendTerminalText(
             liveAiSessionInTarget.address,
             finalPrompt,

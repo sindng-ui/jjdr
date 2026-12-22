@@ -350,6 +350,7 @@ export interface CreateWorktreePayload {
   initial_prompt?: string;
   session_name?: string;
   autonomous?: boolean;
+  request_id?: string;
 }
 
 export interface CreateWorktreeOutput {

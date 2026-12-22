@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Check, GitBranch, GitBranchPlus, X, Zap } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { usePendingWorktreeCreateStore } from "../../store/pendingWorktreeCreateStore";
 import type { MissionKind } from "../../types/domain";
 import {
   createWorktreeAndLaunch,
@@ -101,6 +102,16 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
 
     // Close modal IMMEDIATELY (0ms) so worktree creation + bootstrap + AI launch run in background
     setProjectId(null);
+    if (uiBefore.collapsedProjects[snapProjectId]) {
+      uiBefore.toggleProjectCollapsed(snapProjectId);
+    }
+    const requestId = usePendingWorktreeCreateStore.getState().startCreation({
+      projectId: snapProjectId,
+      branchName: trimmedBranch,
+      baseBranch: snapBase || currentBranch || undefined,
+      agentLabel: launchArgv?.[0],
+      prNumber: snapPrNumber,
+    });
     if (launchedFromZenDispatch && snapPrompt) {
       // First Task provided -> worker will launch straight into Running -> return to Zen Inbox
       uiBefore.returnToZenInbox();
@@ -122,8 +133,11 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
       launch_argv: launchArgv,
       initial_prompt: snapPrompt,
       autonomous: snapAutonomous,
+      request_id: requestId,
     })
       .then(async (res) => {
+        const pendingStore = usePendingWorktreeCreateStore.getState();
+        pendingStore.updatePhase(requestId, "syncing");
         const normWt = normalizePath(res.worktree_path);
         const appStore = useAppStore.getState();
         if (launchArgv && launchArgv.length > 0) {
@@ -161,6 +175,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
           if (p !== normWt && !nextOrder.includes(p)) nextOrder.push(p);
         }
         latestStore.setProjectWorktreeOrder(snapProjectId, nextOrder);
+        usePendingWorktreeCreateStore.getState().removeCreation(requestId);
 
         const ui = useUiStore.getState();
         ui.showToast(
@@ -191,6 +206,9 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
         }
       })
       .catch((err) => {
+        usePendingWorktreeCreateStore
+          .getState()
+          .failCreation(requestId, String(err));
         const ui = useUiStore.getState();
         ui.setZenHiringState(null);
         ui.showToast(

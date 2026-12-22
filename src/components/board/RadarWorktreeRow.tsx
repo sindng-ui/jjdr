@@ -39,9 +39,9 @@ import {
   selectWorktreeMatchedOpenPr,
 } from "../../utils/worktreePrBadge";
 import {
+  getWorktreeReviewTonePalette,
   resolveWorktreeOutgoingReviewStatus,
   selectWorktreeAuthoredReview,
-  type WorktreeOutgoingReviewSummary,
 } from "../../utils/worktreeReviewStatus";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import {
@@ -60,35 +60,6 @@ interface RadarWorktreeRowProps {
   showProjectBadge?: boolean;
   unreorderable?: boolean;
   autoReviewJob?: AutoReviewJob | null;
-}
-
-function getReviewStatusPalette(tone: WorktreeOutgoingReviewSummary["tone"]) {
-  if (tone === "action") {
-    return {
-      bg: "var(--action-soft)",
-      border: "var(--action-border)",
-      fg: "var(--action-fg)",
-    };
-  }
-  if (tone === "run") {
-    return {
-      bg: "var(--run-soft)",
-      border: "var(--run-border)",
-      fg: "var(--run-fg)",
-    };
-  }
-  if (tone === "warn") {
-    return {
-      bg: "var(--warn-soft)",
-      border: "var(--warn-border)",
-      fg: "var(--warn-fg)",
-    };
-  }
-  return {
-    bg: "var(--ready-soft)",
-    border: "var(--ready-border)",
-    fg: "var(--ready-fg)",
-  };
 }
 
 function renderAutoReviewStatusPill(status: AutoReviewRowStatus) {
@@ -275,7 +246,9 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     matchedOpenPr,
     showProjectBadge,
   });
-  const reviewPalette = reviewStatus ? getReviewStatusPalette(reviewStatus.tone) : null;
+  const reviewPalette = reviewStatus
+    ? getWorktreeReviewTonePalette(reviewStatus.tone)
+    : null;
 
   const handleCleanupOrphanAutoReview = async (
     e: React.MouseEvent<HTMLButtonElement>

@@ -16,10 +16,16 @@ import {
   enrichDispatchWorkersWithPr,
   findCrossProjectWarpMatch,
   getCollapsedProjectClusters,
+  getLastZenDispatchCardKey,
   MAX_VISIBLE_COSMOS_NODES,
   paginateCollapsedProjects,
   pickInitialCosmosProjectId,
+  readStoredDispatchCosmosPrefs,
   scoreCosmosQueryMatch,
+  setLastZenDispatchCardKey,
+  writeStoredDispatchCosmosPrefs,
+  writeStoredDispatchViewMode,
+  ZEN_DISPATCH_COSMOS_PREFS_KEY,
 } from "./zenDispatchCosmos";
 
 function makeProject(id: string, name: string, color = "#7c8cf8"): ProjectConfig {
@@ -712,5 +718,55 @@ describe("zenDispatchCosmos", () => {
     const pinnedLayout = computeCosmosLayout(cluster.nodes, "p1", 2026, bestKey);
     expect(pinnedLayout.visibleNodes.some((n) => n.cardKey === bestKey)).toBe(true);
     expect(pinnedLayout.positions[bestKey!]).toBeDefined();
+  });
+
+  it("persists drawerOpen in ZenDispatchCosmosPrefs across viewMode switches and tracks session lastCardKey", () => {
+    const storeMap = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => storeMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storeMap.set(k, v);
+        },
+      },
+    };
+    try {
+      // Legacy payload without drawerOpen defaults safely to false
+      storeMap.set(
+        ZEN_DISPATCH_COSMOS_PREFS_KEY,
+        JSON.stringify({ lastProjectId: "p1", viewMode: "cosmos" })
+      );
+      expect(readStoredDispatchCosmosPrefs().drawerOpen).toBe(false);
+
+      writeStoredDispatchCosmosPrefs({
+        ...readStoredDispatchCosmosPrefs(),
+        drawerOpen: true,
+        lastProjectId: "p2",
+      });
+      expect(readStoredDispatchCosmosPrefs()).toMatchObject({
+        drawerOpen: true,
+        lastProjectId: "p2",
+        viewMode: "cosmos",
+      });
+
+      // Toggling cosmos <-> list must preserve drawerOpen
+      writeStoredDispatchViewMode("list");
+      expect(readStoredDispatchCosmosPrefs()).toMatchObject({
+        drawerOpen: true,
+        viewMode: "list",
+      });
+
+      setLastZenDispatchCardKey("wt::p2::/repos/b");
+      expect(getLastZenDispatchCardKey()).toBe("wt::p2::/repos/b");
+      setLastZenDispatchCardKey(null);
+      expect(getLastZenDispatchCardKey()).toBeNull();
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window: unknown }).window = prevWindow;
+      }
+    }
   });
 });

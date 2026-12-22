@@ -8,7 +8,10 @@ import {
   X,
 } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
-import type { TerminalHeaderPrBadge } from "../../utils/worktreeReviewStatus";
+import {
+  getWorktreeReviewTonePalette,
+  type TerminalHeaderPrBadge,
+} from "../../utils/worktreeReviewStatus";
 import { useUiStore } from "../../store/useUiStore";
 import { DEFAULT_TERMINAL_FONT_SIZE } from "../../utils/terminalFont";
 import { StatusBadge } from "../shared/StatusBadge";
@@ -91,33 +94,14 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
             title={prBadge.tooltip}
             className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] font-mono-code font-extrabold tracking-tight shrink-0 transition-opacity hover:opacity-90 cursor-pointer disabled:cursor-default"
             style={(() => {
-              const tone = prBadge.reviewStatus?.tone;
-              if (tone === "action") {
+              if (prBadge.reviewStatus) {
+                const palette = getWorktreeReviewTonePalette(
+                  prBadge.reviewStatus.tone
+                );
                 return {
-                  background: "var(--action-soft)",
-                  border: "1px solid var(--action-border)",
-                  color: "var(--action-fg)",
-                };
-              }
-              if (tone === "run") {
-                return {
-                  background: "var(--run-soft)",
-                  border: "1px solid var(--run-border)",
-                  color: "var(--run-fg)",
-                };
-              }
-              if (tone === "warn") {
-                return {
-                  background: "var(--warn-soft)",
-                  border: "1px solid var(--warn-border)",
-                  color: "var(--warn-fg)",
-                };
-              }
-              if (tone === "ready") {
-                return {
-                  background: "var(--ready-soft)",
-                  border: "1px solid var(--ready-border)",
-                  color: "var(--ready-fg)",
+                  background: palette.bg,
+                  border: `1px solid ${palette.border}`,
+                  color: palette.fg,
                 };
               }
               return {

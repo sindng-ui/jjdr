@@ -3,11 +3,11 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-22)**:
-> - `npm run test` (Vitest): **84 files / 428 passed** (`worktreeReviewStatus.test.ts` 3건 · `zenReviews.test.ts` · `zenDispatchFormal.test.ts` 10건 · `zenDispatchCosmos.test.ts` 12건 포함)
-> - `npm run check:perf` (성능 계약 가드레일): **6 files / 46 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (453 entries)
+> - `npm run test` (Vitest): **85 files / 437 passed** (`pendingWorktreeCreateStore.test.ts` 3건 · `worktreeReviewStatus.test.ts` 3건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> - `npm run check:perf` (성능 계약 가드레일): **6 files / 47 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (456 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **322 passed**
+> - `cargo test` (Rust 백엔드): **330 passed**
 
 ---
 
@@ -24,7 +24,7 @@
 | `S1-4` | 전역 Quick Dispatch 팝오버 | `agents.test.ts` | — | — | **Partial** | 팝오버 열기/ESC 닫기/세션 기동 |
 | `S2-1` | Radar 빈 상태 & 필터 0건 | `dashboardLogic.test.ts` | — | `dashboardIncremental.test.ts` | **Full** | 검색 0건 후 `Esc` 복귀 |
 | `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
-| `S2-3` | Project Nest / Solo / ROOT | `dashboardLogic.test.ts`, `useUiStore.test.ts` | — | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기 유지 |
+| `S2-3` | Project Nest / Solo / ROOT & 생성 중 카드 | `dashboardLogic.test.ts`, `useUiStore.test.ts`, `pendingWorktreeCreateStore.test.ts` | `commands::worktrees::tests` | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기, 새 Worktree 0ms 생성 중 카드·3단계 진행·실패 축소 퇴장 |
 | `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `sessionAck.test.ts` | `git::worktree::tests`, `team::jobs::tests` | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, 완료/실패 시 메타 보존·3분 고아 청소·원클릭 `[정리]`·`PR #N (임시 리뷰)` 폴백 타이틀 |
 | `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 리뷰 상태 뱃지 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts`, `worktreeReviewStatus.test.ts` | `store::projects` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR · 수정/리뷰중/코멘트/✓` 콤팩트 상태 통합 & 팝오버 리뷰어 스트립 |
 | `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제 |
@@ -37,7 +37,7 @@
 | `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermImeBridge.test.ts`, `xtermRecovery.test.ts`, `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermInputQueue.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `herdr::attach_mgr`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 한글 IME 단발 엔터/중복 방지 + Codex PasteBurst + 빈 화면 자동 복구 |
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
 | `S5-2` | Zen Inbox Hero Card 결재 | `zenQueue.test.ts`, `zenSimulation.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Enter` 결재 / `Ctrl+N` 스킵 |
-| `S5-3` | Zen Dispatch 1-Screen 스위치보드 (우주 기본 · 포멀 리스트 스위칭 · 고용/PR 배정) | `zenDispatchFormal.test.ts`, `zenDispatchCosmos.test.ts`, `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `workerPersona.test.ts` | — | `performanceContracts.test.ts` | **Full** | 기본 우주 모드 + `ZenModeTopBar` `[우주 \| 리스트]` 1클릭 전환(`localStorage` 영속화), 포멀 리스트 시안 A-P2(플로팅 섹션 카드·1열 프로젝트 틴트 존 `[프로젝트명/세로 PR#]`·단일 스코프 자동 축소·중복 서브타이틀 제거·전 섹션 접기) 3-Tier 좁은 폭 적응(`compact`/`medium`/`wide`), `전체`/프로젝트 탭, `↑/↓`+`Enter`·노클릭 숫자 다이얼러, `연속배정`, `Esc` 1회 Inbox 복귀 |
+| `S5-3` | Zen Dispatch 1-Screen 스위치보드 (우주 기본 · 포멀 리스트 스위칭 · 고용/PR 배정) | `zenDispatchFormal.test.ts`, `zenDispatchCosmos.test.ts`, `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `useUiStore.test.ts`, `workerPersona.test.ts` | — | `performanceContracts.test.ts` | **Full** | 기본 우주 모드 + `ZenModeTopBar` `[우주 \| 리스트]` 1클릭 전환(`localStorage` `viewMode`/`drawerOpen` 영속화·이전 터미널 열림 유지), 포멀 리스트 시안 A-P2 3-Tier 좁은 폭 적응, PR `'코멘트'` 초록 통일, `↑/↓`+`Enter`·노클릭 숫자 다이얼러, `연속배정`, `Esc` 1회 Inbox 복귀 |
 | `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지, 내 PR 수정 중 스피너·1클릭 Peek & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |

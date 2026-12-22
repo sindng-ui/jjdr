@@ -19,6 +19,44 @@ export type WorktreeReviewStatusKind =
 
 export type WorktreeReviewTone = "action" | "run" | "warn" | "ready";
 
+export interface WorktreeReviewTonePalette {
+  bg: string;
+  border: string;
+  fg: string;
+}
+
+/** Shared CSS-variable palette for outgoing PR review tones across Radar, Terminal, and Popover. */
+export function getWorktreeReviewTonePalette(
+  tone: WorktreeReviewTone
+): WorktreeReviewTonePalette {
+  if (tone === "action") {
+    return {
+      bg: "var(--action-soft)",
+      border: "var(--action-border)",
+      fg: "var(--action-fg)",
+    };
+  }
+  if (tone === "run") {
+    return {
+      bg: "var(--run-soft)",
+      border: "var(--run-border)",
+      fg: "var(--run-fg)",
+    };
+  }
+  if (tone === "warn") {
+    return {
+      bg: "var(--warn-soft)",
+      border: "var(--warn-border)",
+      fg: "var(--warn-fg)",
+    };
+  }
+  return {
+    bg: "var(--ready-soft)",
+    border: "var(--ready-border)",
+    fg: "var(--ready-fg)",
+  };
+}
+
 export interface WorktreeOutgoingReviewSummary {
   kind: WorktreeReviewStatusKind;
   shortLabel: string;
@@ -209,7 +247,7 @@ export function resolveWorktreeOutgoingReviewStatus(
       kind: "commented",
       shortLabel: "코멘트",
       compactChipLabel: "코멘트",
-      tone: "warn",
+      tone: "ready",
       tooltip: `리뷰 코멘트 도착 (${detailLine})`,
       pendingCount,
       totalCount,

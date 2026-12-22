@@ -232,7 +232,7 @@ export const ZenDispatchCosmosSvgLayer = React.memo(
                   projectId={c.project.id}
                   cx={curve.x0}
                   cy={curve.y0}
-                  fill={c.hasUrgentReview ? "var(--action-fg)" : "var(--warn-fg)"}
+                  fill={c.hasUrgentReview ? "var(--action-fg)" : "var(--ready-fg)"}
                   registerSignalDot={registerSignalDot}
                 />
               )}

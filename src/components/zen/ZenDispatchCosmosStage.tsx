@@ -561,7 +561,7 @@ export const ZenDispatchCosmosStage = React.memo(
                 수정요청
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full" style={{ background: "var(--warn-fg)" }} />
+                <span className="w-2 h-2 rounded-full" style={{ background: "var(--ready-fg)" }} />
                 코멘트
               </span>
               <span className="inline-flex items-center gap-1">

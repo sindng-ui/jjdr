@@ -36,6 +36,17 @@ export interface ZenDispatchCosmosPrefs {
   seed: number;
   viewMode: ZenDispatchViewMode;
   listScope: ZenDispatchListScope;
+  drawerOpen: boolean;
+}
+
+let lastZenDispatchCardKeyMemory: string | null = null;
+
+export function getLastZenDispatchCardKey(): string | null {
+  return lastZenDispatchCardKeyMemory;
+}
+
+export function setLastZenDispatchCardKey(cardKey: string | null): void {
+  lastZenDispatchCardKeyMemory = cardKey;
 }
 
 export function mulberry32(seed: number): () => number {
@@ -319,6 +330,7 @@ const DEFAULT_COSMOS_PREFS: ZenDispatchCosmosPrefs = {
   seed: 2026,
   viewMode: "cosmos",
   listScope: "all",
+  drawerOpen: false,
 };
 
 function normalizeViewMode(raw: unknown): ZenDispatchViewMode {
@@ -350,6 +362,8 @@ export function readStoredDispatchCosmosPrefs(): ZenDispatchCosmosPrefs {
           : DEFAULT_COSMOS_PREFS.seed,
       viewMode: normalizeViewMode(parsed.viewMode),
       listScope: normalizeListScope(parsed.listScope),
+      drawerOpen:
+        typeof parsed.drawerOpen === "boolean" ? parsed.drawerOpen : false,
     };
   } catch {
     return { ...DEFAULT_COSMOS_PREFS };
@@ -370,6 +384,7 @@ export function writeStoredDispatchCosmosPrefs(
       seed: Number.isFinite(prefs.seed) ? Math.floor(prefs.seed) >>> 0 : 2026,
       viewMode: normalizeViewMode(prefs.viewMode),
       listScope: normalizeListScope(prefs.listScope),
+      drawerOpen: Boolean(prefs.drawerOpen),
     };
     window.localStorage.setItem(
       ZEN_DISPATCH_COSMOS_PREFS_KEY,

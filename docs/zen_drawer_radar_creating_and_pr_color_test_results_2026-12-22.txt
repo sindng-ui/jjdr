@@ -1,0 +1,52 @@
+=== JJDR Verification Results (2026-12-22) ===
+Scope:
+1. Zen -> Dispatch (cosmos / list) terminal drawer open-state persistence + non-stealing auto-restore focus + list<->cosmos project sync
+2. Radar optimistic "Creating..." worktree card (pendingWorktreeCreateStore + Rust 3-stage jjdr:worktree-create-progress + RadarCreatingWorktreeRow + CreateWorktreeModal / GlobalQuickDispatchPopover 0ms close / CompanionQuickDispatchBar)
+3. Unified PR 'commented' status color to green (ready / --ready-fg) across Radar, TerminalDrawerHeader, WorktreePrBadgePopover, and Zen Dispatch (PlanetNode, FormalRow, HorizonDock, CosmosStage legend, CosmosSvgLayer, FormalHeader)
+
+--- Automated Verification ---
+1. npm run test (Vitest): PASS — 85 test files / 437 passed (0 failed)
+   - Added/updated:
+     * src/store/pendingWorktreeCreateStore.test.ts (3 passed)
+     * src/store/useUiStore.test.ts (13 passed)
+     * src/utils/zenDispatchCosmos.test.ts (13 passed)
+     * src/utils/worktreeReviewStatus.test.ts (3 passed)
+2. npm run check:perf: PASS — 6 test files / 47 passed (0 failed)
+   - Zero-Blur contract: PASS
+   - Strict 900-line ceiling (all FE & Rust files): PASS
+     * src/store/useUiStore.ts: 895 lines
+     * src/services/tauriBridge.ts: 899 lines
+     * src/components/zen/ZenDispatchView.tsx: 882 lines
+     * src/components/board/RadarWorktreeRow.tsx: 846 lines
+     * src/components/board/RadarProjectNest.tsx: 629 lines
+     * src/components/board/RadarCreatingWorktreeRow.tsx: 187 lines
+     * src/store/pendingWorktreeCreateStore.ts: 336 lines
+     * src/components/layout/GlobalQuickDispatchPopover.tsx: 769 lines
+     * src-tauri/src/commands/worktrees.rs: 574 lines
+   - Subscription isolation & idle animation pause contracts: PASS
+3. npm run check:map: PASS — 456 mapped entries, all links/paths/size limits OK (frontend_core.md 29.7 KB <= 30 KB)
+4. npm run build (tsc && vite build): PASS — 0 TS errors, built in 18.66s
+5. cargo test --manifest-path src-tauri/Cargo.toml: PASS — 330 passed, 0 failed (includes create_worktree_input_accepts_optional_request_id)
+6. npm run docs:archive: Moved 2 expired (7d) plans to docs/history/:
+   - docs/auto_review_resilience_and_fetch_retry_plan_2026-12-15.md
+   - docs/zen_chill_default_redesign_plan_2026-12-15.md
+
+--- Post-Implementation Performance & Regression Self-Check ---
+- Re-render: RadarProjectNest subscribes O(1) to `byProjectId[project.id] ?? EMPTY_PENDING_CREATIONS`; 0 re-renders when idle or when another project creates a worktree.
+- Memory & Listeners: `pendingWorktreeCreateStore` caps global entries at 20, clears per-id failure timers on dismiss/remove, and attaches/unlistens `jjdr:worktree-create-progress` with ref-count + generation token (0 background listeners when idle).
+- CPU & BG Power Save: `RadarCreatingWorktreeRow` 1s elapsed timer runs only while `status === "creating" && !mainInBackground`; `.jjdr-run-spinner` & `.jjdr-wt-exit`/`.jjdr-wt-new-enter` inherit `:root[data-jjdr-idle="true"]` and `prefers-reduced-motion` pause.
+- Regression: `openZenDispatch` keeps already-open terminal open without clobbering `savedBoardFocus`; initial mount auto-restore uses `focusTerminal: false` so 0-9/# PR dialer, ArrowUp/Down, and Esc remain intact; system closes during hiring/0-projects never overwrite user's `drawerOpen` preference.
+
+
+--- Post-Final-Check Fixes (#1-#4) Addendum ---
+Applied fixes:
+1. RadarCreatingWorktreeRow: pause 1s elapsed timer when Radar is hidden (Keep-Alive / Doc Split / Companion / background) via primitive selector `!mainInBackground && !companionMode && !docTerminalSplitMode && viewMode === "radar"`.
+2. pendingWorktreeCreateStore: made `enforceGlobalCap` pure (returns `{ nextByProjectId, droppedIds }`) and cleared dropped timers outside `set(...)`; added unit test for evicted failed entry timer cleanup.
+3. ZenDispatchView: persisted `prefs.drawerOpen = true` on mount when entering Dispatch with an already-open terminal drawer (`enteredWithOpenDrawerRef`), while keeping explicit user close persistence intact.
+4. GlobalQuickDispatchPopover: passed `prNumber: snapReviewFixContext?.prNumber ?? null` to `startCreation` and split space-separated `default_agent` flags into `launch_argv`.
+
+Fresh verification:
+- npm run test (Vitest): PASS — 85 test files / 438 passed (0 failed; pendingWorktreeCreateStore.test.ts: 4 passed)
+- npm run check:perf: PASS — 6 test files / 47 passed (0 failed; ZenDispatchView.tsx 891 lines, RadarCreatingWorktreeRow.tsx 193 lines, pendingWorktreeCreateStore.ts 348 lines, GlobalQuickDispatchPopover.tsx 771 lines)
+- npm run check:map: PASS — 456 mapped entries
+- npm run build (tsc && vite build): PASS — 0 TS errors, built in 17.70s

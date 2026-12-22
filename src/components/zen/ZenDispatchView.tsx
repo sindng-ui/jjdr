@@ -10,9 +10,11 @@ import type { ZenDispatchWorker } from "../../utils/zenDispatch";
 import {
   enrichDispatchWorkersWithPr,
   findCrossProjectWarpMatch,
+  getLastZenDispatchCardKey,
   passesCosmosFilter,
   pickInitialCosmosProjectId,
   readStoredDispatchCosmosPrefs,
+  setLastZenDispatchCardKey,
   writeStoredDispatchCosmosPrefs,
   type CosmosFilterMode,
   type CosmosWorkerNode,
@@ -118,27 +120,34 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const selectCardAndAttach = useUiStore((s) => s.selectCardAndAttach);
   const closeTerminalDrawer = useUiStore((s) => s.closeTerminalDrawer);
   const requestTerminalFocus = useUiStore((s) => s.requestTerminalFocus);
-  const setCreateWorktreeProjectId = useUiStore(
-    (s) => s.setCreateWorktreeProjectId
-  );
+  const setCreateWorktreeProjectId = useUiStore((s) => s.setCreateWorktreeProjectId);
   const setProjectModalProject = useUiStore((s) => s.setProjectModalProject);
   const showToast = useUiStore((s) => s.showToast);
 
-  const [prefs, setPrefs] = useState<ZenDispatchCosmosPrefs>(() =>
-    readStoredDispatchCosmosPrefs()
-  );
+  const [prefs, setPrefs] = useState<ZenDispatchCosmosPrefs>(readStoredDispatchCosmosPrefs);
   const [filter, setFilter] = useState<CosmosFilterMode>("all");
   const [includeRunning, setIncludeRunning] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeCardKey, setActiveCardKey] = useState<string | null>(null);
-  const [drawerEngaged, setDrawerEngaged] = useState(false);
-  const [selectedWhileRunningKey, setSelectedWhileRunningKey] = useState<
-    string | null
-  >(null);
+  const [activeCardKey, setActiveCardKey] = useState<string | null>(() => {
+    const ui = useUiStore.getState();
+    return (ui.terminalDrawerOpen || ui.attachedAddress) && ui.selectedCardKey
+      ? ui.selectedCardKey
+      : getLastZenDispatchCardKey();
+  });
+  const enteredWithOpenDrawerRef = useRef<boolean | null>(null);
+  if (enteredWithOpenDrawerRef.current === null) {
+    const ui = useUiStore.getState();
+    enteredWithOpenDrawerRef.current = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
+  }
+  const [drawerEngaged, setDrawerEngaged] = useState<boolean>(
+    () => Boolean(enteredWithOpenDrawerRef.current) || prefs.drawerOpen
+  );
+  const [selectedWhileRunningKey, setSelectedWhileRunningKey] = useState<string | null>(null);
 
+  const initialAutoRestoreFocusGuardRef = useRef(drawerEngaged);
   const activeCardKeyRef = useRef<string | null>(null);
   activeCardKeyRef.current = activeCardKey;
-  const drawerEngagedRef = useRef(false);
+  const drawerEngagedRef = useRef(drawerEngaged);
   drawerEngagedRef.current = drawerEngaged;
   const didMountPrefsRef = useRef(false);
   const prefsRef = useRef(prefs);
@@ -168,11 +177,26 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   }, [prefs]);
 
   const updatePrefs = useCallback(
-    (updater: (prev: ZenDispatchCosmosPrefs) => ZenDispatchCosmosPrefs) => {
-      setPrefs(updater);
-    },
+    (updater: (prev: ZenDispatchCosmosPrefs) => ZenDispatchCosmosPrefs) => setPrefs(updater),
     []
   );
+  const handlePersistDrawerOpen = useCallback((open: boolean) => {
+    setPrefs((prev) => (prev.drawerOpen === open ? prev : { ...prev, drawerOpen: open }));
+  }, []);
+  useEffect(() => {
+    if (enteredWithOpenDrawerRef.current && !prefsRef.current.drawerOpen) {
+      handlePersistDrawerOpen(true);
+    }
+  }, [handlePersistDrawerOpen]);
+  const handleSyncSelectedProject = useCallback((projectId: string) => {
+    setPrefs((prev) =>
+      prev.lastProjectId === projectId ? prev : { ...prev, lastProjectId: projectId }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (activeCardKey) setLastZenDispatchCardKey(activeCardKey);
+  }, [activeCardKey]);
 
   useEffect(() => {
     if (step !== "browse_worker" && projects.length > 0 && !zenHiringState) {
@@ -442,11 +466,16 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
     [isSolo, soloWorker, launchingCard, dispatchedWorkerPending]
   );
 
-  const handleBeforeWake = useCallback((cardKey: string) => {
-    setSelectedWhileRunningKey(null);
-    setDrawerEngaged(true);
-    setActiveCardKey(cardKey);
-  }, []);
+  const handleBeforeWake = useCallback(
+    (cardKey: string) => {
+      setSelectedWhileRunningKey(null);
+      initialAutoRestoreFocusGuardRef.current = false;
+      setDrawerEngaged(true);
+      handlePersistDrawerOpen(true);
+      setActiveCardKey(cardKey);
+    },
+    [handlePersistDrawerOpen]
+  );
 
   const {
     wakingCardKey,
@@ -503,7 +532,10 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   } = useZenDispatchDrawerSync({
     drawerEngaged,
     drawerEngagedRef,
+    initialAutoRestoreFocusGuardRef,
     setDrawerEngaged,
+    onPersistDrawerOpen: handlePersistDrawerOpen,
+    onSyncSelectedProject: handleSyncSelectedProject,
     activeCardKeyRef,
     setActiveCardKey,
     setSelectedWhileRunningKey,
@@ -571,7 +603,9 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       );
       if (opts?.engageDrawer === true) {
         resetLastSync();
+        initialAutoRestoreFocusGuardRef.current = false;
         setDrawerEngaged(true);
+        handlePersistDrawerOpen(true);
       }
       resetTracking(nextNode?.worker ?? null);
       setActiveCardKey(nextNode?.cardKey ?? null);
@@ -583,6 +617,7 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
       clearZenHiredSolo,
       setZenDispatchProjectId,
       updatePrefs,
+      handlePersistDrawerOpen,
       resetLastSync,
       resetTracking,
     ]
@@ -717,8 +752,9 @@ export const ZenDispatchView = React.memo(function ZenDispatchView({
   const handleBackFromSolo = useCallback(() => {
     clearZenHiredSolo();
     setDrawerEngaged(false);
+    handlePersistDrawerOpen(false);
     closeTerminalDrawer();
-  }, [clearZenHiredSolo, closeTerminalDrawer]);
+  }, [clearZenHiredSolo, handlePersistDrawerOpen, closeTerminalDrawer]);
 
   useZenDispatchShortcuts({
     hasHiringState: Boolean(zenHiringState),

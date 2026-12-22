@@ -24,6 +24,35 @@ pub struct CreateWorktreeInput {
     pub initial_prompt: Option<String>,
     pub session_name: Option<String>,
     pub autonomous: Option<bool>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeCreateProgressEvent {
+    pub request_id: String,
+    pub project_id: String,
+    pub phase: String,
+}
+
+fn emit_create_progress(
+    app: &AppHandle,
+    request_id: Option<&str>,
+    project_id: &str,
+    phase: &str,
+) {
+    let Some(req_id) = request_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let _ = app.emit_to(
+        "main",
+        "jjdr:worktree-create-progress",
+        WorktreeCreateProgressEvent {
+            request_id: req_id.to_string(),
+            project_id: project_id.to_string(),
+            phase: phase.to_string(),
+        },
+    );
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +123,7 @@ pub async fn list_project_worktrees(
 
 #[tauri::command]
 pub async fn create_worktree_and_launch(
+    app: AppHandle,
     state: State<'_, AppState>,
     input: CreateWorktreeInput,
 ) -> Result<CreateWorktreeOutput, String> {
@@ -103,6 +133,9 @@ pub async fn create_worktree_and_launch(
         .find(|p| p.id == input.project_id)
         .ok_or_else(|| "Project not found".to_string())?;
 
+    let req_id = input.request_id.as_deref();
+    emit_create_progress(&app, req_id, &proj.id, "git_worktree");
+
     let wt_path = create_worktree(
         &proj.repo_path,
         &input.branch_name,
@@ -111,10 +144,21 @@ pub async fn create_worktree_and_launch(
     )
     .await?;
 
+    let has_bootstrap = !proj.bootstrap.copy_files.is_empty()
+        || proj
+            .bootstrap
+            .setup_command
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+    if has_bootstrap {
+        emit_create_progress(&app, req_id, &proj.id, "bootstrap");
+    }
     let bootstrap = run_bootstrap(&proj.repo_path, &wt_path, &proj.bootstrap).await;
 
     let mut terminal_address = None;
     if let Some(raw_argv) = input.launch_argv.filter(|a| !a.is_empty()) {
+        emit_create_progress(&app, req_id, &proj.id, "launching_ai");
         let autonomous = input.autonomous.unwrap_or(true);
         let argv = normalize_agent_argv(raw_argv, input.initial_prompt, autonomous);
 
@@ -507,4 +551,24 @@ pub async fn fetch_worktree_diff(
         .map(|p| p.default_branch)
         .unwrap_or_else(|| "main".into());
     get_worktree_diff(&worktree_path, &default_branch).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_worktree_input_accepts_optional_request_id() {
+        let legacy: CreateWorktreeInput = serde_json::from_str(
+            r#"{"project_id":"p1","branch_name":"feat/test"}"#,
+        )
+        .expect("legacy payload without request_id should deserialize");
+        assert_eq!(legacy.request_id, None);
+
+        let with_id: CreateWorktreeInput = serde_json::from_str(
+            r#"{"project_id":"p1","branch_name":"feat/test","request_id":"wtc-123"}"#,
+        )
+        .expect("payload with request_id should deserialize");
+        assert_eq!(with_id.request_id.as_deref(), Some("wtc-123"));
+    }
 }

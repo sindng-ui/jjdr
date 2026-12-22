@@ -2,9 +2,11 @@ import React, { useMemo, useState } from "react";
 import { GitBranch, Plus, SendHorizontal, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
+import { usePendingWorktreeCreateStore } from "../../store/pendingWorktreeCreateStore";
 import {
   createWorktreeAndLaunch,
   launchSession,
+  listProjectWorktrees,
 } from "../../services/tauriBridge";
 
 const NEW_WORKTREE_VALUE = "__new__";
@@ -75,15 +77,38 @@ export const CompanionQuickDispatchBar = React.memo(
           const branchName = `feat/${slug || "task"}-${Date.now()
             .toString(36)
             .slice(-4)}`;
-
-          await createWorktreeAndLaunch({
-            project_id: project.id,
-            branch_name: branchName,
-            base_branch: project.default_branch,
-            launch_argv: launchArgv,
-            initial_prompt: clean,
+          const requestId = usePendingWorktreeCreateStore.getState().startCreation({
+            projectId: project.id,
+            branchName,
+            baseBranch: project.default_branch,
+            agentLabel: launchArgv[0],
           });
-          showToast(`${project.name} 새 워크트리 AI 출동 시작`, "success", 1600);
+          try {
+            await createWorktreeAndLaunch({
+              project_id: project.id,
+              branch_name: branchName,
+              base_branch: project.default_branch,
+              launch_argv: launchArgv,
+              initial_prompt: clean,
+              request_id: requestId,
+            });
+            usePendingWorktreeCreateStore
+              .getState()
+              .updatePhase(requestId, "syncing");
+            const updatedWts = await listProjectWorktrees(project.id).catch(
+              () => null
+            );
+            if (updatedWts) {
+              useAppStore.getState().setProjectWorktrees(project.id, updatedWts);
+            }
+            usePendingWorktreeCreateStore.getState().removeCreation(requestId);
+            showToast(`${project.name} 새 워크트리 AI 출동 시작`, "success", 1600);
+          } catch (createErr) {
+            usePendingWorktreeCreateStore
+              .getState()
+              .failCreation(requestId, String(createErr));
+            throw createErr;
+          }
         } else {
           const wt = worktrees.find((w) => w.path === effectiveWorktreeTarget);
           if (!wt) return;

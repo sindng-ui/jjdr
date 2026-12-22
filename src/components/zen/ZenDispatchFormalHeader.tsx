@@ -189,7 +189,7 @@ export const ZenDispatchFormalTopBar = React.memo(
                       style={{
                         background: c.hasUrgentReview
                           ? "var(--action-fg)"
-                          : "var(--warn-fg)",
+                          : "var(--ready-fg)",
                       }}
                     />
                   )}

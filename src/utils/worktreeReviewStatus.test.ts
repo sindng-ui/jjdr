@@ -6,6 +6,7 @@ import type {
   ReviewRequestWithAssignments,
 } from "../types/domain";
 import {
+  getWorktreeReviewTonePalette,
   resolveTerminalHeaderPrBadge,
   resolveWorktreeOutgoingReviewStatus,
   selectWorktreeAuthoredReview,
@@ -81,7 +82,15 @@ describe("worktreeReviewStatus", () => {
     );
     expect(commented?.kind).toBe("commented");
     expect(commented?.compactChipLabel).toBe("코멘트");
-    expect(commented?.tone).toBe("warn");
+    expect(commented?.tone).toBe("ready");
+    expect(getWorktreeReviewTonePalette(commented!.tone)).toEqual({
+      bg: "var(--ready-soft)",
+      border: "var(--ready-border)",
+      fg: "var(--ready-fg)",
+    });
+    expect(getWorktreeReviewTonePalette("action").fg).toBe("var(--action-fg)");
+    expect(getWorktreeReviewTonePalette("run").fg).toBe("var(--run-fg)");
+    expect(getWorktreeReviewTonePalette("warn").fg).toBe("var(--warn-fg)");
 
     const approved = resolveWorktreeOutgoingReviewStatus(
       makeReview(14, "feat/e", "github.com/org/jjdr", [

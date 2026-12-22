@@ -314,4 +314,28 @@ describe("useUiStore Zen view transitions", () => {
     expect(notifyCount).toBe(2);
     unsub();
   });
+
+  it("preserves an already-open terminal drawer when entering Zen Dispatch via openZenDispatch", () => {
+    const store = useUiStore.getState();
+    store.setViewMode("zen");
+    store.setSelectedCardKey("wt::p1::/repo/a");
+    store.setAttachedAddress("sess-live-1");
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+    expect(useUiStore.getState().attachedAddress).toBe("sess-live-1");
+
+    store.openZenDispatch();
+    const afterOpen = useUiStore.getState();
+    expect(afterOpen.viewMode).toBe("zen");
+    expect(afterOpen.zenModeTab).toBe("dispatch");
+    expect(afterOpen.terminalDrawerOpen).toBe(true);
+    expect(afterOpen.attachedAddress).toBe("sess-live-1");
+
+    // When drawer was closed before entering Dispatch, it stays closed
+    store.closeTerminalDrawer();
+    store.returnToZenInbox();
+    store.openZenDispatch("p1");
+    const afterClosed = useUiStore.getState();
+    expect(afterClosed.terminalDrawerOpen).toBe(false);
+    expect(afterClosed.attachedAddress).toBeNull();
+  });
 });
