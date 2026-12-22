@@ -45,20 +45,7 @@
 2. **`②`** **`Browse`** 눌러 로컬 Git 저장소 폴더 선택 *(브랜치·이름 자동 인식)*
 3. **`③`** **`Add Project`** 저장 *(리뷰할 레포가 여러 개면 반복 추가)*
 
-<details>
-<summary><strong>💡 로컬 프로젝트 없이 "PR 리뷰만" 가볍게 쓰고 싶다면? (리뷰 전용 모드)</strong></summary>
-
-<br />
-
-로컬 폴더를 등록하지 않아도 **리뷰 전용 모드 (`Review-Only`)**로 전환하면 GitHub 자동 탐색 + 자동 얕은 클론으로 바로 동작합니다.
-
-![리뷰 전용 모드 전환](./assets/guide/08-review-only-mode.png)
-
-1. **`①`** 좌측 하단 `⚙ Settings` → **`General & HUD`** 탭 클릭
-2. **`②`** **`리뷰 전용 모드 (Review-Only)`** 카드 선택
-3. **`③`** **`Save Settings`** 클릭 → 작은 리뷰 전용 창으로 즉시 전환 *(언제든 설정에서 일반 모드 복귀 가능)*
-
-</details>
+> 💡 로컬 프로젝트 등록 없이 **"PR 리뷰만"** 가볍게 쓰고 싶다면 맨 아래 [**보너스: 리뷰 전용 모드 (Review-Only) 가이드**](#-보너스-리뷰-전용-모드-review-only-가이드)를 참고하세요!
 
 ---
 
@@ -248,3 +235,58 @@ PR #{{pr_number}} ({{pr_url}})에 @{{reviewer}}님이 리뷰 코멘트를 등록
 | **`API 잔여량 부족` 경고가 떠요** | `Settings → Team`에서 ETag 폴링 주기를 `120s` 또는 `180s 절약`으로 늘려주세요. *(잔여량 `<1000`이면 자동으로 절약 모드에 들어갑니다)* |
 
 </details>
+
+---
+
+## 🪶 보너스: 리뷰 전용 모드 (`Review-Only`) 가이드
+
+> **이런 팀원에게 추천!**  
+> 이미 다른 IDE/터미널에서 개발 중이라 **`jjdr`은 작은 창으로 띄워 PR 리뷰 요청·수신만 쓰고 싶거나**, **로컬 프로젝트 등록 없이** 리뷰 전용 PC에서 가볍게 돌리고 싶을 때 딱 맞습니다!
+
+### 1. 10초 전환하기
+
+![리뷰 전용 모드 전환](./assets/guide/08-review-only-mode.png)
+
+1. **`①`** 좌측 하단 `⚙ Settings` → **`General & HUD`** 탭 클릭
+2. **`②`** **`리뷰 전용 모드 (Review-Only)`** 카드 선택
+3. **`③`** **`Save Settings`** 클릭 → 작은 콤팩트 창으로 즉시 전환! *(재실행 시에도 유지)*
+
+### 2. 리뷰 전용 화면 & 설정 한눈에 보기
+
+<table>
+  <tr>
+    <th width="50%">메인 콤팩트 화면</th>
+    <th width="50%">인라인 <code>⚙</code> 설정 (<code>연결·레포</code> 탭)</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./assets/guide/09-review-only-dashboard.png" alt="리뷰 전용 모드 메인 화면" width="100%" /></td>
+    <td valign="top"><img src="./assets/guide/10-review-only-settings.png" alt="리뷰 전용 모드 인라인 설정" width="100%" /></td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <ul>
+        <li><strong>① 상단바</strong>: PC 역할(<code>양방향</code>/<code>요청 전용</code>/<code>수신 전용</code>) · <code>자동승인</code> ON · <code>+ 요청</code> · <code>Pin(항상 위)</code> · <code>⚙ 설정</code></li>
+        <li><strong>② 요청한 리뷰</strong>: PR 클릭 → 재요청 · 등급 변경 · <strong><code>코멘트 프롬프트 복사</code></strong>(내 IDE AI에 그대로 붙여넣기!)</li>
+        <li><strong>③ 완료 리뷰</strong>: <code>MD</code>로 내장 뷰어 열람 · <code>확인 &amp; 정리</code> <em>(안 눌러도 10분 후 자동 정리)</em></li>
+        <li><strong>④ <code>&gt;_ 터미널</code></strong>: 클릭하면 옆으로 터미널이 쓱 펼쳐져 진행 상황 확인·승인·답장 가능</li>
+      </ul>
+    </td>
+    <td valign="top">
+      <ul>
+        <li><strong>① <code>모드·외관</code> 탭</strong>: 버튼 1번으로 언제든 <strong><code>일반 모드(Full)로 전환</code></strong> 복귀 가능</li>
+        <li><strong>② 감시 레포 추가 (선택)</strong>: 로컬 폴더 없이도 자동 탐색되며, 자주 쓰는 <code>owner/repo</code>를 넣으면 ETag 304로 더 빨라짐</li>
+        <li><strong>③ 클론 방식 선택</strong>: <strong><code>자동 얕은 클론 (권장)</code></strong>(전체 코드 탐색 · 캐시 자동 관리) vs <strong><code>클론 없이 gh 전용</code></strong>(디스크 0)</li>
+        <li><strong>④ <code>캐시 비우기</code></strong>: 유휴 리뷰 클론 캐시를 1클릭으로 정리</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+### 3. 일반 모드 vs 리뷰 전용 모드 비교
+
+| 구분 | 일반 모드 (`Full`) | 리뷰 전용 모드 (`Review-Only`) |
+| :--- | :--- | :--- |
+| **로컬 프로젝트 등록** | 1개+ 등록 시 등록된 레포만 리뷰 *(속도 빠름)* | **불필요** *(Zero-Project 자동 탐색·얕은 클론)* |
+| **창 크기** | 전체 관제탑 (Radar · Queue · Zen · Reviews) | 작은 세로 Partial 창 *(IDE 옆 상주 · `Pin` 지원)* |
+| **코멘트 반영** | **`[AI 코멘트 반영]`** 클릭 시 로컬 Worktree AI 자동 실행 | **`[코멘트 프롬프트 복사]`** 후 사용 중인 IDE AI에 붙여넣기 |
+
