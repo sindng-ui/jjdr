@@ -1,6 +1,6 @@
 # Frontend Team Auto-Review Map
 
-> [← 전체 지도 (`APP_MAP.md`)](../../APP_MAP.md) · 관련 맵: [Backend Team Auto-Review](backend_team.md) · [Frontend Zen Mode](frontend_zen.md) · [Frontend Modals & Settings](frontend_modals_viewers.md)
+> [← 전체 지도 (`APP_MAP.md`)](../../APP_MAP.md) · 관련 맵: [Backend Team Auto-Review](backend_team.md) · [Frontend Zen Mode](frontend_zen.md) · [Frontend Modals & Settings](frontend_modals_viewers.md) · 가이드: [팀원 3분 퀵스타트](../TEAM_REVIEW_QUICKSTART.md)
 
 GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리티, 리뷰어별 등급 지정 UI, Zen `Reviews` 대시보드 및 풀-폭 리뷰 세부 설정 워크스페이스, Settings 연결 탭을 정의합니다.
 

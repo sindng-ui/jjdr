@@ -1,5 +1,7 @@
 # jjdr 팀 자동 PR 리뷰 가이드 (Team PR Auto-Review Handbook)
 
+> 💡 **처음 세팅하는 팀원이라면?** 최신 캡쳐 + 번호 따라하기 가이드인 **[TEAM_REVIEW_QUICKSTART.md](./TEAM_REVIEW_QUICKSTART.md)**를 먼저 보세요!
+>
 > **대상**: GitHub.com 및 사내 GHE 환경에서 `jjdr`를 사용하는 팀원 누구나 (별도 서버 없이 1분 세팅)  
 > **구조**: `작성자 jjdr` ↔ `GitHub / 사내 GHE (ETag 304 조건부 폴링)` ↔ `리뷰어 jjdr` (릴레이 서버 **0대**, 미변경 폴링 시 Rate Limit 소비 **0**)
 

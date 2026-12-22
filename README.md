@@ -182,7 +182,9 @@ Zen Inbox는 가장 급한 세션 단 1장만 중앙에 띄우고, 작업 중인
     <img src="docs/assets/team_auto_review_flow.svg" alt="jjdr Team Auto-Review Architecture Flow" width="100%" />
   </div>
   <p align="right">
-    <a href="docs/team_auto_review_guide_2026-11-27.md">상세 설정 및 운영 가이드 보기 &rarr;</a>
+    <a href="docs/TEAM_REVIEW_QUICKSTART.md"><strong>팀원 3분 따라하기 퀵스타트 가이드 (캡쳐 포함) &rarr;</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="docs/team_auto_review_guide_2026-11-27.md">상세 운영 핸드북 &rarr;</a>
   </p>
 </details>
 
@@ -302,4 +304,5 @@ npm run check:map      # Architecture map integrity check
 | [APP_MAP.md](APP_MAP.md) | Backend(Rust) · Frontend(React) 도메인별 아키텍처 및 인터페이스 라우팅 허브 |
 | [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md) | 전역 단축키 매트릭스, 18단계 `Escape` 캐스케이드, 포커스·IME·`z-index` 규격 |
 | [PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) | 구독 격리, 유계 메모리, BG 절전, Zero-Blur 성능 아키텍처 및 정량 SLO |
-| [team_auto_review_guide_2026-11-27.md](docs/team_auto_review_guide_2026-11-27.md) | GitHub ETag 팀 자동 PR 리뷰 설정 및 운영 가이드 |
+| [TEAM_REVIEW_QUICKSTART.md](docs/TEAM_REVIEW_QUICKSTART.md) | **팀원 3분 온보딩 퀵스타트 가이드** (실화면 캡쳐 + 번호 따라하기 · 모델명 치트시트 · 주의사항) |
+| [team_auto_review_guide_2026-11-27.md](docs/team_auto_review_guide_2026-11-27.md) | GitHub ETag 팀 자동 PR 리뷰 상세 설정 및 운영 핸드북 |
