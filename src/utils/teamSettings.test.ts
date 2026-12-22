@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeModelTierWarnings,
+  applyTeamReviewRolePatch,
   createDefaultTeamSettings,
   formatAutoReviewCommandPreview,
   formatCsvTokens,
   formatTierSummaryLabel,
+  formatUnattendedAutoReviewSummary,
   getDefaultAutoReviewCliOptions,
   normalizeModelFlagValue,
   normalizeTeamSettings,
   parseCsvTokens,
+  resolveTeamReviewRole,
   splitCliOptionTokens,
   validateTeamSettings,
 } from "./teamSettings";
@@ -207,5 +210,57 @@ describe("teamSettings utilities", () => {
     expect(normalizeTeamSettings({ ack_teardown_mode: "immediate" }).ack_teardown_mode).toBe("immediate");
     expect(normalizeTeamSettings({ ack_teardown_mode: "manual" }).ack_teardown_mode).toBe("manual");
     expect(normalizeTeamSettings({ ack_teardown_mode: "legacy_unknown" }).ack_teardown_mode).toBe("on_ack");
+  });
+
+  it("resolves 3-way review roles, builds cutoff-safe role patches, and formats unattended summary", () => {
+    // Legacy/default settings default to `both` (`track_outgoing_prs: true`)
+    const def = normalizeTeamSettings(undefined);
+    expect(def.track_outgoing_prs).toBe(true);
+    expect(resolveTeamReviewRole(def)).toBe("both");
+
+    expect(
+      resolveTeamReviewRole({ auto_review_paused: true, track_outgoing_prs: true })
+    ).toBe("outgoing_only");
+    expect(
+      resolveTeamReviewRole({ auto_review_paused: false, track_outgoing_prs: false })
+    ).toBe("receiving_only");
+    expect(normalizeTeamSettings({ track_outgoing_prs: false }).track_outgoing_prs).toBe(false);
+
+    // OutgoingOnly -> ReceivingOnly advances enabled_since_ms to now
+    expect(
+      applyTeamReviewRolePatch(
+        "receiving_only",
+        { auto_review_paused: true, enabled_since_ms: 1_000 },
+        9_000
+      )
+    ).toEqual({
+      track_outgoing_prs: false,
+      auto_review_paused: false,
+      enabled_since_ms: 9_000,
+    });
+
+    // Both -> ReceivingOnly preserves existing enabled_since_ms monotonically
+    expect(
+      applyTeamReviewRolePatch(
+        "receiving_only",
+        { auto_review_paused: false, enabled_since_ms: 1_000 },
+        9_000
+      )
+    ).toEqual({
+      track_outgoing_prs: false,
+      auto_review_paused: false,
+      enabled_since_ms: 1_000,
+    });
+
+    // Unattended 1-line summary formatting
+    expect(formatUnattendedAutoReviewSummary(true, "on_ack").line).toBe(
+      "수신 전용 · 자동승인 ON · 완료 10분 자동정리"
+    );
+    expect(formatUnattendedAutoReviewSummary(false, "immediate").line).toBe(
+      "수신 전용 · 자동승인 OFF · 완료 즉시 정리"
+    );
+    expect(formatUnattendedAutoReviewSummary(true, "manual").line).toBe(
+      "수신 전용 · 자동승인 ON · 완료 수동 정리"
+    );
   });
 });

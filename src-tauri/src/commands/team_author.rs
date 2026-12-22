@@ -781,7 +781,7 @@ pub async fn list_authored_team_reviews(
     state: State<'_, AppState>,
 ) -> Result<Vec<ReviewRequestWithAssignments>, String> {
     let team = state.store.get_settings().await.team;
-    if !team.enabled {
+    if !team.enabled || !team.track_outgoing_prs {
         return Ok(Vec::new());
     }
     Ok(state.team_poller.list_authored_reviews().await)
@@ -792,7 +792,7 @@ pub async fn list_my_authored_open_prs(
     state: State<'_, AppState>,
 ) -> Result<Vec<MyAuthoredOpenPr>, String> {
     let team = state.store.get_settings().await.team;
-    if !team.enabled {
+    if !team.enabled || !team.track_outgoing_prs {
         return Ok(Vec::new());
     }
     Ok(state.team_poller.list_my_authored_open_prs().await)

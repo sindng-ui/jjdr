@@ -2,8 +2,6 @@ import React, { useCallback, useMemo, useState } from "react";
 import {
   GitPullRequest,
   Loader2,
-  PauseCircle,
-  PlayCircle,
   PlugZap,
   RefreshCw,
 } from "lucide-react";
@@ -15,16 +13,20 @@ import {
   testGithubAutoReviewConnection,
 } from "../../../services/tauriBridge";
 import {
+  applyTeamReviewRolePatch,
   normalizeTeamSettings,
   POLL_INTERVAL_PRESETS,
+  resolveTeamReviewRole,
 } from "../../../utils/teamSettings";
 import type {
   AppSettings,
   GithubTestResult,
   TeamOrchestrationSettings,
+  TeamReviewRole,
 } from "../../../types/domain";
 import { TeamReviewSettingsBridgeCard } from "./TeamReviewSettingsBridgeCard";
 import { GithubPreflightResultBox } from "../../team/GithubPreflightResultBox";
+import { TeamReviewRoleControl } from "../../team/TeamReviewRoleControl";
 
 interface TeamOrchestrationSettingsTabProps {
   draft: AppSettings;
@@ -121,6 +123,24 @@ export const TeamOrchestrationSettingsTab = React.memo(
         setDetectingId(false);
       }
     };
+
+    const reviewRole = resolveTeamReviewRole(team);
+
+    const handleSelectRole = useCallback(
+      (nextRole: TeamReviewRole) => {
+        onChangeDraft((prev) => {
+          const cur = normalizeTeamSettings(prev.team);
+          return {
+            ...prev,
+            team: {
+              ...cur,
+              ...applyTeamReviewRolePatch(nextRole, cur, Date.now()),
+            },
+          };
+        });
+      },
+      [onChangeDraft]
+    );
 
     const statusState = snapshot?.state ?? (team.enabled ? "active" : "disabled");
     const statusBadgeColor =
@@ -365,42 +385,29 @@ export const TeamOrchestrationSettingsTab = React.memo(
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <span
-              className="text-[11px]"
-              style={{ color: "var(--text-muted)" }}
-            >
-              활성화 또는 Receiving ON 전환 시점 이후 `jjdr`로 요청받은 PR만 자동 리뷰합니다 (기존·수동 지정 PR 자동 제외 · Fork upstream 자동 감지).
-            </span>
-
-            <button
-              type="button"
-              onClick={() =>
-                patchTeam({ auto_review_paused: !team.auto_review_paused })
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer shrink-0"
-              style={{
-                background: team.auto_review_paused
-                  ? "var(--warn-soft)"
-                  : "var(--ready-soft)",
-                color: team.auto_review_paused
-                  ? "var(--warn-fg)"
-                  : "var(--ready-fg)",
-                border: "1px solid var(--pill-border)",
-              }}
-            >
-              {team.auto_review_paused ? (
-                <>
-                  <PauseCircle className="w-3.5 h-3.5" />
-                  Receiving OFF (요청 전용)
-                </>
-              ) : (
-                <>
-                  <PlayCircle className="w-3.5 h-3.5" />
-                  Receiving ON (수신 중)
-                </>
-              )}
-            </button>
+          <div
+            className="space-y-2 pt-2"
+            style={{ borderTop: "1px solid var(--divider)" }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-bold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                이 PC의 리뷰 역할 (2대 PC 분리 운용 지원)
+              </span>
+              <span
+                className="text-[10.5px]"
+                style={{ color: "var(--text-muted)" }}
+              >
+                활성화 또는 수신 전환 시점 이후 `jjdr` 요청 PR만 자동 리뷰합니다.
+              </span>
+            </div>
+            <TeamReviewRoleControl
+              variant="cards"
+              role={reviewRole}
+              onSelectRole={handleSelectRole}
+            />
           </div>
 
           {testResult && (

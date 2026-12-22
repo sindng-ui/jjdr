@@ -283,6 +283,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
       github_host_override: draftTeam.github_host_override,
       github_id_override: draftTeam.github_id_override,
       auto_review_paused: draftTeam.auto_review_paused,
+      track_outgoing_prs: draftTeam.track_outgoing_prs,
       poll_interval_secs: draftTeam.poll_interval_secs,
     };
     const validationErr = validateTeamSettings(mergedTeam);

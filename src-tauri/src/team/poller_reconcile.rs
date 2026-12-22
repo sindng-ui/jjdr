@@ -37,6 +37,10 @@ use crate::team::poller_cache::{
 #[cfg(not(test))]
 use crate::team::poller_classifier::should_cancel_dropped_incoming_review;
 use crate::team::poller_discovery::normalize_watched_repo_entries;
+#[cfg(not(test))]
+use crate::team::rate_limit::{
+    adjust_poll_interval_for_graphql_pressure, compute_adaptive_poll_interval_with_load_secs,
+};
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
 };
@@ -148,6 +152,14 @@ impl GithubReviewPoller {
         }
         #[cfg(test)]
         let _ = (repo_url, pr_number);
+    }
+
+    /// Clear discovered repo cache so role switches (`both` / `outgoing_only` / `receiving_only`)
+    /// immediately reflect the new Search API query scope without stale repos.
+    pub fn clear_discovery_cache(&self) {
+        if let Ok(mut d) = self.discovery.lock() {
+            d.clear();
+        }
     }
 
     /// Reset sub-resource and discovery cooldowns for an explicit user-triggered `[Sync]`
@@ -362,7 +374,70 @@ impl GithubReviewPoller {
 }
 
 #[cfg(not(test))]
+pub(crate) fn build_repo_to_project_ids(
+    scanned: &[crate::team::remotes::ProjectRemotes],
+    projects: &[crate::store::projects::ProjectConfig],
+) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for item in scanned {
+        let item_path = item.repo_path.to_string_lossy();
+        let matched_pids: Vec<String> = projects
+            .iter()
+            .filter(|p| p.repo_path.eq_ignore_ascii_case(item_path.as_ref()))
+            .map(|p| p.id.clone())
+            .collect();
+        for r in &item.remotes {
+            let key = r.normalized_url.to_ascii_lowercase();
+            let list = map.entry(key).or_default();
+            for pid in &matched_pids {
+                if !list.contains(pid) {
+                    list.push(pid.clone());
+                }
+            }
+        }
+    }
+    map
+}
+
+#[cfg(not(test))]
 impl GithubReviewPoller {
+    /// Immediately clear in-memory Outgoing PR tracking state and emit empty snapshots to the UI
+    /// when switching to Receiving-Only mode (`track_outgoing_prs = false`).
+    pub async fn clear_outgoing_state(&self, app: &AppHandle) {
+        let had_authored = {
+            let mut guard = self.authored_reviews.write().await;
+            let non_empty = !guard.is_empty();
+            guard.clear();
+            non_empty
+        };
+        if had_authored {
+            let empty: Vec<crate::team::types::ReviewRequestWithAssignments> = Vec::new();
+            let _ = app.emit_to("main", "jjdr:team-authored-changed", &empty);
+        }
+        let had_my_open = {
+            let mut guard = self.my_open_prs.write().await;
+            let non_empty = !guard.is_empty();
+            guard.clear();
+            non_empty
+        };
+        if had_my_open {
+            let empty: Vec<crate::team::types::MyAuthoredOpenPr> = Vec::new();
+            let _ = app.emit_to("main", "jjdr:team-my-open-prs-changed", &empty);
+        }
+        self.needs_fg_authored_reconcile
+            .store(false, Ordering::Release);
+        self.recent_optimistic_authored.write().await.clear();
+        if let Ok(mut g) = self.last_outgoing_sub_check.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.last_missing_reconcile.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.last_authored_force_refresh.lock() {
+            g.clear();
+        }
+    }
+
     pub(crate) fn seed_repo_baseline_if_needed(
         &self,
         repo_url: &str,
@@ -557,6 +632,31 @@ impl GithubReviewPoller {
     async fn update_snapshot_state_emit(&self, app: &AppHandle) {
         let snap = self.snapshot().await;
         let _ = app.emit_to("main", "jjdr:team-state-changed", snap);
+    }
+
+    pub(crate) fn compute_next_poll_interval_secs(&self, base_interval: u32, in_bg: bool) -> u32 {
+        let active_workers = self
+            .active_worker_counter
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .map(|f| f())
+            .unwrap_or(0);
+        let rl = self.api.rate_limit_info();
+        let rest_interval = compute_adaptive_poll_interval_with_load_secs(
+            base_interval as u64,
+            in_bg,
+            rl.remaining,
+            rl.reset_ms,
+            self.api.blocked_until_ms(),
+            self.api.estimated_server_now_ms(),
+            active_workers,
+        );
+        adjust_poll_interval_for_graphql_pressure(
+            rest_interval,
+            rl.graphql_remaining,
+            self.api.is_graphql_rate_limited_now().is_some(),
+        ) as u32
     }
 
     /// Re-verify authored PRs absent from page 1 (top 100 open PRs) or restored from

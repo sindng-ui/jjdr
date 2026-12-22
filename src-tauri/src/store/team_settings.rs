@@ -55,6 +55,14 @@ impl ReviewModelTier {
     }
 }
 
+/// Effective PC direction role for GitHub auto-review orchestration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeamReviewRole {
+    Both,
+    OutgoingOnly,
+    ReceivingOnly,
+}
+
 /// Independent `(agent, model, cli_options)` configuration for one auto-review model tier.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReviewModelTierConfig {
@@ -89,6 +97,11 @@ pub struct TeamOrchestrationSettings {
     /// Local Receiving OFF toggle (stops tracking & starting new incoming auto-reviews while keeping Outgoing Requests & Reviews tab active).
     #[serde(default)]
     pub auto_review_paused: bool,
+    /// Whether this PC tracks my own authored/requested PRs (Outgoing) and triggers comment alerts.
+    /// Set to `false` on a dedicated auto-review PC ("Receiving Only") to eliminate duplicate popups
+    /// and cut GitHub API usage (`author:@me` search + authored PR subresource polling).
+    #[serde(default = "default_track_outgoing_prs")]
+    pub track_outgoing_prs: bool,
 
     /// GitHub ETag polling interval in seconds (default 60s, clamped 30..=300s).
     #[serde(default = "default_poll_interval_secs")]
@@ -167,6 +180,8 @@ struct TeamOrchestrationSettingsRaw {
     github_id_override: String,
     #[serde(default)]
     auto_review_paused: bool,
+    #[serde(default = "default_track_outgoing_prs")]
+    track_outgoing_prs: bool,
     #[serde(default = "default_poll_interval_secs")]
     poll_interval_secs: u32,
     #[serde(default)]
@@ -267,6 +282,7 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             github_host_override: raw.github_host_override,
             github_id_override: raw.github_id_override,
             auto_review_paused: raw.auto_review_paused,
+            track_outgoing_prs: raw.track_outgoing_prs,
             poll_interval_secs: raw.poll_interval_secs,
             enabled_since_ms: raw.enabled_since_ms,
             model_tier_high,
@@ -291,6 +307,9 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
     }
 }
 
+fn default_track_outgoing_prs() -> bool {
+    true
+}
 fn default_poll_interval_secs() -> u32 {
     DEFAULT_POLL_INTERVAL_SECS
 }
@@ -346,6 +365,7 @@ impl Default for TeamOrchestrationSettings {
             github_host_override: String::new(),
             github_id_override: String::new(),
             auto_review_paused: false,
+            track_outgoing_prs: default_track_outgoing_prs(),
             poll_interval_secs: default_poll_interval_secs(),
             enabled_since_ms: None,
             model_tier_high: ReviewModelTierConfig::default(),
@@ -382,6 +402,20 @@ impl TeamOrchestrationSettings {
             ReviewModelTier::Medium => &self.model_tier_medium,
             ReviewModelTier::Low => &self.model_tier_low,
         }
+    }
+
+    pub fn review_role(&self) -> TeamReviewRole {
+        if !self.track_outgoing_prs && !self.auto_review_paused {
+            TeamReviewRole::ReceivingOnly
+        } else if self.auto_review_paused {
+            TeamReviewRole::OutgoingOnly
+        } else {
+            TeamReviewRole::Both
+        }
+    }
+
+    pub fn is_receiving_only(&self) -> bool {
+        self.review_role() == TeamReviewRole::ReceivingOnly
     }
 }
 
@@ -557,5 +591,43 @@ mod tests {
         assert_eq!(normalize_ack_teardown_mode("MANUAL"), "manual");
         assert_eq!(normalize_ack_teardown_mode("unknown"), "on_ack");
         assert_eq!(normalize_ack_teardown_mode(""), "on_ack");
+    }
+
+    #[test]
+    fn resolves_3way_review_role_and_preserves_legacy_track_outgoing_default() {
+        let legacy: TeamOrchestrationSettings =
+            serde_json::from_str(r#"{"enabled": true}"#).expect("parse legacy json");
+        assert!(legacy.track_outgoing_prs);
+        assert!(!legacy.auto_review_paused);
+        assert_eq!(legacy.review_role(), TeamReviewRole::Both);
+        assert!(!legacy.is_receiving_only());
+
+        let receiving_only: TeamOrchestrationSettings = serde_json::from_str(
+            r#"{"enabled": true, "track_outgoing_prs": false, "auto_review_paused": false}"#,
+        )
+        .expect("parse receiving_only json");
+        assert!(!receiving_only.track_outgoing_prs);
+        assert_eq!(receiving_only.review_role(), TeamReviewRole::ReceivingOnly);
+        assert!(receiving_only.is_receiving_only());
+
+        let mut outgoing_only = legacy.clone();
+        outgoing_only.auto_review_paused = true;
+        assert_eq!(outgoing_only.review_role(), TeamReviewRole::OutgoingOnly);
+
+        // Both -> ReceivingOnly keeps monotonic cutoff without resetting
+        let mut both_with_cutoff = legacy;
+        both_with_cutoff.enabled_since_ms = Some(5_000);
+        let mut next_recv = both_with_cutoff.clone();
+        next_recv.track_outgoing_prs = false;
+        apply_receiving_cutoff_transition(&both_with_cutoff, &mut next_recv, 9_000);
+        assert_eq!(next_recv.enabled_since_ms, Some(5_000));
+
+        // OutgoingOnly -> ReceivingOnly advances cutoff so pre-existing PRs do not flood
+        outgoing_only.enabled_since_ms = Some(5_000);
+        let mut from_out_to_recv = outgoing_only.clone();
+        from_out_to_recv.auto_review_paused = false;
+        from_out_to_recv.track_outgoing_prs = false;
+        apply_receiving_cutoff_transition(&outgoing_only, &mut from_out_to_recv, 12_000);
+        assert_eq!(from_out_to_recv.enabled_since_ms, Some(12_000));
     }
 }

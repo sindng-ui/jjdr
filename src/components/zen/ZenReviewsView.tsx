@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   GitPullRequest,
-  Pause,
-  Play,
   Plus,
   RefreshCw,
   Settings,
   X,
 } from "lucide-react";
+import type { TeamReviewRole } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
@@ -19,7 +18,10 @@ import {
 } from "../../services/tauriBridge";
 import {
   analyzeModelTierWarnings,
+  applyTeamReviewRolePatch,
   normalizeTeamSettings,
+  resolveTeamReviewRole,
+  TEAM_REVIEW_ROLE_META,
 } from "../../utils/teamSettings";
 import {
   partitionIncomingAutoReviews,
@@ -32,6 +34,7 @@ import { formatElapsed } from "../../utils/format";
 import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
 import { ZenIncomingReviewsColumn } from "./ZenIncomingReviewsColumn";
 import { ZenReviewSettingsWorkspace } from "./settings/ZenReviewSettingsWorkspace";
+import { TeamReviewRoleControl } from "../team/TeamReviewRoleControl";
 
 const AUTO_REFRESH_COOLDOWN_MS = 30_000;
 let lastAutoRefreshMs = 0;
@@ -63,7 +66,9 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     });
   }, []);
 
-  const isPaused = teamSettings?.auto_review_paused ?? false;
+  const reviewRole = resolveTeamReviewRole(teamSettings);
+  const isPaused = reviewRole === "outgoing_only";
+  const isReceivingOnly = reviewRole === "receiving_only";
   const pollIntervalSecs =
     teamSnapshot?.poll_interval_secs ?? teamSettings?.poll_interval_secs ?? 60;
   const watchedCount = teamSnapshot?.watched_repos.length ?? 0;
@@ -92,8 +97,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
   const nowMs = useRelativeTimeTick(
     teamEnabled &&
       !zenReviewSettingsOpen &&
-      (sortedOutgoing.length > 0 ||
-        myOpenPrs.length > 0 ||
+      ((!isReceivingOnly && (sortedOutgoing.length > 0 || myOpenPrs.length > 0)) ||
         autoReviewJobs.length > 0)
   );
   const effectiveNowMs = nowMs || Date.now();
@@ -118,9 +122,14 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       // Preserve ETags on manual & auto Sync so unchanged repos return HTTP 304 (0 rate limit cost)
       const snap = await pollGithubReviewsNow(false).catch(() => null);
       if (snap) app.setTeamSnapshot(snap);
+      const roleNow = resolveTeamReviewRole(app.settings.team);
       const [authored, myPrs, jobs] = await Promise.all([
-        listAuthoredTeamReviews().catch(() => null),
-        listMyAuthoredOpenPrs().catch(() => null),
+        roleNow === "receiving_only"
+          ? Promise.resolve(null)
+          : listAuthoredTeamReviews().catch(() => null),
+        roleNow === "receiving_only"
+          ? Promise.resolve(null)
+          : listMyAuthoredOpenPrs().catch(() => null),
         listAutoReviewJobs().catch(() => null),
       ]);
       if (authored) app.setAuthoredReviews(authored);
@@ -141,37 +150,33 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
     useUiStore.getState().setManualReviewModalOpen(true);
   }, []);
 
-  const handleTogglePause = useCallback(async () => {
-    const app = useAppStore.getState();
-    const ui = useUiStore.getState();
-    const prevSettings = app.settings;
-    const normalized = normalizeTeamSettings(prevSettings.team);
-    const nextPaused = !normalized.auto_review_paused;
-    const nextSettings = {
-      ...prevSettings,
-      team: {
-        ...normalized,
-        auto_review_paused: nextPaused,
-        enabled_since_ms: nextPaused
-          ? normalized.enabled_since_ms ?? null
-          : Date.now(),
-      },
-    };
-    app.setSettings(nextSettings);
-    try {
-      const saved = await saveSettings(nextSettings);
-      app.setSettings(saved);
-      ui.showToast(
-        nextPaused
-          ? "자동 리뷰 수신 꺼짐 (Receiving OFF · 리뷰 요청만 사용)"
-          : "자동 리뷰 수신 켜짐 (Receiving ON · 지금부터 새 요청만 수신)",
-        "info",
-        2200
-      );
-    } catch (err) {
-      app.setSettings(prevSettings);
-      ui.showToast(`설정 저장 실패: ${String(err)}`, "error");
-    }
+  const handleSelectRole = useCallback((nextRole: TeamReviewRole) => {
+    void (async () => {
+      const app = useAppStore.getState();
+      const ui = useUiStore.getState();
+      const prevSettings = app.settings;
+      const normalized = normalizeTeamSettings(prevSettings.team);
+      if (resolveTeamReviewRole(normalized) === nextRole) return;
+      const nextSettings = {
+        ...prevSettings,
+        team: {
+          ...normalized,
+          ...applyTeamReviewRolePatch(nextRole, normalized, Date.now()),
+        },
+      };
+      app.setSettings(nextSettings);
+      if (nextRole === "receiving_only") {
+        ui.clearReviewCommentAlerts();
+      }
+      try {
+        const saved = await saveSettings(nextSettings);
+        app.setSettings(saved);
+        ui.showToast(TEAM_REVIEW_ROLE_META[nextRole].toastMessage, "info", 2200);
+      } catch (err) {
+        app.setSettings(prevSettings);
+        ui.showToast(`설정 저장 실패: ${String(err)}`, "error");
+      }
+    })();
   }, []);
 
   const hasTierWarning = useMemo(() => {
@@ -288,15 +293,17 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         }}
       >
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => useUiStore.getState().setManualReviewModalOpen(true)}
-            title="내 오픈 PR 목록 또는 PR 번호로 GitHub 리뷰어 지정 및 리뷰 요청"
-            className="jjdr-primary-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Request Review</span>
-          </button>
+          {!isReceivingOnly && (
+            <button
+              type="button"
+              onClick={() => useUiStore.getState().setManualReviewModalOpen(true)}
+              title="내 오픈 PR 목록 또는 PR 번호로 GitHub 리뷰어 지정 및 리뷰 요청"
+              className="jjdr-primary-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Request Review</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -349,6 +356,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
                   ? "var(--action-fg)"
                   : isPaused || isRateLimitLow
                   ? "var(--warn-fg)"
+                  : isReceivingOnly
+                  ? "var(--accent)"
                   : "var(--ready-fg)",
               }}
             />
@@ -363,6 +372,8 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
                 ? `API 잔여 ${rateLimitRemaining}${rateLimitResetMins ? ` (${rateLimitResetMins}분 후 초기화)` : ""}`
                 : isPaused
                 ? `GitHub ETag ${pollIntervalSecs}s · Outgoing only`
+                : isReceivingOnly
+                ? `GitHub ETag ${pollIntervalSecs}s · Receiving only`
                 : `GitHub ETag ${pollIntervalSecs}s · ${watchedCount} repos`}
             </span>
             {teamSnapshot?.github_id && !hasError && (
@@ -383,34 +394,12 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             )}
           </div>
 
-          {/* 1-Click Auto-Review Receiving Toggle (Receiving ON <-> Receiving OFF) */}
-          <button
-            type="button"
-            onClick={() => void handleTogglePause()}
-            className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
-            style={{
-              background: isPaused ? "var(--warn-soft)" : "var(--ready-soft)",
-              borderColor: isPaused ? "var(--warn-border)" : "var(--ready-border)",
-              color: isPaused ? "var(--warn-fg)" : "var(--ready-fg)",
-            }}
-            title={
-              isPaused
-                ? "현재 Receiving OFF (리뷰 요청만 가능 · 돌던 리뷰는 끝까지 진행) · 클릭 시 이후 요청부터 수신"
-                : "현재 Receiving ON (나에게 온 리뷰 자동 실행) · 클릭 시 신규 수신 끄기"
-            }
-          >
-            {isPaused ? (
-              <>
-                <Pause className="w-3 h-3" />
-                <span>Receiving OFF</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3 h-3" />
-                <span>Receiving ON</span>
-              </>
-            )}
-          </button>
+          {/* 1-Click 3-Way PC Review Role Switcher */}
+          <TeamReviewRoleControl
+            variant="segmented"
+            role={reviewRole}
+            onSelectRole={handleSelectRole}
+          />
 
           {/* 1-Click Full-Width Auto-Review Settings Entry */}
           <button
@@ -433,17 +422,25 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         </div>
       </div>
 
-      {/* 2-Column Reviews Board: Left Outgoing | Right Incoming */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <ZenOutgoingReviewsColumn
-          reviews={sortedOutgoing}
-          allAuthoredReviews={authoredReviews}
-          myOpenPrs={myOpenPrs}
-          hiddenCount={hiddenAuthoredCount}
-          nowMs={nowMs}
-          projects={projects}
-          onOpenManualModal={handleOpenManualModal}
-        />
+      {/* Reviews Board: 2-Column (Both/Outgoing) OR 1-Column Full Incoming (Receiving Only) */}
+      <div
+        className={
+          isReceivingOnly
+            ? "flex-1 min-h-0 grid grid-cols-1 gap-3"
+            : "flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3"
+        }
+      >
+        {!isReceivingOnly && (
+          <ZenOutgoingReviewsColumn
+            reviews={sortedOutgoing}
+            allAuthoredReviews={authoredReviews}
+            myOpenPrs={myOpenPrs}
+            hiddenCount={hiddenAuthoredCount}
+            nowMs={nowMs}
+            projects={projects}
+            onOpenManualModal={handleOpenManualModal}
+          />
+        )}
         <ZenIncomingReviewsColumn
           activeJobs={incomingPartition.active}
           completedJobs={incomingPartition.completed}

@@ -15,6 +15,7 @@ import type {
   RepolessCacheStats,
   RepolessCheckoutMode,
   TeamOrchestrationSettings,
+  TeamReviewRole,
 } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -28,8 +29,13 @@ import {
   getRepolessCacheStats,
 } from "../../services/tauriReviewOnlyBridge";
 import { formatCacheBytes } from "../../utils/reviewOnlyLayout";
-import { POLL_INTERVAL_PRESETS } from "../../utils/teamSettings";
+import {
+  applyTeamReviewRolePatch,
+  POLL_INTERVAL_PRESETS,
+  resolveTeamReviewRole,
+} from "../../utils/teamSettings";
 import { GithubPreflightResultBox } from "../team/GithubPreflightResultBox";
+import { TeamReviewRoleControl } from "../team/TeamReviewRoleControl";
 
 interface ReviewOnlyConnectionTabProps {
   team: TeamOrchestrationSettings;
@@ -156,6 +162,21 @@ export const ReviewOnlyConnectionTab = React.memo(
 
     const checkoutMode: RepolessCheckoutMode =
       team.repoless_checkout_mode === "gh_only" ? "gh_only" : "shallow_clone";
+    const reviewRole = resolveTeamReviewRole(team);
+    const pausedFlag = team.auto_review_paused;
+    const enabledSinceMs = team.enabled_since_ms ?? null;
+    const handleSelectRole = useCallback(
+      (nextRole: TeamReviewRole) => {
+        onPatchTeam(
+          applyTeamReviewRolePatch(
+            nextRole,
+            { auto_review_paused: pausedFlag, enabled_since_ms: enabledSinceMs },
+            Date.now()
+          )
+        );
+      },
+      [onPatchTeam, pausedFlag, enabledSinceMs]
+    );
 
     return (
       <div className="space-y-3 text-xs">
@@ -291,6 +312,24 @@ export const ReviewOnlyConnectionTab = React.memo(
               compact
             />
           )}
+
+          <div
+            className="pt-2 space-y-1.5"
+            style={{ borderTop: "1px solid var(--divider)" }}
+          >
+            <div
+              className="text-[11px] font-semibold"
+              style={{ color: "var(--text-primary)" }}
+            >
+              이 PC의 리뷰 역할 (2대 PC 분리 운용)
+            </div>
+            <TeamReviewRoleControl
+              variant="cards"
+              compact
+              role={reviewRole}
+              onSelectRole={handleSelectRole}
+            />
+          </div>
         </section>
 
         {/* 2. Zero-Project Remote Watched Repos + Checkout Strategy */}

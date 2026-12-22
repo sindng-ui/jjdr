@@ -57,7 +57,10 @@ export const CompanionReviewsStrip = React.memo(function CompanionReviewsStrip({
   onOpenTerminal,
 }: CompanionReviewsStripProps) {
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const runningPrWorkers = useRunningPrWorkers(teamEnabled);
+  const trackOutgoing = useAppStore(
+    (s) => s.settings.team?.track_outgoing_prs !== false
+  );
+  const runningPrWorkers = useRunningPrWorkers(teamEnabled && trackOutgoing);
   const authoredReviews = useAppStore((s) =>
     teamEnabled ? s.authoredReviews : EMPTY_AUTHORED_REVIEWS
   );

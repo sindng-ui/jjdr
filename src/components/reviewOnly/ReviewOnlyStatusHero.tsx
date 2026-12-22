@@ -1,6 +1,8 @@
 import React from "react";
 import { RefreshCw } from "lucide-react";
+import type { TeamReviewRole } from "../../types/domain";
 import type { ReviewOnlyFilter } from "../../store/reviewOnlyUiStore";
+import { formatUnattendedAutoReviewSummary } from "../../utils/teamSettings";
 
 interface ReviewOnlyStatusHeroProps {
   outgoingCount: number;
@@ -10,6 +12,9 @@ interface ReviewOnlyStatusHeroProps {
   incomingReadyCount: number;
   incomingFailedCount: number;
   receivingOff: boolean;
+  reviewRole: TeamReviewRole;
+  autoApproveEnabled: boolean;
+  ackTeardownMode: string;
   filter: ReviewOnlyFilter;
   syncing: boolean;
   onChangeFilter: (next: ReviewOnlyFilter) => void;
@@ -28,12 +33,17 @@ export const ReviewOnlyStatusHero = React.memo(function ReviewOnlyStatusHero({
   incomingReadyCount,
   incomingFailedCount,
   receivingOff,
+  reviewRole,
+  autoApproveEnabled,
+  ackTeardownMode,
   filter,
   syncing,
   onChangeFilter,
   onSyncNow,
 }: ReviewOnlyStatusHeroProps) {
-  const hasWarn = incomingFailedCount > 0 || outgoingAttentionCount > 0;
+  const isReceivingOnly = reviewRole === "receiving_only";
+  const hasWarn =
+    incomingFailedCount > 0 || (!isReceivingOnly && outgoingAttentionCount > 0);
   const isWorking = incomingRunningCount > 0;
 
   const auraColor = hasWarn
@@ -42,9 +52,11 @@ export const ReviewOnlyStatusHero = React.memo(function ReviewOnlyStatusHero({
     ? "var(--run-soft)"
     : "var(--ready-soft)";
 
-  let headline = "All quiet";
-  let subtitle = receivingOff
-    ? "수신 OFF (리뷰 요청 전용)"
+  let headline = isReceivingOnly ? "수신 전용 대기 중" : "All quiet";
+  let subtitle = isReceivingOnly
+    ? "새 자동 리뷰 요청을 기다리고 있어요"
+    : receivingOff
+    ? "요청 전용 · 내 PR 리뷰 상태만 추적 중"
     : "새 자동 리뷰 요청을 대기 중입니다";
 
   if (incomingFailedCount > 0) {
@@ -53,7 +65,7 @@ export const ReviewOnlyStatusHero = React.memo(function ReviewOnlyStatusHero({
   } else if (isWorking) {
     headline = `자동 리뷰 ${incomingRunningCount}건 진행 중`;
     subtitle =
-      outgoingCount > 0
+      !isReceivingOnly && outgoingCount > 0
         ? `보낸 요청 ${outgoingCount}건${
             incomingReadyCount > 0 ? ` · 완료 대기 ${incomingReadyCount}건` : ""
           }`
@@ -62,16 +74,23 @@ export const ReviewOnlyStatusHero = React.memo(function ReviewOnlyStatusHero({
         : "진행 중인 카드를 눌러 터미널을 바로 볼 수 있어요";
   } else if (incomingReadyCount > 0) {
     headline = `리뷰 완료 ${incomingReadyCount}건`;
-    subtitle = "확인 & 정리를 눌러 임시 워크트리를 정리하세요";
-  } else if (outgoingAttentionCount > 0) {
+    subtitle =
+      ackTeardownMode === "on_ack"
+        ? "10분 경과 시 자동 확인·정리됩니다"
+        : "확인 & 정리를 눌러 임시 워크트리를 정리하세요";
+  } else if (!isReceivingOnly && outgoingAttentionCount > 0) {
     headline = `리뷰 피드백 ${outgoingAttentionCount}건`;
     subtitle = `내 오픈 PR ${outgoingCount}건 중 수정 요청이 도착했습니다`;
-  } else if (outgoingCount > 0) {
+  } else if (!isReceivingOnly && outgoingCount > 0) {
     headline = `보낸 요청 ${outgoingCount}건 추적 중`;
     subtitle = receivingOff
-      ? "수신 OFF · 내 PR 리뷰 상태만 추적 중"
+      ? "요청 전용 · 내 PR 리뷰 상태만 추적 중"
       : "팀원 리뷰가 등록되면 바로 알려드릴게요";
   }
+
+  const unattendedSummary = isReceivingOnly
+    ? formatUnattendedAutoReviewSummary(autoApproveEnabled, ackTeardownMode)
+    : null;
 
   return (
     <section className="relative flex flex-col gap-2.5 pt-2 pb-1 px-1 select-none">
@@ -191,43 +210,74 @@ export const ReviewOnlyStatusHero = React.memo(function ReviewOnlyStatusHero({
         </button>
       </div>
 
-      {/* 1-Line Quick Filter Chips */}
-      <div className="relative flex items-center gap-1.5 flex-wrap">
-        {(
-          [
-            { id: "all", label: "전체", count: outgoingCount + incomingActiveCount },
-            { id: "outgoing", label: "보낸 요청", count: outgoingCount },
-            { id: "incoming", label: "받은 리뷰", count: incomingActiveCount },
-          ] as const
-        ).map((tab) => {
-          const active = filter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onChangeFilter(tab.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer transition-colors"
-              style={
-                active
-                  ? {
-                      background: "var(--pill-active-bg)",
-                      color: "var(--pill-active-fg)",
-                    }
-                  : {
-                      background: "var(--card-idle-bg)",
-                      border: "1px solid var(--divider)",
-                      color: "var(--text-muted)",
-                    }
-              }
-            >
-              <span>{tab.label}</span>
-              <span className="font-mono-code text-[10px] opacity-80 tabular-nums">
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* 1-Line Unattended Summary (Receiving-Only) OR 3-Way Filter Chips */}
+      {unattendedSummary ? (
+        <div
+          className="relative inline-flex items-center gap-1.5 flex-wrap px-2.5 py-1 rounded-full text-[10.5px] font-semibold w-fit max-w-full"
+          style={{
+            background: "var(--card-idle-bg)",
+            border: "1px solid var(--divider)",
+          }}
+          title={unattendedSummary.line}
+        >
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ background: "var(--accent)" }}
+          />
+          <span style={{ color: "var(--accent)" }}>
+            {unattendedSummary.roleLabel}
+          </span>
+          <span style={{ color: "var(--text-faint)" }}>·</span>
+          <span
+            style={{
+              color: autoApproveEnabled ? "var(--warn-fg)" : "var(--text-muted)",
+            }}
+          >
+            {unattendedSummary.autoApproveLabel}
+          </span>
+          <span style={{ color: "var(--text-faint)" }}>·</span>
+          <span style={{ color: "var(--text-secondary)" }}>
+            {unattendedSummary.ackLabel}
+          </span>
+        </div>
+      ) : (
+        <div className="relative flex items-center gap-1.5 flex-wrap">
+          {(
+            [
+              { id: "all", label: "전체", count: outgoingCount + incomingActiveCount },
+              { id: "outgoing", label: "보낸 요청", count: outgoingCount },
+              { id: "incoming", label: "받은 리뷰", count: incomingActiveCount },
+            ] as const
+          ).map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onChangeFilter(tab.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer transition-colors"
+                style={
+                  active
+                    ? {
+                        background: "var(--pill-active-bg)",
+                        color: "var(--pill-active-fg)",
+                      }
+                    : {
+                        background: "var(--card-idle-bg)",
+                        border: "1px solid var(--divider)",
+                        color: "var(--text-muted)",
+                      }
+                }
+              >
+                <span>{tab.label}</span>
+                <span className="font-mono-code text-[10px] opacity-80 tabular-nums">
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 });

@@ -223,6 +223,14 @@ export function useGlobalShortcuts() {
           if (k === "n") {
             e.preventDefault();
             e.stopPropagation();
+            if (useAppStore.getState().settings.team?.track_outgoing_prs === false) {
+              ui.showToast(
+                "수신 전용 모드에서는 PR 리뷰 요청이 꺼져 있습니다 (상단 역할에서 변경)",
+                "info",
+                2200
+              );
+              return;
+            }
             ui.setManualReviewModalOpen(true);
             return;
           }

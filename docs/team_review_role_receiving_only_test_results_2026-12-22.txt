@@ -1,0 +1,38 @@
+=== JJDR Team Review 3-Way Role Separation + Final-Check Fixes & Stage Zone UI Verification (2026-12-22) ===
+
+[Post-Fix Scope]
+- SettingsModal.tsx: preserve `track_outgoing_prs` in `mergedTeam` on Save
+- poller.rs / poller_reconcile.rs: re-verify `track_outgoing_prs` before commit (in-flight race guard) + extract `build_repo_to_project_ids` (poller.rs 886 lines)
+- TeamReviewRoleControl.tsx: center dropdown popover (`left-1/2 -translate-x-1/2 w-[236px]`) for 380px narrow window safety
+- ReviewOnlyTopBar.tsx / ZenReviewsView.tsx / TeamOrchestrationSettingsTab.tsx / ReviewOnlyConnectionTab.tsx: stabilize `onSelectRole` callback references (`React.memo` 100% hit) + `!isReceivingOnly` tick guard
+- ZenOutgoingReviewsColumn.tsx: visually separate `리뷰 받는 중` / `확인 · 수정 필요` / `승인 완료 · 기타` into `space-y-5` semantic zone cards with tinted headers & stage icons (Zero-Blur, 0-cost collapse preserved)
+
+[1] cargo check --manifest-path src-tauri/Cargo.toml
+Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.11s
+EXIT=0
+
+[2] cargo test --manifest-path src-tauri/Cargo.toml
+Running unittests src\lib.rs: 332 passed; 0 failed; 0 ignored
+EXIT=0
+
+[3] npm run test (Vitest)
+Test Files  85 passed (85)
+     Tests  440 passed (440)
+EXIT=0
+
+[4] npm run check:perf (Performance Contracts & Guardrails)
+Test Files  6 passed (6)
+     Tests  47 passed (47)
+  - Zero-Blur contract: PASS
+  - Strict 900-line ceiling on all FE & Rust source files: PASS
+  - Whole-collection store subscription isolation: PASS
+EXIT=0
+
+[5] npm run build (tsc && vite build)
+✓ built in 17.30s
+EXIT=0
+
+[6] npm run check:map (APP_MAP Integrity Check)
+Mapped entries: 457 | Checked in 19ms
+PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.
+EXIT=0

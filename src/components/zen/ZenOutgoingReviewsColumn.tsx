@@ -1,5 +1,13 @@
 import React, { useCallback, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Send } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Plus,
+  Send,
+} from "lucide-react";
 import type {
   MyAuthoredOpenPr,
   ProjectConfig,
@@ -562,7 +570,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-5">
               {groupedReviews.map((group) => {
                 const isCollapsed = collapsedGroups[group.key];
                 const toneColor =
@@ -583,45 +591,78 @@ export const ZenOutgoingReviewsColumn = React.memo(
                     : group.tone === "run"
                     ? "var(--run-border)"
                     : "var(--ready-border)";
+                const stageSubtitle =
+                  group.key === "waiting"
+                    ? "리뷰어 응답 대기"
+                    : group.key === "action_needed"
+                    ? "코멘트·수정 요청 도착"
+                    : "승인 완료 · 대기 없음";
+                const StageIcon =
+                  group.key === "waiting"
+                    ? Clock
+                    : group.key === "action_needed"
+                    ? AlertCircle
+                    : CheckCircle2;
                 return (
-                  <div key={group.key} className="space-y-2">
+                  <section
+                    key={group.key}
+                    className="rounded-2xl overflow-hidden"
+                    style={{
+                      background: "var(--card-idle-bg)",
+                      border: `1px solid ${toneBorder}`,
+                    }}
+                  >
                     <button
                       type="button"
                       onClick={() => handleToggleGroup(group.key)}
                       title={group.description}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left transition-colors cursor-pointer"
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-colors cursor-pointer"
                       style={{
-                        background: "var(--card-idle-bg)",
-                        border: "1px solid var(--divider)",
+                        background: toneSoft,
+                        borderBottom: !isCollapsed
+                          ? `1px solid ${toneBorder}`
+                          : undefined,
                       }}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         {isCollapsed ? (
                           <ChevronRight
                             className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: "var(--text-muted)" }}
+                            style={{ color: toneColor }}
                           />
                         ) : (
                           <ChevronDown
                             className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: "var(--text-muted)" }}
+                            style={{ color: toneColor }}
                           />
                         )}
                         <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: toneColor }}
-                        />
+                          className="w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0"
+                          style={{
+                            background: "var(--modal-bg)",
+                            border: `1px solid ${toneBorder}`,
+                            color: toneColor,
+                          }}
+                        >
+                          <StageIcon className="w-3 h-3" />
+                        </span>
                         <span
-                          className="text-[11.5px] font-extrabold tracking-tight truncate"
-                          style={{ color: "var(--text-primary)" }}
+                          className="text-xs font-extrabold tracking-tight shrink-0"
+                          style={{ color: toneColor }}
                         >
                           {group.label}
                         </span>
+                        <span
+                          className="text-[10.5px] truncate hidden sm:inline"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          · {stageSubtitle}
+                        </span>
                       </div>
                       <span
-                        className="px-2 py-0.2 rounded-full text-[10.5px] font-mono-code font-bold shrink-0"
+                        className="px-2 py-0.5 rounded-full text-[11px] font-mono-code font-bold shrink-0 tabular-nums"
                         style={{
-                          background: toneSoft,
+                          background: "var(--modal-bg)",
                           border: `1px solid ${toneBorder}`,
                           color: toneColor,
                         }}
@@ -631,7 +672,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                     </button>
 
                     {!isCollapsed && (
-                      <div className="space-y-2.5">
+                      <div className="p-2.5 space-y-2.5">
                         {group.items.map((item) => {
                           const prKey = `${normalizeRepoKey(item.request.repo_url)}#${item.request.pr_number}`;
                           const workingMatch = findRunningWorkerForPr(
@@ -672,7 +713,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
                         })}
                       </div>
                     )}
-                  </div>
+                  </section>
                 );
               })}
             </div>

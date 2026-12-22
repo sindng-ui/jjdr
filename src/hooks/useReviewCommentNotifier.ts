@@ -347,11 +347,27 @@ async function sendBackgroundNotifications(
 }
 
 /**
+ * Returns true when a re-enabled Outgoing watcher (`receiving_only -> both/outgoing_only`)
+ * has received its first post-resume snapshot (non-empty list or a newer `last_poll_ms`)
+ * and can safely record a silent baseline without firing stale popups.
+ */
+export function shouldCompleteResumeRebaseline(
+  authoredReviewsLength: number,
+  lastPollMs: number,
+  resumePollMs: number
+): boolean {
+  return authoredReviewsLength > 0 || (lastPollMs > 0 && lastPollMs > resumePollMs);
+}
+
+/**
  * Imperative zero-rerender monitor watching outgoing (`authoredReviews`) PR assignments
  * and alerting the author immediately whenever a reviewer posts a new review comment / verdict.
+ * Zero-cost immediate skip when `track_outgoing_prs === false` (Receiving-Only mode).
  */
 export function useReviewCommentNotifier() {
   const initializedRef = useRef(false);
+  const rebaselineAfterResumeRef = useRef(false);
+  const resumePollMsRef = useRef(0);
   const seenRef = useRef<Map<string, SeenVerdict>>(new Map());
   const highWaterRef = useRef<Map<string, NotifiedVerdictHighWater> | null>(
     null
@@ -366,11 +382,38 @@ export function useReviewCommentNotifier() {
     const processReviews = (
       hydrated: boolean,
       authoredReviewsLoaded: boolean,
-      authoredReviews: ReviewRequestWithAssignments[]
+      authoredReviews: ReviewRequestWithAssignments[],
+      trackOutgoing: boolean,
+      lastPollMs: number
     ) => {
       // Wait until both persisted store and initial authoredReviews snapshot are loaded
       // so startup never treats pre-existing comments as brand new events.
       if (!hydrated || !authoredReviewsLoaded) return;
+
+      if (!trackOutgoing) {
+        rebaselineAfterResumeRef.current = true;
+        initializedRef.current = false;
+        return;
+      }
+
+      if (rebaselineAfterResumeRef.current) {
+        if (
+          !shouldCompleteResumeRebaseline(
+            authoredReviews.length,
+            lastPollMs,
+            resumePollMsRef.current
+          )
+        ) {
+          return;
+        }
+        recordBaseline(seenRef.current, authoredReviews);
+        if (recordNotifiedHighWater(highWaterMap, authoredReviews)) {
+          writePersistedNotifiedVerdicts(highWaterMap);
+        }
+        rebaselineAfterResumeRef.current = false;
+        initializedRef.current = true;
+        return;
+      }
 
       if (!initializedRef.current) {
         recordBaseline(seenRef.current, authoredReviews);
@@ -401,20 +444,65 @@ export function useReviewCommentNotifier() {
     let prevHydrated = init.hydrated;
     let prevLoaded = init.authoredReviewsLoaded;
     let prevAuthored = init.authoredReviews;
-    processReviews(prevHydrated, prevLoaded, prevAuthored);
+    let prevTrackOutgoing = init.settings.team?.track_outgoing_prs !== false;
+    let prevLastPollMs = init.teamSnapshot?.last_poll_ms ?? 0;
+    if (!prevTrackOutgoing) {
+      rebaselineAfterResumeRef.current = true;
+    }
+    processReviews(
+      prevHydrated,
+      prevLoaded,
+      prevAuthored,
+      prevTrackOutgoing,
+      prevLastPollMs
+    );
 
     return useAppStore.subscribe((state) => {
+      const trackOutgoing = state.settings.team?.track_outgoing_prs !== false;
+      const lastPollMs = state.teamSnapshot?.last_poll_ms ?? 0;
+
+      // 0-cost early skip while Outgoing tracking remains disabled
+      if (!trackOutgoing && !prevTrackOutgoing) {
+        return;
+      }
+
+      const trackChanged = trackOutgoing !== prevTrackOutgoing;
+      const pollChangedWhileRebaselining =
+        rebaselineAfterResumeRef.current && lastPollMs !== prevLastPollMs;
+
       if (
+        !trackChanged &&
+        !pollChangedWhileRebaselining &&
         state.hydrated === prevHydrated &&
         state.authoredReviewsLoaded === prevLoaded &&
         state.authoredReviews === prevAuthored
       ) {
         return;
       }
+
+      if (prevTrackOutgoing && !trackOutgoing) {
+        useUiStore.getState().clearReviewCommentAlerts();
+        seenRef.current.clear();
+        initializedRef.current = false;
+        rebaselineAfterResumeRef.current = true;
+      } else if (!prevTrackOutgoing && trackOutgoing) {
+        rebaselineAfterResumeRef.current = true;
+        initializedRef.current = false;
+        resumePollMsRef.current = lastPollMs;
+      }
+
       prevHydrated = state.hydrated;
       prevLoaded = state.authoredReviewsLoaded;
       prevAuthored = state.authoredReviews;
-      processReviews(prevHydrated, prevLoaded, prevAuthored);
+      prevTrackOutgoing = trackOutgoing;
+      prevLastPollMs = lastPollMs;
+      processReviews(
+        prevHydrated,
+        prevLoaded,
+        prevAuthored,
+        prevTrackOutgoing,
+        prevLastPollMs
+      );
     });
   }, []);
 }

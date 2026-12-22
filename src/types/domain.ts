@@ -170,6 +170,8 @@ export interface TeamOrchestrationSettings {
   github_host_override: string;
   github_id_override: string;
   auto_review_paused: boolean;
+  /** Whether this PC tracks outgoing authored PRs and shows review-comment popups (default true). */
+  track_outgoing_prs?: boolean;
   poll_interval_secs: number;
   enabled_since_ms?: number | null;
   model_tier_high: ReviewModelTierConfig;
@@ -196,6 +198,8 @@ export interface TeamOrchestrationSettings {
   allow_repoless_auto_review?: boolean;
   repoless_checkout_mode?: RepolessCheckoutMode;
 }
+
+export type TeamReviewRole = "both" | "outgoing_only" | "receiving_only";
 
 export interface GithubReviewerCandidate {
   login: string;

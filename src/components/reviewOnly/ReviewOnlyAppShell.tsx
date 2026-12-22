@@ -33,6 +33,7 @@ import {
   partitionIncomingAutoReviews,
   sortOutgoingReviews,
 } from "../../utils/zenReviews";
+import { resolveTeamReviewRole } from "../../utils/teamSettings";
 import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
 import { HerdrHealthBanner } from "../shared/HerdrHealthBanner";
 import { AppErrorBoundary } from "../shared/AppErrorBoundary";
@@ -59,6 +60,18 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
   const receivingOff = useAppStore(
     (s) => s.settings.team?.auto_review_paused ?? false
   );
+  const trackOutgoing = useAppStore(
+    (s) => s.settings.team?.track_outgoing_prs !== false
+  );
+  const ackTeardownMode = useAppStore(
+    (s) => s.settings.team?.ack_teardown_mode ?? "on_ack"
+  );
+  const reviewRole = resolveTeamReviewRole({
+    auto_review_paused: receivingOff,
+    track_outgoing_prs: trackOutgoing,
+  });
+  const isReceivingOnly = reviewRole === "receiving_only";
+  const autoApproveEnabled = useUiStore((s) => s.autoApproveEnabled);
   const authoredReviews = useAppStore((s) => s.authoredReviews);
   const autoReviewJobs = useAppStore((s) => s.autoReviewJobs);
   const dismissedAuthoredReviewIds = useUiStore(
@@ -219,7 +232,8 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
 
   const hasTimersNeeded =
     !settingsOpen &&
-    (visibleAuthored.length > 0 || incomingPartition.active.length > 0);
+    ((!isReceivingOnly && visibleAuthored.length > 0) ||
+      incomingPartition.active.length > 0);
   const nowMs = useRelativeTimeTick(hasTimersNeeded) || Date.now();
 
   const handleSyncNow = useCallback(async () => {
@@ -229,8 +243,11 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
       const snap = await pollGithubReviewsNow(false);
       const app = useAppStore.getState();
       app.setTeamSnapshot(snap);
+      const roleNow = resolveTeamReviewRole(app.settings.team);
       const [authored, jobs] = await Promise.all([
-        listAuthoredTeamReviews().catch(() => null),
+        roleNow === "receiving_only"
+          ? Promise.resolve(null)
+          : listAuthoredTeamReviews().catch(() => null),
         listAutoReviewJobs().catch(() => null),
       ]);
       if (authored) app.setAuthoredReviews(authored);
@@ -278,20 +295,23 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-4">
                 <ReviewOnlyStatusHero
-                  outgoingCount={visibleAuthored.length}
-                  outgoingAttentionCount={outgoingAttentionCount}
+                  outgoingCount={isReceivingOnly ? 0 : visibleAuthored.length}
+                  outgoingAttentionCount={isReceivingOnly ? 0 : outgoingAttentionCount}
                   incomingActiveCount={incomingPartition.active.length}
                   incomingRunningCount={incomingRunningCount}
                   incomingReadyCount={incomingReadyCount}
                   incomingFailedCount={incomingFailedCount}
                   receivingOff={receivingOff}
+                  reviewRole={reviewRole}
+                  autoApproveEnabled={autoApproveEnabled}
+                  ackTeardownMode={ackTeardownMode}
                   filter={filter}
                   syncing={syncing}
                   onChangeFilter={setFilter}
                   onSyncNow={handleSyncNow}
                 />
 
-                {(filter === "all" || filter === "outgoing") && (
+                {!isReceivingOnly && (filter === "all" || filter === "outgoing") && (
                   <ReviewOnlyOutgoingSection
                     reviews={visibleAuthored}
                     hiddenCount={hiddenAuthoredCount}
@@ -301,7 +321,7 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
                   />
                 )}
 
-                {(filter === "all" || filter === "incoming") && (
+                {(isReceivingOnly || filter === "all" || filter === "incoming") && (
                   <>
                     <ReviewOnlyIncomingSection
                       activeJobs={incomingPartition.active}

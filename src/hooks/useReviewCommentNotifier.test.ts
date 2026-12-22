@@ -5,6 +5,7 @@ import {
   formatReviewAlertNotification,
   makeAssignmentKey,
   recordNotifiedHighWater,
+  shouldCompleteResumeRebaseline,
   type NotifiedVerdictHighWater,
   type SeenVerdict,
 } from "./useReviewCommentNotifier";
@@ -124,5 +125,17 @@ describe("useReviewCommentNotifier deduplication & approval copy", () => {
     });
     expect(commentMsg.label).toBe("리뷰 코멘트");
     expect(commentMsg.headline).toContain("리뷰 코멘트를 남겼습니다");
+  });
+
+  it("defers resume re-baseline until post-resume snapshot arrives so pre-existing comments do not storm", () => {
+    // Still empty right after switching receiving_only -> both (same lastPollMs): wait!
+    expect(shouldCompleteResumeRebaseline(0, 10_000, 10_000)).toBe(false);
+    expect(shouldCompleteResumeRebaseline(0, 0, 0)).toBe(false);
+
+    // Non-empty snapshot arrived -> complete silent re-baseline immediately
+    expect(shouldCompleteResumeRebaseline(2, 10_000, 10_000)).toBe(true);
+
+    // Fresh poll completed with 0 open authored PRs (lastPollMs advanced) -> complete baseline
+    expect(shouldCompleteResumeRebaseline(0, 15_000, 10_000)).toBe(true);
   });
 });

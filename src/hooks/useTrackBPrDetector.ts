@@ -39,6 +39,8 @@ export function useTrackBPrDetector() {
     let prevAllSessions = useAppStore.getState().computed.allSessions;
     let prevHydrated = useAppStore.getState().hydrated;
     let prevTeamEnabled = useAppStore.getState().settings.team?.enabled ?? false;
+    let prevTrackOutgoing =
+      useAppStore.getState().settings.team?.track_outgoing_prs !== false;
     const prevSessionByAddr = new Map<string, (typeof prevAllSessions)[number]>();
     const prevPreviewByAddr = new Map<
       string,
@@ -50,6 +52,7 @@ export function useTrackBPrDetector() {
       if (
         !app.hydrated ||
         !(app.settings.team?.enabled ?? false) ||
+        app.settings.team?.track_outgoing_prs === false ||
         app.settings.app_mode === "review_only"
       )
         return;
@@ -169,14 +172,20 @@ export function useTrackBPrDetector() {
     scanSessions();
     const unsub = useAppStore.subscribe((state) => {
       const teamEnabled = state.settings.team?.enabled ?? false;
+      const trackOutgoing = state.settings.team?.track_outgoing_prs !== false;
+      if (prevTrackOutgoing && !trackOutgoing) {
+        useUiStore.getState().setPendingPrReviewPrompt(null);
+      }
       if (
         state.computed.allSessions !== prevAllSessions ||
         state.hydrated !== prevHydrated ||
-        teamEnabled !== prevTeamEnabled
+        teamEnabled !== prevTeamEnabled ||
+        trackOutgoing !== prevTrackOutgoing
       ) {
         prevAllSessions = state.computed.allSessions;
         prevHydrated = state.hydrated;
         prevTeamEnabled = teamEnabled;
+        prevTrackOutgoing = trackOutgoing;
         scanSessions();
       }
     });

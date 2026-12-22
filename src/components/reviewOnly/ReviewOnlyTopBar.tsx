@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Minus,
-  Pause,
   Pin,
-  Play,
   Plus,
   RefreshCw,
   Settings,
   ShieldCheck,
   X,
 } from "lucide-react";
+import type { TeamReviewRole } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { useReviewOnlyUiStore } from "../../store/reviewOnlyUiStore";
@@ -28,9 +27,13 @@ import { windowSetAlwaysOnTop } from "../../services/tauriCompanionBridge";
 import { setAutoApproveScope } from "../../services/tauriAutoApproveBridge";
 import {
   analyzeModelTierWarnings,
+  applyTeamReviewRolePatch,
   normalizeTeamSettings,
+  resolveTeamReviewRole,
+  TEAM_REVIEW_ROLE_META,
 } from "../../utils/teamSettings";
 import { writeSavedReviewOnlyAlwaysOnTop } from "../../utils/reviewOnlyLayout";
+import { TeamReviewRoleControl } from "../team/TeamReviewRoleControl";
 
 /**
  * 44px frameless draggable header for Review-Only Mode.
@@ -68,7 +71,9 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
     []
   );
 
-  const isPaused = teamSettings?.auto_review_paused ?? false;
+  const reviewRole = resolveTeamReviewRole(teamSettings);
+  const isOutgoingOnly = reviewRole === "outgoing_only";
+  const isReceivingOnly = reviewRole === "receiving_only";
   const effectiveGithubId =
     teamSettings?.github_id_override?.trim() || teamSnapshot?.github_id || null;
   const hasError = teamSnapshot?.state === "error";
@@ -88,8 +93,11 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
       const snap = await pollGithubReviewsNow(false);
       const app = useAppStore.getState();
       app.setTeamSnapshot(snap);
+      const roleNow = resolveTeamReviewRole(app.settings.team);
       const [authored, jobs] = await Promise.all([
-        listAuthoredTeamReviews().catch(() => null),
+        roleNow === "receiving_only"
+          ? Promise.resolve(null)
+          : listAuthoredTeamReviews().catch(() => null),
         listAutoReviewJobs().catch(() => null),
       ]);
       if (authored) app.setAuthoredReviews(authored);
@@ -106,36 +114,38 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
     }
   }, [syncing, showToast]);
 
-  const handleToggleReceiving = useCallback(async () => {
-    const app = useAppStore.getState();
-    const prevSettings = app.settings;
-    const norm = normalizeTeamSettings(prevSettings.team);
-    const nextPaused = !norm.auto_review_paused;
-    const nextSettings = {
-      ...prevSettings,
-      team: {
-        ...norm,
-        enabled: true,
-        auto_review_paused: nextPaused,
-        enabled_since_ms: nextPaused ? norm.enabled_since_ms ?? null : Date.now(),
-      },
-    };
-    app.setSettings(nextSettings);
-    try {
-      const saved = await saveSettings(nextSettings);
-      app.setSettings(saved);
-      showToast(
-        nextPaused
-          ? "수신 OFF (리뷰 요청만 사용)"
-          : "수신 ON (지금부터 새 리뷰 요청 자동 실행)",
-        "info",
-        2000
-      );
-    } catch (err) {
-      app.setSettings(prevSettings);
-      showToast(`설정 저장 실패: ${String(err)}`, "error");
-    }
-  }, [showToast]);
+  const handleSelectRole = useCallback(
+    (nextRole: TeamReviewRole) => {
+      void (async () => {
+        const app = useAppStore.getState();
+        const prevSettings = app.settings;
+        const norm = normalizeTeamSettings(prevSettings.team);
+        if (resolveTeamReviewRole(norm) === nextRole) return;
+        const nextSettings = {
+          ...prevSettings,
+          team: {
+            ...norm,
+            enabled: true,
+            ...applyTeamReviewRolePatch(nextRole, norm, Date.now()),
+          },
+        };
+        app.setSettings(nextSettings);
+        if (nextRole === "receiving_only") {
+          useUiStore.getState().clearReviewCommentAlerts();
+          useReviewOnlyUiStore.getState().setDashboardFilter("all");
+        }
+        try {
+          const saved = await saveSettings(nextSettings);
+          app.setSettings(saved);
+          showToast(TEAM_REVIEW_ROLE_META[nextRole].toastMessage, "info", 2200);
+        } catch (err) {
+          app.setSettings(prevSettings);
+          showToast(`설정 저장 실패: ${String(err)}`, "error");
+        }
+      })();
+    },
+    [showToast]
+  );
 
   const handleToggleAutoApprove = useCallback(async () => {
     if (aaBusy) return;
@@ -252,7 +262,9 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
           title={
             teamSnapshot?.last_error
               ? `GitHub 오류: ${teamSnapshot.last_error} (클릭하여 재시도)`
-              : `GitHub ETag ${teamSnapshot?.poll_interval_secs ?? 60}s · 감시 레포 ${
+              : `GitHub ETag ${teamSnapshot?.poll_interval_secs ?? 60}s · ${
+                  TEAM_REVIEW_ROLE_META[reviewRole].label
+                } · 감시 레포 ${
                   teamSnapshot?.watched_repos.length ?? 0
                 }개${
                   rateLimitRemaining != null
@@ -275,8 +287,10 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
             style={{
               background: hasError
                 ? "var(--action-fg)"
-                : isPaused || isRateLimitLow
+                : isOutgoingOnly || isRateLimitLow
                 ? "var(--warn-fg)"
+                : isReceivingOnly
+                ? "var(--accent)"
                 : "var(--ready-fg)",
             }}
           />
@@ -287,32 +301,13 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
         </button>
       </div>
 
-      {/* Right: Receiving, Auto-Approve, + Request, Pin, Settings, Min/Close */}
+      {/* Right: 3-Way Role Switcher, Auto-Approve, + Request (when outgoing enabled), Pin, Settings, Min/Close */}
       <div data-no-drag="true" className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => void handleToggleReceiving()}
-          title={
-            isPaused
-              ? "수신 OFF (요청 전용) · 클릭 시 자동 리뷰 수신 켜기"
-              : "수신 ON (자동 리뷰 수신 중) · 클릭 시 신규 수신 끄기"
-          }
-          className="inline-flex items-center gap-1 h-6 px-2 rounded-full text-[10px] font-bold cursor-pointer"
-          style={{
-            background: isPaused ? "var(--warn-soft)" : "var(--ready-soft)",
-            border: `1px solid ${
-              isPaused ? "var(--warn-border)" : "var(--ready-border)"
-            }`,
-            color: isPaused ? "var(--warn-fg)" : "var(--ready-fg)",
-          }}
-        >
-          {isPaused ? (
-            <Pause className="w-2.5 h-2.5" />
-          ) : (
-            <Play className="w-2.5 h-2.5" />
-          )}
-          <span>{isPaused ? "OFF" : "ON"}</span>
-        </button>
+        <TeamReviewRoleControl
+          variant="dropdown-pill"
+          role={reviewRole}
+          onSelectRole={handleSelectRole}
+        />
 
         <button
           type="button"
@@ -344,15 +339,17 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={() => setManualReviewModalOpen(true)}
-          title="새 PR 자동 리뷰 요청 (Ctrl+N)"
-          className="jjdr-primary-btn inline-flex items-center gap-0.5 h-6 px-2 rounded-full text-[10.5px] font-bold cursor-pointer"
-        >
-          <Plus className="w-3 h-3" />
-          <span>요청</span>
-        </button>
+        {!isReceivingOnly && (
+          <button
+            type="button"
+            onClick={() => setManualReviewModalOpen(true)}
+            title="새 PR 자동 리뷰 요청 (Ctrl+N)"
+            className="jjdr-primary-btn inline-flex items-center gap-0.5 h-6 px-2 rounded-full text-[10.5px] font-bold cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+            <span>요청</span>
+          </button>
+        )}
 
         <button
           type="button"

@@ -70,7 +70,7 @@ export interface WorktreeOutgoingReviewSummary {
 }
 
 export interface SelectWorktreeAuthoredReviewState {
-  settings: { team?: { enabled?: boolean } | null };
+  settings: { team?: { enabled?: boolean; track_outgoing_prs?: boolean } | null };
   authoredReviewsByPr: Record<number, ReviewRequestWithAssignments[]>;
   authoredReviewsByBranch: Record<string, ReviewRequestWithAssignments[]>;
 }
@@ -149,7 +149,12 @@ export function selectWorktreeAuthoredReview(
   state: SelectWorktreeAuthoredReviewState,
   opts: SelectWorktreeAuthoredReviewOptions
 ): ReviewRequestWithAssignments | null {
-  if (!state.settings.team?.enabled || opts.isMain || opts.isAutoReview) {
+  if (
+    !state.settings.team?.enabled ||
+    state.settings.team?.track_outgoing_prs === false ||
+    opts.isMain ||
+    opts.isAutoReview
+  ) {
     return null;
   }
 

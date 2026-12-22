@@ -2,6 +2,7 @@ import type {
   ReviewModelTier,
   ReviewModelTierConfig,
   TeamOrchestrationSettings,
+  TeamReviewRole,
 } from "../types/domain";
 
 export const DEFAULT_AUTO_REVIEW_PROMPT = `You are performing an automated code review for PR #{{pr_number}} ({{pr_url}}).
@@ -94,6 +95,7 @@ export function createDefaultTeamSettings(): TeamOrchestrationSettings {
     github_host_override: "",
     github_id_override: "",
     auto_review_paused: false,
+    track_outgoing_prs: true,
     poll_interval_secs: DEFAULT_POLL_INTERVAL_SECS,
     enabled_since_ms: null,
     model_tier_high: createEmptyTierConfig(),
@@ -167,6 +169,7 @@ export function normalizeTeamSettings(
     github_id_override:
       typeof raw.github_id_override === "string" ? raw.github_id_override : "",
     auto_review_paused: Boolean(raw.auto_review_paused),
+    track_outgoing_prs: raw.track_outgoing_prs !== false,
     poll_interval_secs: clampInt(
       raw.poll_interval_secs,
       30,
@@ -450,4 +453,105 @@ export function validateTeamSettings(
     return "폴링 주기는 30초 ~ 600초 사이로 입력해 주세요";
   }
   return null;
+}
+
+export const TEAM_REVIEW_ROLE_ORDER: readonly TeamReviewRole[] = [
+  "both",
+  "outgoing_only",
+  "receiving_only",
+];
+
+export interface TeamReviewRoleMeta {
+  label: string;
+  shortLabel: string;
+  description: string;
+  toastMessage: string;
+  tone: "ready" | "warn" | "accent";
+}
+
+export const TEAM_REVIEW_ROLE_META: Record<TeamReviewRole, TeamReviewRoleMeta> = {
+  both: {
+    label: "양방향",
+    shortLabel: "양방향",
+    description: "내 PR 요청·알림 + 자동 리뷰 수신",
+    toastMessage: "양방향 모드 · 내 PR 추적과 자동 리뷰 수신을 함께 사용합니다",
+    tone: "ready",
+  },
+  outgoing_only: {
+    label: "요청 전용",
+    shortLabel: "요청 전용",
+    description: "내 PR 요청·알림만 (작업 PC 권장)",
+    toastMessage: "요청 전용 모드 · 내 PR 추적/알림만 사용하며 신규 자동 리뷰는 수신하지 않습니다",
+    tone: "warn",
+  },
+  receiving_only: {
+    label: "수신 전용",
+    shortLabel: "수신 전용",
+    description: "자동 리뷰 수신·처리만 · 내 PR 알림 끔 (리뷰 PC 권장)",
+    toastMessage: "수신 전용 모드 · 자동 리뷰만 수신하며 내 PR 추적과 코멘트 팝업을 끕니다",
+    tone: "accent",
+  },
+};
+
+/** Resolve effective 3-way PC role from `track_outgoing_prs` and `auto_review_paused`. */
+export function resolveTeamReviewRole(
+  team?: Pick<TeamOrchestrationSettings, "auto_review_paused" | "track_outgoing_prs"> | null
+): TeamReviewRole {
+  const trackOutgoing = team?.track_outgoing_prs !== false;
+  const paused = Boolean(team?.auto_review_paused);
+  if (!trackOutgoing && !paused) return "receiving_only";
+  if (paused) return "outgoing_only";
+  return "both";
+}
+
+/** Build the minimal settings patch for switching to `role` while preserving cutoff semantics. */
+export function applyTeamReviewRolePatch(
+  role: TeamReviewRole,
+  current?: Pick<
+    TeamOrchestrationSettings,
+    "auto_review_paused" | "enabled_since_ms"
+  > | null,
+  nowMs = Date.now()
+): Partial<TeamOrchestrationSettings> {
+  if (role === "outgoing_only") {
+    return {
+      track_outgoing_prs: true,
+      auto_review_paused: true,
+      enabled_since_ms: current?.enabled_since_ms ?? null,
+    };
+  }
+  const resumingIncoming = Boolean(current?.auto_review_paused);
+  return {
+    track_outgoing_prs: role === "both",
+    auto_review_paused: false,
+    enabled_since_ms: resumingIncoming ? nowMs : current?.enabled_since_ms ?? null,
+  };
+}
+
+export interface UnattendedAutoReviewSummary {
+  roleLabel: string;
+  autoApproveLabel: string;
+  ackLabel: string;
+  line: string;
+}
+
+/** Format the 1-line unattended auto-review status summary shown in Review-Only Receiving-Only mode. */
+export function formatUnattendedAutoReviewSummary(
+  autoApproveEnabled: boolean,
+  ackTeardownMode?: string | null
+): UnattendedAutoReviewSummary {
+  const roleLabel = "수신 전용";
+  const autoApproveLabel = autoApproveEnabled ? "자동승인 ON" : "자동승인 OFF";
+  const ackLabel =
+    ackTeardownMode === "immediate"
+      ? "완료 즉시 정리"
+      : ackTeardownMode === "manual"
+      ? "완료 수동 정리"
+      : "완료 10분 자동정리";
+  return {
+    roleLabel,
+    autoApproveLabel,
+    ackLabel,
+    line: `${roleLabel} · ${autoApproveLabel} · ${ackLabel}`,
+  };
 }

@@ -91,6 +91,8 @@ pub async fn save_settings(
     let discovery_scope_changed = prev_team.watched_repo_urls != settings.team.watched_repo_urls
         || prev_team.allow_repoless_auto_review != settings.team.allow_repoless_auto_review
         || prev_settings.app_mode != settings.app_mode;
+    let outgoing_changed = prev_team.track_outgoing_prs != settings.team.track_outgoing_prs;
+    let paused_changed = prev_team.auto_review_paused != settings.team.auto_review_paused;
     let resumed_or_cap_increased = newly_enabled
         || (prev_team.auto_review_paused && !settings.team.auto_review_paused)
         || settings.team.global_max_auto_review_workers > prev_team.global_max_auto_review_workers
@@ -113,6 +115,14 @@ pub async fn save_settings(
         let snap = state.team_poller.snapshot().await;
         let _ = app.emit_to("main", "jjdr:team-state-changed", &snap);
     } else if discovery_scope_changed {
+        state.team_poller.reset_manual_sync_cooldowns();
+    }
+    if outgoing_changed || paused_changed {
+        state.team_poller.clear_discovery_cache();
+    }
+    if prev_team.track_outgoing_prs && !saved.team.track_outgoing_prs {
+        state.team_poller.clear_outgoing_state(&app).await;
+    } else if !prev_team.track_outgoing_prs && saved.team.track_outgoing_prs {
         state.team_poller.reset_manual_sync_cooldowns();
     }
     state.team_poller.notify_wakeup(

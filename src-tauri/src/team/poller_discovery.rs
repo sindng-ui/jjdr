@@ -124,20 +124,56 @@ pub fn extract_repo_url_from_search_item(
     html_url.and_then(extract_repo_url_from_pr_url)
 }
 
-/// Discover repositories containing open PRs where `github_id` is either the author or a requested
-/// reviewer, enabling Zero-Project auto-review without any local root clone or manual repo list.
+/// Merge newly fetched discovery repositories with previously cached ones.
+/// Replaces `prev_cached` cleanly when all expected queries returned fresh 200 payloads so
+/// closed/merged repos are pruned instead of accumulating up to `MAX_DISCOVERED_REPOS` forever.
+pub(crate) fn merge_discovered_repos(
+    fresh_repos: Vec<String>,
+    prev_cached: Vec<String>,
+    modified_count: usize,
+    expected_queries: usize,
+) -> Vec<String> {
+    if expected_queries > 0 && modified_count == expected_queries {
+        fresh_repos
+    } else if modified_count > 0 {
+        if prev_cached.is_empty() {
+            fresh_repos
+        } else {
+            let mut merged = fresh_repos;
+            for old in prev_cached {
+                if merged.len() >= MAX_DISCOVERED_REPOS {
+                    break;
+                }
+                if !merged.iter().any(|r| r.eq_ignore_ascii_case(&old)) {
+                    merged.push(old);
+                }
+            }
+            merged
+        }
+    } else {
+        prev_cached
+    }
+}
+
+/// Discover repositories containing open PRs matching the enabled directions (`include_incoming`
+/// for `review-requested:@me`, `include_authored` for `author:@me`), enabling Zero-Project
+/// auto-review without any local root clone or manual repo list while cutting Search API usage
+/// by 50% in single-direction roles (`receiving_only` or `outgoing_only`).
 /// Short-circuits on Search/API rate-limit circuit breaker and always records `last_run_ms`
 /// (even on failure) so transient errors never hammer `/search/issues` every poll tick.
+#[allow(clippy::too_many_arguments)]
 pub async fn discover_active_pr_repos(
     api: &GithubApiClient,
     host: &str,
     github_id: &str,
     in_bg: bool,
     has_explicit_repos: bool,
+    include_incoming: bool,
+    include_authored: bool,
     state: &Mutex<DiscoveryState>,
 ) -> Vec<String> {
     let clean_id = github_id.trim();
-    if clean_id.is_empty() {
+    if clean_id.is_empty() || (!include_incoming && !include_authored) {
         return Vec::new();
     }
     let now_ms = Utc::now().timestamp_millis();
@@ -158,23 +194,47 @@ pub async fn discover_active_pr_repos(
     }
 
     let base = api_base_url_for_host(host);
-    let q_review = percent_encode_query_value(&format!(
-        "is:pr is:open review-requested:{}",
-        clean_id
-    ));
-    let q_author = percent_encode_query_value(&format!("is:pr is:open author:{}", clean_id));
-    let url_review = format!("{}/search/issues?q={}&per_page=30", base, q_review);
-    let url_author = format!("{}/search/issues?q={}&per_page=30", base, q_author);
+    let mut results: Vec<(&'static str, Result<EtagFetch<GhIssueSearchResponse>, String>)> =
+        Vec::with_capacity(2);
+    let expected_queries = usize::from(include_incoming) + usize::from(include_authored);
 
-    let (res_review, res_author) = tokio::join!(
-        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_review, true),
-        api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, true),
-    );
+    if include_incoming && include_authored {
+        let q_review = percent_encode_query_value(&format!(
+            "is:pr is:open review-requested:{}",
+            clean_id
+        ));
+        let q_author = percent_encode_query_value(&format!("is:pr is:open author:{}", clean_id));
+        let url_review = format!("{}/search/issues?q={}&per_page=30", base, q_review);
+        let url_author = format!("{}/search/issues?q={}&per_page=30", base, q_author);
+        let (res_review, res_author) = tokio::join!(
+            api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_review, true),
+            api.get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, true),
+        );
+        results.push(("review-requested", res_review));
+        results.push(("author", res_author));
+    } else if include_incoming {
+        let q_review = percent_encode_query_value(&format!(
+            "is:pr is:open review-requested:{}",
+            clean_id
+        ));
+        let url_review = format!("{}/search/issues?q={}&per_page=30", base, q_review);
+        let res_review = api
+            .get_json_with_etag::<GhIssueSearchResponse>(host, &url_review, true)
+            .await;
+        results.push(("review-requested", res_review));
+    } else if include_authored {
+        let q_author = percent_encode_query_value(&format!("is:pr is:open author:{}", clean_id));
+        let url_author = format!("{}/search/issues?q={}&per_page=30", base, q_author);
+        let res_author = api
+            .get_json_with_etag::<GhIssueSearchResponse>(host, &url_author, true)
+            .await;
+        results.push(("author", res_author));
+    }
 
     let mut modified_count = 0usize;
     let mut fresh_repos: Vec<String> = Vec::new();
 
-    for (label, res) in [("review-requested", res_review), ("author", res_author)] {
+    for (label, res) in results {
         match res {
             Ok(EtagFetch::Modified(payload)) => {
                 modified_count += 1;
@@ -205,29 +265,8 @@ pub async fn discover_active_pr_repos(
         }
     }
 
-    // When BOTH search queries returned fresh 200 payloads, replace `cached_repos` cleanly so
-    // closed/merged repos are pruned instead of accumulating up to `MAX_DISCOVERED_REPOS` forever.
-    // Only union-merge with `prev_cached` when one side returned 304 NotModified or failed.
-    let next_repos = if modified_count == 2 {
-        fresh_repos
-    } else if modified_count == 1 {
-        if prev_cached.is_empty() {
-            fresh_repos
-        } else {
-            let mut merged = fresh_repos;
-            for old in prev_cached {
-                if merged.len() >= MAX_DISCOVERED_REPOS {
-                    break;
-                }
-                if !merged.iter().any(|r| r.eq_ignore_ascii_case(&old)) {
-                    merged.push(old);
-                }
-            }
-            merged
-        }
-    } else {
-        prev_cached
-    };
+    let next_repos =
+        merge_discovered_repos(fresh_repos, prev_cached, modified_count, expected_queries);
 
     // Always advance `last_run_ms` (even on error) to prevent 60s error-loop hammering on /search/issues.
     if let Ok(mut guard) = state.lock() {
@@ -293,5 +332,50 @@ mod tests {
             ),
             Some("github.sec.samsung.net/mobile/jjdr".to_string())
         );
+    }
+
+    #[test]
+    fn merges_discovered_repos_cleanly_for_single_and_dual_query_roles() {
+        let prev = vec![
+            "github.com/org/stale-repo".to_string(),
+            "github.com/org/active-repo".to_string(),
+        ];
+        // Single-direction role (e.g. receiving_only): 1/1 modified replaces stale repos
+        let single_pruned = merge_discovered_repos(
+            vec!["github.com/org/active-repo".to_string()],
+            prev.clone(),
+            1,
+            1,
+        );
+        assert_eq!(single_pruned, vec!["github.com/org/active-repo".to_string()]);
+
+        // Dual-direction role (both): 1/2 modified (other 304) union-merges without dropping cached
+        let dual_partial = merge_discovered_repos(
+            vec!["github.com/org/new-repo".to_string()],
+            prev.clone(),
+            1,
+            2,
+        );
+        assert_eq!(
+            dual_partial,
+            vec![
+                "github.com/org/new-repo".to_string(),
+                "github.com/org/stale-repo".to_string(),
+                "github.com/org/active-repo".to_string(),
+            ]
+        );
+
+        // Dual-direction role (both): 2/2 modified replaces cleanly
+        let dual_full = merge_discovered_repos(
+            vec!["github.com/org/new-repo".to_string()],
+            prev.clone(),
+            2,
+            2,
+        );
+        assert_eq!(dual_full, vec!["github.com/org/new-repo".to_string()]);
+
+        // 0 modified (all 304/error): preserves cached repos
+        let unchanged = merge_discovered_repos(Vec::new(), prev.clone(), 0, 1);
+        assert_eq!(unchanged, prev);
     }
 }

@@ -43,10 +43,6 @@ pub use crate::team::poller_classifier::{
     should_cancel_dropped_incoming_review,
 };
 #[cfg(not(test))]
-use crate::team::rate_limit::{
-    adjust_poll_interval_for_graphql_pressure, compute_adaptive_poll_interval_with_load_secs,
-};
-#[cfg(not(test))]
 use crate::team::remotes::{
     scan_project_remotes, urls_from_scanned_remotes, urls_from_scanned_remotes_with_forks,
 };
@@ -100,7 +96,7 @@ pub struct GithubReviewPoller {
     /// Latest authored PRs with reviewer statuses exposed to frontend.
     pub(crate) authored_reviews: RwLock<Vec<ReviewRequestWithAssignments>>,
     /// Latest open PRs authored by the current GitHub user (regardless of jjdr review requests).
-    my_open_prs: RwLock<Vec<MyAuthoredOpenPr>>,
+    pub(crate) my_open_prs: RwLock<Vec<MyAuthoredOpenPr>>,
     /// Serializes concurrent `run_poll_cycle` calls (supervisor + manual Refresh + post-request).
     #[cfg(not(test))]
     poll_mutex: tokio::sync::Mutex<()>,
@@ -395,11 +391,19 @@ impl GithubReviewPoller {
                 g.clear();
             }
         }
-        let base_interval = if in_bg && team.auto_review_paused {
+        let track_outgoing = team.track_outgoing_prs;
+        let receive_incoming = !team.auto_review_paused;
+        let base_interval = if in_bg && !receive_incoming {
             team.effective_poll_interval_secs().max(300)
         } else {
             team.effective_poll_interval_secs()
         };
+        if !track_outgoing && !receive_incoming {
+            self.clear_outgoing_state(app).await;
+            self.update_snapshot_state(app, team, "paused", None, Some(Vec::new()), None)
+                .await;
+            return base_interval.max(300);
+        }
         let projects = store.list_projects().await;
         let scanned = scan_project_remotes(&projects).await;
         let mut local_repos = urls_from_scanned_remotes(&scanned);
@@ -446,7 +450,7 @@ impl GithubReviewPoller {
                 watched_repos.push(explicit);
             }
         }
-        {
+        if track_outgoing {
             let extras = self.extra_watched_repos.read().await;
             for extra in extras.iter() {
                 if !watched_repos
@@ -456,14 +460,14 @@ impl GithubReviewPoller {
                     watched_repos.push(extra.clone());
                 }
             }
-        }
-        if let Ok(tracker) = self.authored_tracker.lock() {
-            for tracked_repo in tracker.watched_repos() {
-                if !watched_repos
-                    .iter()
-                    .any(|r| r.eq_ignore_ascii_case(&tracked_repo))
-                {
-                    watched_repos.push(tracked_repo);
+            if let Ok(tracker) = self.authored_tracker.lock() {
+                for tracked_repo in tracker.watched_repos() {
+                    if !watched_repos
+                        .iter()
+                        .any(|r| r.eq_ignore_ascii_case(&tracked_repo))
+                    {
+                        watched_repos.push(tracked_repo);
+                    }
                 }
             }
         }
@@ -475,6 +479,8 @@ impl GithubReviewPoller {
                 &github_id,
                 in_bg,
                 !watched_repos.is_empty(),
+                receive_incoming,
+                track_outgoing,
                 &self.discovery,
             )
             .await;
@@ -485,6 +491,9 @@ impl GithubReviewPoller {
             }
         }
         if watched_repos.is_empty() {
+            if !track_outgoing || !store.get_settings().await.team.track_outgoing_prs {
+                self.clear_outgoing_state(app).await;
+            }
             let state_str = if team.auto_review_paused { "paused" } else { "active" };
             self.update_snapshot_state(app, team, state_str, Some(&github_id), Some(watched_repos), None)
                 .await;
@@ -496,24 +505,8 @@ impl GithubReviewPoller {
         let mut next_authored: Vec<ReviewRequestWithAssignments> = Vec::new();
         let mut next_my_open_prs: Vec<MyAuthoredOpenPr> = Vec::new();
         let mut seen_authored_prs: HashSet<(String, u64)> = HashSet::new();
-        let mut repo_to_project_ids: HashMap<String, Vec<String>> = HashMap::new();
-        for item in &scanned {
-            let item_path = item.repo_path.to_string_lossy();
-            let matched_pids: Vec<String> = projects
-                .iter()
-                .filter(|p| p.repo_path.eq_ignore_ascii_case(item_path.as_ref()))
-                .map(|p| p.id.clone())
-                .collect();
-            for r in &item.remotes {
-                let key = r.normalized_url.to_ascii_lowercase();
-                let list = repo_to_project_ids.entry(key).or_default();
-                for pid in &matched_pids {
-                    if !list.contains(pid) {
-                        list.push(pid.clone());
-                    }
-                }
-            }
-        }
+        let repo_to_project_ids =
+            crate::team::poller_reconcile::build_repo_to_project_ids(&scanned, &projects);
         let now_ms = Utc::now().timestamp_millis();
         let cutoff_ms = {
             let mut bl = self.baseline.lock().unwrap_or_else(|e| e.into_inner());
@@ -534,17 +527,21 @@ impl GithubReviewPoller {
             }
         }
 
-        let tracked_authored_map = self
-            .authored_tracker
-            .lock()
-            .map(|g| g.snapshot_map())
-            .unwrap_or_default();
-        let prev_authored_snapshot = self.authored_reviews.read().await.clone();
-        let prev_authored_map: HashMap<(String, u64), ReviewRequestWithAssignments> =
-            prev_authored_snapshot
+        let (tracked_authored_map, prev_authored_snapshot, prev_authored_map) = if track_outgoing {
+            let tracked = self
+                .authored_tracker
+                .lock()
+                .map(|g| g.snapshot_map())
+                .unwrap_or_default();
+            let prev_snap = self.authored_reviews.read().await.clone();
+            let prev_map: HashMap<(String, u64), ReviewRequestWithAssignments> = prev_snap
                 .iter()
                 .map(|e| ((e.request.repo_url.to_ascii_lowercase(), e.request.pr_number), e.clone()))
                 .collect();
+            (tracked, prev_snap, prev_map)
+        } else {
+            (HashMap::new(), Vec::new(), HashMap::new())
+        };
 
         let handled_checker = self
             .handled_incoming_checker
@@ -616,52 +613,52 @@ impl GithubReviewPoller {
                     .and_then(|u| normalize_github_id(&u.login))
                     .unwrap_or_default();
 
-                // A) Outgoing PRs: collect all open PRs authored by me for card `#PR` badges,
-                //    then evaluate jjdr-requested OR locally tracked PRs (supporting multi-host
-                //    logins & manual non-author requests) for the Outgoing Reviews dashboard.
-                if author_id == github_id {
-                    let head_branch = pr.head.ref_name.trim();
-                    if pr.state.eq_ignore_ascii_case("open")
-                        && pr.number > 0
-                        && !head_branch.is_empty()
-                    {
-                        let project_ids = repo_to_project_ids
-                            .get(&repo_url.to_ascii_lowercase())
-                            .cloned()
-                            .unwrap_or_default();
-                        next_my_open_prs.push(MyAuthoredOpenPr {
-                            repo_url: repo_url.clone(),
-                            project_ids,
-                            pr_number: pr.number,
-                            pr_url: pr.html_url.clone(),
-                            pr_title: pr.title.clone(),
-                            head_branch: head_branch.to_string(),
-                            author_id: author_id.clone(),
-                            updated_ms: parse_rfc3339_ms(&pr.updated_at).unwrap_or(now_ms),
-                        });
+                // A) Outgoing PRs: skipped completely at 0 API cost in Receiving-Only mode
+                if track_outgoing {
+                    if author_id == github_id {
+                        let head_branch = pr.head.ref_name.trim();
+                        if pr.state.eq_ignore_ascii_case("open")
+                            && pr.number > 0
+                            && !head_branch.is_empty()
+                        {
+                            let project_ids = repo_to_project_ids
+                                .get(&repo_url.to_ascii_lowercase())
+                                .cloned()
+                                .unwrap_or_default();
+                            next_my_open_prs.push(MyAuthoredOpenPr {
+                                repo_url: repo_url.clone(),
+                                project_ids,
+                                pr_number: pr.number,
+                                pr_url: pr.html_url.clone(),
+                                pr_title: pr.title.clone(),
+                                head_branch: head_branch.to_string(),
+                                author_id: author_id.clone(),
+                                updated_ms: parse_rfc3339_ms(&pr.updated_at).unwrap_or(now_ms),
+                            });
+                        }
                     }
-                }
 
-                let pr_key = (repo_url.to_ascii_lowercase(), pr.number);
-                let tracked_entry = tracked_authored_map.get(&pr_key);
-                let is_outgoing_candidate = (author_id == github_id
-                    && has_jjdr_requested_reviewers(pr))
-                    || tracked_entry.is_some();
-                if is_outgoing_candidate {
-                    if let Some(entry) = self
-                        .evaluate_outgoing_pr(
-                            repo_url,
-                            pr,
-                            tracked_entry,
-                            pulls_fresh,
-                            in_bg,
-                            now_ms,
-                            &prev_authored_map,
-                        )
-                        .await
-                    {
-                        seen_authored_prs.insert(pr_key);
-                        next_authored.push(entry);
+                    let pr_key = (repo_url.to_ascii_lowercase(), pr.number);
+                    let tracked_entry = tracked_authored_map.get(&pr_key);
+                    let is_outgoing_candidate = (author_id == github_id
+                        && has_jjdr_requested_reviewers(pr))
+                        || tracked_entry.is_some();
+                    if is_outgoing_candidate {
+                        if let Some(entry) = self
+                            .evaluate_outgoing_pr(
+                                repo_url,
+                                pr,
+                                tracked_entry,
+                                pulls_fresh,
+                                in_bg,
+                                now_ms,
+                                &prev_authored_map,
+                            )
+                            .await
+                        {
+                            seen_authored_prs.insert(pr_key);
+                            next_authored.push(entry);
+                        }
                     }
                 }
                 if author_id == github_id {
@@ -792,16 +789,18 @@ impl GithubReviewPoller {
             }
         }
 
-        self.reconcile_missing_authored_prs(
-            in_bg,
-            now_ms,
-            &tracked_authored_map,
-            &prev_authored_snapshot,
-            &prev_authored_map,
-            &mut seen_authored_prs,
-            &mut next_authored,
-        )
-        .await;
+        if track_outgoing {
+            self.reconcile_missing_authored_prs(
+                in_bg,
+                now_ms,
+                &tracked_authored_map,
+                &prev_authored_snapshot,
+                &prev_authored_map,
+                &mut seen_authored_prs,
+                &mut next_authored,
+            )
+            .await;
+        }
 
         if team.auto_review_paused {
             if let Ok(mut seen) = self.seen_requested_prs.lock() {
@@ -816,10 +815,25 @@ impl GithubReviewPoller {
         // that arrived while this poll cycle was executing network I/O.
         {
             let mut opt_guard = self.recent_optimistic_authored.write().await;
-            if self.authored_mutation_gen.load(Ordering::Acquire) != cycle_start_gen {
-                merge_concurrent_optimistic_authored(&mut next_authored, &opt_guard, cycle_start_gen);
+            if track_outgoing {
+                if self.authored_mutation_gen.load(Ordering::Acquire) != cycle_start_gen {
+                    merge_concurrent_optimistic_authored(
+                        &mut next_authored,
+                        &opt_guard,
+                        cycle_start_gen,
+                    );
+                }
+                opt_guard.retain(|_, (g, _)| *g > cycle_start_gen);
+            } else {
+                opt_guard.clear();
             }
-            opt_guard.retain(|_, (g, _)| *g > cycle_start_gen);
+        }
+
+        // Guard against an in-flight poll cycle resurrecting Outgoing PRs after the user
+        // switched this PC to Receiving-Only mode mid-cycle.
+        if !track_outgoing || !store.get_settings().await.team.track_outgoing_prs {
+            next_authored.clear();
+            next_my_open_prs.clear();
         }
 
         next_authored.sort_by(|a, b| b.request.updated_ms.cmp(&a.request.updated_ms));
@@ -867,27 +881,6 @@ impl GithubReviewPoller {
         )
         .await;
 
-        let active_workers = self
-            .active_worker_counter
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
-            .map(|f| f())
-            .unwrap_or(0);
-        let rl = self.api.rate_limit_info();
-        let rest_interval = compute_adaptive_poll_interval_with_load_secs(
-            base_interval as u64,
-            in_bg,
-            rl.remaining,
-            rl.reset_ms,
-            self.api.blocked_until_ms(),
-            self.api.estimated_server_now_ms(),
-            active_workers,
-        );
-        adjust_poll_interval_for_graphql_pressure(
-            rest_interval,
-            rl.graphql_remaining,
-            self.api.is_graphql_rate_limited_now().is_some(),
-        ) as u32
+        self.compute_next_poll_interval_secs(base_interval, in_bg)
     }
 }

@@ -3,11 +3,11 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-22)**:
-> - `npm run test` (Vitest): **85 files / 437 passed** (`pendingWorktreeCreateStore.test.ts` 3건 · `worktreeReviewStatus.test.ts` 3건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> - `npm run test` (Vitest): **85 files / 440 passed** (`teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 47 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (456 entries)
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (457 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **330 passed**
+> - `cargo test` (Rust 백엔드): **332 passed**
 
 ---
 
@@ -41,13 +41,13 @@
 | `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Full** | 미션 카드 유지, 내 PR 수정 중 스피너·1클릭 Peek & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
-| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,authored_tracker,github_api,rate_limit,remotes,types}::tests` | — | **Full** | ETag 유지 Sync·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
+| `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `teamSettings.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,poller_discovery,authored_tracker,github_api,rate_limit,remotes,types}::tests`, `store::team_settings::tests` | — | **Full** | ETag 유지 Sync·3-Way PC 역할 전환(`양방향/요청 전용/수신 전용`)·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
 | `S6-2` | Outgoing PR 3순위 묶음 · 자동 재리뷰 · 중복 요청 방지 · 강제 재요청 · 전체 Repo별 보기 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `prWorkingStatus.test.ts`, `teamReviews.test.ts`, `zenReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,rereview,review_regression_tests}::tests` | — | **Full** | `리뷰 받는 중 → 확인 · 수정 필요 → 승인 완료 · 기타` 3순위 접이식 그룹, 요청한 PR↔전체(Repo별)·수정 중 스피너, 15초 `강제 재요청` 오퍼·Push 자동 재리뷰 |
 | `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{auto_ack,orchestrator,monitor,retry,rate_limit,pr_context,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | REST/GraphQL 격리·`fetch_pr_reviews_uncached_strict` 완료 검증·10분 자동 확인(`auto_ack`)·검증 base-diff 로컬 컨텍스트(`gh` 폴백 허용)·ETag 검증 베이스라인·403/429 리셋 인지 재시도(기존 터미널 정리)·PENDING 드래프트 Nudge |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
 | `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |
-| `S6-7` | 최상위 리뷰/타임아웃 알림 모달 | `useReviewCommentNotifier.test.ts`, `autoReviewTimeout.test.ts` | — | — | **Full** | `z-[100]`/`z-[105]` 노출 & 워크트리 수정 전송 |
+| `S6-7` | 최상위 리뷰/타임아웃 알림 모달 | `useReviewCommentNotifier.test.ts`, `autoReviewTimeout.test.ts` | — | — | **Full** | `z-[100]`/`z-[105]` 노출·`수신 전용` 0-cost 차단 및 복귀 시 조용한 재베이스라인·워크트리 수정 전송 |
 | `S7-1` | Command Palette | `modalGuard.test.ts` | — | — | **Partial** | `Ctrl+K` 열기/실행/ESC |
 | `S7-2` | Quick File Search (`Ctrl+P`) | — | `store::file_index` | — | **Partial** | 대형 레포 Fuzzy/Glob 검색 속도 |
 | `S7-3` | Workspace 전체 텍스트 검색 | `workspaceSearch.test.ts` | `commands::workspace_search::tests` | — | **Partial** | `Ctrl+Shift+F` 가상 스크롤, 하이라이트 & 줄 점프 |
@@ -60,7 +60,7 @@
 | `S9-1` | 백그라운드/모니터 OFF/AFK 절전 | `performanceSettings.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 모니터 OFF/잠금 후 복귀 시 UI 정상 갱신 |
 | `S9-2` | Living Pill 오버레이 (`?overlay=1`) | `bgOverlay.test.ts`, `__tests__/bgOverlay.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 최소화 시 Pill 노출·직접 답장·5분 후 파괴 |
 | `S9-3` | 백그라운드 감시 훅 5종 | `missionDetector.test.ts`, `geminiSimulation.test.ts` | `gemini::{bridge,title,done_gate_tests,fingerprint,installer,screen,state}::tests` | `useAppStore.test.ts`, `performanceContracts.test.ts` | **Full** | 장시간 유휴 시 메모리/CPU 증가 0, Gemini 쉘·툴 실행 중 조기 완료 0 |
-| `S9-4` | 리뷰 전용 Partial 모드 · Zero-Project · Dock-Aware 터미널 | `reviewOnlyLayout.test.ts`, `commentFixCopy.test.ts`, `teamSettings.test.ts` | `poller_discovery::tests`, `repoless_worktree::tests`, `review_window::tests`, `projects::tests`, `team_settings::tests` | `performanceContracts.test.ts` | **Partial** | `Full ↔ Review-Only` 창 전환·`+580px` Dock-Aware 확장/복귀·0-프로젝트 PR URL 리뷰 요청 실기 스모크 |
+| `S9-4` | 리뷰 전용 Partial 모드 · Zero-Project · Dock-Aware 터미널 | `reviewOnlyLayout.test.ts`, `commentFixCopy.test.ts`, `teamSettings.test.ts` | `poller_discovery::tests`, `repoless_worktree::tests`, `review_window::tests`, `projects::tests`, `team_settings::tests` | `performanceContracts.test.ts` | **Partial** | `Full ↔ Review-Only` 창 전환·상단 3-Way 역할 전환·`수신 전용` 무인 상태 1줄 요약·`+580px` Dock-Aware 확장/복귀·0-프로젝트 PR URL 리뷰 요청 |
 
 ---
 
