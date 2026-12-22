@@ -233,6 +233,21 @@
   outline-offset: -1.5px;
 }
 
+.zen-chill-pr-title {
+  color: var(--text-primary);
+  transition: color 140ms ease;
+}
+
+.zen-chill-row-waiting .zen-chill-pr-title {
+  color: var(--text-secondary);
+}
+
+.zen-chill-row-waiting:hover .zen-chill-pr-title,
+.zen-chill-row-waiting:focus-visible .zen-chill-pr-title,
+.zen-chill-row-waiting[data-open="true"] .zen-chill-pr-title {
+  color: var(--text-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .zen-orbit-spin,
   .zen-chill-breath,

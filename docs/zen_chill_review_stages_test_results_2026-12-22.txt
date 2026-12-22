@@ -1,0 +1,42 @@
+======================================================================
+Test & Guardrail Results: Time to Chill Outgoing Review Stages & Visual Grammar
+Date: 2026-12-22 (Post Final-Check Audit & Fixes)
+======================================================================
+
+1. Unit Tests (`npm run test`)
+   - Command: vitest run
+   - Result: PASS — Test Files: 86 passed (86) | Tests: 445 passed (445)
+   - Highlights:
+     * src/utils/zenChillOutgoing.test.ts (5 tests) PASS — includes nonAttentionWaitingCount
+     * src/utils/zenChillOverview.test.ts (7 tests) PASS — includes mixed PR no-double-count tests
+
+2. Performance Guardrails (`npm run check:perf`)
+   - Result: PASS — Test Files: 6 passed (6) | Tests: 47 passed (47) | Duration: 896ms
+   - Zero-Blur, 900-line ceiling, Zustand subscription isolation, ADE-Zero-Impact all verified.
+
+3. App Map Integrity (`npm run check:map`)
+   - Result: PASS — Mapped entries: 459 | Checked in 19ms
+   - Updated: docs/app_map/frontend_zen.md (added ZenChillClassicReviewRow.tsx & zenChillOutgoing.ts)
+
+4. Production Build (`npm run build`)
+   - Command: tsc && vite build
+   - Result: PASS — built in 17.34s (0 TypeScript errors)
+
+5. Source File Line-Count & Final Audit Summary (<= 900 lines)
+   - src/utils/zenChillOutgoing.ts                 : 455 lines
+   - src/utils/zenChillOutgoing.test.ts            : 206 lines
+   - src/utils/zenChillOverview.ts                 : 736 lines (reduced from 879)
+   - src/utils/zenChillOverview.test.ts            : 819 lines
+   - src/components/zen/ZenEmptyBriefing.tsx       : 483 lines
+   - src/components/zen/ZenChillClassicReviews.tsx : 243 lines (reduced from 527)
+   - src/components/zen/ZenChillClassicReviewRow.tsx: 337 lines (React.memo row isolation)
+   - src/components/zen/ZenOutgoingPrPopover.tsx   : 438 lines
+   - src/components/zen/ZenChillOutgoingStrip.tsx  : 278 lines
+   - src/styles/zenMode.css                        : 572 lines
+
+6. Final-Check Audit Fixes Applied
+   - Fixed single mixed PR (changes_requested + requested) Hero subtitle double-count via nonAttentionWaitingCount
+   - Unified dismissed-only PR accent bar/dot to changes_requested only across Classic & Scenic
+   - Extracted React.memo ZenChillClassicReviewRow (popover toggle re-renders only affected row, useMemo reviewer sorting, max-w-[110px] truncate on @handles)
+   - Added activeOpenRequestId guard in ZenChillClassicReviews & ZenChillOutgoingStrip so window listeners clean up immediately if an open PR disappears
+   - Moved buildChillQuietSubtitle into zenChillOutgoing.ts (re-exported from zenChillOverview.ts for 100% API compatibility)

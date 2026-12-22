@@ -39,6 +39,10 @@ const EMPTY_OUTGOING_SUMMARY: ChillOutgoingSummary = {
   completed: [],
   completedTodayCount: 0,
   attentionCount: 0,
+  waitingCount: 0,
+  nonAttentionWaitingCount: 0,
+  checkReadyCount: 0,
+  approvedCount: 0,
   totalCount: 0,
 };
 
@@ -191,6 +195,10 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         outgoingTotalCount: outgoingSummary.totalCount,
         outgoingActiveCount: outgoingSummary.active.length,
         outgoingAttentionCount: outgoingSummary.attentionCount,
+        outgoingWaitingCount: outgoingSummary.waitingCount,
+        outgoingOtherWaitingCount: outgoingSummary.nonAttentionWaitingCount,
+        outgoingCheckReadyCount: outgoingSummary.checkReadyCount,
+        outgoingApprovedCount: outgoingSummary.approvedCount,
       }),
     [
       runningCount,
@@ -198,6 +206,10 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
       outgoingSummary.totalCount,
       outgoingSummary.active.length,
       outgoingSummary.attentionCount,
+      outgoingSummary.waitingCount,
+      outgoingSummary.nonAttentionWaitingCount,
+      outgoingSummary.checkReadyCount,
+      outgoingSummary.approvedCount,
     ]
   );
 

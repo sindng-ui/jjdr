@@ -1,15 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, GitPullRequest, Plus } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
-import type {
-  ChillOutgoingReviewerChip,
-  ChillOutgoingSummary,
-} from "../../utils/zenChillOverview";
+import type { ChillOutgoingSummary } from "../../utils/zenChillOverview";
+import { splitChillOutgoingStages } from "../../utils/zenChillOutgoing";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
-import { formatCompactElapsed } from "../../utils/format";
 import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
-import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
-import { ZenOutgoingPrPopover } from "./ZenOutgoingPrPopover";
+import { ZenChillClassicReviewRow } from "./ZenChillClassicReviewRow";
 
 interface ZenChillClassicReviewsProps {
   summary: ChillOutgoingSummary;
@@ -20,17 +16,11 @@ interface ZenChillClassicReviewsProps {
   onOpenManualReview?: () => void;
 }
 
-function reviewerPriority(r: ChillOutgoingReviewerChip): number {
-  if (r.tone === "action") return 0;
-  if (r.status === "requested") return 1;
-  if (r.status === "commented") return 2;
-  return 3;
-}
-
 /**
  * Quiet Lounge hairline list of Outgoing PR reviews for Default Time to Chill.
  * Consolidates review actions (+ 요청, Reviews dashboard entry) in one header,
- * renders every open PR with its title, and applies selective visual emphasis.
+ * splits PRs into 2 Whisper stages ("확인 · 액션" / "리뷰 받는 중"), and delegates
+ * each row to a memoized `ZenChillClassicReviewRow`.
  */
 export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews({
   summary,
@@ -44,6 +34,16 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
   const rootRef = useRef<HTMLDivElement>(null);
   const effectiveNowMs = nowMs ?? Date.now();
 
+  const activeOpenRequestId =
+    openRequestId &&
+    summary.items.some((item) => item.review.request.request_id === openRequestId)
+      ? openRequestId
+      : null;
+
+  const handleToggleOpen = useCallback((requestId: string) => {
+    setOpenRequestId((prev) => (prev === requestId ? null : requestId));
+  }, []);
+
   const handleClosePopover = useCallback(() => setOpenRequestId(null), []);
   const handleOpenWorkingTerminal = useCallback(
     (match: RunningPrWorktreeMatch) => {
@@ -53,7 +53,7 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
   );
 
   useEffect(() => {
-    if (!openRequestId) return;
+    if (!activeOpenRequestId) return;
     const onPointerDown = (e: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpenRequestId(null);
@@ -68,7 +68,12 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openRequestId]);
+  }, [activeOpenRequestId]);
+
+  const stageSplit = useMemo(
+    () => splitChillOutgoingStages(summary.items),
+    [summary.items]
+  );
 
   const hasMultipleRepos = useMemo(() => {
     const repos = new Set<string>();
@@ -83,6 +88,10 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
 
   const incomingCount =
     (reviewSummary?.incomingReady ?? 0) + (reviewSummary?.incomingActive ?? 0);
+  const singleStageGroup =
+    !stageSplit.hasBothGroups && stageSplit.groups.length === 1
+      ? stageSplit.groups[0]
+      : null;
 
   return (
     <section ref={rootRef} className="w-full text-left">
@@ -100,6 +109,22 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
           >
             {summary.totalCount}
           </span>
+          {singleStageGroup && (
+            <>
+              <span style={{ color: "var(--text-faint)", opacity: 0.55 }}>·</span>
+              <span
+                className="text-[10.5px] font-medium"
+                style={{
+                  color:
+                    singleStageGroup.key === "ready_for_action"
+                      ? "var(--text-secondary)"
+                      : "var(--text-faint)",
+                }}
+              >
+                {singleStageGroup.label}
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-[11px]">
@@ -160,194 +185,56 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
           border: "1px solid var(--divider)",
         }}
       >
-        {summary.items.map((item, idx) => {
-          const isOpen = openRequestId === item.review.request.request_id;
-          const isFirst = idx === 0;
-          const isLast = idx === summary.items.length - 1;
-          const reqElapsed =
-            item.requestedAtMs > 0
-              ? formatCompactElapsed(effectiveNowMs - item.requestedAtMs)
-              : "";
-
-          const sortedReviewers =
-            item.reviewers.length <= 1
-              ? item.reviewers
-              : [...item.reviewers].sort(
-                  (a, b) => reviewerPriority(a) - reviewerPriority(b)
-                );
-          const visibleReviewers = sortedReviewers.slice(0, 2);
-          const extraReviewerCount = Math.max(0, sortedReviewers.length - 2);
-
-          const dotColor = item.hasAttention
-            ? "var(--action-fg)"
-            : item.isCompleted
-            ? "var(--ready-fg)"
-            : "var(--run-fg)";
-
+        {stageSplit.groups.map((group, groupIdx) => {
+          const isLastGroup = groupIdx === stageSplit.groups.length - 1;
           return (
-            <div
-              key={item.review.request.request_id}
-              className="relative"
-              style={{
-                borderTop: idx > 0 ? "1px solid var(--divider)" : undefined,
-              }}
-            >
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() =>
-                  setOpenRequestId((prev) =>
-                    prev === item.review.request.request_id
-                      ? null
-                      : item.review.request.request_id
-                  )
-                }
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setOpenRequestId((prev) =>
-                      prev === item.review.request.request_id
-                        ? null
-                        : item.review.request.request_id
-                    );
-                  }
-                }}
-                title={`${item.repoShort} · ${item.prTitle}${
-                  item.workingInfo
-                    ? ` · 수정 중 (${item.workingInfo.worktreeLabel})`
-                    : ""
-                }${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
-                className={`relative w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer zen-chill-row ${
-                  isFirst ? "rounded-t-2xl" : ""
-                } ${isLast ? "rounded-b-2xl" : ""}`}
-                style={{
-                  background: isOpen ? "var(--card-hover-bg)" : undefined,
-                }}
-              >
-                {item.hasAttention && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full"
-                    style={{ background: "var(--action-fg)" }}
-                  />
-                )}
-
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{
-                      background: dotColor,
-                      opacity: item.hasAttention || item.isCompleted ? 1 : 0.65,
-                    }}
-                  />
-                  <span
-                    className="font-mono-code text-[12px] font-semibold shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    #{item.prNumber}
+            <React.Fragment key={group.key}>
+              {stageSplit.hasBothGroups && (
+                <div
+                  className={`px-4 py-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold select-none ${
+                    groupIdx === 0 ? "rounded-t-2xl" : ""
+                  }`}
+                  style={{
+                    borderTop:
+                      groupIdx > 0 ? "1px solid var(--card-border)" : undefined,
+                    color:
+                      group.key === "ready_for_action"
+                        ? "var(--text-secondary)"
+                        : "var(--text-muted)",
+                  }}
+                >
+                  <span>{group.label}</span>
+                  <span className="font-mono-code text-[10px] tabular-nums opacity-70">
+                    {group.items.length}
                   </span>
-                  {item.workingInfo && (
-                    <PrWorkingSpinnerBadge
-                      match={item.workingInfo}
-                      variant="compact"
-                      label="수정 중"
-                      onOpenTerminal={handleOpenWorkingTerminal}
-                    />
-                  )}
-                  <span
-                    className="text-[13px] font-medium truncate"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {item.prTitle}
-                  </span>
-                  {hasMultipleRepos && (
-                    <span
-                      className="hidden sm:inline text-[11px] font-mono-code shrink-0"
-                      style={{ color: "var(--text-faint)" }}
-                    >
-                      {item.repoShort}
-                    </span>
-                  )}
                 </div>
+              )}
 
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="flex items-center gap-2">
-                    {visibleReviewers.map((r) => {
-                      if (r.tone === "action") {
-                        return (
-                          <span
-                            key={r.reviewerId}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold"
-                            style={{
-                              background: "var(--action-soft)",
-                              color: "var(--action-fg)",
-                            }}
-                          >
-                            <span className="font-mono-code">@{r.reviewerId}</span>
-                            <span>{r.koLabel}</span>
-                          </span>
-                        );
-                      }
-                      const statusColor =
-                        r.tone === "ready"
-                          ? "var(--ready-fg)"
-                          : r.status === "commented"
-                          ? "var(--run-fg)"
-                          : "var(--text-muted)";
-                      return (
-                        <span
-                          key={r.reviewerId}
-                          className="inline-flex items-center gap-1 text-[11.5px]"
-                        >
-                          <span
-                            className="font-mono-code"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            @{r.reviewerId}
-                          </span>
-                          <span
-                            className="text-[11px] font-medium"
-                            style={{ color: statusColor }}
-                          >
-                            {r.koLabel}
-                          </span>
-                        </span>
-                      );
-                    })}
-                    {extraReviewerCount > 0 && (
-                      <span
-                        className="text-[10.5px] font-mono-code"
-                        style={{ color: "var(--text-faint)" }}
-                      >
-                        +{extraReviewerCount}
-                      </span>
-                    )}
-                  </div>
-
-                  {reqElapsed && (
-                    <span
-                      className="font-mono-code text-[11px] tabular-nums shrink-0"
-                      style={{ color: "var(--text-faint)" }}
-                    >
-                      {reqElapsed}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {isOpen && (
-                <ZenOutgoingPrPopover
+              {group.items.map((item, itemIdx) => (
+                <ZenChillClassicReviewRow
+                  key={item.review.request.request_id}
                   item={item}
+                  isOpen={activeOpenRequestId === item.review.request.request_id}
+                  isVeryFirstRow={
+                    !stageSplit.hasBothGroups && groupIdx === 0 && itemIdx === 0
+                  }
+                  isVeryLastRow={
+                    isLastGroup && itemIdx === group.items.length - 1
+                  }
+                  hasTopDivider={stageSplit.hasBothGroups ? true : itemIdx > 0}
+                  isQuietWaiting={
+                    stageSplit.hasBothGroups && group.key === "waiting"
+                  }
+                  hasMultipleRepos={hasMultipleRepos}
                   effectiveNowMs={effectiveNowMs}
-                  direction="down"
-                  align="left"
-                  onClose={handleClosePopover}
+                  onToggleOpen={handleToggleOpen}
+                  onClosePopover={handleClosePopover}
+                  onOpenWorkingTerminal={handleOpenWorkingTerminal}
                   onPeekSession={onPeekSession}
                   onOpenReviews={onOpenReviews}
                 />
-              )}
-            </div>
+              ))}
+            </React.Fragment>
           );
         })}
       </div>

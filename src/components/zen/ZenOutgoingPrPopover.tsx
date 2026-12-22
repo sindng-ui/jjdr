@@ -1,6 +1,8 @@
 import React, { useCallback, useState } from "react";
 import {
+  Check,
   ExternalLink,
+  MessageSquare,
   MessageSquareText,
   RefreshCw,
   Terminal,
@@ -8,6 +10,7 @@ import {
 } from "lucide-react";
 import type { EnrichedSession, ReviewModelTier } from "../../types/domain";
 import type { ChillOutgoingSummaryItem } from "../../utils/zenChillOverview";
+import { getChillReviewerChipStyle } from "../../utils/zenChillOutgoing";
 import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import {
   formatReviewRequestOutcomeToast,
@@ -34,23 +37,6 @@ export interface ZenOutgoingPrPopoverProps {
   onClose: () => void;
   onPeekSession: (session: EnrichedSession) => void;
   onOpenReviews?: () => void;
-}
-
-function getClassicToneColors(
-  tone: "run" | "ready" | "warn" | "action" | "muted"
-): { bg: string; fg: string } {
-  switch (tone) {
-    case "action":
-      return { bg: "var(--action-soft)", fg: "var(--action-fg)" };
-    case "ready":
-      return { bg: "var(--ready-soft)", fg: "var(--ready-fg)" };
-    case "warn":
-      return { bg: "var(--warn-soft)", fg: "var(--warn-fg)" };
-    case "run":
-      return { bg: "var(--run-soft)", fg: "var(--run-fg)" };
-    default:
-      return { bg: "var(--pill-bg)", fg: "var(--text-muted)" };
-  }
 }
 
 /**
@@ -262,7 +248,7 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
 
       <div className="space-y-1.5">
         {item.reviewers.map((r) => {
-          const tc = getClassicToneColors(r.tone);
+          const badgeStyle = getChillReviewerChipStyle(r.status, "popover");
           const tierMeta = r.requestedTier
             ? REVIEW_MODEL_TIER_META[r.requestedTier]
             : null;
@@ -296,13 +282,28 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
                   </span>
                 )}
                 <span
-                  className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-semibold"
                   style={{
-                    background: tc.bg,
-                    color: tc.fg,
+                    background: badgeStyle.bg,
+                    border: `1px solid ${badgeStyle.border}`,
+                    color: badgeStyle.fg,
                   }}
                 >
-                  {r.koLabel}
+                  {badgeStyle.icon === "check" && (
+                    <Check
+                      className="w-2.5 h-2.5 shrink-0"
+                      strokeWidth={2.6}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {badgeStyle.icon === "comment" && (
+                    <MessageSquare
+                      className="w-2.5 h-2.5 shrink-0 opacity-85"
+                      strokeWidth={2.2}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{r.koLabel}</span>
                 </span>
                 {r.requestedAtMs > 0 && (
                   <span

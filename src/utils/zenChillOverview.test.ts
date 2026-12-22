@@ -358,6 +358,10 @@ describe("zenChillOverview", () => {
     expect(summary.active).toHaveLength(1);
     expect(summary.completed).toHaveLength(1);
     expect(summary.attentionCount).toBe(1);
+    expect(summary.waitingCount).toBe(1);
+    expect(summary.nonAttentionWaitingCount).toBe(0);
+    expect(summary.checkReadyCount).toBe(0);
+    expect(summary.approvedCount).toBe(1);
     expect(summary.active[0].prNumber).toBe(412);
     expect(summary.active[0].reviewers.map((r) => `${r.reviewerId}:${r.koLabel}`)).toEqual([
       "kim:수정요청",
@@ -611,6 +615,123 @@ describe("zenChillOverview", () => {
       })
     ).toEqual({
       text: "2 working · 1 queued",
+      tone: "run",
+    });
+
+    // Stage-aware subtitle copy (commented / approved / waiting combinations)
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 3,
+        outgoingActiveCount: 2,
+        outgoingAttentionCount: 0,
+        outgoingWaitingCount: 2,
+        outgoingCheckReadyCount: 1,
+        outgoingApprovedCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR ready to check · 2 waiting",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 3,
+        outgoingActiveCount: 2,
+        outgoingAttentionCount: 0,
+        outgoingWaitingCount: 2,
+        outgoingCheckReadyCount: 0,
+        outgoingApprovedCount: 1,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR approved · 2 waiting",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+        outgoingWaitingCount: 0,
+        outgoingCheckReadyCount: 0,
+        outgoingApprovedCount: 2,
+      })
+    ).toEqual({
+      text: "All clear · 2 PRs approved",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 3,
+        outgoingActiveCount: 3,
+        outgoingAttentionCount: 1,
+        outgoingWaitingCount: 2,
+        outgoingCheckReadyCount: 0,
+        outgoingApprovedCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR needs feedback · 2 waiting",
+      tone: "warn",
+    });
+
+    // Single mixed PR (changes_requested + requested) must NOT double-count as "1 needs feedback · 1 waiting"
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 1,
+        outgoingActiveCount: 1,
+        outgoingAttentionCount: 1,
+        outgoingWaitingCount: 1,
+        outgoingOtherWaitingCount: 0,
+        outgoingCheckReadyCount: 0,
+        outgoingApprovedCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR needs feedback",
+      tone: "warn",
+    });
+
+    // 1 mixed PR (changes_requested + requested) + 1 pure waiting PR -> "1 needs feedback · 1 waiting"
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 2,
+        outgoingActiveCount: 2,
+        outgoingAttentionCount: 1,
+        outgoingWaitingCount: 2,
+        outgoingOtherWaitingCount: 1,
+        outgoingCheckReadyCount: 0,
+        outgoingApprovedCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 1 PR needs feedback · 1 waiting",
+      tone: "warn",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 2,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 1,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+        outgoingWaitingCount: 0,
+        outgoingCheckReadyCount: 1,
+        outgoingApprovedCount: 0,
+      })
+    ).toEqual({
+      text: "2 working · 1 PR ready to check",
       tone: "run",
     });
   });

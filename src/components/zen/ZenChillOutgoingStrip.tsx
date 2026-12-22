@@ -1,7 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { GitPullRequest, Plus } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, GitPullRequest, MessageSquare, Plus } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import type { ChillOutgoingSummary } from "../../utils/zenChillOverview";
+import {
+  getChillReviewerChipStyle,
+  getChillStripOuterBorder,
+  resolveChillOutgoingRowKind,
+  splitChillOutgoingStages,
+} from "../../utils/zenChillOutgoing";
 import { formatCompactElapsed } from "../../utils/format";
 import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
 import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
@@ -15,78 +21,6 @@ interface ZenChillOutgoingStripProps {
   onPeekSession: (session: EnrichedSession) => void;
   onOpenReviews?: () => void;
   onOpenManualReview?: () => void;
-}
-
-function getToneColors(
-  tone: "run" | "ready" | "warn" | "action" | "muted",
-  isScenic: boolean
-): { bg: string; border: string; fg: string } {
-  if (isScenic) {
-    switch (tone) {
-      case "action":
-        return {
-          bg: "rgba(153, 27, 27, 0.72)",
-          border: "rgba(248, 113, 113, 0.65)",
-          fg: "#fecaca",
-        };
-      case "ready":
-        return {
-          bg: "rgba(6, 78, 59, 0.68)",
-          border: "rgba(52, 211, 153, 0.55)",
-          fg: "#a7f3d0",
-        };
-      case "warn":
-        return {
-          bg: "rgba(120, 53, 15, 0.72)",
-          border: "rgba(251, 191, 36, 0.58)",
-          fg: "#fde68a",
-        };
-      case "run":
-        return {
-          bg: "rgba(12, 74, 110, 0.62)",
-          border: "rgba(56, 189, 248, 0.45)",
-          fg: "#bae6fd",
-        };
-      default:
-        return {
-          bg: "rgba(30, 41, 59, 0.65)",
-          border: "rgba(148, 163, 184, 0.35)",
-          fg: "#cbd5e1",
-        };
-    }
-  }
-  switch (tone) {
-    case "action":
-      return {
-        bg: "var(--action-soft)",
-        border: "var(--action-border)",
-        fg: "var(--action-fg)",
-      };
-    case "ready":
-      return {
-        bg: "var(--ready-soft)",
-        border: "var(--ready-border)",
-        fg: "var(--ready-fg)",
-      };
-    case "warn":
-      return {
-        bg: "var(--warn-soft)",
-        border: "var(--warn-border)",
-        fg: "var(--warn-fg)",
-      };
-    case "run":
-      return {
-        bg: "var(--run-soft)",
-        border: "var(--run-border)",
-        fg: "var(--run-fg)",
-      };
-    default:
-      return {
-        bg: "var(--pill-bg)",
-        border: "var(--pill-border)",
-        fg: "var(--text-muted)",
-      };
-  }
 }
 
 /**
@@ -106,6 +40,12 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   const rootRef = useRef<HTMLDivElement>(null);
   const effectiveNowMs = nowMs ?? Date.now();
 
+  const activeOpenRequestId =
+    openRequestId &&
+    summary.items.some((item) => item.review.request.request_id === openRequestId)
+      ? openRequestId
+      : null;
+
   const handleClosePopover = useCallback(() => setOpenRequestId(null), []);
   const handleOpenWorkingTerminal = useCallback(
     (match: RunningPrWorktreeMatch) => {
@@ -115,7 +55,7 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
   );
 
   useEffect(() => {
-    if (!openRequestId) return;
+    if (!activeOpenRequestId) return;
     const onPointerDown = (e: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpenRequestId(null);
@@ -130,12 +70,17 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [openRequestId]);
+  }, [activeOpenRequestId]);
+
+  const orderedItems = useMemo(() => {
+    const split = splitChillOutgoingStages(summary.items);
+    return [...split.actionItems, ...split.waitingItems];
+  }, [summary.items]);
 
   if (summary.totalCount === 0) return null;
 
   const isScenic = variant === "scenic";
-  const visibleItems = summary.items;
+  const visibleItems = orderedItems;
 
   return (
     <div
@@ -172,26 +117,17 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
         </span>
 
         {visibleItems.map((item) => {
-          const isOpen = openRequestId === item.review.request.request_id;
+          const isOpen = activeOpenRequestId === item.review.request.request_id;
+          const rowKind = resolveChillOutgoingRowKind(item);
           const reqElapsed =
             item.requestedAtMs > 0
               ? formatCompactElapsed(effectiveNowMs - item.requestedAtMs)
               : "";
-          const borderCol = item.hasAttention
-            ? isScenic
-              ? "rgba(248, 113, 113, 0.72)"
-              : "var(--action-border)"
-            : item.workingInfo
-            ? isScenic
-              ? "rgba(56, 189, 248, 0.58)"
-              : "var(--run-border)"
-            : item.isCompleted
-            ? isScenic
-              ? "rgba(52, 211, 153, 0.48)"
-              : "var(--ready-border)"
-            : isScenic
-            ? "rgba(255, 255, 255, 0.18)"
-            : "var(--card-border)";
+          const borderCol = getChillStripOuterBorder(
+            rowKind,
+            Boolean(item.workingInfo),
+            isScenic
+          );
 
           return (
             <div key={item.review.request.request_id} className="relative">
@@ -230,7 +166,7 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                   color: isScenic ? undefined : "var(--text-primary)",
                 }}
               >
-                {item.hasAttention && (
+                {rowKind === "changes_requested" && (
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{
@@ -252,18 +188,35 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                   #{item.prNumber}
                 </span>
                 {item.reviewers.map((r) => {
-                  const tc = getToneColors(r.tone, isScenic);
+                  const chipStyle = getChillReviewerChipStyle(
+                    r.status,
+                    isScenic ? "scenic" : "popover"
+                  );
                   return (
                     <span
                       key={r.reviewerId}
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono-code font-semibold"
                       style={{
-                        background: tc.bg,
-                        border: `1px solid ${tc.border}`,
-                        color: tc.fg,
+                        background: chipStyle.bg,
+                        border: `1px solid ${chipStyle.border}`,
+                        color: chipStyle.fg,
                       }}
                     >
                       <span>@{r.reviewerId}</span>
+                      {chipStyle.icon === "check" && (
+                        <Check
+                          className="w-2.5 h-2.5 shrink-0"
+                          strokeWidth={2.6}
+                          aria-hidden="true"
+                        />
+                      )}
+                      {chipStyle.icon === "comment" && (
+                        <MessageSquare
+                          className="w-2.5 h-2.5 shrink-0 opacity-85"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                      )}
                       <span className="font-sans">{r.koLabel}</span>
                     </span>
                   );
