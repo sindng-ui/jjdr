@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -69,6 +69,8 @@ export const ZenIncomingReviewsColumn = React.memo(
     );
     const [debouncedQuery, setDebouncedQuery] = useState("");
     const [viewPrefs, setViewPrefs] = useState(() => readCompletedViewPrefs());
+    const viewPrefsRef = useRef(viewPrefs);
+    viewPrefsRef.current = viewPrefs;
 
     // Debounce completed search text (120ms) while keeping empty clear instant
     useEffect(() => {
@@ -94,19 +96,17 @@ export const ZenIncomingReviewsColumn = React.memo(
     }, []);
 
     const handleChangeGroupBy = useCallback((groupBy: CompletedGroupBy) => {
-      setViewPrefs((prev) => {
-        const next = { ...prev, groupBy };
-        writeCompletedViewPrefs(next);
-        return next;
-      });
+      const next = { ...viewPrefsRef.current, groupBy };
+      viewPrefsRef.current = next;
+      setViewPrefs(next);
+      writeCompletedViewPrefs(next);
     }, []);
 
     const handleChangePrSort = useCallback((prSort: CompletedPrSort) => {
-      setViewPrefs((prev) => {
-        const next = { ...prev, prSort };
-        writeCompletedViewPrefs(next);
-        return next;
-      });
+      const next = { ...viewPrefsRef.current, prSort };
+      viewPrefsRef.current = next;
+      setViewPrefs(next);
+      writeCompletedViewPrefs(next);
     }, []);
 
     // 0-cost skip when Completed section is collapsed

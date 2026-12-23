@@ -57,9 +57,9 @@ export const ZenChillClassicReviewRow = React.memo(
   }: ZenChillClassicReviewRowProps) {
     const requestId = item.review.request.request_id;
     const rowKind = resolveChillOutgoingRowKind(item);
-    const reqElapsed =
-      item.requestedAtMs > 0
-        ? formatCompactElapsed(effectiveNowMs - item.requestedAtMs)
+    const activityElapsed =
+      item.displayActivityMs > 0
+        ? formatCompactElapsed(effectiveNowMs - item.displayActivityMs)
         : "";
 
     const sortedReviewers = useMemo(
@@ -97,7 +97,7 @@ export const ZenChillClassicReviewRow = React.memo(
             item.workingInfo
               ? ` · 수정 중 (${item.workingInfo.worktreeLabel})`
               : ""
-          }${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
+          }${activityElapsed ? ` · ${activityElapsed} 전` : ""} (클릭하여 상세/재요청)`}
           className={`relative w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left cursor-pointer zen-chill-row ${
             isQuietWaiting ? "zen-chill-row-waiting" : ""
           } ${isVeryFirstRow ? "rounded-t-2xl" : ""} ${
@@ -309,12 +309,12 @@ export const ZenChillClassicReviewRow = React.memo(
               )}
             </div>
 
-            {reqElapsed && (
+            {activityElapsed && (
               <span
                 className="font-mono-code text-[11px] tabular-nums shrink-0"
                 style={{ color: "var(--text-faint)" }}
               >
-                {reqElapsed}
+                {activityElapsed}
               </span>
             )}
           </div>

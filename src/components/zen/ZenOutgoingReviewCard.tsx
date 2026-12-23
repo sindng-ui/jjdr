@@ -14,8 +14,10 @@ import type {
 import { openExternalUrl } from "../../services/tauriBridge";
 import {
   formatAssignmentChip,
+  formatAssignmentElapsedTooltip,
   isRequestedAssignmentStale,
-  resolveAssignmentRequestedMs,
+  resolveAssignmentDisplayMs,
+  resolvePrDisplayActivityMs,
   resolvePrLatestRequestedMs,
   REVIEW_MODEL_TIER_META,
   REVIEW_MODEL_TIER_ORDER,
@@ -108,19 +110,37 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
     null
   );
   const { request, assignments } = item;
-  const effectiveNowMs = nowMs ?? Date.now();
+  const effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now();
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
   const actionableCommentReviewers =
     findActionableCommentReviewers(assignments);
+  const prActivityMs = resolvePrDisplayActivityMs(item);
   const prRequestedMs = resolvePrLatestRequestedMs(item);
+  const prElapsed =
+    prActivityMs > 0
+      ? formatCompactElapsed(effectiveNowMs - prActivityMs)
+      : "";
   const prReqElapsed =
     prRequestedMs > 0
       ? formatCompactElapsed(effectiveNowMs - prRequestedMs)
       : "";
+  const prElapsedTitle =
+    prActivityMs > 0 &&
+    prRequestedMs > 0 &&
+    Math.abs(prActivityMs - prRequestedMs) >= 60_000
+      ? `최근 활동 ${prElapsed} 전 · 리뷰 요청 ${prReqElapsed} 전`
+      : prElapsed
+      ? `최근 활동 ${prElapsed} 전`
+      : "";
   const isRerequestingAll = busyKey === `rereq-all:${request.request_id}`;
   const hasForceAllOffer =
-    Boolean(forceOfferReviewers && forceOfferReviewers.length > 0) &&
-    assignments.length > 1;
+    Boolean(forceOfferReviewers?.includes("__all__")) &&
+    assignments.length > 0;
+  const hasUnrequestedNewCommit = Boolean(request.has_unrequested_new_commit);
+  const showHeaderRerequestBtn =
+    Boolean(onRerequestAll) &&
+    (assignments.length > 1 ||
+      (hasUnrequestedNewCommit && assignments.length > 0));
 
   return (
     <div
@@ -158,13 +178,13 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                 {repoShort}
               </span>
             )}
-            {prReqElapsed && (
+            {prElapsed && (
               <span
                 className="text-[10px] font-mono-code"
                 style={{ color: "var(--text-faint)" }}
-                title={`리뷰 요청 ${prReqElapsed} 전`}
+                title={prElapsedTitle}
               >
-                · {prReqElapsed}
+                · {prElapsed}
               </span>
             )}
           </div>
@@ -196,7 +216,7 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
               <span>AI 코멘트 반영</span>
             </button>
           )}
-          {assignments.length > 1 && onRerequestAll && (
+          {showHeaderRerequestBtn && onRerequestAll && (
             <button
               type="button"
               disabled={busyKey !== null}
@@ -204,6 +224,8 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
               title={
                 hasForceAllOffer
                   ? "동일 커밋에 이미 리뷰 완료된 리뷰어도 포함해 강제로 일괄 재요청"
+                  : hasUnrequestedNewCommit
+                  ? "새 커밋이 Push되었습니다 · 클릭하여 현재 커밋으로 리뷰를 재요청하세요"
                   : "이 PR의 모든 리뷰어에게 현재 등급 그대로 일괄 재요청"
               }
               className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer disabled:opacity-40"
@@ -214,13 +236,27 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                       borderColor: "var(--warn-border)",
                       color: "var(--warn-fg)",
                     }
+                  : hasUnrequestedNewCommit
+                  ? {
+                      background: "var(--accent-soft)",
+                      borderColor: "var(--accent-border)",
+                      color: "var(--accent)",
+                    }
                   : { color: "var(--accent)" }
               }
             >
               <RefreshCw
                 className={`w-3 h-3 ${isRerequestingAll ? "animate-spin" : ""}`}
               />
-              <span>{hasForceAllOffer ? "강제 전원 재요청" : "전원 재요청"}</span>
+              <span>
+                {hasForceAllOffer
+                  ? assignments.length > 1
+                    ? "강제 전원 재요청"
+                    : "강제 재요청"
+                  : hasUnrequestedNewCommit
+                  ? "새 커밋 재요청"
+                  : "전원 재요청"}
+              </span>
             </button>
           )}
           <button
@@ -272,19 +308,25 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
         <div className="flex flex-wrap gap-1.5">
           {assignments.map((a) => {
             const chip = formatAssignmentChip(a);
-            const reqMs = resolveAssignmentRequestedMs(
-              a,
-              request.updated_ms ?? request.created_ms
-            );
+            const fallbackMs = request.updated_ms ?? request.created_ms;
+            const displayMs = resolveAssignmentDisplayMs(a, fallbackMs);
             const isStaleRequested = isRequestedAssignmentStale(
               a,
               effectiveNowMs,
-              request.updated_ms ?? request.created_ms
+              fallbackMs
             );
             const tone = TONE_STYLE[isStaleRequested ? "warn" : chip.tone];
-            const chipTooltip = isStaleRequested
-              ? `${chip.tooltip} · 1시간 이상 응답 지연 중 (리뷰어 PC 잠금/오프라인 또는 일시 오류 가능 · 필요 시 Re-req)`
+            const timeTooltip = formatAssignmentElapsedTooltip(
+              a,
+              effectiveNowMs,
+              fallbackMs
+            );
+            const baseTooltip = timeTooltip
+              ? `${chip.tooltip} · ${timeTooltip}`
               : chip.tooltip;
+            const chipTooltip = isStaleRequested
+              ? `${baseTooltip} · 1시간 이상 응답 지연 중 (리뷰어 PC 잠금/오프라인 또는 일시 오류 가능 · 필요 시 Re-req)`
+              : baseTooltip;
             const isBusy =
               isRerequestingAll ||
               busyKey === `cancel:${request.request_id}:${a.reviewer_id}` ||
@@ -347,9 +389,9 @@ export const ZenOutgoingReviewCard = React.memo(function ZenOutgoingReviewCard({
                 )}
 
                 <span>{chip.shortLabel}</span>
-                {reqMs > 0 && (
+                {displayMs > 0 && (
                   <span className="opacity-70 text-[10px]">
-                    · {formatCompactElapsed(effectiveNowMs - reqMs)}
+                    · {formatCompactElapsed(effectiveNowMs - displayMs)}
                   </span>
                 )}
                 {isStaleRequested && (

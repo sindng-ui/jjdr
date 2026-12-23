@@ -13,6 +13,7 @@ import type { ChillOutgoingSummaryItem } from "../../utils/zenChillOverview";
 import { getChillReviewerChipStyle } from "../../utils/zenChillOutgoing";
 import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import {
+  formatAssignmentElapsedTooltip,
   formatReviewRequestOutcomeToast,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
@@ -61,9 +62,9 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
     clearOffers: clearForceOffers,
   } = useForceRerequestOffers();
 
-  const reqElapsed =
-    item.requestedAtMs > 0
-      ? formatCompactElapsed(effectiveNowMs - item.requestedAtMs)
+  const activityElapsed =
+    item.displayActivityMs > 0
+      ? formatCompactElapsed(effectiveNowMs - item.displayActivityMs)
       : "";
 
   const handleRerequest = useCallback(
@@ -79,7 +80,10 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
           force
         );
         if (res.reviewers_sent.length > 0) {
-          clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
+          clearForceOffers([
+            ...res.reviewers_sent.map((r) => r.toLowerCase()),
+            "__all__",
+          ]);
           useUiStore
             .getState()
             .undismissAuthoredReviewByPr(
@@ -133,7 +137,10 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
           force
         );
         if (res.reviewers_sent.length > 0) {
-          clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
+          clearForceOffers([
+            ...res.reviewers_sent.map((r) => r.toLowerCase()),
+            "__all__",
+          ]);
           useUiStore
             .getState()
             .undismissAuthoredReviewByPr(
@@ -144,7 +151,10 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
           setAuthoredReviews(refreshed);
         }
         if (!force && res.skipped_reviewers.length > 0) {
-          markForceOffers(res.skipped_reviewers.map((r) => r.toLowerCase()));
+          markForceOffers([
+            ...res.skipped_reviewers.map((r) => r.toLowerCase()),
+            "__all__",
+          ]);
         }
         const toast = formatReviewRequestOutcomeToast(
           item.prNumber,
@@ -217,8 +227,8 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
               />
             )}
             <span style={{ color: "var(--text-muted)" }}>{item.repoShort}</span>
-            {reqElapsed && (
-              <span style={{ color: "var(--text-faint)" }}>· {reqElapsed}</span>
+            {activityElapsed && (
+              <span style={{ color: "var(--text-faint)" }}>· {activityElapsed}</span>
             )}
           </div>
           <div
@@ -305,14 +315,29 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
                   )}
                   <span>{r.koLabel}</span>
                 </span>
-                {r.requestedAtMs > 0 && (
-                  <span
-                    className="text-[10px] font-mono-code shrink-0"
-                    style={{ color: "var(--text-faint)" }}
-                  >
-                    {formatCompactElapsed(effectiveNowMs - r.requestedAtMs)}
-                  </span>
-                )}
+                {r.displayMs > 0 && (() => {
+                  const fallbackMs =
+                    item.review.request.updated_ms ??
+                    item.review.request.created_ms;
+                  const timeTitle = formatAssignmentElapsedTooltip(
+                    {
+                      status: r.status,
+                      updated_ms: r.updatedMs,
+                      requested_at_ms: r.requestedAtMs,
+                    },
+                    effectiveNowMs,
+                    fallbackMs
+                  );
+                  return (
+                    <span
+                      className="text-[10px] font-mono-code shrink-0"
+                      style={{ color: "var(--text-faint)" }}
+                      title={timeTitle || r.tooltip}
+                    >
+                      {formatCompactElapsed(effectiveNowMs - r.displayMs)}
+                    </span>
+                  );
+                })()}
               </div>
               {r.canRerequest && (() => {
                 const isForceOffered = Boolean(forceOffers[r.reviewerId.toLowerCase()]);
@@ -361,7 +386,7 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
           </button>
         )}
         {item.reviewers.length > 1 && (() => {
-          const hasForceAll = Object.keys(forceOffers).length > 0;
+          const hasForceAll = Boolean(forceOffers["__all__"]);
           return (
             <button
               type="button"

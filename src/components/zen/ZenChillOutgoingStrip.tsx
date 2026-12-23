@@ -38,7 +38,7 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
 }: ZenChillOutgoingStripProps) {
   const [openRequestId, setOpenRequestId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const effectiveNowMs = nowMs ?? Date.now();
+  const effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now();
 
   const activeOpenRequestId =
     openRequestId &&
@@ -119,9 +119,9 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
         {visibleItems.map((item) => {
           const isOpen = activeOpenRequestId === item.review.request.request_id;
           const rowKind = resolveChillOutgoingRowKind(item);
-          const reqElapsed =
-            item.requestedAtMs > 0
-              ? formatCompactElapsed(effectiveNowMs - item.requestedAtMs)
+          const activityElapsed =
+            item.displayActivityMs > 0
+              ? formatCompactElapsed(effectiveNowMs - item.displayActivityMs)
               : "";
           const borderCol = getChillStripOuterBorder(
             rowKind,
@@ -156,7 +156,7 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                   item.workingInfo
                     ? ` · 수정 중 (${item.workingInfo.worktreeLabel})`
                     : ""
-                }${reqElapsed ? ` · 요청 ${reqElapsed} 전` : ""} (클릭하여 상세/재요청)`}
+                }${activityElapsed ? ` · ${activityElapsed} 전` : ""} (클릭하여 상세/재요청)`}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-colors ${
                   isScenic ? "zen-chill-glass-card text-slate-100" : ""
                 }`}
@@ -221,14 +221,14 @@ export const ZenChillOutgoingStrip = React.memo(function ZenChillOutgoingStrip({
                     </span>
                   );
                 })}
-                {reqElapsed && (
+                {activityElapsed && (
                   <span
                     className="text-[10px] font-mono-code opacity-75 shrink-0"
                     style={{
                       color: isScenic ? "#cbd5e1" : "var(--text-faint)",
                     }}
                   >
-                    {reqElapsed}
+                    {activityElapsed}
                   </span>
                 )}
               </div>

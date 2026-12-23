@@ -37,7 +37,15 @@ import type { UiStoreState, ViewMode } from "./uiStoreTypes";
 import {
   buildSelectCardAndAttachPatch,
   capRecordEntries,
+  clearExitingPathsMap,
+  markExitingPathsMap,
+  markRecentlyAddedMap,
+  mergeDismissedAuthoredIds,
+  mergeReviewCommentAlerts,
+  pruneExpiredRecentMap,
+  pruneTabSplitsMap,
   readDismissedAuthoredIds,
+  removeDismissedAuthoredByPr,
   transitionBoardFocus,
   writeDismissedAuthoredIds,
 } from "./uiStoreHelpers";
@@ -562,27 +570,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
   closeStandaloneShellModal: () => set({ standaloneShellModalMode: null }),
   dismissAuthoredReview: (requestIds) =>
     set((s) => {
-      const incoming = (Array.isArray(requestIds) ? requestIds : [requestIds]).filter(
-        (id) => Boolean(id) && !s.dismissedAuthoredReviewIds[id]
-      );
-      if (incoming.length === 0) return s;
-      const merged = [...Object.keys(s.dismissedAuthoredReviewIds), ...incoming].slice(
-        -200
-      );
-      const next: Record<string, true> = {};
-      for (const k of merged) next[k] = true;
+      const next = mergeDismissedAuthoredIds(s.dismissedAuthoredReviewIds, requestIds);
+      if (!next) return s;
       writeDismissedAuthoredIds(next);
       return { dismissedAuthoredReviewIds: next };
     }),
   undismissAuthoredReviewByPr: (repoUrl, prNumber) =>
     set((s) => {
-      const norm = repoUrl.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\.git$/, "");
-      const prefix = `gh:${norm}#${prNumber}@`;
-      const keys = Object.keys(s.dismissedAuthoredReviewIds);
-      const remaining = keys.filter((k) => !k.toLowerCase().startsWith(prefix));
-      if (remaining.length === keys.length) return s;
-      const next: Record<string, true> = {};
-      for (const k of remaining) next[k] = true;
+      const next = removeDismissedAuthoredByPr(s.dismissedAuthoredReviewIds, repoUrl, prNumber);
+      if (!next) return s;
       writeDismissedAuthoredIds(next);
       return { dismissedAuthoredReviewIds: next };
     }),
@@ -594,38 +590,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   enqueueReviewCommentAlerts: (alerts) =>
     set((s) => {
-      if (alerts.length === 0) return s;
-      const keyOf = (a: {
-        repoUrl: string;
-        prNumber: number;
-        reviewerId: string;
-      }) =>
-        `${a.repoUrl.toLowerCase()}#${a.prNumber}:${a.reviewerId.toLowerCase()}`;
-
-      let next = [...s.reviewCommentAlerts];
-      let mutated = false;
-      for (const incoming of alerts) {
-        if (next.some((a) => a.id === incoming.id)) continue;
-        const k = keyOf(incoming);
-        const sameReviewerIdx = next.findIndex((a) => keyOf(a) === k);
-        if (sameReviewerIdx >= 0) {
-          const prev = next[sameReviewerIdx];
-          if (
-            incoming.updatedMs >= prev.updatedMs ||
-            incoming.status !== prev.status
-          ) {
-            next[sameReviewerIdx] = incoming;
-            mutated = true;
-          }
-        } else {
-          next.push(incoming);
-          mutated = true;
-        }
-      }
-      if (!mutated) return s;
-      return {
-        reviewCommentAlerts: next.slice(-20),
-      };
+      const next = mergeReviewCommentAlerts(s.reviewCommentAlerts, alerts);
+      return next ? { reviewCommentAlerts: next } : s;
     }),
   dismissReviewCommentAlert: (id) =>
     set((s) => {
@@ -694,21 +660,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
     })),
   pruneTabSplits: (removedAddresses) =>
     set((s) => {
-      if (removedAddresses.length === 0) return s;
-      const removedSet = new Set(removedAddresses);
-      let changed = false;
-      const next: typeof s.tabSplitsByPrimary = {};
-      for (const [primaryAddr, entry] of Object.entries(s.tabSplitsByPrimary)) {
-        if (
-          removedSet.has(primaryAddr) ||
-          (entry.shellAddress && removedSet.has(entry.shellAddress))
-        ) {
-          changed = true;
-          continue;
-        }
-        next[primaryAddr] = entry;
-      }
-      if (!changed) return s;
+      const next = pruneTabSplitsMap(s.tabSplitsByPrimary, removedAddresses);
+      if (!next) return s;
       writeStoredTabSplits(next);
       return { tabSplitsByPrimary: next };
     }),
@@ -822,44 +775,25 @@ export const useUiStore = create<UiStoreState>((set) => ({
   exitingWorktreePaths: {},
   markWorktreesExiting: (normPaths) =>
     set((s) => {
-      if (normPaths.length === 0) return s;
-      const next = { ...s.exitingWorktreePaths };
-      for (const p of normPaths) next[p] = true;
-      const keys = Object.keys(next);
-      if (keys.length > 60) {
-        for (const old of keys.slice(0, keys.length - 60)) delete next[old];
-      }
-      return { exitingWorktreePaths: next };
+      const next = markExitingPathsMap(s.exitingWorktreePaths, normPaths);
+      return next ? { exitingWorktreePaths: next } : s;
     }),
   clearWorktreesExiting: (normPaths) =>
     set((s) => {
-      if (normPaths.length === 0) return s;
-      let changed = false;
-      const next = { ...s.exitingWorktreePaths };
-      for (const p of normPaths) {
-        if (p in next) {
-          delete next[p];
-          changed = true;
-        }
-      }
-      return changed ? { exitingWorktreePaths: next } : s;
+      const next = clearExitingPathsMap(s.exitingWorktreePaths, normPaths);
+      return next ? { exitingWorktreePaths: next } : s;
     }),
   recentlyAddedWorktrees: {},
   markWorktreesRecentlyAdded: (normPaths, durationMs = 5000) => {
     if (normPaths.length === 0) return;
     const expireAt = Date.now() + durationMs;
-    set((s) => {
-      const next = { ...s.recentlyAddedWorktrees };
-      for (const p of normPaths) next[p] = expireAt;
-      const entries = Object.entries(next);
-      if (entries.length > 40) {
-        entries.sort((a, b) => a[1] - b[1]);
-        for (const [oldKey] of entries.slice(0, entries.length - 40)) {
-          delete next[oldKey];
-        }
-      }
-      return { recentlyAddedWorktrees: next };
-    });
+    set((s) => ({
+      recentlyAddedWorktrees: markRecentlyAddedMap(
+        s.recentlyAddedWorktrees,
+        normPaths,
+        expireAt
+      ),
+    }));
     scheduleRecentWorktreePrune();
   },
 }));
@@ -879,16 +813,8 @@ function scheduleRecentWorktreePrune(): void {
     recentWorktreePruneTimer = null;
     const now = Date.now();
     useUiStore.setState((s) => {
-      let changed = false;
-      const next: Record<string, number> = {};
-      for (const [k, exp] of Object.entries(s.recentlyAddedWorktrees)) {
-        if (exp > now) {
-          next[k] = exp;
-        } else {
-          changed = true;
-        }
-      }
-      return changed ? { recentlyAddedWorktrees: next } : s;
+      const next = pruneExpiredRecentMap(s.recentlyAddedWorktrees, now);
+      return next ? { recentlyAddedWorktrees: next } : s;
     });
     scheduleRecentWorktreePrune();
   }, delay);

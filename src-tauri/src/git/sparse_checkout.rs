@@ -117,6 +117,8 @@ pub fn detect_large_unchanged_dirs<'a>(
 
     let mut count_lvl1: HashMap<String, (String, usize)> = HashMap::new();
     let mut count_lvl2: HashMap<String, (String, usize)> = HashMap::new();
+    let mut l1_buf = String::with_capacity(64);
+    let mut l2_buf = String::with_capacity(128);
     let mut total_files: usize = 0;
 
     for raw in tree_paths {
@@ -128,20 +130,29 @@ pub fn detect_large_unchanged_dirs<'a>(
         let mut parts = clean.split('/').filter(|s| !s.is_empty());
         let Some(p1) = parts.next() else { continue };
         let Some(p2) = parts.next() else { continue };
-        // `p1` is a directory containing `p2`
-        let l1_key = p1.to_ascii_lowercase();
-        count_lvl1
-            .entry(l1_key.clone())
-            .and_modify(|e| e.1 += 1)
-            .or_insert_with(|| (p1.to_string(), 1));
+        // `p1` is a directory containing `p2` (probe reusable lowercase buffer before allocating)
+        l1_buf.clear();
+        l1_buf.push_str(p1);
+        l1_buf.make_ascii_lowercase();
+        if let Some(entry) = count_lvl1.get_mut(&l1_buf) {
+            entry.1 += 1;
+        } else {
+            count_lvl1.insert(l1_buf.clone(), (p1.to_string(), 1));
+        }
 
         // If there's a 3rd segment, `p1/p2` is a 2nd-level directory
         if parts.next().is_some() {
-            let l2_key = format!("{}/{}", l1_key, p2.to_ascii_lowercase());
-            count_lvl2
-                .entry(l2_key)
-                .and_modify(|e| e.1 += 1)
-                .or_insert_with(|| (format!("{}/{}", p1, p2), 1));
+            l2_buf.clear();
+            l2_buf.push_str(&l1_buf);
+            l2_buf.push('/');
+            let p2_start = l2_buf.len();
+            l2_buf.push_str(p2);
+            l2_buf[p2_start..].make_ascii_lowercase();
+            if let Some(entry) = count_lvl2.get_mut(&l2_buf) {
+                entry.1 += 1;
+            } else {
+                count_lvl2.insert(l2_buf.clone(), (format!("{}/{}", p1, p2), 1));
+            }
         }
     }
 
@@ -209,11 +220,15 @@ pub async fn resolve_sparse_exclude_dirs_for_checkout(
             )
             .await
             {
-                let auto_dirs = detect_large_unchanged_dirs(
-                    tree_out.lines(),
-                    &changed,
-                    AUTO_SPARSE_DIR_FILE_THRESHOLD,
-                );
+                let auto_dirs = tokio::task::spawn_blocking(move || {
+                    detect_large_unchanged_dirs(
+                        tree_out.lines(),
+                        &changed,
+                        AUTO_SPARSE_DIR_FILE_THRESHOLD,
+                    )
+                })
+                .await
+                .unwrap_or_default();
                 for d in auto_dirs {
                     if !combined.iter().any(|e| e.eq_ignore_ascii_case(&d)) {
                         combined.push(d);
@@ -324,6 +339,41 @@ pub async fn apply_worktree_sparse_patterns(
     Ok(())
 }
 
+/// Parse `git sparse-checkout list` (`--no-cone`) output to recover excluded directory names (`!/<dir>/`).
+pub fn parse_sparse_exclude_list_output(output: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in output.lines() {
+        let line = raw.trim();
+        let Some(rest) = line.strip_prefix('!') else {
+            continue;
+        };
+        if let Some(norm) = normalize_sparse_exclude_path(rest) {
+            if seen.insert(norm.to_ascii_lowercase()) {
+                out.push(norm);
+                if out.len() >= MAX_SPARSE_EXCLUDE_PATHS {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Best-effort read of sparse-checkout excluded directories already applied to a reused worktree.
+pub async fn read_applied_sparse_excludes(worktree_dir: &Path) -> Vec<String> {
+    match run_git_with_timeout(
+        worktree_dir,
+        &["sparse-checkout", "list"],
+        Duration::from_secs(5),
+    )
+    .await
+    {
+        Ok(out) => parse_sparse_exclude_list_output(&out),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Build an AI prompt notice informing the reviewer which directories were intentionally omitted
 /// from the local worktree via sparse-checkout so the AI does not treat them as missing/deleted.
 pub fn build_sparse_checkout_prompt_notice(excluded_dirs: &[String]) -> Option<String> {
@@ -399,5 +449,9 @@ mod tests {
 
         let pat = build_sparse_checkout_patterns(&collapsed);
         assert_eq!(pat, "/*\n!/vendor/\n!/subtrees/tv/\n");
+        assert_eq!(
+            parse_sparse_exclude_list_output(&pat),
+            vec!["vendor".to_string(), "subtrees/tv".to_string()]
+        );
     }
 }

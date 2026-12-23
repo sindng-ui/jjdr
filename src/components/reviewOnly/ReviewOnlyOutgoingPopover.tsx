@@ -24,10 +24,11 @@ import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { useForceRerequestOffers } from "../../hooks/useForceRerequestOffers";
 import {
   formatAssignmentChip,
+  formatAssignmentElapsedTooltip,
   formatReviewRequestOutcomeToast,
   isRequestedAssignmentStale,
   normalizeReviewModelTier,
-  resolveAssignmentRequestedMs,
+  resolveAssignmentDisplayMs,
   REVIEW_MODEL_TIER_META,
   REVIEW_MODEL_TIER_ORDER,
 } from "../../utils/teamReviews";
@@ -88,11 +89,17 @@ export const ReviewOnlyOutgoingPopover = React.memo(
             force
           );
           if (res.reviewers_sent.length > 0) {
-            clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
+            clearForceOffers([
+              ...res.reviewers_sent.map((r) => r.toLowerCase()),
+              "__all__",
+            ]);
             await refreshList();
           }
           if (!force && res.skipped_reviewers.length > 0) {
-            markForceOffers(res.skipped_reviewers.map((r) => r.toLowerCase()));
+            markForceOffers([
+              ...res.skipped_reviewers.map((r) => r.toLowerCase()),
+              "__all__",
+            ]);
           }
           const toast = formatReviewRequestOutcomeToast(
             request.pr_number,
@@ -129,7 +136,10 @@ export const ReviewOnlyOutgoingPopover = React.memo(
           );
           setTierPickerFor(null);
           if (res.reviewers_sent.length > 0) {
-            clearForceOffers(res.reviewers_sent.map((r) => r.toLowerCase()));
+            clearForceOffers([
+              ...res.reviewers_sent.map((r) => r.toLowerCase()),
+              "__all__",
+            ]);
             await refreshList();
           }
           if (!force && res.skipped_reviewers.length > 0) {
@@ -244,13 +254,16 @@ export const ReviewOnlyOutgoingPopover = React.memo(
             const chip = formatAssignmentChip(a);
             const tier = normalizeReviewModelTier(a.requested_tier);
             const tierMeta = REVIEW_MODEL_TIER_META[tier];
-            const reqMs = resolveAssignmentRequestedMs(
-              a,
-              request.updated_ms ?? request.created_ms
-            );
-            const stale = isRequestedAssignmentStale(a, nowMs, reqMs);
+            const fallbackMs = request.updated_ms ?? request.created_ms;
+            const displayMs = resolveAssignmentDisplayMs(a, fallbackMs);
+            const stale = isRequestedAssignmentStale(a, nowMs, fallbackMs);
             const elapsed =
-              reqMs > 0 ? formatCompactElapsed(nowMs - reqMs) : "";
+              displayMs > 0 ? formatCompactElapsed(nowMs - displayMs) : "";
+            const timeTooltip = formatAssignmentElapsedTooltip(
+              a,
+              nowMs,
+              fallbackMs
+            );
             const isPickingTier = tierPickerFor === a.reviewer_id;
 
             return (
@@ -283,6 +296,7 @@ export const ReviewOnlyOutgoingPopover = React.memo(
                     </button>
                     <span
                       className="text-[10px] font-medium shrink-0"
+                      title={timeTooltip || chip.tooltip}
                       style={{
                         color: stale
                           ? "var(--warn-fg)"
@@ -392,7 +406,7 @@ export const ReviewOnlyOutgoingPopover = React.memo(
         <div className="flex items-center justify-between gap-1.5 flex-wrap pt-0.5">
           <div className="flex items-center gap-1 flex-wrap">
             {assignments.length > 0 && (() => {
-              const hasForceAll = Object.keys(forceOffers).length > 0;
+              const hasForceAll = Boolean(forceOffers["__all__"]);
               return (
                 <button
                   type="button"

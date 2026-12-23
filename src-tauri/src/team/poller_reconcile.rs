@@ -773,13 +773,22 @@ impl GithubReviewPoller {
             match fetch_res {
                 Ok(EtagFetch::NotModified) => {
                     if let Some(prev) = prev_authored_map.get(&key) {
-                        // A reviewer posting via `gh pr comment` may leave `/pulls/{n}` ETag
-                        // unchanged (304). Still re-check sub-resources once per 5m cooldown
-                        // whenever any reviewer assignment is still `Requested`.
+                        // A reviewer posting via `gh pr comment` may leave `/pulls/{n}` ETag 304.
+                        // Re-check pending PRs on every 5m cycle, and done PRs on the longer 12m/20m cadence.
                         let has_pending = prev.assignments.iter().any(|a| {
                             a.status == crate::team::types::ReviewAssignmentStatus::Requested
                         });
-                        if has_pending {
+                        let last_sub = self
+                            .last_outgoing_sub_check
+                            .lock()
+                            .ok()
+                            .and_then(|g| g.get(&key).copied())
+                            .unwrap_or(0);
+                        let should_recheck_sub = has_pending
+                            || crate::team::rate_limit::should_poll_unchanged_pr_subresources(
+                                false, false, last_sub, now_ms, in_bg,
+                            );
+                        if should_recheck_sub {
                             let cached_pr = self
                                 .pulls_by_repo
                                 .read()
@@ -789,10 +798,7 @@ impl GithubReviewPoller {
                                 .and_then(|(_, list)| list.iter().find(|p| p.number == cand_pr).cloned());
                             let pr_detail_with_freshness = match cached_pr {
                                 Some(pr_detail) => Some((pr_detail, false)),
-                                None => {
-                                    // Page-2+ tracked PR not yet cached in `pulls_by_repo`: fetch once
-                                    // (guarded by 5m cooldown) and seed the cache so future 304 ticks
-                                    // hit memory while never missing a `gh pr comment`.
+                                None if has_pending => {
                                     match self.api.fetch_pr_detail(&cand_repo, cand_pr).await {
                                         Ok(detail) => {
                                             self.upsert_pulls_by_repo_slot(&cand_repo, &detail).await;
@@ -801,6 +807,7 @@ impl GithubReviewPoller {
                                         Err(_) => None,
                                     }
                                 }
+                                None => None,
                             };
                             if let Some((pr_detail, detail_is_fresh)) = pr_detail_with_freshness {
                                 let tracked_opt = tracked_authored_map.get(&key);

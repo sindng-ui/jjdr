@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Trash2, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -20,11 +20,14 @@ export const BatchTeardownModal = React.memo(function BatchTeardownModal() {
   const showToast = useUiStore((s) => s.showToast);
 
   const [items, setItems] = useState<TeardownModalTarget[]>([]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const [branchMode, setBranchMode] = useState<BranchDeleteMode>("merged_only");
   const [forceDirty, setForceDirty] = useState(false);
 
   useEffect(() => {
     if (initialTargets) {
+      itemsRef.current = initialTargets;
       setItems(initialTargets);
       setBranchMode("merged_only");
       setForceDirty(false);
@@ -39,19 +42,17 @@ export const BatchTeardownModal = React.memo(function BatchTeardownModal() {
   if (!initialTargets) return null;
 
   const handleRemoveItem = (worktreePath: string) => {
-    setItems((prev) => {
-      const next = prev.filter((it) => it.worktreePath !== worktreePath);
-      if (next.length === 0) closeModal();
-      return next;
-    });
+    const next = itemsRef.current.filter((it) => it.worktreePath !== worktreePath);
+    itemsRef.current = next;
+    setItems(next);
+    if (next.length === 0) closeModal();
   };
 
   const handleExcludeDirty = () => {
-    setItems((prev) => {
-      const next = prev.filter((it) => it.dirtyCount === 0);
-      if (next.length === 0) closeModal();
-      return next;
-    });
+    const next = itemsRef.current.filter((it) => it.dirtyCount === 0);
+    itemsRef.current = next;
+    setItems(next);
+    if (next.length === 0) closeModal();
   };
 
   const handleConfirm = () => {

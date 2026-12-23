@@ -28,6 +28,10 @@ use crate::team::marker::parse_jjdr_review_marker;
 #[cfg(not(test))]
 use crate::team::poller_authored::merge_concurrent_optimistic_authored;
 #[cfg(not(test))]
+use crate::team::poller_authored_helpers::{
+    effective_authored_activity_ms, FormalDetailFetchState,
+};
+#[cfg(not(test))]
 use crate::team::poller_cache::fetch_pr_reviews_strict;
 #[cfg(not(test))]
 use crate::team::identity::resolve_preferred_github_host;
@@ -104,7 +108,7 @@ pub struct GithubReviewPoller {
     #[cfg(not(test))]
     pub(crate) seen_requested_prs: Mutex<HashMap<(String, u64), String>>,
     #[cfg(not(test))]
-    pub(crate) last_review_detail_fetch: Mutex<HashMap<(String, u64), i64>>,
+    pub(crate) last_review_detail_fetch: Mutex<HashMap<(String, u64), FormalDetailFetchState>>,
     #[cfg(not(test))]
     pub(crate) last_authored_force_refresh: Mutex<HashMap<(String, u64), (i64, u8)>>,
     #[cfg(not(test))]
@@ -124,7 +128,9 @@ pub struct GithubReviewPoller {
     #[cfg(not(test))]
     pub(crate) recent_optimistic_authored: RwLock<HashMap<(String, u64), (u64, Option<ReviewRequestWithAssignments>)>>,
     #[cfg(not(test))]
-    verify_poll_gen: AtomicU64,
+    pub(crate) verify_poll_gen: AtomicU64,
+    #[cfg(not(test))]
+    pub(crate) pending_verify_prs: Mutex<Vec<(String, u64)>>,
     last_system_wakeup_ms: AtomicU64,
     #[allow(dead_code)]
     pub(crate) discovery: Mutex<DiscoveryState>,
@@ -190,6 +196,8 @@ impl GithubReviewPoller {
             recent_optimistic_authored: RwLock::new(HashMap::new()),
             #[cfg(not(test))]
             verify_poll_gen: AtomicU64::new(0),
+            #[cfg(not(test))]
+            pending_verify_prs: Mutex::new(Vec::new()),
             last_system_wakeup_ms: AtomicU64::new(0),
             discovery: Mutex::new(DiscoveryState::default()),
             wakeup_tx,
@@ -248,33 +256,6 @@ impl GithubReviewPoller {
 
     pub fn is_main_in_background(&self) -> bool {
         self.main_in_background.load(Ordering::Relaxed)
-    }
-
-    /// Coalesced delayed verification poll after author mutations (Request / Re-request / Cancel).
-    /// Supersedes any older pending verify poll so rapid bursts never stack duplicate timers.
-    #[cfg(not(test))]
-    pub fn schedule_delayed_verify_poll(
-        self: &Arc<Self>,
-        app: AppHandle,
-        store: Arc<PersistenceStore>,
-        norm_repo: String,
-        pr_number: u64,
-        delay_ms: u64,
-    ) {
-        let gen = self.verify_poll_gen.fetch_add(1, Ordering::Relaxed) + 1;
-        let poller = Arc::clone(self);
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-            if poller.verify_poll_gen.load(Ordering::Relaxed) != gen {
-                return;
-            }
-            let team = store.get_settings().await.team;
-            if !team.enabled {
-                return;
-            }
-            poller.api().clear_etags_for_pr(&norm_repo, pr_number);
-            let _ = poller.run_poll_cycle(&app, &store, &team).await;
-        });
     }
 
     pub fn notify_wakeup(&self, clear_etags: bool) {
@@ -719,8 +700,16 @@ impl GithubReviewPoller {
                     continue;
                 };
 
-                // Skip `/reviews` API call at 0 cost when orchestrator already handles this SHA+tier
-                // or while primary rate-limit circuit breaker is active.
+                let matched_pids = repo_to_project_ids
+                    .get(&repo_url.to_ascii_lowercase())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if let Some((reason, detail)) =
+                    crate::team::reject::evaluate_poller_layer2_reject(team, matched_pids, &payload)
+                {
+                    self.diagnostics.record("poller", "skipped", repo_url, payload.pr_number, &format!("{:?}", reason), Some(detail));
+                    continue;
+                }
                 if self.api.is_rate_limited_now().is_some() {
                     continue;
                 }
@@ -765,12 +754,22 @@ impl GithubReviewPoller {
                     }
                 };
 
-                if has_already_reviewed_sha_since(
+                let already_done_on_sha = has_already_reviewed_sha_since(
                     &reviews,
                     &github_id,
                     &payload.head_sha,
                     payload.requested_at_ms,
-                ) {
+                ) || (!payload.force_rerequest
+                    && self
+                        .is_incoming_already_commented_on_sha(
+                            repo_url,
+                            pr.number,
+                            &github_id,
+                            &payload.head_sha,
+                            payload.requested_at_ms,
+                        )
+                        .await);
+                if already_done_on_sha {
                     self.diagnostics.record(
                         "poller",
                         "skipped",
@@ -846,7 +845,9 @@ impl GithubReviewPoller {
             next_my_open_prs.clear();
         }
 
-        next_authored.sort_by(|a, b| b.request.updated_ms.cmp(&a.request.updated_ms));
+        next_authored.sort_by(|a, b| {
+            effective_authored_activity_ms(b).cmp(&effective_authored_activity_ms(a))
+        });
         let authored_changed = {
             let mut guard = self.authored_reviews.write().await;
             if *guard != next_authored {

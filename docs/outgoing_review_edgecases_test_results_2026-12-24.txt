@@ -1,0 +1,61 @@
+JJDR Outgoing/Review Status Edge Cases (S1-S18) Verification Report
+Date: 2026-12-24
+====================================================================
+
+1. npm run check:review
+   - Frontend (Vitest): 18 test files passed (18), 104 tests passed (104)
+   - Backend (Cargo): 177 tests passed, 0 failed (team::, git::pr_worktree::, git::repoless_worktree::, git::sparse_checkout::, store::team_settings::, commands::review_window::, commands::team_author_helpers::)
+   - Result: PASS
+
+2. npm run check:perf
+   - Static Performance & Architecture Contracts (Zero-Blur, 900-line cap, idle animations, etc.): 14 passed (14)
+   - Result: PASS
+
+3. npm run check:map
+   - APP_MAP.md & docs/app_map/*.md coverage check (including new poller_authored_helpers.rs)
+   - Result: PASS (0 missing)
+
+4. npm run build
+   - TypeScript type-check & Vite production bundle
+   - Result: PASS
+
+5. npm run test
+   - Full Frontend Vitest Suite: 87 test files passed (87), 452 tests passed (452)
+   - Result: PASS
+
+6. npm run docs:archive
+   - Checked 7d+ plan docs in docs/ (none past exact 7x24h cutoff yet)
+   - Result: PASS
+
+7. File Line-Count Audit (900-line hard cap)
+   - poller_reconcile.rs: 895
+   - launcher.rs: 894
+   - teamReviews.ts: 892
+   - poller.rs: 889 (reduced from 896)
+   - team_author.rs: 886
+   - poller_classifier.rs: 824 (reduced from 839)
+   - authored_tracker.rs: 812
+   - poller_authored.rs: 769 (reduced from 859)
+   - poller_authored_helpers.rs: 558 (newly extracted)
+   - All 42 touched source/test files strictly < 900 lines.
+
+8. Post-Edit 4D Performance & Regression Audit
+   - Re-render: isSameAuthoredReviews synced with has_unrequested_new_commit (R-INV-12); 0 new Zustand subscriptions/timers/hooks added.
+   - Memory: pending_verify_prs capped at 32; last_review_detail_fetch capped at 128 with Copy FormalDetailFetchState (0 heap alloc).
+   - CPU & API Quota: is_outgoing_pr_snapshot_changed_with_marker eliminates false-positive sub-resource fan-out for non-jjdr and sticky Commented reviewers; FormalDetailFetchState caps retries to 3x60s and locks on resolution; Incoming issue-comment check uses 0-quota ETag 304; Zero-Blur 100% preserved.
+   - Regression: R-INV-01..R-INV-16 all green (629 total tests passing across FE + Rust).
+
+9. Post-Final-Check Follow-up Fixes (5 Findings) Re-Verification
+   - Fix 1 (S4): poller_classifier.rs `head_sha_known_ts` keeps untagged post-push comments sticky as Commented even after later sibling/author activity advances pr.updated_at (+ poller_status_tests.rs regression).
+   - Fix 2 (S10): ReviewOnlyAppShell.tsx outgoingAttentionCount, zenChillOverview.ts attentionCount, and zenChillOutgoing.ts nonAttentionWaitingCount unified under waiting-first rule.
+   - Fix 3 (S3): zenReviews.ts sortOutgoingReviews uses latestOutgoingTimestampMs (+ zenReviews.test.ts regression).
+   - Fix 4 (S12): ZenOutgoingReviewCard.tsx single-reviewer new-commit header button honors `__all__` force offer ("강제 재요청").
+   - Fix 5 (S1 + Docs): ZenOutgoingPrPopover.tsx dual-timestamp hover tooltip + TEST_COVERAGE_MATRIX.md synced to 2026-12-24.
+   - Re-verification (ALL PASS, exit code 0):
+     * npx tsc --noEmit: PASS
+     * npm run check:review: FE 18/104 + Rust 177 PASS
+     * npm run check:perf: 6/47 PASS (poller_classifier.rs 876L, all files < 900L)
+     * npm run check:map: 464 entries PASS
+     * npm run build: PASS
+     * npm run test: 87 files / 452 tests PASS
+     * cargo test (full): 359 passed, 0 failed

@@ -6,6 +6,7 @@ use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
 use crate::team::comment_footer::extract_reviewed_sha_from_comment;
 use crate::team::github_api::{parse_rfc3339_ms, GhRestIssueComment, GhRestPull, GhRestReview};
 use crate::team::marker::{parse_jjdr_review_marker, JjdrReviewMarker};
+use crate::team::poller_authored_helpers::FORMAL_VERDICT_FOOTER_EDIT_GRACE_MS;
 use crate::team::types::{
     make_github_request_id, normalize_github_id, ReviewAssignmentStatus, ReviewAssignmentView,
     ReviewRequestPayload, ReviewRequestWithAssignments,
@@ -23,14 +24,23 @@ pub const AUTHORED_REQUEST_LAG_GRACE_MS: i64 = 180_000;
 /// against the author's local re-request marker timestamp.
 const CLOCK_SKEW_GRACE_MS: i64 = 5_000;
 
+/// Tolerance (ms) for recognizing a fresh untagged issue comment posted right around `pr.updated_at`
+/// after a new commit push without clicking Re-req (avoids wiping live replies back to Requested
+/// while still reverting older pre-push comments on subsequent pushes).
+const UNTAGGED_COMMENT_PR_SYNC_GRACE_MS: i64 = 15_000;
+
 const FALLBACK_MARKER_DETAIL: &str =
     "본문 마커 유실로 로컬 추적 메타 복원됨 · Re-req 시 마커 자동 재부착";
 const UNCONFIRMED_GH_REQUEST_DETAIL: &str =
     "GitHub 요청 목록에서 확인되지 않음 · 필요 시 Re-req 또는 ×로 정리";
+const NEW_COMMIT_PUSHED_DETAIL: &str = "새 커밋 push 감지 · 재리뷰 대기 중";
 
 struct ReviewerVerdictState {
     status: ReviewAssignmentStatus,
     ts: i64,
+    /// Original timestamp of the governing formal verdict (`APPROVED`/`CHANGES_REQUESTED`) so
+    /// subsequent follow-up comments can advance display `ts` without breaking S9 Web re-request detection.
+    verdict_ts: i64,
     detail: Option<String>,
     is_issue_comment: bool,
     is_pending_draft: bool,
@@ -41,6 +51,51 @@ struct ReviewerVerdictState {
     /// Monotonic per-round proof (`ts >= marker_ts - 5s`) that this reviewer posted at least one
     /// non-dismissed review or `<!-- jjdr:review-sha <pr.head.sha> -->` comment for `pr.head.sha`.
     has_head_sha_evidence: bool,
+    /// Override for `requested_at_ms` when reverting to `Requested` after a new commit push so
+    /// elapsed/stale calculations anchor to the push rather than a stale prior request timestamp.
+    requested_at_override_ms: Option<i64>,
+}
+
+impl ReviewerVerdictState {
+    fn new(
+        status: ReviewAssignmentStatus,
+        ts: i64,
+        detail: Option<String>,
+        is_issue_comment: bool,
+        is_pending_draft: bool,
+        commit_matches: bool,
+        commit_explicitly_matched: bool,
+        has_head_sha_evidence: bool,
+    ) -> Self {
+        Self {
+            status,
+            ts,
+            verdict_ts: ts,
+            detail,
+            is_issue_comment,
+            is_pending_draft,
+            commit_matches,
+            commit_explicitly_matched,
+            has_head_sha_evidence,
+            requested_at_override_ms: None,
+        }
+    }
+
+    fn requested(ts: i64, detail: Option<String>, override_ms: Option<i64>) -> Self {
+        Self {
+            requested_at_override_ms: override_ms,
+            ..Self::new(
+                ReviewAssignmentStatus::Requested,
+                ts,
+                detail,
+                false,
+                false,
+                true,
+                false,
+                false,
+            )
+        }
+    }
 }
 
 /// Returns true if the PR body carries a hidden `<!-- jjdr:auto-review {...} -->` marker
@@ -158,6 +213,7 @@ pub fn build_authored_review_entry_with_marker_override_at(
 
     let mut assignments: Vec<ReviewAssignmentView> = Vec::new();
     let mut pr_requested_at_ms: i64 = 0;
+    let mut has_unrequested_new_commit = false;
 
     if let Some(marker) = jjdr_marker {
         pr_requested_at_ms = marker
@@ -217,13 +273,15 @@ pub fn build_authored_review_entry_with_marker_override_at(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .or(tagged_sha.as_deref());
-            let commit_explicitly_matched = !head_sha_trim.is_empty()
-                && raw_commit.is_some_and(|c| c.eq_ignore_ascii_case(head_sha_trim));
-            let commit_matches = raw_commit
-                .map(|c| c.eq_ignore_ascii_case(head_sha_trim))
-                .unwrap_or(true);
             let after_marker =
                 marker_ts == 0 || ts >= marker_ts.saturating_sub(CLOCK_SKEW_GRACE_MS);
+            let commit_explicitly_matched = !head_sha_trim.is_empty()
+                && raw_commit.is_some_and(|c| c.eq_ignore_ascii_case(head_sha_trim));
+            // When GitHub omits `commit_id` (e.g. force-pushed orphaned review), only treat it as
+            // matching the current head if it arrived in the current request round (`after_marker`).
+            let commit_matches = raw_commit
+                .map(|c| c.eq_ignore_ascii_case(head_sha_trim))
+                .unwrap_or(after_marker);
             let this_head_evidence = !is_pending_draft
                 && status != ReviewAssignmentStatus::Dismissed
                 && commit_explicitly_matched
@@ -244,29 +302,17 @@ pub fn build_authored_review_entry_with_marker_override_at(
                             || (marker_ts > 0 && prev.ts < marker_ts)
                             || (!prev.commit_matches && commit_matches);
                         if supersedes_prior {
-                            *prev = ReviewerVerdictState {
-                                status,
-                                ts,
-                                detail,
-                                is_issue_comment: false,
-                                is_pending_draft: true,
-                                commit_matches,
-                                commit_explicitly_matched,
-                                has_head_sha_evidence: false,
-                            };
+                            *prev = ReviewerVerdictState::new(
+                                status, ts, detail, false, true, commit_matches,
+                                commit_explicitly_matched, false,
+                            );
                         }
                     } else if prev.is_pending_draft {
                         // Any submitted verdict supersedes a pending draft review
-                        *prev = ReviewerVerdictState {
-                            status,
-                            ts,
-                            detail,
-                            is_issue_comment: false,
-                            is_pending_draft: false,
-                            commit_matches,
-                            commit_explicitly_matched,
-                            has_head_sha_evidence: this_head_evidence,
-                        };
+                        *prev = ReviewerVerdictState::new(
+                            status, ts, detail, false, false, commit_matches,
+                            commit_explicitly_matched, this_head_evidence,
+                        );
                     } else if prev.ts > ts {
                         // Older review never overrides a newer verdict, but preserve current-round head SHA proof
                         if this_head_evidence && prev.status != ReviewAssignmentStatus::Dismissed {
@@ -286,18 +332,19 @@ pub fn build_authored_review_entry_with_marker_override_at(
                             && ts >= marker_ts.saturating_sub(CLOCK_SKEW_GRACE_MS))
                             || (!prev.commit_matches && commit_matches);
                         if ts > prev.ts && prev_is_prior_round {
-                            *prev = ReviewerVerdictState {
-                                status,
-                                ts,
-                                detail,
-                                is_issue_comment: false,
-                                is_pending_draft: false,
-                                commit_matches,
-                                commit_explicitly_matched,
-                                has_head_sha_evidence: this_head_evidence,
-                            };
-                        } else if this_head_evidence {
-                            prev.has_head_sha_evidence = true;
+                            *prev = ReviewerVerdictState::new(
+                                status, ts, detail, false, false, commit_matches,
+                                commit_explicitly_matched, this_head_evidence,
+                            );
+                        } else {
+                            // Keep same-round Approved/ChangesRequested verdict intact while
+                            // advancing display/notifier `ts` to the latest follow-up comment.
+                            if ts > prev.ts {
+                                prev.ts = ts;
+                            }
+                            if this_head_evidence {
+                                prev.has_head_sha_evidence = true;
+                            }
                         }
                     } else {
                         let carried_head_evidence = if status == ReviewAssignmentStatus::Dismissed
@@ -307,31 +354,19 @@ pub fn build_authored_review_entry_with_marker_override_at(
                         } else {
                             prev.has_head_sha_evidence
                         };
-                        *prev = ReviewerVerdictState {
-                            status,
-                            ts,
-                            detail,
-                            is_issue_comment: false,
-                            is_pending_draft: false,
-                            commit_matches,
-                            commit_explicitly_matched,
-                            has_head_sha_evidence: carried_head_evidence || this_head_evidence,
-                        };
+                        *prev = ReviewerVerdictState::new(
+                            status, ts, detail, false, false, commit_matches,
+                            commit_explicitly_matched, carried_head_evidence || this_head_evidence,
+                        );
                     }
                 }
                 None => {
                     latest_by_reviewer.insert(
                         login,
-                        ReviewerVerdictState {
-                            status,
-                            ts,
-                            detail,
-                            is_issue_comment: false,
-                            is_pending_draft,
-                            commit_matches,
-                            commit_explicitly_matched,
-                            has_head_sha_evidence: this_head_evidence,
-                        },
+                        ReviewerVerdictState::new(
+                            status, ts, detail, false, is_pending_draft, commit_matches,
+                            commit_explicitly_matched, this_head_evidence,
+                        ),
                     );
                 }
             }
@@ -382,23 +417,29 @@ pub fn build_authored_review_entry_with_marker_override_at(
                         prev.status,
                         ReviewAssignmentStatus::Approved | ReviewAssignmentStatus::ChangesRequested
                     ) {
+                        // Only supersede an existing formal Approved/ChangesRequested verdict via
+                        // an issue comment when an explicit new round was requested OR the comment
+                        // carries an explicit `<!-- jjdr:review-sha <head_sha> -->` tag.
                         let prev_is_prior_round = (marker_ts > 0
                             && prev.ts < marker_ts
                             && ts >= marker_ts.saturating_sub(CLOCK_SKEW_GRACE_MS))
-                            || (!prev.commit_matches && comment_commit_matches);
+                            || (!prev.commit_matches && comment_explicitly_matches_head);
                         if prev_is_prior_round {
-                            *prev = ReviewerVerdictState {
-                                status: ReviewAssignmentStatus::Commented,
-                                ts,
-                                detail: Some("PR comment posted".to_string()),
-                                is_issue_comment: true,
-                                is_pending_draft: false,
-                                commit_matches: comment_commit_matches,
-                                commit_explicitly_matched: comment_explicitly_matches_head,
-                                has_head_sha_evidence: this_head_evidence,
-                            };
-                        } else if this_head_evidence {
-                            prev.has_head_sha_evidence = true;
+                            *prev = ReviewerVerdictState::new(
+                                ReviewAssignmentStatus::Commented, ts,
+                                Some("PR comment posted".to_string()), true, false,
+                                comment_commit_matches, comment_explicitly_matches_head,
+                                this_head_evidence,
+                            );
+                        } else {
+                            // Preserve Approved/ChangesRequested while updating `ts` so elapsed time
+                            // and `useReviewCommentNotifier` reflect the newer follow-up comment.
+                            if ts > prev.ts {
+                                prev.ts = ts;
+                            }
+                            if this_head_evidence {
+                                prev.has_head_sha_evidence = true;
+                            }
                         }
                     } else {
                         let carried_head_evidence = if prev.status
@@ -409,45 +450,86 @@ pub fn build_authored_review_entry_with_marker_override_at(
                         } else {
                             prev.has_head_sha_evidence
                         };
-                        *prev = ReviewerVerdictState {
-                            status: ReviewAssignmentStatus::Commented,
-                            ts,
-                            detail: Some("PR comment posted".to_string()),
-                            is_issue_comment: true,
-                            is_pending_draft: false,
-                            commit_matches: comment_commit_matches,
-                            commit_explicitly_matched: comment_explicitly_matches_head,
-                            has_head_sha_evidence: carried_head_evidence || this_head_evidence,
-                        };
+                        *prev = ReviewerVerdictState::new(
+                            ReviewAssignmentStatus::Commented, ts,
+                            Some("PR comment posted".to_string()), true, false,
+                            comment_commit_matches, comment_explicitly_matches_head,
+                            carried_head_evidence || this_head_evidence,
+                        );
                     }
                 }
                 None => {
                     latest_by_reviewer.insert(
                         login,
-                        ReviewerVerdictState {
-                            status: ReviewAssignmentStatus::Commented,
-                            ts,
-                            detail: Some("PR comment posted".to_string()),
-                            is_issue_comment: true,
-                            is_pending_draft: false,
-                            commit_matches: comment_commit_matches,
-                            commit_explicitly_matched: comment_explicitly_matches_head,
-                            has_head_sha_evidence: this_head_evidence,
-                        },
+                        ReviewerVerdictState::new(
+                            ReviewAssignmentStatus::Commented, ts,
+                            Some("PR comment posted".to_string()), true, false,
+                            comment_commit_matches, comment_explicitly_matches_head,
+                            this_head_evidence,
+                        ),
                     );
                 }
             }
         }
 
+        // Compute earliest timestamp proving `head_sha_trim` already existed on this PR
+        // (from any reviewer's marker SHA, any non-PENDING review on `head_sha`, or any
+        // `<!-- jjdr:review-sha head_sha -->` comment) so untagged comments posted after that
+        // point stay `Commented` even when sibling activity later advances `pr.updated_at`.
+        let head_sha_known_ts: Option<i64> = if head_sha_trim.is_empty() {
+            None
+        } else {
+            let from_marker = marker.reviewers.iter().filter_map(|r| {
+                let eff = marker.effective_sha_for(r);
+                let ts = marker.effective_ts_for(r);
+                (ts > 0 && eff.eq_ignore_ascii_case(head_sha_trim)).then_some(ts)
+            });
+            let from_reviews = reviews.iter().filter_map(|rev| {
+                if rev.state.trim().eq_ignore_ascii_case("PENDING") {
+                    return None;
+                }
+                let tagged = rev
+                    .body
+                    .as_deref()
+                    .and_then(extract_reviewed_sha_from_comment);
+                let sha = rev
+                    .commit_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or(tagged.as_deref())?;
+                if !sha.eq_ignore_ascii_case(head_sha_trim) {
+                    return None;
+                }
+                rev.submitted_at.as_deref().and_then(parse_rfc3339_ms)
+            });
+            let from_comments = issue_comments.iter().filter_map(|cmt| {
+                let sha = cmt
+                    .body
+                    .as_deref()
+                    .and_then(extract_reviewed_sha_from_comment)?;
+                if !sha.eq_ignore_ascii_case(head_sha_trim) {
+                    return None;
+                }
+                let raw = if !cmt.created_at.trim().is_empty() {
+                    cmt.created_at.as_str()
+                } else {
+                    cmt.updated_at.as_str()
+                };
+                parse_rfc3339_ms(raw)
+            });
+            from_marker.chain(from_reviews).chain(from_comments).min()
+        };
+
         // 2. Any currently pending `requested_reviewers` that were requested via `jjdr`
         //    override older verdicts back to `Requested` (e.g. re-requested after pushing fixes),
         //    EXCEPT when:
-        //    - the PR snapshot is stale relative to a submitted review (`prev.ts >= updated_ms`), OR
+        //    - the PR snapshot is stale relative to a submitted review (`verdict_ts + 15s >= updated_ms`), OR
         //    - the verdict came from an issue comment (`gh pr comment`) matching `pr.head.sha`
-        //      (either explicitly via `<!-- jjdr:review-sha -->` or untagged while marker SHA == head), OR
-        //    - the verdict came from a `COMMENTED` PR review (e.g. GitHub Web "Add single comment",
-        //      inline thread reply, `POST /pulls/{n}/comments`, or GHE `COMMENT` review) submitted
-        //      at/after the latest `jjdr` request for the current `pr.head.sha`.
+        //      (explicit `<!-- jjdr:review-sha -->`, untagged while marker SHA == head, or posted
+        //      at/after `head_sha_known_ts` / within 15s of `pr.updated_at`), OR
+        //    - the verdict came from a `COMMENTED` PR review submitted at/after the latest `jjdr`
+        //      request for the current `pr.head.sha`.
         for req_user in &pr.requested_reviewers {
             let Some(login) = normalize_github_id(&req_user.login) else {
                 continue;
@@ -457,6 +539,7 @@ pub fn build_authored_review_entry_with_marker_override_at(
             }
             let marker_ts = marker.effective_ts_for(&login);
             let mut preserved_draft_detail: Option<String> = None;
+            let mut push_reverted_override_ms: Option<i64> = None;
             if let Some(prev) = latest_by_reviewer.get(&login) {
                 let after_marker_req = marker_ts == 0
                     || prev.ts >= marker_ts.saturating_sub(CLOCK_SKEW_GRACE_MS);
@@ -469,14 +552,26 @@ pub fn build_authored_review_entry_with_marker_override_at(
                     ReviewAssignmentStatus::Approved
                         | ReviewAssignmentStatus::ChangesRequested
                         | ReviewAssignmentStatus::Commented
-                ) && prev.ts >= updated_ms
+                ) && prev
+                    .verdict_ts
+                    .saturating_add(FORMAL_VERDICT_FOOTER_EDIT_GRACE_MS)
+                    >= updated_ms
                     && after_marker_req
                     && (prev.commit_matches || prev.has_head_sha_evidence);
 
+                let after_known_head_sha = head_sha_known_ts
+                    .is_some_and(|h_ts| prev.ts >= h_ts.saturating_sub(CLOCK_SKEW_GRACE_MS));
+                let fresh_untagged_on_current_pr = prev.commit_matches
+                    && (prev
+                        .ts
+                        .saturating_add(UNTAGGED_COMMENT_PR_SYNC_GRACE_MS)
+                        >= updated_ms
+                        || after_known_head_sha);
                 let sticky_issue_comment = prev.is_issue_comment
                     && after_marker_req
                     && (prev.has_head_sha_evidence
-                        || (prev.commit_matches && marker_sha_matches_head));
+                        || (prev.commit_matches && marker_sha_matches_head)
+                        || fresh_untagged_on_current_pr);
 
                 let sticky_commented_review = prev.status == ReviewAssignmentStatus::Commented
                     && !prev.is_issue_comment
@@ -490,28 +585,33 @@ pub fn build_authored_review_entry_with_marker_override_at(
                 }
                 if prev.is_pending_draft {
                     preserved_draft_detail = prev.detail.clone();
+                } else if prev.status != ReviewAssignmentStatus::Dismissed
+                    && !marker_sha_matches_head
+                    && !eff_sha.is_empty()
+                {
+                    // Reverted to Requested because the author pushed a new commit without Re-req:
+                    // anchor requested_at_ms to the push time so UI never shows a false 7h stale warning.
+                    push_reverted_override_ms = Some(updated_ms.max(marker_ts));
                 }
             }
-            let req_ts = if marker_ts > 0 {
-                marker_ts.max(updated_ms)
+            let req_ts = if let Some(ov) = push_reverted_override_ms {
+                ov
+            } else if marker_ts > 0 {
+                marker_ts
             } else {
                 updated_ms
             };
-            let req_detail = preserved_draft_detail.or_else(|| {
-                used_fallback_marker.then(|| FALLBACK_MARKER_DETAIL.to_string())
-            });
+            let req_detail = preserved_draft_detail
+                .or_else(|| {
+                    push_reverted_override_ms
+                        .map(|_| NEW_COMMIT_PUSHED_DETAIL.to_string())
+                })
+                .or_else(|| {
+                    used_fallback_marker.then(|| FALLBACK_MARKER_DETAIL.to_string())
+                });
             latest_by_reviewer.insert(
                 login,
-                ReviewerVerdictState {
-                    status: ReviewAssignmentStatus::Requested,
-                    ts: req_ts,
-                    detail: req_detail,
-                    is_issue_comment: false,
-                    is_pending_draft: false,
-                    commit_matches: true,
-                    commit_explicitly_matched: false,
-                    has_head_sha_evidence: false,
-                },
+                ReviewerVerdictState::requested(req_ts, req_detail, push_reverted_override_ms),
             );
         }
 
@@ -542,22 +642,22 @@ pub fn build_authored_review_entry_with_marker_override_at(
                 Some(prev) => {
                     if prev.status != ReviewAssignmentStatus::Requested
                         && marker_ts > 0
-                        && !past_grace
                         && prev.ts < marker_ts.saturating_sub(CLOCK_SKEW_GRACE_MS)
                     {
+                        // Never silently resurrect a stale prior-round verdict after 180s grace;
+                        // retain Requested and attach the unconfirmed hint once grace expires.
+                        let detail = match (used_fallback_marker, past_grace) {
+                            (true, true) => Some(format!(
+                                "{} / {}",
+                                FALLBACK_MARKER_DETAIL, UNCONFIRMED_GH_REQUEST_DETAIL
+                            )),
+                            (true, false) => Some(FALLBACK_MARKER_DETAIL.to_string()),
+                            (false, true) => Some(UNCONFIRMED_GH_REQUEST_DETAIL.to_string()),
+                            (false, false) => None,
+                        };
                         latest_by_reviewer.insert(
                             login,
-                            ReviewerVerdictState {
-                                status: ReviewAssignmentStatus::Requested,
-                                ts: marker_ts,
-                                detail: used_fallback_marker
-                                    .then(|| FALLBACK_MARKER_DETAIL.to_string()),
-                                is_issue_comment: false,
-                                is_pending_draft: false,
-                                commit_matches: true,
-                                commit_explicitly_matched: false,
-                                has_head_sha_evidence: false,
-                            },
+                            ReviewerVerdictState::requested(marker_ts, detail, None),
                         );
                     } else if used_fallback_marker
                         && prev.status == ReviewAssignmentStatus::Requested
@@ -578,28 +678,36 @@ pub fn build_authored_review_entry_with_marker_override_at(
                         (false, true) => Some(UNCONFIRMED_GH_REQUEST_DETAIL.to_string()),
                         (false, false) => None,
                     };
+                    let req_ts = if marker_ts > 0 { marker_ts } else { updated_ms };
                     latest_by_reviewer.insert(
                         login,
-                        ReviewerVerdictState {
-                            status: ReviewAssignmentStatus::Requested,
-                            ts: if marker_ts > 0 { marker_ts } else { updated_ms },
-                            detail,
-                            is_issue_comment: false,
-                            is_pending_draft: false,
-                            commit_matches: true,
-                            commit_explicitly_matched: false,
-                            has_head_sha_evidence: false,
-                        },
+                        ReviewerVerdictState::requested(req_ts, detail, None),
                     );
                 }
             }
         }
 
+        let all_responded = !latest_by_reviewer.is_empty()
+            && latest_by_reviewer
+                .values()
+                .all(|s| s.status != ReviewAssignmentStatus::Requested);
+        let any_stale_sha = !head_sha_trim.is_empty()
+            && latest_by_reviewer.iter().any(|(rev, s)| {
+                let eff = marker.effective_sha_for(rev);
+                !eff.is_empty()
+                    && !eff.eq_ignore_ascii_case(head_sha_trim)
+                    && !s.has_head_sha_evidence
+                    && !s.commit_explicitly_matched
+            });
+        has_unrequested_new_commit = all_responded && any_stale_sha;
+
         assignments = latest_by_reviewer
             .into_iter()
             .map(|(reviewer_id, state)| {
                 let requested_tier = marker.explicit_tier_for(&reviewer_id);
-                let requested_at_ms = marker.effective_ts_for(&reviewer_id).max(0);
+                let requested_at_ms = state
+                    .requested_at_override_ms
+                    .unwrap_or_else(|| marker.effective_ts_for(&reviewer_id).max(0));
                 ReviewAssignmentView {
                     request_id: request_id.clone(),
                     reviewer_id,
@@ -634,6 +742,7 @@ pub fn build_authored_review_entry_with_marker_override_at(
         requested_at_ms: pr_requested_at_ms,
         requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
         force_rerequest: false,
+        has_unrequested_new_commit,
     };
 
     ReviewRequestWithAssignments {
@@ -642,82 +751,9 @@ pub fn build_authored_review_entry_with_marker_override_at(
     }
 }
 
-/// Pure check: returns true if `me` already submitted a non-dismissed review on `head_sha`.
-pub fn has_already_reviewed_sha(
-    reviews: &[GhRestReview],
-    my_github_id: &str,
-    head_sha: &str,
-) -> bool {
-    latest_substantive_review_ts_for_sha(reviews, my_github_id, head_sha).is_some()
-}
-
-/// Pure check: returns true if `me` already submitted a substantive review on `head_sha`
-/// AND there is no strictly newer explicit `jjdr` re-request (`requested_at_ms`) after that review.
-///
-/// When the author explicitly re-requests the reviewer on the exact same SHA via `jjdr`,
-/// GitHub puts `me` back in `requested_reviewers` and `requested_at_ms` advances past the
-/// prior review's `submitted_at`, allowing the explicit re-request to proceed.
-pub fn has_already_reviewed_sha_since(
-    reviews: &[GhRestReview],
-    my_github_id: &str,
-    head_sha: &str,
-    requested_at_ms: i64,
-) -> bool {
-    let Some(latest_submitted_opt) =
-        latest_substantive_review_ts_for_sha(reviews, my_github_id, head_sha)
-    else {
-        return false;
-    };
-    if requested_at_ms > 0 {
-        if let Some(submitted_ms) = latest_submitted_opt {
-            if requested_at_ms > submitted_ms + REREVIEW_SAME_SHA_GRACE_MS {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// Returns `Some(latest_submitted_ms_opt)` if `my_github_id` submitted at least one substantive
-/// review (`APPROVED | CHANGES_REQUESTED | COMMENTED`) on `head_sha`.
-fn latest_substantive_review_ts_for_sha(
-    reviews: &[GhRestReview],
-    my_github_id: &str,
-    head_sha: &str,
-) -> Option<Option<i64>> {
-    let my_norm = normalize_github_id(my_github_id)?;
-    let mut found = false;
-    let mut latest_ts: Option<i64> = None;
-
-    for r in reviews {
-        let same_user = r
-            .user
-            .as_ref()
-            .and_then(|u| normalize_github_id(&u.login))
-            .as_deref()
-            == Some(my_norm.as_str());
-        let same_sha = r
-            .commit_id
-            .as_deref()
-            .map(|c| c.eq_ignore_ascii_case(head_sha))
-            .unwrap_or(false);
-        let substantive = matches!(
-            r.state.trim().to_ascii_uppercase().as_str(),
-            "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED"
-        );
-        if same_user && same_sha && substantive {
-            found = true;
-            if let Some(ts) = r.submitted_at.as_deref().and_then(parse_rfc3339_ms) {
-                latest_ts = Some(match latest_ts {
-                    Some(prev) => prev.max(ts),
-                    None => ts,
-                });
-            }
-        }
-    }
-
-    found.then_some(latest_ts)
-}
+pub use crate::team::poller_authored_helpers::{
+    has_already_reviewed_sha, has_already_reviewed_sha_since,
+};
 
 /// Pure check: decide whether a PR that disappeared from `requested_reviewers` should cancel
 /// a local in-flight auto-review job.
@@ -831,6 +867,7 @@ pub fn extract_incoming_request_for_me(
         requested_at_ms: effective_ts.max(0),
         requested_tier,
         force_rerequest: marker.is_force_rerequest_for(my_github_id),
+        has_unrequested_new_commit: false,
     })
 }
 

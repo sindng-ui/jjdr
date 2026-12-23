@@ -1,5 +1,4 @@
 import type {
-  AutoReviewJob,
   GithubReviewerCandidate,
   ReviewAssignmentStatus,
   ReviewAssignmentView,
@@ -474,146 +473,23 @@ export function resolveReviewerTiersPayload(
   return payload;
 }
 
-/** Threshold (1 hour) after which an unanswered Outgoing `Requested` reviewer shows a gentle delay hint. */
-export const REQUESTED_STALE_WARN_MS = 60 * 60 * 1000;
-
-/**
- * Returns true when an Outgoing reviewer assignment has remained in `requested` state
- * for at least `REQUESTED_STALE_WARN_MS`, signalling possible reviewer PC lock/offline/transient error.
- */
-export function isRequestedAssignmentStale(
-  a: ReviewAssignmentView,
-  nowMs: number,
-  fallbackMs?: number
-): boolean {
-  if (a.status !== "requested") return false;
-  const reqMs = resolveAssignmentRequestedMs(a, fallbackMs);
-  if (reqMs <= 0) return false;
-  return nowMs - reqMs >= REQUESTED_STALE_WARN_MS;
-}
-
-/**
- * Formats the remaining wait time until a backoff-deferred auto-review job retries automatically.
- */
-export function formatRetryCountdown(
-  nextRetryMs: number,
-  nowMs: number
-): string {
-  const remainingMs = nextRetryMs - nowMs;
-  if (remainingMs <= 15_000) return "곧 자동 재시도";
-  const mins = Math.ceil(remainingMs / 60_000);
-  if (mins <= 1) return "약 1분 후 자동 재시도";
-  return `약 ${mins}분 후 자동 재시도`;
-}
-
-/** Resolve when a specific reviewer was last requested via jjdr (epoch ms). */
-export function resolveAssignmentRequestedMs(
-  a: ReviewAssignmentView,
-  fallbackMs?: number
-): number {
-  if (a.requested_at_ms && a.requested_at_ms > 0) return a.requested_at_ms;
-  if (a.updated_ms > 0) return a.updated_ms;
-  return fallbackMs ?? 0;
-}
-
-/** Resolve the latest jjdr review request timestamp (epoch ms) for an authored PR. */
-export function resolvePrLatestRequestedMs(
-  item: ReviewRequestWithAssignments
-): number {
-  if (item.request.requested_at_ms && item.request.requested_at_ms > 0) {
-    return item.request.requested_at_ms;
-  }
-  let maxAssignmentReq = 0;
-  for (const a of item.assignments) {
-    if (a.requested_at_ms && a.requested_at_ms > maxAssignmentReq) {
-      maxAssignmentReq = a.requested_at_ms;
-    }
-  }
-  if (maxAssignmentReq > 0) return maxAssignmentReq;
-  return item.request.updated_ms ?? item.request.created_ms;
-}
-
-export interface OutgoingPrStatusSummary {
-  shortLabel: string;
-  tone: "action" | "run" | "ready" | "muted";
-  pendingCount: number;
-  totalCount: number;
-  hasChangesRequested: boolean;
-  hasActionableComment: boolean;
-}
-
-/**
- * Computes a single traffic-light status summary for an authored open PR
- * used consistently across Companion Rail and Living Pill.
- */
-export function summarizeOutgoingPrStatus(
-  assignments: readonly ReviewAssignmentView[]
-): OutgoingPrStatusSummary {
-  const totalCount = assignments.length;
-  let pendingCount = 0;
-  let changesCount = 0;
-  let approvedCount = 0;
-  let commentedCount = 0;
-
-  for (const a of assignments) {
-    if (a.status === "requested") pendingCount += 1;
-    else if (a.status === "changes_requested") changesCount += 1;
-    else if (a.status === "approved") approvedCount += 1;
-    else if (a.status === "commented") commentedCount += 1;
-  }
-
-  const hasChangesRequested = changesCount > 0;
-  const hasActionableComment = changesCount > 0 || commentedCount > 0;
-
-  if (hasChangesRequested) {
-    return {
-      shortLabel: "수정요청",
-      tone: "action",
-      pendingCount,
-      totalCount,
-      hasChangesRequested,
-      hasActionableComment,
-    };
-  }
-  if (pendingCount > 0) {
-    return {
-      shortLabel: totalCount > 1 ? `대기 ${pendingCount}/${totalCount}` : "대기중",
-      tone: "run",
-      pendingCount,
-      totalCount,
-      hasChangesRequested,
-      hasActionableComment,
-    };
-  }
-  if (totalCount > 0 && approvedCount === totalCount) {
-    return {
-      shortLabel: "승인",
-      tone: "ready",
-      pendingCount,
-      totalCount,
-      hasChangesRequested,
-      hasActionableComment,
-    };
-  }
-  if (totalCount > 0 && (commentedCount > 0 || approvedCount > 0)) {
-    return {
-      shortLabel: "완료",
-      tone: "ready",
-      pendingCount,
-      totalCount,
-      hasChangesRequested,
-      hasActionableComment,
-    };
-  }
-  return {
-    shortLabel: "미지정",
-    tone: "muted",
-    pendingCount,
-    totalCount,
-    hasChangesRequested,
-    hasActionableComment,
-  };
-}
+export {
+  formatAssignmentElapsedTooltip,
+  formatAutoAckCountdown,
+  formatRetryCountdown,
+  isAutoAckCandidate,
+  isRequestedAssignmentStale,
+  READY_FOR_ACK_AUTO_ACK_DELAY_MS,
+  REQUESTED_STALE_WARN_MS,
+  resolveAssignmentDisplayMs,
+  resolveAssignmentRequestedMs,
+  resolvePrDisplayActivityMs,
+  resolvePrLatestActivityMs,
+  resolvePrLatestRequestedMs,
+  summarizeOutgoingPrStatus,
+  type OutgoingPrStatusSummary,
+  type ReviewAssignmentTimingFields,
+} from "./teamReviewStatus";
 
 export interface ReviewRequestOutcomeToast {
   message: string;
@@ -742,42 +618,4 @@ export function extractPrUrlHintFromInput(raw: string): string | null {
     return `https://${trimmed}`;
   }
   return null;
-}
-
-/** 10-minute grace window before verified `ready_for_ack` auto-reviews are automatically acked & cleaned up. */
-export const READY_FOR_ACK_AUTO_ACK_DELAY_MS = 10 * 60 * 1000;
-
-/**
- * Returns true when an auto-review job is eligible for 10-minute automatic ack & cleanup
- * (mirrors Rust `team::auto_ack::is_auto_ack_eligible`).
- */
-export function isAutoAckCandidate(
-  job: Pick<
-    AutoReviewJob,
-    "phase" | "review_verified" | "completion_evidence" | "cleanup_stage"
-  >
-): boolean {
-  return (
-    job.phase === "ready_for_ack" &&
-    job.review_verified === true &&
-    (job.completion_evidence === "gh_and_md" ||
-      job.completion_evidence === "gh_only") &&
-    !job.cleanup_stage
-  );
-}
-
-/** Format remaining time until automatic ack & cleanup for a verified `ready_for_ack` card. */
-export function formatAutoAckCountdown(
-  readySinceMs: number,
-  nowMs: number = Date.now()
-): string {
-  const remainingMs = readySinceMs + READY_FOR_ACK_AUTO_ACK_DELAY_MS - nowMs;
-  if (remainingMs <= 0) {
-    return "곧 자동 확인";
-  }
-  if (remainingMs < 60_000) {
-    return "1분 이내 자동 확인";
-  }
-  const mins = Math.ceil(remainingMs / 60_000);
-  return `약 ${mins}분 후 자동 확인`;
 }

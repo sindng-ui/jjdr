@@ -29,6 +29,7 @@ import {
   sortOutgoingReviews,
   writeReviewsHistoryOpen,
 } from "../../utils/zenReviews";
+import { isAutoAckCandidate } from "../../utils/teamReviews";
 import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
 import { formatElapsed } from "../../utils/format";
 import { ZenOutgoingReviewsColumn } from "./ZenOutgoingReviewsColumn";
@@ -56,19 +57,22 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(() => readReviewsHistoryOpen());
+  const historyOpenRef = useRef(historyOpen);
+  historyOpenRef.current = historyOpen;
   const [dismissedBannerCount, setDismissedBannerCount] = useState<number>(0);
 
   const handleToggleIncomingHistory = useCallback(() => {
-    setHistoryOpen((prev) => {
-      const next = { ...prev, incoming: !prev.incoming };
-      writeReviewsHistoryOpen(next);
-      return next;
-    });
+    const prev = historyOpenRef.current;
+    const next = { ...prev, incoming: !prev.incoming };
+    historyOpenRef.current = next;
+    setHistoryOpen(next);
+    writeReviewsHistoryOpen(next);
   }, []);
 
   const reviewRole = resolveTeamReviewRole(teamSettings);
   const isPaused = reviewRole === "outgoing_only";
   const isReceivingOnly = reviewRole === "receiving_only";
+  const autoAckEnabled = (teamSettings?.ack_teardown_mode ?? "on_ack") !== "manual";
   const pollIntervalSecs =
     teamSnapshot?.poll_interval_secs ?? teamSettings?.poll_interval_secs ?? 60;
   const watchedCount = teamSnapshot?.watched_repos.length ?? 0;
@@ -403,7 +407,7 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
             )}
             {teamSnapshot?.last_poll_ms && !hasError && (
               <span className="text-[10px]" style={{ color: "var(--text-faint)" }}>
-                · {formatElapsed(nowMs - teamSnapshot.last_poll_ms)} ago
+                · {formatElapsed(effectiveNowMs - teamSnapshot.last_poll_ms)} ago
               </span>
             )}
           </div>
@@ -464,7 +468,9 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
           receivingOff={isPaused}
           nowMs={
             incomingPartition.active.some(
-              (j) => j.phase === "queued" && j.next_retry_ms != null
+              (j) =>
+                (j.phase === "queued" && j.next_retry_ms != null) ||
+                (autoAckEnabled && isAutoAckCandidate(j))
             )
               ? nowMs
               : undefined

@@ -1,7 +1,14 @@
 use super::*;
+use std::collections::HashMap;
 use crate::store::team_settings::ReviewModelTier;
-use crate::team::github_api::{GhRestBranchRef, GhRestUser};
-use crate::team::types::{ReviewAssignmentStatus, ReviewAssignmentView, ReviewRequestPayload};
+use crate::team::github_api::{
+    parse_rfc3339_ms, GhRestBranchRef, GhRestIssueComment, GhRestPull, GhRestUser,
+};
+use crate::team::marker::JjdrReviewMarker;
+use crate::team::types::{
+    ReviewAssignmentStatus, ReviewAssignmentView, ReviewRequestPayload,
+    ReviewRequestWithAssignments,
+};
 
 fn mk_comment(id: u64, login: &str, created_at: &str, body: &str) -> GhRestIssueComment {
     GhRestIssueComment {
@@ -69,6 +76,7 @@ fn mk_entry(repo: &str, pr_number: u64, reviewer: &str) -> ReviewRequestWithAssi
             requested_at_ms: 2000,
             requested_tier: ReviewModelTier::Medium,
             force_rerequest: false,
+            has_unrequested_new_commit: false,
         },
         assignments: vec![ReviewAssignmentView {
             request_id: req_id,
@@ -221,4 +229,179 @@ fn detects_per_pr_snapshot_change_by_sha_or_updated_at() {
         avatar_url: None,
     });
     assert!(is_outgoing_pr_snapshot_changed(&pr_added, Some(&prev_ahead)));
+}
+
+#[test]
+fn s13_marker_aware_snapshot_ignores_manual_and_sticky_commented_reviewers() {
+    use crate::team::poller_authored_helpers::is_outgoing_pr_snapshot_changed_with_marker;
+
+    let mut pr = mk_pr("alice", &["bob", "manual_outsider"]);
+    pr.head.sha = "abc123".into();
+    pr.updated_at = "2026-12-21T10:00:00Z".into();
+
+    let marker = JjdrReviewMarker {
+        v: 2,
+        reviewers: vec!["bob".into()],
+        sha: "abc123".into(),
+        ts: 1_000,
+        reviewer_ts: std::collections::BTreeMap::new(),
+        reviewer_tiers: std::collections::BTreeMap::new(),
+        reviewer_sha: std::collections::BTreeMap::new(),
+        reviewer_force_ts: std::collections::BTreeMap::new(),
+    };
+
+    let mut prev = mk_entry("github.corp.com/org/app", 42, "bob");
+    prev.request.head_sha = "abc123".into();
+    prev.request.updated_ms = parse_rfc3339_ms("2026-12-21T10:00:00Z").unwrap();
+    prev.assignments[0].status = ReviewAssignmentStatus::Commented;
+
+    // Bob is Commented (sticky in requested_reviewers) and manual_outsider is non-jjdr -> unchanged!
+    assert!(!is_outgoing_pr_snapshot_changed_with_marker(
+        &pr,
+        Some(&marker),
+        Some(&prev)
+    ));
+
+    // If bob was previously Approved and re-appears in live requested_reviewers -> changed!
+    prev.assignments[0].status = ReviewAssignmentStatus::Approved;
+    assert!(is_outgoing_pr_snapshot_changed_with_marker(
+        &pr,
+        Some(&marker),
+        Some(&prev)
+    ));
+}
+
+#[test]
+fn s14_formal_detail_fetch_retries_bounded_then_locks_on_resolution() {
+    use crate::team::poller_authored_helpers::{
+        next_formal_detail_fetch_state, should_fetch_formal_pr_detail,
+        FORMAL_DETAIL_RETRY_COOLDOWN_MS, MAX_FORMAL_DETAIL_RETRIES,
+    };
+
+    let formal_ts = 10_000;
+    let pr_updated_ms = 10_000;
+    // Initial lagging formal review triggers fetch
+    assert!(should_fetch_formal_pr_detail(
+        None,
+        formal_ts,
+        20_000,
+        true,
+        pr_updated_ms,
+        true
+    ));
+    // Attempt 1 still lagging -> blocked within 60s cooldown, allowed at +60s
+    let st1 = next_formal_detail_fetch_state(None, formal_ts, 20_000, true);
+    assert_eq!(st1.attempts, 1);
+    assert!(!should_fetch_formal_pr_detail(
+        Some(st1),
+        formal_ts,
+        20_000 + FORMAL_DETAIL_RETRY_COOLDOWN_MS - 1,
+        true,
+        pr_updated_ms,
+        true
+    ));
+    assert!(should_fetch_formal_pr_detail(
+        Some(st1),
+        formal_ts,
+        20_000 + FORMAL_DETAIL_RETRY_COOLDOWN_MS,
+        true,
+        pr_updated_ms,
+        true
+    ));
+    // Exhaust MAX_FORMAL_DETAIL_RETRIES -> stops retrying
+    let mut cur = st1;
+    for i in 1..MAX_FORMAL_DETAIL_RETRIES {
+        cur = next_formal_detail_fetch_state(
+            Some(cur),
+            formal_ts,
+            20_000 + i64::from(i) * FORMAL_DETAIL_RETRY_COOLDOWN_MS,
+            true,
+        );
+    }
+    assert_eq!(cur.attempts, MAX_FORMAL_DETAIL_RETRIES);
+    assert!(!should_fetch_formal_pr_detail(
+        Some(cur),
+        formal_ts,
+        999_999_999,
+        true,
+        pr_updated_ms,
+        true
+    ));
+    // Once resolved (`still_lagging = false`) -> locked forever for same formal_ts (0 extra calls)
+    let resolved = next_formal_detail_fetch_state(Some(st1), formal_ts, 90_000, false);
+    assert_eq!(resolved.attempts, u8::MAX);
+    assert!(!should_fetch_formal_pr_detail(
+        Some(resolved),
+        formal_ts,
+        999_999_999,
+        true,
+        pr_updated_ms,
+        true
+    ));
+}
+
+#[test]
+fn s15_unconfirmed_marker_reviewer_ignores_stale_prior_round_comments() {
+    let t_rereq = parse_rfc3339_ms("2026-12-01T12:00:00Z").unwrap();
+    let marker = JjdrReviewMarker {
+        v: 2,
+        reviewers: vec!["bob".into()],
+        sha: "abc".into(),
+        ts: t_rereq,
+        reviewer_ts: std::collections::BTreeMap::new(),
+        reviewer_tiers: std::collections::BTreeMap::new(),
+        reviewer_sha: std::collections::BTreeMap::new(),
+        reviewer_force_ts: std::collections::BTreeMap::new(),
+    };
+    let pr_empty_req = mk_pr("alice", &[]);
+    let old_comment = vec![mk_comment(1, "bob", "2026-12-01T11:00:00Z", "Round 1 comment")];
+    // Prior-round comment must NOT hide unconfirmed re-request from ETag-bypass self-heal
+    assert!(has_unconfirmed_marker_reviewer(
+        &pr_empty_req,
+        &marker,
+        &[],
+        &old_comment
+    ));
+    // Fresh current-round comment confirms the reviewer
+    let fresh_comment = vec![mk_comment(2, "bob", "2026-12-01T12:05:00Z", "Round 2 comment")];
+    assert!(!has_unconfirmed_marker_reviewer(
+        &pr_empty_req,
+        &marker,
+        &[],
+        &fresh_comment
+    ));
+}
+
+#[test]
+fn s17_incoming_commented_sha_duplicate_check_respects_rerequest_timestamp() {
+    use crate::team::poller_authored_helpers::has_already_commented_sha_since;
+
+    let t_cmt = parse_rfc3339_ms("2026-12-01T10:10:00Z").unwrap();
+    let comments = vec![mk_comment(
+        50,
+        "bob",
+        "2026-12-01T10:10:00Z",
+        "Review complete\n<!-- jjdr:review-sha sha_v1 -->",
+    )];
+    // Already commented on sha_v1 for request at 10:00 -> true (skip duplicate)
+    assert!(has_already_commented_sha_since(
+        &comments,
+        "bob",
+        "sha_v1",
+        t_cmt - 600_000
+    ));
+    // Explicit re-request at 10:20 (> cmt + 2s) -> false (allow re-review)
+    assert!(!has_already_commented_sha_since(
+        &comments,
+        "bob",
+        "sha_v1",
+        t_cmt + 600_000
+    ));
+    // Different SHA -> false
+    assert!(!has_already_commented_sha_since(
+        &comments,
+        "bob",
+        "sha_v2",
+        t_cmt - 600_000
+    ));
 }

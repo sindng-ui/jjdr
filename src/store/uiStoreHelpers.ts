@@ -1,5 +1,7 @@
+import type { TabSplitEntry } from "../utils/terminalSplit";
 import type {
   BoardFocusSnapshot,
+  ReviewCommentAlert,
   SelectCardAndAttachPatch,
   UiStoreState,
   ViewMode,
@@ -155,5 +157,153 @@ export function buildSelectCardAndAttachPatch(
     changed = true;
   }
 
+  return changed ? next : null;
+}
+
+export function mergeDismissedAuthoredIds(
+  prev: Record<string, true>,
+  requestIds: string | string[]
+): Record<string, true> | null {
+  const incoming = (Array.isArray(requestIds) ? requestIds : [requestIds]).filter(
+    (id) => Boolean(id) && !prev[id]
+  );
+  if (incoming.length === 0) return null;
+  const merged = [...Object.keys(prev), ...incoming].slice(-200);
+  const next: Record<string, true> = {};
+  for (const k of merged) next[k] = true;
+  return next;
+}
+
+export function removeDismissedAuthoredByPr(
+  prev: Record<string, true>,
+  repoUrl: string,
+  prNumber: number
+): Record<string, true> | null {
+  const norm = repoUrl
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\.git$/, "");
+  const prefix = `gh:${norm}#${prNumber}@`;
+  const keys = Object.keys(prev);
+  const remaining = keys.filter((k) => !k.toLowerCase().startsWith(prefix));
+  if (remaining.length === keys.length) return null;
+  const next: Record<string, true> = {};
+  for (const k of remaining) next[k] = true;
+  return next;
+}
+
+export function mergeReviewCommentAlerts(
+  prev: ReviewCommentAlert[],
+  alerts: ReviewCommentAlert[]
+): ReviewCommentAlert[] | null {
+  if (alerts.length === 0) return null;
+  const keyOf = (a: { repoUrl: string; prNumber: number; reviewerId: string }) =>
+    `${a.repoUrl.toLowerCase()}#${a.prNumber}:${a.reviewerId.toLowerCase()}`;
+
+  const next = [...prev];
+  let mutated = false;
+  for (const incoming of alerts) {
+    if (next.some((a) => a.id === incoming.id)) continue;
+    const k = keyOf(incoming);
+    const sameReviewerIdx = next.findIndex((a) => keyOf(a) === k);
+    if (sameReviewerIdx >= 0) {
+      const existing = next[sameReviewerIdx];
+      if (
+        incoming.updatedMs >= existing.updatedMs ||
+        incoming.status !== existing.status
+      ) {
+        next[sameReviewerIdx] = incoming;
+        mutated = true;
+      }
+    } else {
+      next.push(incoming);
+      mutated = true;
+    }
+  }
+  return mutated ? next.slice(-20) : null;
+}
+
+export function pruneTabSplitsMap(
+  prev: Record<string, TabSplitEntry>,
+  removedAddresses: string[]
+): Record<string, TabSplitEntry> | null {
+  if (removedAddresses.length === 0) return null;
+  const removedSet = new Set(removedAddresses);
+  let changed = false;
+  const next: Record<string, TabSplitEntry> = {};
+  for (const [primaryAddr, entry] of Object.entries(prev)) {
+    if (
+      removedSet.has(primaryAddr) ||
+      (entry.shellAddress && removedSet.has(entry.shellAddress))
+    ) {
+      changed = true;
+      continue;
+    }
+    next[primaryAddr] = entry;
+  }
+  return changed ? next : null;
+}
+
+export function markExitingPathsMap(
+  prev: Record<string, true>,
+  normPaths: string[]
+): Record<string, true> | null {
+  if (normPaths.length === 0) return null;
+  const next = { ...prev };
+  for (const p of normPaths) next[p] = true;
+  const keys = Object.keys(next);
+  if (keys.length > 60) {
+    for (const old of keys.slice(0, keys.length - 60)) delete next[old];
+  }
+  return next;
+}
+
+export function clearExitingPathsMap(
+  prev: Record<string, true>,
+  normPaths: string[]
+): Record<string, true> | null {
+  if (normPaths.length === 0) return null;
+  let changed = false;
+  const next = { ...prev };
+  for (const p of normPaths) {
+    if (p in next) {
+      delete next[p];
+      changed = true;
+    }
+  }
+  return changed ? next : null;
+}
+
+export function markRecentlyAddedMap(
+  prev: Record<string, number>,
+  normPaths: string[],
+  expireAt: number
+): Record<string, number> {
+  const next = { ...prev };
+  for (const p of normPaths) next[p] = expireAt;
+  const entries = Object.entries(next);
+  if (entries.length > 40) {
+    entries.sort((a, b) => a[1] - b[1]);
+    for (const [oldKey] of entries.slice(0, entries.length - 40)) {
+      delete next[oldKey];
+    }
+  }
+  return next;
+}
+
+export function pruneExpiredRecentMap(
+  prev: Record<string, number>,
+  now: number
+): Record<string, number> | null {
+  let changed = false;
+  const next: Record<string, number> = {};
+  for (const [k, exp] of Object.entries(prev)) {
+    if (exp > now) {
+      next[k] = exp;
+    } else {
+      changed = true;
+    }
+  }
   return changed ? next : null;
 }

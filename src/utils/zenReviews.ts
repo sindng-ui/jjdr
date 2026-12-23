@@ -77,8 +77,8 @@ export function summarizeTeamReviews(
     const allCompleted =
       item.assignments.length > 0 && item.assignments.every(isAssignmentCompleted);
 
-    if (attention) outgoingAttention++;
     if (active) outgoingActive++;
+    else if (attention) outgoingAttention++;
     if (allCompleted) outgoingCompleted++;
   }
 
@@ -133,7 +133,7 @@ export function sortOutgoingReviews(
     const pa = outgoingPriority(a);
     const pb = outgoingPriority(b);
     if (pa !== pb) return pa - pb;
-    return (b.request.updated_ms ?? b.request.created_ms) - (a.request.updated_ms ?? a.request.created_ms);
+    return latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a);
   });
 }
 
@@ -349,8 +349,8 @@ export function writeOutgoingGroupsCollapsed(
  * Classifies an outgoing PR review into one of 3 priority stages:
  * 1. `waiting` ("리뷰 받는 중"): At least one requested reviewer has not responded yet.
  * 2. `action_needed` ("확인 · 수정 필요"): All reviewers responded, and at least one left
- *    `changes_requested` or `commented`.
- * 3. `other` ("승인 완료 · 기타"): All remaining PRs (all approved, dismissed, empty assignments).
+ *    `changes_requested`, `dismissed`, or `commented`.
+ * 3. `other` ("승인 완료 · 기타"): All remaining PRs (all approved or empty assignments).
  */
 export function classifyOutgoingReviewStage(
   item: ReviewRequestWithAssignments
@@ -361,7 +361,10 @@ export function classifyOutgoingReviewStage(
   if (
     item.assignments.length > 0 &&
     item.assignments.some(
-      (a) => a.status === "changes_requested" || a.status === "commented"
+      (a) =>
+        a.status === "changes_requested" ||
+        a.status === "dismissed" ||
+        a.status === "commented"
     )
   ) {
     return "action_needed";
@@ -390,13 +393,14 @@ export function groupOutgoingReviewsByStage(
     (a, b) => latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a)
   );
   actionNeeded.sort((a, b) => {
-    const aChanges = a.assignments.some((x) => x.status === "changes_requested")
-      ? 0
-      : 1;
-    const bChanges = b.assignments.some((x) => x.status === "changes_requested")
-      ? 0
-      : 1;
-    if (aChanges !== bChanges) return aChanges - bChanges;
+    const rank = (item: ReviewRequestWithAssignments) => {
+      if (item.assignments.some((x) => x.status === "changes_requested")) return 0;
+      if (item.assignments.some((x) => x.status === "dismissed")) return 1;
+      return 2;
+    };
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
     return latestOutgoingTimestampMs(b) - latestOutgoingTimestampMs(a);
   });
   other.sort(

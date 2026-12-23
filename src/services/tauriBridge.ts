@@ -4,42 +4,29 @@ import type {
   AppSettings,
   AttachResult,
   AutoApproveStatus,
-  AutoReviewJob,
   BgOverlayPayload,
   BootstrapConfig,
   DiffDetail,
   DownloadOutcome,
   GeminiBridgeStatus,
-  GithubReviewerCandidate,
-  GithubTestResult,
   HerdrHealth,
   IncludeResolveResult,
-  MyAuthoredOpenPr,
-  MyOpenPrItem,
   OutlineSymbol,
   OverlayOpenCardEvent,
   PersistedBundle,
   PersistedUiState,
-  PrReviewCandidate,
   ProjectConfig,
   RepoInspectInfo,
-  ReviewRequestWithAssignments,
   StateBatchPayload,
-  RerequestTeamReviewResult,
-  SubmitTeamReviewInput,
-  SubmitTeamReviewResult,
   SymbolCacheStats,
   SymbolIndexStatus,
   SymbolMatch,
-  TeamDiagnosticEvent,
-  TeamStatusSnapshot,
   TemplateInfo,
   TermClosedEvent,
   UpdateCheckResult,
   UpdateProgressEvent,
   WorkspaceTextSearchResult,
   WorktreeInfo,
-  WorktreePushStatus,
 } from "../types/domain";
 
 export const isTauriRuntime = (): boolean =>
@@ -691,209 +678,31 @@ export async function acknowledgeGeminiSession(address: string): Promise<void> {
   return invoke<void>("acknowledge_gemini_session", { address });
 }
 
-export async function getTeamStatus(): Promise<TeamStatusSnapshot> {
-  return invoke<TeamStatusSnapshot>("get_team_status");
-}
-
-export async function getTeamDiagnostics(): Promise<TeamDiagnosticEvent[]> {
-  return invoke<TeamDiagnosticEvent[]>("get_team_diagnostics");
-}
-
-export async function clearTeamDiagnostics(): Promise<void> {
-  return invoke<void>("clear_team_diagnostics");
-}
-
-export async function testGithubAutoReviewConnection(
-  hostOverride?: string
-): Promise<GithubTestResult> {
-  return invoke<GithubTestResult>("test_github_auto_review_connection", {
-    hostOverride: hostOverride?.trim() || null,
-  });
-}
-
-export async function detectTeamGithubId(
-  hostOverride?: string
-): Promise<string> {
-  return invoke<string>("detect_team_github_id", {
-    hostOverride: hostOverride?.trim() || null,
-  });
-}
-
-export async function pollGithubReviewsNow(
-  clearEtags = false
-): Promise<TeamStatusSnapshot> {
-  return invoke<TeamStatusSnapshot>("poll_github_reviews_now", {
-    clearEtags,
-  });
-}
-
-export async function listRepoReviewers(
-  repoUrl: string,
-  alreadyRequested: string[] = [],
-  forceRefresh = false,
-  prAuthorId?: string | null
-): Promise<GithubReviewerCandidate[]> {
-  return invoke<GithubReviewerCandidate[]>("list_repo_reviewers", {
-    repoUrl,
-    alreadyRequested,
-    forceRefresh,
-    prAuthorId: prAuthorId?.trim() || null,
-  });
-}
-
-export async function searchGithubReviewers(
-  repoUrl: string,
-  query: string,
-  alreadyRequested: string[] = [],
-  prAuthorId?: string | null
-): Promise<GithubReviewerCandidate[]> {
-  return invoke<GithubReviewerCandidate[]>("search_github_reviewers", {
-    repoUrl,
-    query,
-    alreadyRequested,
-    prAuthorId: prAuthorId?.trim() || null,
-  });
-}
-
-export async function listenTeamStateChanged(
-  cb: (payload: TeamStatusSnapshot) => void
-): Promise<UnlistenFn> {
-  return listen<TeamStatusSnapshot>("jjdr:team-state-changed", (e) =>
-    cb(e.payload)
-  );
-}
-
-export async function listAutoReviewJobs(): Promise<AutoReviewJob[]> {
-  return invoke<AutoReviewJob[]>("list_auto_review_jobs");
-}
-
-export async function ackAutoReviewJob(requestId: string): Promise<void> {
-  return invoke<void>("ack_auto_review_job", { requestId });
-}
-
-export async function cancelAutoReviewJob(requestId: string): Promise<void> {
-  return invoke<void>("cancel_auto_review_job", { requestId });
-}
-
-export async function rerunAutoReviewAsRereview(
-  requestId: string
-): Promise<AutoReviewJob> {
-  return invoke<AutoReviewJob>("rerun_auto_review_as_rereview", { requestId });
-}
-
-export async function listenAutoReviewJobsChanged(
-  cb: (payload: AutoReviewJob[]) => void
-): Promise<UnlistenFn> {
-  return listen<AutoReviewJob[]>("jjdr:auto-review-jobs-changed", (e) =>
-    cb(e.payload)
-  );
-}
-
-export async function listenTeamWorktreesDirty(
-  cb: () => void
-): Promise<UnlistenFn> {
-  return listen<boolean>("jjdr:team-worktrees-dirty", () => cb());
-}
-
-export async function inspectPrForReviewRequest(params: {
-  projectId: string;
-  worktreePath: string;
-  prNumber: number;
-  prUrlHint?: string | null;
-  manual?: boolean;
-}): Promise<PrReviewCandidate> {
-  return invoke<PrReviewCandidate>("inspect_pr_for_review_request", {
-    projectId: params.projectId,
-    worktreePath: params.worktreePath,
-    prNumber: params.prNumber,
-    prUrlHint: params.prUrlHint ?? null,
-    manual: Boolean(params.manual),
-  });
-}
-
-export async function submitTeamReviewRequest(
-  input: SubmitTeamReviewInput
-): Promise<SubmitTeamReviewResult> {
-  return invoke<SubmitTeamReviewResult>("submit_team_review_request", {
-    input,
-  });
-}
-
-export async function dismissPrReviewPrompt(
-  repoUrl: string,
-  prNumber: number,
-  headSha: string
-): Promise<void> {
-  return invoke<void>("dismiss_pr_review_prompt", {
-    repoUrl,
-    prNumber,
-    headSha,
-  });
-}
-
-export async function listMyOpenPrs(
-  projectId: string,
-  forceRefresh = false
-): Promise<MyOpenPrItem[]> {
-  return invoke<MyOpenPrItem[]>("list_my_open_prs", {
-    projectId,
-    forceRefresh,
-  });
-}
-
-export async function listAuthoredTeamReviews(): Promise<
-  ReviewRequestWithAssignments[]
-> {
-  return invoke<ReviewRequestWithAssignments[]>("list_authored_team_reviews");
-}
-
-export async function cancelAuthoredTeamReview(
-  repoUrl: string,
-  prNumber: number,
-  reviewerId: string
-): Promise<void> {
-  return invoke<void>("cancel_authored_team_review", {
-    repoUrl,
-    prNumber,
-    reviewerId,
-  });
-}
-
-export async function rerequestAuthoredTeamReview(
-  repoUrl: string,
-  prNumber: number,
-  reviewerId: string,
-  modelTier?: "high" | "medium" | "low" | null,
-  force?: boolean
-): Promise<RerequestTeamReviewResult> {
-  return invoke<RerequestTeamReviewResult>("rerequest_authored_team_review", {
-    repoUrl,
-    prNumber,
-    reviewerId,
-    modelTier: modelTier ?? null,
-    force: force ?? false,
-  });
-}
-
-export async function inspectWorktreePushStatus(params: {
-  worktreePath?: string | null;
-  repoUrl: string;
-  prNumber: number;
-  baseHeadSha: string;
-}): Promise<WorktreePushStatus> {
-  return invoke<WorktreePushStatus>("inspect_worktree_push_status", {
-    worktreePath: params.worktreePath ?? null,
-    repoUrl: params.repoUrl,
-    prNumber: params.prNumber,
-    baseHeadSha: params.baseHeadSha,
-  });
-}
-
-export async function listenTeamAuthoredChanged(
-  cb: (payload: ReviewRequestWithAssignments[]) => void
-): Promise<UnlistenFn> {
-  return listen<ReviewRequestWithAssignments[]>("jjdr:team-authored-changed", (e) => cb(e.payload));
-}
-export const listMyAuthoredOpenPrs = (): Promise<MyAuthoredOpenPr[]> => invoke("list_my_authored_open_prs");
-export const listenTeamMyOpenPrsChanged = (cb: (p: MyAuthoredOpenPr[]) => void): Promise<UnlistenFn> =>
-  listen<MyAuthoredOpenPr[]>("jjdr:team-my-open-prs-changed", (e) => cb(e.payload));
+export {
+  ackAutoReviewJob,
+  cancelAuthoredTeamReview,
+  cancelAutoReviewJob,
+  clearTeamDiagnostics,
+  detectTeamGithubId,
+  dismissPrReviewPrompt,
+  getTeamDiagnostics,
+  getTeamStatus,
+  inspectPrForReviewRequest,
+  inspectWorktreePushStatus,
+  listAuthoredTeamReviews,
+  listAutoReviewJobs,
+  listMyAuthoredOpenPrs,
+  listMyOpenPrs,
+  listRepoReviewers,
+  listenAutoReviewJobsChanged,
+  listenTeamAuthoredChanged,
+  listenTeamMyOpenPrsChanged,
+  listenTeamStateChanged,
+  listenTeamWorktreesDirty,
+  pollGithubReviewsNow,
+  rerequestAuthoredTeamReview,
+  rerunAutoReviewAsRereview,
+  searchGithubReviewers,
+  submitTeamReviewRequest,
+  testGithubAutoReviewConnection,
+} from "./tauriTeamBridge";

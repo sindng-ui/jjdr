@@ -88,6 +88,8 @@ export const SettingsModal = React.memo(function SettingsModal() {
   const [draft, setDraft] = useState<AppSettings>(() =>
     useAppStore.getState().settings
   );
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [localRadarWidth, setLocalRadarWidth] = useState<number>(radarNavWidthPx);
   const radarWidthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
@@ -114,10 +116,12 @@ export const SettingsModal = React.memo(function SettingsModal() {
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       const latest = useAppStore.getState().settings;
-      setDraft({
+      const nextDraft: AppSettings = {
         ...latest,
         team: normalizeTeamSettings(latest.team),
-      });
+      };
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
     }
     wasOpenRef.current = open;
   }, [open]);
@@ -137,6 +141,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
   }, [open, activeTab, requestedTab, scrollTarget, clearScrollTarget]);
 
   const persistImmediate = useCallback((next: AppSettings) => {
+    draftRef.current = next;
     setDraft(next);
     useAppStore.getState().setSettings(next);
     void saveSettings(next).catch(() => {});
@@ -144,24 +149,17 @@ export const SettingsModal = React.memo(function SettingsModal() {
 
   const handleSelectTheme = useCallback(
     (themeId: ThemeId) => {
-      setDraft((prev) => {
-        const next = { ...prev, theme: themeId };
-        useAppStore.getState().setSettings(next);
-        void saveSettings(next).catch(() => {});
-        return next;
-      });
+      persistImmediate({ ...draftRef.current, theme: themeId });
     },
-    []
+    [persistImmediate]
   );
 
-  const handleSelectRootMode = useCallback((mode: RootCardMode) => {
-    setDraft((prev) => {
-      const next = { ...prev, root_card_mode: mode };
-      useAppStore.getState().setSettings(next);
-      void saveSettings(next).catch(() => {});
-      return next;
-    });
-  }, []);
+  const handleSelectRootMode = useCallback(
+    (mode: RootCardMode) => {
+      persistImmediate({ ...draftRef.current, root_card_mode: mode });
+    },
+    [persistImmediate]
+  );
 
   const handleChangeRadarWidthSmooth = useCallback(
     (px: number) => {
@@ -178,70 +176,56 @@ export const SettingsModal = React.memo(function SettingsModal() {
   );
 
   const handleToggleBgOverlay = useCallback(() => {
-    setDraft((prev) => {
-      const nextEnabled = !(prev.bg_overlay_enabled ?? false);
-      const next = { ...prev, bg_overlay_enabled: nextEnabled };
-      useAppStore.getState().setSettings(next);
-      void saveSettings(next).catch(() => {});
-      if (!nextEnabled) {
-        void hideBgOverlay(true).catch(() => {});
-      }
-      return next;
-    });
-  }, []);
+    const prev = draftRef.current;
+    const nextEnabled = !(prev.bg_overlay_enabled ?? false);
+    persistImmediate({ ...prev, bg_overlay_enabled: nextEnabled });
+    if (!nextEnabled) {
+      void hideBgOverlay(true).catch(() => {});
+    }
+  }, [persistImmediate]);
 
   const handleToggleSymbolIndex = useCallback(() => {
-    setDraft((prev) => {
-      const nextEnabled = !(prev.symbol_index_enabled ?? false);
-      const next = { ...prev, symbol_index_enabled: nextEnabled };
-      useAppStore.getState().setSettings(next);
-      void saveSettings(next).catch(() => {});
-      if (!nextEnabled) {
-        void clearSymbolIndexCache(false).catch(() => {});
-        showToast("심볼 인덱싱 꺼짐 — RAM 인덱스 해제됨", "info", 1800);
-      } else {
-        showToast(
-          "심볼 인덱싱 켜짐 — Ctrl+P를 열면 해당 프로젝트만 백그라운드 시동합니다",
-          "success",
-          2600
-        );
-      }
-      return next;
-    });
-  }, [showToast]);
+    const prev = draftRef.current;
+    const nextEnabled = !(prev.symbol_index_enabled ?? false);
+    persistImmediate({ ...prev, symbol_index_enabled: nextEnabled });
+    if (!nextEnabled) {
+      void clearSymbolIndexCache(false).catch(() => {});
+      showToast("심볼 인덱싱 꺼짐 — RAM 인덱스 해제됨", "info", 1800);
+    } else {
+      showToast(
+        "심볼 인덱싱 켜짐 — Ctrl+P를 열면 해당 프로젝트만 백그라운드 시동합니다",
+        "success",
+        2600
+      );
+    }
+  }, [persistImmediate, showToast]);
 
-  const handleUpdatePerformance = useCallback((patch: Partial<AppSettings>) => {
-    setDraft((prev) => {
-      const merged: AppSettings = { ...prev, ...patch };
+  const handleUpdatePerformance = useCallback(
+    (patch: Partial<AppSettings>) => {
+      const merged: AppSettings = { ...draftRef.current, ...patch };
       const norm = normalizePerformanceSettings(merged);
-      const next = { ...merged, ...norm };
-      useAppStore.getState().setSettings(next);
-      void saveSettings(next).catch(() => {});
-      return next;
-    });
-  }, []);
+      persistImmediate({ ...merged, ...norm });
+    },
+    [persistImmediate]
+  );
 
   const handleSelectBgOverlayPosition = useCallback(
     (position: BgOverlayPosition) => {
-      setDraft((prev) => {
-        const next = { ...prev, bg_overlay_position: position };
-        useAppStore.getState().setSettings(next);
-        void saveSettings(next).catch(() => {});
-        return next;
-      });
+      persistImmediate({ ...draftRef.current, bg_overlay_position: position });
     },
-    []
+    [persistImmediate]
   );
 
-  const handleChangeBgOverlayDuration = useCallback((secs: number) => {
-    const clamped = normalizeBgOverlayDurationSecs(secs);
-    setDraft((prev) => {
-      const next = { ...prev, bg_overlay_duration_secs: clamped };
-      useAppStore.getState().setSettings(next);
-      void saveSettings(next).catch(() => {});
-      return next;
-    });
-  }, []);
+  const handleChangeBgOverlayDuration = useCallback(
+    (secs: number) => {
+      const clamped = normalizeBgOverlayDurationSecs(secs);
+      persistImmediate({
+        ...draftRef.current,
+        bg_overlay_duration_secs: clamped,
+      });
+    },
+    [persistImmediate]
+  );
 
   const handlePreviewBgOverlay = useCallback(() => {
     const cur = useAppStore.getState().settings;
@@ -262,8 +246,6 @@ export const SettingsModal = React.memo(function SettingsModal() {
     () => showToast("심볼 RAM 및 디스크 캐시를 비웠습니다", "success", 1800),
     [showToast]
   );
-
-  void persistImmediate;
 
   if (!open) return null;
 

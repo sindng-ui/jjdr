@@ -142,7 +142,10 @@ impl AutoReviewOrchestrator {
         };
         let (wt_path, is_git_checkout, created_new_wt, sparse_excluded_dirs) =
             if let Some((reused_wt, reused_git)) = existing_valid_wt {
-                (reused_wt, reused_git, false, Vec::new())
+                let sp = if reused_git && (team.auto_sparse_skip_large_dirs || !team.worktree_sparse_exclude_paths.is_empty()) {
+                    crate::git::sparse_checkout::read_applied_sparse_excludes(Path::new(&reused_wt)).await
+                } else { Vec::new() };
+                (reused_wt, reused_git, false, sp)
             } else {
                 match self.create_worktree_for_job(app, &mut job, &team).await {
                     Ok((wt, is_git, excluded)) => (wt, is_git, true, excluded),
@@ -206,6 +209,7 @@ impl AutoReviewOrchestrator {
             requested_at_ms: job.requested_at_ms,
             requested_tier: job.requested_tier,
             force_rerequest: false,
+            has_unrequested_new_commit: false,
         };
         let effective_notice_owned: Option<String> = if !is_git_checkout {
             let gh_note = format!(
@@ -867,7 +871,7 @@ impl AutoReviewOrchestrator {
         }
         // Remove any partial untracked report left behind by the rate-limited primary AI
         if let Some(ref report) = job.report_path {
-            let _ = std::fs::remove_file(report);
+            let _ = tokio::fs::remove_file(report).await;
         }
         let mut next = job.clone();
         next.agent_id = fallback_agent.trim().to_string();

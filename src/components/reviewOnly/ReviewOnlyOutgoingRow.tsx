@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import type {
   ReviewAssignmentStatus,
@@ -8,10 +8,11 @@ import { openExternalUrl } from "../../services/tauriBridge";
 import { formatCompactElapsed } from "../../utils/format";
 import {
   formatAssignmentChip,
+  formatAssignmentElapsedTooltip,
   isRequestedAssignmentStale,
   normalizeReviewModelTier,
-  resolveAssignmentRequestedMs,
-  resolvePrLatestRequestedMs,
+  resolveAssignmentDisplayMs,
+  resolvePrDisplayActivityMs,
   REVIEW_MODEL_TIER_META,
   summarizeOutgoingPrStatus,
 } from "../../utils/teamReviews";
@@ -81,10 +82,15 @@ export const ReviewOnlyOutgoingRow = React.memo(function ReviewOnlyOutgoingRow({
   onToggleExpand,
 }: ReviewOnlyOutgoingRowProps) {
   const { request, assignments } = item;
+  const handleClosePopover = useCallback(
+    () => onToggleExpand(request.request_id),
+    [onToggleExpand, request.request_id]
+  );
   const summary = summarizeOutgoingPrStatus(assignments);
   const palette = TONE_PALETTE[summary.tone];
-  const prReqMs = resolvePrLatestRequestedMs(item);
-  const prElapsed = prReqMs > 0 ? formatCompactElapsed(nowMs - prReqMs) : "";
+  const prActivityMs = resolvePrDisplayActivityMs(item);
+  const prElapsed =
+    prActivityMs > 0 ? formatCompactElapsed(nowMs - prActivityMs) : "";
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
 
   return (
@@ -182,13 +188,16 @@ export const ReviewOnlyOutgoingRow = React.memo(function ReviewOnlyOutgoingRow({
           <div className="flex flex-wrap items-center gap-1 pl-1">
             {assignments.map((a) => {
               const chip = formatAssignmentChip(a);
-              const reqMs = resolveAssignmentRequestedMs(
-                a,
-                request.updated_ms ?? request.created_ms
-              );
-              const stale = isRequestedAssignmentStale(a, nowMs, reqMs);
+              const fallbackMs = request.updated_ms ?? request.created_ms;
+              const displayMs = resolveAssignmentDisplayMs(a, fallbackMs);
+              const stale = isRequestedAssignmentStale(a, nowMs, fallbackMs);
               const aElapsed =
-                reqMs > 0 ? formatCompactElapsed(nowMs - reqMs) : "";
+                displayMs > 0 ? formatCompactElapsed(nowMs - displayMs) : "";
+              const timeTooltip = formatAssignmentElapsedTooltip(
+                a,
+                nowMs,
+                fallbackMs
+              );
               const chipPalette = stale
                 ? TONE_PALETTE.warn
                 : TONE_PALETTE[chip.tone];
@@ -200,7 +209,7 @@ export const ReviewOnlyOutgoingRow = React.memo(function ReviewOnlyOutgoingRow({
                 <span
                   key={a.reviewer_id}
                   title={`${chip.tooltip}${
-                    aElapsed ? ` · 요청 ${aElapsed} 전` : ""
+                    timeTooltip ? ` · ${timeTooltip}` : ""
                   }${stale ? " · 1시간+ 미응답" : ""}`}
                   className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code"
                   style={{
@@ -228,7 +237,7 @@ export const ReviewOnlyOutgoingRow = React.memo(function ReviewOnlyOutgoingRow({
         <ReviewOnlyOutgoingPopover
           item={item}
           nowMs={nowMs}
-          onClose={() => onToggleExpand(request.request_id)}
+          onClose={handleClosePopover}
         />
       )}
     </div>

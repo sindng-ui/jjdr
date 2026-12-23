@@ -475,4 +475,202 @@ fn detects_lagging_formal_review_still_in_requested_without_false_positives() {
         mk_review(6, "bob", "DISMISSED", Some("sha_v1"), "2026-12-22T12:05:00Z", None),
     ];
     assert!(!has_formal_review_still_in_requested(&pr_lag, &marker, &dismissed_same_sec));
+
+    // 7. S9: 5s footer edit bump (`pr.updated_at` 5s after APPROVED) still triggers self-heal -> TRUE
+    let pr_footer_bump = mk_pull("alice", &["bob"], "2026-12-22T12:05:05Z", "sha_v1", None);
+    assert!(has_formal_review_still_in_requested(&pr_footer_bump, &marker, &approved));
+}
+
+#[test]
+fn s2_s4_s6_s7_s8_s9_s15_s16_and_new_commit_flag_edge_cases() {
+    // S2: Sibling reviewer activity must NOT pollute a still-waiting reviewer's `updated_ms`
+    let t_req = parse_rfc3339_ms("2026-12-22T10:00:00Z").unwrap();
+    let t_b_cmt = parse_rfc3339_ms("2026-12-22T10:30:00Z").unwrap();
+    let body_two = upsert_jjdr_review_marker(
+        "PR",
+        &["alice_rev".into(), "bob".into()],
+        "sha_v1",
+        t_req,
+    );
+    let pr_two = mk_pull(
+        "author",
+        &["alice_rev", "bob"],
+        "2026-12-22T10:30:00Z",
+        "sha_v1",
+        Some(body_two),
+    );
+    let cmt_b = mk_issue_comment(101, "bob", "2026-12-22T10:30:00Z", "Looks good");
+    let entry_s2 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_two,
+        &[],
+        &[cmt_b],
+    );
+    let alice_slot = entry_s2
+        .assignments
+        .iter()
+        .find(|a| a.reviewer_id == "alice_rev")
+        .unwrap();
+    let bob_slot = entry_s2
+        .assignments
+        .iter()
+        .find(|a| a.reviewer_id == "bob")
+        .unwrap();
+    assert_eq!(alice_slot.status, ReviewAssignmentStatus::Requested);
+    assert_eq!(alice_slot.updated_ms, t_req);
+    assert_eq!(bob_slot.status, ReviewAssignmentStatus::Commented);
+    assert_eq!(bob_slot.updated_ms, t_b_cmt);
+
+    // S4: Push sha_v2 without Re-req, then reviewer posts untagged issue comment right at pr.updated_at -> Commented
+    let body_v1 = upsert_jjdr_review_marker("PR", &["bob".into()], "sha_v1", t_req);
+    let pr_v2_untagged = mk_pull(
+        "author",
+        &["bob"],
+        "2026-12-22T10:25:02Z",
+        "sha_v2",
+        Some(body_v1.clone()),
+    );
+    let untagged_v2_cmt = mk_issue_comment(102, "bob", "2026-12-22T10:25:00Z", "Checked new commit!");
+    let entry_s4 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_v2_untagged,
+        &[],
+        std::slice::from_ref(&untagged_v2_cmt),
+    );
+    assert_eq!(entry_s4.assignments[0].status, ReviewAssignmentStatus::Commented);
+
+    // S4 follow-up: When another reviewer already proved `sha_v2` existed at 10:20, bob's untagged
+    // 10:25 comment stays Commented even after sibling/author activity advances pr.updated_at to 10:35
+    let body_v1_two = upsert_jjdr_review_marker(
+        "PR",
+        &["bob".into(), "carol".into()],
+        "sha_v1",
+        t_req,
+    );
+    let pr_v2_later_activity = mk_pull(
+        "author",
+        &["bob"],
+        "2026-12-22T10:35:00Z",
+        "sha_v2",
+        Some(body_v1_two),
+    );
+    let carol_v2_rev = mk_review(
+        103,
+        "carol",
+        "APPROVED",
+        Some("sha_v2"),
+        "2026-12-22T10:20:00Z",
+        None,
+    );
+    let entry_s4_persist = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_v2_later_activity,
+        &[carol_v2_rev],
+        &[untagged_v2_cmt],
+    );
+    let bob_s4 = entry_s4_persist
+        .assignments
+        .iter()
+        .find(|a| a.reviewer_id == "bob")
+        .unwrap();
+    assert_eq!(bob_s4.status, ReviewAssignmentStatus::Commented);
+
+    // S6: Old-SHA CHANGES_REQUESTED + new push sha_v2 + untagged issue comment keeps ChangesRequested & updates ts
+    let t_s6_cmt = parse_rfc3339_ms("2026-12-22T10:25:00Z").unwrap();
+    let pr_s6 = mk_pull("author", &[], "2026-12-22T10:25:00Z", "sha_v2", Some(body_v1.clone()));
+    let cr_v1 = mk_review(201, "bob", "CHANGES_REQUESTED", Some("sha_v1"), "2026-12-22T10:05:00Z", None);
+    let untagged_followup = mk_issue_comment(202, "bob", "2026-12-22T10:25:00Z", "One more note");
+    let entry_s6 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_s6,
+        &[cr_v1.clone()],
+        &[untagged_followup],
+    );
+    assert_eq!(entry_s6.assignments[0].status, ReviewAssignmentStatus::ChangesRequested);
+    assert_eq!(entry_s6.assignments[0].updated_ms, t_s6_cmt);
+    // All responded on older SHA without head SHA proof -> has_unrequested_new_commit = true
+    assert!(entry_s6.request.has_unrequested_new_commit);
+
+    // S7: Auto-revert to Requested on new commit push anchors requested_at_ms to push time (no false 7h stale)
+    let t_push_v2 = parse_rfc3339_ms("2026-12-22T17:00:00Z").unwrap();
+    let pr_s7 = mk_pull(
+        "author",
+        &["bob"],
+        "2026-12-22T17:00:00Z",
+        "sha_v2",
+        Some(body_v1.clone()),
+    );
+    let rev_v1_cmt = mk_review(203, "bob", "COMMENTED", Some("sha_v1"), "2026-12-22T10:05:00Z", None);
+    let entry_s7 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_s7,
+        &[rev_v1_cmt],
+        &[],
+    );
+    assert_eq!(entry_s7.assignments[0].status, ReviewAssignmentStatus::Requested);
+    assert_eq!(entry_s7.assignments[0].requested_at_ms, t_push_v2);
+    assert!(entry_s7.assignments[0].detail.as_deref().unwrap_or("").contains("새 커밋"));
+    assert!(!entry_s7.request.has_unrequested_new_commit);
+
+    // S8: Same-round follow-up comment after CHANGES_REQUESTED keeps status AND advances updated_ms
+    let t_s8_followup = parse_rfc3339_ms("2026-12-22T10:15:00Z").unwrap();
+    let pr_s8 = mk_pull("author", &[], "2026-12-22T10:15:00Z", "sha_v1", Some(body_v1.clone()));
+    let cmt_s8 = mk_issue_comment(204, "bob", "2026-12-22T10:15:00Z", "Also check edge case");
+    let entry_s8 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_s8,
+        &[cr_v1],
+        &[cmt_s8],
+    );
+    assert_eq!(entry_s8.assignments[0].status, ReviewAssignmentStatus::ChangesRequested);
+    assert_eq!(entry_s8.assignments[0].updated_ms, t_s8_followup);
+    assert!(!entry_s8.request.has_unrequested_new_commit);
+
+    // S9: 5s footer edit bump after formal APPROVED stays Approved (does not flap to Requested)
+    let pr_s9_footer = mk_pull(
+        "author",
+        &["bob"],
+        "2026-12-22T10:05:05Z",
+        "sha_v1",
+        Some(body_v1.clone()),
+    );
+    let rev_approved = mk_review(205, "bob", "APPROVED", Some("sha_v1"), "2026-12-22T10:05:00Z", None);
+    let entry_s9 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_s9_footer,
+        &[rev_approved.clone()],
+        &[],
+    );
+    assert_eq!(entry_s9.assignments[0].status, ReviewAssignmentStatus::Approved);
+
+    // S15: After 180s grace expires on an unconfirmed re-request, do NOT resurrect stale prior verdict
+    let t_rereq = parse_rfc3339_ms("2026-12-22T11:00:00Z").unwrap();
+    let body_rereq = upsert_jjdr_review_marker("PR", &["bob".into()], "sha_v1", t_rereq);
+    let pr_unconfirmed = mk_pull("author", &[], "2026-12-22T11:00:00Z", "sha_v1", Some(body_rereq));
+    let entry_s15 = build_authored_review_entry_with_fallback_marker_at(
+        "github.corp.com/org/app",
+        &pr_unconfirmed,
+        &[rev_approved],
+        &[],
+        None,
+        t_rereq + 240_000, // 240s > 180s grace
+    );
+    assert_eq!(entry_s15.assignments[0].status, ReviewAssignmentStatus::Requested);
+    assert!(entry_s15.assignments[0]
+        .detail
+        .as_deref()
+        .unwrap_or("")
+        .contains("확인되지 않음"));
+
+    // S16: Force-push orphaned review (`commit_id: None`) from before marker_ts must NOT match current commit
+    // even when pr.updated_at equals submitted_at and bob is still in requested_reviewers
+    let pr_orphan = mk_pull("author", &["bob"], "2026-12-22T09:50:00Z", "sha_v2", Some(body_v1));
+    let orphan_rev = mk_review(206, "bob", "APPROVED", None, "2026-12-22T09:50:00Z", None);
+    let entry_s16 = build_authored_review_entry_with_comments(
+        "github.corp.com/org/app",
+        &pr_orphan,
+        &[orphan_rev],
+        &[],
+    );
+    assert_eq!(entry_s16.assignments[0].status, ReviewAssignmentStatus::Requested);
 }

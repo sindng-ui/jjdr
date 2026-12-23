@@ -121,5 +121,11 @@ describe("reviewHardening regressions", () => {
       assignments: [{ ...base.assignments[0], detail: null }],
     };
     expect(isSameAuthoredReviews([base], [clearedDetail])).toBe(false);
+
+    const newCommitFlag: ReviewRequestWithAssignments = {
+      ...base,
+      request: { ...base.request, has_unrequested_new_commit: true },
+    };
+    expect(isSameAuthoredReviews([base], [newCommitFlag])).toBe(false);
   });
 });

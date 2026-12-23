@@ -119,7 +119,8 @@
 
 ### 4.1 Outgoing 상태 판정 진리표 (`poller_classifier.rs`, `poller_status_tests.rs`)
 
-> 핵심 상수: `REREVIEW_SAME_SHA_GRACE_MS = 2_000` · `AUTHORED_REQUEST_LAG_GRACE_MS = 180_000` · `CLOCK_SKEW_GRACE_MS = 5_000`
+> 핵심 상수: `REREVIEW_SAME_SHA_GRACE_MS = 2_000` · `AUTHORED_REQUEST_LAG_GRACE_MS = 180_000` · `CLOCK_SKEW_GRACE_MS = 5_000` · `FORMAL_VERDICT_FOOTER_EDIT_GRACE_MS = 15_000` · `UNTAGGED_COMMENT_PR_SYNC_GRACE_MS = 15_000`
+> **의도적 정책 (`S5` — 짧은 코멘트 잡담 필터링 금지)**: 짧은 1줄 코멘트도 중요한 리뷰 피드백일 수 있으므로 분류기(`poller_classifier.rs`)는 이슈 코멘트를 길이로 필터링하지 않고 전부 `Commented`로 반영합니다. 동시에 `R-INV-06`(`duplicate_guard.rs`)은 짧은 무태그 댓글이 정상 재요청을 오차단하지 않도록 그대로 유지합니다.
 
 | 시나리오 | GitHub 상태 (`requested_reviewers`, `reviews`, `comments`, `pr.updated_at`, `head.sha`) | 기대 판정 | 핵심 방어 메커니즘 |
 | :---: | :--- | :---: | :--- |
@@ -129,25 +130,27 @@
 | **S4** | 마커는 `sha_v1`, `sha_v2` Push 후 리뷰어가 `<!-- jjdr:review-sha sha_v2 -->` 이슈 코멘트 게시 (`requested_reviewers` 잔존) | **`Commented`** | `duplicate_guard`와 100% 정합 — SHA 태그 일치 인식 |
 | **S5** | S4 이후 리뷰어가 1분 뒤 무태그 짧은 댓글(`"추가 확인 완료!"`) 추가 | **`Commented`** | `has_head_sha_evidence` 단조 보존 — 후속 댓글에 깨지지 않음 |
 | **S6** | S4 이후 작성자가 `sha_v3` Push (또는 구 `sha_v1` 태그 코멘트가 `sha_v2`에 존재) | **`Requested`** | 구 SHA 태그는 절대 현재 커밋에 sticky 불가 (기존 `ChangesRequested`도 덮지 않음) |
-| **S8** | `APPROVED` / `CHANGES_REQUESTED` 제출 직후 `/pulls` 스냅샷이 동일 초 `updated_at == submitted_at`이며 `bob`이 아직 `requested_reviewers`에 잔존 | **`Approved` / `ChangesRequested`** | `stale_pr_snapshot` `>=` + `CLOCK_SKEW_GRACE_MS` 보호 |
-| **S9** | S8 이후 작성자가 GitHub Web에서 수동 Re-request 클릭 (`pr.updated_at > submitted_at`, 마커 `ts` 미변경) | **`Requested`** | `updated_at` 엄격 전진 시 Web 수동 재요청 정상 존중 |
+| **S8** | `APPROVED` / `CHANGES_REQUESTED` 제출 직후 `/pulls` 스냅샷이 동일 초 또는 푸터 편집(+15s 이내)이며 `bob`이 아직 `requested_reviewers`에 잔존 / 동일 라운드 정식 판정 후 추가 코멘트 등록 | **`Approved` / `ChangesRequested`** (최신 `updated_ms` 갱신) | `stale_pr_snapshot` `verdict_ts + 15s >= updated_ms` + `verdict_ts` 분리로 상태 유지·경과시간/알림 최신화 |
+| **S9** | S8 이후 작성자가 GitHub Web에서 수동 Re-request 클릭 (`pr.updated_at > verdict_ts + 15s`, 마커 `ts` 미변경) | **`Requested`** | `verdict_ts + 15s` 초과 시 Web 수동 재요청 정상 존중 |
 | **S10** | `CHANGES_REQUESTED` → jjdr `Re-req` → `COMMENTED` 제출 (`requested_reviewers` 잔존) | **`Commented`** | 재요청 이후 신규 라운드 코멘트 정확 반영 |
 | **S11** | 첫 jjdr 요청 이전(`submitted_at < marker_ts - 5s`)의 사전 수동 `COMMENTED` 존재 | **`Requested`** | 요청 전 코멘트를 현재 라운드 완료로 오판 차단 |
 | **S12** | `APPROVED` 후 `DISMISSED` 되고 `bob`이 `requested_reviewers`에 재추가됨 | **`Requested`** | 최신 비-PENDING 상태가 `DISMISSED` → 대기 복귀 |
+| **Edge (S2/S4/S6/S7/S15/S16)** | 형제 활동 시 대기 `updated_ms` 비오염(`S2`) · Push 후 15s 내 무태그 댓글 유지(`S4`) · 구 SHA 정식 판정 위 무태그 이슈 댓글은 판정 보존+`ts` 갱신(`S6`) · Push 자동 `Requested` 복귀 시 `requested_at_ms = Push 시각`(`S7`) · 180s 만료 후 구 판정 비부활(`S15`) · `commit_id: None` 고아 리뷰 `after_marker` 판별(`S16`) | 각 기대 상태 | 형제 비간섭 · 푸터/동기 유예 · 미확인 힌트 유지 · `has_unrequested_new_commit` 계산 |
 | **Legacy/Skew** | 레거시 마커 `ts == 0` + `head_sha` 일치 코멘트 / Step 3 180s 유예 내 리뷰 시각이 `marker_ts`보다 2초 앞섬(5s 시계 오차 내) | **`Commented`** | `ts == 0` 하위 호환 & Step 3 시계 오차 강등 차단 |
 
 ### 4.2 Read-Replica 180초 단조 보호 & 정식 판정 단건 자가 치유 (`authored_tracker.rs`, `poller_authored.rs`)
 - **왜 필요한가**: GitHub/GHE에서 `PATCH /pulls/{N}` + `POST /requested_reviewers` 직후 `GET /pulls` 목록 엔드포인트가 구버전 Read-Replica 응답을 2~30초간 돌려주어 방금 누른 `Re-req`가 이전 `Commented`로 원복되거나 `Requested`에 고착되는 현상이 발생합니다.
 - **불변식**:
   1. `AuthoredPrTracker::sync_from_marker`는 로컬에 더 최신인 `reviewer_ts`/`reviewer_tiers`가 있으면 구 마커로 **절대 역행 덮어쓰기하지 않습니다**(180초 창 단조 보호).
-  2. `merge_body_marker_with_recent_tracker`가 본문 마커 지연을 감지하면 최신 로컬 타임스탬프로 병합하고 단건 `fetch_pr_detail` 자가복구를 트리거합니다.
-  3. 재요청 시 `clear_pr_poll_cooldowns`로 해당 PR의 쿨다운을 즉시 초기화하고, `authored_mutation_gen` + `merge_concurrent_optimistic_authored`로 폴링 중 발생한 낙관적 변경 유실을 차단합니다.
-  4. **0-낭비 정식 판정 자가 치유 (`has_formal_review_still_in_requested`)**: `APPROVED`/`CHANGES_REQUESTED` 정식 판정이 `requested_reviewers`에 잔존할 때만 단건 `fetch_pr_detail`을 1회 호출합니다. 인라인 `COMMENTED`에는 **절대 발동하지 않으며**, `last_review_detail_fetch`(`MAX=128`)는 `Ok(fresh_pr)` 성공 시에만 기록해 일시 오류 시 다음 틱 자동 재시도를 보장합니다.
-  5. `reconcile_missing_authored_prs`는 `/pulls`가 304 캐시 응답일 때 `pulls_fresh = false`를 전달해 미변경 304 캐시 때문에 Outgoing PR이 잘못 삭제되지 않게 보호합니다.
-  6. `is_outgoing_pr_snapshot_changed`는 `head_sha`, `updated_at`, `requested_reviewers` 변동이 있는 PR만 서브 리소스를 갱신합니다.
+  2. `merge_body_marker_with_recent_tracker_with_pr_state`가 본문 마커 지연을 감지하면 최신 로컬 타임스탬프로 병합하고 단건 `fetch_pr_detail` 자가복구를 트리거합니다(단 `pr.updated_at > tracked_ts + 5s`이고 본문 마커·`requested_reviewers` 모두에서 사라진 리뷰어는 타 PC 취소로 판별해 부활 차단).
+  3. 재요청 시 `clear_pr_poll_cooldowns`로 해당 PR의 쿨다운을 즉시 초기화하고, `compute_effective_request_ts`는 `+2s` 마진·낙관적 `updated_at` 서버 현재 시각 캡핑을 적용하며, `schedule_delayed_verify_poll`은 버스트 내 누적된 모든 PR(`pending_verify_prs`, `MAX=32`)의 ETag를 일괄 정리합니다. `authored_mutation_gen` + `merge_concurrent_optimistic_authored`로 폴링 중 낙관적 변경 유실을 차단합니다.
+  4. **0-낭비 정식 판정 자가 치유 (`has_formal_review_still_in_requested` · `should_fetch_formal_pr_detail`)**: `APPROVED`/`CHANGES_REQUESTED` 정식 판정(`sub_ts + 15s >= pr_updated_ms`)이 `requested_reviewers`에 잔존할 때만 단건 `fetch_pr_detail`을 호출합니다. 인라인 `COMMENTED`에는 **절대 발동하지 않으며**, `last_review_detail_fetch` (`FormalDetailFetchState`, `MAX=128`)는 1초 리플리카 지연 잔존 시 **60초 쿨다운으로 최대 3회까지 유계 재시도**하고 해소 즉시 영구 종결(`attempts = u8::MAX`)합니다. `has_unconfirmed_marker_reviewer`는 현재 라운드(`ts >= marker_ts - 5s`) 리뷰/코멘트만 인정합니다.
+  5. `reconcile_missing_authored_prs`는 `/pulls`가 304 캐시 응답일 때 `pulls_fresh = false`를 전달해 잘못된 삭제를 차단하며, Page-2+ 완료 PR도 12m(FG)/20m(BG) 주기로 ETag 304 서브 리소스를 확인해 후속 코멘트 누락을 막습니다.
+  6. `is_outgoing_pr_snapshot_changed_with_marker`는 마커 소속 리뷰어 기준으로 `head_sha`, `updated_at`, `requested_reviewers` 변동만 감지해 비-jjdr 수동 리뷰어·잔존 `Commented` 오탐 API 낭비를 차단하고, `cache_warm`은 `reviews_cache`와 `issue_comments_cache` 워밍을 함께 확인합니다.
+  7. **Incoming `gh pr comment` 중복 차단 (`has_already_commented_sha_since`)**: `poller.rs`는 `/reviews` 미일치 & `!force_rerequest` 시 ETag 304 `/issues/comments`에서 현재 `head_sha`의 `<!-- jjdr:review-sha -->` 코멘트를 추가 검사해 타 PC/저널 축출 후 중복 실행을 차단합니다.
 
 ### 4.3 Outgoing 클라이언트 훅 경계 조건
-- **`useReviewCommentNotifier`**: `authoredReviewsLoaded` 부팅 레이스 가드(초기 로드 전 알림 억제) + `localStorage` 영속 `notifiedHighWater`로 재실행/플랩 중복 팝업 차단.
+- **`useReviewCommentNotifier`**: `authoredReviewsLoaded` 부팅 레이스 가드(초기 로드 전 알림 억제) + `localStorage` 영속 `notifiedHighWater`로 재실행/플랩 중복 팝업 차단 + 신규 코멘트/판정 감지 시 `undismissAuthoredReviewByPr`로 숨김(`×`) 처리된 카드를 목록에 자동 복귀.
 - **`useTrackBPrDetector`**: 임시 자동 리뷰 워크트리와 `review_only` 모드는 스킵, `gh pr create` 감지 후 `inspectPrForReviewRequest` 3단 검증(`내 PR`·`OPEN`·`Non-Draft`), `prompted_pr_keys.json` 최대 500건 FIFO 영속화.
 - **`useAutoRerequestWatcher`**: 예약 0건 시 0-cost 스킵, 2시간 TTL / 최대 30건 상한(`autoRerequest.ts`), PR 단위 다중 리뷰어 그룹핑, AI `done` 시 로컬 미Push 상태(`inspectWorktreePushStatus`)를 감지해 안내.
 
@@ -262,7 +265,7 @@
 ### 8.1 스토어 동등성 비교 필수 필드 (`src/store/appStoreHelpers.ts`)
 - `setAutoReviewJobs` / `setAuthoredReviews`는 불필요 리렌더 방지를 위해 동등성 비교를 수행합니다. **신규 필드를 Rust DTO에 추가하고 아래 함수에 누락하면 UI가 영원히 갱신되지 않는 침묵 버그가 발생합니다!**
   - **`isSameAutoReviewJobs` 필수 17필드**: `request_id`, `phase`, `updated_ms`, `worktree_path`, `terminal_address`, `report_path`, `last_error`, `resume_attempts`, `completion_evidence`, `fallback_used`, `requested_tier`, `cleanup_stage`, `cleanup_worktree_path`, `retry_count`, `next_retry_ms`, `ready_for_ack_since_ms`, `review_verified`.
-  - **`isSameAuthoredReviews` 필수 필드**: `request.{request_id, pr_number, head_sha, updated_ms, requested_at_ms}` 및 `assignments[*].{reviewer_id, status, requested_tier, updated_ms, requested_at_ms, detail}`.
+  - **`isSameAuthoredReviews` 필수 필드**: `request.{request_id, pr_number, head_sha, updated_ms, requested_at_ms, has_unrequested_new_commit}` 및 `assignments[*].{reviewer_id, status, requested_tier, updated_ms, requested_at_ms, detail}`.
 
 ### 8.2 구독 격리 · 틱 스코핑 · 0-Cost 비활성 마운트
 - `selectWorktreeAuthoredReview` (`worktreeReviewStatus.ts`): 팀 OFF, `track_outgoing_prs === false`, `isMain(ROOT)`, `isAutoReview` 시 즉시 `null` 반환(0-cost), `authoredReviewsByPr`/`authoredReviewsByBranch` 단건 O(1) 조회.
@@ -270,7 +273,12 @@
 - 접힌 `Completed`, 접힌 `My Open PRs` 3순위 그룹 및 Repo 아코디언, 기본 탭에서의 `ZenOutgoingAllPrsPanel`은 내부 트리를 미마운트(0-cost)합니다.
 - `ReviewDiagnosticsLiveSummary`는 `useShallow` 원시 `watchedReposSig`만 구독해 60초 폴링 무변경 리렌더 0회를 유지합니다.
 
-### 8.3 리뷰 상태 색상 문법 계약
+### 8.3 리뷰 상태 우선순위 · 경과 시간 · 색상 문법 계약
+- **다중 리뷰어 우선순위 통일 (`S10` · `S11`)**:
+  - **`waiting` (`리뷰 받는 중`) 최우선**: 리뷰어가 1명이라도 `requested` 대기 중이면, 다른 리뷰어가 `changes_requested`를 남겼더라도 PR 전체 대표 상태/그룹/배지(`summarizeTeamReviews` 1 PR=1건, `summarizeOutgoingPrStatus`, `resolveWorktreeOutgoingReviewStatus`, `resolveChillOutgoingRowKind`, `classifyOutgoingReviewStage`)는 항상 **`waiting`**을 우선합니다(모든 리뷰어 응답 완료 후 일괄 대응). 개별 리뷰어 칩(`@a 수정요청`)과 `[AI 코멘트 반영]` 액션 메타는 그대로 보존합니다.
+  - **`dismissed` 일관성**: `dismissed` 리뷰는 4곳 UI 모두에서 확인/재요청 필요(`action_needed`, `"해제됨"`/`"해제"`, `tone: "warn"`)로 표기하며 절대 `"승인 완료"`나 `null`로 묻지 않습니다.
+  - **상태 인식 경과 시간 (`S1`)**: `requested`는 요청 시각(`requested_at_ms`), 응답 완료(`commented`/`approved`/`changes_requested`/`dismissed`)는 응답 시각(`updated_ms`)을 표시하고(`resolveAssignmentDisplayMs`/`resolvePrDisplayActivityMs`), 툴팁에 응답 시각·요청 시각·소요시간을 동시 표기합니다(`isRequestedAssignmentStale` 60분 경고는 요청 시각 기준 유지).
+  - **강제 전원 재요청 격리 (`S12`)**: 상단 `[강제 전원 재요청]`은 오직 `rerequestAll` 스킵으로 발급된 전용 `__all__` 키가 활성일 때만 전환되며, 단일 리뷰어 칩 스킵에 연동되지 않습니다.
 - **표준 뷰 통일 (Reviews / Radar `#PR` 뱃지 / 터미널 헤더 / Zen Dispatch)**:
   - `changes_requested` → 빨강 (`--action-fg`)
   - `waiting` / `requested` → 노랑 (`--warn-fg`)
@@ -290,8 +298,8 @@
 | **`R-INV-01`** | 3-Way 역할(`both`/`outgoing_only`/`receiving_only`) 격리 & 복귀 조용한 재베이스라인 | `team_settings.rs`, `teamSettings.ts`, `useReviewCommentNotifier.ts` | `teamSettings.test.ts`, `useReviewCommentNotifier.test.ts`, `store::team_settings::tests` |
 | **`R-INV-02`** | Multi-Host 2단 Identity 프로브(`GET /user`→`gh`), override 없을 때만 폴백, 진단 구조화 | `identity_probe.rs`, `identity.rs`, `reviewDiagnosticsHint.ts` | `team::identity_probe::tests::*` (`builds_multi_host_fallback_candidates_only_when_override_absent`, `skips_cli_fallback_on_rate_limit_or_401_only`), `reviewDiagnosticsHint.test.ts` |
 | **`R-INV-03`** | Marker v2 `fallback_marker` 형제 보존 & `reviewer_force_ts` 1회성(루프 차단) | `marker.rs`, `jobs.rs` | `review_regression_tests::r1_force_rerequest_marker_roundtrip_and_one_shot_incoming_acceptance`, `team::marker::tests` |
-| **`R-INV-04`** | Outgoing 12종 상태 판정(`sticky_commented_review`, `review-sha`, 동일 초 시계 보정 vs Web 수동 재요청) | `poller_classifier.rs` | `poller_status_tests::{s1_s2_s3_*, s4_s5_s6_*, s8_s9_*, s10_s11_s12_*, old_sha_tagged_issue_comment_*}` |
-| **`R-INV-05`** | Read-Replica 180s 단조 보호 & 정식 판정 한정 `fetch_pr_detail` 자가 치유 | `authored_tracker.rs`, `poller_authored.rs` | `review_regression_tests::r2_read_replica_lag_preserves_recent_rerequest_and_monotonic_tracker`, `poller_status_tests::detects_lagging_formal_review_still_in_requested_without_false_positives` |
+| **`R-INV-04`** | Outgoing 상태 진리표(`sticky_commented_review`, `review-sha`, 15s 푸터/무태그 유예, `S5` 짧은 댓글 비필터링, `S6`/`S7`/`S8` 보호 vs Web 수동 재요청) | `poller_classifier.rs` | `poller_status_tests::{s1_s2_s3_*, s4_s5_s6_*, s8_s9_*, s10_s11_s12_*, old_sha_tagged_issue_comment_*, s2_s4_s6_s7_s8_s9_s15_s16_and_new_commit_flag_edge_cases}` |
+| **`R-INV-05`** | Read-Replica 180s 단조 보호(타 PC 취소 비부활 · 만료 후 구 판정 비부활) & 정식 판정 한정 유계 3회 `fetch_pr_detail` 자가 치유 | `authored_tracker.rs`, `poller_authored.rs`, `poller_authored_helpers.rs` | `review_regression_tests::r2_read_replica_lag_*`, `poller_status_tests::detects_lagging_formal_review_*`, `poller_authored::tests::{s13_*, s14_*, s15_*, s17_*}`, `authored_tracker::tests::s18_*` |
 | **`R-INV-06`** | 중복 요청 가드(일상 댓글/티어 승격 허용) & Draft/작성자 차단 · 422 부분 폴백 · 201 `unconfirmed` | `duplicate_guard.rs`, `author_assign.rs`, `github_api_mutations.rs` | `review_regression_tests::{p1_7_and_8_*, p1_9_*, p2_16_*, r1_stripped_marker_*, r3_post_requested_reviewers_*}`, `reviewHardening.test.ts` |
 | **`R-INV-07`** | 완료 검증 5중 게이트(`baseline_*_ids`, `fetch_pr_reviews_uncached_strict`, `PENDING`→`CommentMissing`→`gh_missing` 보존) | `completion.rs`, `monitor.rs`, `poller_cache.rs` | `review_regression_tests::{p0_3_strict_reviews_fetch_*, p0_4_rereview_excludes_*, p1_12_pending_draft_*}`, `team::completion::tests` |
 | **`R-INV-08`** | 10분 자동 확인(`on_ack`/`gh_and_md|gh_only` 한정, `manual`/`gh_missing` 제외, 0% CPU) | `auto_ack.rs`, `orchestrator.rs` | `team::auto_ack::tests::{allows_only_verified_gh_comment_ready_for_ack_jobs, respects_exact_10m_boundary_*, returns_none_delay_*}`, `teamReviews.test.ts` |

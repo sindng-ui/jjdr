@@ -664,6 +664,7 @@ export interface ReviewRequestPayload {
   review_verified?: boolean | null;
   completion_evidence?: "gh_and_md" | "gh_only" | "md_only" | string | null;
   requested_tier?: ReviewModelTier;
+  has_unrequested_new_commit?: boolean;
 }
 
 export interface ReviewAssignmentView {

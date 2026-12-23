@@ -213,6 +213,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() =>
     readStoredZenSfxEnabled()
   );
+  const sfxEnabledRef = useRef(sfxEnabled);
+  sfxEnabledRef.current = sfxEnabled;
   const [clearedToday, setClearedToday] = useState<number>(() =>
     readTodayClearedCount()
   );
@@ -322,12 +324,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
   }, []);
 
   const handleToggleSfx = useCallback(() => {
-    setSfxEnabled((prev) => {
-      const next = !prev;
-      writeStoredZenSfxEnabled(next);
-      if (next) playZenLeverSfx(true);
-      return next;
-    });
+    const next = !sfxEnabledRef.current;
+    sfxEnabledRef.current = next;
+    setSfxEnabled(next);
+    writeStoredZenSfxEnabled(next);
+    if (next) playZenLeverSfx(true);
   }, []);
 
   const actionablePool = useMemo(

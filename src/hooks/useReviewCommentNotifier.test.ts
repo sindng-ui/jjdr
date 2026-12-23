@@ -95,6 +95,16 @@ describe("useReviewCommentNotifier deduplication & approval copy", () => {
     const r2Alerts = diffAuthoredReviewAlerts(seen, round2, highWater);
     expect(r2Alerts).toHaveLength(1);
     expect(r2Alerts[0].updatedMs).toBe(5000);
+
+    // S8: Same-round follow-up comment keeping `changes_requested` status with newer updated_ms alerts once
+    const ch1 = [mkReviewItem("changes_requested", 6000)];
+    seen.set(key, { status: "changes_requested", updatedMs: 6000 });
+    recordNotifiedHighWater(highWater, ch1);
+    const chFollowup = [mkReviewItem("changes_requested", 7500)];
+    const chAlerts = diffAuthoredReviewAlerts(seen, chFollowup, highWater);
+    expect(chAlerts).toHaveLength(1);
+    expect(chAlerts[0].status).toBe("changes_requested");
+    expect(chAlerts[0].updatedMs).toBe(7500);
   });
 
   it("formats distinct Korean notifications for approved, changes_requested, and commented", () => {

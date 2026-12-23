@@ -157,6 +157,8 @@ export function isSameAuthoredReviews(
       x.request.head_sha !== y.request.head_sha ||
       x.request.updated_ms !== y.request.updated_ms ||
       x.request.requested_at_ms !== y.request.requested_at_ms ||
+      Boolean(x.request.has_unrequested_new_commit) !==
+        Boolean(y.request.has_unrequested_new_commit) ||
       x.assignments.length !== y.assignments.length
     ) {
       return false;

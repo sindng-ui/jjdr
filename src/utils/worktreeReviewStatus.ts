@@ -14,6 +14,7 @@ import { normalizeRepoKey } from "./teamReviews";
 export type WorktreeReviewStatusKind =
   | "changes_requested"
   | "waiting"
+  | "dismissed"
   | "commented"
   | "approved";
 
@@ -202,12 +203,14 @@ export function resolveWorktreeOutgoingReviewStatus(
   const totalCount = assignments.length;
   let pendingCount = 0;
   let changesCount = 0;
+  let dismissedCount = 0;
   let commentedCount = 0;
   let approvedCount = 0;
 
   for (const a of assignments) {
     if (a.status === "requested") pendingCount += 1;
     else if (a.status === "changes_requested") changesCount += 1;
+    else if (a.status === "dismissed") dismissedCount += 1;
     else if (a.status === "commented") commentedCount += 1;
     else if (a.status === "approved") approvedCount += 1;
   }
@@ -217,6 +220,21 @@ export function resolveWorktreeOutgoingReviewStatus(
     .join(" · ");
   const prNumber = review.request.pr_number;
   const prUrl = normalizePrUrl(review.request.pr_url);
+
+  if (pendingCount > 0) {
+    const ratio = `${pendingCount}/${totalCount}`;
+    return {
+      kind: "waiting",
+      shortLabel: totalCount > 1 ? `대기 ${ratio}` : "리뷰중",
+      compactChipLabel: totalCount > 1 ? ratio : "리뷰중",
+      tone: "run",
+      tooltip: `리뷰 받는 중 (${detailLine})`,
+      pendingCount,
+      totalCount,
+      prNumber,
+      prUrl,
+    };
+  }
 
   if (changesCount > 0) {
     return {
@@ -232,14 +250,13 @@ export function resolveWorktreeOutgoingReviewStatus(
     };
   }
 
-  if (pendingCount > 0) {
-    const ratio = `${pendingCount}/${totalCount}`;
+  if (dismissedCount > 0) {
     return {
-      kind: "waiting",
-      shortLabel: totalCount > 1 ? `대기 ${ratio}` : "리뷰중",
-      compactChipLabel: totalCount > 1 ? ratio : "리뷰중",
-      tone: "run",
-      tooltip: `리뷰 받는 중 (${detailLine})`,
+      kind: "dismissed",
+      shortLabel: "해제",
+      compactChipLabel: "해제",
+      tone: "warn",
+      tooltip: `리뷰 해제됨 — 재요청 필요 (${detailLine})`,
       pendingCount,
       totalCount,
       prNumber,

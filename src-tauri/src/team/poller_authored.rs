@@ -1,6 +1,11 @@
-use std::collections::{HashMap, HashSet};
+#[cfg(not(test))]
+use std::collections::HashMap;
 #[cfg(not(test))]
 use std::sync::atomic::Ordering;
+#[cfg(not(test))]
+use std::sync::Arc;
+#[cfg(not(test))]
+use std::time::Duration;
 
 #[cfg(not(test))]
 use chrono::{DateTime, Utc};
@@ -8,22 +13,40 @@ use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Emitter};
 
 #[cfg(not(test))]
-use crate::team::authored_tracker::{merge_body_marker_with_recent_tracker, TrackedAuthoredPr};
-use crate::team::github_api::{parse_rfc3339_ms, GhRestIssueComment, GhRestPull, GhRestReview};
+use crate::store::projects::PersistenceStore;
+#[cfg(not(test))]
+use crate::team::authored_tracker::{
+    merge_body_marker_with_recent_tracker_with_pr_state, TrackedAuthoredPr,
+};
 #[cfg(not(test))]
 use crate::team::github_api::{
-    pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch,
+    parse_rfc3339_ms, pr_issue_comments_endpoint_url, pr_reviews_endpoint_url, EtagFetch,
+    GhRestIssueComment, GhRestPull,
 };
-use crate::team::marker::JjdrReviewMarker;
 #[cfg(not(test))]
-use crate::team::marker::{parse_jjdr_review_marker, remove_reviewer_from_jjdr_marker};
+use crate::team::marker::{
+    parse_jjdr_review_marker, remove_reviewer_from_jjdr_marker, JjdrReviewMarker,
+};
 #[cfg(not(test))]
 use crate::team::poller::GithubReviewPoller;
 #[cfg(not(test))]
+pub(crate) use crate::team::poller_authored_helpers::{
+    drain_pending_verify_prs, effective_authored_activity_ms, enqueue_pending_verify_pr,
+    has_already_commented_sha_since, is_outgoing_pr_snapshot_changed_with_marker,
+    latest_formal_review_ts, next_formal_detail_fetch_state, should_fetch_formal_pr_detail,
+};
+#[allow(unused_imports)]
+pub(crate) use crate::team::poller_authored_helpers::{
+    has_formal_review_still_in_requested, has_unconfirmed_marker_reviewer,
+    is_outgoing_pr_snapshot_changed, merge_concurrent_optimistic_authored,
+    should_fetch_issue_comments_in_bg,
+};
+#[cfg(not(test))]
 use crate::team::poller_cache::{
     clear_etags_for_evicted_issue_comments, clear_etags_for_evicted_reviews,
-    fetch_pr_reviews_with_cache,
+    fetch_pr_issue_comments_strict_etag, fetch_pr_reviews_with_cache,
 };
+#[allow(unused_imports)]
 use crate::team::poller_cache::merge_issue_comments_by_id;
 #[cfg(not(test))]
 use crate::team::poller_classifier::{
@@ -32,9 +55,8 @@ use crate::team::poller_classifier::{
 };
 #[cfg(not(test))]
 use crate::team::rate_limit::should_poll_unchanged_pr_subresources;
-use crate::team::types::{
-    normalize_github_id, ReviewAssignmentStatus, ReviewRequestWithAssignments,
-};
+#[cfg(not(test))]
+use crate::team::types::{normalize_github_id, ReviewRequestWithAssignments};
 
 #[cfg(not(test))]
 const AUTHORED_FORCE_REFRESH_COOLDOWN_MS: i64 = 120_000;
@@ -45,225 +67,63 @@ const MAX_AUTHORED_FORCE_REFRESH_ENTRIES: usize = 128;
 #[cfg(not(test))]
 const MAX_CACHED_PULLS_PER_REPO: usize = 150;
 
-/// Returns true when an individual outgoing PR's metadata (`head.sha`, `updated_at`, or
-/// `requested_reviewers` membership) has changed since the last snapshot, preventing an unrelated
-/// PR update in the same repository from forcing `/reviews` + `/issues/comments` re-fetches on
-/// unchanged PRs while never delaying reviewer submission detection when optimistic timestamps lead.
-pub(crate) fn is_outgoing_pr_snapshot_changed(
-    pr: &GhRestPull,
-    prev: Option<&ReviewRequestWithAssignments>,
-) -> bool {
-    let Some(prev_entry) = prev else {
-        return true;
-    };
-    if !prev_entry
-        .request
-        .head_sha
-        .eq_ignore_ascii_case(pr.head.sha.trim())
-    {
-        return true;
-    }
-    let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
-    if pr_updated_ms > prev_entry.request.updated_ms {
-        return true;
-    }
-
-    let author_norm = pr
-        .user
-        .as_ref()
-        .and_then(|u| normalize_github_id(&u.login))
-        .unwrap_or_default();
-    let live_requested: HashSet<String> = pr
-        .requested_reviewers
-        .iter()
-        .filter_map(|u| normalize_github_id(&u.login))
-        .filter(|id| id != &author_norm)
-        .collect();
-    let prev_requested: HashSet<String> = prev_entry
-        .assignments
-        .iter()
-        .filter(|a| a.status == ReviewAssignmentStatus::Requested)
-        .filter_map(|a| normalize_github_id(&a.reviewer_id))
-        .collect();
-
-    live_requested != prev_requested
-}
-
-/// Returns true if any `jjdr`-marked reviewer submitted a formal GitHub verdict (`APPROVED` or
-/// `CHANGES_REQUESTED`) on the current commit at/after `marker_ts - 5s` and `pr.updated_at`,
-/// yet still appears in `pr.requested_reviewers` (a definitive read-replica lag signal).
-pub(crate) fn has_formal_review_still_in_requested(
-    pr: &GhRestPull,
-    marker: &JjdrReviewMarker,
-    reviews: &[GhRestReview],
-) -> bool {
-    let author_id = pr
-        .user
-        .as_ref()
-        .and_then(|u| normalize_github_id(&u.login))
-        .unwrap_or_default();
-    let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
-    let head_sha = pr.head.sha.trim();
-
-    for req_user in &pr.requested_reviewers {
-        let Some(login) = normalize_github_id(&req_user.login) else {
-            continue;
-        };
-        if login == author_id || !marker.includes_reviewer(&login) {
-            continue;
-        }
-        let marker_ts = marker.effective_ts_for(&login);
-        let latest_non_pending = reviews
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, rev)| {
-                let same_user = rev
-                    .user
-                    .as_ref()
-                    .and_then(|u| normalize_github_id(&u.login))
-                    .as_deref()
-                    == Some(login.as_str());
-                if !same_user || rev.state.trim().eq_ignore_ascii_case("PENDING") {
-                    return None;
-                }
-                let sub_ts = rev.submitted_at.as_deref().and_then(parse_rfc3339_ms)?;
-                Some((sub_ts, idx, rev))
-            })
-            .max_by_key(|(sub_ts, idx, _)| (*sub_ts, *idx));
-        let Some((sub_ts, _, latest_rev)) = latest_non_pending else {
-            continue;
-        };
-        let st = latest_rev.state.trim();
-        let is_formal = st.eq_ignore_ascii_case("APPROVED")
-            || st.eq_ignore_ascii_case("CHANGES_REQUESTED");
-        if !is_formal {
-            continue;
-        }
-        let commit_ok = latest_rev
-            .commit_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|c| c.eq_ignore_ascii_case(head_sha))
-            .unwrap_or(true);
-        let after_marker = marker_ts == 0 || sub_ts >= marker_ts.saturating_sub(5_000);
-        if commit_ok && after_marker && sub_ts >= pr_updated_ms {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns true if any non-author reviewer in `marker.reviewers` is absent from all three GitHub
-/// surfaces (`pr.requested_reviewers`, `reviews`, and `issue_comments`), indicating a possible
-/// `/pulls` or `/reviews` ETag 304 / read-replica desync worth a single cooldown-guarded bypass.
-pub(crate) fn has_unconfirmed_marker_reviewer(
-    pr: &GhRestPull,
-    marker: &JjdrReviewMarker,
-    reviews: &[GhRestReview],
-    issue_comments: &[GhRestIssueComment],
-) -> bool {
-    let author_id = pr
-        .user
-        .as_ref()
-        .and_then(|u| normalize_github_id(&u.login))
-        .unwrap_or_default();
-
-    for raw_rev in &marker.reviewers {
-        let Some(login) = normalize_github_id(raw_rev) else {
-            continue;
-        };
-        if login == author_id {
-            continue;
-        }
-        let in_requested = pr
-            .requested_reviewers
-            .iter()
-            .any(|u| normalize_github_id(&u.login).as_deref() == Some(login.as_str()));
-        if in_requested {
-            continue;
-        }
-        let in_reviews = reviews.iter().any(|rev| {
-            rev.user
-                .as_ref()
-                .and_then(|u| normalize_github_id(&u.login))
-                .as_deref()
-                == Some(login.as_str())
-        });
-        if in_reviews {
-            continue;
-        }
-        let in_comments = issue_comments.iter().any(|cmt| {
-            cmt.user
-                .as_ref()
-                .and_then(|u| normalize_github_id(&u.login))
-                .as_deref()
-                == Some(login.as_str())
-        });
-        if !in_comments {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns true when an Outgoing PR still has an awaiting (`Requested`) reviewer and should
-/// continue ETag-conditional `/issues/{n}/comments` polling even while the main window is in
-/// the background (HTTP 304 costs 0 GitHub rate-limit quota and guarantees `gh pr comment`
-/// reviews trigger immediate author notifications without waiting for window focus).
-pub(crate) fn should_fetch_issue_comments_in_bg(
-    pr: &GhRestPull,
-    marker: Option<&JjdrReviewMarker>,
-    prev_entry: Option<&ReviewRequestWithAssignments>,
-) -> bool {
-    if let Some(prev) = prev_entry {
-        if prev
-            .assignments
-            .iter()
-            .any(|a| a.status == ReviewAssignmentStatus::Requested)
-        {
-            return true;
-        }
-    } else {
-        return true;
-    }
-    if let Some(m) = marker {
-        let has_requested_marker_reviewer = pr.requested_reviewers.iter().any(|u| {
-            normalize_github_id(&u.login)
-                .map(|id| m.includes_reviewer(&id))
-                .unwrap_or(false)
-        });
-        if has_requested_marker_reviewer {
-            return true;
-        }
-    }
-    false
-}
-
-/// Apply any optimistic author mutations (`Some(upsert)` or `None(cancel-all)`) whose generation
-/// strictly post-dates `cycle_start_gen` so an in-flight `run_poll_cycle` can never clobber a
-/// review request/re-request/cancellation submitted concurrently by the user.
-pub(crate) fn merge_concurrent_optimistic_authored(
-    next_authored: &mut Vec<ReviewRequestWithAssignments>,
-    optimistic: &HashMap<(String, u64), (u64, Option<ReviewRequestWithAssignments>)>,
-    cycle_start_gen: u64,
-) {
-    for ((repo_lower, pr_number), (mut_gen, opt_entry)) in optimistic {
-        if *mut_gen <= cycle_start_gen {
-            continue;
-        }
-        next_authored.retain(|existing| {
-            !(existing.request.repo_url.eq_ignore_ascii_case(repo_lower)
-                && existing.request.pr_number == *pr_number)
-        });
-        if let Some(entry) = opt_entry {
-            next_authored.push(entry.clone());
-        }
-    }
-}
-
 #[cfg(not(test))]
 impl GithubReviewPoller {
+    /// Coalesced delayed verification poll after author mutations (Request / Re-request / Cancel).
+    /// Supersedes any older pending verify poll while clearing ETags for ALL queued PRs in a burst.
+    pub fn schedule_delayed_verify_poll(
+        self: &Arc<Self>,
+        app: AppHandle,
+        store: Arc<PersistenceStore>,
+        norm_repo: String,
+        pr_number: u64,
+        delay_ms: u64,
+    ) {
+        let gen = self.verify_poll_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        enqueue_pending_verify_pr(&self.pending_verify_prs, norm_repo, pr_number);
+        let poller = Arc::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            if poller.verify_poll_gen.load(Ordering::Relaxed) != gen {
+                return;
+            }
+            let queued = drain_pending_verify_prs(&poller.pending_verify_prs);
+            let team = store.get_settings().await.team;
+            if !team.enabled {
+                return;
+            }
+            for (repo, pr_num) in queued {
+                poller.api().clear_etags_for_pr(&repo, pr_num);
+            }
+            let _ = poller.run_poll_cycle(&app, &store, &team).await;
+        });
+    }
+
+    /// Checks ETag-cached `/issues/{n}/comments` (0 quota on 304) to see if `github_id` already
+    /// completed this `head_sha` via the `gh pr comment` path (`<!-- jjdr:review-sha -->`).
+    pub(crate) async fn is_incoming_already_commented_on_sha(
+        &self,
+        repo_url: &str,
+        pr_number: u64,
+        github_id: &str,
+        head_sha: &str,
+        requested_at_ms: i64,
+    ) -> bool {
+        match fetch_pr_issue_comments_strict_etag(
+            &self.api,
+            &self.issue_comments_cache,
+            repo_url,
+            pr_number,
+        )
+        .await
+        {
+            Ok(comments) => {
+                has_already_commented_sha_since(&comments, github_id, head_sha, requested_at_ms)
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Optimistically upsert an authored PR entry immediately after Request Review / Re-request
     /// so `My Open PRs` reflects it at 0ms even before GitHub's list endpoint finishes propagating,
     /// and record the mutation generation so any in-flight `run_poll_cycle` cannot clobber it.
@@ -302,7 +162,9 @@ impl GithubReviewPoller {
                     && existing.request.pr_number == entry.request.pr_number)
             });
             guard.push(entry);
-            guard.sort_by(|a, b| b.request.updated_ms.cmp(&a.request.updated_ms));
+            guard.sort_by(|a, b| {
+                effective_authored_activity_ms(b).cmp(&effective_authored_activity_ms(a))
+            });
             guard.clone()
         };
         let _ = app.emit_to("main", "jjdr:team-authored-changed", &next_list);
@@ -615,9 +477,21 @@ impl GithubReviewPoller {
         }
 
         let now_server_ms = self.api.estimated_server_now_ms();
+        let pr_updated_ms_initial = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+        let live_req_ids: Vec<String> = pr
+            .requested_reviewers
+            .iter()
+            .filter_map(|u| normalize_github_id(&u.login))
+            .collect();
         let (merged_body_marker, body_marker_lagged) = match (&body_marker, tracked) {
             (Some(live), Some(tr)) => {
-                let (m, lagged) = merge_body_marker_with_recent_tracker(live, tr, now_server_ms);
+                let (m, lagged) = merge_body_marker_with_recent_tracker_with_pr_state(
+                    live,
+                    tr,
+                    pr_updated_ms_initial,
+                    &live_req_ids,
+                    now_server_ms,
+                );
                 (Some(m), lagged)
             }
             (Some(live), None) => (Some(live.clone()), false),
@@ -665,7 +539,8 @@ impl GithubReviewPoller {
         }
         let has_pending_requested =
             should_fetch_issue_comments_in_bg(pr, effective_marker_ref, prev_entry);
-        let pr_changed = is_outgoing_pr_snapshot_changed(pr, prev_entry);
+        let pr_changed =
+            is_outgoing_pr_snapshot_changed_with_marker(pr, effective_marker_ref, prev_entry);
         let last_sub_check = self
             .last_outgoing_sub_check
             .lock()
@@ -689,8 +564,19 @@ impl GithubReviewPoller {
                     .request
                     .head_sha
                     .eq_ignore_ascii_case(pr.head.sha.trim());
-                let cache_warm = self.reviews_cache.read().await.len_of(&pr_key).is_some();
-                if sha_matches && prev.request.updated_ms >= pr_updated_ms && cache_warm {
+                let reviews_warm = self.reviews_cache.read().await.len_of(&pr_key).is_some();
+                let comments_warm = (in_bg && !has_pending_requested)
+                    || self
+                        .issue_comments_cache
+                        .read()
+                        .await
+                        .len_of(&pr_key)
+                        .is_some();
+                if sha_matches
+                    && prev.request.updated_ms >= pr_updated_ms
+                    && reviews_warm
+                    && comments_warm
+                {
                     return Some(prev.clone());
                 }
             }
@@ -727,29 +613,38 @@ impl GithubReviewPoller {
             }
         };
         let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
-        let latest_review_ts = reviews
-            .iter()
-            .filter_map(|rev| rev.submitted_at.as_deref().and_then(parse_rfc3339_ms))
-            .max()
-            .unwrap_or(0);
-        let already_fetched_ts = self
+        let target_formal_ts = latest_formal_review_ts(&reviews);
+        let prev_fetch_state = self
             .last_review_detail_fetch
             .lock()
             .ok()
-            .and_then(|g| g.get(&pr_key).copied())
-            .unwrap_or(0);
+            .and_then(|g| g.get(&pr_key).copied());
         let has_lagging_formal = effective_marker_ref
             .is_some_and(|m| has_formal_review_still_in_requested(pr, m, &reviews));
-        let has_newer_review = latest_review_ts > already_fetched_ts
-            && ((!pulls_fresh && latest_review_ts > pr_updated_ms) || has_lagging_formal);
-        let mut refreshed_pr = if has_newer_review {
+        let should_fetch_detail = should_fetch_formal_pr_detail(
+            prev_fetch_state,
+            target_formal_ts,
+            now_ms,
+            pulls_fresh,
+            pr_updated_ms,
+            has_lagging_formal,
+        );
+        let mut refreshed_pr = if should_fetch_detail {
             match self.api.fetch_pr_detail(repo_url, pr.number).await {
                 Ok(fresh_pr) => {
+                    let still_lagging = effective_marker_ref
+                        .is_some_and(|m| has_formal_review_still_in_requested(&fresh_pr, m, &reviews));
+                    let next_state = next_formal_detail_fetch_state(
+                        prev_fetch_state,
+                        target_formal_ts,
+                        now_ms,
+                        still_lagging,
+                    );
                     if let Ok(mut g) = self.last_review_detail_fetch.lock() {
                         if g.len() >= 128 && !g.contains_key(&pr_key) {
                             g.clear();
                         }
-                        g.insert(pr_key.clone(), latest_review_ts);
+                        g.insert(pr_key.clone(), next_state);
                     }
                     self.upsert_pulls_by_repo_slot(repo_url, &fresh_pr).await;
                     Some(fresh_pr)
@@ -782,9 +677,11 @@ impl GithubReviewPoller {
                 if !needs_heal {
                     self.reset_force_refresh_cooldown(&pr_key);
                 } else if self.try_consume_force_refresh_cooldown(&pr_key, now_ms) {
-                    if let Ok(fresh_pr) = self.api.fetch_pr_detail(repo_url, pr.number).await {
-                        self.upsert_pulls_by_repo_slot(repo_url, &fresh_pr).await;
-                        refreshed_pr = Some(fresh_pr);
+                    if refreshed_pr.is_none() {
+                        if let Ok(fresh_pr) = self.api.fetch_pr_detail(repo_url, pr.number).await {
+                            self.upsert_pulls_by_repo_slot(repo_url, &fresh_pr).await;
+                            refreshed_pr = Some(fresh_pr);
+                        }
                     }
                     if let Some(rev_url) = pr_reviews_endpoint_url(repo_url, pr.number) {
                         self.api.clear_etag_for_url(&rev_url);
@@ -829,8 +726,23 @@ impl GithubReviewPoller {
                 .and_then(parse_jjdr_review_marker)
                 .filter(|m| !m.reviewers.is_empty())
                 .map(|live| {
+                    let fresh_updated_ms = parse_rfc3339_ms(&fresh_pr.updated_at).unwrap_or(0);
+                    let fresh_req_ids: Vec<String> = fresh_pr
+                        .requested_reviewers
+                        .iter()
+                        .filter_map(|u| normalize_github_id(&u.login))
+                        .collect();
                     tracked
-                        .map(|tr| merge_body_marker_with_recent_tracker(&live, tr, now_server_ms).0)
+                        .map(|tr| {
+                            merge_body_marker_with_recent_tracker_with_pr_state(
+                                &live,
+                                tr,
+                                fresh_updated_ms,
+                                &fresh_req_ids,
+                                now_server_ms,
+                            )
+                            .0
+                        })
                         .unwrap_or(live)
                 })
                 .or(merged_body_marker)

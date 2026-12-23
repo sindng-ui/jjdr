@@ -15,7 +15,9 @@ import {
 import {
   findAuthoredReviewForCard,
   formatAssignmentChip,
+  resolveAssignmentDisplayMs,
   resolveAssignmentRequestedMs,
+  resolvePrDisplayActivityMs,
   resolvePrLatestRequestedMs,
   type AssignmentChipInfo,
 } from "./teamReviews";
@@ -93,6 +95,7 @@ export interface ChillOutgoingReviewerChip {
   canRerequest: boolean;
   requestedAtMs: number;
   updatedMs: number;
+  displayMs: number;
   tooltip: string;
 }
 
@@ -107,6 +110,7 @@ export interface ChillOutgoingSummaryItem {
   isCompleted: boolean;
   pendingCount: number;
   requestedAtMs: number;
+  displayActivityMs: number;
   reviewers: ChillOutgoingReviewerChip[];
   linkedWorkingSession: EnrichedSession | null;
   workingInfo: RunningPrWorktreeMatch | null;
@@ -534,6 +538,7 @@ function toOutgoingItem(
   const repoShort = request.repo_url.split("/").pop() ?? request.repo_url;
   const prFallbackMs = request.updated_ms ?? request.created_ms;
   const requestedAtMs = resolvePrLatestRequestedMs(review);
+  const displayActivityMs = resolvePrDisplayActivityMs(review);
   const reviewers: ChillOutgoingReviewerChip[] = assignments.map((a) => {
     const chip = formatAssignmentChip(a);
     return {
@@ -546,6 +551,7 @@ function toOutgoingItem(
       canRerequest: chip.canRerequest,
       requestedAtMs: resolveAssignmentRequestedMs(a, prFallbackMs),
       updatedMs: a.updated_ms,
+      displayMs: resolveAssignmentDisplayMs(a, prFallbackMs),
       tooltip: chip.tooltip,
     };
   });
@@ -587,6 +593,7 @@ function toOutgoingItem(
     isCompleted,
     pendingCount,
     requestedAtMs,
+    displayActivityMs,
     reviewers,
     linkedWorkingSession: linked,
     workingInfo,
@@ -625,7 +632,9 @@ export function buildChillOutgoingSummary(
   const completed = partitioned.completed
     .map((r) => itemById.get(r.request.request_id))
     .filter((it): it is ChillOutgoingSummaryItem => Boolean(it));
-  const attentionCount = items.filter((item) => item.hasAttention).length;
+  const attentionCount = items.filter(
+    (item) => item.pendingCount === 0 && item.hasAttention
+  ).length;
   const stageCounts = summarizeChillOutgoingStageCounts(items);
 
   return {

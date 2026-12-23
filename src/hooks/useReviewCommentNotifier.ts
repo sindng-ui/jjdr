@@ -435,7 +435,11 @@ export function useReviewCommentNotifier() {
       }
 
       if (freshAlerts.length > 0) {
-        useUiStore.getState().enqueueReviewCommentAlerts(freshAlerts);
+        const ui = useUiStore.getState();
+        for (const alert of freshAlerts) {
+          ui.undismissAuthoredReviewByPr(alert.repoUrl, alert.prNumber);
+        }
+        ui.enqueueReviewCommentAlerts(freshAlerts);
         void sendBackgroundNotifications(freshAlerts[freshAlerts.length - 1]);
       }
     };

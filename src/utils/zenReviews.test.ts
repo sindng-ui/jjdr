@@ -107,6 +107,20 @@ describe("zenReviews utilities", () => {
     expect(summary.incomingFailed).toBe(1);
     expect(summary.hasAttention).toBe(true);
     expect(summary.totalBadgeCount).toBe(5);
+
+    // S10: A single PR with both `requested` and `changes_requested` counts ONCE as waiting
+    const mixedSummary = summarizeTeamReviews(
+      [
+        makeAuthored("req-mixed", [
+          { reviewer: "bob", status: "requested" },
+          { reviewer: "charlie", status: "changes_requested" },
+        ]),
+      ],
+      []
+    );
+    expect(mixedSummary.outgoingActive).toBe(1);
+    expect(mixedSummary.outgoingAttention).toBe(0);
+    expect(mixedSummary.totalBadgeCount).toBe(1);
   });
 
   it("sorts and partitions outgoing and incoming reviews cleanly", () => {
@@ -123,6 +137,24 @@ describe("zenReviews utilities", () => {
       "pending",
       "done-today",
     ]);
+
+    // S3: sortOutgoingReviews respects newer assignment.updated_ms when request.updated_ms is older
+    const olderReqFreshReply = makeAuthored(
+      "fresh-reply",
+      [{ reviewer: "d", status: "commented" }],
+      now - 100_000
+    );
+    olderReqFreshReply.assignments[0].updated_ms = now - 5_000;
+    const newerReqOlderReply = makeAuthored(
+      "older-reply",
+      [{ reviewer: "e", status: "commented" }],
+      now - 50_000
+    );
+    expect(
+      sortOutgoingReviews([newerReqOlderReply, olderReqFreshReply]).map(
+        (x) => x.request.request_id
+      )
+    ).toEqual(["fresh-reply", "older-reply"]);
 
     const partOut = partitionOutgoingReviews(authored, now);
     expect(partOut.active.map((x) => x.request.request_id)).toEqual([
@@ -203,7 +235,8 @@ describe("zenReviews utilities", () => {
     expect(classifyOutgoingReviewStage(actionChanges)).toBe("action_needed");
     expect(classifyOutgoingReviewStage(otherApproved)).toBe("other");
     expect(classifyOutgoingReviewStage(otherEmpty)).toBe("other");
-    expect(classifyOutgoingReviewStage(otherDismissed)).toBe("other");
+    // S11: Dismissed belongs in action_needed (needs re-request), never buried in "승인 완료 · 기타"
+    expect(classifyOutgoingReviewStage(otherDismissed)).toBe("action_needed");
 
     const groups = groupOutgoingReviewsByStage([
       otherEmpty,
@@ -226,10 +259,10 @@ describe("zenReviews utilities", () => {
     ]);
     expect(groups[1].items.map((x) => x.request.request_id)).toEqual([
       "act-changes",
+      "other-dismissed",
       "act-comment",
     ]);
     expect(groups[2].items.map((x) => x.request.request_id)).toEqual([
-      "other-dismissed",
       "other-approved",
       "other-empty",
     ]);

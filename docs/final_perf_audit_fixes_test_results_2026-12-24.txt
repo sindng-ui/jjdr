@@ -1,0 +1,77 @@
+================================================================================
+jjdr Final Performance Audit Fixes (Package A + Package B) — Test Results
+Date: 2026-12-24
+Plan: docs/final_perf_audit_fixes_plan_2026-12-24.md
+================================================================================
+
+1. Verification Suite Summary (6/6 PASS, Exit Code 0)
+--------------------------------------------------------------------------------
+[1] npm run check:perf
+    - Exit Code : 0 (4.05s)
+    - Result    : 6/6 test files passed, 47/47 tests passed
+    - Verified  : Zero-Blur CSS/TSX guard, <= 900 lines per source file,
+                  Zustand selector/subscription isolation, incremental dashboard
+
+[2] npm run check:map
+    - Exit Code : 0 (1.86s)
+    - Result    : PASS (465 mapped entries checked in 23ms)
+    - Sub-map Sizes (< 30.0 KB cap):
+        * docs/app_map/frontend_core.md : 30,195 bytes (29.5 KB)
+        * docs/app_map/frontend_team.md : 28,911 bytes (28.2 KB)
+
+[3] npx tsc --noEmit
+    - Exit Code : 0 (8.77s)
+    - Result    : 0 TypeScript errors across entire frontend codebase
+
+[4] npm run check:review
+    - Exit Code : 0 (63.76s)
+    - Result    : FE 18/18 test files (104/104 tests) PASS
+                  Rust 178/178 review/git/team tests PASS
+    - New/Updated Tests Verified:
+        * team::reject::tests::poller_layer2_prefilter_skips_excluded_prs_at_zero_http_cost
+        * git::sparse_checkout::tests::collapses_nested_excludes_and_builds_no_cone_patterns
+        * git::sparse_checkout::tests::detects_large_untouched_level1_and_level2_subtrees_without_dropping_touched_siblings
+
+[5] npm run test
+    - Exit Code : 0 (8.06s)
+    - Result    : 87/87 test files passed, 452/452 tests passed
+
+[6] cargo test --manifest-path src-tauri/Cargo.toml
+    - Exit Code : 0 (36.80s)
+    - Result    : 360 passed; 0 failed; 0 ignored
+    - Verified  : Windows win_http::tests::*, sparse_checkout::tests::*,
+                  team::reject::tests::*, team::review_regression_tests::*,
+                  symbols::tests::*, gemini::installer::tests::*
+
+2. File Line Counts (All Strictly <= 900 Lines)
+--------------------------------------------------------------------------------
+Refactored Frontend Files (Package B):
+  - src/services/tauriBridge.ts        : 900 -> 709 lines (-191)
+    -> extracted to src/services/tauriTeamBridge.ts : 293 lines
+  - src/store/useUiStore.ts            : 896 -> 822 lines (-74)
+    -> extracted to src/store/uiStoreHelpers.ts     : 310 lines
+  - src/utils/teamReviews.ts           : 893 -> 622 lines (-271)
+    -> extracted to src/utils/teamReviewStatus.ts   : 299 lines (new)
+
+Modified Rust Files (Package A + B):
+  - src-tauri/src/team/reject.rs       : 857 -> 843 lines
+  - src-tauri/src/team/launcher.rs     : 895 -> 898 lines
+  - src-tauri/src/team/poller.rs       : 889 -> 898 lines
+  - src-tauri/src/git/sparse_checkout.rs : 458 lines
+  - src-tauri/src/update/win_http.rs   : 304 lines
+
+3. Post-Implementation Performance & Regression Check
+--------------------------------------------------------------------------------
+- Zero-Blur Policy       : PASS (no backdrop-filter / blur introduced)
+- React 19 Purity        : PASS (0 side-effects inside setState updaters across
+                           SettingsModal, BatchTeardownModal, ZenReviewsView,
+                           ZenIncomingReviewsColumn, ZenEmptyBriefing, ZenModeView)
+- Subscription Isolation : PASS (ReviewOnlyIncomingRow preview scoped to isReviewing;
+                           ReviewOnlyOutgoingRow onClose memoized with useCallback;
+                           ZenOutgoingPrPopover O(N^2) assignments.find eliminated)
+- Poller Network Cost    : PASS (Layer-2 excluded PRs short-circuit at 0 extra HTTP
+                           calls before fetch_pr_reviews_strict)
+- Async / Process Safety : PASS (win_http.rs kill_on_drop + overall timeout;
+                           sparse_checkout.rs spawn_blocking + scratch-buffer allocs;
+                           launcher.rs tokio::fs::remove_file + reused worktree sparse notice)
+================================================================================

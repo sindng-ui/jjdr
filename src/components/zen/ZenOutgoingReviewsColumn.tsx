@@ -235,9 +235,10 @@ export const ZenOutgoingReviewsColumn = React.memo(
             force
           );
           if (res.reviewers_sent.length > 0) {
-            clearForceOffers(
-              res.reviewers_sent.map((r) => `${prKey}:${r.toLowerCase()}`)
-            );
+            clearForceOffers([
+              ...res.reviewers_sent.map((r) => `${prKey}:${r.toLowerCase()}`),
+              `${prKey}:__all__`,
+            ]);
             useUiStore
               .getState()
               .undismissAuthoredReviewByPr(
@@ -295,9 +296,10 @@ export const ZenOutgoingReviewsColumn = React.memo(
             force
           );
           if (res.reviewers_sent.length > 0) {
-            clearForceOffers(
-              res.reviewers_sent.map((r) => `${prKey}:${r.toLowerCase()}`)
-            );
+            clearForceOffers([
+              ...res.reviewers_sent.map((r) => `${prKey}:${r.toLowerCase()}`),
+              `${prKey}:__all__`,
+            ]);
             useUiStore
               .getState()
               .undismissAuthoredReviewByPr(
@@ -308,9 +310,10 @@ export const ZenOutgoingReviewsColumn = React.memo(
             setAuthoredReviews(refreshed);
           }
           if (!force && res.skipped_reviewers.length > 0) {
-            markForceOffers(
-              res.skipped_reviewers.map((r) => `${prKey}:${r.toLowerCase()}`)
-            );
+            markForceOffers([
+              ...res.skipped_reviewers.map((r) => `${prKey}:${r.toLowerCase()}`),
+              `${prKey}:__all__`,
+            ]);
           }
           const toast = formatReviewRequestOutcomeToast(
             item.request.pr_number,

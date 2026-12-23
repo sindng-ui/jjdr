@@ -346,6 +346,7 @@ pub async fn submit_team_review_request(
         &reviewers,
         assign_outcome.final_body,
         effective_req_ts_used,
+        state.team_poller.api().estimated_server_now_ms(),
     );
     let updated_pr_for_cache = Some(pr_detail);
 
@@ -614,6 +615,7 @@ async fn rerequest_authored_team_reviewers_inner(
         &reviewers,
         assign_outcome.final_body,
         effective_req_ts,
+        state.team_poller.api().estimated_server_now_ms(),
     );
     let optimistic = crate::team::poller::build_authored_review_entry_with_fallback_marker_at(
         &norm_repo,

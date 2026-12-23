@@ -357,9 +357,10 @@ describe("zenChillOverview", () => {
 
     expect(summary.active).toHaveLength(1);
     expect(summary.completed).toHaveLength(1);
-    expect(summary.attentionCount).toBe(1);
+    // S10: Waiting PR (`pendingCount > 0`) counts under waiting rather than attention
+    expect(summary.attentionCount).toBe(0);
     expect(summary.waitingCount).toBe(1);
-    expect(summary.nonAttentionWaitingCount).toBe(0);
+    expect(summary.nonAttentionWaitingCount).toBe(1);
     expect(summary.checkReadyCount).toBe(0);
     expect(summary.approvedCount).toBe(1);
     expect(summary.active[0].prNumber).toBe(412);

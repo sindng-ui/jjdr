@@ -200,10 +200,12 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
 
   const outgoingAttentionCount = useMemo(
     () =>
-      visibleAuthored.filter((r) =>
-        r.assignments.some(
-          (a) => a.status === "changes_requested" || a.status === "dismissed"
-        )
+      visibleAuthored.filter(
+        (r) =>
+          !r.assignments.some((a) => a.status === "requested") &&
+          r.assignments.some(
+            (a) => a.status === "changes_requested" || a.status === "dismissed"
+          )
       ).length,
     [visibleAuthored]
   );

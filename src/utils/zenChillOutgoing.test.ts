@@ -64,7 +64,8 @@ describe("zenChillOutgoing", () => {
       summary.items.map((item) => [item.prNumber, resolveChillOutgoingRowKind(item)])
     );
 
-    expect(kindByPr.get(101)).toBe("changes_requested");
+    // S10: Waiting takes priority while any reviewer is still requested
+    expect(kindByPr.get(101)).toBe("waiting");
     expect(kindByPr.get(102)).toBe("waiting");
     expect(kindByPr.get(103)).toBe("commented");
     expect(kindByPr.get(104)).toBe("approved");
@@ -170,7 +171,7 @@ describe("zenChillOutgoing", () => {
 
     expect(summarizeChillOutgoingStageCounts(summary.items)).toEqual({
       waitingCount: 2,
-      nonAttentionWaitingCount: 1,
+      nonAttentionWaitingCount: 2,
       checkReadyCount: 1,
       approvedCount: 1,
     });

@@ -17,7 +17,7 @@ import { extractLiveActivityDigest } from "./liveDigest";
 import { extractSmartReplyChips } from "./smartReplyChips";
 import { formatCompactElapsed, formatElapsed } from "./format";
 import {
-  resolvePrLatestRequestedMs,
+  resolvePrDisplayActivityMs,
   summarizeOutgoingPrStatus,
 } from "./teamReviews";
 
@@ -362,13 +362,13 @@ export function buildLivingPillPayload(ctx: LivingPillContext): BgOverlayPayload
   const reviewItems: PillMiniReview[] = [
     ...ctx.authoredReviews.slice(0, 2).map((r) => {
       const statusSummary = summarizeOutgoingPrStatus(r.assignments);
-      const reqMs = resolvePrLatestRequestedMs(r);
+      const activityMs = resolvePrDisplayActivityMs(r);
       return {
         pr_number: r.request.pr_number,
         title: r.request.pr_title,
         direction: "outgoing" as const,
         status_label: statusSummary.shortLabel,
-        elapsed_label: reqMs > 0 ? formatCompactElapsed(nowMs - reqMs) : "",
+        elapsed_label: activityMs > 0 ? formatCompactElapsed(nowMs - activityMs) : "",
         url: r.request.pr_url,
         worktree_path: null,
         tone: statusSummary.tone,

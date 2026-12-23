@@ -86,6 +86,8 @@ try {
 
     let mut cmd = Command::new("powershell.exe");
     cmd.creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .env("JJDR_WINHTTP_URL", url)
         .env("JJDR_WINHTTP_UA", user_agent)
@@ -208,6 +210,8 @@ try {
 
     let mut cmd = Command::new("powershell.exe");
     cmd.creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .env("JJDR_WINHTTP_URL", url)
         .env("JJDR_WINHTTP_UA", user_agent)
@@ -228,30 +232,34 @@ try {
 
     let mut reader = BufReader::new(stdout).lines();
     let mut final_downloaded: u64 = 0;
+    let total_timeout = Duration::from_secs(timeout_secs.max(15).saturating_add(15));
 
-    while let Some(line) = reader
-        .next_line()
-        .await
-        .map_err(|e| format!("Failed reading Windows proxy download progress: {}", e))?
-    {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("PROGRESS ") {
-            if let Some((dl, tot, pct)) = parse_progress_tokens(rest) {
-                final_downloaded = dl;
-                on_progress(dl, tot, pct);
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("DONE ") {
-            if let Some((dl, tot, _)) = parse_progress_tokens(rest) {
-                final_downloaded = dl;
-                on_progress(dl, tot.or(Some(dl)), Some(100));
+    let status = tokio::time::timeout(total_timeout, async {
+        while let Some(line) = reader
+            .next_line()
+            .await
+            .map_err(|e| format!("Failed reading Windows proxy download progress: {}", e))?
+        {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("PROGRESS ") {
+                if let Some((dl, tot, pct)) = parse_progress_tokens(rest) {
+                    final_downloaded = dl;
+                    on_progress(dl, tot, pct);
+                }
+            } else if let Some(rest) = trimmed.strip_prefix("DONE ") {
+                if let Some((dl, tot, _)) = parse_progress_tokens(rest) {
+                    final_downloaded = dl;
+                    on_progress(dl, tot.or(Some(dl)), Some(100));
+                }
             }
         }
-    }
-
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("Windows proxy downloader wait failed: {}", e))?;
+        child
+            .wait()
+            .await
+            .map_err(|e| format!("Windows proxy downloader wait failed: {}", e))
+    })
+    .await
+    .map_err(|_| "Windows proxy download timed out.".to_string())??;
 
     if !status.success() {
         let mut err_buf = String::new();

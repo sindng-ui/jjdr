@@ -9,7 +9,8 @@ import {
 } from "../../services/tauriBridge";
 import {
   formatAssignmentChip,
-  resolveAssignmentRequestedMs,
+  formatAssignmentElapsedTooltip,
+  resolveAssignmentDisplayMs,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
 import { formatCompactElapsed } from "../../utils/format";
@@ -144,10 +145,17 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
         const chip = formatAssignmentChip(assignment);
         const st = TONE_STYLES[chip.tone];
         const isBusy = busyReviewer === assignment.reviewer_id;
+        const fallbackMs = review.request.updated_ms ?? review.request.created_ms;
+        const displayMs = resolveAssignmentDisplayMs(assignment, fallbackMs);
+        const timeTooltip = formatAssignmentElapsedTooltip(
+          assignment,
+          nowMs,
+          fallbackMs
+        );
         return (
           <span
             key={assignment.reviewer_id}
-            title={chip.tooltip}
+            title={timeTooltip ? `${chip.tooltip} · ${timeTooltip}` : chip.tooltip}
             className={`inline-flex items-center gap-1 rounded-full font-mono-code ${
               compact
                 ? "px-2 py-0.5 text-[10px]"
@@ -172,17 +180,11 @@ export const AuthorReviewStatusBar = React.memo(function AuthorReviewStatusBar({
             <span className="opacity-90">
               {compact ? chip.shortLabel : chip.label}
             </span>
-            {(() => {
-              const reqMs = resolveAssignmentRequestedMs(
-                assignment,
-                review.request.updated_ms ?? review.request.created_ms
-              );
-              return reqMs > 0 ? (
-                <span className="opacity-70">
-                  · {formatCompactElapsed(nowMs - reqMs)}
-                </span>
-              ) : null;
-            })()}
+            {displayMs > 0 ? (
+              <span className="opacity-70">
+                · {formatCompactElapsed(nowMs - displayMs)}
+              </span>
+            ) : null}
 
             {chip.canReplace && (
               <button

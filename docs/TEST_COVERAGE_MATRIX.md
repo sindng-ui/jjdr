@@ -2,12 +2,12 @@
 
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
-> **자동 검증 스위트 현황 (기준일 2026-12-23)**:
-> - `npm run test` (Vitest): **86 files / 445 passed** (`teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> **자동 검증 스위트 현황 (기준일 2026-12-24)**:
+> - `npm run test` (Vitest): **87 files / 452 passed** (`teamReviews.test.ts` 14건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 47 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (459 entries)
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (464 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **341 passed** (`team::poller_status_tests` 6개 시나리오 묶음·12종 진리표, `team_settings::tests` 동시 상한 `1~6`, `jobs::tests` 동적 워크트리 상한 포함)
+> - `cargo test` (Rust 백엔드): **359 passed** (`team::poller_status_tests`·`team::poller_authored::tests`·`team::authored_tracker::tests`·`commands::team_author_helpers::tests` S1~S18 회귀 테스트, `team_settings::tests` 동시 상한 `1~6`, `jobs::tests` 동적 워크트리 상한 포함)
 
 ---
 
@@ -42,7 +42,7 @@
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `teamSettings.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,poller_status_tests,poller_discovery,authored_tracker,github_api,rate_limit,remotes,types}::tests`, `store::team_settings::tests` | — | **Full** | ETag 유지 Sync(`Shift+클릭` ETag 우회 강제 동기화)·3-Way PC 역할 전환(`양방향/요청 전용/수신 전용`)·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
-| `S6-2` | Outgoing PR 3순위 묶음 · 상태 정확도 · 자동 재리뷰 · 중복 요청 방지 · 강제 재요청 · 전체 Repo별 보기 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `prWorkingStatus.test.ts`, `teamReviews.test.ts`, `zenReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_classifier,poller_status_tests,rereview,review_regression_tests}::tests` | — | **Full** | `리뷰 받는 중 → 확인 · 수정 필요 → 승인 완료 · 기타` 3순위 접이식 그룹, 인라인/GHE `COMMENTED` 및 SHA 태그 이슈 코멘트 상태 정확도·정식 판정 단건 자가 치유, 요청한 PR↔전체(Repo별)·수정 중 스피너, 15초 `강제 재요청` 오퍼·Push 자동 재리뷰 |
+| `S6-2` | Outgoing PR 3순위 묶음 · 상태 정확도 · 자동 재리뷰 · 중복 요청 방지 · 강제 재요청 · 전체 Repo별 보기 | `autoRerequest.test.ts`, `prWorktreeActions.test.ts`, `prWorkingStatus.test.ts`, `teamReviews.test.ts`, `zenReviews.test.ts`, `outgoingOpenPrs.test.ts`, `__tests__/reviewHardening.test.ts` | `team::{authored_tracker,author_assign,duplicate_guard,marker,comment_footer,poller_authored,poller_authored_helpers,poller_classifier,poller_status_tests,rereview,review_regression_tests}::tests`, `commands::team_author_helpers::tests` | — | **Full** | `리뷰 받는 중`(전 표면 최우선) → `확인 · 수정 필요`(`dismissed` 포함) → `승인 완료 · 기타`, 상태 인식 경과시간+소요시간 툴팁, 인라인/GHE `COMMENTED`·`review-sha`·15s 푸터/무태그 유예·유계 3회 자가 치유, 새 커밋 재요청 CTA, `__all__` 격리 15초 `강제 재요청`, Push 자동 재리뷰 |
 | `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{auto_ack,orchestrator,monitor,retry,rate_limit,pr_context,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | REST/GraphQL 격리·`fetch_pr_reviews_uncached_strict` 완료 검증·10분 자동 확인(`auto_ack`)·검증 base-diff 로컬 컨텍스트(`gh` 폴백 허용)·ETag 검증 베이스라인·403/429 리셋 인지 재시도(기존 터미널 정리)·PENDING 드래프트 Nudge |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |

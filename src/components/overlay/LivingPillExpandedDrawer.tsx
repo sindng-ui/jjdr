@@ -176,6 +176,8 @@ export const LivingPillExpandedDrawer = React.memo(
                               ? "var(--ready-soft)"
                               : rev.tone === "run"
                               ? "var(--run-soft)"
+                              : rev.tone === "warn"
+                              ? "var(--warn-soft)"
                               : "var(--pill-bg)",
                           color:
                             rev.tone === "action"
@@ -184,6 +186,8 @@ export const LivingPillExpandedDrawer = React.memo(
                               ? "var(--ready-fg)"
                               : rev.tone === "run"
                               ? "var(--run-fg)"
+                              : rev.tone === "warn"
+                              ? "var(--warn-fg)"
                               : "var(--text-muted)",
                         }}
                       >

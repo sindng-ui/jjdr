@@ -3,7 +3,7 @@ import type {
   ProjectConfig,
   ReviewRequestWithAssignments,
 } from "../types/domain";
-import { normalizeRepoKey } from "./teamReviews";
+import { normalizeRepoKey, resolvePrLatestActivityMs } from "./teamReviews";
 import { sortOutgoingReviews } from "./zenReviews";
 
 export type OutgoingPrScope = "requested" | "all";
@@ -143,7 +143,7 @@ export function mergeOutgoingAndOpenPrs(
       repoKey,
       repoUrl: review.request.repo_url,
       prNumber: review.request.pr_number,
-      updatedMs: review.request.updated_ms ?? review.request.created_ms ?? 0,
+      updatedMs: resolvePrLatestActivityMs(review),
       review,
     });
   }

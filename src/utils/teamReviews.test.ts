@@ -5,6 +5,7 @@ import {
   extractPrUrlHintFromInput,
   findAuthoredReviewForCard,
   formatAssignmentChip,
+  formatAssignmentElapsedTooltip,
   formatAutoAckCountdown,
   formatCompletionEvidenceBadge,
   formatReviewRequestOutcomeToast,
@@ -15,7 +16,10 @@ import {
   normalizeRepoKey,
   READY_FOR_ACK_AUTO_ACK_DELAY_MS,
   REQUESTED_STALE_WARN_MS,
+  resolveAssignmentDisplayMs,
   resolveAssignmentRequestedMs,
+  resolvePrDisplayActivityMs,
+  resolvePrLatestActivityMs,
   resolveReviewerTiersPayload,
   summarizeOutgoingPrStatus,
 } from "./teamReviews";
@@ -207,12 +211,40 @@ describe("teamReviews utilities", () => {
       ])
     ).toMatchObject({ shortLabel: "대기 1/2", tone: "run", hasActionableComment: true });
 
+    // S10: Waiting (`requested`) takes priority over `changes_requested` while keeping attention metadata
     expect(
       summarizeOutgoingPrStatus([
         { request_id: "r", reviewer_id: "a", status: "changes_requested", updated_ms: 10 },
         { request_id: "r", reviewer_id: "b", status: "requested", updated_ms: 20 },
       ])
+    ).toMatchObject({
+      shortLabel: "대기 1/2",
+      tone: "run",
+      pendingCount: 1,
+      hasChangesRequested: true,
+      hasActionableComment: true,
+    });
+
+    // All responded with changes_requested -> action
+    expect(
+      summarizeOutgoingPrStatus([
+        { request_id: "r", reviewer_id: "a", status: "changes_requested", updated_ms: 10 },
+        { request_id: "r", reviewer_id: "b", status: "approved", updated_ms: 20 },
+      ])
     ).toMatchObject({ shortLabel: "수정요청", tone: "action", hasChangesRequested: true });
+
+    // S11: Dismissed review surfaces as warn "해제됨" rather than "완료" or "미지정"
+    expect(
+      summarizeOutgoingPrStatus([
+        { request_id: "r", reviewer_id: "a", status: "dismissed", updated_ms: 10 },
+      ])
+    ).toMatchObject({ shortLabel: "해제됨", tone: "warn" });
+    expect(
+      summarizeOutgoingPrStatus([
+        { request_id: "r", reviewer_id: "a", status: "dismissed", updated_ms: 10 },
+        { request_id: "r", reviewer_id: "b", status: "approved", updated_ms: 20 },
+      ])
+    ).toMatchObject({ shortLabel: "해제됨", tone: "warn" });
 
     expect(
       summarizeOutgoingPrStatus([
@@ -232,6 +264,56 @@ describe("teamReviews utilities", () => {
         100
       )
     ).toBe(300);
+  });
+
+  it("uses status-aware display timestamps (S1) and formats dual-timestamp turnaround tooltips", () => {
+    const reqAt = 1_700_000_000_000;
+    const commentedAt = reqAt + 6 * 60 * 60 * 1000 + 50 * 60 * 1000; // 6h 50m later
+    const nowMs = commentedAt + 10 * 60 * 1000; // 10m after comment (7h after request)
+
+    const commentedAssignment = {
+      request_id: "r1",
+      reviewer_id: "alice",
+      status: "commented" as const,
+      updated_ms: commentedAt,
+      requested_at_ms: reqAt,
+    };
+    const requestedAssignment = {
+      request_id: "r1",
+      reviewer_id: "bob",
+      status: "requested" as const,
+      updated_ms: reqAt,
+      requested_at_ms: reqAt,
+    };
+
+    // Completed assignment displays comment time (10m ago), requested displays request time (7h ago)
+    expect(resolveAssignmentDisplayMs(commentedAssignment, reqAt)).toBe(commentedAt);
+    expect(resolveAssignmentDisplayMs(requestedAssignment, reqAt)).toBe(reqAt);
+
+    const prWithComment: ReviewRequestWithAssignments = {
+      request: {
+        request_id: "r1",
+        repo_url: "github.com/org/app",
+        pr_number: 10,
+        pr_url: "https://github.com/org/app/pull/10",
+        pr_title: "Test",
+        base_branch: "main",
+        head_branch: "feat/x",
+        head_sha: "abc",
+        author_id: "me",
+        created_ms: reqAt,
+        updated_ms: reqAt,
+        requested_at_ms: reqAt,
+      },
+      assignments: [commentedAssignment, requestedAssignment],
+    };
+    expect(resolvePrLatestActivityMs(prWithComment)).toBe(commentedAt);
+    expect(resolvePrDisplayActivityMs(prWithComment)).toBe(commentedAt);
+
+    const tooltip = formatAssignmentElapsedTooltip(commentedAssignment, nowMs, reqAt);
+    expect(tooltip).toContain("코멘트 10m 전");
+    expect(tooltip).toContain("요청 7h 전");
+    expect(tooltip).toContain("소요");
   });
 
   it("formats gh_missing completion evidence as an action warning badge", () => {

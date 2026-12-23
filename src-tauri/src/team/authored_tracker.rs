@@ -135,6 +135,20 @@ pub fn merge_body_marker_with_recent_tracker(
     tracked: &TrackedAuthoredPr,
     now_server_ms: i64,
 ) -> (JjdrReviewMarker, bool) {
+    merge_body_marker_with_recent_tracker_with_pr_state(body_marker, tracked, 0, &[], now_server_ms)
+}
+
+/// PR-state-aware variant of `merge_body_marker_with_recent_tracker` that avoids resurrecting a
+/// reviewer who was explicitly cancelled on another PC (evidenced by `pr_updated_ms > tracked_ts + 5s`
+/// AND absence from both the live body marker and GitHub's `requested_reviewers`), while still
+/// preserving full 180s monotonic read-replica lag protection when the PR snapshot is older.
+pub fn merge_body_marker_with_recent_tracker_with_pr_state(
+    body_marker: &JjdrReviewMarker,
+    tracked: &TrackedAuthoredPr,
+    pr_updated_ms: i64,
+    live_requested_reviewers: &[String],
+    now_server_ms: i64,
+) -> (JjdrReviewMarker, bool) {
     let mut merged = body_marker.clone();
     let mut lagged = false;
     for raw_rev in &tracked.reviewers {
@@ -150,6 +164,16 @@ pub fn merge_body_marker_with_recent_tracker(
             continue;
         }
         let body_has_rev = merged.includes_reviewer(&rev);
+        if !body_has_rev
+            && pr_updated_ms > tracked_ts.saturating_add(5_000)
+            && !live_requested_reviewers
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(&rev))
+        {
+            // GitHub processed a strictly newer PR update after our local request and the reviewer
+            // is absent from both body marker and requested_reviewers -> cancelled on another PC.
+            continue;
+        }
         let body_ts = if body_has_rev {
             merged.effective_ts_for(&rev)
         } else {
@@ -733,5 +757,56 @@ mod tests {
         assert_eq!(fb.effective_tier_for("alice"), ReviewModelTier::High);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn s18_other_pc_cancellation_is_not_resurrected_while_replica_lag_stays_protected() {
+        let mut rts = BTreeMap::new();
+        rts.insert("alice".into(), 100_000);
+        rts.insert("bob".into(), 100_000);
+        let tracked = TrackedAuthoredPr {
+            repo_url: "github.corp.com/org/app".into(),
+            pr_number: 42,
+            tracked_at_ms: 100_000,
+            reviewers: vec!["alice".into(), "bob".into()],
+            head_sha: "sha_v1".into(),
+            reviewer_ts: rts,
+            reviewer_tiers: BTreeMap::new(),
+            reviewer_sha: BTreeMap::new(),
+        };
+        let mut body_rts = BTreeMap::new();
+        body_rts.insert("alice".into(), 100_000);
+        let body_without_bob = JjdrReviewMarker {
+            v: 2,
+            reviewers: vec!["alice".into()],
+            sha: "sha_v1".into(),
+            ts: 100_000,
+            reviewer_ts: body_rts,
+            reviewer_tiers: BTreeMap::new(),
+            reviewer_sha: BTreeMap::new(),
+            reviewer_force_ts: BTreeMap::new(),
+        };
+
+        // Case 1 (Another PC cancelled bob): pr_updated_ms > tracked_ts + 5s AND bob absent from requested_reviewers
+        let (merged_cancel, lagged_cancel) = merge_body_marker_with_recent_tracker_with_pr_state(
+            &body_without_bob,
+            &tracked,
+            115_000,
+            &["alice".into()],
+            120_000,
+        );
+        assert!(!lagged_cancel);
+        assert!(!merged_cancel.includes_reviewer("bob"));
+
+        // Case 2 (Stale read-replica): pr_updated_ms <= tracked_ts -> 180s monotonic lag protection preserves bob
+        let (merged_lag, lagged_lag) = merge_body_marker_with_recent_tracker_with_pr_state(
+            &body_without_bob,
+            &tracked,
+            95_000,
+            &["alice".into()],
+            120_000,
+        );
+        assert!(lagged_lag);
+        assert!(merged_lag.includes_reviewer("bob"));
     }
 }

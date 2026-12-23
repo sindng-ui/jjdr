@@ -196,6 +196,10 @@ pub struct ReviewRequestPayload {
     /// True when the PR author explicitly issued a manual force re-request for this reviewer.
     #[serde(default)]
     pub force_rerequest: bool,
+    /// True on Outgoing PRs when all tracked reviewers have responded on an older commit SHA
+    /// and a newer commit has been pushed without a re-request yet.
+    #[serde(default)]
+    pub has_unrequested_new_commit: bool,
 }
 
 /// Standardized local reject reasons for Layer-2 filtering.

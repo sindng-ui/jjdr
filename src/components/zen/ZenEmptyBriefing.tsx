@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Radar, Send } from "lucide-react";
 import type {
   AutoMissionInfo,
@@ -130,6 +130,8 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   const [hudDensity, setHudDensity] = useState<ChillHudDensity>(() =>
     readStoredChillHudDensity()
   );
+  const hudDensityRef = useRef(hudDensity);
+  hudDensityRef.current = hudDensity;
   const [classicFilter, setClassicFilter] = useState<
     "all" | ChillWorkingCategory
   >("all");
@@ -139,11 +141,11 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const handleToggleHudDensity = useCallback(() => {
-    setHudDensity((prev) => {
-      const next: ChillHudDensity = prev === "compact" ? "ambient" : "compact";
-      writeStoredChillHudDensity(next);
-      return next;
-    });
+    const next: ChillHudDensity =
+      hudDensityRef.current === "compact" ? "ambient" : "compact";
+    hudDensityRef.current = next;
+    setHudDensity(next);
+    writeStoredChillHudDensity(next);
   }, []);
 
   const workingBuckets = useMemo(

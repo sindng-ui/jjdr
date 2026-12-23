@@ -311,7 +311,7 @@ pub(crate) fn compute_effective_request_ts(
     server_now_ms
         .max(pr_updated_ms.saturating_add(2_000))
         .max(if latest_activity_ms > 0 {
-            latest_activity_ms.saturating_add(10_000)
+            latest_activity_ms.saturating_add(2_000)
         } else {
             0
         })
@@ -410,9 +410,14 @@ pub(crate) fn apply_optimistic_requested_reviewers(
     reviewers: &[String],
     next_body: String,
     effective_req_ts: i64,
+    server_now_ms: i64,
 ) {
     pr_detail.body = Some(next_body);
-    pr_detail.updated_at = chrono::DateTime::from_timestamp_millis(effective_req_ts)
+    let pr_updated_ms = parse_rfc3339_ms(&pr_detail.updated_at).unwrap_or(0);
+    // Never push optimistic `pr_detail.updated_at` into the future beyond server now,
+    // so subsequent real GitHub events are never suppressed by `is_outgoing_pr_snapshot_changed`.
+    let capped_updated_ms = pr_updated_ms.max(effective_req_ts.min(server_now_ms.max(pr_updated_ms)));
+    pr_detail.updated_at = chrono::DateTime::from_timestamp_millis(capped_updated_ms)
         .map(|dt| dt.to_rfc3339())
         .unwrap_or_else(|| Utc::now().to_rfc3339());
     for reviewer in reviewers {
@@ -546,4 +551,46 @@ pub(crate) async fn try_list_my_open_prs_from_poller_cache(
         });
     }
     Some(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::team::github_api::{GhRestBranchRef, GhRestUser};
+
+    #[test]
+    fn s15_optimistic_updated_at_never_exceeds_server_now_and_uses_2s_margin() {
+        let mut pr = GhRestPull {
+            number: 12,
+            html_url: "https://github.com/org/repo/pull/12".into(),
+            title: "Test".into(),
+            body: None,
+            state: "open".into(),
+            draft: false,
+            created_at: "2026-12-22T10:00:00Z".into(),
+            updated_at: "2026-12-22T10:05:00Z".into(),
+            user: Some(GhRestUser {
+                login: "alice".into(),
+                name: None,
+                avatar_url: None,
+            }),
+            base: GhRestBranchRef::default(),
+            head: GhRestBranchRef::default(),
+            labels: vec![],
+            requested_reviewers: vec![],
+        };
+        let server_now_ms = parse_rfc3339_ms("2026-12-22T10:05:00Z").unwrap();
+        let effective_req_ts = server_now_ms + 2_000;
+        apply_optimistic_requested_reviewers(
+            &mut pr,
+            &["bob".into()],
+            "body".into(),
+            effective_req_ts,
+            server_now_ms,
+        );
+        let opt_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap();
+        assert_eq!(opt_updated_ms, server_now_ms);
+        assert_eq!(pr.requested_reviewers.len(), 1);
+        assert_eq!(pr.requested_reviewers[0].login, "bob");
+    }
 }

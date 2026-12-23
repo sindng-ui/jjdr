@@ -12,8 +12,9 @@ import { openExternalUrl } from "../../services/tauriBridge";
 import { formatCompactElapsed } from "../../utils/format";
 import {
   formatAssignmentChip,
-  resolveAssignmentRequestedMs,
-  resolvePrLatestRequestedMs,
+  formatAssignmentElapsedTooltip,
+  resolveAssignmentDisplayMs,
+  resolvePrDisplayActivityMs,
   summarizeOutgoingPrStatus,
 } from "../../utils/teamReviews";
 import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
@@ -105,9 +106,9 @@ export const CompanionOutgoingReviewRow = React.memo(
   }: CompanionOutgoingReviewRowProps) {
     const statusSummary = summarizeOutgoingPrStatus(req.assignments);
     const summaryPalette = TONE_PALETTE[statusSummary.tone];
-    const prReqMs = resolvePrLatestRequestedMs(req);
+    const prActivityMs = resolvePrDisplayActivityMs(req);
     const prElapsed =
-      prReqMs > 0 ? formatCompactElapsed(nowMs - prReqMs) : "";
+      prActivityMs > 0 ? formatCompactElapsed(nowMs - prActivityMs) : "";
 
     return (
       <div
@@ -128,7 +129,7 @@ export const CompanionOutgoingReviewRow = React.memo(
         }}
         title={`PR #${req.request.pr_number} · ${req.request.pr_title}${
           workingMatch ? ` · 수정 중 (${workingMatch.worktreeLabel})` : ""
-        }${prElapsed ? ` · 요청 ${prElapsed} 전` : ""}`}
+        }${prElapsed ? ` · ${prElapsed} 전` : ""}`}
       >
         {/* Line 1: #PR + Working Spinner + Traffic-light status + Title + Elapsed + Quick Actions */}
         <div className="flex items-center gap-1.5 min-w-0">
@@ -243,17 +244,20 @@ export const CompanionOutgoingReviewRow = React.memo(
             {req.assignments.map((a) => {
               const chip = formatAssignmentChip(a);
               const palette = TONE_PALETTE[chip.tone];
-              const aReqMs = resolveAssignmentRequestedMs(
-                a,
-                req.request.updated_ms ?? req.request.created_ms
-              );
+              const fallbackMs = req.request.updated_ms ?? req.request.created_ms;
+              const aDisplayMs = resolveAssignmentDisplayMs(a, fallbackMs);
               const aElapsed =
-                aReqMs > 0 ? formatCompactElapsed(nowMs - aReqMs) : "";
+                aDisplayMs > 0 ? formatCompactElapsed(nowMs - aDisplayMs) : "";
+              const timeTooltip = formatAssignmentElapsedTooltip(
+                a,
+                nowMs,
+                fallbackMs
+              );
               return (
                 <span
                   key={a.reviewer_id}
                   title={`${chip.tooltip}${
-                    aElapsed ? ` · 요청 ${aElapsed} 전` : ""
+                    timeTooltip ? ` · ${timeTooltip}` : ""
                   }`}
                   className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code"
                   style={{

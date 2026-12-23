@@ -43,10 +43,23 @@ function makeReview(
 }
 
 describe("worktreeReviewStatus", () => {
-  it("prioritizes changes_requested > waiting > commented > approved cleanly", () => {
-    const changes = resolveWorktreeOutgoingReviewStatus(
+  it("prioritizes waiting > changes_requested > dismissed > commented > approved cleanly", () => {
+    // S10: Waiting takes priority when any reviewer is still requested
+    const waitingWithChanges = resolveWorktreeOutgoingReviewStatus(
       makeReview(10, "feat/a", "github.com/org/jjdr", [
         { id: "alice", status: "requested" },
+        { id: "bob", status: "changes_requested" },
+      ])
+    );
+    expect(waitingWithChanges?.kind).toBe("waiting");
+    expect(waitingWithChanges?.compactChipLabel).toBe("1/2");
+    expect(waitingWithChanges?.tone).toBe("run");
+    expect(waitingWithChanges?.tooltip).toContain("@bob 수정요청");
+    expect(waitingWithChanges?.tooltip).toContain("@alice 대기");
+
+    const changes = resolveWorktreeOutgoingReviewStatus(
+      makeReview(15, "feat/a2", "github.com/org/jjdr", [
+        { id: "alice", status: "approved" },
         { id: "bob", status: "changes_requested" },
       ])
     );
@@ -54,6 +67,16 @@ describe("worktreeReviewStatus", () => {
     expect(changes?.compactChipLabel).toBe("수정");
     expect(changes?.tone).toBe("action");
     expect(changes?.tooltip).toContain("@bob 수정요청");
+
+    // S11: Dismissed surfaces as warn "해제" instead of disappearing (null)
+    const dismissed = resolveWorktreeOutgoingReviewStatus(
+      makeReview(16, "feat/dismissed", "github.com/org/jjdr", [
+        { id: "alice", status: "dismissed" },
+      ])
+    );
+    expect(dismissed?.kind).toBe("dismissed");
+    expect(dismissed?.shortLabel).toBe("해제");
+    expect(dismissed?.tone).toBe("warn");
 
     const waitingSingle = resolveWorktreeOutgoingReviewStatus(
       makeReview(11, "feat/b", "github.com/org/jjdr", [

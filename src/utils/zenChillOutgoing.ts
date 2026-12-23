@@ -39,8 +39,8 @@ export interface ChillReviewerBadgeStyle {
 
 /**
  * Resolves the single semantic row kind for an Outgoing PR in Time to Chill:
- * - `changes_requested`: at least one reviewer requested changes
- * - `waiting`: at least one reviewer is still pending (`requested`)
+ * - `waiting`: at least one reviewer is still pending (`requested`) — wait until all finish
+ * - `changes_requested`: all reviewers responded and at least one requested changes
  * - `commented`: all reviewers responded, at least one left comments
  * - `approved`: all reviewers responded and every reviewer approved
  * - `neutral`: dismissed-only or empty assignments
@@ -48,11 +48,11 @@ export interface ChillReviewerBadgeStyle {
 export function resolveChillOutgoingRowKind(
   item: Pick<ChillOutgoingSummaryItem, "pendingCount" | "reviewers">
 ): ChillOutgoingRowKind {
-  if (item.reviewers.some((r) => r.status === "changes_requested")) {
-    return "changes_requested";
-  }
   if (item.pendingCount > 0) {
     return "waiting";
+  }
+  if (item.reviewers.some((r) => r.status === "changes_requested")) {
+    return "changes_requested";
   }
   if (item.reviewers.some((r) => r.status === "commented")) {
     return "commented";
@@ -160,9 +160,7 @@ export function summarizeChillOutgoingStageCounts(
   for (const item of items) {
     if (item.pendingCount > 0) {
       waitingCount += 1;
-      if (!item.hasAttention) {
-        nonAttentionWaitingCount += 1;
-      }
+      nonAttentionWaitingCount += 1;
       continue;
     }
     const kind = resolveChillOutgoingRowKind(item);

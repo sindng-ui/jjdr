@@ -113,6 +113,12 @@ describe("outgoingOpenPrs", () => {
     expect(merged.find((i) => i.prNumber === 11)?.kind).toBe("unrequested");
     expect(merged.find((i) => i.prNumber === 99)?.kind).toBe("jjdr");
     expect(merged.find((i) => i.prNumber === 20)?.kind).toBe("unrequested");
+
+    // S3: Merged updatedMs reflects newer reviewer assignment activity even when request.updated_ms is older
+    const staleReqReview = makeReview("github.com/acme/delta", 77, 1_000, "approved");
+    staleReqReview.assignments[0].updated_ms = 9_500;
+    const mergedWithFreshComment = mergeOutgoingAndOpenPrs([staleReqReview], []);
+    expect(mergedWithFreshComment[0]?.updatedMs).toBe(9_500);
   });
 
   it("groups PRs by repo, resolves local project name/color, and orders jjdr items before unrequested", () => {

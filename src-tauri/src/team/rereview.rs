@@ -409,6 +409,7 @@ mod tests {
             requested_at_ms: 1000,
             requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
             force_rerequest: false,
+            has_unrequested_new_commit: false,
         };
         let rendered_first =
             render_review_prompt_for_job(&team, &first_req, "jjdr", ".jjdr-review/pr-77.md", None);

@@ -120,8 +120,11 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
   onCancel,
 }: ReviewOnlyIncomingRowProps) {
   const addr = job.terminal_address ?? "";
+  const isReviewing = job.phase === "reviewing";
   const term = useAppStore((s) => (addr ? s.terminals[addr] : undefined));
-  const preview = useAppStore((s) => (addr ? s.previews[addr] : undefined));
+  const preview = useAppStore((s) =>
+    isReviewing && addr ? s.previews[addr] : undefined
+  );
 
   const persona = useMemo(
     () => getWorkerPersona(job.worktree_path || job.request_id),
@@ -164,7 +167,6 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
       ? formatCompletionEvidenceBadge(job.completion_evidence)
       : null;
 
-  const isReviewing = job.phase === "reviewing";
   const startedMs = job.review_started_ms ?? job.created_ms;
   const elapsedMs = Math.max(0, nowMs - startedMs);
   const progressVis = isReviewing

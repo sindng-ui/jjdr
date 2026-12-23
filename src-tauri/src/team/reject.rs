@@ -26,6 +26,63 @@ impl PrLiveMeta {
     }
 }
 
+fn evaluate_static_pr_reject(
+    team: &TeamOrchestrationSettings,
+    request: &ReviewRequestPayload,
+    pr_meta: Option<&PrLiveMeta>,
+) -> Option<(RejectReason, String)> {
+    if let Some(meta) = pr_meta {
+        if meta.state.eq_ignore_ascii_case("MERGED") {
+            return Some((RejectReason::PrMerged, format!("PR #{} is already merged", request.pr_number)));
+        }
+        if meta.state.eq_ignore_ascii_case("CLOSED") {
+            return Some((RejectReason::PrClosed, format!("PR #{} is already closed", request.pr_number)));
+        }
+        if meta.is_draft {
+            return Some((RejectReason::PrDraft, format!("PR #{} is marked as Draft", request.pr_number)));
+        }
+        for label in &meta.labels {
+            if team.reject_excluded_labels.iter().any(|ex| ex.eq_ignore_ascii_case(label.trim())) {
+                return Some((RejectReason::ExcludedLabel, format!("PR has excluded label '{}'", label)));
+            }
+        }
+    }
+    let author_norm = normalize_github_id(&request.author_id)
+        .unwrap_or_else(|| request.author_id.to_ascii_lowercase());
+    if team.reject_blocked_authors.iter().filter_map(|a| normalize_github_id(a)).any(|b| b == author_norm) {
+        return Some((RejectReason::AuthorNotAllowed, format!("Author @{} is in reviewer's blocked list", author_norm)));
+    }
+    let allowlist: Vec<String> = team.reject_allowed_authors.iter().filter_map(|a| normalize_github_id(a)).collect();
+    if !allowlist.is_empty() && !allowlist.iter().any(|a| a == &author_norm) {
+        return Some((RejectReason::AuthorNotAllowed, format!("Author @{} is not in reviewer's allowlist", author_norm)));
+    }
+    let head_b = pr_meta.map(|m| m.head_branch.as_str()).filter(|s| !s.is_empty()).unwrap_or(&request.head_branch);
+    let base_b = pr_meta.map(|m| m.base_branch.as_str()).filter(|s| !s.is_empty()).unwrap_or(&request.base_branch);
+    for pat in &team.reject_excluded_branches {
+        let p = pat.trim();
+        if !p.is_empty() && (glob_matches(p, head_b) || glob_matches(p, base_b)) {
+            return Some((RejectReason::ExcludedBranch, format!("Branch matches excluded pattern '{}'", p)));
+        }
+    }
+    None
+}
+
+/// Poller-level Layer-2 pre-filter evaluated BEFORE `/reviews` and `/issues/comments` fetches
+/// so excluded incoming PRs cost 0 extra HTTP requests every 60s poll cycle.
+pub fn evaluate_poller_layer2_reject(
+    team: &TeamOrchestrationSettings,
+    project_ids: &[String],
+    request: &ReviewRequestPayload,
+) -> Option<(RejectReason, String)> {
+    if !project_ids.is_empty()
+        && project_ids.iter().all(|id| team.reject_disabled_project_ids.iter().any(|dis| dis == id))
+    {
+        return Some((RejectReason::ProjectDisabled, "Auto-review is disabled for this project on reviewer PC".to_string()));
+    }
+    let meta = PrLiveMeta::from_request(request);
+    evaluate_static_pr_reject(team, request, Some(&meta))
+}
+
 /// Pure Layer-2 local reject policy evaluator.
 pub fn evaluate_layer2_reject(
     team: &TeamOrchestrationSettings,
@@ -34,111 +91,16 @@ pub fn evaluate_layer2_reject(
     pr_meta: Option<&PrLiveMeta>,
     current_queued_count: usize,
 ) -> Option<(RejectReason, String)> {
-    // 1. Project-level opt-out
-    if team
-        .reject_disabled_project_ids
-        .iter()
-        .any(|id| id == project_id)
-    {
-        return Some((
-            RejectReason::ProjectDisabled,
-            "Auto-review is disabled for this project on reviewer PC".to_string(),
-        ));
+    if team.reject_disabled_project_ids.iter().any(|id| id == project_id) {
+        return Some((RejectReason::ProjectDisabled, "Auto-review is disabled for this project on reviewer PC".to_string()));
     }
-
-    // 2. Live PR state (Closed / Merged / Draft)
-    if let Some(meta) = pr_meta {
-        if meta.state.eq_ignore_ascii_case("MERGED") {
-            return Some((
-                RejectReason::PrMerged,
-                format!("PR #{} is already merged", request.pr_number),
-            ));
-        }
-        if meta.state.eq_ignore_ascii_case("CLOSED") {
-            return Some((
-                RejectReason::PrClosed,
-                format!("PR #{} is already closed", request.pr_number),
-            ));
-        }
-        if meta.is_draft {
-            return Some((
-                RejectReason::PrDraft,
-                format!("PR #{} is marked as Draft", request.pr_number),
-            ));
-        }
-
-        // 3. Excluded PR labels
-        for label in &meta.labels {
-            if team
-                .reject_excluded_labels
-                .iter()
-                .any(|ex| ex.eq_ignore_ascii_case(label.trim()))
-            {
-                return Some((
-                    RejectReason::ExcludedLabel,
-                    format!("PR has excluded label '{}'", label),
-                ));
-            }
-        }
+    if let Some(rej) = evaluate_static_pr_reject(team, request, pr_meta) {
+        return Some(rej);
     }
-
-    // 4. Author allowlist & blocklist
-    let author_norm = normalize_github_id(&request.author_id)
-        .unwrap_or_else(|| request.author_id.to_ascii_lowercase());
-    if team
-        .reject_blocked_authors
-        .iter()
-        .filter_map(|a| normalize_github_id(a))
-        .any(|b| b == author_norm)
-    {
-        return Some((
-            RejectReason::AuthorNotAllowed,
-            format!("Author @{} is in reviewer's blocked list", author_norm),
-        ));
-    }
-    let allowlist: Vec<String> = team
-        .reject_allowed_authors
-        .iter()
-        .filter_map(|a| normalize_github_id(a))
-        .collect();
-    if !allowlist.is_empty() && !allowlist.iter().any(|a| a == &author_norm) {
-        return Some((
-            RejectReason::AuthorNotAllowed,
-            format!("Author @{} is not in reviewer's allowlist", author_norm),
-        ));
-    }
-
-    // 5. Excluded branch glob patterns (checks both head and base branches)
-    let head_b = pr_meta
-        .map(|m| m.head_branch.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&request.head_branch);
-    let base_b = pr_meta
-        .map(|m| m.base_branch.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&request.base_branch);
-    for pat in &team.reject_excluded_branches {
-        let p = pat.trim();
-        if p.is_empty() {
-            continue;
-        }
-        if glob_matches(p, head_b) || glob_matches(p, base_b) {
-            return Some((
-                RejectReason::ExcludedBranch,
-                format!("Branch matches excluded pattern '{}'", p),
-            ));
-        }
-    }
-
-    // 6. Local FIFO queue cap
     let max_q = team.reject_max_queue_size.max(1) as usize;
     if current_queued_count >= max_q {
-        return Some((
-            RejectReason::QueueFull,
-            format!("Reviewer local queue is full ({}/{})", current_queued_count, max_q),
-        ));
+        return Some((RejectReason::QueueFull, format!("Reviewer local queue is full ({}/{})", current_queued_count, max_q)));
     }
-
     None
 }
 
@@ -639,6 +601,7 @@ mod tests {
             requested_at_ms: 1000,
             requested_tier: crate::store::team_settings::ReviewModelTier::Medium,
             force_rerequest: false,
+            has_unrequested_new_commit: false,
         }
     }
 
@@ -851,5 +814,29 @@ mod tests {
         // Genuine gh CLI timeout still triggers rate-limit/transient retry detection
         let gh_timeout_lines = vec!["gh pr view 42 --repo org/repo timed out".to_string()];
         assert!(detect_github_rate_limit_in_terminal(None, &gh_timeout_lines).is_some());
+    }
+
+    #[test]
+    fn poller_layer2_prefilter_skips_excluded_prs_at_zero_http_cost() {
+        let mut team = TeamOrchestrationSettings::default();
+        team.reject_excluded_labels = vec!["wip".into()];
+        team.reject_blocked_authors = vec!["botuser".into()];
+        team.reject_excluded_branches = vec!["release/*".into()];
+        team.reject_disabled_project_ids = vec!["p-off".into()];
+        let mut req = sample_req();
+        assert!(evaluate_poller_layer2_reject(&team, &[], &req).is_none());
+        assert!(evaluate_poller_layer2_reject(&team, &["p-off".into(), "p-on".into()], &req).is_none());
+        assert_eq!(evaluate_poller_layer2_reject(&team, &["p-off".into()], &req).map(|x| x.0), Some(RejectReason::ProjectDisabled));
+        req.is_draft = true;
+        assert_eq!(evaluate_poller_layer2_reject(&team, &[], &req).map(|x| x.0), Some(RejectReason::PrDraft));
+        req.is_draft = false;
+        req.labels = vec!["WIP".into()];
+        assert_eq!(evaluate_poller_layer2_reject(&team, &[], &req).map(|x| x.0), Some(RejectReason::ExcludedLabel));
+        req.labels.clear();
+        req.author_id = "botuser".into();
+        assert_eq!(evaluate_poller_layer2_reject(&team, &[], &req).map(|x| x.0), Some(RejectReason::AuthorNotAllowed));
+        req.author_id = "alice".into();
+        req.head_branch = "release/v1".into();
+        assert_eq!(evaluate_poller_layer2_reject(&team, &[], &req).map(|x| x.0), Some(RejectReason::ExcludedBranch));
     }
 }
