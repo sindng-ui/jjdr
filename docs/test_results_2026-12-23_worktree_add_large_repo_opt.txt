@@ -1,0 +1,26 @@
+=== JJDR v0.8.14 Large-Repo Auto-Review Worktree Checkout Optimization Test Results (2026-12-23) ===
+
+1. Backend Rust Unit & Real-Git Integration Tests (`cargo test --manifest-path src-tauri/Cargo.toml git::`)
+   - Result: PASS (13 passed, 0 failed, 0 ignored; 0 compiler warnings)
+   - Newly added tests in `src-tauri/src/git/pr_worktree.rs`:
+     * builds_fast_lfs_skip_parallel_worktree_add_args ... ok
+     * real_git_detached_worktree_add_succeeds_with_optimized_flags ... ok
+
+2. Frontend Vitest Unit Tests (`npm run test`)
+   - Result: PASS (87 test files, 451 tests passed, 0 failed)
+   - Newly added test in `src/utils/reviewDiagnosticsHint.test.ts`:
+     * explains worktree_fetch checkout timeout, fetch timeout, git auth failure, and index.lock ... ok
+
+3. Performance & Architecture Guardrails (`npm run check:perf`)
+   - Result: PASS (6 test files, 47 tests passed)
+   - Line counts (all <= 900):
+     * src-tauri/src/git/pr_worktree.rs: 424 lines
+     * src-tauri/src/git/repoless_worktree.rs: 587 lines
+     * src/utils/reviewDiagnosticsHint.ts: 303 lines
+     * src/utils/reviewDiagnosticsHint.test.ts: 170 lines
+
+4. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS
+
+5. Production Build (`npm run build`: `tsc && vite build`, package.json v0.8.14)
+   - Result: PASS (0 TypeScript errors, built cleanly in 22.34s)

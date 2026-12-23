@@ -51,7 +51,7 @@
 
 ## 자동 리뷰 복원력 & 비대화형 Git 하드닝 가드레일 (2026-12-15 추가)
 
-1. **비대화형 Git + 작업별 타임아웃 분리 (`inspect.rs`, `pr_worktree.rs`, `remotes.rs`)**: 모든 git 서브프로세스는 `stdin(null)` + `GIT_TERMINAL_PROMPT=0` + `GCM_INTERACTIVE=never` + `kill_on_drop(true)`를 유지하고, 로컬 git(`20s`)·원격 목록(`10s`)·네트워크 `PR fetch`(`90s`, 로컬 `cat-file -e` fast-path + `gc.auto=0`)·`worktree add`(`60s`) 타임아웃을 분리하며 timeout/network/auth/lock 실패 시 중복 `<sha>` fallback fetch를 실행하지 않는다.
+1. **비대화형 Git + 작업별 타임아웃 분리 (`inspect.rs`, `pr_worktree.rs`, `remotes.rs`)**: 모든 git 서브프로세스는 `stdin(null)` + `GIT_TERMINAL_PROMPT=0` + `GCM_INTERACTIVE=never` + `kill_on_drop(true)`를 유지하고, 로컬 git(`20s`)·원격 목록(`10s`)·네트워크 `PR fetch`(`90s`, 로컬 `cat-file -e` fast-path + `gc.auto=0`)·`worktree add`(`180s`, `filter.lfs.*` 스킵 + `checkout.workers=0` 병렬 체크아웃 + `submodule.recurse=false`) 타임아웃을 분리하며 timeout/network/auth/lock 실패 시 중복 `<sha>` fallback fetch를 실행하지 않는다.
 2. **비동기 `launch_job` + 이벤트 기반 백오프 슬립 + 128 상한 (`orchestrator.rs`, `retry.rs`, `stuck_guard.rs`)**: `handle_incoming_review`는 `launch_job`을 `tauri::async_runtime::spawn`으로 격리해 단일 PR fetch 지연이 이벤트 루프를 막지 않게 하고, 대기 중인 백오프 재시도가 없으면 모니터 루프는 0% CPU로 대기(일시정지 중에는 30초 슬립), `StuckPreviewTracker`는 최대 `128`건 상한을 유지한다.
 3. **공유 60초 틱 조건부 전달 (`ZenReviewsView.tsx`, `ZenIncomingReviewsColumn.tsx`)**: `nowMs`는 실제 백오프 재시도 대기 카드(`phase === "queued" && next_retry_ms != null`)가 있을 때만 전달하고 나머지 카드에는 `undefined`를 넘겨 불필요한 60초 주기 리렌더를 차단한다(`effectiveNowMs = nowMs && nowMs > 0 ? nowMs : Date.now()`).
 

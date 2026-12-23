@@ -131,4 +131,40 @@ describe("reviewDiagnosticsHint", () => {
     expect(clip).toContain("RateLimit Remaining: 4885");
     expect(clip).toContain("github_host_fallback");
   });
+
+  it("explains worktree_fetch checkout timeout, fetch timeout, git auth failure, and index.lock", () => {
+    const wtTimeout = resolveDiagnosticHint({
+      kind: "failed",
+      reason: "worktree_fetch",
+      repo_url: "github.sec.samsung.net/bigscreen-smartthings/smartthingstv",
+      detail: "git worktree add PR #614 failed: git command timed out (180s)",
+    });
+    expect(wtTimeout?.title).toContain("체크아웃 시간 초과");
+    expect(wtTimeout?.guide).toContain("백신/DRM");
+
+    const fetchTimeout = resolveDiagnosticHint({
+      kind: "failed",
+      reason: "worktree_fetch",
+      repo_url: "github.sec.samsung.net/org/repo",
+      detail: "git fetch PR #614 from origin failed: git command timed out (90s)",
+    });
+    expect(fetchTimeout?.title).toContain("Git Fetch");
+
+    const gitAuth = resolveDiagnosticHint({
+      kind: "failed",
+      reason: "worktree_fetch",
+      repo_url: "github.sec.samsung.net/org/repo",
+      detail: "fatal: could not read Username: terminal prompts disabled",
+    });
+    expect(gitAuth?.tone).toBe("error");
+    expect(gitAuth?.title).toContain("인증 실패");
+
+    const lockErr = resolveDiagnosticHint({
+      kind: "failed",
+      reason: "worktree_fetch",
+      repo_url: "github.sec.samsung.net/org/repo",
+      detail: "fatal: Unable to create '.git/index.lock': File exists.",
+    });
+    expect(lockErr?.title).toContain("index.lock");
+  });
 });

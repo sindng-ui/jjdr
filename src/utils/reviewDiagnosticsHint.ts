@@ -200,6 +200,46 @@ export function resolveDiagnosticHint(
     }
   }
 
+  if (reason === "worktree_fetch") {
+    if (low.includes("timed out") || low.includes("timeout")) {
+      if (low.includes("git fetch") || low.includes("shallow fetch")) {
+        return {
+          title: "PR Git Fetch 네트워크 시간 초과",
+          guide:
+            "원격 저장소에서 PR 커밋을 가져오는 중 네트워크/VPN 지연이 발생했습니다. 자동으로 지수 백오프 재시도합니다.",
+          tone: "warn",
+        };
+      }
+      return {
+        title: "대형 레포 임시 워크트리 체크아웃 시간 초과",
+        guide:
+          "파일 수가 많은 레포에서 체크아웃 중 Windows 백신/DRM 실시간 검사 또는 디스크 I/O 지연이 발생했습니다. 자동 재시도되며, 반복 시 백신 예외 폴더 설정을 권장합니다.",
+        tone: "warn",
+      };
+    }
+    if (
+      low.includes("authentication failed") ||
+      low.includes("terminal prompts disabled") ||
+      low.includes("could not read username") ||
+      low.includes("could not read password")
+    ) {
+      return {
+        title: "로컬 Git 원격 저장소 인증 실패",
+        guide:
+          "Git 자격증명이 만료되었거나 대화형 로그인을 요구했습니다. 터미널에서 해당 프로젝트의 `git fetch`를 1회 실행해 인증을 갱신해 주세요.",
+        tone: "error",
+      };
+    }
+    if (low.includes("index.lock") || low.includes("another git process")) {
+      return {
+        title: "로컬 Git 락 충돌 (index.lock)",
+        guide:
+          "다른 Git 작업(IDE/터미널)과 일시 충돌했습니다. 잠시 후 자동으로 재시도합니다.",
+        tone: "warn",
+      };
+    }
+  }
+
   return null;
 }
 

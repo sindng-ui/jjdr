@@ -10,8 +10,41 @@ use super::inspect::{normalize_path, run_git, run_git_with_timeout};
 /// Dedicated timeout for network `git fetch` of PR refs/commits (avoids false timeouts on
 /// large monorepos, VPN/corporate GHE bursts, or Windows Defender packfile scanning).
 pub const PR_FETCH_TIMEOUT: Duration = Duration::from_secs(90);
-/// Dedicated timeout for `git worktree add --detach` on large repositories.
-pub const PR_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(60);
+/// Dedicated timeout for `git worktree add --detach` on large corporate monorepos where
+/// Windows Defender / DRM real-time file scanning slows multi-thousand-file checkouts.
+pub const PR_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Build optimized `git worktree add --detach` argv for ephemeral auto-review checkouts:
+/// - disables background GC/maintenance
+/// - skips Git LFS smudge/process binary downloads (unneeded for code review)
+/// - enables parallel multi-core checkout (`checkout.workers=0`)
+/// - disables recursive submodule checkouts (`submodule.recurse=false`)
+pub fn build_detached_worktree_add_args<'a>(
+    target_dir: &'a str,
+    checkout_ref: &'a str,
+) -> [&'a str; 19] {
+    [
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=0",
+        "-c",
+        "filter.lfs.smudge=",
+        "-c",
+        "filter.lfs.process=",
+        "-c",
+        "filter.lfs.required=false",
+        "-c",
+        "checkout.workers=0",
+        "-c",
+        "submodule.recurse=false",
+        "worktree",
+        "add",
+        "--detach",
+        target_dir,
+        checkout_ref,
+    ]
+}
 
 /// Returns true only when a `git fetch ... pull/<N>/head` failure looks like a ref/spec error
 /// where falling back to fetching `head_sha` directly makes sense.
@@ -222,23 +255,8 @@ pub async fn create_detached_pr_worktree(
     // Prefer explicit `head_sha` when available in local git object DB to avoid FETCH_HEAD drift
     let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
 
-    if let Err(err) = run_git_with_timeout(
-        &root,
-        &[
-            "-c",
-            "gc.auto=0",
-            "-c",
-            "maintenance.auto=0",
-            "worktree",
-            "add",
-            "--detach",
-            &target_str,
-            checkout_ref,
-        ],
-        PR_WORKTREE_ADD_TIMEOUT,
-    )
-    .await
-    {
+    let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+    if let Err(err) = run_git_with_timeout(&root, &add_args, PR_WORKTREE_ADD_TIMEOUT).await {
         // Best-effort rollback of any half-created directory / `.git/worktrees` entry so
         // aborted or timed-out checkouts never linger as `(detached)` orphan worktrees.
         let _ = super::worktree::remove_worktree(
@@ -253,7 +271,7 @@ pub async fn create_detached_pr_worktree(
         if tokio::fs::try_exists(&target_dir).await.unwrap_or(false) {
             let _ = tokio::fs::remove_dir_all(&target_dir).await;
         }
-        return Err(err);
+        return Err(format!("git worktree add PR #{} failed: {}", pr_number, err));
     }
 
     Ok(target_str)
@@ -363,6 +381,44 @@ mod tests {
         assert_ne!(resolved, first);
         assert!(is_auto_review_worktree_dir(&resolved.to_string_lossy()));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn builds_fast_lfs_skip_parallel_worktree_add_args() {
+        let args = build_detached_worktree_add_args("K:/wt/pr614", "deadbeef");
+        assert!(args.contains(&"filter.lfs.smudge="));
+        assert!(args.contains(&"filter.lfs.process="));
+        assert!(args.contains(&"filter.lfs.required=false"));
+        assert!(args.contains(&"checkout.workers=0"));
+        assert!(args.contains(&"submodule.recurse=false"));
+        assert_eq!(&args[args.len() - 5..], &["worktree", "add", "--detach", "K:/wt/pr614", "deadbeef"]);
+        assert_eq!(PR_WORKTREE_ADD_TIMEOUT, Duration::from_secs(180));
+    }
+
+    #[tokio::test]
+    async fn real_git_detached_worktree_add_succeeds_with_optimized_flags() {
+        let root = std::env::temp_dir().join(format!(
+            "jjdr_prwt_real_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let repo = root.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        run_git(&repo, &["init"]).await.unwrap();
+        run_git(&repo, &["config", "user.email", "test@example.com"]).await.unwrap();
+        run_git(&repo, &["config", "user.name", "Tester"]).await.unwrap();
+        std::fs::write(repo.join("hello.txt"), "world\n").unwrap();
+        run_git(&repo, &["add", "."]).await.unwrap();
+        run_git(&repo, &["commit", "-m", "init"]).await.unwrap();
+        let sha = run_git(&repo, &["rev-parse", "HEAD"]).await.unwrap();
+        let sha = sha.trim().to_string();
+
+        let wt = create_detached_pr_worktree(&repo.to_string_lossy(), 614, &sha, "abcdef12", None)
+            .await
+            .expect("optimized detached worktree add must succeed");
+        assert!(Path::new(&wt).join("hello.txt").exists());
+
+        let _ = super::super::worktree::remove_worktree(&repo.to_string_lossy(), &wt, None, true, false).await;
         let _ = std::fs::remove_dir_all(&root);
     }
 }

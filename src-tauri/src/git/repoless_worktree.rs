@@ -8,7 +8,10 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 
 use super::inspect::{build_git_command, normalize_path, run_git};
-use super::pr_worktree::{should_try_sha_fallback, PR_FETCH_TIMEOUT, PR_WORKTREE_ADD_TIMEOUT};
+use super::pr_worktree::{
+    build_detached_worktree_add_args, should_try_sha_fallback, PR_FETCH_TIMEOUT,
+    PR_WORKTREE_ADD_TIMEOUT,
+};
 use super::worktree::{remove_dir_in_background, remove_worktree};
 use crate::team::types::split_normalized_repo;
 
@@ -361,24 +364,23 @@ pub async fn create_repoless_pr_workspace(
     }
 
     let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
-    run_git_with_ephemeral_auth(
+    let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+    if let Err(err) = run_git_with_ephemeral_auth(
         &bare_dir,
-        &[
-            "-c",
-            "gc.auto=0",
-            "-c",
-            "maintenance.auto=0",
-            "worktree",
-            "add",
-            "--detach",
-            &target_str,
-            checkout_ref,
-        ],
+        &add_args,
         PR_WORKTREE_ADD_TIMEOUT,
         &host,
         None,
     )
-    .await?;
+    .await
+    {
+        let _ = remove_worktree(&bare_str, &target_str, None, true, false).await;
+        let _ = run_git(&bare_dir, &["worktree", "prune"]).await;
+        if tokio::fs::try_exists(&target_dir).await.unwrap_or(false) {
+            let _ = tokio::fs::remove_dir_all(&target_dir).await;
+        }
+        return Err(format!("git worktree add PR #{} failed: {}", pr_number, err));
+    }
 
     Ok(RepolessWorkspaceResult {
         worktree_path: target_str,
