@@ -1,3 +1,6 @@
+> **DEPRECATED (구버전 아카이브)**: 본 문서의 초기 비전/릴레이 아이디어는 현행 GitHub/GHE ETag 폴링 + PR 본문 마커 v2 아키텍처로 전면 교체되었습니다.
+> 현행 리뷰 내부 설계 및 불변식은 **[../REVIEW_SYSTEM_INVARIANTS.md](../REVIEW_SYSTEM_INVARIANTS.md)**를 참조하세요.
+
 # jjdr 2.0 비전: 팀 협업 이벤트 기반 자율 오케스트레이션 아이디어
 
 > **작성일**: 2026-11-27  

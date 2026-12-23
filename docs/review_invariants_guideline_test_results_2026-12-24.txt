@@ -1,0 +1,46 @@
+=== JJDR Review System Invariants (2-Tier Guidelines) & check:review Verification Results ===
+Date: 2026-12-24
+
+1. npm run check:review
+   - Frontend (Vitest): 18 test files passed / 103 tests passed (0 failed, 1.55s)
+     * src/hooks/useReviewCommentNotifier.test.ts (4)
+     * src/utils/autoRerequest.test.ts (7)
+     * src/utils/autoReviewTimeout.test.ts (2)
+     * src/utils/commentFixCopy.test.ts (2)
+     * src/utils/incomingCompletedFilter.test.ts (4)
+     * src/utils/outgoingOpenPrs.test.ts (6)
+     * src/utils/prWorkingStatus.test.ts (12)
+     * src/utils/prWorktreeActions.test.ts (5)
+     * src/utils/radarAutoReview.test.ts (5)
+     * src/utils/reviewDiagnosticsHint.test.ts (6)
+     * src/utils/reviewOnlyLayout.test.ts (2)
+     * src/utils/teamReviews.test.ts (13)
+     * src/utils/teamSettings.test.ts (10)
+     * src/utils/worktreePrBadge.test.ts (7)
+     * src/utils/worktreeReviewStatus.test.ts (3)
+     * src/utils/zenChillOutgoing.test.ts (5)
+     * src/utils/zenReviews.test.ts (6)
+     * src/utils/__tests__/reviewHardening.test.ts (4)
+   - Backend (Cargo test: team::, git::pr_worktree::, git::repoless_worktree::, git::sparse_checkout::, store::team_settings::, commands::review_window::, commands::team_author_helpers::)
+     * 171 passed; 0 failed; 0 ignored (23.67s)
+   - Result: PASS
+
+2. npm run check:map
+   - APP_MAP.md: 82 lines / 10.8 KB (<= 12.0 KB, <= 120 lines)
+   - Mapped entries: 463 (checked in 32ms)
+   - Result: PASS (모든 링크·경로·커버리지·용량 기준 충족)
+
+3. npm run check:perf
+   - 6 test files passed / 47 tests passed (0 failed, 2.03s)
+   - Result: PASS
+
+4. Document Size, Link Integrity & Legacy Relay Archival Audit
+   - important/review_guardrails.md: 44 lines, 5,114 bytes (4.99 KB <= 5.5 KB), 0 broken links
+   - docs/REVIEW_SYSTEM_INVARIANTS.md: 314 lines, 43,636 bytes (42.61 KB), 0 broken links
+   - APP_MAP.md: 82 lines, 11,096 bytes (10.84 KB), 0 broken links
+   - Obsolete Relay docs moved via git mv to docs/history/:
+     * docs/history/pr_auto_review_spec_2026-11-27.md (deprecation banner prepended)
+     * docs/history/team_orchestration_ideas_2026-11-27.md (deprecation banner prepended)
+   - External references to obsolete Relay docs outside docs/history/: 0
+   - docs/team_auto_review_guide_2026-11-27.md preserved untouched (active README link)
+   - Result: PASS

@@ -8,14 +8,15 @@
 
 ## 1. 아키텍처 핵심 원칙 & 스크립트
 
-- **실행/빌드 스크립트 (`package.json`)**: `npm run tauri:dev` (개발 실행), `npm run tauri:build` (프로덕션 릴리스 + MSI/NSIS 인스톨러 번들 빌드), `npm run test` (Vitest), `npm run check:perf` (성능 계약 가드레일 UT), `npm run check:map` (APP_MAP 링크·경로·커버리지·용량 자동 검증), `npm run test:update-mock` (로컬 E2E 업데이트 Mock 서버), `npm run release:notes` (Git 기반 What's New 릴리즈 노트 생성), `npm run build` (TypeScript + Vite 빌드).
-- **성능 아키텍처 지침**: [docs/PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) 및 [important/performance_guidelines.md](important/performance_guidelines.md) — 구독 격리, 유계 메모리 상한, BG 절전(`data-jjdr-idle`), Zero-Blur, 900줄 상한, Worker `compute_delta`/`patch_previews` 분리 규칙을 UT로 강제.
-- **UI 시나리오 & 대응 규격**: [docs/UI_SCENARIOS.md](docs/UI_SCENARIOS.md) 및 [important/ui_scenarios_guidelines.md](important/ui_scenarios_guidelines.md) (필수 동기화 지침) — 연계 대응 문서: [TEST_COVERAGE_MATRIX.md](docs/TEST_COVERAGE_MATRIX.md), [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md), [FAILURE_MODES_AND_RECOVERY.md](docs/FAILURE_MODES_AND_RECOVERY.md), [STATE_AND_PERSISTENCE_SCHEMA.md](docs/STATE_AND_PERSISTENCE_SCHEMA.md).
-- **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json`을 단일 버전 소스로 사용(`tauri.conf.json`과 `src-tauri/build.rs`가 직접 참조). `master`/`main` 푸시 시 `package.json` 버전 변경을 감지(또는 수동 `workflow_dispatch`)해 테스트/빌드 → `scripts/generate-release-notes.mjs`로 직전 태그 이후 실제 커밋·`CHANGELOG.md` 기반 What's New 릴리즈 노트 자동 생성 → Windows 인스톨러(`.exe`/`.msi`)를 GitHub Release(`v<version>`)로 자동 배포.
-- **외부 `herdr-core` / `hc` 연동**: `hc connect` 프로세스의 `stdin/stdout` 위에서 공식 바이너리 Framed 프로토콜(`[channel u32 LE][kind u8][len u32 LE][payload]`)로 통신.
-- **세션 영속성**: 모든 AI CLI는 `outlive_parent: true`, `no_parent: true`, `keep: true`로 기동하며, 앱 종료 시 `hc connect`만 Detach하여 백그라운드 세션을 유지. 재실행 시 `events.subscribe` 스냅샷 + `labels` + `cwd` 경로 매칭 + `doc.get("jjdr.*")`로 자동 복원.
-- **방식 C+ (재사용 하이브리드 터미널 + 2-Stage 즉시 전환)**: 평소 관제는 DOM에 `xterm.js` 0개 + 경량 상태 카드/프리뷰로 유지하고, 드로어가 열리면 `React.lazy` 단일 `xterm.js` + WebGL 인스턴스를 유지하며 세션 전환 시 적응형 디바운스(단독 0ms/고속 55ms)·Stage 1 고속 350줄 단일 IPC detach+attach·슬롯별 독립 세대 토큰·스크롤 상단 자동 전체 히스토리 업그레이드로 <35ms 즉시 전환을 달성.
-- **논블로킹 워커 구조**: Rust Tokio 워커(프로토콜 I/O, Git 병렬 워커, 16~30ms 이벤트 배치) + Frontend Web Worker(`dashboardWorker.ts`: 정렬/그룹핑/검색/Stuck 감지/커스텀 순서) + Zustand Atomic Boolean Selector + `React.memo` + Pointer Events 기반 WebView2 호환 드래그 순서 변경 + **4-Theme Floating Canvas & Squircle Zero-Blur 디자인 시스템**.
+- **실행/빌드 스크립트 (`package.json`)**: `tauri:dev`, `tauri:build`, `test` (Vitest), `check:perf` (성능 계약), `check:map` (APP_MAP 검증), `check:review` (리뷰 회귀 게이트), `test:update-mock`, `release:notes`, `build`.
+- **성능 아키텍처 지침**: [docs/PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) · [important/performance_guidelines.md](important/performance_guidelines.md) — 구독 격리, 유계 메모리, BG 절전, Zero-Blur, 900줄 상한을 UT로 강제.
+- **리뷰 불변식 & 엣지케이스 지침**: [docs/REVIEW_SYSTEM_INVARIANTS.md](docs/REVIEW_SYSTEM_INVARIANTS.md) · [important/review_guardrails.md](important/review_guardrails.md) — 3-Way 역할, Multi-Host ID, Marker v2, Outgoing 12종 진리표, 완료 5중 게이트, Rate Limit 3-버킷, Sparse/고아 방어(`npm run check:review`).
+- **UI 시나리오 & 대응 규격**: [docs/UI_SCENARIOS.md](docs/UI_SCENARIOS.md) · [important/ui_scenarios_guidelines.md](important/ui_scenarios_guidelines.md) — 연계: [TEST_COVERAGE_MATRIX.md](docs/TEST_COVERAGE_MATRIX.md), [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md), [FAILURE_MODES_AND_RECOVERY.md](docs/FAILURE_MODES_AND_RECOVERY.md), [STATE_AND_PERSISTENCE_SCHEMA.md](docs/STATE_AND_PERSISTENCE_SCHEMA.md).
+- **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json` 단일 버전 소스(`tauri.conf.json`/`build.rs` 참조). `master`/`main` 버전 변경 시 테스트/빌드 → `scripts/generate-release-notes.mjs` What's New 생성 → Windows 인스톨러(`.exe`/`.msi`) GitHub Release 자동 배포.
+- **외부 `herdr-core` / `hc` 연동**: `hc connect` `stdin/stdout` 바이너리 Framed 프로토콜(`[channel u32 LE][kind u8][len u32 LE][payload]`).
+- **세션 영속성**: 모든 AI CLI는 `outlive_parent`/`no_parent`/`keep: true`로 기동, 앱 종료 시 Detach 유지. 재실행 시 `events.subscribe` + `labels`/`cwd` + `doc.get("jjdr.*")`로 복원.
+- **방식 C+ (재사용 하이브리드 터미널 + 2-Stage 즉시 전환)**: 평소 DOM `xterm.js` 0개 유지, 드로어 오픈 시 `React.lazy` 단일 `xterm.js`+WebGL 재사용(단독 0ms/연타 55ms 디바운스·Stage 1 350줄 단일 IPC·스크롤 상단 Stage 2 업그레이드).
+- **논블로킹 워커 구조**: Rust Tokio 워커(16~30ms 이벤트 배치) + Web Worker(`dashboardWorker.ts`) + Zustand Atomic Selector + `React.memo` + Pointer 드래그 + **Zero-Blur 디자인 시스템**.
 
 ---
 

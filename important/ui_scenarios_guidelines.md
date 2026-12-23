@@ -26,3 +26,4 @@
 - [ ] **코드·인터페이스**: [APP_MAP.md](../APP_MAP.md) / `docs/app_map/*.md` 업데이트 + `npm run check:map` PASS
 - [ ] **사용자 시나리오·대응 규격**: `docs/UI_SCENARIOS.md` + 해당 대응 문서 업데이트
 - [ ] **성능 가드레일**: 성능 규칙 추가/변경 시 [important/performance_guidelines.md](performance_guidelines.md) 동기화 + `npm run check:perf` PASS
+- [ ] **리뷰 도메인 불변식**: 리뷰 내부 로직·엣지케이스 변경 시 [docs/REVIEW_SYSTEM_INVARIANTS.md](../docs/REVIEW_SYSTEM_INVARIANTS.md) / [important/review_guardrails.md](review_guardrails.md) 동기화 + `npm run check:review` PASS

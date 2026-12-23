@@ -1,3 +1,6 @@
+> **DEPRECATED (구버전 아카이브)**: 본 문서의 `jjdr-relay` WebSocket + SQLite 아키텍처는 폐기되었으며, 현행 GitHub/GHE ETag 폴링 + PR 본문 마커 v2 아키텍처로 전면 교체되었습니다.
+> 현행 리뷰 내부 설계 및 불변식은 **[../REVIEW_SYSTEM_INVARIANTS.md](../REVIEW_SYSTEM_INVARIANTS.md)**를 참조하세요.
+
 # jjdr 팀 자동 PR 리뷰 스펙 (PR Auto-Review Orchestration)
 
 > **작성일**: 2026-11-27  
