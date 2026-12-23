@@ -530,6 +530,7 @@ async fn idea_1_preflight_enriches_github_test_result() {
         server_clock_skew_secs: None,
         cli_checks: Vec::new(),
         repoless_cache_origin_issues: 0,
+        authenticated_hosts: Vec::new(),
     };
 
     enrich_github_test_with_preflight(&mut res, &team, Some("claude"), &api, &root).await;

@@ -1,10 +1,12 @@
 import React from "react";
-import { AlertTriangle, CheckCircle2, Clock, Terminal, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Server, Terminal, XCircle } from "lucide-react";
 import type { GithubTestResult } from "../../types/domain";
 
 interface GithubPreflightResultBoxProps {
   result: GithubTestResult;
   suggestedHost?: string;
+  currentHostOverride?: string;
+  onSelectHost?: (host: string) => void;
   compact?: boolean;
 }
 
@@ -34,6 +36,8 @@ export const GithubPreflightResultBox = React.memo(
   function GithubPreflightResultBox({
     result,
     suggestedHost,
+    currentHostOverride,
+    onSelectHost,
     compact = false,
   }: GithubPreflightResultBoxProps) {
     const skewSecs = result.server_clock_skew_secs ?? null;
@@ -41,6 +45,9 @@ export const GithubPreflightResultBox = React.memo(
     const cliChecks = result.cli_checks ?? [];
     const missingCliCount = cliChecks.filter((c) => !c.available).length;
     const originIssues = result.repoless_cache_origin_issues ?? 0;
+    const authHosts = result.authenticated_hosts ?? [];
+    const hasMultiHosts = authHosts.length >= 2;
+    const normalizedOverride = currentHostOverride?.trim().toLowerCase() ?? "";
 
     return (
       <div
@@ -71,12 +78,78 @@ export const GithubPreflightResultBox = React.memo(
           </div>
         )}
 
-        {/* Pre-flight: Clock Skew + 3-Tier CLI Availability + Zero-Project Cache Health */}
-        {(skewSecs !== null || cliChecks.length > 0 || originIssues > 0) && (
+        {/* Pre-flight: Multi-Host Detection + Clock Skew + 3-Tier CLI Availability + Zero-Project Cache Health */}
+        {(hasMultiHosts || skewSecs !== null || cliChecks.length > 0 || originIssues > 0) && (
           <div
             className="pt-1.5 space-y-1.5 font-sans"
             style={{ borderTop: "1px solid var(--divider)" }}
           >
+            {hasMultiHosts && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Server className="w-3 h-3 shrink-0" />
+                    감지된 gh 호스트({authHosts.length}):
+                  </span>
+                  {authHosts.map((host) => {
+                    const isCurrent =
+                      result.api_host?.toLowerCase() === host.toLowerCase();
+                    const isOverridden =
+                      normalizedOverride === host.toLowerCase();
+                    return onSelectHost ? (
+                      <button
+                        key={host}
+                        type="button"
+                        onClick={() => onSelectHost(host)}
+                        title={`클릭하여 대표 GitHub Host를 ${host}로 지정`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono-code font-semibold cursor-pointer"
+                        style={
+                          isCurrent || isOverridden
+                            ? {
+                                background: "var(--card-bg)",
+                                border: "1px solid var(--accent-border)",
+                                color: "var(--accent)",
+                              }
+                            : {
+                                background: "var(--card-bg)",
+                                border: "1px solid var(--divider)",
+                                color: "var(--text-secondary)",
+                              }
+                        }
+                      >
+                        <span>{host}</span>
+                        {isCurrent && <span>(연결됨)</span>}
+                      </button>
+                    ) : (
+                      <span
+                        key={host}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono-code font-semibold"
+                        style={{
+                          background: "var(--card-bg)",
+                          border: "1px solid var(--divider)",
+                          color: isCurrent
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        {host}
+                      </span>
+                    );
+                  })}
+                </div>
+                <div
+                  className="text-[10px] leading-snug"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {normalizedOverride
+                    ? "대표 Host가 수동 고정되었습니다. 등록된 로컬 프로젝트 레포는 각 레포의 호스트별로 양쪽 모두 자동 리뷰됩니다."
+                    : "호스트가 2개 이상 로그인되어 있습니다. 다른 호스트를 기본으로 쓰려면 위 호스트 칩을 클릭 후 저장하세요. (등록된 프로젝트는 양쪽 호스트 모두 동시 리뷰됩니다)"}
+                </div>
+              </div>
+            )}
             {skewSecs !== null && (
               <div
                 className="flex items-center gap-1.5 text-[10.5px]"

@@ -252,6 +252,20 @@ impl GithubApiClient {
         .await
     }
 
+    /// Fetch authenticated GitHub / GHE user login via in-process `reqwest` `GET /user`
+    /// (same token cache, TLS, and 30s timeout path as `test_connection`).
+    pub async fn fetch_authenticated_user_login(&self, host: &str) -> Result<String, String> {
+        let base = api_base_url_for_host(host);
+        let url = format!("{}/user", base);
+        match self.get_json_with_etag::<GhRestUser>(host, &url, false).await? {
+            EtagFetch::Modified(user) => normalize_github_id(&user.login)
+                .ok_or_else(|| format!("invalid login from {}/user: '{}'", host, user.login)),
+            EtagFetch::NotModified => {
+                Err(format!("unexpected 304 response from {}/user", host))
+            }
+        }
+    }
+
     /// 1-click connection diagnostic from Settings modal: checks token + `/user` + rate limit.
     pub async fn test_connection(
         &self,
@@ -276,6 +290,7 @@ impl GithubApiClient {
                     server_clock_skew_secs: None,
                     cli_checks: Vec::new(),
                     repoless_cache_origin_issues: 0,
+                    authenticated_hosts: Vec::new(),
                 }
             }
             Ok(EtagFetch::NotModified) => {
@@ -291,6 +306,7 @@ impl GithubApiClient {
                     server_clock_skew_secs: None,
                     cli_checks: Vec::new(),
                     repoless_cache_origin_issues: 0,
+                    authenticated_hosts: Vec::new(),
                 }
             }
             Err(err) => GithubTestResult {
@@ -304,6 +320,7 @@ impl GithubApiClient {
                 server_clock_skew_secs: None,
                 cli_checks: Vec::new(),
                 repoless_cache_origin_issues: 0,
+                authenticated_hosts: Vec::new(),
             },
         }
     }

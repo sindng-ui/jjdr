@@ -73,6 +73,13 @@ export const ReviewOnlyConnectionTab = React.memo(
       void loadCacheStats();
     }, [loadCacheStats]);
 
+    const handleSelectPreflightHost = useCallback(
+      (host: string) => {
+        onPatchTeam({ github_host_override: host });
+      },
+      [onPatchTeam]
+    );
+
     const handleTest = async () => {
       setTesting(true);
       setTestResult(null);
@@ -309,6 +316,8 @@ export const ReviewOnlyConnectionTab = React.memo(
             <GithubPreflightResultBox
               result={testResult}
               suggestedHost={team.github_host_override.trim() || undefined}
+              currentHostOverride={team.github_host_override}
+              onSelectHost={handleSelectPreflightHost}
               compact
             />
           )}

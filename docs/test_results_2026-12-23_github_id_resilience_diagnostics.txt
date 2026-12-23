@@ -1,0 +1,47 @@
+=== JJDR v0.8.13 GitHub ID Resilience, Multi-Host Fallback & Diagnostics UX Final Test Results (2026-12-23) ===
+
+0. Final-Check 4-Dimension Audit Fixes Applied
+   - Re-render: Split `ReviewDiagnosticsLiveSummary.tsx` (211 lines) out of `ZenReviewDiagnosticsPanel.tsx` (593 -> 421 lines) and subscribed to primitive `watchedReposSig` via `useShallow`, eliminating 60s poll re-renders when `watched_repos` contents are unchanged; `handleCopyDiagnostics` reads latest state via `useAppStore.getState()`.
+   - CPU / I/O: Eliminated duplicate `gh auth status` subprocess discovery in `identity_probe.rs` (single pass + 0ms `hosts.yml` read on explicit override failure); skipped redundant pre-flight `/user` HTTP call in `test_github_connection_with_host` when `scanned.is_empty()`.
+   - Regression / Multi-host Edge Case: Persisted `resolved_fallback_host` on `GithubReviewPoller` (cleared on host/ID settings reset) so `probe_rate_limit_free` and `discover_active_pr_repos` automatically target the recovered live host after primary-host fallback.
+
+1. Full Backend Rust Unit Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (347 passed, 0 failed, 0 ignored; 0 compiler warnings)
+   - Newly added tests in `src-tauri/src/team/identity_probe.rs` (6 tests):
+     * builds_multi_host_fallback_candidates_only_when_override_absent ... ok
+     * primary_host_succeeds_without_fallback ... ok
+     * falls_back_to_second_authenticated_host_when_primary_fails ... ok
+     * skips_cli_fallback_on_rate_limit_or_401_only ... ok
+     * formats_diagnostic_failure_detail_with_invalid_id_and_hosts_within_240_chars ... ok
+     * records_fallback_and_recovery_events_into_diagnostic_log ... ok
+
+2. Frontend Vitest Unit Tests (`npm run test`)
+   - Result: PASS (87 test files, 450 tests passed, 0 failed)
+   - Newly added tests in `src/utils/reviewDiagnosticsHint.test.ts` (5 tests):
+     * extracts deduplicated watched hosts preserving first-seen order
+     * explains multi-host timeout on github_id_detect_failed clearly
+     * distinguishes invalid email-style id_override, missing gh login, IP 60/h rate limit, and auth 401
+     * explains host fallback and recovery events cleanly
+     * derives live error hint and formats token-free clipboard diagnostics bundle
+
+3. Performance & Architecture Guardrails (`npm run check:perf`)
+   - Result: PASS (6 test files, 47 tests passed)
+   - Verified Zero-Blur, strict 900-line ceiling across all Rust/TS files, subscription isolation (`useShallow`), and idle animation pausing.
+   - Final line count check (all <= 900; new FE components <= 500):
+     * src-tauri/src/team/identity.rs: 433 lines
+     * src-tauri/src/team/identity_probe.rs: 419 lines
+     * src-tauri/src/team/github_api.rs: 831 lines
+     * src-tauri/src/team/github_api_mutations.rs: 345 lines
+     * src-tauri/src/team/poller.rs: 896 lines
+     * src-tauri/src/team/poller_reconcile.rs: 888 lines
+     * src-tauri/src/team/preflight.rs: 146 lines
+     * src/utils/reviewDiagnosticsHint.ts: 263 lines
+     * src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx: 421 lines
+     * src/components/zen/settings/ReviewDiagnosticsLiveSummary.tsx: 211 lines
+     * src/components/team/GithubPreflightResultBox.tsx: 237 lines
+
+4. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS (all paths, coverage, and <= 30 KB limits satisfied)
+
+5. Production Build (`npm run build`: `tsc && vite build`, package.json v0.8.13)
+   - Result: PASS (0 TypeScript errors, built cleanly in 22.80s)

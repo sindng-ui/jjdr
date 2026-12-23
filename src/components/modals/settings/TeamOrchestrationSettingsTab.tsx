@@ -64,6 +64,13 @@ export const TeamOrchestrationSettingsTab = React.memo(
       [onChangeDraft]
     );
 
+    const handleSelectPreflightHost = useCallback(
+      (host: string) => {
+        patchTeam({ github_host_override: host });
+      },
+      [patchTeam]
+    );
+
     const handleTestGithub = async () => {
       setTesting(true);
       setTestResult(null);
@@ -414,6 +421,8 @@ export const TeamOrchestrationSettingsTab = React.memo(
             <GithubPreflightResultBox
               result={testResult}
               suggestedHost={suggestedHost}
+              currentHostOverride={team.github_host_override}
+              onSelectHost={handleSelectPreflightHost}
             />
           )}
         </div>

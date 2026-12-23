@@ -22,7 +22,10 @@ use crate::team::baseline::BASELINE_CLOCK_SKEW_GRACE_MS;
 use crate::team::github_api::parse_rfc3339_ms;
 #[cfg(not(test))]
 use crate::team::github_api::{EtagFetch, GhRestIssueComment, GhRestPull, GhRestReview};
-use crate::team::identity::{detect_github_id_via_gh_with_host, resolve_preferred_github_host};
+use crate::team::identity::resolve_preferred_github_host;
+use crate::team::identity_probe::{
+    probe_github_identity_with_fallback, record_identity_resolution_diagnostics,
+};
 #[cfg(not(test))]
 use crate::team::marker::parse_jjdr_review_marker;
 use crate::team::marker::JjdrReviewMarker;
@@ -189,6 +192,7 @@ impl GithubReviewPoller {
     /// `github_host_override` or `github_id_override` so polling immediately targets the new host/ID.
     pub async fn reset_identity_and_discovery_caches(&self, override_id: Option<&str>) {
         *self.detected_github_id.write().await = None;
+        *self.resolved_fallback_host.write().await = None;
         {
             let mut snap = self.snapshot.write().await;
             snap.github_id = override_id.and_then(normalize_github_id);
@@ -300,7 +304,11 @@ impl GithubReviewPoller {
             }
         }
 
-        let detected = detect_github_id_via_gh_with_host(&local_repos, effective_host).await?;
+        let resolved =
+            probe_github_identity_with_fallback(&self.api, &local_repos, effective_host, "")
+                .await?;
+        record_identity_resolution_diagnostics(&self.diagnostics, &resolved, false);
+        let detected = resolved.github_id;
         let mut repos = urls_from_scanned_remotes_with_forks(&scanned, Some(&detected)).await;
         for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &pref_host) {
             if !repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
@@ -329,9 +337,20 @@ impl GithubReviewPoller {
         }
         let host = (!team.github_host_override.trim().is_empty())
             .then_some(team.github_host_override.as_str());
-        let detected = detect_github_id_via_gh_with_host(repos, host).await?;
-        *self.detected_github_id.write().await = Some(detected.clone());
-        Ok(detected)
+        let resolved = probe_github_identity_with_fallback(
+            &self.api,
+            repos,
+            host,
+            &team.github_id_override,
+        )
+        .await?;
+        let was_error = self.snapshot.read().await.state == "error";
+        *self.detected_github_id.write().await = Some(resolved.github_id.clone());
+        if resolved.fallback.is_some() {
+            *self.resolved_fallback_host.write().await = Some(resolved.resolved_host.clone());
+        }
+        record_identity_resolution_diagnostics(&self.diagnostics, &resolved, was_error);
+        Ok(resolved.github_id)
     }
 
     pub async fn test_github_connection(&self, store: &PersistenceStore) -> GithubTestResult {
@@ -359,8 +378,11 @@ impl GithubReviewPoller {
             Some(manual)
         } else if let Some(cached) = self.detected_github_id.read().await.clone() {
             Some(cached)
+        } else if scanned.is_empty() {
+            None
         } else {
-            detect_github_id_via_gh_with_host(&local_repos, effective_host)
+            self.api
+                .fetch_authenticated_user_login(&seed_host)
                 .await
                 .ok()
         };

@@ -209,6 +209,14 @@ fn read_gh_hosts_from_config_files() -> Vec<String> {
     hosts
 }
 
+pub fn read_authenticated_gh_hosts_fast() -> Vec<String> {
+    read_gh_hosts_from_config_files()
+}
+
+pub async fn discover_authenticated_gh_hosts_all() -> Vec<String> {
+    discover_authenticated_gh_hosts().await
+}
+
 async fn discover_authenticated_gh_hosts() -> Vec<String> {
     let from_files = read_gh_hosts_from_config_files();
     if !from_files.is_empty() {
@@ -218,13 +226,15 @@ async fn discover_authenticated_gh_hosts() -> Vec<String> {
     // Fallback when gh stores auth state outside standard hosts.yml locations.
     let mut cmd = Command::new("gh");
     cmd.kill_on_drop(true);
+    cmd.env("GH_PROMPT_DISABLED", "1");
+    cmd.stdin(std::process::Stdio::null());
     cmd.args(["auth", "status"]);
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(4), cmd.output()).await
+    let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(6), cmd.output()).await
     else {
         return Vec::new();
     };
@@ -373,9 +383,15 @@ pub async fn detect_github_id_via_gh_with_host(
     run_gh_whoami(Some(&preferred_host)).await
 }
 
+pub(crate) async fn run_gh_whoami_for_host(gh_host: Option<&str>) -> Result<String, String> {
+    run_gh_whoami(gh_host).await
+}
+
 async fn run_gh_whoami(gh_host: Option<&str>) -> Result<String, String> {
     let mut cmd = Command::new("gh");
     cmd.kill_on_drop(true);
+    cmd.env("GH_PROMPT_DISABLED", "1");
+    cmd.stdin(std::process::Stdio::null());
     cmd.args(["api", "user", "--jq", ".login"]);
     if let Some(host) = gh_host {
         cmd.env("GH_HOST", host);
@@ -385,9 +401,12 @@ async fn run_gh_whoami(gh_host: Option<&str>) -> Result<String, String> {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    let output = tokio::time::timeout(std::time::Duration::from_secs(6), cmd.output())
+    let output = tokio::time::timeout(std::time::Duration::from_secs(12), cmd.output())
         .await
-        .map_err(|_| "gh api user timed out (6s)".to_string())?
+        .map_err(|_| match gh_host {
+            Some(h) => format!("gh api user timed out (12s) [host={}]", h),
+            None => "gh api user timed out (12s)".to_string(),
+        })?
         .map_err(|e| format!("failed to run gh CLI: {}", e))?;
 
     if !output.status.success() {
@@ -398,7 +417,10 @@ async fn run_gh_whoami(gh_host: Option<&str>) -> Result<String, String> {
                 None => "gh CLI returned non-zero status (run `gh auth login`)".to_string(),
             }
         } else {
-            stderr
+            match gh_host {
+                Some(h) if !stderr.contains(h) => format!("{} [host={}]", stderr, h),
+                _ => stderr,
+            }
         });
     }
 

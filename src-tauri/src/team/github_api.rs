@@ -793,15 +793,17 @@ pub(crate) fn apply_rate_limit_probe_snapshot(
 async fn fetch_gh_auth_token(host: &str) -> Result<String, String> {
     let mut cmd = Command::new("gh");
     cmd.kill_on_drop(true);
+    cmd.env("GH_PROMPT_DISABLED", "1");
+    cmd.stdin(std::process::Stdio::null());
     cmd.args(["auth", "token", "--hostname", host]);
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    let output = tokio::time::timeout(Duration::from_secs(6), cmd.output())
+    let output = tokio::time::timeout(Duration::from_secs(12), cmd.output())
         .await
-        .map_err(|_| format!("`gh auth token --hostname {}` timed out (6s)", host))?
+        .map_err(|_| format!("`gh auth token --hostname {}` timed out (12s)", host))?
         .map_err(|e| format!("failed to run gh CLI: {}", e))?;
 
     if !output.status.success() {

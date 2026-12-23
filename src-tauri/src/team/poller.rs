@@ -81,6 +81,7 @@ pub struct GithubReviewPoller {
     pub(crate) diagnostics: Arc<TeamDiagnosticLog>,
     pub(crate) snapshot: RwLock<TeamStatusSnapshot>,
     pub(crate) detected_github_id: Arc<RwLock<Option<String>>>,
+    pub(crate) resolved_fallback_host: RwLock<Option<String>>,
     /// Per-repo latest open pulls snapshot cached in memory so `304 Not Modified` preserves state.
     #[allow(dead_code)]
     pub(crate) pulls_by_repo: Arc<RwLock<HashMap<String, Vec<GhRestPull>>>>,
@@ -157,6 +158,7 @@ impl GithubReviewPoller {
                 last_error: None,
             }),
             detected_github_id: Arc::new(RwLock::new(None)),
+            resolved_fallback_host: RwLock::new(None),
             pulls_by_repo: Arc::new(RwLock::new(HashMap::new())),
             reviews_cache: Arc::new(RwLock::new(PrReviewCache::new())),
             issue_comments_cache: Arc::new(RwLock::new(PrIssueCommentCache::with_capacity(128))),
@@ -409,7 +411,7 @@ impl GithubReviewPoller {
         let mut local_repos = urls_from_scanned_remotes(&scanned);
         let host_override_opt = (!team.github_host_override.trim().is_empty())
             .then_some(team.github_host_override.as_str());
-        let preferred_host = resolve_preferred_github_host(host_override_opt, &local_repos).await;
+        let mut preferred_host = resolve_preferred_github_host(host_override_opt, &local_repos).await;
         for explicit in normalize_watched_repo_entries(&team.watched_repo_urls, &preferred_host) {
             if !local_repos.iter().any(|r| r.eq_ignore_ascii_case(&explicit)) {
                 local_repos.push(explicit);
@@ -436,10 +438,18 @@ impl GithubReviewPoller {
                     Some(format!("GitHub ID detection failed: {}", err)),
                 )
                 .await;
+                if crate::team::rate_limit::is_rate_limit_error_text(&err) {
+                    return base_interval.max(120);
+                }
                 return base_interval;
             }
         };
 
+        if host_override_opt.is_none() {
+            if let Some(fb_host) = self.resolved_fallback_host.read().await.clone() {
+                preferred_host = fb_host;
+            }
+        }
         // Free (0-quota) probe of both REST `core` and `graphql` remaining budgets (5m cooldown).
         self.api.probe_rate_limit_free(&preferred_host).await;
 

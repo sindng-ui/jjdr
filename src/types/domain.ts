@@ -272,6 +272,7 @@ export interface GithubTestResult {
   server_clock_skew_secs?: number | null;
   cli_checks?: CliPreflightCheck[];
   repoless_cache_origin_issues?: number;
+  authenticated_hosts?: string[];
 }
 
 export type AutoReviewJobPhase =

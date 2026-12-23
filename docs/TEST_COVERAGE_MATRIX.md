@@ -46,7 +46,7 @@
 | `S6-3` | Incoming 자동 리뷰 오케스트레이션 | `teamSettings.test.ts`, `teamReviews.test.ts`, `__tests__/reviewHardening.test.ts` | `git::pr_worktree::tests`, `team::{auto_ack,orchestrator,monitor,retry,rate_limit,pr_context,stuck_guard,reject,report_archive,jobs,dismissed,completion,comment_footer,preflight,review_regression_tests}::tests` | — | **Full** | REST/GraphQL 격리·`fetch_pr_reviews_uncached_strict` 완료 검증·10분 자동 확인(`auto_ack`)·검증 base-diff 로컬 컨텍스트(`gh` 폴백 허용)·ETag 검증 베이스라인·403/429 리셋 인지 재시도(기존 터미널 정리)·PENDING 드래프트 Nudge |
 | `S6-4` | 수동 요청 & Track B 감지 바 | — | `team::author::tests` | — | **Full** | PR Push 후 1회성 바 노출 & 중복 차단 |
 | `S6-5` | 리뷰어 선택 & 3-Tier 피커 모달 | `teamSettings.test.ts` | `team::reviewers::tests` | — | **Full** | 리뷰어별 모델 등급 지정 후 마커 v2 전송 |
-| `S6-6` | 풀-폭 팀 리뷰 세부 설정 | `teamSettings.test.ts` | — | — | **Partial** | 프롬프트/모델/감시 레포 저장 & `Esc` 복귀 |
+| `S6-6` | 풀-폭 팀 리뷰 세부 설정 & 진단 | `teamSettings.test.ts`, `reviewDiagnosticsHint.test.ts` | `identity_probe.rs` (6), `identity_tests.rs` | `performanceContracts.test.ts` | **Good** | 프롬프트/모델/감시 레포 저장·`Esc` 복귀, 진단 실시간 요약·`Copy Diagnostics`·멀티 호스트 원클릭 선택 |
 | `S6-7` | 최상위 리뷰/타임아웃 알림 모달 | `useReviewCommentNotifier.test.ts`, `autoReviewTimeout.test.ts` | — | — | **Full** | `z-[100]`/`z-[105]` 노출·`수신 전용` 0-cost 차단 및 복귀 시 조용한 재베이스라인·워크트리 수정 전송 |
 | `S7-1` | Command Palette | `modalGuard.test.ts` | — | — | **Partial** | `Ctrl+K` 열기/실행/ESC |
 | `S7-2` | Quick File Search (`Ctrl+P`) | — | `store::file_index` | — | **Partial** | 대형 레포 Fuzzy/Glob 검색 속도 |

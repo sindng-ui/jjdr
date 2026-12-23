@@ -7,6 +7,7 @@ use tokio::process::Command;
 use crate::git::repoless_worktree::count_repoless_repos_missing_origin;
 use crate::store::team_settings::{ReviewModelTier, TeamOrchestrationSettings};
 use crate::team::github_api::GithubApiClient;
+use crate::team::identity::read_authenticated_gh_hosts_fast;
 use crate::team::types::{CliPreflightCheck, GithubTestResult};
 
 /// Extract the executable command token from a configured agent string (e.g. `"claude --foo"` -> `"claude"`).
@@ -134,6 +135,8 @@ pub async fn enrich_github_test_with_preflight(
             }
         })
         .collect();
+
+    res.authenticated_hosts = read_authenticated_gh_hosts_fast();
 
     let dir_owned = local_dir.to_path_buf();
     res.repoless_cache_origin_issues =

@@ -315,6 +315,9 @@ pub struct GithubTestResult {
     /// Count of managed Zero-Project bare repo caches missing an `origin` remote.
     #[serde(default)]
     pub repoless_cache_origin_issues: usize,
+    /// Authenticated GitHub / GHE hostnames discovered from local `gh` config (`hosts.yml`).
+    #[serde(default)]
+    pub authenticated_hosts: Vec<String>,
 }
 
 #[cfg(test)]

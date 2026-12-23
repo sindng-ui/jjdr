@@ -13,6 +13,7 @@ pub mod github_api;
 pub mod github_api_mutations;
 pub mod github_api_types;
 pub mod identity;
+pub mod identity_probe;
 pub mod jobs;
 pub mod launcher;
 pub mod lifecycle;

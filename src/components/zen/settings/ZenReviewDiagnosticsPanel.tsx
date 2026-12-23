@@ -1,11 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, RefreshCw, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, Check, Copy, RefreshCw, Trash2 } from "lucide-react";
 import type { TeamDiagnosticEvent } from "../../../types/domain";
 import {
   clearTeamDiagnostics,
   getTeamDiagnostics,
 } from "../../../services/tauriBridge";
+import { useAppStore } from "../../../store/useAppStore";
 import { formatElapsed } from "../../../utils/format";
+import {
+  formatDiagnosticsClipboardText,
+  resolveDiagnosticHint,
+  type DiagnosticHintTone,
+} from "../../../utils/reviewDiagnosticsHint";
+import { ReviewDiagnosticsLiveSummary } from "./ReviewDiagnosticsLiveSummary";
 
 const KIND_META: Record<
   string,
@@ -91,6 +98,32 @@ const KIND_META: Record<
   },
 };
 
+const HINT_TONE_STYLE: Record<
+  DiagnosticHintTone,
+  { bg: string; fg: string; border: string }
+> = {
+  error: {
+    bg: "var(--action-soft)",
+    fg: "var(--action-fg)",
+    border: "var(--action-border)",
+  },
+  warn: {
+    bg: "var(--warn-soft)",
+    fg: "var(--warn-fg)",
+    border: "var(--warn-border)",
+  },
+  ok: {
+    bg: "var(--ready-soft)",
+    fg: "var(--ready-fg)",
+    border: "var(--ready-border)",
+  },
+  info: {
+    bg: "var(--pill-bg)",
+    fg: "var(--text-secondary)",
+    border: "var(--pill-border)",
+  },
+};
+
 const FILTER_OPTIONS = [
   { id: "all", label: "All" },
   { id: "retry_scheduled", label: "Auto Retry" },
@@ -111,6 +144,8 @@ export const ZenReviewDiagnosticsPanel = React.memo(
     const [events, setEvents] = useState<TeamDiagnosticEvent[]>([]);
     const [loading, setLoading] = useState(false);
     const [filterKind, setFilterKind] = useState<string>("all");
+    const [copied, setCopied] = useState(false);
+    const copyTimerRef = useRef<number | null>(null);
 
     const loadDiagnostics = useCallback(async () => {
       setLoading(true);
@@ -127,21 +162,65 @@ export const ZenReviewDiagnosticsPanel = React.memo(
     // Fetch ONLY while Diagnostics panel is mounted (zero background IPC / CPU otherwise)
     useEffect(() => {
       void loadDiagnostics();
+      return () => {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+      };
     }, [loadDiagnostics]);
 
-    const handleClear = async () => {
+    const handleClear = useCallback(async () => {
       try {
         await clearTeamDiagnostics();
         setEvents([]);
       } catch {
         // ignore
       }
-    };
+    }, []);
+
+    const handleCopyDiagnostics = useCallback(async () => {
+      const store = useAppStore.getState();
+      const snap = store.teamSnapshot;
+      const team = store.settings.team;
+      const payload = formatDiagnosticsClipboardText(
+        {
+          enabled: team?.enabled ?? false,
+          state: snap?.state ?? null,
+          githubId: snap?.github_id ?? null,
+          hostOverride: team?.github_host_override ?? "",
+          idOverride: team?.github_id_override ?? "",
+          watchedRepos: snap?.watched_repos ?? [],
+          rateLimitRemaining: snap?.rate_limit_remaining ?? null,
+          etagHits: snap?.etag_hit_count ?? 0,
+          lastError: snap?.last_error ?? null,
+        },
+        events
+      );
+      try {
+        await navigator.clipboard.writeText(payload);
+        setCopied(true);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 1800);
+      } catch {
+        // Clipboard unavailable in restricted environment
+      }
+    }, [events]);
 
     const filteredEvents = useMemo(() => {
       if (filterKind === "all") return events;
       return events.filter((ev) => ev.kind === filterKind);
     }, [events, filterKind]);
+
+    const hasFailedEvents = useMemo(
+      () => events.some((ev) => ev.kind === "failed"),
+      [events]
+    );
 
     return (
       <div
@@ -177,6 +256,22 @@ export const ZenReviewDiagnosticsPanel = React.memo(
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => void handleCopyDiagnostics()}
+              title="현재 연결 요약과 최근 진단 로그를 클립보드에 복사합니다"
+              className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+              style={{
+                color: copied ? "var(--ready-fg)" : "var(--text-secondary)",
+              }}
+            >
+              {copied ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copied ? "Copied!" : "Copy Diagnostics"}</span>
+            </button>
+            <button
+              type="button"
               disabled={loading}
               onClick={() => void loadDiagnostics()}
               className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-40"
@@ -199,6 +294,9 @@ export const ZenReviewDiagnosticsPanel = React.memo(
             </button>
           </div>
         </div>
+
+        {/* Isolated Live Connection & Multi-Host Summary Card */}
+        <ReviewDiagnosticsLiveSummary hasFailedEvents={hasFailedEvents} />
 
         {/* Kind Filter Chips */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -242,6 +340,8 @@ export const ZenReviewDiagnosticsPanel = React.memo(
             filteredEvents.map((ev, idx) => {
               const meta = KIND_META[ev.kind] ?? KIND_META.skipped;
               const repoShort = ev.repo_url.split("/").pop() ?? ev.repo_url;
+              const hint = resolveDiagnosticHint(ev);
+              const hintStyle = hint ? HINT_TONE_STYLE[hint.tone] : null;
               return (
                 <div
                   key={`${ev.ts_ms}-${ev.pr_number}-${ev.reason}-${idx}`}
@@ -251,7 +351,7 @@ export const ZenReviewDiagnosticsPanel = React.memo(
                     border: "1px solid var(--input-border)",
                   }}
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span
                         className="text-[11px] font-mono-code font-bold px-2 py-0.5 rounded-full"
@@ -288,6 +388,19 @@ export const ZenReviewDiagnosticsPanel = React.memo(
                         style={{ color: "var(--text-secondary)" }}
                       >
                         {ev.detail}
+                      </div>
+                    )}
+                    {hint && hintStyle && (
+                      <div
+                        className="rounded-lg px-2.5 py-1.5 text-[11px] leading-relaxed"
+                        style={{
+                          background: hintStyle.bg,
+                          border: `1px solid ${hintStyle.border}`,
+                          color: hintStyle.fg,
+                        }}
+                      >
+                        <span className="font-bold mr-1.5">{hint.title}:</span>
+                        <span>{hint.guide}</span>
                       </div>
                     )}
                   </div>
