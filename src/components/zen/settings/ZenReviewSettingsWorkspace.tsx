@@ -55,6 +55,8 @@ function extractDetailFields(team: TeamOrchestrationSettings) {
     reject_allowed_authors: team.reject_allowed_authors,
     reject_blocked_authors: team.reject_blocked_authors,
     reject_max_queue_size: team.reject_max_queue_size,
+    auto_sparse_skip_large_dirs: team.auto_sparse_skip_large_dirs,
+    worktree_sparse_exclude_paths: team.worktree_sparse_exclude_paths,
   };
 }
 
@@ -279,6 +281,8 @@ export const ZenReviewSettingsWorkspace = React.memo(
               rejectBlockedAuthors={draft.reject_blocked_authors}
               rejectDisabledProjectIds={draft.reject_disabled_project_ids}
               rejectMaxQueueSize={draft.reject_max_queue_size}
+              autoSparseSkipLargeDirs={draft.auto_sparse_skip_large_dirs}
+              worktreeSparseExcludePaths={draft.worktree_sparse_exclude_paths}
               projects={projects}
               resetNonce={resetNonce}
               onPatchTeam={patchTeam}

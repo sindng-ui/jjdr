@@ -19,10 +19,16 @@ use crate::commands::terminals::call_terminal_run_safe;
 #[cfg(not(test))]
 use crate::git::inspect::run_git;
 #[cfg(not(test))]
-use crate::git::repoless_worktree::{create_repoless_pr_workspace, remove_repoless_workspace};
+use crate::git::pr_worktree::create_detached_pr_worktree_with_sparse;
+#[cfg(not(test))]
+use crate::git::repoless_worktree::{
+    create_repoless_pr_workspace_with_sparse, remove_repoless_workspace,
+};
+#[cfg(not(test))]
+use crate::git::sparse_checkout::{build_sparse_checkout_prompt_notice, WorktreeSparseOptions};
 #[cfg(not(test))]
 use crate::git::worktree::{
-    create_detached_pr_worktree, ensure_pr_base_ref_best_effort, normalize_path, remove_worktree,
+    ensure_pr_base_ref_best_effort, normalize_path, remove_worktree,
 };
 #[cfg(not(test))]
 use crate::store::projects::WorktreeCardMeta;
@@ -134,29 +140,24 @@ impl AutoReviewOrchestrator {
             }
             _ => None,
         };
-        let (wt_path, is_git_checkout, created_new_wt) = if let Some((reused_wt, reused_git)) =
-            existing_valid_wt
-        {
-            (reused_wt, reused_git, false)
-        } else {
-            match self.create_worktree_for_job(app, &mut job, &team).await {
-                Ok((wt, is_git)) => (wt, is_git, true),
-                Err(err) if err == ABORTED_DURING_LAUNCH_SENTINEL => {
-                    info!(
-                        "Aborted launch for PR #{} ({}) after worktree step: job was cancelled/superseded",
-                        job.pr_number, job.request_id
-                    );
-                    self.sync_review_keep_awake();
-                    self.trigger_dispatch_next_queued(app);
-                    return;
+        let (wt_path, is_git_checkout, created_new_wt, sparse_excluded_dirs) =
+            if let Some((reused_wt, reused_git)) = existing_valid_wt {
+                (reused_wt, reused_git, false, Vec::new())
+            } else {
+                match self.create_worktree_for_job(app, &mut job, &team).await {
+                    Ok((wt, is_git, excluded)) => (wt, is_git, true, excluded),
+                    Err(err) if err == ABORTED_DURING_LAUNCH_SENTINEL => {
+                        info!("Aborted launch for PR #{} ({}): cancelled/superseded", job.pr_number, job.request_id);
+                        self.sync_review_keep_awake();
+                        self.trigger_dispatch_next_queued(app);
+                        return;
+                    }
+                    Err(err) => {
+                        self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch").await;
+                        return;
+                    }
                 }
-                Err(err) => {
-                    self.schedule_transient_retry_or_fail(app, &job, err, "worktree_fetch")
-                        .await;
-                    return;
-                }
-            }
-        };
+            };
 
         // Prepare report path `.jjdr-review/pr-<N>.md`
         let report_dir = Path::new(&wt_path).join(".jjdr-review");
@@ -300,6 +301,14 @@ impl AutoReviewOrchestrator {
                 }
                 _ => api_guard_note,
             })
+        };
+        let effective_notice_owned = match (
+            effective_notice_owned,
+            build_sparse_checkout_prompt_notice(&sparse_excluded_dirs),
+        ) {
+            (Some(b), Some(s)) => Some(format!("{}\n{}", b, s)),
+            (None, Some(s)) => Some(s),
+            (other, None) => other,
         };
         let prompt = render_review_prompt_for_job(
             &team,
@@ -620,7 +629,7 @@ impl AutoReviewOrchestrator {
         app: &AppHandle,
         job: &mut AutoReviewJob,
         team: &TeamOrchestrationSettings,
-    ) -> Result<(String, bool), String> {
+    ) -> Result<(String, bool, Vec<String>), String> {
         self.enforce_auto_review_worktree_cap(app, 1, Some(&job.request_id))
             .await;
 
@@ -657,11 +666,17 @@ impl AutoReviewOrchestrator {
             .take(6)
             .collect();
 
-        let (wt, is_git_checkout) = if job.project_id.starts_with("remote:") {
+        let sparse_opts = WorktreeSparseOptions {
+            auto_skip_large_unchanged: team.auto_sparse_skip_large_dirs,
+            manual_exclude_paths: team.worktree_sparse_exclude_paths.clone(),
+            base_branch: (!job.base_branch.trim().is_empty()).then(|| job.base_branch.clone()),
+        };
+
+        let (wt, is_git_checkout, sparse_excluded) = if job.project_id.starts_with("remote:") {
             let host = crate::team::identity::extract_host_from_normalized_repo(&job.repo_url)
                 .unwrap_or_else(|| "github.com".to_string());
             let token_opt = self.api.resolve_token(&host).await.ok();
-            let first = create_repoless_pr_workspace(
+            let first = create_repoless_pr_workspace_with_sparse(
                 &self.config_dir,
                 &job.repo_url,
                 job.pr_number,
@@ -669,6 +684,7 @@ impl AutoReviewOrchestrator {
                 &short_id,
                 &team.repoless_checkout_mode,
                 token_opt.as_deref(),
+                &sparse_opts,
             )
             .await;
             let ws = match first {
@@ -683,7 +699,7 @@ impl AutoReviewOrchestrator {
                     if is_auth_err {
                         self.api.invalidate_token(&host);
                         let fresh_token = self.api.resolve_token(&host).await.ok();
-                        create_repoless_pr_workspace(
+                        create_repoless_pr_workspace_with_sparse(
                             &self.config_dir,
                             &job.repo_url,
                             job.pr_number,
@@ -691,6 +707,7 @@ impl AutoReviewOrchestrator {
                             &short_id,
                             &team.repoless_checkout_mode,
                             fresh_token.as_deref(),
+                            &sparse_opts,
                         )
                         .await?
                     } else {
@@ -699,18 +716,26 @@ impl AutoReviewOrchestrator {
                 }
             };
             job.repo_path = ws.bare_repo_path;
-            (ws.worktree_path, ws.is_git_checkout)
+            (ws.worktree_path, ws.is_git_checkout, ws.sparse_excluded_dirs)
         } else {
-            let wt = create_detached_pr_worktree(
+            let outcome = create_detached_pr_worktree_with_sparse(
                 &job.repo_path,
                 job.pr_number,
                 &job.head_sha,
                 &short_id,
                 job.fetch_remote.as_deref(),
+                &sparse_opts,
             )
             .await?;
-            (wt, true)
+            (outcome.worktree_path, true, outcome.sparse_excluded_dirs)
         };
+        if !sparse_excluded.is_empty() {
+            self.diagnostics.record(
+                "launcher", "system", &job.repo_url, job.pr_number,
+                "sparse_checkout_applied",
+                Some(format!("omitted={}", sparse_excluded.join(", "))),
+            );
+        }
         job.worktree_path = Some(wt.clone());
         let committed = if let Ok(mut guard) = self.jobs.lock() {
             let still_active = guard
@@ -753,7 +778,7 @@ impl AutoReviewOrchestrator {
         };
         self.save_worktree_meta(norm_wt, Some(meta)).await;
         self.emit_jobs(app);
-        Ok((wt, is_git_checkout))
+        Ok((wt, is_git_checkout, sparse_excluded))
     }
 
     pub(crate) async fn try_fallback_to_low_tier(

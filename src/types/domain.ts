@@ -197,6 +197,8 @@ export interface TeamOrchestrationSettings {
   watched_repo_urls?: string[];
   allow_repoless_auto_review?: boolean;
   repoless_checkout_mode?: RepolessCheckoutMode;
+  auto_sparse_skip_large_dirs?: boolean;
+  worktree_sparse_exclude_paths?: string[];
 }
 
 export type TeamReviewRole = "both" | "outgoing_only" | "receiving_only";

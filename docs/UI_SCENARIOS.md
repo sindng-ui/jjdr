@@ -242,7 +242,7 @@
 
 ### `S6-6` 풀-폭 팀 리뷰 세부 설정 워크스페이스 & 진단 로그
 - **진입 트리거**: `ZenReviewsView` 내 `[세부 설정]` 클릭 (`Diagnostics` 탭 포함) / 설정 모달·Review-Only `[Test GitHub Auth]`
-- **핵심 흐름**: 프롬프트 템플릿, 3-Tier 모델 매핑, **동시 실행 상한(PC 전체 `1~6` · 프로젝트당 `1~6`, 기본 `3/3`)**, 임시 Worktree 정리 시점(`on_ack` 10분 후 자동 확인·삭제 / `immediate` 완료 즉시 삭제 / `manual` 수동 유지), 감시 레포(`extra_watched_repos` 최대 32개) 편집 및 저장. `Escape`로 대시보드 복귀. **`Diagnostics` 탭은 상단에 실시간 연결 상태·GitHub ID(수동/자동)·대표/다중 감시 호스트·Rate Limit 요약 카드와 과거 실패 이력 구분 배너, 이벤트별 한국어 원인/조치 가이드, 원클릭 `[Copy Diagnostics]` 클립보드 복사를 제공하며, `[Test GitHub Auth]` 프리플라이트 박스는 2개 이상 로그인된 `gh` 호스트를 칩으로 노출해 원클릭 대표 Host 지정을 지원한다.**
+- **핵심 흐름**: 프롬프트 템플릿, 3-Tier 모델 매핑, **동시 실행 상한(PC 전체 `1~6` · 프로젝트당 `1~6`, 기본 `3/3`)**, 임시 Worktree 정리 시점(`on_ack` 10분 후 자동 확인·삭제 / `immediate` 완료 즉시 삭제 / `manual` 수동 유지), 감시 레포(`extra_watched_repos` 최대 32개), **대형 레포·서브트리 Sparse Checkout(거대 미변경 폴더 2,500+ 자동 제외 토글 + 수동 제외 경로 입력, 임시 리뷰 워크트리만 격리 적용)** 편집 및 저장. `Escape`로 대시보드 복귀. **`Diagnostics` 탭은 상단에 실시간 연결 상태·GitHub ID(수동/자동)·대표/다중 감시 호스트·Rate Limit 요약 카드와 과거 실패 이력 구분 배너, 이벤트별 한국어 원인/조치 가이드, 원클릭 `[Copy Diagnostics]` 클립보드 복사를 제공하며, `[Test GitHub Auth]` 프리플라이트 박스는 2개 이상 로그인된 `gh` 호스트를 칩으로 노출해 원클릭 대표 Host 지정을 지원한다.**
 - **연관 핵심 파일**: `src/components/zen/settings/{ZenReviewSettingsWorkspace,ZenReviewDiagnosticsPanel,ReviewDiagnosticsLiveSummary}.tsx`, `src/components/team/GithubPreflightResultBox.tsx`, `src/utils/reviewDiagnosticsHint.ts`, `src-tauri/src/store/team_settings.rs`, `src-tauri/src/team/{identity,identity_probe,preflight}.rs`
 - **성능·UX 불변식**: 설정 변경 시에만 저장 활성화, `ReviewDiagnosticsLiveSummary`는 `useShallow` 원시 `watchedReposSig` 구독으로 60초 폴링 무변경 리렌더 0회, `ZenReviewDiagnosticsPanel`은 탭 마운트 시에만 진단 IPC 조회, `authenticated_hosts`는 `hosts.yml` 0ms 직독.
 

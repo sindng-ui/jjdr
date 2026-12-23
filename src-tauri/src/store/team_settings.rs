@@ -170,6 +170,12 @@ pub struct TeamOrchestrationSettings {
     /// Workspace strategy for repo-less auto-reviews: `"shallow_clone"` (default) | `"gh_only"`.
     #[serde(default = "default_repoless_checkout_mode")]
     pub repoless_checkout_mode: String,
+    /// Automatically omit massive (`>= 2,500` files) untouched directories/subtrees via worktree-isolated `sparse-checkout`.
+    #[serde(default = "default_auto_sparse_skip_large_dirs")]
+    pub auto_sparse_skip_large_dirs: bool,
+    /// Explicit subtree/directory paths (relative to repo root) to always omit via worktree-isolated `sparse-checkout`.
+    #[serde(default)]
+    pub worktree_sparse_exclude_paths: Vec<String>,
 }
 
 /// Raw deserialization shadow struct that cleanly migrates legacy `primary_*` / `fallback_*`
@@ -240,6 +246,10 @@ struct TeamOrchestrationSettingsRaw {
     allow_repoless_auto_review: bool,
     #[serde(default = "default_repoless_checkout_mode")]
     repoless_checkout_mode: String,
+    #[serde(default = "default_auto_sparse_skip_large_dirs")]
+    auto_sparse_skip_large_dirs: bool,
+    #[serde(default)]
+    worktree_sparse_exclude_paths: Vec<String>,
 }
 
 impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
@@ -311,6 +321,11 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             watched_repo_urls: raw.watched_repo_urls,
             allow_repoless_auto_review: raw.allow_repoless_auto_review,
             repoless_checkout_mode: normalize_repoless_checkout_mode(&raw.repoless_checkout_mode),
+            auto_sparse_skip_large_dirs: raw.auto_sparse_skip_large_dirs,
+            worktree_sparse_exclude_paths:
+                crate::git::sparse_checkout::normalize_sparse_exclude_list(
+                    &raw.worktree_sparse_exclude_paths,
+                ),
         }
     }
 }
@@ -358,6 +373,9 @@ fn default_max_queue_size() -> u32 {
 fn default_repoless_checkout_mode() -> String {
     "shallow_clone".to_string()
 }
+fn default_auto_sparse_skip_large_dirs() -> bool {
+    true
+}
 pub fn normalize_repoless_checkout_mode(raw: &str) -> String {
     if raw.trim().eq_ignore_ascii_case("gh_only") {
         "gh_only".to_string()
@@ -394,6 +412,8 @@ impl Default for TeamOrchestrationSettings {
             watched_repo_urls: Vec::new(),
             allow_repoless_auto_review: false,
             repoless_checkout_mode: default_repoless_checkout_mode(),
+            auto_sparse_skip_large_dirs: default_auto_sparse_skip_large_dirs(),
+            worktree_sparse_exclude_paths: Vec::new(),
         }
     }
 }

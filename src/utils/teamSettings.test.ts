@@ -30,6 +30,8 @@ describe("teamSettings utilities", () => {
     expect(def.per_project_max_workers).toBe(3);
     expect(def.ack_teardown_mode).toBe("on_ack");
     expect(def.reject_excluded_labels).toEqual(["wip", "no-ai-review"]);
+    expect(def.auto_sparse_skip_large_dirs).toBe(true);
+    expect(def.worktree_sparse_exclude_paths).toEqual([]);
     expect(def.rereview_prompt_template).toContain("{{review_round}}");
     expect(def.rereview_prompt_template).toContain("{{previous_reviewed_sha}}");
     expect(def.comment_fix_prompt_template).toContain("{{reviewer}}");
@@ -42,6 +44,8 @@ describe("teamSettings utilities", () => {
       global_max_auto_review_workers: 99,
       per_project_max_workers: 0,
       reject_max_queue_size: 100,
+      auto_sparse_skip_large_dirs: false,
+      worktree_sparse_exclude_paths: [" /subtrees\\big-sdk/ ", "subtrees/big-sdk", "vendor/assets/"],
       rereview_prompt_template: "",
       comment_fix_prompt_template: "PR #{{pr_number}} @{{reviewer}} 수정",
     });
@@ -51,6 +55,11 @@ describe("teamSettings utilities", () => {
     expect(clamped.global_max_auto_review_workers).toBe(6);
     expect(clamped.per_project_max_workers).toBe(1);
     expect(clamped.reject_max_queue_size).toBe(20);
+    expect(clamped.auto_sparse_skip_large_dirs).toBe(false);
+    expect(clamped.worktree_sparse_exclude_paths).toEqual([
+      "subtrees/big-sdk",
+      "vendor/assets",
+    ]);
     expect(clamped.rereview_prompt_template).toBe("");
     expect(clamped.comment_fix_prompt_template).toBe(
       "PR #{{pr_number}} @{{reviewer}} 수정"

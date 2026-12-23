@@ -68,7 +68,7 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | `src/components/zen/settings/TierCliOptionsEditor.tsx` | `ZenReviewModelsPanel` 분리 티어별 주관식 CLI 실행 옵션 다중 입력·삭제·기본값 복원 에디터 (`React.memo`) | `TierCliOptionsEditor` |
 | `src/components/zen/settings/ReviewPromptTemplateCard.tsx` | `ZenReviewPromptsPanel` 분리 재사용 Zero-Blur 프롬프트 템플릿 편집 카드(변수 칩 삽입·기본값 복원·폴백 배지·textarea, `React.memo`) | `ReviewPromptTemplateCard`, `PromptTemplateVariableChip` |
 | `src/components/zen/settings/ZenReviewPromptsPanel.tsx` | 풀-폭 프롬프트 설정 패널: 상단 2열(`1차 자동 리뷰` \| `재-리뷰 2회차+`) + 하단 `AI 코멘트 반영 프롬프트` 카드 구성 (`ReviewPromptTemplateCard` 위임, `React.memo`) | `ZenReviewPromptsPanel` |
-| `src/components/zen/settings/ZenReviewFiltersPanel.tsx` | 풀-폭 2×2 Layer-2 로컬 제외 필터(라벨/브랜치/허용·차단 작성자) + 대기 큐 상한 + 제외 프로젝트 토글 (`React.memo`) | `ZenReviewFiltersPanel` |
+| `src/components/zen/settings/ZenReviewFiltersPanel.tsx` | 풀-폭 2×2 Layer-2 로컬 제외 필터(라벨/브랜치/허용·차단 작성자) + 대기 큐 상한 + 제외 프로젝트 토글 + **대형 레포·서브트리 Sparse Checkout 카드(거대 미변경 폴더 2,500+ 자동 제외 스위치 + 수동 제외 서브트리 경로 입력)** (`React.memo`, Zero-Blur) | `ZenReviewFiltersPanel` |
 | `src/components/zen/settings/ZenReviewDiagnosticsPanel.tsx` | 풀-폭 Auto-Review 진단 로그 뷰어 (`ReviewDiagnosticsLiveSummary` 격리 위임, `Copy Diagnostics` 원클릭 클립보드 복사, 이벤트별 한국어 원인/해결 가이드(`reviewDiagnosticsHint`), 탭 마운트 시에만 `getTeamDiagnostics()` 조회, 필터 칩 + `Refresh`/`Clear`, `React.memo`, Zero-Blur) | `ZenReviewDiagnosticsPanel` |
 | `src/components/zen/settings/ReviewDiagnosticsLiveSummary.tsx` | `ZenReviewDiagnosticsPanel` 분리 실시간 연결·ID(수동/자동)·대표/다중 감시 호스트·Rate Limit·과거 실패 이력 구분 요약 카드 (`useShallow` 원시 `watchedReposSig` 구독으로 60초 폴링 무변경 리렌더 0회, `React.memo`, Zero-Blur) | `ReviewDiagnosticsLiveSummary` |
 

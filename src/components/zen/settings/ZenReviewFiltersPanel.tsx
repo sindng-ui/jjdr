@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { FolderMinus, ShieldAlert } from "lucide-react";
 import { formatCsvTokens, parseCsvTokens } from "../../../utils/teamSettings";
 import type {
   ProjectConfig,
@@ -13,6 +13,8 @@ interface ZenReviewFiltersPanelProps {
   rejectBlockedAuthors: string[];
   rejectDisabledProjectIds: string[];
   rejectMaxQueueSize: number;
+  autoSparseSkipLargeDirs?: boolean;
+  worktreeSparseExcludePaths?: string[];
   projects: ProjectConfig[];
   resetNonce: number;
   onPatchTeam: (patch: Partial<TeamOrchestrationSettings>) => void;
@@ -25,6 +27,8 @@ export const ZenReviewFiltersPanel = React.memo(function ZenReviewFiltersPanel({
   rejectBlockedAuthors,
   rejectDisabledProjectIds,
   rejectMaxQueueSize,
+  autoSparseSkipLargeDirs = true,
+  worktreeSparseExcludePaths = [],
   projects,
   resetNonce,
   onPatchTeam,
@@ -41,6 +45,9 @@ export const ZenReviewFiltersPanel = React.memo(function ZenReviewFiltersPanel({
   const [blockedText, setBlockedText] = useState(() =>
     formatCsvTokens(rejectBlockedAuthors)
   );
+  const [sparseExcludesText, setSparseExcludesText] = useState(() =>
+    formatCsvTokens(worktreeSparseExcludePaths)
+  );
 
   // Sync local text mirrors ONLY when the user explicitly hits Reset
   useEffect(() => {
@@ -48,6 +55,7 @@ export const ZenReviewFiltersPanel = React.memo(function ZenReviewFiltersPanel({
     setBranchesText(formatCsvTokens(rejectExcludedBranches));
     setAllowedText(formatCsvTokens(rejectAllowedAuthors));
     setBlockedText(formatCsvTokens(rejectBlockedAuthors));
+    setSparseExcludesText(formatCsvTokens(worktreeSparseExcludePaths));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetNonce]);
 
@@ -236,6 +244,92 @@ export const ZenReviewFiltersPanel = React.memo(function ZenReviewFiltersPanel({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Large Repo / Subtree Sparse Checkout Optimization Card */}
+      <div
+        className="rounded-2xl p-5 space-y-4"
+        style={{
+          background: "var(--card-bg)",
+          border: "1px solid var(--card-border)",
+        }}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FolderMinus
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <div>
+              <div
+                className="text-sm font-bold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                대형 레포 · 서브트리 체크아웃 제외 (Sparse Checkout)
+              </div>
+              <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                임시 리뷰 워크트리에만 격리 적용되어 메인 프로젝트 폴더에는 영향을
+                주지 않습니다. 대용량 서브트리 체크아웃 시간 초과를 방지합니다.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoSparseSkipLargeDirs}
+            onClick={() =>
+              onPatchTeam({
+                auto_sparse_skip_large_dirs: !autoSparseSkipLargeDirs,
+              })
+            }
+            className="shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors"
+            style={
+              autoSparseSkipLargeDirs
+                ? {
+                    background: "var(--ready-soft)",
+                    border: "1px solid var(--ready-border)",
+                    color: "var(--ready-fg)",
+                  }
+                : {
+                    background: "var(--pill-bg)",
+                    border: "1px solid var(--pill-border)",
+                    color: "var(--text-muted)",
+                  }
+            }
+          >
+            {autoSparseSkipLargeDirs
+              ? "거대 미변경 폴더 자동 제외 ON (2,500+ 파일)"
+              : "거대 미변경 폴더 자동 제외 OFF"}
+          </button>
+        </div>
+
+        <label className="space-y-1.5 block">
+          <span
+            className="text-xs font-semibold block"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            항상 제외할 서브트리 / 대용량 폴더 경로 (콤마 구분 · 레포 루트 기준)
+          </span>
+          <input
+            type="text"
+            value={sparseExcludesText}
+            onChange={(e) => {
+              setSparseExcludesText(e.target.value);
+              onPatchTeam({
+                worktree_sparse_exclude_paths: parseCsvTokens(e.target.value),
+              });
+            }}
+            placeholder="subtrees/big-sdk, third_party/vendor, external/assets"
+            className="jjdr-input w-full px-3.5 py-2.5 rounded-xl font-mono-code text-sm"
+          />
+          <span
+            className="text-[11px] block leading-relaxed"
+            style={{ color: "var(--text-faint)" }}>
+            서브트리를 포함한 PR에서도 체크아웃에서 제외됩니다. 자동 제외는 PR에서
+            수정되지 않은 2,500파일 이상 폴더만 자동으로 건너뜁니다.
+          </span>
+        </label>
       </div>
     </div>
   );

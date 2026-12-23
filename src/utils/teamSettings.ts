@@ -118,6 +118,8 @@ export function createDefaultTeamSettings(): TeamOrchestrationSettings {
     watched_repo_urls: [],
     allow_repoless_auto_review: false,
     repoless_checkout_mode: "shallow_clone",
+    auto_sparse_skip_large_dirs: true,
+    worktree_sparse_exclude_paths: [],
   };
 }
 
@@ -254,6 +256,17 @@ export function normalizeTeamSettings(
         : false,
     repoless_checkout_mode:
       raw.repoless_checkout_mode === "gh_only" ? "gh_only" : "shallow_clone",
+    auto_sparse_skip_large_dirs: raw.auto_sparse_skip_large_dirs !== false,
+    worktree_sparse_exclude_paths: Array.isArray(raw.worktree_sparse_exclude_paths)
+      ? Array.from(
+          new Set(
+            raw.worktree_sparse_exclude_paths
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""))
+              .filter(Boolean)
+          )
+        ).slice(0, 32)
+      : [],
   };
 }
 

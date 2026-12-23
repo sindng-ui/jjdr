@@ -200,6 +200,15 @@ export function resolveDiagnosticHint(
     }
   }
 
+  if (reason === "sparse_checkout_applied") {
+    return {
+      title: "대형 폴더 Sparse Checkout 자동 제외 적용",
+      guide:
+        "리뷰 워크트리 체크아웃 속도를 위해 대용량/지정 서브트리 폴더를 제외하고 생성했습니다. (메인 프로젝트 폴더에는 영향 없음)",
+      tone: "info",
+    };
+  }
+
   if (reason === "worktree_fetch") {
     if (low.includes("timed out") || low.includes("timeout")) {
       if (low.includes("git fetch") || low.includes("shallow fetch")) {

@@ -6,6 +6,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
 use super::inspect::{normalize_path, run_git, run_git_with_timeout};
+use super::sparse_checkout::{
+    apply_worktree_sparse_patterns, resolve_sparse_exclude_dirs_for_checkout, WorktreeSparseOptions,
+};
 
 /// Dedicated timeout for network `git fetch` of PR refs/commits (avoids false timeouts on
 /// large monorepos, VPN/corporate GHE bursts, or Windows Defender packfile scanning).
@@ -44,6 +47,37 @@ pub fn build_detached_worktree_add_args<'a>(
         target_dir,
         checkout_ref,
     ]
+}
+
+/// Build optimized `git -C <wt> checkout -f <ref>` argv matching our LFS-skip / parallel-checkout flags.
+pub fn build_fast_checkout_args<'a>(checkout_ref: &'a str) -> [&'a str; 17] {
+    [
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=0",
+        "-c",
+        "filter.lfs.smudge=",
+        "-c",
+        "filter.lfs.process=",
+        "-c",
+        "filter.lfs.required=false",
+        "-c",
+        "checkout.workers=0",
+        "-c",
+        "submodule.recurse=false",
+        "checkout",
+        "-f",
+        checkout_ref,
+    ]
+}
+
+/// Result of creating an ephemeral detached PR review worktree, including any directories
+/// omitted via worktree-isolated `sparse-checkout`.
+#[derive(Debug, Clone)]
+pub struct DetachedPrWorktreeOutcome {
+    pub worktree_path: String,
+    pub sparse_excluded_dirs: Vec<String>,
 }
 
 /// Returns true only when a `git fetch ... pull/<N>/head` failure looks like a ref/spec error
@@ -171,6 +205,28 @@ pub async fn create_detached_pr_worktree(
     short_id: &str,
     fetch_remote: Option<&str>,
 ) -> Result<String, String> {
+    create_detached_pr_worktree_with_sparse(
+        repo_path,
+        pr_number,
+        head_sha,
+        short_id,
+        fetch_remote,
+        &WorktreeSparseOptions::default(),
+    )
+    .await
+    .map(|o| o.worktree_path)
+}
+
+/// Create a detached-HEAD PR review worktree with optional worktree-isolated `sparse-checkout`
+/// that omits configured subtree paths and/or auto-detected massive untouched directories.
+pub async fn create_detached_pr_worktree_with_sparse(
+    repo_path: &str,
+    pr_number: u64,
+    head_sha: &str,
+    short_id: &str,
+    fetch_remote: Option<&str>,
+    sparse_opts: &WorktreeSparseOptions,
+) -> Result<DetachedPrWorktreeOutcome, String> {
     let root = PathBuf::from(repo_path);
     let remote_target = fetch_remote
         .map(str::trim)
@@ -255,8 +311,57 @@ pub async fn create_detached_pr_worktree(
     // Prefer explicit `head_sha` when available in local git object DB to avoid FETCH_HEAD drift
     let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
 
-    let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
-    if let Err(err) = run_git_with_timeout(&root, &add_args, PR_WORKTREE_ADD_TIMEOUT).await {
+    let excluded_dirs = resolve_sparse_exclude_dirs_for_checkout(
+        &root,
+        checkout_ref,
+        Some(remote_target),
+        sparse_opts,
+    )
+    .await;
+
+    let mut applied_excluded: Vec<String> = Vec::new();
+    let checkout_res: Result<(), String> = if excluded_dirs.is_empty() {
+        let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        run_git_with_timeout(&root, &add_args, PR_WORKTREE_ADD_TIMEOUT)
+            .await
+            .map(|_| ())
+    } else {
+        // Fast `--no-checkout` worktree creation -> worktree-isolated sparse-checkout -> fast checkout
+        let no_co_res = run_git_with_timeout(
+            &root,
+            &[
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=0",
+                "worktree",
+                "add",
+                "--no-checkout",
+                "--detach",
+                &target_str,
+                checkout_ref,
+            ],
+            PR_WORKTREE_ADD_TIMEOUT,
+        )
+        .await;
+        match no_co_res {
+            Err(e) => Err(e),
+            Ok(_) => {
+                if apply_worktree_sparse_patterns(&target_dir, &excluded_dirs)
+                    .await
+                    .is_ok()
+                {
+                    applied_excluded = excluded_dirs;
+                }
+                let co_args = build_fast_checkout_args(checkout_ref);
+                run_git_with_timeout(&target_dir, &co_args, PR_WORKTREE_ADD_TIMEOUT)
+                    .await
+                    .map(|_| ())
+            }
+        }
+    };
+
+    if let Err(err) = checkout_res {
         // Best-effort rollback of any half-created directory / `.git/worktrees` entry so
         // aborted or timed-out checkouts never linger as `(detached)` orphan worktrees.
         let _ = super::worktree::remove_worktree(
@@ -274,7 +379,10 @@ pub async fn create_detached_pr_worktree(
         return Err(format!("git worktree add PR #{} failed: {}", pr_number, err));
     }
 
-    Ok(target_str)
+    Ok(DetachedPrWorktreeOutcome {
+        worktree_path: target_str,
+        sparse_excluded_dirs: applied_excluded,
+    })
 }
 
 /// Best-effort fetch of a PR's base branch ref when `base_sha` is not already present locally.
@@ -419,6 +527,63 @@ mod tests {
         assert!(Path::new(&wt).join("hello.txt").exists());
 
         let _ = super::super::worktree::remove_worktree(&repo.to_string_lossy(), &wt, None, true, false).await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn real_git_sparse_checkout_omits_subtree_without_touching_root_worktree() {
+        let root = std::env::temp_dir().join(format!(
+            "jjdr_prwt_sparse_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let repo = root.join("tvapp");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("subtrees").join("big-sdk")).unwrap();
+        run_git(&repo, &["init"]).await.unwrap();
+        run_git(&repo, &["config", "user.email", "test@example.com"]).await.unwrap();
+        run_git(&repo, &["config", "user.name", "Tester"]).await.unwrap();
+        std::fs::write(repo.join("src").join("app.ts"), "export const ok = 1;\n").unwrap();
+        std::fs::write(repo.join("subtrees").join("big-sdk").join("huge.c"), "int x = 1;\n").unwrap();
+        run_git(&repo, &["add", "."]).await.unwrap();
+        run_git(&repo, &["commit", "-m", "init with subtree"]).await.unwrap();
+        let sha = run_git(&repo, &["rev-parse", "HEAD"]).await.unwrap();
+        let sha = sha.trim().to_string();
+
+        let opts = WorktreeSparseOptions {
+            auto_skip_large_unchanged: false,
+            manual_exclude_paths: vec!["subtrees/big-sdk".to_string()],
+            base_branch: None,
+        };
+        let outcome = create_detached_pr_worktree_with_sparse(
+            &repo.to_string_lossy(),
+            614,
+            &sha,
+            "sparse01",
+            None,
+            &opts,
+        )
+        .await
+        .expect("sparse detached worktree add must succeed");
+
+        let wt = Path::new(&outcome.worktree_path);
+        assert_eq!(outcome.sparse_excluded_dirs, vec!["subtrees/big-sdk".to_string()]);
+        // Review worktree has app code, omits subtree
+        assert!(wt.join("src").join("app.ts").exists());
+        assert!(!wt.join("subtrees").join("big-sdk").join("huge.c").exists());
+        // Main (ROOT) developer worktree MUST remain 100% intact and clean
+        assert!(repo.join("src").join("app.ts").exists());
+        assert!(repo.join("subtrees").join("big-sdk").join("huge.c").exists());
+        let root_status = run_git(&repo, &["status", "--porcelain"]).await.unwrap();
+        assert!(root_status.trim().is_empty(), "root status dirty: {}", root_status);
+
+        let _ = super::super::worktree::remove_worktree(
+            &repo.to_string_lossy(),
+            &outcome.worktree_path,
+            None,
+            true,
+            false,
+        )
+        .await;
         let _ = std::fs::remove_dir_all(&root);
     }
 }

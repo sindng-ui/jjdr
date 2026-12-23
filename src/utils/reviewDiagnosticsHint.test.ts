@@ -166,5 +166,14 @@ describe("reviewDiagnosticsHint", () => {
       detail: "fatal: Unable to create '.git/index.lock': File exists.",
     });
     expect(lockErr?.title).toContain("index.lock");
+
+    const sparseApplied = resolveDiagnosticHint({
+      kind: "system",
+      reason: "sparse_checkout_applied",
+      repo_url: "github.sec.samsung.net/org/repo",
+      detail: "omitted=subtrees/big-sdk",
+    });
+    expect(sparseApplied?.tone).toBe("info");
+    expect(sparseApplied?.title).toContain("Sparse Checkout");
   });
 });

@@ -7,10 +7,13 @@ use base64::Engine;
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use super::inspect::{build_git_command, normalize_path, run_git};
+use super::inspect::{build_git_command, normalize_path, run_git, run_git_with_timeout};
 use super::pr_worktree::{
-    build_detached_worktree_add_args, should_try_sha_fallback, PR_FETCH_TIMEOUT,
-    PR_WORKTREE_ADD_TIMEOUT,
+    build_detached_worktree_add_args, build_fast_checkout_args, should_try_sha_fallback,
+    PR_FETCH_TIMEOUT, PR_WORKTREE_ADD_TIMEOUT,
+};
+use super::sparse_checkout::{
+    apply_worktree_sparse_patterns, normalize_sparse_exclude_list, WorktreeSparseOptions,
 };
 use super::worktree::{remove_dir_in_background, remove_worktree};
 use crate::team::types::split_normalized_repo;
@@ -23,6 +26,7 @@ pub struct RepolessWorkspaceResult {
     pub worktree_path: String,
     pub bare_repo_path: String,
     pub is_git_checkout: bool,
+    pub sparse_excluded_dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -249,6 +253,29 @@ pub async fn create_repoless_pr_workspace(
     checkout_mode: &str,
     auth_token: Option<&str>,
 ) -> Result<RepolessWorkspaceResult, String> {
+    create_repoless_pr_workspace_with_sparse(
+        config_dir,
+        norm_repo_url,
+        pr_number,
+        head_sha,
+        short_id,
+        checkout_mode,
+        auth_token,
+        &WorktreeSparseOptions::default(),
+    )
+    .await
+}
+
+pub async fn create_repoless_pr_workspace_with_sparse(
+    config_dir: &Path,
+    norm_repo_url: &str,
+    pr_number: u64,
+    head_sha: &str,
+    short_id: &str,
+    checkout_mode: &str,
+    auth_token: Option<&str>,
+    sparse_opts: &WorktreeSparseOptions,
+) -> Result<RepolessWorkspaceResult, String> {
     let wt_root = review_worktrees_root(config_dir);
     tokio::fs::create_dir_all(&wt_root)
         .await
@@ -271,6 +298,7 @@ pub async fn create_repoless_pr_workspace(
             worktree_path: target_dir.to_string_lossy().to_string(),
             bare_repo_path: bare_str,
             is_git_checkout: false,
+            sparse_excluded_dirs: Vec::new(),
         });
     }
 
@@ -364,16 +392,56 @@ pub async fn create_repoless_pr_workspace(
     }
 
     let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
-    let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
-    if let Err(err) = run_git_with_ephemeral_auth(
-        &bare_dir,
-        &add_args,
-        PR_WORKTREE_ADD_TIMEOUT,
-        &host,
-        None,
-    )
-    .await
-    {
+    let manual_excludes = normalize_sparse_exclude_list(&sparse_opts.manual_exclude_paths);
+    let mut applied_excluded: Vec<String> = Vec::new();
+    let checkout_res: Result<(), String> = if manual_excludes.is_empty() {
+        let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        run_git_with_ephemeral_auth(
+            &bare_dir,
+            &add_args,
+            PR_WORKTREE_ADD_TIMEOUT,
+            &host,
+            None,
+        )
+        .await
+        .map(|_| ())
+    } else {
+        let no_co = run_git_with_ephemeral_auth(
+            &bare_dir,
+            &[
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=0",
+                "worktree",
+                "add",
+                "--no-checkout",
+                "--detach",
+                &target_str,
+                checkout_ref,
+            ],
+            PR_WORKTREE_ADD_TIMEOUT,
+            &host,
+            None,
+        )
+        .await;
+        match no_co {
+            Err(e) => Err(e),
+            Ok(_) => {
+                if apply_worktree_sparse_patterns(&target_dir, &manual_excludes)
+                    .await
+                    .is_ok()
+                {
+                    applied_excluded = manual_excludes;
+                }
+                let co_args = build_fast_checkout_args(checkout_ref);
+                run_git_with_timeout(&target_dir, &co_args, PR_WORKTREE_ADD_TIMEOUT)
+                    .await
+                    .map(|_| ())
+            }
+        }
+    };
+    if let Err(err) = checkout_res {
         let _ = remove_worktree(&bare_str, &target_str, None, true, false).await;
         let _ = run_git(&bare_dir, &["worktree", "prune"]).await;
         if tokio::fs::try_exists(&target_dir).await.unwrap_or(false) {
@@ -386,6 +454,7 @@ pub async fn create_repoless_pr_workspace(
         worktree_path: target_str,
         bare_repo_path: bare_str,
         is_git_checkout: true,
+        sparse_excluded_dirs: applied_excluded,
     })
 }
 

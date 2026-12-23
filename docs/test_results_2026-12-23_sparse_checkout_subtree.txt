@@ -1,0 +1,23 @@
+=== JJDR v0.8.15 Worktree-Isolated Sparse Checkout (Auto Large Dir & Subtree Exclude) Test Results (2026-12-23) ===
+
+1. Full Backend Rust Unit & Real-Git Integration Tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
+   - Result: PASS (353 passed, 0 failed, 0 ignored; 0 compiler warnings)
+   - Newly added tests:
+     * git::sparse_checkout::tests::normalizes_and_rejects_unsafe_sparse_exclude_paths ... ok
+     * git::sparse_checkout::tests::detects_large_untouched_level1_and_level2_subtrees_without_dropping_touched_siblings ... ok
+     * git::sparse_checkout::tests::collapses_nested_excludes_and_builds_no_cone_patterns ... ok
+     * git::pr_worktree::tests::real_git_sparse_checkout_omits_subtree_without_touching_root_worktree ... ok
+
+2. Frontend Vitest Unit Tests (`npm run test`)
+   - Result: PASS (87 test files, 451 tests passed, 0 failed)
+   - Updated tests in `src/utils/teamSettings.test.ts` (auto_sparse_skip_large_dirs & worktree_sparse_exclude_paths defaults/normalization) and `src/utils/reviewDiagnosticsHint.test.ts` (sparse_checkout_applied hint).
+
+3. Performance & Architecture Guardrails (`npm run check:perf`)
+   - Result: PASS (6 test files, 47 tests passed)
+   - Zero-Blur, 900-line ceiling (`launcher.rs` 893 lines, `pr_worktree.rs` 589 lines, `repoless_worktree.rs` 656 lines, `sparse_checkout.rs` 403 lines, `ZenReviewFiltersPanel.tsx` 336 lines).
+
+4. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS
+
+5. Production Build (`npm run build`: `tsc && vite build`, package.json v0.8.15)
+   - Result: PASS (0 TypeScript errors, built cleanly in 23.23s)
