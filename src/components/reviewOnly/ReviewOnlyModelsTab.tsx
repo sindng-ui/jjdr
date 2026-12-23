@@ -10,6 +10,8 @@ import { setCodexDaybreakAutoContinue } from "../../services/tauriBridge";
 import {
   analyzeModelTierWarnings,
   formatAutoReviewCommandPreview,
+  MAX_GLOBAL_AUTO_REVIEW_WORKERS,
+  MAX_PER_PROJECT_AUTO_REVIEW_WORKERS,
 } from "../../utils/teamSettings";
 import { TierCliOptionsEditor } from "../zen/settings/TierCliOptionsEditor";
 
@@ -231,12 +233,12 @@ export const ReviewOnlyModelsTab = React.memo(function ReviewOnlyModelsTab({
               className="text-[10.5px]"
               style={{ color: "var(--text-secondary)" }}
             >
-              글로벌 동시 워커 (1~5)
+              글로벌 동시 워커 (1~{MAX_GLOBAL_AUTO_REVIEW_WORKERS})
             </span>
             <input
               type="number"
               min={1}
-              max={5}
+              max={MAX_GLOBAL_AUTO_REVIEW_WORKERS}
               value={team.global_max_auto_review_workers}
               onChange={(e) =>
                 onPatchTeam({
@@ -251,12 +253,12 @@ export const ReviewOnlyModelsTab = React.memo(function ReviewOnlyModelsTab({
               className="text-[10.5px]"
               style={{ color: "var(--text-secondary)" }}
             >
-              레포별 동시 워커 (1~3)
+              레포별 동시 워커 (1~{MAX_PER_PROJECT_AUTO_REVIEW_WORKERS})
             </span>
             <input
               type="number"
               min={1}
-              max={3}
+              max={MAX_PER_PROJECT_AUTO_REVIEW_WORKERS}
               value={team.per_project_max_workers}
               onChange={(e) =>
                 onPatchTeam({ per_project_max_workers: Number(e.target.value) })
@@ -265,6 +267,15 @@ export const ReviewOnlyModelsTab = React.memo(function ReviewOnlyModelsTab({
             />
           </label>
         </div>
+
+        {(team.per_project_max_workers > team.global_max_auto_review_workers ||
+          team.global_max_auto_review_workers >= 4) && (
+          <p className="text-[10px] leading-snug" style={{ color: "var(--text-muted)" }}>
+            {team.per_project_max_workers > team.global_max_auto_review_workers
+              ? `레포별 상한이 글로벌 상한(${team.global_max_auto_review_workers})을 초과하면 글로벌 상한이 우선 적용됩니다.`
+              : "4개 이상 동시 실행 시 6초 순차 런치 · 폴링 ≥120s 자동 완화가 적용됩니다."}
+          </p>
+        )}
 
         <div className="flex items-center justify-between gap-2 pt-1">
           <span

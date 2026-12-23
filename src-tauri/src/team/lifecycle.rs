@@ -21,7 +21,8 @@ use crate::git::repoless_worktree::remove_repoless_workspace;
 use crate::git::worktree::{normalize_path, remove_worktree};
 #[cfg(not(test))]
 use crate::team::jobs::{
-    select_worktree_eviction_targets, AutoReviewJob, AutoReviewJobPhase, MAX_AUTO_REVIEW_WORKTREES,
+    effective_auto_review_worktree_cap, select_worktree_eviction_targets, AutoReviewJob,
+    AutoReviewJobPhase,
 };
 #[cfg(not(test))]
 use crate::team::orchestrator::AutoReviewOrchestrator;
@@ -256,7 +257,8 @@ impl AutoReviewOrchestrator {
         self.trigger_dispatch_next_queued(app);
     }
 
-    /// Enforce the global auto-review worktree disk cap (`MAX_AUTO_REVIEW_WORKTREES = 10`).
+    /// Enforce the bounded global auto-review worktree disk cap (`max(10, global_cap + 6)`,
+    /// hard-capped at `MAX_AUTO_REVIEW_WORKTREES_HARD_CEILING`).
     /// Evicts oldest non-active (`ReadyForAck` / `Failed`) worktrees first, archiving any
     /// substantive review report before deleting the worktree so no review content is lost.
     pub(crate) async fn enforce_auto_review_worktree_cap(
@@ -265,12 +267,19 @@ impl AutoReviewOrchestrator {
         reserve_slots: usize,
         exclude_request_id: Option<&str>,
     ) {
+        let effective_cap = effective_auto_review_worktree_cap(
+            self.store
+                .get_settings()
+                .await
+                .team
+                .global_max_auto_review_workers,
+        );
         let _cap_guard = self.worktree_cap_lock.lock().await;
         let targets = {
             let jobs_snapshot = self.list_jobs();
             select_worktree_eviction_targets(
                 &jobs_snapshot,
-                MAX_AUTO_REVIEW_WORKTREES,
+                effective_cap,
                 reserve_slots,
                 exclude_request_id,
             )
@@ -287,17 +296,17 @@ impl AutoReviewOrchestrator {
             if let Some((repo_url, pr_number)) = meta {
                 info!(
                     "Auto-review worktree cap ({}) reached; auto-cleaning oldest {:?} job {} (PR #{})",
-                    MAX_AUTO_REVIEW_WORKTREES, phase, req_id, pr_number
+                    effective_cap, phase, req_id, pr_number
                 );
                 self.diagnostics.record(
                     "lifecycle",
                     "evicted",
                     &repo_url,
                     pr_number,
-                    "worktree_cap_10",
+                    "worktree_cap",
                     Some(format!(
                         "자동 리뷰 워크트리 상한({}개) 초과로 가장 오래된 워크트리 자동 정리",
-                        MAX_AUTO_REVIEW_WORKTREES
+                        effective_cap
                     )),
                 );
             }

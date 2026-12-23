@@ -24,6 +24,10 @@ pub const DEFAULT_REVIEW_COMMENT_FIX_PROMPT: &str =
 pub const DEFAULT_POLL_INTERVAL_SECS: u32 = 60;
 pub const MIN_POLL_INTERVAL_SECS: u32 = 30;
 pub const MAX_POLL_INTERVAL_SECS: u32 = 600;
+pub const DEFAULT_GLOBAL_MAX_WORKERS: u32 = 3;
+pub const MAX_GLOBAL_AUTO_REVIEW_WORKERS: u32 = 6;
+pub const DEFAULT_PER_PROJECT_MAX_WORKERS: u32 = 3;
+pub const MAX_PER_PROJECT_AUTO_REVIEW_WORKERS: u32 = 6;
 
 /// Three-tier model quality level chosen per reviewer when requesting a PR review.
 /// Default is `Medium`. When `High` or `Medium` fails (quota/429/CLI error), the reviewer PC
@@ -122,10 +126,10 @@ pub struct TeamOrchestrationSettings {
     #[serde(default)]
     pub model_tier_low: ReviewModelTierConfig,
 
-    /// Global concurrent cap across all projects on this PC (1..=5, default 3).
+    /// Global concurrent cap across all projects on this PC (1..=6, default 3).
     #[serde(default = "default_global_max_workers")]
     pub global_max_auto_review_workers: u32,
-    /// Per-project concurrent cap (1..=3, default 3).
+    /// Per-project concurrent cap (1..=6, default 3).
     #[serde(default = "default_per_project_max_workers")]
     pub per_project_max_workers: u32,
     /// Ephemeral worktree cleanup timing: "on_ack" (default: auto-ack after 10m) | "immediate" | "manual".
@@ -288,8 +292,12 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             model_tier_high,
             model_tier_medium,
             model_tier_low,
-            global_max_auto_review_workers: raw.global_max_auto_review_workers,
-            per_project_max_workers: raw.per_project_max_workers,
+            global_max_auto_review_workers: raw
+                .global_max_auto_review_workers
+                .clamp(1, MAX_GLOBAL_AUTO_REVIEW_WORKERS),
+            per_project_max_workers: raw
+                .per_project_max_workers
+                .clamp(1, MAX_PER_PROJECT_AUTO_REVIEW_WORKERS),
             ack_teardown_mode: normalize_ack_teardown_mode(&raw.ack_teardown_mode),
             review_prompt_template: raw.review_prompt_template,
             rereview_prompt_template: raw.rereview_prompt_template,
@@ -314,10 +322,10 @@ fn default_poll_interval_secs() -> u32 {
     DEFAULT_POLL_INTERVAL_SECS
 }
 fn default_global_max_workers() -> u32 {
-    3
+    DEFAULT_GLOBAL_MAX_WORKERS
 }
 fn default_per_project_max_workers() -> u32 {
-    3
+    DEFAULT_PER_PROJECT_MAX_WORKERS
 }
 fn default_ack_teardown_mode() -> String {
     "on_ack".to_string()
@@ -394,6 +402,15 @@ impl TeamOrchestrationSettings {
     pub fn effective_poll_interval_secs(&self) -> u32 {
         self.poll_interval_secs
             .clamp(MIN_POLL_INTERVAL_SECS, MAX_POLL_INTERVAL_SECS)
+    }
+
+    pub fn normalize_worker_caps(&mut self) {
+        self.global_max_auto_review_workers = self
+            .global_max_auto_review_workers
+            .clamp(1, MAX_GLOBAL_AUTO_REVIEW_WORKERS);
+        self.per_project_max_workers = self
+            .per_project_max_workers
+            .clamp(1, MAX_PER_PROJECT_AUTO_REVIEW_WORKERS);
     }
 
     pub fn tier_config(&self, tier: ReviewModelTier) -> &ReviewModelTierConfig {
@@ -544,6 +561,34 @@ mod tests {
         assert_eq!(s.effective_poll_interval_secs(), 30);
         s.poll_interval_secs = 9999;
         assert_eq!(s.effective_poll_interval_secs(), 600);
+    }
+
+    #[test]
+    fn clamps_worker_concurrency_caps_between_1_and_6() {
+        let def = TeamOrchestrationSettings::default();
+        assert_eq!(def.global_max_auto_review_workers, 3);
+        assert_eq!(def.per_project_max_workers, 3);
+
+        let high: TeamOrchestrationSettings = serde_json::from_str(
+            r#"{"global_max_auto_review_workers": 6, "per_project_max_workers": 6}"#,
+        )
+        .expect("parse max 6 caps");
+        assert_eq!(high.global_max_auto_review_workers, 6);
+        assert_eq!(high.per_project_max_workers, 6);
+
+        let clamped: TeamOrchestrationSettings = serde_json::from_str(
+            r#"{"global_max_auto_review_workers": 99, "per_project_max_workers": 0}"#,
+        )
+        .expect("parse out-of-range caps");
+        assert_eq!(clamped.global_max_auto_review_workers, 6);
+        assert_eq!(clamped.per_project_max_workers, 1);
+
+        let mut manual = TeamOrchestrationSettings::default();
+        manual.global_max_auto_review_workers = 0;
+        manual.per_project_max_workers = 12;
+        manual.normalize_worker_caps();
+        assert_eq!(manual.global_max_auto_review_workers, 1);
+        assert_eq!(manual.per_project_max_workers, 6);
     }
 
     #[test]

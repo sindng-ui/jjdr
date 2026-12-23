@@ -455,6 +455,65 @@ fn worktree_cap_protects_gh_missing_failed_worktrees_until_ready_for_ack_evicted
 }
 
 #[test]
+fn effective_worktree_cap_scales_safely_with_global_workers_and_bounds() {
+    assert_eq!(effective_auto_review_worktree_cap(0), 10);
+    assert_eq!(effective_auto_review_worktree_cap(1), 10);
+    assert_eq!(effective_auto_review_worktree_cap(3), 10);
+    assert_eq!(effective_auto_review_worktree_cap(4), 10);
+    assert_eq!(effective_auto_review_worktree_cap(5), 11);
+    assert_eq!(effective_auto_review_worktree_cap(6), 12);
+    assert_eq!(effective_auto_review_worktree_cap(99), 12);
+    assert_eq!(effective_auto_review_worktree_cap(u32::MAX), 12);
+    assert!(effective_auto_review_worktree_cap(u32::MAX) <= MAX_AUTO_REVIEW_WORKTREES_HARD_CEILING);
+}
+
+#[test]
+fn dynamic_worktree_cap_at_6_workers_preserves_headroom_and_evicts_oldest_ready_first() {
+    let cap = effective_auto_review_worktree_cap(6);
+    assert_eq!(cap, 12);
+
+    let mut jobs = Vec::new();
+    // 6 active Reviewing jobs (must NEVER be evicted)
+    for i in 1..=6 {
+        let mut j = mk_job(
+            &format!("run-{i}"),
+            "p1",
+            i as u64,
+            "sha",
+            AutoReviewJobPhase::Reviewing,
+            i as i64 * 10,
+        );
+        j.worktree_path = Some(format!("K:/repo-rev-pr{i}-run"));
+        jobs.push(j);
+    }
+    // 1 oldest Failed(gh_missing) (must be protected behind ReadyForAck)
+    let mut missing = mk_job("missing-7", "p1", 7, "sha", AutoReviewJobPhase::Failed, 70);
+    missing.completion_evidence = Some("gh_missing".to_string());
+    missing.worktree_path = Some("K:/repo-rev-pr7-missing".to_string());
+    jobs.push(missing);
+
+    // 5 ReadyForAck jobs -> total 12 worktrees (exactly at cap)
+    for i in 8..=12 {
+        let mut j = mk_job(
+            &format!("ready-{i}"),
+            "p1",
+            i as u64,
+            "sha",
+            AutoReviewJobPhase::ReadyForAck,
+            i as i64 * 100,
+        );
+        j.worktree_path = Some(format!("K:/repo-rev-pr{i}-ready"));
+        jobs.push(j);
+    }
+
+    assert!(select_worktree_eviction_targets(&jobs, cap, 0, None).is_empty());
+    assert_eq!(
+        select_worktree_eviction_targets(&jobs, cap, 1, None),
+        vec![("ready-8".to_string(), AutoReviewJobPhase::ReadyForAck)]
+    );
+}
+
+#[test]
 fn pick_next_queued_job_at_defers_backoff_jobs_until_due_time_and_allows_others() {
     let mut deferred = mk_job("j-deferred", "p1", 343, "sha1", AutoReviewJobPhase::Queued, 100);
     deferred.retry_count = 1;

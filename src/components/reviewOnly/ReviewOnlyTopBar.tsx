@@ -86,11 +86,13 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
     return analyzeModelTierWarnings(norm).some((w) => w.severity === "warn");
   }, [hasError, teamSettings]);
 
-  const handleSyncNow = useCallback(async () => {
-    if (syncing) return;
+  const syncingRef = useRef(false);
+  const handleSyncNow = useCallback(async (forceBypassEtag = false) => {
+    if (syncingRef.current) return;
+    syncingRef.current = true;
     setSyncing(true);
     try {
-      const snap = await pollGithubReviewsNow(false);
+      const snap = await pollGithubReviewsNow(forceBypassEtag);
       const app = useAppStore.getState();
       app.setTeamSnapshot(snap);
       const roleNow = resolveTeamReviewRole(app.settings.team);
@@ -103,16 +105,19 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
       if (authored) app.setAuthoredReviews(authored);
       if (jobs) app.setAutoReviewJobs(jobs);
       showToast(
-        `동기화 완료 · 감시 레포 ${snap.watched_repos.length}개`,
+        forceBypassEtag
+          ? `강제 동기화 완료 (ETag 우회) · 감시 레포 ${snap.watched_repos.length}개`
+          : `동기화 완료 · 감시 레포 ${snap.watched_repos.length}개`,
         "info",
-        1500
+        forceBypassEtag ? 1800 : 1500
       );
     } catch (err) {
       showToast(`동기화 실패: ${String(err)}`, "error", 2600);
     } finally {
+      syncingRef.current = false;
       setSyncing(false);
     }
-  }, [syncing, showToast]);
+  }, [showToast]);
 
   const handleSelectRole = useCallback(
     (nextRole: TeamReviewRole) => {
@@ -258,10 +263,10 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
         <button
           type="button"
           data-no-drag="true"
-          onClick={() => void handleSyncNow()}
+          onClick={(e) => void handleSyncNow(e.shiftKey)}
           title={
             teamSnapshot?.last_error
-              ? `GitHub 오류: ${teamSnapshot.last_error} (클릭하여 재시도)`
+              ? `GitHub 오류: ${teamSnapshot.last_error} (클릭하여 재시도 · Shift+클릭: ETag 우회 강제 동기화)`
               : `GitHub ETag ${teamSnapshot?.poll_interval_secs ?? 60}s · ${
                   TEAM_REVIEW_ROLE_META[reviewRole].label
                 } · 감시 레포 ${
@@ -274,7 +279,7 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
                           : ""
                       }`
                     : ""
-                } · 클릭하여 즉시 동기화`
+                } · 클릭하여 즉시 동기화 (Shift+클릭: ETag 우회 강제 동기화)`
           }
           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code cursor-pointer hover:bg-white/[0.06] truncate max-w-[110px]"
           style={{

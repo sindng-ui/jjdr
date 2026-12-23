@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::store::team_settings::ReviewModelTier;
+use crate::store::team_settings::{ReviewModelTier, MAX_GLOBAL_AUTO_REVIEW_WORKERS};
 use crate::team::disk_io::schedule_atomic_json_write;
 use crate::team::report_archive::remove_archived_report_sync;
 use crate::team::types::make_github_request_id;
@@ -12,10 +12,27 @@ pub const MAX_AUTO_RESUME_ATTEMPTS: u32 = 2;
 pub const MAX_REBOOT_RESUME_AGE_MS: i64 = 60 * 60 * 1000;
 /// Bounded cap for completed (`Acked`) review history records retained on disk.
 pub const MAX_ACKED_HISTORY: usize = 100;
-/// Maximum number of ephemeral auto-review worktrees allowed on disk simultaneously.
+/// Baseline maximum number of ephemeral auto-review worktrees allowed on disk simultaneously.
 /// When exceeded, oldest non-active (`ReadyForAck` / `Failed`) worktrees are auto-cleaned
 /// (with review reports archived first) to prevent unbounded disk usage during absences.
 pub const MAX_AUTO_REVIEW_WORKTREES: usize = 10;
+/// Hard upper ceiling on simultaneously retained auto-review worktrees regardless of settings.
+pub const MAX_AUTO_REVIEW_WORKTREES_HARD_CEILING: usize = 16;
+/// Minimum non-active worktree headroom preserved alongside active concurrent workers.
+pub const AUTO_REVIEW_WORKTREE_BUFFER: usize = 6;
+
+/// Compute the bounded disk cap for ephemeral auto-review worktrees from the configured
+/// global worker concurrency cap (`1..=6`):
+/// - `global_cap <= 4` -> `10` (preserves legacy behavior)
+/// - `global_cap == 5` -> `11`
+/// - `global_cap == 6` -> `12`
+/// Strictly clamped to `MAX_AUTO_REVIEW_WORKTREES..=MAX_AUTO_REVIEW_WORKTREES_HARD_CEILING`.
+pub fn effective_auto_review_worktree_cap(global_max_workers: u32) -> usize {
+    let clamped_workers = global_max_workers.clamp(1, MAX_GLOBAL_AUTO_REVIEW_WORKERS) as usize;
+    clamped_workers
+        .saturating_add(AUTO_REVIEW_WORKTREE_BUFFER)
+        .clamp(MAX_AUTO_REVIEW_WORKTREES, MAX_AUTO_REVIEW_WORKTREES_HARD_CEILING)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

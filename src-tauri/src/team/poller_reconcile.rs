@@ -162,8 +162,8 @@ impl GithubReviewPoller {
         }
     }
 
-    /// Reset sub-resource and discovery cooldowns for an explicit user-triggered `[Sync]`
-    /// without clearing ETag caches (still gets 304 Not Modified when nothing changed).
+    /// Reset sub-resource, single-PR detail, force-refresh, and discovery cooldowns for an explicit
+    /// user-triggered `[Sync]` without clearing ETag caches (still gets 304 Not Modified when unchanged).
     pub fn reset_manual_sync_cooldowns(&self) {
         #[cfg(not(test))]
         {
@@ -171,6 +171,12 @@ impl GithubReviewPoller {
                 g.clear();
             }
             if let Ok(mut g) = self.last_missing_reconcile.lock() {
+                g.clear();
+            }
+            if let Ok(mut g) = self.last_review_detail_fetch.lock() {
+                g.clear();
+            }
+            if let Ok(mut g) = self.last_authored_force_refresh.lock() {
                 g.clear();
             }
         }
@@ -756,10 +762,11 @@ impl GithubReviewPoller {
                                 .pulls_by_repo
                                 .read()
                                 .await
-                                .get(&cand_repo)
-                                .and_then(|list| list.iter().find(|p| p.number == cand_pr).cloned());
-                            let pr_detail_opt = match cached_pr {
-                                Some(pr_detail) => Some(pr_detail),
+                                .iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(&cand_repo))
+                                .and_then(|(_, list)| list.iter().find(|p| p.number == cand_pr).cloned());
+                            let pr_detail_with_freshness = match cached_pr {
+                                Some(pr_detail) => Some((pr_detail, false)),
                                 None => {
                                     // Page-2+ tracked PR not yet cached in `pulls_by_repo`: fetch once
                                     // (guarded by 5m cooldown) and seed the cache so future 304 ticks
@@ -767,20 +774,20 @@ impl GithubReviewPoller {
                                     match self.api.fetch_pr_detail(&cand_repo, cand_pr).await {
                                         Ok(detail) => {
                                             self.upsert_pulls_by_repo_slot(&cand_repo, &detail).await;
-                                            Some(detail)
+                                            Some((detail, true))
                                         }
                                         Err(_) => None,
                                     }
                                 }
                             };
-                            if let Some(pr_detail) = pr_detail_opt {
+                            if let Some((pr_detail, detail_is_fresh)) = pr_detail_with_freshness {
                                 let tracked_opt = tracked_authored_map.get(&key);
                                 if let Some(entry) = self
                                     .evaluate_outgoing_pr(
                                         &cand_repo,
                                         &pr_detail,
                                         tracked_opt,
-                                        true,
+                                        detail_is_fresh,
                                         false,
                                         now_ms,
                                         prev_authored_map,

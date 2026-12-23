@@ -25,6 +25,8 @@ export const DEFAULT_REVIEW_COMMENT_FIX_PROMPT = `PR #{{pr_number}} ({{pr_url}})
 
 export const DEFAULT_POLL_INTERVAL_SECS = 60;
 export const MAX_POLL_INTERVAL_SECS = 600;
+export const MAX_GLOBAL_AUTO_REVIEW_WORKERS = 6;
+export const MAX_PER_PROJECT_AUTO_REVIEW_WORKERS = 6;
 export const POLL_INTERVAL_PRESETS = [
   { secs: 60, label: "60s" },
   { secs: 90, label: "90s 권장" },
@@ -186,13 +188,13 @@ export function normalizeTeamSettings(
     global_max_auto_review_workers: clampInt(
       raw.global_max_auto_review_workers,
       1,
-      5,
+      MAX_GLOBAL_AUTO_REVIEW_WORKERS,
       def.global_max_auto_review_workers
     ),
     per_project_max_workers: clampInt(
       raw.per_project_max_workers,
       1,
-      3,
+      MAX_PER_PROJECT_AUTO_REVIEW_WORKERS,
       def.per_project_max_workers
     ),
     ack_teardown_mode:

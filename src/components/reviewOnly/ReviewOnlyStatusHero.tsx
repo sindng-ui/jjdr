@@ -18,7 +18,7 @@ interface ReviewOnlyStatusHeroProps {
   filter: ReviewOnlyFilter;
   syncing: boolean;
   onChangeFilter: (next: ReviewOnlyFilter) => void;
-  onSyncNow: () => void;
+  onSyncNow: (forceBypassEtag?: boolean) => void;
 }
 
 /**
@@ -200,9 +200,9 @@ export const ReviewOnlyStatusHero = React.memo(function ReviewOnlyStatusHero({
 
         <button
           type="button"
-          onClick={onSyncNow}
+          onClick={(e) => onSyncNow(e.shiftKey)}
           disabled={syncing}
-          title="GitHub ETag 즉시 동기화 (Ctrl+R)"
+          title="GitHub ETag 즉시 동기화 (Ctrl+R · Shift+클릭 / Ctrl+Shift+R: ETag 우회 강제 동기화)"
           className="jjdr-pill h-7 w-7 inline-flex items-center justify-center rounded-full cursor-pointer shrink-0 disabled:opacity-50"
           style={{ color: "var(--text-secondary)" }}
         >

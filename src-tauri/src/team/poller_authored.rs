@@ -89,6 +89,71 @@ pub(crate) fn is_outgoing_pr_snapshot_changed(
     live_requested != prev_requested
 }
 
+/// Returns true if any `jjdr`-marked reviewer submitted a formal GitHub verdict (`APPROVED` or
+/// `CHANGES_REQUESTED`) on the current commit at/after `marker_ts - 5s` and `pr.updated_at`,
+/// yet still appears in `pr.requested_reviewers` (a definitive read-replica lag signal).
+pub(crate) fn has_formal_review_still_in_requested(
+    pr: &GhRestPull,
+    marker: &JjdrReviewMarker,
+    reviews: &[GhRestReview],
+) -> bool {
+    let author_id = pr
+        .user
+        .as_ref()
+        .and_then(|u| normalize_github_id(&u.login))
+        .unwrap_or_default();
+    let pr_updated_ms = parse_rfc3339_ms(&pr.updated_at).unwrap_or(0);
+    let head_sha = pr.head.sha.trim();
+
+    for req_user in &pr.requested_reviewers {
+        let Some(login) = normalize_github_id(&req_user.login) else {
+            continue;
+        };
+        if login == author_id || !marker.includes_reviewer(&login) {
+            continue;
+        }
+        let marker_ts = marker.effective_ts_for(&login);
+        let latest_non_pending = reviews
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, rev)| {
+                let same_user = rev
+                    .user
+                    .as_ref()
+                    .and_then(|u| normalize_github_id(&u.login))
+                    .as_deref()
+                    == Some(login.as_str());
+                if !same_user || rev.state.trim().eq_ignore_ascii_case("PENDING") {
+                    return None;
+                }
+                let sub_ts = rev.submitted_at.as_deref().and_then(parse_rfc3339_ms)?;
+                Some((sub_ts, idx, rev))
+            })
+            .max_by_key(|(sub_ts, idx, _)| (*sub_ts, *idx));
+        let Some((sub_ts, _, latest_rev)) = latest_non_pending else {
+            continue;
+        };
+        let st = latest_rev.state.trim();
+        let is_formal = st.eq_ignore_ascii_case("APPROVED")
+            || st.eq_ignore_ascii_case("CHANGES_REQUESTED");
+        if !is_formal {
+            continue;
+        }
+        let commit_ok = latest_rev
+            .commit_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|c| c.eq_ignore_ascii_case(head_sha))
+            .unwrap_or(true);
+        let after_marker = marker_ts == 0 || sub_ts >= marker_ts.saturating_sub(5_000);
+        if commit_ok && after_marker && sub_ts >= pr_updated_ms {
+            return true;
+        }
+    }
+    false
+}
+
 /// Returns true if any non-author reviewer in `marker.reviewers` is absent from all three GitHub
 /// surfaces (`pr.requested_reviewers`, `reviews`, and `issue_comments`), indicating a possible
 /// `/pulls` or `/reviews` ETag 304 / read-replica desync worth a single cooldown-guarded bypass.
@@ -673,17 +738,19 @@ impl GithubReviewPoller {
             .ok()
             .and_then(|g| g.get(&pr_key).copied())
             .unwrap_or(0);
-        let has_newer_review =
-            !pulls_fresh && latest_review_ts > pr_updated_ms && latest_review_ts > already_fetched_ts;
+        let has_lagging_formal = effective_marker_ref
+            .is_some_and(|m| has_formal_review_still_in_requested(pr, m, &reviews));
+        let has_newer_review = latest_review_ts > already_fetched_ts
+            && ((!pulls_fresh && latest_review_ts > pr_updated_ms) || has_lagging_formal);
         let mut refreshed_pr = if has_newer_review {
-            if let Ok(mut g) = self.last_review_detail_fetch.lock() {
-                if g.len() >= 128 && !g.contains_key(&pr_key) {
-                    g.clear();
-                }
-                g.insert(pr_key.clone(), latest_review_ts);
-            }
             match self.api.fetch_pr_detail(repo_url, pr.number).await {
                 Ok(fresh_pr) => {
+                    if let Ok(mut g) = self.last_review_detail_fetch.lock() {
+                        if g.len() >= 128 && !g.contains_key(&pr_key) {
+                            g.clear();
+                        }
+                        g.insert(pr_key.clone(), latest_review_ts);
+                    }
                     self.upsert_pulls_by_repo_slot(repo_url, &fresh_pr).await;
                     Some(fresh_pr)
                 }

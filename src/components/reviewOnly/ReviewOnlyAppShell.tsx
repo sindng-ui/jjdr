@@ -236,11 +236,13 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
       incomingPartition.active.length > 0);
   const nowMs = useRelativeTimeTick(hasTimersNeeded) || Date.now();
 
-  const handleSyncNow = useCallback(async () => {
-    if (syncing) return;
+  const syncingRef = useRef(false);
+  const handleSyncNow = useCallback(async (forceBypassEtag = false) => {
+    if (syncingRef.current) return;
+    syncingRef.current = true;
     setSyncing(true);
     try {
-      const snap = await pollGithubReviewsNow(false);
+      const snap = await pollGithubReviewsNow(forceBypassEtag);
       const app = useAppStore.getState();
       app.setTeamSnapshot(snap);
       const roleNow = resolveTeamReviewRole(app.settings.team);
@@ -253,16 +255,19 @@ export const ReviewOnlyAppShell = React.memo(function ReviewOnlyAppShell() {
       if (authored) app.setAuthoredReviews(authored);
       if (jobs) app.setAutoReviewJobs(jobs);
       showToast(
-        `동기화 완료 · 감시 레포 ${snap.watched_repos.length}개`,
+        forceBypassEtag
+          ? `강제 동기화 완료 (ETag 우회) · 감시 레포 ${snap.watched_repos.length}개`
+          : `동기화 완료 · 감시 레포 ${snap.watched_repos.length}개`,
         "info",
-        1400
+        forceBypassEtag ? 1800 : 1400
       );
     } catch (err) {
       showToast(`동기화 실패: ${String(err)}`, "error");
     } finally {
+      syncingRef.current = false;
       setSyncing(false);
     }
-  }, [syncing, showToast]);
+  }, [showToast]);
 
   const handleOpenManualReview = useCallback(() => {
     setManualReviewModalOpen(true);

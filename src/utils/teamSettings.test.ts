@@ -48,13 +48,20 @@ describe("teamSettings utilities", () => {
     expect(clamped.github_host_override).toBe("github.sec.samsung.net");
     expect(clamped.poll_interval_secs).toBe(30);
     expect(clamped.enabled_since_ms).toBe(1764601200000);
-    expect(clamped.global_max_auto_review_workers).toBe(5);
+    expect(clamped.global_max_auto_review_workers).toBe(6);
     expect(clamped.per_project_max_workers).toBe(1);
     expect(clamped.reject_max_queue_size).toBe(20);
     expect(clamped.rereview_prompt_template).toBe("");
     expect(clamped.comment_fix_prompt_template).toBe(
       "PR #{{pr_number}} @{{reviewer}} 수정"
     );
+
+    const maxPerProject = normalizeTeamSettings({
+      global_max_auto_review_workers: 6,
+      per_project_max_workers: 99,
+    });
+    expect(maxPerProject.global_max_auto_review_workers).toBe(6);
+    expect(maxPerProject.per_project_max_workers).toBe(6);
   });
 
   it("migrates legacy primary/fallback fields into 3-tier settings when new tier fields are absent", () => {

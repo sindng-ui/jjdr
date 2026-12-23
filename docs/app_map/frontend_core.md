@@ -49,7 +49,7 @@
 | :--- | :--- | :--- |
 | `src/hooks/useDashboardWorkerSync.ts` | Worker 증분 동기화·UI 영속화 훅(0-리렌더 `subscribe`, `compute_delta` FG 80ms/BG 1000ms, `patch_previews` 280ms, Ack 250ms/일반 2000ms 분리 저장) | `useDashboardWorkerSync` |
 | `src/hooks/useHerdrSync.ts` | `useDashboardWorkerSync` 위임, HUD/트레이(500ms) 동기화, 초기 Hydration, `listenTeamWorktreeRemoved` 퇴장·제거, 완료 Git 리프레시 쿨다운, `tabSplitsByPrimary` 프루닝, 자동승인 알림 억제, `mainInBackground` 동기화 | `useHerdrSync` |
-| `src/hooks/useGlobalShortcuts.ts` | 전역 단축키(`UpdateModal` 차단, `review_only` 최소 단축키 격리, `escapeCascade`, `e.repeat` 가드, UI 줌 vs 터미널 폰트 분리, `Ctrl+1..4`/`N/F/K/P/M`, `Alt+0..9`, `Ctrl+Shift+S/H/T/A/D/F/R`) | `useGlobalShortcuts`, `jumpToNextActionable` |
+| `src/hooks/useGlobalShortcuts.ts` | 전역 단축키(`UpdateModal` 차단, `review_only` 격리·`Ctrl+R`(ETag)/`Ctrl+Shift+R`(강제), `escapeCascade`, `e.repeat` 가드, 줌/폰트 분리, `Ctrl+1..4`/`N/F/K/P/M`, `Alt+0..9`, `Ctrl+Shift+S/H/T/A/D/F/R`) | `useGlobalShortcuts`, `jumpToNextActionable` |
 | `src/hooks/useActiveStoreValue.ts` | Keep-Alive 비활성 뷰 구독 동결 훅(비활성 시 직전 스냅샷 유지·0 리렌더, 재활성화 시 최신 스토어 스냅샷 즉시 동기화) | `useActiveAppStore`, `useActiveAppStoreShallow`, `useActiveUiStore`, `useActiveUiStoreShallow` |
 | `src/hooks/usePointerReorder.ts` | Tauri v2 Windows WebView2 호환 Pointer Events 기반 드래그 순서 변경 공용 훅 (`insert`/`swap`, 6px 임계값, 중첩 충돌 방지 `itemAttribute` + `ids` 화이트리스트 필터, `<button>` 자체 드래그 허용 `allowSelfButton`, DOM Rect 캐시 + `rAF` 쓰로틀) | `usePointerReorder`, `reorderIds`, `swapIds` |
 | `src/hooks/useResizableModalWidth.ts` | 내장 Markdown/Code 뷰어 공용 좌·우 드래그 폭 리사이즈 + `localStorage`(`jjdr.viewer_width_px`) 영속화 + 더블클릭 기본 폭 복원 훅 | `useResizableModalWidth` |

@@ -85,6 +85,7 @@ pub async fn save_settings(
         &mut settings.team,
         chrono::Utc::now().timestamp_millis(),
     );
+    settings.team.normalize_worker_caps();
     let host_or_id_changed = prev_team.github_host_override.trim()
         != settings.team.github_host_override.trim()
         || prev_team.github_id_override.trim() != settings.team.github_id_override.trim();

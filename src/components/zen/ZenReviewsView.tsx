@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   GitPullRequest,
   Plus,
@@ -110,17 +110,20 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
         )
       : null;
 
-  const handleRefresh = useCallback(async (manual = true) => {
+  const refreshingRef = useRef(false);
+  const handleRefresh = useCallback(async (manual = true, forceBypassEtag = false) => {
+    if (refreshingRef.current) return;
     const now = Date.now();
     if (!manual && now - lastAutoRefreshMs < AUTO_REFRESH_COOLDOWN_MS) {
       return;
     }
     lastAutoRefreshMs = now;
+    refreshingRef.current = true;
     setRefreshing(true);
     try {
       const app = useAppStore.getState();
-      // Preserve ETags on manual & auto Sync so unchanged repos return HTTP 304 (0 rate limit cost)
-      const snap = await pollGithubReviewsNow(false).catch(() => null);
+      // Preserve ETags on normal manual & auto Sync (HTTP 304 = 0 quota); Shift+Click bypasses ETags
+      const snap = await pollGithubReviewsNow(forceBypassEtag).catch(() => null);
       if (snap) app.setTeamSnapshot(snap);
       const roleNow = resolveTeamReviewRole(app.settings.team);
       const [authored, myPrs, jobs] = await Promise.all([
@@ -135,7 +138,17 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
       if (authored) app.setAuthoredReviews(authored);
       if (myPrs) app.setMyOpenPrs(myPrs);
       if (jobs) app.setAutoReviewJobs(jobs);
+      if (manual && forceBypassEtag && snap) {
+        useUiStore
+          .getState()
+          .showToast(
+            `강제 동기화 완료 (ETag 우회) · 감시 레포 ${snap.watched_repos.length}개`,
+            "info",
+            1800
+          );
+      }
     } finally {
+      refreshingRef.current = false;
       setRefreshing(false);
     }
   }, []);
@@ -307,9 +320,10 @@ export const ZenReviewsView = React.memo(function ZenReviewsView() {
 
           <button
             type="button"
-            onClick={() => void handleRefresh(true)}
-            title="GitHub ETag 즉시 동기화"
-            className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer"
+            onClick={(e) => void handleRefresh(true, e.shiftKey)}
+            disabled={refreshing}
+            title="GitHub ETag 즉시 동기화 (Shift+클릭: ETag 우회 강제 동기화)"
+            className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-50"
             style={{ color: "var(--text-secondary)" }}
           >
             <RefreshCw className={`w-3 h-3 ${refreshing ? "animate-spin" : ""}`} />

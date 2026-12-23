@@ -1,0 +1,136 @@
+================================================================================
+JJDR Outgoing 리뷰 상태 정확도 개선 및 회귀 검증 결과 보고서
+작성일: 2026-12-23
+관련 계획서: docs/outgoing_review_status_accuracy_plan_2026-12-23.md
+================================================================================
+
+1. 수정 요약 (B1 ~ B5)
+--------------------------------------------------------------------------------
+- [B1] src-tauri/src/team/poller_classifier.rs
+  * 인라인/단일 diff 코멘트·스레드 답글·일부 GHE COMMENT 리뷰처럼 GitHub가
+    requested_reviewers에서 리뷰어를 제거하지 않는 COMMENTED 리뷰에 대해
+    sticky_commented_review 가드를 추가하여 Commented 상태를 정확히 유지.
+  * 새 커밋 push(commit_id != head.sha) 또는 명시적 재요청(marker_ts > ts) 시
+    정상적으로 Requested로 전환.
+  * GitHub Web 수동 재요청(APPROVED/CHANGES_REQUESTED + pr.updated_at > submitted_at)
+    동작은 100% 보존.
+
+- [B2] src-tauri/src/team/poller_classifier.rs
+  * Step 1b에서 comment_footer::extract_reviewed_sha_from_comment로
+    <!-- jjdr:review-sha <sha> -->를 파싱해 has_head_sha_evidence를 산출.
+  * PR에 새 커밋 push 후 Re-req 없이 최신 head SHA로 작성된 이슈 코멘트도
+    sticky_issue_comment가 인정하도록 duplicate_guard.rs와 정합성 통일.
+  * marker_ts == 0 엣지 케이스 보호.
+
+- [B3] src-tauri/src/team/poller_classifier.rs
+  * stale_pr_snapshot을 >= 비교 + CLOCK_SKEW_GRACE_MS(5s) 허용으로 보강하여
+    동일 초 RFC3339 타이·푸터 수정 직후·미세 시계 오차에서도 Requested 역전 차단.
+  * Step 3 180초 리플리카 지연 유예에도 CLOCK_SKEW_GRACE_MS 적용.
+
+- [B4] src-tauri/src/team/poller_authored.rs & poller_reconcile.rs
+  * has_formal_review_still_in_requested 순수 헬퍼 추가: 정식 판정
+    (APPROVED/CHANGES_REQUESTED)이 requested_reviewers에 지연 잔존할 때만
+    단건 fetch_pr_detail 자가 치유 발동(COMMENTED에는 0 API 호출).
+  * last_review_detail_fetch 기록 시점을 Ok(fresh_pr) 성공 직후로 이동하여
+    일시적 네트워크 오류 시 다음 틱 자동 재시도 보장.
+  * reconcile_missing_authored_prs의 NotModified(304) 분기에서
+    pulls_by_repo 대소문자 무관 조회 및 캐시 PR 재사용 시 pulls_fresh = false 교정.
+
+- [B5] src-tauri/src/team/poller_reconcile.rs & Frontend [Sync] 버튼 4종
+  * reset_manual_sync_cooldowns()가 last_review_detail_fetch 및
+    last_authored_force_refresh까지 일괄 초기화하도록 확장.
+  * ZenReviewsView, ReviewOnlyTopBar, ReviewOnlyAppShell, ReviewOnlyStatusHero의
+    [Sync] 버튼에 일반 클릭 ETag 304(0 할당량) 유지 + Shift+클릭 ETag 우회 강제 동기화 추가.
+
+2. 자동화 검증 결과
+--------------------------------------------------------------------------------
+[1] Rust Cargo Test (`cargo test --manifest-path src-tauri/Cargo.toml`)
+    - 결과: PASS (338 passed, 0 failed, 0 ignored, 컴파일 경고 0건)
+    - 신규 회귀 테스트 모듈: src-tauri/src/team/poller_status_tests.rs
+      * s1_s2_s3_inline_commented_review_stays_commented_until_push_or_rerequest ... ok
+      * s4_s5_s6_tagged_issue_comment_after_push_matches_duplicate_guard_and_survives_short_reply ... ok
+      * old_sha_tagged_issue_comment_does_not_clobber_changes_requested_after_new_push ... ok
+      * s8_s9_same_second_formal_verdict_lag_vs_manual_github_web_rerequest ... ok
+      * s10_s11_s12_prior_round_pre_request_dismissed_legacy_and_clock_skew_boundaries ... ok
+      * detects_lagging_formal_review_still_in_requested_without_false_positives ... ok
+
+[2] Frontend Vitest (`npm run test`)
+    - 결과: PASS (86 test files passed, 445 tests passed)
+
+[3] 성능 계약 가드레일 (`npm run check:perf`)
+    - 결과: PASS (6 test files passed, 47 tests passed)
+      * Zero-Blur 전 파일 검증 PASS
+      * 900줄 파일 상한 전 파일 검증 PASS
+      * 무한 애니메이션 idle 정지 검증 PASS
+      * .liveDigest !== undefined 검증 PASS
+
+[4] 프로덕션 빌드 (`npm run build` — `tsc && vite build`)
+    - 결과: PASS (3,505 modules transformed, 0 TypeScript errors)
+
+[5] APP_MAP 무결성 검증 (`npm run check:map`)
+    - 결과: PASS (459 mapped entries, 모든 파일 30KB / 150줄 기준 충족)
+      * docs/app_map/backend_team.md: 80 lines / 29.5 KB
+      * docs/app_map/frontend_team.md: 102 lines / 26.7 KB
+
+[6] 7일 경과 계획서 아카이브 (`npm run docs:archive`)
+    - 이동 완료: docs/topbar_quiet_luxury_plan_2026-12-16.md
+              -> docs/history/topbar_quiet_luxury_plan_2026-12-16.md
+
+3. 변경·신규 파일 줄 수 감사 (900줄 상한 준수)
+--------------------------------------------------------------------------------
+- 839 lines : src-tauri/src/team/poller_classifier.rs
+- 854 lines : src-tauri/src/team/poller_authored.rs
+- 866 lines : src-tauri/src/team/poller_reconcile.rs
+- 471 lines : src-tauri/src/team/poller_status_tests.rs (신규)
+- 471 lines : src/components/zen/ZenReviewsView.tsx
+- 414 lines : src/components/reviewOnly/ReviewOnlyTopBar.tsx
+- 370 lines : src/components/reviewOnly/ReviewOnlyAppShell.tsx
+- 283 lines : src/components/reviewOnly/ReviewOnlyStatusHero.tsx
+
+4. 성능 셀프 점검 결과
+--------------------------------------------------------------------------------
+- Re-render: ReviewOnlyAppShell의 handleSyncNow는 useCallback으로 안정화되어
+  React.memo 자식(ReviewOnlyStatusHero)에 참조 변경 없이 전달됨.
+  모든 e.shiftKey 핸들러는 네이티브 <button>에 부착, 신규 상태/구독/타이머 0개.
+- Memory: last_review_detail_fetch(128) 및 기존 모든 캐시 상한 그대로 유지.
+  신규 전역 컬렉션 0개.
+- API Quota / CPU: 일반 [Sync] 및 백그라운드 폴링 ETag 304(0 할당량) 유지.
+  has_formal_review_still_in_requested는 정식 판정(APPROVED/CHANGES_REQUESTED)에만
+  반응하여 인라인 COMMENTED 리뷰에 대한 추가 API 호출 0회.
+- Zero-Blur: blur 류 CSS/Tailwind 유틸리티 추가 없음.
+================================================================================
+
+5. 추가 반영: 리뷰 동시 상한 최대 6 확장 & 최종 점검 4건 일괄 수정
+--------------------------------------------------------------------------------
+- PC 전체 동시 상한(`global_max_auto_review_workers`) 및 프로젝트당 동시 상한
+  (`per_project_max_workers`) 최대치를 각각 1~6(기본 3/3)으로 확장하고
+  FE(`teamSettings.ts`) ↔ BE(`team_settings.rs`, `commands/system.rs`) 1:1 클램핑 적용.
+- Zen(`ZenReviewModelsPanel.tsx`) / Review-Only(`ReviewOnlyModelsTab.tsx`) 설정 UI에
+  1~6 상한 및 동시 4+ 안전장치 안내 문구 반영.
+- 최종 점검 발견 4건 일괄 수정:
+  1) `ZenReviewsView.tsx`: `refreshingRef` 인플라이트 가드 + `[Sync]` `disabled={refreshing}`
+  2) `useGlobalShortcuts.ts`: Review-Only `Ctrl+R`(ETag 304) / `Ctrl+Shift+R`(ETag 우회)
+     정합화 + `authoredReviews`/`autoReviewJobs` 동기화 + `roSyncInFlight` 가드
+  3) `poller_authored.rs` / `poller_status_tests.rs`: `has_formal_review_still_in_requested`
+     최신 비-`PENDING` 리뷰 상태 기준 판정 + `DISMISSED` 회귀 케이스 추가
+  4) `ReviewOnlyAppShell.tsx` / `ReviewOnlyTopBar.tsx`: `syncingRef` 분리로 콜백 참조 안정화
+- 최종 검증 결과:
+  * `cargo test`: PASS (339 passed, 0 failed)
+  * `npm run test`: PASS (86 files / 445 passed)
+  * `npm run check:perf`: PASS (6 files / 47 passed)
+  * `npm run check:map`: PASS (459 entries)
+  * `npm run build`: PASS (`tsc && vite build`)
+================================================================================
+
+6. 추가 반영: 동적 임시 Worktree 디스크 상한 (`effective_auto_review_worktree_cap`)
+--------------------------------------------------------------------------------
+- `src-tauri/src/team/jobs.rs`: `effective_auto_review_worktree_cap(global_max_workers)`
+  추가 (`max(10, clamped_workers + 6)`, 절대 상한 `MAX_AUTO_REVIEW_WORKTREES_HARD_CEILING = 16`).
+  * `global <= 4`: `10` (기존 동작 100% 동일)
+  * `global == 5`: `11`
+  * `global == 6`: `12` (동시 6개 활성 + 완료/실패 6개 여유 보존)
+- `src-tauri/src/team/lifecycle.rs`: `enforce_auto_review_worktree_cap`가 설정 기반
+  `effective_cap`을 사용하도록 갱신(실행 중 잡 보호·`gh_missing` 최후순위 보존·리포트 선아카이브 유지).
+- `src-tauri/src/team/jobs_tests.rs`: 경계값 클램핑 및 6워커 동시 실행 시나리오
+  단위 테스트 2건 추가 (`cargo test`: 341 passed, 0 failed).
+================================================================================

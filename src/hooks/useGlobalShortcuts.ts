@@ -2,16 +2,19 @@ import { useEffect } from "react";
 import { useAppStore } from "../store/useAppStore";
 import { useReviewOnlyUiStore } from "../store/reviewOnlyUiStore";
 import { useUiStore } from "../store/useUiStore";
-import { pollGithubReviewsNow } from "../services/tauriBridge";
+import {
+  listAuthoredTeamReviews,
+  listAutoReviewJobs,
+  pollGithubReviewsNow,
+  setUiZoom,
+  windowToggleMaximize,
+} from "../services/tauriBridge";
+import { resolveTeamReviewRole } from "../utils/teamSettings";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { usePrBadgePopoverStore } from "../store/prBadgePopoverStore";
 import { handleCodeIntelligenceGlobalShortcut } from "../utils/codeShortcutHelpers";
 import { handleGlobalEscapeKey } from "../utils/escapeCascade";
 import { openWorktreeInVscode } from "../utils/openWorktreeVscode";
-import {
-  setUiZoom,
-  windowToggleMaximize,
-} from "../services/tauriBridge";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import {
   DEFAULT_UI_ZOOM,
@@ -53,6 +56,7 @@ export function useGlobalShortcuts() {
   }, []);
 
   useEffect(() => {
+    let roSyncInFlight = false;
     const applyZoom = (nextFactor: number, resetLabel?: boolean) => {
       const ui = useUiStore.getState();
       if (nextFactor === ui.uiZoomFactor && !resetLabel) return;
@@ -218,9 +222,9 @@ export function useGlobalShortcuts() {
           }
           return;
         }
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !inXterm) {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !inXterm) {
           const k = e.key.toLowerCase();
-          if (k === "n") {
+          if (!e.shiftKey && k === "n") {
             e.preventDefault();
             e.stopPropagation();
             if (useAppStore.getState().settings.team?.track_outgoing_prs === false) {
@@ -234,7 +238,7 @@ export function useGlobalShortcuts() {
             ui.setManualReviewModalOpen(true);
             return;
           }
-          if (k === ",") {
+          if (!e.shiftKey && k === ",") {
             e.preventDefault();
             e.stopPropagation();
             ro.setReviewOnlySettingsOpen(!ro.reviewOnlySettingsOpen);
@@ -243,13 +247,34 @@ export function useGlobalShortcuts() {
           if (k === "r") {
             e.preventDefault();
             e.stopPropagation();
-            if (!e.repeat) {
-              void pollGithubReviewsNow(true)
-                .then((snap) => {
-                  useAppStore.getState().setTeamSnapshot(snap);
-                  ui.showToast("GitHub 리뷰 동기화 완료", "info", 1400);
+            const forceBypass = e.shiftKey;
+            if (!e.repeat && !roSyncInFlight) {
+              roSyncInFlight = true;
+              void pollGithubReviewsNow(forceBypass)
+                .then(async (snap) => {
+                  const app = useAppStore.getState();
+                  app.setTeamSnapshot(snap);
+                  const roleNow = resolveTeamReviewRole(app.settings.team);
+                  const [authored, jobs] = await Promise.all([
+                    roleNow === "receiving_only"
+                      ? Promise.resolve(null)
+                      : listAuthoredTeamReviews().catch(() => null),
+                    listAutoReviewJobs().catch(() => null),
+                  ]);
+                  if (authored) app.setAuthoredReviews(authored);
+                  if (jobs) app.setAutoReviewJobs(jobs);
+                  ui.showToast(
+                    forceBypass
+                      ? `강제 동기화 완료 (ETag 우회) · 감시 레포 ${snap.watched_repos.length}개`
+                      : `GitHub 리뷰 동기화 완료 · 감시 레포 ${snap.watched_repos.length}개`,
+                    "info",
+                    forceBypass ? 1800 : 1400
+                  );
                 })
-                .catch(() => {});
+                .catch(() => {})
+                .finally(() => {
+                  roSyncInFlight = false;
+                });
             }
             return;
           }

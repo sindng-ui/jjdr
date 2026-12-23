@@ -27,6 +27,8 @@ pub mod poller_cache;
 pub mod poller_classifier;
 pub mod poller_discovery;
 pub mod poller_reconcile;
+#[cfg(test)]
+mod poller_status_tests;
 pub mod pr_context;
 pub mod preflight;
 pub mod rate_limit;

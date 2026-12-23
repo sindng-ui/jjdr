@@ -12,6 +12,8 @@ import { AGENT_OPTIONS } from "../../../utils/agents";
 import {
   analyzeModelTierWarnings,
   formatAutoReviewCommandPreview,
+  MAX_GLOBAL_AUTO_REVIEW_WORKERS,
+  MAX_PER_PROJECT_AUTO_REVIEW_WORKERS,
 } from "../../../utils/teamSettings";
 import { REVIEW_MODEL_TIER_META } from "../../../utils/teamReviews";
 import { TierCliOptionsEditor } from "./TierCliOptionsEditor";
@@ -301,12 +303,12 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
               className="text-xs font-semibold block"
               style={{ color: "var(--text-secondary)" }}
             >
-              PC 전체 동시 상한 (1~5 · 기본 3)
+              PC 전체 동시 상한 (1~{MAX_GLOBAL_AUTO_REVIEW_WORKERS} · 기본 3)
             </span>
             <input
               type="number"
               min={1}
-              max={5}
+              max={MAX_GLOBAL_AUTO_REVIEW_WORKERS}
               value={globalMaxAutoReviewWorkers}
               onChange={(e) =>
                 onPatchTeam({
@@ -322,12 +324,12 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
               className="text-xs font-semibold block"
               style={{ color: "var(--text-secondary)" }}
             >
-              프로젝트당 동시 상한 (1~3 · 기본 3)
+              프로젝트당 동시 상한 (1~{MAX_PER_PROJECT_AUTO_REVIEW_WORKERS} · 기본 3)
             </span>
             <input
               type="number"
               min={1}
-              max={3}
+              max={MAX_PER_PROJECT_AUTO_REVIEW_WORKERS}
               value={perProjectMaxWorkers}
               onChange={(e) =>
                 onPatchTeam({ per_project_max_workers: Number(e.target.value) })
@@ -363,6 +365,15 @@ export const ZenReviewModelsPanel = React.memo(function ZenReviewModelsPanel({
             </select>
           </label>
         </div>
+
+        {(perProjectMaxWorkers > globalMaxAutoReviewWorkers ||
+          globalMaxAutoReviewWorkers >= 4) && (
+          <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-muted)" }}>
+            {perProjectMaxWorkers > globalMaxAutoReviewWorkers
+              ? `프로젝트당 상한(${perProjectMaxWorkers})이 PC 전체 상한(${globalMaxAutoReviewWorkers})보다 크면 실제 실행은 PC 전체 상한(${globalMaxAutoReviewWorkers}개)에 맞춰 제한됩니다.`
+              : "동시 4개 이상 실행 시 6초 순차 런치 · GitHub 폴링 자동 완화(≥120s) · 잔여량 <500 시 1개 자동 축소가 적용됩니다."}
+          </p>
+        )}
       </div>
     </div>
   );
