@@ -69,6 +69,17 @@ pub async fn resolve_worktree_rebase_branch_async(wt_path: PathBuf) -> Option<St
         .flatten()
 }
 
+/// Canonicalize an existing path (resolving Windows 8.3 short names such as `RUNNER~1`
+/// and NTFS junctions/symlinks), strip any Windows `\\?\` verbatim prefix, and normalize.
+async fn canonical_normalize_path(path: &str) -> String {
+    if let Ok(canon) = tokio::fs::canonicalize(path).await {
+        let s = canon.to_string_lossy();
+        let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        return normalize_path(stripped);
+    }
+    normalize_path(path)
+}
+
 /// Safely attach a detached user worktree to either a newly created branch at `HEAD`
 /// (`create_new = true`, preserving 100% of uncommitted files and detached commits)
 /// or an existing local branch (`create_new = false`).
@@ -101,14 +112,19 @@ pub async fn attach_worktree_branch(
         Duration::from_secs(15),
     )
     .await?;
-    let target_norm = normalize_path(worktree_path);
-    let (_, head, cur_branch, is_bare, is_detached) =
-        parse_worktree_porcelain_with_options(&porcelain, true)
-            .into_iter()
-            .find(|(p, _, _, _, _)| normalize_path(p) == target_norm)
-            .ok_or_else(|| {
-                "Target path is not a registered worktree of this project.".to_string()
-            })?;
+    let target_norm = canonical_normalize_path(worktree_path).await;
+    let mut matched_entry = None;
+    for entry in parse_worktree_porcelain_with_options(&porcelain, true) {
+        if normalize_path(&entry.0) == target_norm
+            || canonical_normalize_path(&entry.0).await == target_norm
+        {
+            matched_entry = Some(entry);
+            break;
+        }
+    }
+    let (_, head, cur_branch, is_bare, is_detached) = matched_entry.ok_or_else(|| {
+        "Target path is not a registered worktree of this project.".to_string()
+    })?;
 
     if is_bare {
         return Err("Cannot attach a branch to a bare repository.".into());
@@ -179,6 +195,13 @@ mod tests {
         let base = std::env::temp_dir().join(format!("{}_{}", prefix, uuid::Uuid::new_v4()));
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
+        let base = std::fs::canonicalize(&base)
+            .map(|p| {
+                let s = p.to_string_lossy();
+                PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+            })
+            .unwrap_or(base);
+        let repo = base.join("repo");
         run_git(&repo, &["init", "-b", "main"]).await.unwrap();
         run_git(&repo, &["config", "user.email", "test@jjdr.local"])
             .await
