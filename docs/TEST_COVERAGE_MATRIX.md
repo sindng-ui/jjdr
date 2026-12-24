@@ -3,7 +3,7 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-24)**:
-> - `npm run test` (Vitest): **87 files / 452 passed** (`teamReviews.test.ts` 14건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> - `npm run test` (Vitest): **88 files / 458 passed** (`zenHeroBriefing.test.ts` 6건 · `teamReviews.test.ts` 14건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 47 passed**
 > - `npm run check:map` (`APP_MAP` 무결성): **PASS** (464 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
@@ -36,7 +36,7 @@
 | `S4-3` | 세로/가로 배타적 Shell 분할 | `terminalSplit.test.ts`, `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+S`/`H` 분할 & `Alt+Arrow` 포커스 |
 | `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermImeBridge.test.ts`, `xtermRecovery.test.ts`, `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermInputQueue.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::protocol`, `herdr::attach_mgr`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 한글 IME 단발 엔터/중복 방지 + Codex PasteBurst + 빈 화면 자동 복구 |
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
-| `S5-2` | Zen Inbox Hero Card 결재 | `zenQueue.test.ts`, `zenSimulation.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Enter` 결재 / `Ctrl+N` 스킵 |
+| `S5-2` | Zen Inbox Hero Card 결재 (`Z1 · Zen Pebble Slip`) | `zenHeroBriefing.test.ts`, `zenQueue.test.ts`, `zenSimulation.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 조약돌 스쿼클·대형 `#PR`·일체형 절취선 도장 찢어 넘기기, `Ctrl+Enter` 결재 / `Ctrl+N` 스킵, 좁은 폭 하단 스텁 전환 |
 | `S5-3` | Zen Dispatch 1-Screen 스위치보드 (우주 기본 · 포멀 리스트 스위칭 · 고용/PR 배정) | `zenDispatchFormal.test.ts`, `zenDispatchCosmos.test.ts`, `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `useUiStore.test.ts`, `workerPersona.test.ts` | — | `performanceContracts.test.ts` | **Full** | 기본 우주 모드 + `ZenModeTopBar` `[우주 \| 리스트]` 1클릭 전환(`localStorage` `viewMode`/`drawerOpen` 영속화·이전 터미널 열림 유지), 포멀 리스트 시안 A-P2 3-Tier 좁은 폭 적응, PR `'코멘트'` 초록 통일, `↑/↓`+`Enter`·노클릭 숫자 다이얼러, `연속배정`, `Esc` 1회 Inbox 복귀 |
 | `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `zenChillOutgoing.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Full** | 2단계 Whisper 구분(`확인 · 액션`/`리뷰 받는 중`), `대기`(노랑)·`승인`(초록 `✓`)·`코멘트`(무채색 `💬`) 구분, Hero 서브타이틀 연동, 미션 카드 유지 & 깜빡임 없음 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |

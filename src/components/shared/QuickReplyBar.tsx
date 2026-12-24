@@ -14,6 +14,7 @@ const EMPTY_PRESETS: PromptPreset[] = [];
 interface QuickReplyBarProps {
   session: EnrichedSession;
   compact?: boolean;
+  variant?: "default" | "zen_pill";
   onSent?: () => void;
   onOpenTerminal?: () => void;
 }
@@ -25,6 +26,7 @@ interface QuickReplyBarProps {
 export const QuickReplyBar = React.memo(function QuickReplyBar({
   session,
   compact = false,
+  variant = "default",
   onSent,
   onOpenTerminal,
 }: QuickReplyBarProps) {
@@ -141,10 +143,17 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
       )}
 
       <div
-        className="flex items-center gap-1.5 rounded-xl px-2.5 py-1.5"
+        className={`flex items-center gap-1.5 ${
+          variant === "zen_pill"
+            ? "rounded-full px-3.5 py-1.5"
+            : "rounded-xl px-2.5 py-1.5"
+        }`}
         style={{
           background: "var(--input-bg)",
-          border: "1px solid var(--divider)",
+          border:
+            variant === "zen_pill"
+              ? "1px solid var(--card-border)"
+              : "1px solid var(--divider)",
         }}
       >
         <input
@@ -172,7 +181,9 @@ export const QuickReplyBar = React.memo(function QuickReplyBar({
           disabled={!draft.trim() || busyId !== null}
           onClick={() => void handleSubmit()}
           title="전송 (Enter)"
-          className="p-1 rounded-lg transition-opacity cursor-pointer disabled:opacity-35 hover:opacity-90"
+          className={`p-1 transition-opacity cursor-pointer disabled:opacity-35 hover:opacity-90 ${
+            variant === "zen_pill" ? "rounded-full" : "rounded-lg"
+          }`}
           style={{
             background: "var(--accent-soft)",
             color: "var(--accent)",

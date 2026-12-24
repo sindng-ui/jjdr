@@ -20,15 +20,14 @@ import {
   readStoredZenStyle,
   readTodayClearedCount,
   selectZenTopCard,
-  writeStoredZenStyle,
   type ZenCardStyle,
 } from "../../utils/zenQueue";
 import {
   formatZenComboLabel,
   playZenAllClearSfx,
-  playZenDeskStampSfx,
   playZenLeverSfx,
   playZenStampSfx,
+  playZenTicketStampSfx,
   readStoredZenSfxEnabled,
   writeStoredZenSfxEnabled,
 } from "../../utils/zenSound";
@@ -43,7 +42,6 @@ import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
 import { summarizeTeamReviews } from "../../utils/zenReviews";
 import { useZenInboxShortcuts } from "../../hooks/useZenInboxShortcuts";
 import { ZenHeroCard } from "./ZenHeroCard";
-import { ZenTactileControl } from "./ZenTactileControl";
 import { ZenEmptyBriefing } from "./ZenEmptyBriefing";
 import { ZenDispatchView } from "./ZenDispatchView";
 import { ZenModeTopBar } from "./ZenModeTopBar";
@@ -206,9 +204,7 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const setViewMode = useUiStore((s) => s.setViewMode);
   const showToast = useUiStore((s) => s.showToast);
 
-  const [styleMode, setStyleMode] = useState<ZenCardStyle>(() =>
-    readStoredZenStyle()
-  );
+  const [styleMode] = useState<ZenCardStyle>(() => readStoredZenStyle());
   const [dispatchViewMode, setDispatchViewMode] = useState<ZenDispatchViewMode>(() => readStoredDispatchViewMode());
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() =>
     readStoredZenSfxEnabled()
@@ -230,13 +226,13 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const [lockedCardKey, setLockedCardKey] = useState<string | null>(null);
   const [skippedKeys, setSkippedKeys] = useState<string[]>([]);
 
-  const [dialAngle, setDialAngle] = useState(0);
   const [enterNonce, setEnterNonce] = useState(0);
-  const [enterKind, setEnterKind] = useState<"rise" | "drop">("rise");
   const [exitAnimClass, setExitAnimClass] = useState("");
   const [exitingCard, setExitingCard] = useState<EnrichedSession | null>(null);
   const [stampLabel, setStampLabel] = useState<string | null>(null);
   const [thumpActive, setThumpActive] = useState(false);
+  const [stubTearActive, setStubTearActive] = useState(false);
+  const [stampPulseNonce, setStampPulseNonce] = useState(0);
   const [floatNotice, setFloatNotice] = useState<{
     id: number;
     text: string;
@@ -261,18 +257,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
       timers.clear();
       animatingRef.current = false;
     };
-  }, []);
-  const pullLiftRef = useRef<HTMLDivElement>(null);
-  const handlePullProgress = useCallback((ratio: number) => {
-    const el = pullLiftRef.current;
-    if (!el) return;
-    el.style.transform =
-      ratio > 0
-        ? `translateY(${-(ratio * 22).toFixed(1)}px) scale(${(
-            1 -
-            ratio * 0.03
-          ).toFixed(3)})`
-        : "";
   }, []);
   const lastAttachedKeyRef = useRef<string | null>(null);
   const lastLockedSessionRef = useRef<EnrichedSession | null>(null);
@@ -431,7 +415,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
       } else {
         playZenStampSfx(sfxEnabled);
       }
-      setEnterKind(styleMode === "desk_stamp" ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
       setLockedCardKey(activeKey);
       return;
@@ -443,7 +426,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
     if (!lockedCardKey && activeKey) {
       setLockedCardKey(activeKey);
-      setEnterKind(styleMode === "desk_stamp" ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
     }
   }, [
@@ -452,7 +434,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
     lockedCardKey,
     activeCard,
     activeKey,
-    styleMode,
     sfxEnabled,
     nextComboStep,
     logClearedSession,
@@ -542,25 +523,15 @@ export const ZenModeView = React.memo(function ZenModeView() {
     requestTerminalFocus,
   ]);
 
-  const handleChangeStyle = useCallback((next: ZenCardStyle) => {
-    setStyleMode(next);
-    writeStoredZenStyle(next);
-    setEnterKind(next === "desk_stamp" ? "drop" : "rise");
-    setEnterNonce((n) => n + 1);
-  }, []);
-
   const handleChangeDispatchViewMode = useCallback((next: ZenDispatchViewMode) => {
     setDispatchViewMode(next);
     writeStoredDispatchViewMode(next);
   }, []);
 
-  // Manual Skip / Next via Ctrl+N, Arcade Ball Lever, or Gacha Dial
+  // Manual Skip / Next via Ctrl+N or right stub Skip button
   const handleManualNext = useCallback(() => {
     if (animatingRef.current || !activeCard || !activeKey) return;
     if (actionablePool.length <= 1) {
-      if (styleMode === "desk_stamp") {
-        setDialAngle((a) => a + 180);
-      }
       setThumpActive(true);
       scheduleTimeout(() => setThumpActive(false), 240);
       triggerFloat("Last card in queue!", "var(--text-secondary)");
@@ -569,15 +540,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
     animatingRef.current = true;
     playZenLeverSfx(sfxEnabled);
-    const isDeskStamp = styleMode === "desk_stamp";
-    if (isDeskStamp) {
-      setDialAngle((a) => a + 180);
-      triggerFloat("Next document!", "var(--warn-fg)");
-      setExitAnimClass("zen-exit-roll");
-    } else {
-      triggerFloat("Next priority!", "var(--accent)");
-      setExitAnimClass("zen-exit-fly-up");
-    }
+    triggerFloat("Next priority!", "var(--accent)");
+    setExitAnimClass("zen-pebble-exit-up");
 
     const { nextKey, nextSkippedKeys } = computeNextSkippedOrder(
       actionablePool,
@@ -589,23 +553,20 @@ export const ZenModeView = React.memo(function ZenModeView() {
       setExitAnimClass("");
       setSkippedKeys(nextSkippedKeys);
       setLockedCardKey(nextKey);
-      setEnterKind(isDeskStamp ? "drop" : "rise");
       setEnterNonce((n) => n + 1);
       animatingRef.current = false;
-    }, 260);
+    }, 250);
   }, [
     activeCard,
     activeKey,
     actionablePool,
     skippedKeys,
-    styleMode,
     sfxEnabled,
-    showToast,
     triggerFloat,
     scheduleTimeout,
   ]);
 
-  // Primary Boss Stamp Action (Approve permission or Acknowledge/Clear Ready card)
+  // Primary Stamp Action (Approve permission or Acknowledge/Clear Ready card)
   const handlePrimaryAction = useCallback(() => {
     if (animatingRef.current || !activeCard || !activeKey) return;
     animatingRef.current = true;
@@ -614,20 +575,16 @@ export const ZenModeView = React.memo(function ZenModeView() {
     const cardSnapshot = activeCard;
     const isApproval = isPermissionApprovalPending(cardSnapshot.terminal);
     const stamp = isApproval ? "APPROVED" : "CLEARED";
-    const isDeskStamp = styleMode === "desk_stamp";
     const stampKey = computeSessionReadyStamp(cardSnapshot);
 
-    // Freeze the exiting card visually for the 560ms stamp + fly-out animation,
+    // Freeze the exiting card visually for the 650ms stamp + tear-off choreography,
     // while immediately persisting acknowledgment so status_ms updates can NEVER resurrect it.
     setExitingCard(cardSnapshot);
     setStampLabel(stamp);
     setThumpActive(true);
-    if (isDeskStamp) {
-      playZenDeskStampSfx(sfxEnabled);
-      setDialAngle((a) => a + 180);
-    } else {
-      playZenStampSfx(sfxEnabled);
-    }
+    setStubTearActive(false);
+    setStampPulseNonce((n) => n + 1);
+    playZenTicketStampSfx(sfxEnabled);
     const comboText = nextComboStep(isApproval);
     triggerFloat(
       comboText,
@@ -652,43 +609,46 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
     scheduleTimeout(() => {
       setThumpActive(false);
-      setExitAnimClass(isDeskStamp ? "zen-exit-roll" : "zen-exit-fly-right");
+      setStubTearActive(true);
 
       scheduleTimeout(() => {
-        const nextCount = incrementTodayClearedCount();
-        setClearedToday(nextCount);
-        setStampLabel(null);
-        setExitAnimClass("");
-        setExitingCard(null);
-        // Advance lock to next remaining card immediately
-        const remaining = actionablePool.filter(
-          (item) => cardKeyForSession(item) !== activeKey
-        );
-        const nextSel = selectZenTopCard(
-          remaining.filter((r) => r.bucket === "needs_you"),
-          remaining.filter((r) => r.bucket === "ready"),
-          null,
-          skippedKeys
-        );
-        const nextCardKey = nextSel.activeCard
-          ? cardKeyForSession(nextSel.activeCard)
-          : null;
-        setLockedCardKey(nextCardKey);
-        if (!nextCardKey) {
-          playZenAllClearSfx(sfxEnabled);
-          setCelebrateNonce((n) => n + 1);
-        }
-        setEnterKind(isDeskStamp ? "drop" : "rise");
-        setEnterNonce((n) => n + 1);
-        animatingRef.current = false;
-      }, 260);
-    }, 300);
+        setExitAnimClass("zen-pebble-exit-up");
+
+        scheduleTimeout(() => {
+          const nextCount = incrementTodayClearedCount();
+          setClearedToday(nextCount);
+          setStampLabel(null);
+          setStubTearActive(false);
+          setExitAnimClass("");
+          setExitingCard(null);
+          // Advance lock to next remaining card immediately
+          const remaining = actionablePool.filter(
+            (item) => cardKeyForSession(item) !== activeKey
+          );
+          const nextSel = selectZenTopCard(
+            remaining.filter((r) => r.bucket === "needs_you"),
+            remaining.filter((r) => r.bucket === "ready"),
+            null,
+            skippedKeys
+          );
+          const nextCardKey = nextSel.activeCard
+            ? cardKeyForSession(nextSel.activeCard)
+            : null;
+          setLockedCardKey(nextCardKey);
+          if (!nextCardKey) {
+            playZenAllClearSfx(sfxEnabled);
+            setCelebrateNonce((n) => n + 1);
+          }
+          setEnterNonce((n) => n + 1);
+          animatingRef.current = false;
+        }, 250);
+      }, 90);
+    }, 310);
   }, [
     activeCard,
     activeKey,
     actionablePool,
     skippedKeys,
-    styleMode,
     sfxEnabled,
     nextComboStep,
     logClearedSession,
@@ -757,11 +717,12 @@ export const ZenModeView = React.memo(function ZenModeView() {
     }));
   }, [runningWorktreeSig]);
 
-  const enterAnimClass = exitingCard
-    ? ""
-    : enterKind === "drop"
-    ? "zen-anim-drop"
-    : "zen-anim-rise";
+  const enterAnimClass = exitingCard ? "" : "zen-anim-rise";
+  const displayQueueIdx = displayKey
+    ? actionablePool.findIndex((s) => cardKeyForSession(s) === displayKey)
+    : -1;
+  const queueTotal = Math.max(1, actionablePool.length);
+  const queueIndex = displayQueueIdx >= 0 ? displayQueueIdx + 1 : 1;
 
   return (
     <div className="flex-1 h-full min-h-0 overflow-hidden flex flex-col px-6 py-4 min-w-0 relative">
@@ -777,12 +738,11 @@ export const ZenModeView = React.memo(function ZenModeView() {
         </Suspense>
       )}
 
-      {/* Calm Minimal Top Bar: Inbox <-> Dispatch + Style Switcher + Backdrop + Today Cleared */}
+      {/* Calm Minimal Top Bar: Inbox <-> Dispatch + Backdrop + Today Cleared */}
       <ZenModeTopBar
         zenModeTab={isDispatchTab ? "dispatch" : "inbox"}
         actionableCount={actionablePool.length}
         totalDispatchAvailable={totalDispatchAvailable}
-        styleMode={styleMode}
         dispatchViewMode={dispatchViewMode}
         isAllClearStage={isAllClearStage}
         chillConfig={chillConfig}
@@ -792,7 +752,6 @@ export const ZenModeView = React.memo(function ZenModeView() {
         clearedToday={clearedToday}
         onSelectInbox={returnToZenInbox}
         onSelectDispatch={handleSelectDispatchTab}
-        onChangeStyle={handleChangeStyle}
         onChangeDispatchViewMode={handleChangeDispatchViewMode}
         onChangeChillConfig={handleChangeChillConfig}
         onTogglePeekScenery={handleTogglePeekScenery}
@@ -838,40 +797,34 @@ export const ZenModeView = React.memo(function ZenModeView() {
             </div>
           )}
 
-          <div className="w-full max-w-xl flex items-center justify-center gap-5">
-            <div ref={pullLiftRef} className="w-full max-w-lg flex justify-center">
-              <ZenHeroCard
-                key={`${displayKey}-${enterNonce}`}
-                session={displayCard}
-                styleMode={styleMode}
-                remainingCount={selection.remainingCount}
-                enterAnimClass={enterAnimClass}
-                exitAnimClass={exitAnimClass}
-                stampLabel={stampLabel}
-                thumpActive={thumpActive}
-                onPrimaryAction={handlePrimaryAction}
-                onOpenDiff={
-                  displayCard.projectId && displayCard.worktree
-                    ? handleOpenHeroDiff
-                    : undefined
-                }
-                onDismissMerged={
-                  displayCard.projectId &&
-                  displayCard.worktree &&
-                  !displayCard.worktree.is_main &&
-                  displayCard.worktree.is_merged
-                    ? handleDismissHeroMerged
-                    : undefined
-                }
-              />
-            </div>
-
-            <ZenTactileControl
-              styleMode={styleMode}
+          <div className="w-full max-w-[664px] flex items-center justify-center">
+            <ZenHeroCard
+              key={`${displayKey}-${enterNonce}`}
+              session={displayCard}
+              queueIndex={queueIndex}
+              queueTotal={queueTotal}
               remainingCount={selection.remainingCount}
-              dialAngle={dialAngle}
-              onPullProgress={handlePullProgress}
-              onTriggerNext={handlePrimaryAction}
+              enterAnimClass={enterAnimClass}
+              exitAnimClass={exitAnimClass}
+              stampLabel={stampLabel}
+              thumpActive={thumpActive}
+              stubTearActive={stubTearActive}
+              stampPulseNonce={stampPulseNonce}
+              onPrimaryAction={handlePrimaryAction}
+              onSkip={handleManualNext}
+              onOpenDiff={
+                displayCard.projectId && displayCard.worktree
+                  ? handleOpenHeroDiff
+                  : undefined
+              }
+              onDismissMerged={
+                displayCard.projectId &&
+                displayCard.worktree &&
+                !displayCard.worktree.is_main &&
+                displayCard.worktree.is_merged
+                  ? handleDismissHeroMerged
+                  : undefined
+              }
             />
           </div>
         </div>

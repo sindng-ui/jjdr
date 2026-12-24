@@ -5,6 +5,7 @@ import {
   playZenDeploySfx,
   playZenLeverSfx,
   playZenStampSfx,
+  playZenTicketStampSfx,
 } from "./zenSound";
 
 describe("zenSound", () => {
@@ -23,5 +24,7 @@ describe("zenSound", () => {
     expect(() => playZenDeploySfx(false)).not.toThrow();
     expect(() => playZenAllClearSfx(false)).not.toThrow();
     expect(() => playZenStampSfx(true)).not.toThrow();
+    expect(() => playZenTicketStampSfx(false)).not.toThrow();
+    expect(() => playZenTicketStampSfx(true)).not.toThrow();
   });
 });

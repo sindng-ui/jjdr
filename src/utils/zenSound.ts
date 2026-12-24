@@ -210,6 +210,38 @@ export function playZenDeskStampSfx(enabled: boolean): void {
   });
 }
 
+/** Crisp rotary punch + perforated ticket tear flick for Zen Pebble Slip */
+export function playZenTicketStampSfx(enabled: boolean): void {
+  if (!enabled) return;
+  const ctx = getLazyAudioContext();
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  playTone(ctx, {
+    type: "triangle",
+    startFreq: 215,
+    endFreq: 54,
+    startAt: t,
+    duration: 0.11,
+    gain: 0.2,
+  });
+  playTone(ctx, {
+    type: "sine",
+    startFreq: 940,
+    endFreq: 400,
+    startAt: t + 0.02,
+    duration: 0.045,
+    gain: 0.08,
+  });
+  playTone(ctx, {
+    type: "triangle",
+    startFreq: 430,
+    endFreq: 170,
+    startAt: t + 0.31,
+    duration: 0.065,
+    gain: 0.065,
+  });
+}
+
 /** Upbeat two-note deploy chime for DISPATCHED! / HIRED! */
 export function playZenDeploySfx(enabled: boolean): void {
   if (!enabled) return;

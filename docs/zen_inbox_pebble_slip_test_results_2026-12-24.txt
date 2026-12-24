@@ -1,0 +1,46 @@
+=== JJDR Zen Inbox Z1 (Zen Pebble Slip) Redesign Test & Verification Results ===
+Date: 2026-12-24
+Plan: docs/zen_inbox_pebble_slip_plan_2026-12-24.md
+
+[1] Vitest Full Suite (`npm run test`)
+- Result: PASS (88 test files / 458 tests passed)
+- New / Updated Zen Tests:
+  - src/utils/zenHeroBriefing.test.ts (6 tests) PASS
+  - src/utils/zenSound.test.ts (2 tests, incl. playZenTicketStampSfx) PASS
+  - src/utils/zenQueue.test.ts (4 tests) PASS
+  - src/utils/zenSimulation.test.ts (10 tests) PASS
+
+[2] Performance Architecture Guardrails (`npm run check:perf`)
+- Result: PASS (6 test files / 47 tests passed)
+- Verified Contracts:
+  - Zero-Blur across all src/**/*.{ts,tsx,css} (0 violations)
+  - 900-line ceiling across all FE & Rust files (0 violations)
+  - Whole-map subscription isolation in strictDirs (0 violations)
+  - Infinite CSS/Tailwind animation idle pause coverage (0 violations)
+  - ADE-Zero-Impact static import isolation (0 violations)
+  - `.liveDigest !== undefined` guard (0 violations)
+
+[3] APP_MAP Integrity Check (`npm run check:map`)
+- Result: PASS (465 mapped entries, 0 ghost/missing paths, all files within line/KB caps)
+  - docs/app_map/frontend_zen.md: 91 lines / 29.9 KB
+  - docs/app_map/frontend_core.md: 129 lines / 29.6 KB
+
+[4] Production TypeCheck & Bundle (`npm run build` -> `tsc && vite build`)
+- Result: PASS (0 TS errors, built in 18.55s)
+
+[5] File Line Counts (All strictly <= 900 lines)
+- src/utils/zenHeroBriefing.ts: 189 lines
+- src/components/zen/ZenPebbleStampStub.tsx: 387 lines
+- src/components/zen/ZenHeroCard.tsx: 697 lines (incl. clipPath notch polish)
+- src/components/zen/ZenModeView.tsx: 834 lines (down from 881 lines)
+- src/components/zen/ZenModeTopBar.tsx: 201 lines
+- src/components/shared/QuickReplyBar.tsx: 209 lines
+- src/styles/zenMode.css: 720 lines
+- src/utils/zenSound.ts: 321 lines
+
+[6] Post-Implementation 4-Axis Performance & Regression Audit
+- Re-render: React.memo + O(1) store selectors + 0-rerender rAF/ref 200ms pressure ring + discrete ResizeObserver threshold (<560px)
+- Memory: ResizeObserver disconnect, rAF/setTimeout cleanup on unmount & pointer cancel, 0 orphan listeners
+- CPU/GPU: 0 infinite animations (0% idle CPU), 1-shot GPU transform/opacity only, prefers-reduced-motion covered, Zero-Blur
+- Regression: Dispatch Solo Reveal (`ZenWorkerCard`), QuickReplyBar default variant, Sticky Lock / non-resurrection (`zenSimulation.test.ts`), and all 7 themes (`--stage-solid`) preserved. Dead files (`ZenTactileControl.tsx`, `ZenDeskStampControl.tsx`) removed with 0 remaining references.
+- Archive: 7-day-old plan `docs/review_only_mode_plan_2026-12-17.md` moved to `docs/history/`.

@@ -258,7 +258,13 @@
   .zen-dispatch-pulsar,
   .zen-dispatch-core-arrive,
   .zen-dispatch-reticle,
-  .zen-dispatch-formal-stamp {
+  .zen-dispatch-formal-stamp,
+  .zen-pebble-stamp-mark,
+  .zen-pebble-shock-ring,
+  .zen-pebble-recoil,
+  .zen-pebble-stub-tear,
+  .zen-pebble-stub-tear-bottom,
+  .zen-pebble-exit-up {
     animation: none !important;
   }
 }
@@ -569,4 +575,146 @@
 .zen-chill-glass-dock:hover {
   background-color: rgba(12, 20, 38, 0.86);
   border-color: rgba(255, 255, 255, 0.24);
+}
+
+/* ==========================================================================
+   Zen Inbox Z1 Pebble Slip — 1-Shot GPU Stamp & Tear-Off (Zero-Blur)
+   ========================================================================== */
+
+.zen-pebble-notch {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  background: var(--stage-solid, var(--shell-solid));
+  border: 1px solid var(--card-border);
+  z-index: 15;
+  pointer-events: none;
+}
+
+.zen-pebble-stamp-btn {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.zen-pebble-stamp-btn:hover {
+  transform: translateY(-2px);
+}
+
+.zen-pebble-stamp-btn:active {
+  transform: translateY(2px) scale(0.97);
+}
+
+@keyframes zenPebbleStampSlam {
+  0% {
+    transform: translate(-50%, -50%) scale(2.25) rotate(-16deg);
+    opacity: 0;
+  }
+  58% {
+    transform: translate(-50%, -50%) scale(0.93) rotate(-6deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1) rotate(-7deg);
+    opacity: 0.98;
+  }
+}
+
+.zen-pebble-stamp-mark {
+  animation: zenPebbleStampSlam 210ms cubic-bezier(0.2, 0.9, 0.3, 1.16) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes zenPebbleShockRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.35);
+    opacity: 0;
+  }
+}
+
+.zen-pebble-shock-ring {
+  animation: zenPebbleShockRing 430ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes zenPebbleRecoil {
+  0% {
+    transform: scale(1) translateY(0);
+  }
+  35% {
+    transform: scale(0.976) translateY(3px);
+  }
+  72% {
+    transform: scale(1.005) translateY(-1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+.zen-pebble-recoil {
+  animation: zenPebbleRecoil 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes zenPebbleStubTear {
+  0% {
+    transform: rotate(0deg) translate(0, 0);
+    opacity: 1;
+  }
+  38% {
+    transform: rotate(4.5deg) translate(5px, 3px);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(12deg) translate(25px, 18px);
+    opacity: 0.18;
+  }
+}
+
+.zen-pebble-stub-tear {
+  transform-origin: left top;
+  animation: zenPebbleStubTear 310ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes zenPebbleStubTearBottom {
+  0% {
+    transform: rotate(0deg) translate(0, 0);
+    opacity: 1;
+  }
+  40% {
+    transform: rotate(1.5deg) translate(0, 6px);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(3.5deg) translate(4px, 22px);
+    opacity: 0.18;
+  }
+}
+
+.zen-pebble-stub-tear-bottom {
+  transform-origin: left top;
+  animation: zenPebbleStubTearBottom 310ms cubic-bezier(0.32, 0, 0.67, 0) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes zenPebbleExitUp {
+  0% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-54px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.zen-pebble-exit-up {
+  animation: zenPebbleExitUp 250ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  will-change: transform, opacity;
 }

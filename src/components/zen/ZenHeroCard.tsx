@@ -1,63 +1,189 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
-import { Check, FileDiff, FileText, GitMerge, Home, Trash2, Users } from "lucide-react";
-import type { EnrichedSession } from "../../types/domain";
-import type { ZenCardStyle } from "../../utils/zenQueue";
-import { getWorkerPersona } from "../../utils/workerPersona";
-import { StatusBadge } from "../shared/StatusBadge";
-
-const INK_SPARK_VECTORS: ReadonlyArray<readonly [number, number]> = [
-  [-52, -32],
-  [54, -28],
-  [-64, 14],
-  [60, 18],
-  [-20, -44],
-  [24, 42],
-];
-import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
-import { formatElapsed } from "../../utils/format";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  isPermissionApprovalPending,
-  normalizePath,
-} from "../../workers/dashboardLogic";
+  Check,
+  ExternalLink,
+  FileDiff,
+  FileText,
+  Trash2,
+  Users,
+} from "lucide-react";
+import type { EnrichedSession } from "../../types/domain";
+import { formatElapsed } from "../../utils/format";
+import { normalizePath } from "../../workers/dashboardLogic";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { inspectPrForReviewRequest, readTextFile } from "../../services/tauriBridge";
+import {
+  inspectPrForReviewRequest,
+  openExternalUrl,
+  readTextFile,
+} from "../../services/tauriBridge";
 import { resolveEffectiveMission } from "../../utils/missionDetector";
 import { findAuthoredReviewForCard } from "../../utils/teamReviews";
-import { MissionBadges } from "../shared/MissionBadges";
+import { buildZenHeroBriefing, type ZenHeroTone } from "../../utils/zenHeroBriefing";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
+import { ZenPebbleStampStub } from "./ZenPebbleStampStub";
+
+const INK_SPARK_VECTORS: ReadonlyArray<readonly [number, number]> = [
+  [-58, -32],
+  [58, -28],
+  [-70, 12],
+  [68, 16],
+  [-28, -46],
+  [30, 44],
+  [-48, 36],
+  [46, -42],
+];
+
+const NARROW_LAYOUT_THRESHOLD_PX = 560;
+const STUB_WIDTH_PX = 142;
+
+const TONE_PALETTE: Record<
+  ZenHeroTone,
+  { fg: string; soft: string; border: string }
+> = {
+  approval: {
+    fg: "var(--action-fg)",
+    soft: "var(--action-soft)",
+    border: "var(--action-border)",
+  },
+  needs_input: {
+    fg: "var(--action-fg)",
+    soft: "var(--action-soft)",
+    border: "var(--action-border)",
+  },
+  auto_review: {
+    fg: "var(--accent)",
+    soft: "var(--accent-soft)",
+    border: "var(--accent-border)",
+  },
+  merged: {
+    fg: "var(--accent)",
+    soft: "var(--accent-soft)",
+    border: "var(--accent-border)",
+  },
+  ready: {
+    fg: "var(--ready-fg)",
+    soft: "var(--ready-soft)",
+    border: "var(--ready-border)",
+  },
+};
 
 interface ZenHeroCardProps {
   session: EnrichedSession;
-  styleMode: ZenCardStyle;
+  queueIndex: number;
+  queueTotal: number;
   remainingCount: number;
   enterAnimClass: string;
   exitAnimClass: string;
   stampLabel: string | null;
   thumpActive: boolean;
+  stubTearActive: boolean;
+  stampPulseNonce: number;
   onPrimaryAction: () => void;
+  onSkip?: () => void;
   onOpenDiff?: () => void;
   onDismissMerged?: () => void;
 }
 
+/**
+ * Z1 Zen Pebble Slip Hero Card (Zero-Blur, 0-idle CPU, O(1) store selectors):
+ * - Sculpted 32px pebble squircle with subtle top-left radial state mist.
+ * - Left-top 32px tabular-nums #PR anchor (clean circular state orb when no PR).
+ * - Direct breathing briefing + adaptive contextual work pills + soft capsule QuickReply.
+ * - Integrated perforated right stamp stub with rotary punch & tear-off choreography.
+ */
 export const ZenHeroCard = React.memo(function ZenHeroCard({
   session,
-  styleMode,
+  queueIndex,
+  queueTotal,
   remainingCount,
   enterAnimClass,
   exitAnimClass,
   stampLabel,
   thumpActive,
+  stubTearActive,
+  stampPulseNonce,
   onPrimaryAction,
+  onSkip,
   onOpenDiff,
   onDismissMerged,
 }: ZenHeroCardProps) {
   const normWtPath = normalizePath(session.worktreePath);
   const cardMeta = useAppStore((s) => s.worktreeMeta[normWtPath]);
   const autoMission = useAppStore((s) => s.autoMissionByWorktree[normWtPath]);
-  const autoReviewJob = useAppStore((s) => s.autoReviewJobsByWorktree[normWtPath]);
+  const autoReviewJob = useAppStore(
+    (s) => s.autoReviewJobsByWorktree[normWtPath]
+  );
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+
+  // Zero-reflow ResizeObserver reading contentRect.width to switch stub smoothly
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w <= 0) return;
+      const next = w < NARROW_LAYOUT_THRESHOLD_PX;
+      setNarrow((prev) => (prev === next ? prev : next));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const mission = useMemo(
+    () =>
+      resolveEffectiveMission(cardMeta, autoMission, {
+        branch: session.branch,
+        statusMsg: session.terminal.status?.msg,
+        previewLines: session.previewLines,
+      }),
+    [
+      cardMeta,
+      autoMission,
+      session.branch,
+      session.terminal.status?.msg,
+      session.previewLines,
+    ]
+  );
+
+  const briefing = useMemo(
+    () =>
+      buildZenHeroBriefing({
+        session,
+        cardMeta,
+        mission,
+        autoReviewJob,
+      }),
+    [session, cardMeta, mission, autoReviewJob]
+  );
+
+  // O(1) subscription to this card's PR or branch review bucket only
+  const candidateReviews = useAppStore((s) => {
+    if (!teamEnabled || autoReviewJob) return undefined;
+    if (briefing.prNumber !== null) return s.authoredReviewsByPr[briefing.prNumber];
+    return session.branch ? s.authoredReviewsByBranch[session.branch] : undefined;
+  });
+
+  const authoredReview = useMemo(
+    () =>
+      candidateReviews && candidateReviews.length > 0
+        ? findAuthoredReviewForCard(candidateReviews, {
+            prNumber: briefing.prNumber,
+            prUrl: briefing.prUrl,
+            branch: session.branch,
+          })
+        : null,
+    [candidateReviews, briefing.prNumber, briefing.prUrl, session.branch]
+  );
+
+  const handleOpenPr = useCallback(() => {
+    if (!briefing.prUrl) return;
+    void openExternalUrl(briefing.prUrl);
+  }, [briefing.prUrl]);
 
   const handleOpenReviewMarkdown = useCallback(async () => {
     if (!autoReviewJob?.report_path) return;
@@ -78,57 +204,24 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
         );
     }
   }, [autoReviewJob, session.projectName, session.worktreePath]);
-  const persona = useMemo(() => getWorkerPersona(normWtPath), [normWtPath]);
-  const mission = useMemo(
-    () =>
-      resolveEffectiveMission(cardMeta, autoMission, {
-        branch: session.branch,
-        statusMsg: session.terminal.status?.msg,
-        previewLines: session.previewLines,
-      }),
-    [
-      cardMeta,
-      autoMission,
-      session.branch,
-      session.terminal.status?.msg,
-      session.previewLines,
-    ]
-  );
-
-  // Subscribe only to this card's PR or branch bucket instead of the entire authoredReviews array
-  const candidateReviews = useAppStore((s) => {
-    if (!teamEnabled || autoReviewJob) return undefined;
-    if (mission.prNumber !== null) return s.authoredReviewsByPr[mission.prNumber];
-    return session.branch ? s.authoredReviewsByBranch[session.branch] : undefined;
-  });
-
-  const authoredReview = useMemo(
-    () =>
-      candidateReviews && candidateReviews.length > 0
-        ? findAuthoredReviewForCard(candidateReviews, {
-            prNumber: mission.prNumber,
-            prUrl: mission.prUrl,
-            branch: session.branch,
-          })
-        : null,
-    [candidateReviews, mission.prNumber, mission.prUrl, session.branch]
-  );
 
   const handleRequestTeamReview = useCallback(async () => {
-    if (!session.projectId || mission.prNumber === null) return;
+    if (!session.projectId || briefing.prNumber === null) return;
     try {
       const candidate = await inspectPrForReviewRequest({
         projectId: session.projectId,
         worktreePath: session.worktreePath,
-        prNumber: mission.prNumber,
-        prUrlHint: mission.prUrl,
+        prNumber: briefing.prNumber,
+        prUrlHint: briefing.prUrl,
         manual: true,
       });
       if (!candidate.eligible_for_auto_prompt) {
         useUiStore
           .getState()
           .showToast(
-            `PR #${mission.prNumber} cannot be reviewed (${candidate.skip_reason ?? "not open"}).`,
+            `PR #${briefing.prNumber} cannot be reviewed (${
+              candidate.skip_reason ?? "not open"
+            }).`,
             "info"
           );
         return;
@@ -139,434 +232,465 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
     } catch (err) {
       useUiStore
         .getState()
-        .showToast(`Failed to inspect PR #${mission.prNumber}: ${String(err)}`, "error");
+        .showToast(
+          `Failed to inspect PR #${briefing.prNumber}: ${String(err)}`,
+          "error"
+        );
     }
-  }, [session.projectId, session.worktreePath, mission.prNumber, mission.prUrl]);
+  }, [
+    session.projectId,
+    session.worktreePath,
+    briefing.prNumber,
+    briefing.prUrl,
+  ]);
 
-  const cardRef = useRef<HTMLDivElement>(null);
-  const sheenRef = useRef<HTMLDivElement>(null);
-  const tiltRafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (tiltRafRef.current !== null) {
-        cancelAnimationFrame(tiltRafRef.current);
-        tiltRafRef.current = null;
-      }
-    };
-  }, []);
-
-  const { terminal, worktree, bucket } = session;
-  const isApproval = isPermissionApprovalPending(terminal);
-  const isAction = bucket === "needs_you";
-  const displayName = cardMeta?.display_name?.trim() || "";
-  const customNote = cardMeta?.note?.trim() || "";
-  const branchText = session.branch || "(detached)";
+  const palette = TONE_PALETTE[briefing.tone];
   const tabCount = session.worktreeSessionCount ?? 1;
-
-  // 60fps 3D Hologram tilt + sheen (direct DOM style update via rAF -> 0 React re-renders)
-  const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (exitAnimClass || stampLabel) return;
-      const el = cardRef.current;
-      const sheen = sheenRef.current;
-      if (!el || !sheen) return;
-
-      const clientX = e.clientX;
-      const clientY = e.clientY;
-      if (tiltRafRef.current !== null) return;
-
-      tiltRafRef.current = requestAnimationFrame(() => {
-        tiltRafRef.current = null;
-        const r = el.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) return;
-        const px = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
-        const py = Math.max(0, Math.min(1, (clientY - r.top) / r.height));
-        const ry = (px - 0.5) * 12;
-        const rx = (0.5 - py) * 10;
-        el.style.transform = `rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg) scale(1.01)`;
-        const angle = Math.round(115 + (px - 0.5) * 56);
-        sheen.style.background = `linear-gradient(${angle}deg, transparent 22%, rgba(255,255,255,0.13) 47%, rgba(129,140,248,0.18) 53%, transparent 74%)`;
-      });
-    },
-    [exitAnimClass, stampLabel]
+  const isApproval = briefing.tone === "approval";
+  const showReviewMd = Boolean(autoReviewJob?.report_path);
+  const showRequestReview = Boolean(
+    teamEnabled &&
+      !autoReviewJob &&
+      session.projectId &&
+      briefing.prNumber !== null
   );
+  const showDiff = Boolean(briefing.hasDiff && onOpenDiff);
+  const showDismiss = Boolean(briefing.canDismissMerged && onDismissMerged);
+  const hasAnyTool =
+    showReviewMd ||
+    Boolean(briefing.autoReviewAuthor) ||
+    showDiff ||
+    showRequestReview ||
+    showDismiss;
 
-  const handlePointerLeave = useCallback(() => {
-    if (tiltRafRef.current !== null) {
-      cancelAnimationFrame(tiltRafRef.current);
-      tiltRafRef.current = null;
-    }
-    const el = cardRef.current;
-    if (el && !exitAnimClass) {
-      el.style.transform = "";
-    }
-  }, [exitAnimClass]);
-
-  const previewText = (() => {
-    if (terminal.status?.msg) return terminal.status.msg;
-    if (session.previewLines.length > 0) {
-      return session.previewLines.slice(-4).join("\n");
-    }
-    return isAction
-      ? `${persona.name} needs your input in the right terminal.`
-      : `${persona.name} finished the task and is awaiting your review.`;
-  })();
-
-  const hasDiff =
-    worktree &&
-    (worktree.added_lines > 0 ||
-      worktree.deleted_lines > 0 ||
-      worktree.dirty_count > 0);
-  const canDismissMerged = Boolean(
-    worktree && !worktree.is_main && worktree.is_merged && onDismissMerged
-  );
-
-  const primaryCtaText = isApproval
-    ? `Approve ${persona.name} & Next`
-    : isAction
-    ? `Confirm ${persona.name} & Next`
-    : `Clear ${persona.name} & Next`;
-
-  const accentColor = isAction ? "var(--action-fg)" : "var(--ready-fg)";
-  const accentBorder = isAction ? "var(--action-border)" : "var(--ready-border)";
-  const cardBg = isAction ? "var(--action-bg)" : "var(--ready-bg)";
+  const leftMistBackground = `radial-gradient(62% 72% at 6% 4%, ${palette.soft} 0%, transparent 70%), var(--card-bg)`;
 
   return (
-    <div className="zen-holo-stage relative w-full max-w-lg flex items-center justify-center py-4">
-      {/* Subtle Z-axis Deck Silhouettes (depth hint without overwhelming counts) */}
-      {remainingCount >= 2 && (
-        <div
-          className="pointer-events-none absolute inset-x-7 top-4 bottom-0 rounded-[26px]"
-          style={{
-            transform: "translateY(18px) scale(0.92)",
-            background: "var(--card-idle-bg)",
-            border: "1px solid var(--tray-border)",
-            opacity: 0.55,
-          }}
-        />
-      )}
+    <div
+      ref={stageRef}
+      className="relative w-full max-w-[664px] flex items-center justify-center py-4 px-1"
+    >
+      {/* Subtle single pebble depth shadow underneath when more cards are queued */}
       {remainingCount >= 1 && (
         <div
           title={`${remainingCount} more queued underneath`}
-          className="pointer-events-none absolute inset-x-3.5 top-4 bottom-0 rounded-[26px]"
+          className="pointer-events-none absolute inset-x-7 top-6 bottom-1 rounded-[32px]"
           style={{
-            transform: "translateY(9px) scale(0.96)",
             background: "var(--card-bg)",
             border: "1px solid var(--card-border)",
-            opacity: 0.82,
+            opacity: 0.42,
           }}
         />
       )}
 
-      {/* Active Top-of-Stack Hero Card */}
+      {/* Unified Z1 Pebble Slip */}
       <div
-        ref={cardRef}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={handlePointerLeave}
-        className={`zen-holo-card relative w-full rounded-[24px] p-6 flex flex-col gap-4 overflow-hidden select-none ${enterAnimClass} ${exitAnimClass} ${
-          thumpActive ? "zen-anim-thump" : ""
+        className={`relative w-full rounded-[32px] overflow-visible select-none flex ${
+          narrow ? "flex-col" : "flex-row"
+        } ${enterAnimClass} ${exitAnimClass} ${
+          thumpActive ? "zen-pebble-recoil" : ""
         }`}
         style={{
-          background: cardBg,
-          border:
-            styleMode === "desk_stamp"
-              ? `2px solid ${accentBorder}`
-              : `1.5px solid ${accentBorder}`,
-          boxShadow: "var(--card-selected-shadow), var(--stage-shadow)",
+          background: "var(--card-bg)",
+          border: `1px solid ${
+            isApproval ? "var(--action-border)" : "var(--card-border)"
+          }`,
+          boxShadow: "var(--stage-shadow)",
         }}
       >
-        {/* Zero-Blur 3D Hologram Sheen Layer */}
-        <div ref={sheenRef} className="zen-holo-sheen" />
-
-        {/* Boss Approval Stamp Slam Overlay + 6-dot Micro Ink Burst */}
-        {stampLabel && (
+        {/* Deep 26px Sculptural Semicircular Perforation Notches (outer half clipped for razor-sharp seam) */}
+        {!narrow ? (
           <>
             <div
-              className="zen-stamp-mark pointer-events-none absolute left-1/2 top-1/2 z-30 px-5 py-2.5 rounded-2xl font-black text-2xl tracking-widest whitespace-nowrap"
+              className="zen-pebble-notch"
               style={{
-                color: "#fb7185",
-                border: "4px solid #fb7185",
+                top: "-14px",
+                right: `${STUB_WIDTH_PX - 13}px`,
+                clipPath: "inset(13px 0 0 0)",
+              }}
+            />
+            <div
+              className="zen-pebble-notch"
+              style={{
+                bottom: "-14px",
+                right: `${STUB_WIDTH_PX - 13}px`,
+                clipPath: "inset(0 0 13px 0)",
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <div
+              className="zen-pebble-notch"
+              style={{
+                left: "-14px",
+                bottom: "103px",
+                clipPath: "inset(0 0 0 13px)",
+              }}
+            />
+            <div
+              className="zen-pebble-notch"
+              style={{
+                right: "-14px",
+                bottom: "103px",
+                clipPath: "inset(0 13px 0 0)",
+              }}
+            />
+          </>
+        )}
+
+        {/* Center Red Rounded Double-Border Stamp Slam Overlay */}
+        {stampLabel && (
+          <div
+            className="pointer-events-none absolute top-0 left-0 z-30"
+            style={
+              narrow
+                ? { right: 0, bottom: "116px" }
+                : { right: `${STUB_WIDTH_PX}px`, bottom: 0 }
+            }
+          >
+            <div
+              className="zen-pebble-shock-ring absolute left-1/2 top-1/2 w-24 h-24 rounded-full"
+              style={{ border: "2.5px solid #fb4d67" }}
+            />
+            <div
+              className="zen-pebble-stamp-mark absolute left-1/2 top-1/2 px-7 py-2.5 rounded-full font-mono-code font-black text-2xl sm:text-3xl tracking-[0.2em] whitespace-nowrap"
+              style={{
+                color: "#fb4d67",
+                border: "3.5px solid #fb4d67",
                 background: "var(--modal-bg)",
-                boxShadow: "0 0 0 2px rgba(251, 113, 133, 0.28) inset",
+                boxShadow:
+                  "inset 0 0 0 2.5px var(--modal-bg), inset 0 0 0 4.5px #fb4d67",
               }}
             >
-              {stampLabel}
+              ✓ {stampLabel}
             </div>
             {INK_SPARK_VECTORS.map(([sx, sy], idx) => (
               <span
                 key={`ink-${idx}`}
-                className="zen-ink-spark pointer-events-none absolute left-1/2 top-1/2 z-30 w-1.5 h-1.5 rounded-full"
+                className="zen-ink-spark absolute left-1/2 top-1/2 w-1.5 h-1.5 rounded-full"
                 style={
                   {
-                    background: "#fb7185",
+                    background: "#fb4d67",
                     "--sx": `${sx}px`,
                     "--sy": `${sy}px`,
                   } as React.CSSProperties
                 }
               />
             ))}
-          </>
+          </div>
         )}
 
-        {/* Row 1: Status Badge + Agent & Elapsed */}
+        {/* Left Main Zen Monolith Body */}
         <div
-          className="relative z-10 flex items-center justify-between gap-2 pb-3"
-          style={{ borderBottom: "1px dashed var(--divider)" }}
+          className="relative flex-1 min-w-0 overflow-hidden"
+          style={{
+            background: leftMistBackground,
+            borderRadius: narrow ? "32px 32px 0 0" : "32px 0 0 32px",
+          }}
         >
-          <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <StatusBadge
-                bucket={bucket}
-                status={terminal.status}
-                isStuck={session.isStuck}
-                stuckMinutes={session.stuckMinutes}
-              />
-              <MissionBadges mission={mission} size="sm" />
-              {canDismissMerged && (
-                <span
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
-                  style={{
-                    background: "var(--accent-soft)",
-                    border: "1px solid var(--accent-border)",
-                    color: "var(--accent)",
-                  }}
-                  title="This worktree branch is merged and ready to dismiss"
-                >
-                  <GitMerge className="w-2.5 h-2.5" />
-                  MERGED
-                </span>
-              )}
-              <span
-                className="text-xs font-semibold truncate"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {session.projectName}
-              </span>
-          </div>
-          <span
-            className="text-xs font-mono-code tabular-nums shrink-0"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {session.agentLabel}
-            {tabCount > 1 ? `+${tabCount - 1}` : ""} ·{" "}
-            {formatElapsed(session.elapsedMs)}
-          </span>
-        </div>
-
-        {/* Row 2: Monster Worker Portrait + Project/Branch Hero Title */}
-        <div className="relative z-10 flex items-center gap-3.5 min-w-0">
-          <div
-            className="shrink-0 rounded-[18px] p-1 flex items-center justify-center"
-            style={{
-              background: "var(--input-bg)",
-              border: `1.5px solid ${accentBorder}`,
-            }}
-          >
-            <WorkerMonsterAvatar
-              persona={persona}
-              mood={isAction ? "alert" : "ready"}
-              size={58}
-            />
-          </div>
-
-          <div className="flex-1 space-y-1 min-w-0">
-            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <span
-                className="text-sm font-black tracking-tight"
-                style={{ color: persona.palette.body }}
-              >
-                {persona.name}
-              </span>
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: session.projectColor }}
-              />
-              {worktree?.is_main && (
-                <span
-                  className="inline-flex items-center gap-0.5 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase shrink-0"
-                  style={{
-                    background: "var(--accent-soft)",
-                    border: "1px solid var(--accent-border)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  <Home className="w-2.5 h-2.5" />
-                  ROOT
-                </span>
-              )}
-              <h2
-                className="text-xl font-black font-mono-code tracking-tight truncate"
-                style={{ color: "var(--text-primary)" }}
-                title={displayName ? `${displayName} (${branchText})` : branchText}
-              >
-                {displayName || branchText}
-              </h2>
-              {displayName && (
-                <span
-                  className="text-[11px] font-mono-code px-2 py-0.5 rounded-full truncate max-w-[160px]"
-                  style={{
-                    background: "var(--pill-bg)",
-                    border: "1px solid var(--pill-border)",
-                    color: "var(--text-secondary)",
-                  }}
-                  title={`worktree branch: ${branchText}`}
-                >
-                  {branchText}
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
-              <span
-                className="truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {customNote ||
-                  (displayName ? `branch: ${branchText}` : session.worktreePath)}
-              </span>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {autoReviewJob?.report_path && (
+          <div className="relative z-10 p-6 sm:p-7 space-y-4">
+            {/* Row 1: Giant #PR Left Anchor + Clean Context & Dominant Title */}
+            <div className="flex items-center gap-3.5 min-w-0">
+              {briefing.prNumber !== null ? (
+                briefing.prUrl ? (
                   <button
                     type="button"
-                    onClick={() => void handleOpenReviewMarkdown()}
-                    className="jjdr-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0"
+                    onClick={handleOpenPr}
+                    title={`Open PR #${briefing.prNumber} in browser (${briefing.prUrl})`}
+                    className="shrink-0 flex flex-col items-start justify-center px-3.5 py-2 rounded-[22px] cursor-pointer transition-opacity hover:opacity-90"
                     style={{
-                      color: "var(--accent)",
-                      borderColor: "var(--accent-border)",
+                      background: "var(--accent-soft)",
+                      border: "1px solid var(--accent-border)",
                     }}
-                    title="Open AI Auto-Review report in built-in Markdown Viewer"
                   >
-                    <FileText className="w-3 h-3" />
-                    <span>Review MD</span>
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] font-mono-code font-bold tracking-widest uppercase leading-none"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      <span>PR</span>
+                      <ExternalLink className="w-2.5 h-2.5 opacity-85" />
+                    </span>
+                    <div
+                      className="font-mono-code font-black leading-none mt-1 flex items-baseline gap-0.5 tabular-nums"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <span
+                        className="text-lg font-bold"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        #
+                      </span>
+                      <span className="text-[30px] sm:text-[32px] tracking-tight">
+                        {briefing.prNumber}
+                      </span>
+                    </div>
                   </button>
-                )}
+                ) : (
+                  <div
+                    className="shrink-0 flex flex-col items-start justify-center px-3.5 py-2 rounded-[22px]"
+                    style={{
+                      background: "var(--accent-soft)",
+                      border: "1px solid var(--accent-border)",
+                    }}
+                    title={`PR #${briefing.prNumber}`}
+                  >
+                    <span
+                      className="text-[10px] font-mono-code font-bold tracking-widest uppercase leading-none"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      PR
+                    </span>
+                    <div
+                      className="font-mono-code font-black leading-none mt-1 flex items-baseline gap-0.5 tabular-nums"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <span
+                        className="text-lg font-bold"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        #
+                      </span>
+                      <span className="text-[30px] sm:text-[32px] tracking-tight">
+                        {briefing.prNumber}
+                      </span>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div
+                  className="shrink-0 w-14 h-14 rounded-full flex items-center justify-center"
+                  style={{
+                    background: palette.soft,
+                    border: `1px solid ${palette.border}`,
+                  }}
+                  title={briefing.stateLabel}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full"
+                    style={{ background: palette.fg }}
+                  />
+                </div>
+              )}
 
-                {teamEnabled &&
-                  !autoReviewJob &&
-                  session.projectId &&
-                  mission.prNumber !== null && (
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0"
+                      style={{
+                        background: palette.soft,
+                        color: palette.fg,
+                      }}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ background: palette.fg }}
+                      />
+                      {briefing.stateLabel}
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1.5 font-semibold truncate"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: session.projectColor }}
+                      />
+                      <span className="truncate">{session.projectName}</span>
+                    </span>
+                  </div>
+                  <span
+                    className="text-[11px] font-mono-code tabular-nums shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {session.agentLabel}
+                    {tabCount > 1 ? `+${tabCount - 1}` : ""} ·{" "}
+                    {formatElapsed(session.elapsedMs)}
+                  </span>
+                </div>
+
+                <h2
+                  className="text-lg sm:text-[20px] font-extrabold tracking-tight leading-snug truncate"
+                  style={{ color: "var(--text-primary)" }}
+                  title={
+                    briefing.subline
+                      ? `${briefing.title} (${briefing.subline})`
+                      : briefing.title
+                  }
+                >
+                  {briefing.title}
+                </h2>
+
+                {briefing.subline && (
+                  <div
+                    className="text-xs font-mono-code truncate"
+                    style={{ color: "var(--text-muted)" }}
+                    title={session.worktreePath}
+                  >
+                    {briefing.subline}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Row 2: Serene Direct Briefing (Mono pill ONLY for permission commands) */}
+            <div
+              className={`text-[13.5px] leading-relaxed whitespace-pre-wrap break-words max-h-32 overflow-y-auto ${
+                briefing.isCommandStyle
+                  ? "font-mono-code px-4 py-2.5 rounded-2xl"
+                  : ""
+              }`}
+              style={
+                briefing.isCommandStyle
+                  ? {
+                      background: "var(--input-bg)",
+                      border: `1px solid ${palette.border}`,
+                      color: "var(--text-primary)",
+                    }
+                  : { color: "var(--text-secondary)" }
+              }
+            >
+              {briefing.summaryText}
+            </div>
+
+            {/* Row 3: Adaptive Contextual Work Pills + Authored Reviewer Strip + Capsule QuickReply */}
+            <div className="pt-0.5 space-y-2.5">
+              {hasAnyTool && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {showReviewMd && (
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenReviewMarkdown()}
+                      className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold cursor-pointer shrink-0"
+                      style={{
+                        background: "var(--accent-soft)",
+                        color: "var(--accent)",
+                        borderColor: "var(--accent-border)",
+                      }}
+                      title="Open AI Auto-Review report in built-in Markdown Viewer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Review MD</span>
+                    </button>
+                  )}
+
+                  {briefing.autoReviewAuthor && (
+                    <span
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono-code shrink-0"
+                      style={{
+                        background: briefing.autoReviewVerified
+                          ? "var(--ready-soft)"
+                          : "var(--pill-bg)",
+                        color: briefing.autoReviewVerified
+                          ? "var(--ready-fg)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      {briefing.autoReviewVerified && (
+                        <Check className="w-3 h-3 stroke-[2.5]" />
+                      )}
+                      <span>
+                        {briefing.autoReviewVerified ? "GitHub · " : "by "}@
+                        {briefing.autoReviewAuthor}
+                      </span>
+                    </span>
+                  )}
+
+                  {showDiff && onOpenDiff && (
+                    <button
+                      type="button"
+                      onClick={onOpenDiff}
+                      className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono-code cursor-pointer shrink-0"
+                      style={{ color: "var(--text-secondary)" }}
+                      title="Preview Git Diff"
+                    >
+                      <FileDiff className="w-3.5 h-3.5" />
+                      <span
+                        className="font-bold"
+                        style={{ color: "var(--ready-fg)" }}
+                      >
+                        +{briefing.diffAdded}
+                      </span>
+                      <span
+                        className="font-bold"
+                        style={{ color: "var(--action-fg)" }}
+                      >
+                        -{briefing.diffDeleted}
+                      </span>
+                      {briefing.diffFiles > 0 && (
+                        <span style={{ color: "var(--text-muted)" }}>
+                          ({briefing.diffFiles}f)
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {showRequestReview && (
                     <button
                       type="button"
                       onClick={() => void handleRequestTeamReview()}
-                      className="jjdr-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0"
+                      className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold cursor-pointer shrink-0"
                       style={{
                         color: "var(--accent)",
                         borderColor: "var(--accent-border)",
                       }}
-                      title={`Select 2 teammates to auto-review PR #${mission.prNumber}`}
+                      title={`Select teammates to auto-review PR #${briefing.prNumber}`}
                     >
-                      <Users className="w-3 h-3" />
+                      <Users className="w-3.5 h-3.5" />
                       <span>Request Review</span>
                     </button>
                   )}
 
-                {hasDiff && worktree && onOpenDiff && (
-                  <button
-                    type="button"
-                    onClick={onOpenDiff}
-                    className="jjdr-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono-code cursor-pointer shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
-                    title="Preview Git Diff"
-                  >
-                    <FileDiff className="w-3 h-3" />
-                    <span style={{ color: "var(--ready-fg)" }}>
-                      +{worktree.added_lines}
-                    </span>
-                    <span style={{ color: "var(--action-fg)" }}>
-                      -{worktree.deleted_lines}
-                    </span>
-                  </button>
-                )}
-              </div>
+                  {showDismiss && onDismissMerged && (
+                    <button
+                      type="button"
+                      onClick={onDismissMerged}
+                      className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold cursor-pointer shrink-0"
+                      style={{
+                        background: "var(--accent-soft)",
+                        color: "var(--accent)",
+                        borderColor: "var(--accent-border)",
+                      }}
+                      title="Merged branch — dismiss worker and clean up worktree"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Dismiss</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {authoredReview && session.projectId && (
+                <AuthorReviewStatusBar
+                  review={authoredReview}
+                  projectId={session.projectId}
+                  projectName={session.projectName}
+                  worktreePath={session.worktreePath}
+                  compact
+                />
+              )}
+
+              {session.terminal.state === "live" && (
+                <QuickReplyBar session={session} compact variant="zen_pill" />
+              )}
             </div>
           </div>
         </div>
 
-        {/* Row 3: AI Latest Output / Status Digest Box */}
-        <div
-          className="relative z-10 rounded-2xl px-4 py-3.5 text-[13px] leading-relaxed font-mono-code whitespace-pre-wrap break-words max-h-36 overflow-y-auto"
-          style={{
-            background: "var(--input-bg)",
-            border: "1px solid var(--divider)",
-            color: "var(--text-primary)",
-          }}
-        >
-          {previewText}
-        </div>
-
-        {authoredReview && session.projectId && (
-          <div className="relative z-10">
-            <AuthorReviewStatusBar
-              review={authoredReview}
-              projectId={session.projectId}
-              projectName={session.projectName}
-              worktreePath={session.worktreePath}
-            />
-          </div>
-        )}
-
-        {session.terminal.state === "live" && (
-          <div className="relative z-10">
-            <QuickReplyBar session={session} compact />
-          </div>
-        )}
-
-        {/* Row 4: Primary Boss Stamp CTA (+ optional one-click Dismiss ONLY when MERGED) */}
-        <div className="relative z-10 pt-1 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onPrimaryAction}
-            title="Clear card and load next priority (Ctrl+Enter)"
-            className="flex-1 py-3 px-5 rounded-2xl text-xs font-extrabold cursor-pointer flex items-center justify-center gap-2 transition-transform active:scale-[0.98] hover:opacity-95 shadow-md"
-            style={{
-              background: isAction
-                ? "linear-gradient(135deg, #f43f5e 0%, #fb7185 100%)"
-                : "linear-gradient(135deg, #10b981 0%, #34d399 100%)",
-              color: isAction ? "#ffffff" : "#072017",
-            }}
-          >
-            <Check className="w-4 h-4 stroke-[2.5]" />
-            <span>{primaryCtaText}</span>
-            <kbd
-              className="ml-1 text-[10px] font-mono-code px-1.5 py-0.5 rounded opacity-80"
-              style={{
-                background: isAction
-                  ? "rgba(0,0,0,0.22)"
-                  : "rgba(0,0,0,0.12)",
-              }}
-            >
-              Ctrl+Enter
-            </kbd>
-          </button>
-
-          {canDismissMerged && onDismissMerged && (
-            <button
-              type="button"
-              onClick={onDismissMerged}
-              title="Merged branch — dismiss worker and clean up worktree"
-              className="jjdr-pill py-3 px-3.5 rounded-2xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shrink-0 transition-transform active:scale-[0.98]"
-              style={{
-                color: "var(--accent)",
-                borderColor: "var(--accent-border)",
-              }}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Dismiss</span>
-            </button>
-          )}
-        </div>
-
-        {/* Bottom Subtle Hint */}
-        <div
-          className="relative z-10 flex items-center justify-between text-[11px]"
-          style={{ color: "var(--text-faint)" }}
-        >
-          <span>Reply in the right terminal to auto-advance</span>
-          <span style={{ color: accentColor }} className="font-mono-code font-semibold">
-            Ctrl+N Skip
-          </span>
-        </div>
+        {/* Right Integrated Perforated Stamp Stub */}
+        <ZenPebbleStampStub
+          queueIndex={queueIndex}
+          queueTotal={queueTotal}
+          remainingCount={remainingCount}
+          accentColor={palette.fg}
+          isApproval={isApproval}
+          narrow={narrow}
+          tearActive={stubTearActive}
+          stampPulseNonce={stampPulseNonce}
+          onTrigger={onPrimaryAction}
+          onSkip={onSkip}
+        />
       </div>
     </div>
   );

@@ -173,11 +173,11 @@
 - **연관 핵심 파일**: `src/components/zen/ZenModeView.tsx`
 - **성능·UX 불변식**: `worktreeMeta` 불필요 구독 제거, `computedStructureToken` 캐시 활용.
 
-### `S5-2` Zen Inbox Hero Card 결재
+### `S5-2` Zen Inbox Hero Card 결재 (`Z1 · Zen Pebble Slip`)
 - **진입 트리거**: Zen `Inbox` 탭 (대기 결재 항목 존재 시)
-- **핵심 흐름**: 가장 시급한 세션 1건을 `ZenHeroCard`로 집중 표시. `Ctrl+Enter` 승인/답장, `Ctrl+N`/`Ctrl+Right` 스킵, `Ctrl+Left` 이전 카드.
-- **연관 핵심 파일**: `src/components/zen/ZenHeroCard.tsx`, `src/utils/zenQueue.ts`
-- **성능·UX 불변식**: 레버/틸트 인터랙션은 `ref` 기반 DOM 직접 제어.
+- **핵심 흐름**: 가장 시급한 세션 1건을 `32px` 조약돌 스쿼클 일체형 티켓(`ZenHeroCard` + `ZenPebbleStampStub`)으로 집중 표시. 좌측 상단 `32px` 특대 `#PR` 앵커(클릭 시 브라우저 오픈, 무PR 시 원형 상태 오르브), `buildZenHeroBriefing` 기반 비중복 타이틀·브리핑, 조건부 실무 칩(`Review MD`·`Diff`·`Request Review`·`AuthorReviewStatusBar`·`MERGED Dismiss`), 소프트 캡슐 `QuickReplyBar`를 제공. 우측 절취선 도장 클릭/0.2초 홀드 또는 `Ctrl+Enter` 시 회전 펀치 → 중앙 빨간 둥근 이중 인장 `✓ CLEARED`/`✓ APPROVED` + 충격파/잉크 스파크 → 절취선 스텁 찢어짐 → 위로 플릭 퇴장 연출과 함께 즉시 결재 영속화. `Ctrl+N`/`Ctrl+Right` 또는 스텁 `Skip` 필로 다음 카드 스킵.
+- **연관 핵심 파일**: `src/components/zen/ZenHeroCard.tsx`, `src/components/zen/ZenPebbleStampStub.tsx`, `src/utils/zenHeroBriefing.ts`, `src/utils/zenQueue.ts`, `src/utils/zenSound.ts`
+- **성능·UX 불변식**: Zero-Blur·평소 0% CPU(무한 애니메이션 0개), 200ms 홀드 압력 링·펀치 반동은 `ref`+`rAF` 직접 DOM 제어(0-rerender), `ResizeObserver` `contentRect.width < 560` 0-reflow 하단 절취 바 전환, `session.liveDigest !== undefined` 준수, 7개 전 테마 `--stage-solid` 반원 노치 정합.
 
 ### `S5-3` Zen Dispatch 1-Screen 스위치보드 (우주 모드 기본 · 포멀 리스트 스위칭 · 고용/PR 배정)
 - **진입 트리거**: `Ctrl+Shift+D` 또는 Zen `Dispatch` 탭 (프로젝트 지정 시 해당 프로젝트로 직행). `ZenModeTopBar` 컨텍스트 슬롯에서 **`[우주 | 리스트]`** 1클릭 전환 (`localStorage` 영속화, 기본값 `우주`).

@@ -12,6 +12,7 @@
   color-scheme: dark;
   --shell-bg: linear-gradient(150deg, #0e1017 0%, #12151f 100%);
   --shell-solid: #0e1017;
+  --stage-solid: #13161f;
   --stage-bg: radial-gradient(110% 70% at 10% 0%, rgba(124, 140, 248, 0.085) 0%, #141720 48%, #12151e 100%);
   --stage-border: rgba(226, 232, 248, 0.095);
   --stage-shadow: 0 14px 36px -12px rgba(4, 6, 12, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.055);
@@ -90,6 +91,7 @@
   color-scheme: dark;
   --shell-bg: linear-gradient(150deg, #121316 0%, #16181c 100%);
   --shell-solid: #121316;
+  --stage-solid: #17191e;
   --stage-bg: radial-gradient(110% 75% at 8% 0%, rgba(214, 148, 107, 0.08) 0%, #181a1f 48%, #16181d 100%);
   --stage-border: rgba(232, 226, 220, 0.10);
   --stage-shadow: 0 14px 36px -12px rgba(5, 6, 9, 0.68), inset 0 1px 0 rgba(255, 248, 242, 0.05);
@@ -168,6 +170,7 @@
   color-scheme: dark;
   --shell-bg: linear-gradient(150deg, #16171a 0%, #1a1c20 100%);
   --shell-solid: #16171a;
+  --stage-solid: #1d1f23;
   --stage-bg: radial-gradient(110% 75% at 12% 0%, rgba(255, 255, 255, 0.055) 0%, #1e2024 48%, #1c1e22 100%);
   --stage-border: rgba(240, 242, 246, 0.11);
   --stage-shadow: 0 14px 36px -12px rgba(4, 5, 7, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -246,6 +249,7 @@
   color-scheme: dark;
   --shell-bg: linear-gradient(150deg, #111517 0%, #151b1e 100%);
   --shell-solid: #111517;
+  --stage-solid: #161c1f;
   --stage-bg: radial-gradient(115% 75% at 10% 0%, rgba(122, 179, 168, 0.08) 0%, #171d20 48%, #151b1e 100%);
   --stage-border: rgba(212, 232, 230, 0.10);
   --stage-shadow: 0 14px 36px -12px rgba(4, 8, 10, 0.68), inset 0 1px 0 rgba(232, 248, 246, 0.05);

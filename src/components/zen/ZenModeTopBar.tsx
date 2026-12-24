@@ -1,7 +1,6 @@
 import React, { useCallback, useMemo } from "react";
 import { Inbox, List, Orbit, Send, Sparkles, Volume2, VolumeX } from "lucide-react";
 import type { ZenModeTab } from "../../store/useUiStore";
-import type { ZenCardStyle } from "../../utils/zenQueue";
 import type { ZenDispatchViewMode } from "../../utils/zenDispatchCosmos";
 import type { ChillBackdropConfig } from "../../utils/zenChillBackdrop";
 import { ZenChillBackdropPicker } from "./ZenChillBackdropPicker";
@@ -14,7 +13,6 @@ interface ZenModeTopBarProps {
   zenModeTab: ZenModeTab;
   actionableCount: number;
   totalDispatchAvailable: number;
-  styleMode: ZenCardStyle;
   dispatchViewMode: ZenDispatchViewMode;
   isAllClearStage: boolean;
   chillConfig: ChillBackdropConfig;
@@ -24,7 +22,6 @@ interface ZenModeTopBarProps {
   clearedToday: number;
   onSelectInbox: () => void;
   onSelectDispatch: () => void;
-  onChangeStyle: (style: ZenCardStyle) => void;
   onChangeDispatchViewMode: (mode: ZenDispatchViewMode) => void;
   onChangeChillConfig: (next: ChillBackdropConfig) => void;
   onTogglePeekScenery: () => void;
@@ -37,7 +34,6 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   zenModeTab,
   actionableCount,
   totalDispatchAvailable,
-  styleMode,
   dispatchViewMode,
   isAllClearStage,
   chillConfig,
@@ -47,7 +43,6 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
   clearedToday,
   onSelectInbox,
   onSelectDispatch,
-  onChangeStyle,
   onChangeDispatchViewMode,
   onChangeChillConfig,
   onTogglePeekScenery,
@@ -103,14 +98,6 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
     [actionableCount, totalDispatchAvailable]
   );
 
-  const styleOptions = useMemo<ReadonlyArray<SlidingPillOption<ZenCardStyle>>>(
-    () => [
-      { value: "holo_stamp", label: "Holo + Lever" },
-      { value: "desk_stamp" as ZenCardStyle, label: "Desk Stamp" },
-    ],
-    []
-  );
-
   const dispatchStyleOptions = useMemo<
     ReadonlyArray<SlidingPillOption<ZenDispatchViewMode>>
   >(
@@ -156,18 +143,11 @@ export const ZenModeTopBar = React.memo(function ZenModeTopBar({
           onChange={handleSelectZenTab}
         />
 
-        {zenModeTab === "dispatch" ? (
+        {zenModeTab === "dispatch" && (
           <SlidingPillTabs
             options={dispatchStyleOptions}
             value={dispatchViewMode}
             onChange={onChangeDispatchViewMode}
-            size="xs"
-          />
-        ) : (
-          <SlidingPillTabs
-            options={styleOptions}
-            value={styleMode}
-            onChange={onChangeStyle}
             size="xs"
           />
         )}
