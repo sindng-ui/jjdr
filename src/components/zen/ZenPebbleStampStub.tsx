@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 
 export interface ZenPebbleStampStubProps {
   queueIndex: number;
@@ -39,20 +39,20 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
   onTrigger,
   onSkip,
 }: ZenPebbleStampStubProps) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
   const actuatorRef = useRef<HTMLDivElement | null>(null);
   const ringCircleRef = useRef<SVGCircleElement | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const punchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRef = useRef(false);
   const triggeredRef = useRef(false);
   const prevPulseNonceRef = useRef(stampPulseNonce);
-  const [pressing, setPressing] = useState(false);
 
   const stopPressAnim = () => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
     }
     if (tapTimerRef.current !== null) {
       clearTimeout(tapTimerRef.current);
@@ -133,7 +133,7 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
     stopPressAnim();
     activeRef.current = true;
     triggeredRef.current = false;
-    setPressing(true);
+    if (btnRef.current) btnRef.current.style.cursor = "grabbing";
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -141,33 +141,31 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
       // ignore if pointer capture unsupported
     }
 
-    if (ringCircleRef.current) ringCircleRef.current.style.transition = "none";
-    if (actuatorRef.current) actuatorRef.current.style.transition = "none";
+    if (ringCircleRef.current) {
+      ringCircleRef.current.style.transition = `stroke-dashoffset ${HOLD_TRIGGER_MS}ms linear`;
+    }
+    if (actuatorRef.current) {
+      actuatorRef.current.style.transition = `transform ${HOLD_TRIGGER_MS}ms linear`;
+    }
+    setRingProgress(1);
 
-    const startMs = performance.now();
-    const tick = (now: number) => {
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
       if (!activeRef.current) return;
-      const ratio = Math.min(1, (now - startMs) / HOLD_TRIGGER_MS);
-      setRingProgress(ratio);
-      if (ratio >= 1) {
-        triggeredRef.current = true;
-        activeRef.current = false;
-        setPressing(false);
-        resetGauge();
-        triggerRotaryPunch();
-        onTrigger();
-        return;
-      }
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
+      triggeredRef.current = true;
+      activeRef.current = false;
+      if (btnRef.current) btnRef.current.style.cursor = "pointer";
+      resetGauge();
+      triggerRotaryPunch();
+      onTrigger();
+    }, HOLD_TRIGGER_MS);
   };
 
   const handlePointerUp = () => {
     if (!activeRef.current) return;
     stopPressAnim();
     activeRef.current = false;
-    setPressing(false);
+    if (btnRef.current) btnRef.current.style.cursor = "pointer";
     if (triggeredRef.current) return;
 
     if (ringCircleRef.current) {
@@ -189,7 +187,7 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
     if (!activeRef.current) return;
     stopPressAnim();
     activeRef.current = false;
-    setPressing(false);
+    if (btnRef.current) btnRef.current.style.cursor = "pointer";
     cancelVisualPress();
   };
 
@@ -300,9 +298,8 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
           }
         }}
         title={stampTooltip}
-        className={`zen-pebble-stamp-btn relative rounded-full flex items-center justify-center focus:outline-none shrink-0 ${
-          pressing ? "cursor-grabbing" : "cursor-pointer"
-        }`}
+        ref={btnRef}
+        className="zen-pebble-stamp-btn relative rounded-full flex items-center justify-center focus:outline-none shrink-0 cursor-pointer"
         style={{
           width: `${RING_SIZE}px`,
           height: `${RING_SIZE}px`,
