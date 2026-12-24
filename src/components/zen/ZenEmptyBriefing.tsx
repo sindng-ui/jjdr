@@ -4,6 +4,8 @@ import type {
   AutoMissionInfo,
   AutoReviewJob,
   EnrichedSession,
+  MyAuthoredOpenPr,
+  ProjectConfig,
   ReviewRequestWithAssignments,
   WorktreeCardMeta,
 } from "../../types/domain";
@@ -32,6 +34,9 @@ const EMPTY_AUTHORED_BY_PR: Record<number, ReviewRequestWithAssignments[]> = {};
 const EMPTY_AUTHORED_BY_BRANCH: Record<string, ReviewRequestWithAssignments[]> = {};
 const EMPTY_WORKTREE_META: Record<string, WorktreeCardMeta> = {};
 const EMPTY_AUTO_MISSION: Record<string, AutoMissionInfo> = {};
+const EMPTY_OPEN_PRS: MyAuthoredOpenPr[] = [];
+const EMPTY_OPEN_PR_MAP: Record<string, MyAuthoredOpenPr> = {};
+const EMPTY_PROJECTS: ProjectConfig[] = [];
 const EMPTY_MY_PR_ITEMS: readonly ClassifiedWorkingItem[] = [];
 const EMPTY_OUTGOING_SUMMARY: ChillOutgoingSummary = {
   items: [],
@@ -122,6 +127,18 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   const authoredReviewsByBranch = useAppStore((s) =>
     teamEnabled ? s.authoredReviewsByBranch : EMPTY_AUTHORED_BY_BRANCH
   );
+  const trackOutgoingPrs = useAppStore((s) =>
+    teamEnabled ? s.settings.team?.track_outgoing_prs !== false : false
+  );
+  const myOpenPrs = useAppStore((s) =>
+    teamEnabled ? s.myOpenPrs : EMPTY_OPEN_PRS
+  );
+  const myOpenPrByProjectBranch = useAppStore((s) =>
+    teamEnabled ? s.myOpenPrByProjectBranch : EMPTY_OPEN_PR_MAP
+  );
+  const projects = useAppStore((s) =>
+    teamEnabled ? s.projects : EMPTY_PROJECTS
+  );
   const runningPrWorkers = useRunningPrWorkers(teamEnabled);
 
   const runningCount = runningCards.length;
@@ -158,6 +175,11 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         autoReviewJobsByWorktree,
         authoredReviewsByPr,
         authoredReviewsByBranch,
+        myOpenPrs,
+        myOpenPrByProjectBranch,
+        projects,
+        teamEnabled,
+        trackOutgoingPrs,
       }),
     [
       runningCards,
@@ -167,6 +189,11 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
       autoReviewJobsByWorktree,
       authoredReviewsByPr,
       authoredReviewsByBranch,
+      myOpenPrs,
+      myOpenPrByProjectBranch,
+      projects,
+      teamEnabled,
+      trackOutgoingPrs,
     ]
   );
 

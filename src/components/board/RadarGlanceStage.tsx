@@ -38,7 +38,9 @@ import {
   openInExplorer,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
-import { findAuthoredReviewForCard } from "../../utils/teamReviews";
+import { normalizePrNumber } from "../../utils/missionDetector";
+import { selectWorktreeMatchedOpenPr } from "../../utils/worktreePrBadge";
+import { selectCanonicalWorktreeAuthoredReview } from "../../utils/worktreeReviewStatus";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
 import {
   RadarExternalGlance,
@@ -115,7 +117,6 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
     })
   );
 
-  const teamEnabled = useActiveAppStore(isActive, (s) => s.settings.team?.enabled ?? false);
   const showOverlap = useActiveAppStore(isActive, (s) => s.settings.show_merge_overlap);
 
   // O(1) lookup via `computedStructureToken`-keyed WeakMap so `j`/`k` and store ticks skip O(P*W) scans.
@@ -125,16 +126,42 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
   });
 
   const activeNormPath = resolvedWorktree?.normPath ?? null;
-  const activeBranch = resolvedWorktree?.worktree.branch ?? "";
   const cardMeta = useActiveAppStore(isActive, (s) => (activeNormPath ? s.worktreeMeta[activeNormPath] : undefined));
-  const autoMission = useActiveAppStore(isActive, (s) => (activeNormPath ? s.autoMissionByWorktree[activeNormPath] : undefined));
   const autoReviewJob = useActiveAppStore(isActive, (s) => (activeNormPath ? s.autoReviewJobsByWorktree[activeNormPath] ?? null : null));
   const isAutoReviewWt = Boolean(autoReviewJob) || (activeNormPath ? isAutoReviewWorktreePath(activeNormPath) : false);
-  const activePrNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
-  const candidateReviews = useActiveAppStore(isActive, (s) => {
-    if (!teamEnabled || isAutoReviewWt || !activeNormPath) return undefined;
-    if (activePrNumber !== null) return s.authoredReviewsByPr[activePrNumber];
-    return activeBranch ? s.authoredReviewsByBranch[activeBranch] : undefined;
+  const authoredReview = useActiveAppStore(isActive, (s) => {
+    if (
+      !resolvedWorktree ||
+      isAutoReviewWt ||
+      !s.settings.team?.enabled ||
+      s.settings.team?.track_outgoing_prs === false
+    ) {
+      return null;
+    }
+    const meta = s.worktreeMeta[resolvedWorktree.normPath];
+    const manualPr = normalizePrNumber(meta?.pr_number);
+    if (meta?.pr_badge_hidden && manualPr === null) return null;
+    const liveMatchedOpenPr = selectWorktreeMatchedOpenPr(
+      resolvedWorktree.worktree.is_main,
+      resolvedWorktree.project.id,
+      resolvedWorktree.worktree.branch,
+      meta,
+      s.myOpenPrs,
+      s.myOpenPrByProjectBranch
+    );
+    const exactPr = manualPr ?? normalizePrNumber(liveMatchedOpenPr?.pr_number);
+    return selectCanonicalWorktreeAuthoredReview(s, {
+      isMain: resolvedWorktree.worktree.is_main,
+      isAutoReview: isAutoReviewWt,
+      project: resolvedWorktree.project,
+      branch: resolvedWorktree.worktree.branch,
+      prNumber: exactPr,
+      prUrl: meta?.pr_url ?? liveMatchedOpenPr?.pr_url ?? null,
+      expectedRepoUrl: liveMatchedOpenPr?.repo_url ?? null,
+      prBadgeHidden: meta?.pr_badge_hidden,
+      hasManualPr: manualPr !== null,
+      exactPrNumber: exactPr,
+    });
   });
 
   const resolvedExternal = useActiveAppStore(isActive, (s) => {
@@ -272,17 +299,6 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
     sessionBranchHint,
   });
   const titleText = display.titleText;
-
-  const prNumber = activePrNumber;
-  const prUrl = cardMeta?.pr_url ?? autoMission?.prUrl ?? null;
-  const authoredReview =
-    candidateReviews && candidateReviews.length > 0
-      ? findAuthoredReviewForCard(candidateReviews, {
-          prNumber,
-          prUrl,
-          branch: worktree.branch,
-        })
-      : null;
 
   const statusBannerText = primary?.terminal.status?.msg || "";
   const hasGitChanges =

@@ -2,6 +2,8 @@ import type {
   AutoMissionInfo,
   AutoReviewJob,
   EnrichedSession,
+  MyAuthoredOpenPr,
+  ProjectConfig,
   ReviewAssignmentStatus,
   ReviewModelTier,
   ReviewRequestWithAssignments,
@@ -13,7 +15,6 @@ import {
   type EffectiveMission,
 } from "./missionDetector";
 import {
-  findAuthoredReviewForCard,
   formatAssignmentChip,
   resolveAssignmentDisplayMs,
   resolveAssignmentRequestedMs,
@@ -28,6 +29,14 @@ import {
   type RunningPrWorkerIndex,
   type RunningPrWorktreeMatch,
 } from "./prWorkingStatus";
+import {
+  getCanonicalWorktreeBranch,
+  selectWorktreeMatchedOpenPr,
+} from "./worktreePrBadge";
+import {
+  resolveCanonicalWorktreePr,
+  type SelectWorktreeAuthoredReviewState,
+} from "./worktreeReviewStatus";
 
 export type ChillWorkingCategory = "my_pr" | "auto_review" | "other";
 export type ChillHudDensity = "compact" | "ambient";
@@ -137,7 +146,16 @@ export interface ClassifyChillWorkingInput {
   autoReviewJobsByWorktree: Record<string, AutoReviewJob>;
   authoredReviewsByPr: Record<number, ReviewRequestWithAssignments[]>;
   authoredReviewsByBranch: Record<string, ReviewRequestWithAssignments[]>;
+  myOpenPrs?: readonly MyAuthoredOpenPr[];
+  myOpenPrByProjectBranch?: Record<string, MyAuthoredOpenPr>;
+  projects?: readonly ProjectConfig[];
+  teamEnabled?: boolean;
+  trackOutgoingPrs?: boolean;
 }
+
+const EMPTY_OPEN_PRS: readonly MyAuthoredOpenPr[] = [];
+const EMPTY_OPEN_PR_MAP: Record<string, MyAuthoredOpenPr> = {};
+const EMPTY_PROJECTS: readonly ProjectConfig[] = [];
 
 const ACTIVE_AUTO_JOB_PHASES = new Set<string>([
   "reviewing",
@@ -167,6 +185,9 @@ interface CachedChillWorkingItem {
   mission: EffectiveMission;
   autoJob: AutoReviewJob | null;
   authoredReview: ReviewRequestWithAssignments | null;
+  prNumber: number | null;
+  prUrl: string | null;
+  category: ChillWorkingCategory;
   item: ClassifiedWorkingItem;
 }
 
@@ -175,6 +196,35 @@ const chillWorkingItemCache = new WeakMap<
   EnrichedSession,
   CachedChillWorkingItem
 >();
+
+function reuseOrBuildWorkingItem(
+  session: EnrichedSession,
+  next: Omit<ClassifiedWorkingItem, "session">
+): ClassifiedWorkingItem {
+  const cached = chillWorkingItemCache.get(session);
+  if (
+    cached &&
+    cached.mission === next.mission &&
+    cached.autoJob === next.autoReviewJob &&
+    cached.authoredReview === next.authoredReview &&
+    cached.prNumber === next.prNumber &&
+    cached.prUrl === next.prUrl &&
+    cached.category === next.category
+  ) {
+    return cached.item;
+  }
+  const item: ClassifiedWorkingItem = { session, ...next };
+  chillWorkingItemCache.set(session, {
+    mission: next.mission,
+    autoJob: next.autoReviewJob,
+    authoredReview: next.authoredReview,
+    prNumber: next.prNumber,
+    prUrl: next.prUrl,
+    category: next.category,
+    item,
+  });
+  return item;
+}
 
 export function classifyChillWorkingSessions(
   input: ClassifyChillWorkingInput
@@ -187,7 +237,30 @@ export function classifyChillWorkingSessions(
     autoReviewJobsByWorktree,
     authoredReviewsByPr,
     authoredReviewsByBranch,
+    myOpenPrs = EMPTY_OPEN_PRS,
+    myOpenPrByProjectBranch = EMPTY_OPEN_PR_MAP,
+    projects = EMPTY_PROJECTS,
+    teamEnabled = true,
+    trackOutgoingPrs = true,
   } = input;
+
+  const projectById = new Map<string, ProjectConfig>();
+  if (projects.length > 0 && runningCards.length > 0) {
+    for (const p of projects) {
+      projectById.set(p.id, p);
+    }
+  }
+
+  const authoredState: SelectWorktreeAuthoredReviewState = {
+    settings: {
+      team: {
+        enabled: teamEnabled,
+        track_outgoing_prs: trackOutgoingPrs,
+      },
+    },
+    authoredReviewsByPr,
+    authoredReviewsByBranch,
+  };
 
   const jobByAddr = new Map<string, AutoReviewJob>();
   for (const job of autoReviewJobs) {
@@ -252,144 +325,67 @@ export function classifyChillWorkingSessions(
       autoReviewJobsByWorktree[normWt] ?? jobByAddr.get(session.address) ?? null;
     if (autoJob) {
       matchedAutoJobIds.add(autoJob.request_id);
-      const cachedItem = chillWorkingItemCache.get(session);
-      if (
-        cachedItem &&
-        cachedItem.mission === mission &&
-        cachedItem.autoJob === autoJob &&
-        cachedItem.authoredReview === null &&
-        cachedItem.item.category === "auto_review"
-      ) {
-        autoReview.push(cachedItem.item);
-        continue;
-      }
-      const nextItem: ClassifiedWorkingItem = {
-        session,
-        category: "auto_review",
-        normWorktreePath: normWt,
-        prNumber: autoJob.pr_number,
-        prUrl: autoJob.pr_url || null,
-        autoReviewJob: autoJob,
-        authoredReview: null,
-        mission,
-      };
-      chillWorkingItemCache.set(session, {
-        mission,
-        autoJob,
-        authoredReview: null,
-        item: nextItem,
-      });
-      autoReview.push(nextItem);
+      autoReview.push(
+        reuseOrBuildWorkingItem(session, {
+          category: "auto_review",
+          normWorktreePath: normWt,
+          prNumber: autoJob.pr_number,
+          prUrl: autoJob.pr_url || null,
+          autoReviewJob: autoJob,
+          authoredReview: null,
+          mission,
+        })
+      );
       continue;
     }
 
-    const candidates =
-      (mission.prNumber !== null
-        ? authoredReviewsByPr[mission.prNumber]
-        : undefined) ??
-      (session.branch ? authoredReviewsByBranch[session.branch] : undefined);
-
-    const authoredReview =
-      candidates && candidates.length > 0
-        ? findAuthoredReviewForCard(candidates, {
-            prNumber: mission.prNumber,
-            prUrl: mission.prUrl,
-            branch: session.branch,
-          })
-        : null;
-
-    if (authoredReview !== null) {
-      const cachedItem = chillWorkingItemCache.get(session);
-      if (
-        cachedItem &&
-        cachedItem.mission === mission &&
-        cachedItem.autoJob === null &&
-        cachedItem.authoredReview === authoredReview &&
-        cachedItem.item.category === "my_pr"
-      ) {
-        myPr.push(cachedItem.item);
-        continue;
-      }
-      const nextItem: ClassifiedWorkingItem = {
-        session,
-        category: "my_pr",
-        normWorktreePath: normWt,
-        prNumber: authoredReview.request.pr_number,
-        prUrl: authoredReview.request.pr_url || mission.prUrl,
-        autoReviewJob: null,
-        authoredReview,
-        mission,
-      };
-      chillWorkingItemCache.set(session, {
-        mission,
-        autoJob: null,
-        authoredReview,
-        item: nextItem,
-      });
-      myPr.push(nextItem);
-      continue;
-    }
-
-    if (mission.prNumber !== null && mission.kind !== "review") {
-      const cachedItem = chillWorkingItemCache.get(session);
-      if (
-        cachedItem &&
-        cachedItem.mission === mission &&
-        cachedItem.autoJob === null &&
-        cachedItem.authoredReview === null &&
-        cachedItem.item.category === "my_pr"
-      ) {
-        myPr.push(cachedItem.item);
-        continue;
-      }
-      const nextItem: ClassifiedWorkingItem = {
-        session,
-        category: "my_pr",
-        normWorktreePath: normWt,
-        prNumber: mission.prNumber,
-        prUrl: mission.prUrl,
-        autoReviewJob: null,
-        authoredReview: null,
-        mission,
-      };
-      chillWorkingItemCache.set(session, {
-        mission,
-        autoJob: null,
-        authoredReview: null,
-        item: nextItem,
-      });
-      myPr.push(nextItem);
-      continue;
-    }
-
-    const cachedItem = chillWorkingItemCache.get(session);
-    if (
-      cachedItem &&
-      cachedItem.mission === mission &&
-      cachedItem.autoJob === null &&
-      cachedItem.authoredReview === null &&
-      cachedItem.item.category === "other"
-    ) {
-      other.push(cachedItem.item);
-      continue;
-    }
-    const nextItem: ClassifiedWorkingItem = {
-      session,
-      category: "other",
-      normWorktreePath: normWt,
-      prNumber: mission.prNumber,
-      prUrl: mission.prUrl,
-      autoReviewJob: null,
-      authoredReview: null,
-      mission,
-    };
-    chillWorkingItemCache.set(session, {
-      mission,
-      autoJob: null,
-      authoredReview: null,
-      item: nextItem,
+    // Exact same canonical PR & outgoing review resolution as Radar (`RadarWorktreeRow`).
+    // Never falls back to noisy prompt/terminal-output regex (`mission.prNumber`).
+    const isMain = Boolean(session.worktree?.is_main);
+    const effectiveBranch = getCanonicalWorktreeBranch(session);
+    const project = session.projectId
+      ? projectById.get(session.projectId) ?? null
+      : null;
+    const matchedOpenPr = selectWorktreeMatchedOpenPr(
+      isMain,
+      session.projectId,
+      effectiveBranch,
+      cardMeta,
+      myOpenPrs,
+      myOpenPrByProjectBranch
+    );
+    const resolved = resolveCanonicalWorktreePr({
+      isMain,
+      worktreePath: session.worktreePath,
+      projectId: session.projectId,
+      project,
+      branch: effectiveBranch,
+      cardMeta,
+      matchedOpenPr,
+      authoredState,
     });
-    other.push(nextItem);
+
+    const isMyPr =
+      resolved.authoredReview !== null ||
+      resolved.source === "open_pr" ||
+      (resolved.source === "manual" &&
+        (Boolean(matchedOpenPr) || mission.kind !== "review"));
+    const category: ChillWorkingCategory = isMyPr ? "my_pr" : "other";
+    const built = reuseOrBuildWorkingItem(session, {
+      category,
+      normWorktreePath: normWt,
+      prNumber: resolved.prNumber,
+      prUrl: resolved.prUrl,
+      autoReviewJob: null,
+      authoredReview: resolved.authoredReview,
+      mission,
+    });
+
+    if (isMyPr) {
+      myPr.push(built);
+    } else {
+      other.push(built);
+    }
   }
 
   const pendingAutoReviewJobs = autoReviewJobs

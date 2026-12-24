@@ -20,9 +20,19 @@ import {
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
 import { openExternalUrl } from "../../services/tauriBridge";
+import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { formatElapsed } from "../../utils/format";
+import { normalizePrNumber } from "../../utils/missionDetector";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
+import {
+  getCanonicalWorktreeBranch,
+  shouldShowWorktreePrPrefix,
+} from "../../utils/worktreePrBadge";
+import {
+  getWorktreeReviewTonePalette,
+  resolveWorktreeOutgoingReviewStatus,
+} from "../../utils/worktreeReviewStatus";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 
 interface ZenChillClassicWorkingProps {
@@ -92,17 +102,15 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
   const branchText = s.branch || "(detached)";
   const canEdit = Boolean(s.projectId && onEdit);
 
-  const effectivePrNumber =
-    autoReviewJob?.pr_number ??
-    item.prNumber ??
-    authoredReview?.request.pr_number ??
-    item.mission.prNumber;
-  const effectivePrUrl =
-    autoReviewJob?.pr_url ||
-    item.prUrl ||
-    authoredReview?.request.pr_url ||
-    item.mission.prUrl ||
-    null;
+  const effectivePrNumber = autoReviewJob?.pr_number ?? item.prNumber;
+  const effectivePrUrl = autoReviewJob?.pr_url || item.prUrl || null;
+  const reviewStatus = !autoReviewJob
+    ? resolveWorktreeOutgoingReviewStatus(authoredReview)
+    : null;
+  const reviewPalette = reviewStatus
+    ? getWorktreeReviewTonePalette(reviewStatus.tone)
+    : null;
+  const canOpenPrPopover = Boolean(!autoReviewJob && s.projectId);
 
   const autoTierMeta = autoReviewJob
     ? REVIEW_MODEL_TIER_META[
@@ -113,14 +121,6 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
       ]
     : null;
 
-  const hasReviewAttention =
-    item.category === "my_pr" &&
-    Boolean(
-      authoredReview?.assignments.some(
-        (a) => a.status === "changes_requested" || a.status === "dismissed"
-      )
-    );
-
   const digest =
     (s.liveDigest !== undefined
       ? s.liveDigest
@@ -130,6 +130,29 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
   const primaryTitle = autoReviewJob
     ? autoReviewJob.pr_title || branchText
     : cardDisplayName || branchText;
+
+  const showPrPrefix = shouldShowWorktreePrPrefix(
+    effectivePrNumber,
+    primaryTitle,
+    {
+      isManual: normalizePrNumber(cardMeta?.pr_number) !== null,
+      isAutoReview: Boolean(autoReviewJob),
+    }
+  );
+
+  const openPrPopover = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (!s.projectId) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    usePrBadgePopoverStore.getState().open({
+      x: rect.left,
+      y: rect.bottom + 6,
+      projectId: s.projectId,
+      projectName: s.projectName,
+      worktreePath: s.worktreePath,
+      branch: getCanonicalWorktreeBranch(s),
+    });
+  };
 
   const tooltipTitle = autoReviewJob
     ? `Auto-Review PR #${autoReviewJob.pr_number} by @${autoReviewJob.author_id} — ${primaryTitle}`
@@ -176,14 +199,70 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
             className="w-1.5 h-1.5 rounded-full shrink-0"
             style={{ backgroundColor: s.projectColor }}
           />
-          {effectivePrNumber !== null && (
-            <span
-              className="font-mono-code text-[12px] font-semibold shrink-0"
-              style={{ color: "var(--accent)" }}
-            >
-              #{effectivePrNumber}
-            </span>
-          )}
+          {showPrPrefix &&
+            effectivePrNumber !== null &&
+            (canOpenPrPopover ? (
+              <button
+                type="button"
+                onClick={openPrPopover}
+                onKeyDown={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.2 rounded-full text-[11px] font-mono-code font-bold cursor-pointer transition-opacity hover:opacity-80"
+                style={
+                  reviewPalette
+                    ? {
+                        background: reviewPalette.bg,
+                        border: `1px solid ${reviewPalette.border}`,
+                        color: reviewPalette.fg,
+                      }
+                    : {
+                        background: "var(--accent-soft)",
+                        border: "1px solid var(--accent-border)",
+                        color: "var(--accent)",
+                      }
+                }
+                title={
+                  reviewStatus
+                    ? `PR #${effectivePrNumber} · ${reviewStatus.tooltip} (클릭하여 변경 · GitHub 열기)`
+                    : `PR #${effectivePrNumber} (클릭하여 변경 · GitHub 열기)`
+                }
+              >
+                <span>#{effectivePrNumber}</span>
+                {reviewStatus && (
+                  <>
+                    <span className="opacity-55">·</span>
+                    <span className="font-sans text-[10px] font-bold tracking-tight">
+                      {reviewStatus.compactChipLabel}
+                    </span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <span
+                className="font-mono-code text-[12px] font-semibold shrink-0"
+                style={{ color: "var(--accent)" }}
+              >
+                #{effectivePrNumber}
+              </span>
+            ))}
+          {!showPrPrefix &&
+            canOpenPrPopover &&
+            reviewStatus &&
+            reviewPalette && (
+              <button
+                type="button"
+                onClick={openPrPopover}
+                onKeyDown={(e) => e.stopPropagation()}
+                className="inline-flex items-center shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-80"
+                style={{
+                  background: reviewPalette.bg,
+                  border: `1px solid ${reviewPalette.border}`,
+                  color: reviewPalette.fg,
+                }}
+                title={`${reviewStatus.tooltip} (PR #${reviewStatus.prNumber} · 클릭하여 설정)`}
+              >
+                {reviewStatus.shortLabel}
+              </button>
+            )}
           <span
             className="text-[13px] font-semibold truncate"
             style={{ color: "var(--text-primary)" }}
@@ -231,13 +310,6 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
             >
               My PR
             </span>
-          )}
-          {hasReviewAttention && (
-            <span
-              className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ background: "var(--action-fg)" }}
-              title="리뷰 수정 요청 있음"
-            />
           )}
         </div>
 

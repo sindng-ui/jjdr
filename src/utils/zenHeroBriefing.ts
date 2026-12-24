@@ -18,8 +18,9 @@ export type ZenHeroTone =
 export interface ZenHeroBriefingInput {
   session: EnrichedSession;
   cardMeta?: WorktreeCardMeta;
-  mission: EffectiveMission;
+  mission?: EffectiveMission | null;
   autoReviewJob?: AutoReviewJob;
+  resolvedPr?: { prNumber: number | null; prUrl: string | null } | null;
 }
 
 export interface ZenHeroBriefing {
@@ -100,6 +101,7 @@ export function buildZenHeroBriefing({
   cardMeta,
   mission,
   autoReviewJob,
+  resolvedPr,
 }: ZenHeroBriefingInput): ZenHeroBriefing {
   const { terminal, worktree, bucket } = session;
   const isApproval = isPermissionApprovalPending(terminal);
@@ -121,8 +123,16 @@ export function buildZenHeroBriefing({
   const stateLabel = resolveStateLabel(session, tone);
   const stampWord: "APPROVED" | "CLEARED" = isApproval ? "APPROVED" : "CLEARED";
 
-  const prNumber = autoReviewJob?.pr_number ?? mission.prNumber ?? null;
-  const prUrl = autoReviewJob?.pr_url ?? mission.prUrl ?? null;
+  const prNumber =
+    autoReviewJob?.pr_number ??
+    (resolvedPr !== undefined
+      ? resolvedPr?.prNumber ?? null
+      : mission?.prNumber ?? null);
+  const prUrl =
+    autoReviewJob?.pr_url ??
+    (resolvedPr !== undefined
+      ? resolvedPr?.prUrl ?? null
+      : mission?.prUrl ?? null);
 
   const displayName = cardMeta?.display_name?.trim() || "";
   const autoReviewTitle = autoReviewJob?.pr_title?.trim() || "";

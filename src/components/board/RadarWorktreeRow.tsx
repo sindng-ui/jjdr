@@ -38,10 +38,11 @@ import {
   resolveWorktreePrBadge,
   selectWorktreeMatchedOpenPr,
 } from "../../utils/worktreePrBadge";
+import { normalizePrNumber } from "../../utils/missionDetector";
 import {
   getWorktreeReviewTonePalette,
   resolveWorktreeOutgoingReviewStatus,
-  selectWorktreeAuthoredReview,
+  selectCanonicalWorktreeAuthoredReview,
 } from "../../utils/worktreeReviewStatus";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import {
@@ -179,26 +180,22 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       s.myOpenPrByProjectBranch
     )
   );
-  const authoredReview = useAppStore((s) =>
-    selectWorktreeAuthoredReview(s, {
-      isMain: worktree.is_main,
-      isAutoReview: showProjectBadge,
-      project,
-      branch: worktree.branch,
-      prNumber:
-        cardMeta?.pr_number ??
-        (cardMeta?.pr_badge_hidden ? null : matchedOpenPr?.pr_number ?? null),
-      prUrl: cardMeta?.pr_url ?? matchedOpenPr?.pr_url ?? null,
-      expectedRepoUrl: matchedOpenPr?.repo_url ?? null,
-    })
-  );
-  const reviewStatus = useMemo(
-    () =>
-      cardMeta?.pr_badge_hidden && !cardMeta?.pr_number
-        ? null
-        : resolveWorktreeOutgoingReviewStatus(authoredReview),
-    [authoredReview, cardMeta?.pr_badge_hidden, cardMeta?.pr_number]
-  );
+  const authoredReview = useAppStore((s) => {
+    if (worktree.is_main || showProjectBadge || !s.settings.team?.enabled || s.settings.team?.track_outgoing_prs === false) {
+      return null;
+    }
+    const meta = s.worktreeMeta[normWtPath];
+    const manualPr = normalizePrNumber(meta?.pr_number);
+    if (meta?.pr_badge_hidden && manualPr === null) return null;
+    const liveOpenPr = selectWorktreeMatchedOpenPr(worktree.is_main, project.id, worktree.branch, meta, s.myOpenPrs, s.myOpenPrByProjectBranch);
+    const exactPr = manualPr ?? normalizePrNumber(liveOpenPr?.pr_number);
+    return selectCanonicalWorktreeAuthoredReview(s, {
+      isMain: worktree.is_main, isAutoReview: showProjectBadge, project, branch: worktree.branch,
+      prNumber: exactPr, prUrl: meta?.pr_url ?? liveOpenPr?.pr_url ?? null, expectedRepoUrl: liveOpenPr?.repo_url ?? null,
+      prBadgeHidden: meta?.pr_badge_hidden, hasManualPr: manualPr !== null, exactPrNumber: exactPr,
+    });
+  });
+  const reviewStatus = useMemo(() => resolveWorktreeOutgoingReviewStatus(authoredReview), [authoredReview]);
 
   const attachTarget = pickPreferredWorktreeSession(sessions, rememberedAddr);
   const isTargetLive = attachTarget?.terminal.state === "live";

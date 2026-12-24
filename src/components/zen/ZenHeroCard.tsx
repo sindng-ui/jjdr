@@ -17,8 +17,14 @@ import {
   openExternalUrl,
   readTextFile,
 } from "../../services/tauriBridge";
-import { resolveEffectiveMission } from "../../utils/missionDetector";
-import { findAuthoredReviewForCard } from "../../utils/teamReviews";
+import { normalizePrNumber, normalizePrUrl } from "../../utils/missionDetector";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import {
+  getCanonicalWorktreeBranch,
+  resolveWorktreePrBadge,
+  selectWorktreeMatchedOpenPr,
+} from "../../utils/worktreePrBadge";
+import { selectCanonicalWorktreeAuthoredReview } from "../../utils/worktreeReviewStatus";
 import { buildZenHeroBriefing, type ZenHeroTone } from "../../utils/zenHeroBriefing";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
@@ -110,12 +116,73 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
   onDismissMerged,
 }: ZenHeroCardProps) {
   const normWtPath = normalizePath(session.worktreePath);
+  const isMain = Boolean(session.worktree?.is_main);
+  const effectiveBranch = getCanonicalWorktreeBranch(session);
   const cardMeta = useAppStore((s) => s.worktreeMeta[normWtPath]);
-  const autoMission = useAppStore((s) => s.autoMissionByWorktree[normWtPath]);
   const autoReviewJob = useAppStore(
     (s) => s.autoReviewJobsByWorktree[normWtPath]
   );
   const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
+  const matchedOpenPr = useAppStore((s) =>
+    selectWorktreeMatchedOpenPr(
+      isMain,
+      session.projectId,
+      effectiveBranch,
+      s.worktreeMeta[normWtPath],
+      s.myOpenPrs,
+      s.myOpenPrByProjectBranch
+    )
+  );
+  const isAutoReview =
+    Boolean(autoReviewJob) || isAutoReviewWorktreePath(session.worktreePath);
+  const resolvedBadge = useMemo(
+    () =>
+      resolveWorktreePrBadge({
+        isMain,
+        worktreePath: session.worktreePath,
+        titleText: "",
+        cardMeta,
+        matchedOpenPr,
+      }),
+    [isMain, session.worktreePath, cardMeta, matchedOpenPr]
+  );
+  const authoredReview = useAppStore((s) => {
+    if (
+      isMain ||
+      isAutoReview ||
+      !s.settings.team?.enabled ||
+      s.settings.team?.track_outgoing_prs === false
+    ) {
+      return null;
+    }
+    const meta = s.worktreeMeta[normWtPath];
+    const manualPr = normalizePrNumber(meta?.pr_number);
+    if (meta?.pr_badge_hidden && manualPr === null) return null;
+    const liveMatchedOpenPr = selectWorktreeMatchedOpenPr(
+      isMain,
+      session.projectId,
+      effectiveBranch,
+      meta,
+      s.myOpenPrs,
+      s.myOpenPrByProjectBranch
+    );
+    const exactPr = manualPr ?? normalizePrNumber(liveMatchedOpenPr?.pr_number);
+    const liveProject = session.projectId
+      ? s.projects.find((p) => p.id === session.projectId) ?? null
+      : null;
+    return selectCanonicalWorktreeAuthoredReview(s, {
+      isMain,
+      isAutoReview,
+      project: liveProject,
+      branch: effectiveBranch,
+      prNumber: exactPr,
+      prUrl: meta?.pr_url ?? liveMatchedOpenPr?.pr_url ?? null,
+      expectedRepoUrl: liveMatchedOpenPr?.repo_url ?? null,
+      prBadgeHidden: meta?.pr_badge_hidden,
+      hasManualPr: manualPr !== null,
+      exactPrNumber: exactPr,
+    });
+  });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [narrow, setNarrow] = useState(false);
@@ -134,20 +201,20 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
     return () => ro.disconnect();
   }, []);
 
-  const mission = useMemo(
-    () =>
-      resolveEffectiveMission(cardMeta, autoMission, {
-        branch: session.branch,
-        statusMsg: session.terminal.status?.msg,
-        previewLines: session.previewLines,
-      }),
-    [
-      cardMeta,
-      autoMission,
-      session.branch,
-      session.terminal.status?.msg,
-      session.previewLines,
-    ]
+  const resolvedPr = useMemo(
+    () => ({
+      prNumber:
+        autoReviewJob?.pr_number ??
+        resolvedBadge?.prNumber ??
+        (authoredReview
+          ? normalizePrNumber(authoredReview.request.pr_number)
+          : null),
+      prUrl:
+        autoReviewJob?.pr_url ??
+        resolvedBadge?.prUrl ??
+        (authoredReview ? normalizePrUrl(authoredReview.request.pr_url) : null),
+    }),
+    [autoReviewJob, resolvedBadge, authoredReview]
   );
 
   const briefing = useMemo(
@@ -155,29 +222,10 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
       buildZenHeroBriefing({
         session,
         cardMeta,
-        mission,
         autoReviewJob,
+        resolvedPr,
       }),
-    [session, cardMeta, mission, autoReviewJob]
-  );
-
-  // O(1) subscription to this card's PR or branch review bucket only
-  const candidateReviews = useAppStore((s) => {
-    if (!teamEnabled || autoReviewJob) return undefined;
-    if (briefing.prNumber !== null) return s.authoredReviewsByPr[briefing.prNumber];
-    return session.branch ? s.authoredReviewsByBranch[session.branch] : undefined;
-  });
-
-  const authoredReview = useMemo(
-    () =>
-      candidateReviews && candidateReviews.length > 0
-        ? findAuthoredReviewForCard(candidateReviews, {
-            prNumber: briefing.prNumber,
-            prUrl: briefing.prUrl,
-            branch: session.branch,
-          })
-        : null,
-    [candidateReviews, briefing.prNumber, briefing.prUrl, session.branch]
+    [session, cardMeta, autoReviewJob, resolvedPr]
   );
 
   const handleOpenPr = useCallback(() => {

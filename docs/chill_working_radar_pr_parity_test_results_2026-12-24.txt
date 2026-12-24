@@ -1,0 +1,44 @@
+Time to Chill Working Card · ZenHeroCard · RadarGlanceStage Radar PR 정합성 통일 및 최종 점검 수정 테스트 결과 (2026-12-24, v0.8.18)
+=============================================================================================================================
+
+1. 최종 검증 게이트 요약 (v0.8.18)
+- npm run test        : PASS (90 test files, 477 tests passed)
+  - 신규 src/utils/zenChillWorkingPr.test.ts : 9/9 passed
+  - 갱신 src/utils/zenHeroBriefing.test.ts   : 8/8 passed
+  - 기존 src/utils/zenChillOverview.test.ts  : 7/7 passed
+  - 기존 src/utils/worktreePrBadge.test.ts   : 7/7 passed
+  - 기존 src/utils/worktreeReviewStatus.test.ts : 3/3 passed
+- npm run check:perf  : PASS (6 test files, 48 tests passed — 900줄 상한, Zero-Blur, 구독 격리 계약 전체 충족)
+- npm run check:map   : PASS (468 mapped entries, frontend_core.md 29.8KB, frontend_zen.md 29.1KB, frontend_views.md 16.0KB)
+- npm run check:review: PASS (FE 18 suites / 104 tests + Rust 178 tests passed, 0 failed)
+- npm run build       : PASS (tsc 0 errors + vite build 3510 modules transformed, 18.05s)
+
+2. 최종 점검(4축 감사) 후속 반영 사항 (5건)
+- RadarGlanceStage.tsx : 별도 matchedOpenPr 구독 제거 및 authoredReview 단일 셀렉터 내부 통합(팀 OFF 0-cost 스킵 + 클로저 시간차 제거)
+- ZenHeroCard.tsx      : 별도 project 선형 탐색 구독 제거 및 authoredReview 단일 셀렉터 내부 통합(팀 ON 가드 후 최신 스토어 기준 평가)
+- ZenEmptyBriefing.tsx : 팀 OFF 시 s.projects 구독을 EMPTY_PROJECTS 상수로 0-cost 격리
+- ZenChillClassicWorking.tsx : 도달 불가(dead code) hasReviewAttention 분기 및 중복 도트 정리
+- RadarWorktreeRow.tsx : selectCanonicalWorktreeAuthoredReview(exactPrNumber 가드) 통일 적용
+
+3. 수정·신규 파일 줄 수 검증 (전 파일 900줄 이하 준수)
+- src/components/board/RadarWorktreeRow.tsx      : 884 lines (<= 900)
+- src/components/board/RadarGlanceStage.tsx      : 878 lines (<= 900)
+- src/components/zen/ZenRunningMissionCard.tsx   : 790 lines (<= 900)
+- src/components/zen/ZenHeroCard.tsx             : 745 lines (<= 900)
+- src/utils/zenChillOverview.ts                  : 741 lines (<= 900)
+- src/components/zen/ZenChillClassicWorking.tsx  : 666 lines (<= 900)
+- src/utils/worktreeReviewStatus.ts              : 617 lines (<= 900)
+- src/components/zen/ZenEmptyBriefing.tsx        : 512 lines (<= 900)
+- src/utils/zenChillWorkingPr.test.ts            : 476 lines (<= 900)
+- src/utils/zenHeroBriefing.test.ts              : 329 lines (<= 900)
+- src/components/shared/MissionBadges.tsx        : 294 lines (<= 900)
+- src/utils/zenHeroBriefing.ts                   : 228 lines (<= 900)
+- src/utils/worktreePrBadge.ts                   : 199 lines (<= 900)
+
+4. 핵심 회귀 검증 시나리오
+- 터미널 출력/프롬프트에 타 PR(#123)이 언급되어도 myOpenPrByProjectBranch의 실제 PR(#500)을 표시하고 #500 리뷰 연결 확인
+- GitHub 오픈 PR/리뷰가 없을 때 프롬프트·출력·브랜치명(pr-123) 정규식 번호로 오탐하지 않고 Radar와 동일하게 null 반환 확인
+- 수동 cardMeta.pr_number 최우선 적용 및 동일 브랜치 구 PR 리뷰의 덮어쓰기 차단 확인(4개 뷰 전체 통일)
+- cardMeta.pr_badge_hidden, worktree.is_main(ROOT), detached worktree(빈 worktree.branch), 다중 레포 격리, track_outgoing_prs=false 동작 확인
+- chillWorkingItemCache가 myOpenPrs 갱신 시 즉시 무효화되면서 280ms 무변경 틱에서는 객체 참조를 100% 보존함 확인
+- ZenHeroCard(buildZenHeroBriefing)가 resolvedPr를 최우선 적용하고 null 시 mission.prNumber 폴백을 차단함 확인

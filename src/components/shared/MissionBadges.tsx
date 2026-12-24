@@ -39,6 +39,7 @@ function MissionKindIcon({
 interface MissionBadgesProps {
   mission: EffectiveMission;
   size?: "xs" | "sm";
+  hidePr?: boolean;
 }
 
 /**
@@ -48,8 +49,10 @@ interface MissionBadgesProps {
 export const MissionBadges = React.memo(function MissionBadges({
   mission,
   size = "xs",
+  hidePr = false,
 }: MissionBadgesProps) {
-  if (!mission.hasAny) return null;
+  const showPr = !hidePr && mission.prNumber !== null;
+  if (!mission.kind && !showPr) return null;
 
   const isSm = size === "sm";
   const padClass = isSm ? "px-2 py-0.5 text-[10px]" : "px-1.5 py-0.2 text-[9px]";
@@ -72,7 +75,7 @@ export const MissionBadges = React.memo(function MissionBadges({
         </span>
       )}
 
-      {mission.prNumber !== null &&
+      {showPr &&
         (mission.prUrl ? (
           <button
             type="button"

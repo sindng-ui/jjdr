@@ -1,6 +1,41 @@
-import type { MyAuthoredOpenPr, WorktreeCardMeta } from "../types/domain";
+import type {
+  EnrichedSession,
+  MyAuthoredOpenPr,
+  WorktreeCardMeta,
+} from "../types/domain";
 import { normalizePrNumber, normalizePrUrl } from "./missionDetector";
 import { isAutoReviewWorktreePath } from "./radarAutoReview";
+
+/**
+ * Resolves the canonical branch name for a session using the exact same source as Radar:
+ * when a Git `worktree` is attached, always trust `worktree.branch` (empty when detached)
+ * rather than stale terminal launch labels; otherwise ignore the synthetic `"(external)"` label.
+ */
+export function getCanonicalWorktreeBranch(
+  session: Pick<EnrichedSession, "worktree" | "branch">
+): string {
+  if (session.worktree) {
+    return session.worktree.branch;
+  }
+  return session.branch === "(external)" ? "" : session.branch;
+}
+
+/**
+ * Returns true when a `#PR` prefix badge should be shown visually alongside `titleText`.
+ * Matches Radar (`resolveWorktreePrBadge`): manual overrides and auto-review jobs always show
+ * the prefix, while auto-detected PRs skip it if `titleText` already begins with `#N` or `PR #N`.
+ */
+export function shouldShowWorktreePrPrefix(
+  prNumber: number | null,
+  titleText: string,
+  options?: { isManual?: boolean; isAutoReview?: boolean }
+): boolean {
+  if (prNumber === null) return false;
+  if (options?.isManual || options?.isAutoReview) return true;
+  return !(
+    titleText.startsWith(`#${prNumber}`) || /^PR\s*#?\d+/i.test(titleText)
+  );
+}
 
 export type WorktreePrBadgeMode = "auto" | "manual" | "hidden";
 
@@ -73,10 +108,7 @@ export function resolveWorktreePrBadge({
     return null;
   }
 
-  if (
-    titleText.startsWith(`#${autoPr}`) ||
-    /^PR\s*#?\d+/i.test(titleText)
-  ) {
+  if (!shouldShowWorktreePrPrefix(autoPr, titleText)) {
     return null;
   }
 

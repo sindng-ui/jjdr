@@ -17,6 +17,7 @@ import { formatElapsed } from "../../utils/format";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
+  normalizePrNumber,
   resolveEffectiveMission,
   type EffectiveMission,
 } from "../../utils/missionDetector";
@@ -25,10 +26,21 @@ import {
   normalizeReviewModelTier,
   REVIEW_MODEL_TIER_META,
 } from "../../utils/teamReviews";
+import {
+  getCanonicalWorktreeBranch,
+  resolveWorktreePrBadge,
+  selectWorktreeMatchedOpenPr,
+  shouldShowWorktreePrPrefix,
+} from "../../utils/worktreePrBadge";
+import {
+  getWorktreeReviewTonePalette,
+  resolveWorktreeOutgoingReviewStatus,
+} from "../../utils/worktreeReviewStatus";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { extractLiveActivityDigest } from "../../utils/quickReply";
 import { MissionBadges } from "../shared/MissionBadges";
 import { useAppStore } from "../../store/useAppStore";
+import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 
 interface ZenRunningMissionCardProps {
   session: EnrichedSession;
@@ -80,8 +92,8 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
   autoReviewJob: autoReviewJobProp,
   authoredReview = null,
   missionOverride = null,
-  prNumberOverride = null,
-  prUrlOverride = null,
+  prNumberOverride,
+  prUrlOverride,
   personaOverride,
   onPeek,
   onEdit,
@@ -131,17 +143,79 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
     ]
   );
 
+  const canonicalBranch = getCanonicalWorktreeBranch(s);
+  const standaloneMatchedOpenPr = useAppStore((st) =>
+    prNumberOverride === undefined
+      ? selectWorktreeMatchedOpenPr(
+          Boolean(s.worktree?.is_main),
+          s.projectId,
+          canonicalBranch,
+          st.worktreeMeta[normPath],
+          st.myOpenPrs,
+          st.myOpenPrByProjectBranch
+        )
+      : undefined
+  );
+  const standaloneBadge =
+    prNumberOverride === undefined
+      ? resolveWorktreePrBadge({
+          isMain: Boolean(s.worktree?.is_main),
+          worktreePath: s.worktreePath,
+          titleText: "",
+          cardMeta,
+          matchedOpenPr: standaloneMatchedOpenPr,
+        })
+      : null;
+
   const effectivePrNumber =
-    autoReviewJob?.pr_number ??
-    prNumberOverride ??
-    authoredReview?.request.pr_number ??
-    mission.prNumber;
+    prNumberOverride !== undefined
+      ? autoReviewJob?.pr_number ?? prNumberOverride
+      : autoReviewJob?.pr_number ??
+        standaloneBadge?.prNumber ??
+        (cardMeta?.pr_badge_hidden
+          ? null
+          : authoredReview?.request.pr_number ?? null);
   const effectivePrUrl =
-    autoReviewJob?.pr_url ||
-    prUrlOverride ||
-    authoredReview?.request.pr_url ||
-    mission.prUrl ||
-    null;
+    prNumberOverride !== undefined
+      ? autoReviewJob?.pr_url || (prUrlOverride ?? null)
+      : autoReviewJob?.pr_url ||
+        standaloneBadge?.prUrl ||
+        (cardMeta?.pr_badge_hidden
+          ? null
+          : authoredReview?.request.pr_url ?? null);
+
+  const reviewStatus = !autoReviewJob
+    ? resolveWorktreeOutgoingReviewStatus(authoredReview)
+    : null;
+  const reviewPalette = reviewStatus
+    ? getWorktreeReviewTonePalette(reviewStatus.tone)
+    : null;
+  const canOpenPrPopover = Boolean(!autoReviewJob && s.projectId);
+  const cardTitleText = autoReviewJob
+    ? autoReviewJob.pr_title || branchText
+    : cardDisplayName || branchText;
+  const showPrPrefix = shouldShowWorktreePrPrefix(
+    effectivePrNumber,
+    cardTitleText,
+    {
+      isManual: normalizePrNumber(cardMeta?.pr_number) !== null,
+      isAutoReview: Boolean(autoReviewJob),
+    }
+  );
+
+  const openPrPopover = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (!s.projectId) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    usePrBadgePopoverStore.getState().open({
+      x: rect.left,
+      y: rect.bottom + 6,
+      projectId: s.projectId,
+      projectName: s.projectName,
+      worktreePath: s.worktreePath,
+      branch: canonicalBranch,
+    });
+  };
 
   const inlineReviewers = useMemo(() => {
     if (!authoredReview || authoredReview.assignments.length === 0) return [];
@@ -215,17 +289,66 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ backgroundColor: s.projectColor }}
             />
-            {effectivePrNumber !== null && (
-              <span
-                className="shrink-0 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-bold"
-                style={{
-                  background: "var(--accent-soft)",
-                  color: "var(--accent)",
-                }}
-              >
-                #{effectivePrNumber}
-              </span>
-            )}
+            {showPrPrefix &&
+              effectivePrNumber !== null &&
+              (canOpenPrPopover ? (
+                <button
+                  type="button"
+                  onClick={openPrPopover}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-bold cursor-pointer transition-opacity hover:opacity-80"
+                  style={
+                    reviewPalette
+                      ? {
+                          background: reviewPalette.bg,
+                          border: `1px solid ${reviewPalette.border}`,
+                          color: reviewPalette.fg,
+                        }
+                      : {
+                          background: "var(--accent-soft)",
+                          border: "1px solid var(--accent-border)",
+                          color: "var(--accent)",
+                        }
+                  }
+                  title={
+                    reviewStatus
+                      ? `PR #${effectivePrNumber} · ${reviewStatus.tooltip} (클릭하여 변경 · GitHub 열기)`
+                      : `PR #${effectivePrNumber} (클릭하여 변경 · GitHub 열기)`
+                  }
+                >
+                  #{effectivePrNumber}
+                </button>
+              ) : (
+                <span
+                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-bold"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  #{effectivePrNumber}
+                </span>
+              ))}
+            {!showPrPrefix &&
+              canOpenPrPopover &&
+              reviewStatus &&
+              reviewPalette &&
+              inlineReviewers.length === 0 && (
+                <button
+                  type="button"
+                  onClick={openPrPopover}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-80"
+                  style={{
+                    background: reviewPalette.bg,
+                    border: `1px solid ${reviewPalette.border}`,
+                    color: reviewPalette.fg,
+                  }}
+                  title={`${reviewStatus.tooltip} (PR #${reviewStatus.prNumber} · 클릭하여 설정)`}
+                >
+                  {reviewStatus.shortLabel}
+                </button>
+              )}
             {autoReviewJob ? (
               <span className="text-[11px] font-mono-code font-bold text-sky-200 truncate">
                 @{autoReviewJob.author_id}
@@ -394,17 +517,73 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
           />
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center gap-1.5 min-w-0">
-              {effectivePrNumber !== null && (
-                <span
-                  className="shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-mono-code font-bold"
-                  style={{
-                    background: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  #{effectivePrNumber}
-                </span>
-              )}
+              {showPrPrefix &&
+                effectivePrNumber !== null &&
+                (canOpenPrPopover ? (
+                  <button
+                    type="button"
+                    onClick={openPrPopover}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-mono-code font-bold cursor-pointer transition-opacity hover:opacity-80"
+                    style={
+                      reviewPalette
+                        ? {
+                            background: reviewPalette.bg,
+                            border: `1px solid ${reviewPalette.border}`,
+                            color: reviewPalette.fg,
+                          }
+                        : {
+                            background: "var(--accent-soft)",
+                            border: "1px solid var(--accent-border)",
+                            color: "var(--accent)",
+                          }
+                    }
+                    title={
+                      reviewStatus
+                        ? `PR #${effectivePrNumber} · ${reviewStatus.tooltip} (클릭하여 변경 · GitHub 열기)`
+                        : `PR #${effectivePrNumber} (클릭하여 변경 · GitHub 열기)`
+                    }
+                  >
+                    <span>#{effectivePrNumber}</span>
+                    {reviewStatus && (
+                      <>
+                        <span className="opacity-55">·</span>
+                        <span className="font-sans text-[9.5px] font-bold tracking-tight">
+                          {reviewStatus.compactChipLabel}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <span
+                    className="shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-mono-code font-bold"
+                    style={{
+                      background: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    #{effectivePrNumber}
+                  </span>
+                ))}
+              {!showPrPrefix &&
+                canOpenPrPopover &&
+                reviewStatus &&
+                reviewPalette && (
+                  <button
+                    type="button"
+                    onClick={openPrPopover}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="shrink-0 px-1.5 py-0.2 rounded-full text-[9.5px] font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-80"
+                    style={{
+                      background: reviewPalette.bg,
+                      border: `1px solid ${reviewPalette.border}`,
+                      color: reviewPalette.fg,
+                    }}
+                    title={`${reviewStatus.tooltip} (PR #${reviewStatus.prNumber} · 클릭하여 설정)`}
+                  >
+                    {reviewStatus.shortLabel}
+                  </button>
+                )}
               {autoReviewJob ? (
                 <>
                   <span
@@ -445,7 +624,9 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
               className="flex items-center gap-1.5 font-mono-code text-[10px] min-w-0 flex-wrap"
               style={{ color: "var(--text-secondary)" }}
             >
-              {!autoReviewJob && <MissionBadges mission={mission} size="xs" />}
+              {!autoReviewJob && (
+                <MissionBadges mission={mission} size="xs" hidePr />
+              )}
               {autoReviewJob && (
                 <span
                   className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase tracking-wide"

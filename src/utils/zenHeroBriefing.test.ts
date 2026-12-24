@@ -295,4 +295,35 @@ describe("buildZenHeroBriefing", () => {
     expect(detached.title).toBe("fix-auth");
     expect(detached.subline).toBe("HEAD 분리 (@abc1234)");
   });
+
+  it("prefers Radar-canonical resolvedPr over noisy mission.prNumber and suppresses PR when resolvedPr is null", () => {
+    const noisyMission: EffectiveMission = {
+      kind: "fix",
+      prNumber: 123,
+      prUrl: "https://github.com/org/jjdr/pull/123",
+      isAutoKind: true,
+      isAutoPr: true,
+      hasAny: true,
+      sourceLabel: "Auto-detected from AI output",
+    };
+
+    const withCanonical = buildZenHeroBriefing({
+      session: mkSession(),
+      mission: noisyMission,
+      resolvedPr: {
+        prNumber: 500,
+        prUrl: "https://github.com/org/jjdr/pull/500",
+      },
+    });
+    expect(withCanonical.prNumber).toBe(500);
+    expect(withCanonical.prUrl).toBe("https://github.com/org/jjdr/pull/500");
+
+    const withNoRadarPr = buildZenHeroBriefing({
+      session: mkSession(),
+      mission: noisyMission,
+      resolvedPr: { prNumber: null, prUrl: null },
+    });
+    expect(withNoRadarPr.prNumber).toBeNull();
+    expect(withNoRadarPr.prUrl).toBeNull();
+  });
 });

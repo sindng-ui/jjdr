@@ -10,6 +10,7 @@ import type {
 import { normalizePrNumber, normalizePrUrl } from "./missionDetector";
 import { isAutoReviewWorktreePath } from "./radarAutoReview";
 import { normalizeRepoKey } from "./teamReviews";
+import { resolveWorktreePrBadge } from "./worktreePrBadge";
 
 export type WorktreeReviewStatusKind =
   | "changes_requested"
@@ -172,6 +173,192 @@ export function selectWorktreeAuthoredReview(
   }
 
   return null;
+}
+
+export interface SelectCanonicalWorktreeAuthoredReviewOptions
+  extends SelectWorktreeAuthoredReviewOptions {
+  prBadgeHidden?: boolean | null;
+  hasManualPr?: boolean;
+  exactPrNumber?: number | null;
+}
+
+/**
+ * O(1) narrow Zustand selector helper wrapping `selectWorktreeAuthoredReview` with Radar's
+ * canonical hide-badge and exact-PR guards so stale reviews on the same branch never override
+ * a resolved manual or open PR number.
+ */
+export function selectCanonicalWorktreeAuthoredReview(
+  state: SelectWorktreeAuthoredReviewState,
+  opts: SelectCanonicalWorktreeAuthoredReviewOptions
+): ReviewRequestWithAssignments | null {
+  if (
+    !state.settings.team?.enabled ||
+    state.settings.team?.track_outgoing_prs === false ||
+    opts.isMain ||
+    opts.isAutoReview
+  ) {
+    return null;
+  }
+  if (opts.prBadgeHidden && !opts.hasManualPr) {
+    return null;
+  }
+  const exactPr = normalizePrNumber(opts.exactPrNumber);
+  const res = selectWorktreeAuthoredReview(state, opts);
+  if (exactPr !== null && res && res.request.pr_number !== exactPr) {
+    return null;
+  }
+  return res;
+}
+
+export interface ResolveCanonicalWorktreePrInput {
+  isMain: boolean;
+  worktreePath: string;
+  projectId: string | null | undefined;
+  project?: Pick<ProjectConfig, "name" | "repo_path"> | null;
+  branch: string | null | undefined;
+  cardMeta?: WorktreeCardMeta;
+  autoReviewJob?: AutoReviewJob | null;
+  matchedOpenPr?: MyAuthoredOpenPr;
+  authoredState?: SelectWorktreeAuthoredReviewState | null;
+}
+
+export interface CanonicalWorktreePr {
+  prNumber: number | null;
+  prUrl: string | null;
+  prTitle: string | null;
+  source: "auto_review" | "manual" | "open_pr" | "authored_review" | null;
+  authoredReview: ReviewRequestWithAssignments | null;
+  isAutoReview: boolean;
+}
+
+/**
+ * Single source of truth for resolving a worktree's PR number, URL, and outgoing review
+ * identically to Radar (`RadarWorktreeRow` + `worktreePrBadge.ts` + `selectWorktreeAuthoredReview`).
+ * Never falls back to noisy prompt or terminal-output regex (`missionDetector`).
+ */
+export function resolveCanonicalWorktreePr(
+  input: ResolveCanonicalWorktreePrInput
+): CanonicalWorktreePr {
+  const {
+    isMain,
+    worktreePath,
+    project,
+    branch,
+    cardMeta,
+    autoReviewJob,
+    matchedOpenPr,
+    authoredState,
+  } = input;
+
+  if (autoReviewJob && autoReviewJob.pr_number > 0) {
+    return {
+      prNumber: autoReviewJob.pr_number,
+      prUrl: normalizePrUrl(autoReviewJob.pr_url),
+      prTitle: autoReviewJob.pr_title?.trim() || null,
+      source: "auto_review",
+      authoredReview: null,
+      isAutoReview: true,
+    };
+  }
+
+  const isAutoPath = isAutoReviewWorktreePath(worktreePath);
+  if (isMain || isAutoPath) {
+    return {
+      prNumber: null,
+      prUrl: null,
+      prTitle: null,
+      source: null,
+      authoredReview: null,
+      isAutoReview: isAutoPath,
+    };
+  }
+
+  const manualPr = normalizePrNumber(cardMeta?.pr_number);
+  const hideAutoPr = Boolean(cardMeta?.pr_badge_hidden && manualPr === null);
+  if (hideAutoPr) {
+    return {
+      prNumber: null,
+      prUrl: null,
+      prTitle: null,
+      source: null,
+      authoredReview: null,
+      isAutoReview: false,
+    };
+  }
+
+  const resolvedBadge = resolveWorktreePrBadge({
+    isMain: false,
+    worktreePath,
+    titleText: "",
+    cardMeta,
+    matchedOpenPr,
+  });
+
+  let authoredReview: ReviewRequestWithAssignments | null = null;
+  if (authoredState) {
+    if (resolvedBadge !== null) {
+      authoredReview = selectCanonicalWorktreeAuthoredReview(authoredState, {
+        isMain: false,
+        isAutoReview: false,
+        project,
+        branch,
+        prNumber: resolvedBadge.prNumber,
+        prUrl: resolvedBadge.prUrl,
+        expectedRepoUrl: matchedOpenPr?.repo_url ?? null,
+        prBadgeHidden: cardMeta?.pr_badge_hidden,
+        hasManualPr: manualPr !== null,
+        exactPrNumber: resolvedBadge.prNumber,
+      });
+    } else if (branch?.trim()) {
+      authoredReview = selectCanonicalWorktreeAuthoredReview(authoredState, {
+        isMain: false,
+        isAutoReview: false,
+        project,
+        branch,
+        prNumber: null,
+        prUrl: null,
+        expectedRepoUrl: null,
+        prBadgeHidden: cardMeta?.pr_badge_hidden,
+        hasManualPr: false,
+        exactPrNumber: null,
+      });
+    }
+  }
+
+  if (resolvedBadge !== null) {
+    return {
+      prNumber: resolvedBadge.prNumber,
+      prUrl:
+        resolvedBadge.prUrl ?? normalizePrUrl(authoredReview?.request.pr_url),
+      prTitle:
+        resolvedBadge.prTitle ??
+        (authoredReview?.request.pr_title?.trim() || null),
+      source: resolvedBadge.source === "manual" ? "manual" : "open_pr",
+      authoredReview,
+      isAutoReview: false,
+    };
+  }
+
+  if (authoredReview !== null) {
+    const prNum = normalizePrNumber(authoredReview.request.pr_number);
+    return {
+      prNumber: prNum,
+      prUrl: normalizePrUrl(authoredReview.request.pr_url),
+      prTitle: authoredReview.request.pr_title?.trim() || null,
+      source: prNum !== null ? "authored_review" : null,
+      authoredReview,
+      isAutoReview: false,
+    };
+  }
+
+  return {
+    prNumber: null,
+    prUrl: null,
+    prTitle: null,
+    source: null,
+    authoredReview: null,
+    isAutoReview: false,
+  };
 }
 
 function assignmentStatusKo(status: ReviewAssignmentStatus): string {
