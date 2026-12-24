@@ -12,6 +12,7 @@ import {
   Copy,
   FileDiff,
   FolderOpen,
+  GitBranch,
   GitPullRequest,
   Pencil,
   Plus,
@@ -22,6 +23,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
 import {
   killTerminal,
   launchSession,
@@ -67,8 +69,11 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
 
   const close = useCallback(() => setContextMenu(null), [setContextMenu]);
 
-  const items = useMemo<MenuActionItem[]>(() => {
-    if (!menu) return [];
+  const { items, headerSubtitle } = useMemo<{
+    items: MenuActionItem[];
+    headerSubtitle: string;
+  }>(() => {
+    if (!menu) return { items: [], headerSubtitle: "" };
     const { project, worktree, sessions, cardKey } = menu;
     const normWtPath = normalizePath(worktree.path);
     const rememberedAddr =
@@ -76,6 +81,21 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
     const attachTarget = pickPreferredWorktreeSession(sessions, rememberedAddr);
     const isTargetLive = attachTarget?.terminal.state === "live";
     const primarySession = sessions[0] ?? null;
+    const autoReviewJob =
+      useAppStore.getState().autoReviewJobsByWorktree[normWtPath] ?? null;
+    const isAutoReview =
+      Boolean(autoReviewJob) || isAutoReviewWorktreePath(worktree.path);
+    const sessionBranchHint =
+      attachTarget?.terminal.labels["jjdr.branch"] ??
+      primarySession?.terminal.labels["jjdr.branch"] ??
+      null;
+    const display = resolveWorktreeDisplay({
+      worktree,
+      displayName: useAppStore.getState().worktreeMeta[normWtPath]?.display_name,
+      isAutoReview,
+      autoReviewJob,
+      sessionBranchHint,
+    });
     const liveShellCount = countWorktreeLiveShells(
       sessions,
       worktree.path,
@@ -99,7 +119,7 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
           cwd: worktree.path,
           branch: worktree.branch,
           argv,
-          name: `${project.name}-${worktree.branch || "main"}`,
+          name: `${project.name}-${display.sessionNameBranch}`,
           autonomous: true,
         });
         useAppStore.getState().recordLastAgent(normWtPath, argv);
@@ -121,7 +141,7 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
           cwd: worktree.path,
           branch: worktree.branch,
           argv: [],
-          name: `${project.name}-${worktree.branch || "main"}-sh`,
+          name: `${project.name}-${display.sessionNameBranch}-sh`,
         });
         if (addr) {
           setSelectedAddress(addr);
@@ -215,11 +235,40 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
         disabled: shellLimitReached,
         onSelect: () => void handleLaunchPowerShell(),
       },
+      ...(display.isUnexpectedDetached
+        ? [
+            {
+              id: "recover-detached-branch",
+              label: "브랜치 복구 / 새 브랜치 연결…",
+              icon: (
+                <GitBranch
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--warn-fg)" }}
+                />
+              ),
+              dividerBefore: true,
+              onSelect: () => {
+                close();
+                setEditWorktreeTarget({
+                  projectId: project.id,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                  isMain: worktree.is_main,
+                  isDetached: worktree.is_detached,
+                  headSha: worktree.head,
+                  rebaseBranch: worktree.rebase_branch ?? null,
+                  sessionBranchHint,
+                  focusBranchRecovery: true,
+                });
+              },
+            } satisfies MenuActionItem,
+          ]
+        : []),
       {
         id: "edit-card",
         label: "카드 이름 / 정보 편집…",
         icon: <Pencil className="w-3.5 h-3.5 shrink-0" />,
-        dividerBefore: true,
+        dividerBefore: !display.isUnexpectedDetached,
         onSelect: () => {
           close();
           setEditWorktreeTarget({
@@ -227,6 +276,10 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
             worktreePath: worktree.path,
             branch: worktree.branch,
             isMain: worktree.is_main,
+            isDetached: worktree.is_detached,
+            headSha: worktree.head,
+            rebaseBranch: worktree.rebase_branch ?? null,
+            sessionBranchHint,
           });
         },
       },
@@ -319,7 +372,7 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
       });
     }
 
-    return list;
+    return { items: list, headerSubtitle: display.branchSubtitle };
   }, [
     menu,
     close,
@@ -446,7 +499,7 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
           borderBottom: "1px solid var(--divider)",
         }}
       >
-        {menu.project.name} / {menu.worktree.branch || "(detached)"}
+        {menu.project.name} / {headerSubtitle}
       </div>
 
       {items.map((item, idx) => {

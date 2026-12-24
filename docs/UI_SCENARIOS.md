@@ -91,19 +91,19 @@
 
 ### `S2-3` Project Nest / Solo / ROOT 카드 그룹 & Optimistic 생성 중 카드
 - **진입 트리거**: Radar 좌측 네비게이션 패인, `+ Worktree` 또는 Quick Dispatch 신규 Worktree 생성
-- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시. 새 Worktree 생성 시 접힌 프로젝트를 자동 펼치고 리스트 최상단에 `RadarCreatingWorktreeRow`를 0ms 즉시 표시해 백엔드 3단계 실시간 진행(`Worktree 생성 중` → `환경 초기화 중` → `AI 실행 중` → `목록 반영 중`)과 경과 초를 안내하며, 완료 시 실제 워크트리 행으로 무깜빡임 교체·실패 시 1.8초 빨간 `생성 실패`(+ `×` 즉시 닫기) 후 축소 퇴장. 헤더에도 `생성 N` 스피너 배지 제공.
+- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시. 새 Worktree 생성 시 접힌 프로젝트를 자동 펼치고 리스트 최상단에 `RadarCreatingWorktreeRow`를 0ms 즉시 표시해 백엔드 3단계 실시간 진행(`Worktree 생성 중` → `환경 초기화 중` → `AI 실행 중` → `목록 반영 중`)과 경과 초를 안내하며, 완료 시 실제 워크트리 행으로 무깜빡임 교체·실패 시 1.8초 빨간 `생성 실패`(+ `×` 즉시 닫기) 후 축소 퇴장. 헤더에도 `생성 N` 스피너 배지 제공. 백엔드 `create_worktree`는 `120s` 타임아웃·`checkout.workers=0`·실패 시 `unlock` 포함 즉시 롤백을 수행하고, `parse_worktree_porcelain`은 초기화 중인 `locked initializing`+null OID 임시 항목을 필터링해 중복 `(detached)` 잔상을 차단.
 - **연관 핵심 파일**: `src/components/board/RadarProjectNest.tsx`, `src/components/board/RadarCreatingWorktreeRow.tsx`, `src/components/board/RadarBoardView.tsx`, `src/store/pendingWorktreeCreateStore.ts`, `src-tauri/src/commands/worktrees.rs`
 - **성능·UX 불변식**: 프로젝트별 독립 `React.memo` 격리, `pendingWorktreeCreateStore` 프로젝트별 O(1) 구독(유휴 시 0 리렌더·0 리스너), `mainInBackground` 시 1초 타이머 정지, 전역 20건 상한.
 
 ### `S2-4` PR Auto-Review 전용 Nest
 - **진입 트리거**: 진행 중·완료된 팀 자동 PR 리뷰 세션 존재 시 자동 분리 표시
-- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지. 워크트리 생성 직후 `create_worktree_for_job`에서 `WorktreeCardMeta`와 잡(`worktree_path`)을 즉시 발행·`isSameAutoReviewJobs` `worktree_path` 비교 반영, 삭제 실패/재시도 중에는 `worktree_meta`를 유지하고 성공 시에만 제거, 부분 생성 실패 시 즉시 롤백·`worktree prune`, 저널 FIFO 축출 시 `worktree_path`/`cleanup_worktree_path` 보유 잡 보호, `extractAutoReviewPrNumberFromPath` 폴백 타이틀(`PR #N (임시 리뷰)`) 및 고아/`delete_failed` 행 원클릭 `[정리]` CTA로 `(detached)` + `'정리 대기 중'` 고착을 5중 차단. 주기 고아 청소도 3분(`180s`, `min_age_secs=120`)으로 단축하고 로컬 고아 제거 시 `jjdr:team-worktree-removed`를 즉시 발행해 220ms 퇴장 애니메이션 후 제거. GitHub 코멘트 미등록(`gh_missing`) 항목은 `GH 미등록` 경고 배지를 표시하고 워크트리를 보존.
+- **핵심 흐름**: 일반 개발 워크트리와 자동 PR 리뷰 워크트리를 `partitionRadarLanesForAutoReview`로 분리해 혼선 방지. 워크트리 생성 직후 `create_worktree_for_job`에서 `WorktreeCardMeta`와 잡(`worktree_path`)을 즉시 발행(`jjdr:team-worktree-meta-updated` 0-git 0ms 동기화 + `projects.rs::merge_ui_state_preserving_auto_review_meta`로 프론트 `save_ui_state` 덮어쓰기 차단)·`isSameAutoReviewJobs` `worktree_path` 비교 반영, 삭제 실패/재시도 중에는 `worktree_meta`를 유지하고 성공 시에만 제거, 부분 생성 실패 시 즉시 롤백·`worktree unlock`/`--force --force`/`worktree prune`, 저널 FIFO 축출 시 `worktree_path`/`cleanup_worktree_path` 보유 잡 보호, `resolveWorktreeDisplay` 기반 Radar 행/Glance/컨텍스트 메뉴 전 영역 `PR #N (임시 리뷰)`/`@sha` 폴백 타이틀 및 고아/`delete_failed` 행 원클릭 `[정리]` CTA로 `(detached)` + `'정리 대기 중'` 고착을 다중 차단. 주기 고아 청소도 3분(`180s`, `min_age_secs=120`, `include_initializing=true`)으로 단축하고 로컬 고아 제거 시 `jjdr:team-worktree-removed`를 즉시 발행해 220ms 퇴장 애니메이션 후 제거. GitHub 코멘트 미등록(`gh_missing`) 항목은 `GH 미등록` 경고 배지를 표시하고 워크트리를 보존.
 - **연관 핵심 파일**: `src/utils/radarAutoReview.ts`, `src/components/board/RadarAutoReviewNest.tsx`, `src/components/board/RadarWorktreeRow.tsx`, `src/store/appStoreHelpers.ts`, `src/hooks/useHerdrSync.ts`, `src/utils/sessionAck.ts`, `src-tauri/src/team/{lifecycle,recovery,launcher,orchestrator,jobs}.rs`, `src-tauri/src/git/{pr_worktree,worktree}.rs`
 - **성능·UX 불변식**: 변경 없는 원본 `lane` 참조 보존, 빈 상태 `EMPTY_AUTO_REVIEW_ITEMS` 상수 재사용, `ackingAutoReviewPaths[normWtPath]` 원자적 boolean 구독 및 64건 캡.
 
 ### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환 · `#PR` 뱃지 & 리뷰 상태 표시
 - **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경, 카드 왼쪽 `#PR` 뱃지(또는 리뷰 상태 칩) 클릭
-- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장. 팀 모드 활성 시 각 Worktree 행은 `selectWorktreeAuthoredReview` + `resolveWorktreeOutgoingReviewStatus`로 Outgoing PR 리뷰 상태를 `#PR` 뱃지 내부에 결합(`#123 · 수정` / `리뷰중` / `코멘트` / `✓`, `#PR` 접두어 생략 시 단독 미니 칩, `pr_badge_hidden` 존중)해 1줄 공간에서 즉시 판별 가능하며, `'코멘트'`(`commented`) 색상은 Reviews·터미널 헤더·Zen Dispatch와 동일하게 초록(`ready` / `--ready-fg`)으로 통일. 클릭 시 인라인 팝오버(`WorktreePrBadgePopover`) 상단에 리뷰 상태·리뷰어별 1줄 요약 스트립과 함께 PR 번호 수동 입력·프로젝트 오픈 PR 원클릭 선택·GitHub 열기·자동 감지 복원·뱃지 숨김을 제공.
+- **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장. 일반 Worktree가 `git rebase` 진행 중일 때는 `rebase-merge/head-name`을 복원해 원래 브랜치명 + `rebase` 미니 칩으로 표시하고, 실제 분리 HEAD 상태가 되면 경고 칩 `HEAD 분리`(클릭 시 `EditWorktreeModal` 브랜치 복구 섹션 바로 이동)를 노출. 팀 모드 활성 시 각 Worktree 행은 `selectWorktreeAuthoredReview` + `resolveWorktreeOutgoingReviewStatus`로 Outgoing PR 리뷰 상태를 `#PR` 뱃지 내부에 결합(`#123 · 수정` / `리뷰중` / `코멘트` / `✓`, `#PR` 접두어 생략 시 단독 미니 칩, `pr_badge_hidden` 존중)해 1줄 공간에서 즉시 판별 가능하며, `'코멘트'`(`commented`) 색상은 Reviews·터미널 헤더·Zen Dispatch와 동일하게 초록(`ready` / `--ready-fg`)으로 통일. 클릭 시 인라인 팝오버(`WorktreePrBadgePopover`) 상단에 리뷰 상태·리뷰어별 1줄 요약 스트립과 함께 PR 번호 수동 입력·프로젝트 오픈 PR 원클릭 선택·GitHub 열기·자동 감지 복원·뱃지 숨김을 제공.
 - **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/components/board/WorktreePrBadgePopover.tsx`, `src/utils/{worktreePrBadge,worktreeReviewStatus}.ts`, `src/store/prBadgePopoverStore.ts`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
 - **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드. 팝오버 닫힘 시 0-cost·Zero-Blur, `selectWorktreeMatchedOpenPr`·`selectWorktreeAuthoredReview` O(1) 단일 참조 구독(팀 OFF/ROOT/자동리뷰 0-cost).
 
@@ -115,13 +115,13 @@
 
 ### `S2-7` 좌우 패인 리사이즈 & 0ms Glance Stage
 - **진입 트리거**: Radar 중앙 분할선 드래그 / 드로어 닫힌 상태에서 워크트리 선택
-- **핵심 흐름**: 드로어 미오픈 시 우측에 `RadarGlanceStage`가 선택 워크트리의 최근 프리뷰·세션 목록·빠른 액션을 0ms로 표시. 분할선 드래그 시 `navPaneRef` DOM 직접 조작 후 `pointerup` 1회 커밋.
-- **연관 핵심 파일**: `src/components/board/RadarBoardView.tsx`, `src/components/board/RadarGlanceStage.tsx`
+- **핵심 흐름**: 드로어 미오픈 시 우측에 `RadarGlanceStage`가 선택 워크트리의 최근 프리뷰·세션 목록·빠른 액션을 0ms로 표시. `resolveWorktreeDisplay`로 자동 리뷰 `(detached)` 노이즈를 제거하고, 일반 Worktree 리베이스 중·실제 분리 HEAD 시 `<DetachedWorktreeBanner />`로 안내 또는 원클릭 `[새 브랜치로 복구]`(`attachWorktreeBranch`)/`[기존 브랜치 선택…]` 제공. 분할선 드래그 시 `navPaneRef` DOM 직접 조작 후 `pointerup` 1회 커밋.
+- **연관 핵심 파일**: `src/components/board/RadarBoardView.tsx`, `src/components/board/RadarGlanceStage.tsx`, `src/components/board/DetachedWorktreeBanner.tsx`, `src/utils/worktreeDisplay.ts`
 - **성능·UX 불변식**: 60fps 드래그 중 React 리렌더 0회. `WeakMap` + 좁은 셀렉터 구독.
 
 ### `S2-8` 독립 Shell Tray & 컨텍스트 메뉴
 - **진입 트리거**: 독립 Shell 트레이 클릭 / 카드 우클릭 또는 `Alt+Enter`
-- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, 카드 편집, PR 번호 설정/숨김 팝오버, VS Code에서 프로젝트 열기, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색 및 전역 `Ctrl+Shift+P`로 현재 Worktree(또는 Root) VS Code 바로 열기.
+- **핵심 흐름**: 워크트리 소속 없는 독립 Shell 즐겨찾기 실행/관리, 카드 컨텍스트 메뉴(터미널 열기, 분리 HEAD 시 `브랜치 복구 / 새 브랜치 연결…`, 카드 편집, PR 번호 설정/숨김 팝오버, VS Code에서 프로젝트 열기, 탐색기, Diff, 브랜치 수정, 삭제) 키보드 탐색 및 전역 `Ctrl+Shift+P`로 현재 Worktree(또는 Root) VS Code 바로 열기.
 - **연관 핵심 파일**: `src/components/board/WorktreeContextMenu.tsx`, `src/components/modals/StandaloneShellFavoriteModal.tsx`
 - **성능·UX 불변식**: `Escape` 최상위 우선순위로 닫힘.
 

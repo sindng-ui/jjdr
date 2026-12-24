@@ -3,11 +3,11 @@
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **자동 검증 스위트 현황 (기준일 2026-12-24)**:
-> - `npm run test` (Vitest): **88 files / 458 passed** (`zenHeroBriefing.test.ts` 6건 · `teamReviews.test.ts` 14건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
-> - `npm run check:perf` (성능 계약 가드레일): **6 files / 47 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (464 entries)
+> - `npm run test` (Vitest): **89 files / 467 passed** (`worktreeDisplay.test.ts` 7건 · `reconcileDashboard.test.ts` 3건 · `zenHeroBriefing.test.ts` 7건 · `teamReviews.test.ts` 14건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> - `npm run check:perf` (성능 계약 가드레일): **6 files / 48 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (468 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **359 passed** (`team::poller_status_tests`·`team::poller_authored::tests`·`team::authored_tracker::tests`·`commands::team_author_helpers::tests` S1~S18 회귀 테스트, `team_settings::tests` 동시 상한 `1~6`, `jobs::tests` 동적 워크트리 상한 포함)
+> - `cargo test` (Rust 백엔드): **367 passed** (`git::worktree_recovery::tests` 5건·`git::worktree::tests` `locked initializing` 필터·`store::projects::tests` `auto_review_meta` 보존·`team::poller_status_tests`·`team::poller_authored::tests`·`team::authored_tracker::tests`·`commands::team_author_helpers::tests` S1~S18 회귀 테스트, `team_settings::tests` 동시 상한 `1~6`, `jobs::tests` 동적 워크트리 상한 포함)
 
 ---
 
@@ -24,12 +24,12 @@
 | `S1-4` | 전역 Quick Dispatch 팝오버 | `agents.test.ts` | — | — | **Partial** | 팝오버 열기/ESC 닫기/세션 기동 |
 | `S2-1` | Radar 빈 상태 & 필터 0건 | `dashboardLogic.test.ts` | — | `dashboardIncremental.test.ts` | **Full** | 검색 0건 후 `Esc` 복귀 |
 | `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
-| `S2-3` | Project Nest / Solo / ROOT & 생성 중 카드 | `dashboardLogic.test.ts`, `useUiStore.test.ts`, `pendingWorktreeCreateStore.test.ts` | `commands::worktrees::tests` | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기, 새 Worktree 0ms 생성 중 카드·3단계 진행·실패 축소 퇴장 |
-| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `sessionAck.test.ts` | `git::worktree::tests`, `team::jobs::tests` | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, 완료/실패 시 메타 보존·3분 고아 청소·원클릭 `[정리]`·`PR #N (임시 리뷰)` 폴백 타이틀 |
-| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 리뷰 상태 뱃지 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts`, `worktreeReviewStatus.test.ts` | `store::projects` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR · 수정/리뷰중/코멘트/✓` 콤팩트 상태 통합 & 팝오버 리뷰어 스트립 |
-| `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제 |
-| `S2-7` | 좌우 패인 리사이즈 & Glance Stage | — | — | `performanceContracts.test.ts` | **Manual** | 분할선 60fps 드래그 & 0ms Glance 전환 |
-| `S2-8` | 독립 Shell Tray & 컨텍스트 메뉴 | `shellFavorites.test.ts`, `modalGuard.test.ts` | — | — | **Partial** | `Alt+Enter` 메뉴 키보드 탐색 |
+| `S2-3` | Project Nest / Solo / ROOT & 생성 중 카드 | `dashboardLogic.test.ts`, `useUiStore.test.ts`, `pendingWorktreeCreateStore.test.ts` | `commands::worktrees::tests`, `git::worktree::tests`, `git::worktree_recovery::tests` | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기, 새 Worktree 0ms 생성 중 카드·120초 타임아웃/자동 롤백·`locked initializing` UI 필터 |
+| `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `worktreeDisplay.test.ts`, `sessionAck.test.ts` | `git::worktree::tests`, `store::projects::tests`, `team::jobs::tests` | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, `save_ui_state` 메타 보존·즉시 이벤트 동기화·`(detached)` 제거(`PR #N` 표기)·3분 고아 청소·원클릭 `[정리]` |
+| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 리뷰 상태 뱃지 · HEAD 분리/리베이스 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts`, `worktreeReviewStatus.test.ts`, `worktreeDisplay.test.ts` | `store::projects::tests`, `git::worktree_recovery::tests` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR` 상태 뱃지, `rebase` 원브랜치 복원, 비정상 detached `HEAD 분리` 복구 알약 |
+| `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees`, `git::worktree_recovery::tests` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제·`locked` 워크트리 자동 `unlock` + `--force --force` 정리 |
+| `S2-7` | 좌우 패인 리사이즈 & Glance Stage · HEAD 분리 복구 배너 | `worktreeDisplay.test.ts` | `git::worktree_recovery::tests` | `performanceContracts.test.ts` | **Partial** | 분할선 60fps 드래그, 0ms Glance 전환, `DetachedWorktreeBanner` 원클릭 새 브랜치 생성/기존 브랜치 연결 |
+| `S2-8` | 독립 Shell Tray & 컨텍스트 메뉴 | `shellFavorites.test.ts`, `modalGuard.test.ts`, `worktreeDisplay.test.ts` | `git::worktree_recovery::tests` | — | **Partial** | `Alt+Enter` 메뉴 키보드 탐색, detached 시 `브랜치 복구 / 새 브랜치 연결…` 메뉴 및 `EditWorktreeModal` 2모드 복구 |
 | `S3-1` | Attention Queue 4-Tier 인박스 | `dashboardLogic.test.ts`, `quickReply.test.ts` | — | `dashboardIncremental.test.ts`, `reconcileDashboard.test.ts` | **Full** | 4-Tier 정렬 및 `Ctrl+N` 점프 |
 | `S4-1` | 터미널 드로어 열기/리사이즈 · 상단 `#PR` 배지 | `useUiStore.test.ts`, `worktreeReviewStatus.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 경계 드래그, 상단 `#PR` 고시인성 알약 배지 클릭 편집/열기 & 30초 유예 언마운트 |
 | `S4-2` | 워크스페이스 탭 & 프리셋 바 | `worktreeSessions.test.ts`, `quickReply.test.ts` | — | `useAppStore.test.ts` | **Full** | `Ctrl+Tab` 탭 순환 & `+Shell`/`+AI` |

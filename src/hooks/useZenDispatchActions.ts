@@ -154,6 +154,10 @@ export function useZenDispatchActions({
         worktreePath: worker.worktree.path,
         branch: worker.worktree.branch,
         isMain: worker.worktree.is_main,
+        isDetached: worker.worktree.is_detached,
+        headSha: worker.worktree.head,
+        rebaseBranch: worker.worktree.rebase_branch ?? null,
+        sessionBranchHint: worker.aiSession?.terminal.labels["jjdr.branch"] ?? null,
       }),
     [setEditWorktreeTarget]
   );

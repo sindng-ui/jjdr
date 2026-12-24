@@ -152,4 +152,41 @@ describe("reconcileDashboardResult", () => {
 
     expect(reconcileDashboardResult(r1, r2)).toBe(r1);
   });
+
+  it("replaces worktree cell reference when rebase_branch changes", () => {
+    const projects = [makeProject("p1")];
+    const wtBase = {
+      ...makeWorktree("K:/repos/p1-wt-feat", "feat/login"),
+      is_main: false,
+      is_detached: true,
+      rebase_branch: "feat/login",
+    };
+    const r1 = computeDashboard({
+      terminals: [],
+      previews: {},
+      projects,
+      worktreesByProject: { p1: [wtBase] },
+      ackTurns: {},
+      queuedPrompts: {},
+      stuckMinutesThreshold: 5,
+      searchQuery: "",
+      activeGroup: "All",
+      nowMs: 1_120_000,
+    });
+    const r2 = computeDashboard({
+      terminals: [],
+      previews: {},
+      projects,
+      worktreesByProject: { p1: [{ ...wtBase, rebase_branch: null }] },
+      ackTurns: {},
+      queuedPrompts: {},
+      stuckMinutesThreshold: 5,
+      searchQuery: "",
+      activeGroup: "All",
+      nowMs: 1_120_000,
+    });
+    const reconciled = reconcileDashboardResult(r1, r2);
+    expect(reconciled).not.toBe(r1);
+    expect(reconciled.matrixLanes[0].cells[0].worktree.rebase_branch).toBeNull();
+  });
 });

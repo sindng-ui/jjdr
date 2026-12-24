@@ -384,6 +384,19 @@ export async function renameWorktreeBranch(
   return invoke<void>("rename_worktree_branch", { input });
 }
 
+export interface AttachWorktreeBranchPayload {
+  project_id: string;
+  worktree_path: string;
+  branch_name: string;
+  create_new: boolean;
+}
+
+export async function attachWorktreeBranch(
+  input: AttachWorktreeBranchPayload
+): Promise<string> {
+  return invoke<string>("attach_worktree_branch", { input });
+}
+
 export async function fetchWorktreeDiff(
   projectId: string,
   worktreePath: string

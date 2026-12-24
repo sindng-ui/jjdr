@@ -39,6 +39,13 @@ pub struct TeamWorktreeRemovedEvent {
 }
 
 #[cfg(not(test))]
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamWorktreeMetaUpdatedEvent {
+    pub worktree_path: String,
+    pub meta: Option<crate::store::projects::WorktreeCardMeta>,
+}
+
+#[cfg(not(test))]
 impl AutoReviewOrchestrator {
     /// Reviewer stamped/acked a completed review: kill terminal + delete ephemeral worktree,
     /// while preserving a lightweight `Acked` history entry until the reviewer deletes it.
@@ -151,7 +158,9 @@ impl AutoReviewOrchestrator {
                                 .is_ok()
                         };
                         if ok {
-                            orch_bg.save_worktree_meta(normalize_path(&wt_path), None).await;
+                            orch_bg
+                                .save_worktree_meta(&app_bg, normalize_path(&wt_path), None)
+                                .await;
                             let _ = app_bg.emit_to(
                                 "main",
                                 "jjdr:team-worktree-removed",
@@ -493,7 +502,7 @@ impl AutoReviewOrchestrator {
                                 pr_num_retry, wt_retry
                             );
                             orch_retry
-                                .save_worktree_meta(normalize_path(&wt_retry), None)
+                                .save_worktree_meta(&app_retry, normalize_path(&wt_retry), None)
                                 .await;
                             if let Ok(mut g) = orch_retry.jobs.lock() {
                                 if let Some(j) = g.find(&req_id_retry).cloned() {
@@ -543,7 +552,7 @@ impl AutoReviewOrchestrator {
                     );
                 });
             } else {
-                self.save_worktree_meta(norm_wt, None).await;
+                self.save_worktree_meta(app, norm_wt, None).await;
                 removed_wt_event = Some(TeamWorktreeRemovedEvent {
                     project_id: job.project_id.clone(),
                     worktree_path: wt.clone(),

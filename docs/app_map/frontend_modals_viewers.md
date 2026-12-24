@@ -26,10 +26,10 @@
 | `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드) 섹션 | `ProjectAdvancedSection` |
 | `src/components/modals/ProjectModal.tsx` | Git 프로젝트 등록/수정 모달 (폴더 자동 분석 + **Git 브랜치 드랍다운 선택** + 기본 AI + 그룹) | `ProjectModal` |
 | `src/components/modals/CreateWorktreeModal.tsx` | 현재 브랜치 자동 베이스 Worktree 생성 + 객관식 AI CLI 기동 모달 (0ms 즉시 모달 닫기·백그라운드 비동기 생성/부트스트랩/실행, Zen 일 시키기 고용 흐름 연계 — First Task 유무에 따라 결재함 복귀 또는 새 일꾼 자동 착지) | `CreateWorktreeModal` |
-| `src/components/modals/EditWorktreeModal.tsx` | Worktree 카드 편집 모달 (표시 이름/별칭, 작업 태그 & 수동 PR 번호/`#PR` 뱃지 숨김 토글, 간단 메모, 일반 Worktree 로컬 Git 브랜치 개명 `git branch -m`) | `EditWorktreeModal` |
+| `src/components/modals/EditWorktreeModal.tsx` | Worktree 카드 편집 모달 (표시 이름/별칭, 작업 태그 & 수동 PR 번호/`#PR` 뱃지 숨김 토글, 간단 메모, 일반 Worktree 로컬 Git 브랜치 개명 `git branch -m`, 분리 HEAD 전용 2모드 브랜치 복구 `새 브랜치 생성(checkout -b)` / `기존 브랜치 전환(checkout)` 및 리베이스 중 개명 보호) | `EditWorktreeModal` |
 | `src/components/modals/LaunchSessionModal.tsx` | **새 세션 추가 모달**: **AI CLI** 그룹과 **터미널(PowerShell / cmd)** 그룹을 명확히 구분하여 실행 (0ms 즉시 모달 닫기·백그라운드 비동기 실행 및 타 카드 작업 비방해 자동 연결) | `LaunchSessionModal` |
 | `src/components/modals/StandaloneShellFavoriteModal.tsx` | 독립 Shell 즐겨찾기 경로 등록·수정·삭제 및 선택 실행 모달(미등록 시 즉시 등록 화면, 1개 이상 시 숫자 `1~9`/`↑↓`+`Enter` 즉시 실행, `React.memo`, Zero-Blur) | `StandaloneShellFavoriteModal` |
-| `src/components/modals/TeardownModal.tsx` | 0ms 즉시 모달 닫기·낙관적 카드 제거·백그라운드 비동기 Worktree 정리 요청 모달 (완료/실패 토스트는 `jjdr:worktree-teardown-result` 이벤트로 수신) | `TeardownModal` |
+| `src/components/modals/TeardownModal.tsx` | 0ms 즉시 모달 닫기·낙관적 카드 제거·백그라운드 비동기 Worktree 정리 요청 모달 (분리 HEAD 시 안전한 폴더명/라벨 표기 및 로컬 브랜치 삭제 체크박스 자동 숨김, 완료/실패 토스트는 `jjdr:worktree-teardown-result` 이벤트로 수신) | `TeardownModal` |
 | `src/components/modals/BatchTeardownModal.tsx` | Radar 다중 정리 모드 일괄 Worktree 삭제 모달 (Dirty 경고/제외, 브랜치 정리 모드, 자동 리뷰 job 취소, `teardownWorktreesBatch` 호출) | `BatchTeardownModal` |
 | `src/components/modals/DiffPreviewModal.tsx` | `React.lazy` 가상 스크롤(`@tanstack/react-virtual`) Git Diff 뷰어 모달 (`cancelled` 가드 및 닫힘 시 상태 해제) | `DiffPreviewModal` |
 | `src/components/modals/UpdateModal.tsx` | `React.lazy` 최상위(`z-[80]`) 업데이트 팝업: 배경 클릭·`Esc` 오닫힘 완전 차단(명시적 버튼 전용 닫기 + 다운로드 중 `updateModalBusy` 잠금), 버전 비교 배지, What's New GFM 마크다운 렌더링(**모든 `a[href]` 기본 WebView2 탐색 차단**), 실시간 다운로드 진행률 바, 업데이트/Skip/나중에 버튼 및 GitHub 웹페이지 폴백 | `UpdateModal` |

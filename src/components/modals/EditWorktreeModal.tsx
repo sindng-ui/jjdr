@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { EyeOff, GitBranch, Pencil, X } from "lucide-react";
+import { AlertTriangle, EyeOff, GitBranch, Pencil, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import type { MissionKind } from "../../types/domain";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
+  attachWorktreeBranch,
+  inspectGitRepo,
   listProjectWorktrees,
   renameWorktreeBranch,
 } from "../../services/tauriBridge";
@@ -14,6 +16,10 @@ import {
   normalizePrNumber,
 } from "../../utils/missionDetector";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import {
+  shortCommitSha,
+  suggestRecoveryBranchName,
+} from "../../utils/worktreeDisplay";
 import { MissionTagPicker } from "../shared/MissionBadges";
 
 function worktreeBasename(path: string): string {
@@ -39,6 +45,12 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
       ? s.myOpenPrByProjectBranch[`${target.projectId}::${target.branch}`]
       : undefined
   );
+  const projectRepoPath = useAppStore((s) =>
+    target ? s.projects.find((p) => p.id === target.projectId)?.repo_path : undefined
+  );
+  const hasAutoReviewJob = useAppStore((s) =>
+    normPath ? Boolean(s.autoReviewJobsByWorktree[normPath]) : false
+  );
 
   const [displayName, setDisplayName] = useState("");
   const [note, setNote] = useState("");
@@ -46,24 +58,128 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
   const [prNumberText, setPrNumberText] = useState("");
   const [prBadgeHidden, setPrBadgeHidden] = useState(false);
   const [branchName, setBranchName] = useState("");
+  const [recoveryMode, setRecoveryMode] = useState<"new" | "existing">("new");
+  const [recoveryBranchInput, setRecoveryBranchInput] = useState("");
+  const [selectedExistingBranch, setSelectedExistingBranch] = useState("");
+  const [localBranches, setLocalBranches] = useState<string[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isAutoReview = target
+    ? hasAutoReviewJob || isAutoReviewWorktreePath(target.worktreePath)
+    : false;
+  const isRebasing = Boolean(target?.rebaseBranch);
+  const canRecoverDetached = Boolean(
+    target?.isDetached && !isRebasing && !isAutoReview
+  );
+
   useEffect(() => {
     if (!target) return;
+    const norm = normalizePath(target.worktreePath);
+    const meta = useAppStore.getState().worktreeMeta[norm];
     const fallbackName = target.branch || worktreeBasename(target.worktreePath);
-    setDisplayName(existingMeta?.display_name?.trim() || fallbackName);
-    setNote(existingMeta?.note ?? "");
-    setMissionKind(normalizeMissionKind(existingMeta?.mission_kind));
-    setPrNumberText(
-      existingMeta?.pr_number ? String(existingMeta.pr_number) : ""
-    );
-    setPrBadgeHidden(Boolean(existingMeta?.pr_badge_hidden));
+    setDisplayName(meta?.display_name?.trim() || fallbackName);
+    setNote(meta?.note ?? "");
+    setMissionKind(normalizeMissionKind(meta?.mission_kind));
+    setPrNumberText(meta?.pr_number ? String(meta.pr_number) : "");
+    setPrBadgeHidden(Boolean(meta?.pr_badge_hidden));
     setBranchName(target.branch || "");
+    setRecoveryMode("new");
+    setRecoveryBranchInput(
+      suggestRecoveryBranchName(
+        target.worktreePath,
+        target.sessionBranchHint,
+        target.headSha
+      )
+    );
+    setSelectedExistingBranch("");
     setError(null);
-  }, [target, existingMeta]);
+  }, [target]);
+
+  useEffect(() => {
+    if (!target || !canRecoverDetached || !projectRepoPath) {
+      setLocalBranches([]);
+      setBranchesLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setBranchesLoading(true);
+    void inspectGitRepo(projectRepoPath)
+      .then((info) => {
+        if (cancelled) return;
+        const normSelf = normalizePath(target.worktreePath);
+        const wts =
+          useAppStore.getState().worktreesByProject[target.projectId] ?? [];
+        const checkedOutElsewhere = new Set(
+          wts
+            .filter(
+              (w) =>
+                normalizePath(w.path) !== normSelf &&
+                !w.is_detached &&
+                Boolean(w.branch)
+            )
+            .map((w) => w.branch)
+        );
+        const available = info.branches.filter(
+          (br) => !checkedOutElsewhere.has(br)
+        );
+        setLocalBranches(available);
+        setSelectedExistingBranch((prev) =>
+          prev && available.includes(prev) ? prev : available[0] || ""
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLocalBranches([]);
+          setSelectedExistingBranch("");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBranchesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [target, canRecoverDetached, projectRepoPath]);
 
   if (!target) return null;
+
+  const handleRecoverDetachedBranch = async () => {
+    const chosen =
+      recoveryMode === "new"
+        ? recoveryBranchInput.trim()
+        : selectedExistingBranch.trim();
+    if (!chosen || recovering) return;
+    setRecovering(true);
+    setError(null);
+    try {
+      const attached = await attachWorktreeBranch({
+        project_id: target.projectId,
+        worktree_path: target.worktreePath,
+        branch_name: chosen,
+        create_new: recoveryMode === "new",
+      });
+      const updatedWts = await listProjectWorktrees(target.projectId).catch(
+        () => null
+      );
+      if (updatedWts) {
+        useAppStore.getState().setProjectWorktrees(target.projectId, updatedWts);
+      }
+      showToast(
+        recoveryMode === "new"
+          ? `새 브랜치 '${attached}'을(를) 생성해 연결했습니다.`
+          : `기존 브랜치 '${attached}'(으)로 복귀했습니다.`,
+        "success"
+      );
+      setTarget(null);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setRecovering(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,10 +187,12 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
     setError(null);
 
     try {
-      // Optional Git branch rename for non-main worktrees
+      // Optional Git branch rename for non-main attached worktrees
       const nextBranch = branchName.trim();
       if (
         !target.isMain &&
+        !target.isDetached &&
+        !isRebasing &&
         target.branch &&
         nextBranch &&
         nextBranch !== target.branch
@@ -209,7 +327,7 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
             </label>
             <input
               type="text"
-              autoFocus
+              autoFocus={!target.focusBranchRecovery}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder={`비워두면 Git 브랜치명(${target.branch || "main"}) 표시`}
@@ -308,7 +426,151 @@ export const EditWorktreeModal = React.memo(function EditWorktreeModal() {
             />
           </div>
 
-          {!target.isMain && target.branch && (
+          {canRecoverDetached && (
+            <div
+              className="p-3.5 rounded-2xl space-y-2.5"
+              style={{
+                background: "var(--warn-soft)",
+                border: "1px solid var(--warn-border)",
+              }}
+            >
+              <div
+                className="flex items-center gap-1.5 font-bold"
+                style={{ color: "var(--warn-fg)" }}
+              >
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  분리된 HEAD 브랜치 복구
+                  {shortCommitSha(target.headSha)
+                    ? ` (@${shortCommitSha(target.headSha)})`
+                    : ""}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRecoveryMode("new")}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+                  style={
+                    recoveryMode === "new"
+                      ? {
+                          background: "var(--warn-fg)",
+                          color: "#111318",
+                        }
+                      : {
+                          background: "var(--input-bg)",
+                          border: "1px solid var(--input-border)",
+                          color: "var(--text-secondary)",
+                        }
+                  }
+                >
+                  새 브랜치 생성 (권장)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecoveryMode("existing")}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+                  style={
+                    recoveryMode === "existing"
+                      ? {
+                          background: "var(--warn-fg)",
+                          color: "#111318",
+                        }
+                      : {
+                          background: "var(--input-bg)",
+                          border: "1px solid var(--input-border)",
+                          color: "var(--text-secondary)",
+                        }
+                  }
+                >
+                  기존 브랜치로 전환
+                </button>
+              </div>
+              {recoveryMode === "new" ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    autoFocus={Boolean(target.focusBranchRecovery)}
+                    value={recoveryBranchInput}
+                    onChange={(e) => setRecoveryBranchInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void handleRecoverDetachedBranch();
+                      }
+                    }}
+                    placeholder="예: feat/recovered-work"
+                    className="jjdr-input flex-1 px-3 py-1.5 rounded-full font-mono-code"
+                  />
+                  <button
+                    type="button"
+                    disabled={recovering || !recoveryBranchInput.trim()}
+                    onClick={() => void handleRecoverDetachedBranch()}
+                    className="px-3 py-1.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-45"
+                    style={{ background: "var(--warn-fg)", color: "#111318" }}
+                  >
+                    {recovering ? "연결 중…" : "새 브랜치로 연결"}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedExistingBranch}
+                    onChange={(e) => setSelectedExistingBranch(e.target.value)}
+                    className="jjdr-input flex-1 px-3 py-1.5 rounded-full font-mono-code"
+                  >
+                    {localBranches.length === 0 ? (
+                      <option value="">
+                        {branchesLoading
+                          ? "로컬 브랜치 불러오는 중…"
+                          : "전환 가능한 로컬 브랜치 없음"}
+                      </option>
+                    ) : (
+                      localBranches.map((br) => (
+                        <option key={br} value={br}>
+                          {br}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={recovering || !selectedExistingBranch.trim()}
+                    onClick={() => void handleRecoverDetachedBranch()}
+                    className="px-3 py-1.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-45"
+                    style={{ background: "var(--warn-fg)", color: "#111318" }}
+                  >
+                    {recovering ? "전환 중…" : "브랜치로 전환"}
+                  </button>
+                </div>
+              )}
+              <p
+                className="text-[10.5px] leading-relaxed"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {recoveryMode === "new"
+                  ? "현재 커밋에서 새 브랜치를 생성(`git checkout -b`)하므로 분리 상태에서 만든 커밋과 수정사항이 100% 보존됩니다."
+                  : "선택한 기존 로컬 브랜치로 전환(`git checkout`)합니다. 다른 Worktree에 체크아웃된 브랜치는 전환할 수 없습니다."}
+              </p>
+            </div>
+          )}
+
+          {isRebasing && (
+            <div
+              className="p-3 rounded-2xl text-[11px]"
+              style={{
+                background: "var(--run-soft)",
+                border: "1px solid var(--run-border)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              리베이스 진행 중(
+              <code className="font-mono-code font-bold">{target.rebaseBranch}</code>
+              )에는 브랜치명을 변경할 수 없습니다. 터미널에서 리베이스를 먼저 마무리하세요.
+            </div>
+          )}
+
+          {!target.isMain && !target.isDetached && !isRebasing && target.branch && (
             <div
               className="pt-3"
               style={{ borderTop: "1px solid var(--divider)" }}

@@ -23,6 +23,8 @@ pub struct WorktreeInfo {
     pub deleted_lines: usize,
     pub changed_files: Vec<String>,
     pub overlap_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebase_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

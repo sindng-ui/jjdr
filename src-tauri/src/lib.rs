@@ -324,6 +324,7 @@ pub fn run() {
             commands::worktrees::teardown_worktree,
             commands::worktrees::teardown_worktrees_batch,
             commands::worktrees::rename_worktree_branch,
+            commands::worktrees::attach_worktree_branch,
             commands::worktrees::fetch_worktree_diff,
             commands::terminals::launch_session,
             commands::terminals::send_terminal_text,

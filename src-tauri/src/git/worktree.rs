@@ -15,17 +15,28 @@ pub(crate) fn git_inspect_semaphore() -> Arc<Semaphore> {
 
 pub use super::inspect::{
     detect_current_branch, detect_default_branch, get_worktree_diff, inspect_git_repo,
-    inspect_worktree_changes, list_local_branches, normalize_path, run_git, validate_git_repo,
-    DiffDetail, RepoInspectInfo, WorktreeInfo,
+    inspect_worktree_changes, list_local_branches, normalize_path, run_git, run_git_with_timeout,
+    validate_git_repo, DiffDetail, RepoInspectInfo, WorktreeInfo,
 };
 pub use super::pr_worktree::{
     build_auto_review_worktree_dir, create_detached_pr_worktree, ensure_pr_base_ref_best_effort,
     is_auto_review_worktree_dir,
 };
+pub use super::worktree_recovery::{
+    attach_worktree_branch, is_null_oid, resolve_worktree_rebase_branch_async,
+};
+
+/// Dedicated timeout for user `git worktree add` on large corporate monorepos so Windows
+/// Defender scanning never aborts checkout midway and leaves `locked initializing` ghosts.
+pub const USER_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Parse `git worktree list --porcelain` output into raw worktree entries,
-/// skipping `prunable` ghost entries whose physical directory is already gone.
-pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bool, bool)> {
+/// skipping `prunable` ghost entries and optionally skipping transient `locked initializing`
+/// entries whose `HEAD` is still the null OID (`0000...`).
+pub fn parse_worktree_porcelain_with_options(
+    output: &str,
+    include_initializing: bool,
+) -> Vec<(String, String, String, bool, bool)> {
     let mut entries = Vec::new();
     let mut cur_path = String::new();
     let mut cur_head = String::new();
@@ -33,12 +44,26 @@ pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bo
     let mut cur_bare = false;
     let mut cur_detached = false;
     let mut cur_prunable = false;
+    let mut cur_locked_reason: Option<String> = None;
+
+    let should_keep = |prunable: bool, locked_reason: Option<&str>, head: &str| -> bool {
+        if prunable {
+            return false;
+        }
+        if !include_initializing
+            && locked_reason == Some("initializing")
+            && is_null_oid(head)
+        {
+            return false;
+        }
+        true
+    };
 
     for raw_line in output.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
             if !cur_path.is_empty() {
-                if !cur_prunable {
+                if should_keep(cur_prunable, cur_locked_reason.as_deref(), &cur_head) {
                     entries.push((
                         std::mem::take(&mut cur_path),
                         std::mem::take(&mut cur_head),
@@ -54,6 +79,7 @@ pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bo
                 cur_bare = false;
                 cur_detached = false;
                 cur_prunable = false;
+                cur_locked_reason = None;
             }
             continue;
         }
@@ -70,20 +96,31 @@ pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bo
             cur_detached = true;
         } else if line == "prunable" || line.starts_with("prunable ") {
             cur_prunable = true;
+        } else if line == "locked" {
+            cur_locked_reason = Some(String::new());
+        } else if let Some(reason) = line.strip_prefix("locked ") {
+            cur_locked_reason = Some(reason.trim().to_string());
         }
     }
-    if !cur_path.is_empty() && !cur_prunable {
+    if !cur_path.is_empty() && should_keep(cur_prunable, cur_locked_reason.as_deref(), &cur_head) {
         entries.push((cur_path, cur_head, cur_branch, cur_bare, cur_detached));
     }
     entries
 }
 
+/// Parse `git worktree list --porcelain` output for UI listing,
+/// skipping `prunable` ghost entries and transient `locked initializing` null-OID entries.
+pub fn parse_worktree_porcelain(output: &str) -> Vec<(String, String, String, bool, bool)> {
+    parse_worktree_porcelain_with_options(output, false)
+}
+
 /// Lightweight listing of `(path, is_main)` via a single `git worktree list --porcelain` call
 /// without spawning per-worktree `git status` or `git diff` subprocesses.
+/// Includes `locked initializing` entries so orphan recovery can unlock and prune crashed checkouts.
 pub async fn list_worktree_paths_only(repo_path: &str) -> Result<Vec<(String, bool)>, String> {
     let root = PathBuf::from(repo_path);
     let porcelain = run_git(&root, &["worktree", "list", "--porcelain"]).await?;
-    let parsed = parse_worktree_porcelain(&porcelain);
+    let parsed = parse_worktree_porcelain_with_options(&porcelain, true);
     let main_norm = normalize_path(repo_path);
     Ok(parsed
         .into_iter()
@@ -118,16 +155,28 @@ pub async fn list_worktrees_with_status(
     let main_norm = normalize_path(repo_path);
 
     let mut join_set = JoinSet::new();
-    for (idx, (wt_path, head, branch, is_bare, is_detached)) in parsed.into_iter().enumerate() {
+    for (idx, (wt_path, head, mut branch, is_bare, is_detached)) in parsed.into_iter().enumerate() {
         let is_main = idx == 0 || normalize_path(&wt_path) == main_norm;
-        let is_merged =
-            !is_main && !branch.is_empty() && branch != default_branch && merged_set.contains(&branch);
+        let is_merged = !is_main
+            && !is_detached
+            && !branch.is_empty()
+            && branch != default_branch
+            && merged_set.contains(&branch);
         let default_b = default_branch.clone();
         let sem = git_inspect_semaphore();
         join_set.spawn(async move {
+            let is_auto_rev = is_auto_review_worktree_dir(&wt_path);
+            let rebase_branch = if is_detached && !is_bare && !is_auto_rev {
+                resolve_worktree_rebase_branch_async(PathBuf::from(&wt_path)).await
+            } else {
+                None
+            };
+            if let Some(ref rb) = rebase_branch {
+                branch = rb.clone();
+            }
             let _permit = sem.acquire_owned().await.ok();
             let (dirty_count, added_lines, deleted_lines, changed_files) =
-                if is_bare || is_auto_review_worktree_dir(&wt_path) {
+                if is_bare || is_auto_rev {
                     (0, 0, 0, Vec::new())
                 } else {
                     inspect_worktree_changes(Path::new(&wt_path), &default_b, is_main).await
@@ -147,6 +196,7 @@ pub async fn list_worktrees_with_status(
                     deleted_lines,
                     changed_files,
                     overlap_files: Vec::new(),
+                    rebase_branch,
                 },
             )
         });
@@ -221,24 +271,64 @@ pub async fn create_worktree(
     };
 
     let target_str = target_dir.to_string_lossy().to_string();
+    let existed_before = tokio::fs::try_exists(&target_dir).await.unwrap_or(false);
 
     let branch_ref = format!("refs/heads/{}", sanitized_branch);
     let exists = run_git(&root, &["show-ref", "--verify", "--quiet", &branch_ref])
         .await
         .is_ok();
 
-    if exists {
-        run_git(&root, &["worktree", "add", &target_str, sanitized_branch]).await?;
+    let add_res = if exists {
+        run_git_with_timeout(
+            &root,
+            &[
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=0",
+                "-c",
+                "checkout.workers=0",
+                "worktree",
+                "add",
+                &target_str,
+                sanitized_branch,
+            ],
+            USER_WORKTREE_ADD_TIMEOUT,
+        )
+        .await
     } else {
         let base = match base_branch.filter(|b| !b.trim().is_empty()) {
             Some(b) => b.to_string(),
             None => detect_current_branch(&root).await,
         };
-        run_git(
+        run_git_with_timeout(
             &root,
-            &["worktree", "add", "-b", sanitized_branch, &target_str, &base],
+            &[
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "maintenance.auto=0",
+                "-c",
+                "checkout.workers=0",
+                "worktree",
+                "add",
+                "-b",
+                sanitized_branch,
+                &target_str,
+                &base,
+            ],
+            USER_WORKTREE_ADD_TIMEOUT,
         )
-        .await?;
+        .await
+    };
+
+    if let Err(err) = add_res {
+        if !existed_before {
+            let _ = run_git(&root, &["worktree", "unlock", &target_str]).await;
+            let _ = remove_worktree(&root.to_string_lossy(), &target_str, None, true, false).await;
+            let _ = run_git(&root, &["worktree", "prune"]).await;
+        }
+        return Err(err);
     }
 
     Ok(target_str)
@@ -376,15 +466,20 @@ pub async fn remove_worktree(
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 let _ = run_git(&root, &["worktree", "prune"]).await;
             }
-            if delete_branch {
-                if let Some(b) = branch_name.filter(|s| !s.trim().is_empty()) {
-                    let flag = if force { "-D" } else { "-d" };
-                    let _ = run_git(&root, &["branch", flag, b]).await;
-                }
+            if force && is_worktree_registered(&root, worktree_path).await {
+                // Unlock stuck `locked initializing` or user-locked worktrees before pruning
+                let _ = run_git(&root, &["worktree", "unlock", worktree_path]).await;
+                let _ = run_git(&root, &["worktree", "prune"]).await;
             }
             // Physically wipe the detached trash folder completely in the background
             tokio::spawn(remove_dir_in_background(trash_dir));
             if !is_worktree_registered(&root, worktree_path).await {
+                if delete_branch {
+                    if let Some(b) = branch_name.filter(|s| !s.trim().is_empty()) {
+                        let flag = if force { "-D" } else { "-d" };
+                        let _ = run_git(&root, &["branch", flag, b]).await;
+                    }
+                }
                 return Ok(());
             }
         }
@@ -394,8 +489,14 @@ pub async fn remove_worktree(
     let mut last_err: Option<String> = None;
 
     for (attempt, delay_ms) in retry_delays_ms.iter().enumerate() {
+        let use_force = force || attempt >= 2;
+        if use_force {
+            let _ = run_git(&root, &["worktree", "unlock", worktree_path]).await;
+        }
         let mut args = vec!["worktree", "remove"];
-        if force || attempt >= 2 {
+        if use_force {
+            // Double `--force` removes locked worktrees even if unlock races or fails
+            args.push("--force");
             args.push("--force");
         }
         args.push(worktree_path);
@@ -520,6 +621,34 @@ prunable gitdir file points to non-existent location
     }
 
     #[test]
+    fn filters_locked_initializing_null_oid_entries_for_ui_but_keeps_for_recovery() {
+        let sample = "\
+worktree K:/repo/app
+HEAD 1111111111111111111111111111111111111111
+branch refs/heads/main
+
+worktree K:/repo/app-wt-creating
+HEAD 0000000000000000000000000000000000000000
+detached
+locked initializing
+
+worktree K:/repo/app-wt-user-locked
+HEAD 2222222222222222222222222222222222222222
+branch refs/heads/feat/locked
+locked user hold
+";
+        let ui_parsed = parse_worktree_porcelain(sample);
+        assert_eq!(ui_parsed.len(), 2);
+        assert_eq!(ui_parsed[0].0, "K:/repo/app");
+        assert_eq!(ui_parsed[1].0, "K:/repo/app-wt-user-locked");
+
+        let recovery_parsed = parse_worktree_porcelain_with_options(sample, true);
+        assert_eq!(recovery_parsed.len(), 3);
+        assert_eq!(recovery_parsed[1].0, "K:/repo/app-wt-creating");
+        assert!(recovery_parsed[1].4);
+    }
+
+    #[test]
     fn detects_merge_overlap_across_worktrees() {
         let mut wts = vec![
             WorktreeInfo {
@@ -535,6 +664,7 @@ prunable gitdir file points to non-existent location
                 deleted_lines: 2,
                 changed_files: vec!["src/App.tsx".into(), "src/a.ts".into()],
                 overlap_files: vec![],
+                rebase_branch: None,
             },
             WorktreeInfo {
                 path: "b".into(),
@@ -549,6 +679,7 @@ prunable gitdir file points to non-existent location
                 deleted_lines: 1,
                 changed_files: vec!["src/App.tsx".into(), "src/b.ts".into()],
                 overlap_files: vec![],
+                rebase_branch: None,
             },
         ];
         compute_merge_overlaps(&mut wts);

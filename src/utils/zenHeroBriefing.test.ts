@@ -229,4 +229,70 @@ describe("buildZenHeroBriefing", () => {
       "Line 1\nTests: 42 passed\nReady for commit"
     );
   });
+
+  it("never leaks raw (detached) on detached auto-review, mid-rebase, or unexpected detached worktrees", () => {
+    const job = {
+      request_id: "r2",
+      repo_url: "https://github.com/org/core",
+      project_id: "p2",
+      project_name: "core-engine",
+      repo_path: "K:/repo/core",
+      pr_number: 77,
+      pr_url: "https://github.com/org/core/pull/77",
+      pr_title: "Harden worktree parsing",
+      base_branch: "main",
+      head_branch: "feat/parse",
+      head_sha: "deadbeef12345678",
+      author_id: "mina",
+      review_verified: false,
+    } as unknown as AutoReviewJob;
+
+    const autoRev = buildZenHeroBriefing({
+      session: mkSession({
+        branch: "",
+        worktreePath: "K:/repo/core-rev-pr77-deadbee",
+        worktree: mkWorktree({
+          path: "K:/repo/core-rev-pr77-deadbee",
+          head: "deadbeef12345678",
+          branch: "",
+          is_detached: true,
+        }),
+      }),
+      mission: EMPTY_MISSION,
+      autoReviewJob: job,
+    });
+    expect(autoRev.title).toBe("Harden worktree parsing");
+    expect(autoRev.subline).toBe("@deadbee");
+    expect(autoRev.subline).not.toContain("(detached)");
+
+    const rebasing = buildZenHeroBriefing({
+      session: mkSession({
+        branch: "feat/rebase-me",
+        worktree: mkWorktree({
+          branch: "feat/rebase-me",
+          is_detached: true,
+          rebase_branch: "feat/rebase-me",
+        }),
+      }),
+      mission: EMPTY_MISSION,
+    });
+    expect(rebasing.title).toBe("feat/rebase-me");
+    expect(rebasing.subline).toBe("feat/rebase-me (rebase 중)");
+
+    const detached = buildZenHeroBriefing({
+      session: mkSession({
+        branch: "",
+        worktreePath: "K:/repo/jjdr-wt-fix-auth",
+        worktree: mkWorktree({
+          path: "K:/repo/jjdr-wt-fix-auth",
+          head: "abc1234567890",
+          branch: "",
+          is_detached: true,
+        }),
+      }),
+      mission: EMPTY_MISSION,
+    });
+    expect(detached.title).toBe("fix-auth");
+    expect(detached.subline).toBe("HEAD 분리 (@abc1234)");
+  });
 });

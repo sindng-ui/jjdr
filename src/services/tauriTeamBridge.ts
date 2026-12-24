@@ -26,6 +26,11 @@ export interface TeamWorktreeRemovedEvent {
   worktree_path: string;
 }
 
+export interface TeamWorktreeMetaUpdatedEvent {
+  worktree_path: string;
+  meta: WorktreeCardMeta | null;
+}
+
 /**
  * Subscribes to immediate single-worktree removal events emitted when an ephemeral
  * auto-review worktree finishes deleting (bypasses the 5s bulk dirty refresh cooldown).
@@ -36,6 +41,20 @@ export async function listenTeamWorktreeRemoved(
   if (!isTauriRuntime()) return () => {};
   return listen<TeamWorktreeRemovedEvent>("jjdr:team-worktree-removed", (e) =>
     cb(e.payload)
+  );
+}
+
+/**
+ * Subscribes to zero-git immediate worktree_meta updates emitted by backend auto-review
+ * creation/cleanup so Radar never lags behind or shows `(detached)` while launching.
+ */
+export async function listenTeamWorktreeMetaUpdated(
+  cb: (ev: TeamWorktreeMetaUpdatedEvent) => void
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<TeamWorktreeMetaUpdatedEvent>(
+    "jjdr:team-worktree-meta-updated",
+    (e) => cb(e.payload)
   );
 }
 

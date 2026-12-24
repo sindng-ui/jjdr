@@ -110,6 +110,7 @@ export interface WorktreeInfo {
   deleted_lines: number;
   changed_files: string[];
   overlap_files: string[];
+  rebase_branch?: string | null;
 }
 
 export interface DiffDetail {

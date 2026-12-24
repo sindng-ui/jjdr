@@ -878,10 +878,9 @@ impl AutoReviewOrchestrator {
         match_project_for_repo(&projects, normalized_repo_url, my_github_id).await
     }
 
-    pub(crate) async fn save_worktree_meta(&self, norm_wt: String, meta: Option<WorktreeCardMeta>) {
-        self.store
-            .update_worktree_meta(&self.herdr, norm_wt, meta)
-            .await;
+    pub(crate) async fn save_worktree_meta(&self, app: &AppHandle, norm_wt: String, meta: Option<WorktreeCardMeta>) {
+        self.store.update_worktree_meta(&self.herdr, norm_wt.clone(), meta.clone()).await;
+        let _ = app.emit_to("main", "jjdr:team-worktree-meta-updated", crate::team::lifecycle::TeamWorktreeMetaUpdatedEvent { worktree_path: norm_wt, meta });
     }
 
     pub(crate) fn emit_jobs(&self, app: &AppHandle) {

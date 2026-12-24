@@ -5,6 +5,8 @@ import type {
 } from "../types/domain";
 import type { EffectiveMission } from "./missionDetector";
 import { isPermissionApprovalPending } from "../workers/dashboardLogic";
+import { isAutoReviewWorktreePath } from "./radarAutoReview";
+import { resolveWorktreeDisplay } from "./worktreeDisplay";
 
 export type ZenHeroTone =
   | "approval"
@@ -124,8 +126,39 @@ export function buildZenHeroBriefing({
 
   const displayName = cardMeta?.display_name?.trim() || "";
   const autoReviewTitle = autoReviewJob?.pr_title?.trim() || "";
-  const branchText = session.branch?.trim() || "(detached)";
-  const title = displayName || autoReviewTitle || branchText;
+  const rawSessionBranch = session.branch?.trim() || "";
+  const isAutoReview =
+    Boolean(autoReviewJob) || isAutoReviewWorktreePath(session.worktreePath);
+  const display = resolveWorktreeDisplay({
+    worktree: worktree ?? {
+      path: session.worktreePath,
+      head: autoReviewJob?.head_sha ?? "",
+      branch: rawSessionBranch,
+      is_bare: false,
+      is_detached: !rawSessionBranch,
+      rebase_branch: null,
+    },
+    displayName: cardMeta?.display_name,
+    isAutoReview,
+    autoReviewJob,
+    sessionBranchHint: terminal.labels["jjdr.branch"] ?? null,
+  });
+
+  let title: string;
+  let branchText: string;
+  if (worktree?.rebase_branch) {
+    title = displayName || display.titleText;
+    branchText = display.branchSubtitle;
+  } else if (isAutoReview) {
+    title = displayName || autoReviewTitle || display.titleText;
+    branchText = rawSessionBranch || (display.shortSha ? `@${display.shortSha}` : "");
+  } else if (display.isUnexpectedDetached) {
+    title = displayName || display.titleText;
+    branchText = display.branchSubtitle;
+  } else {
+    branchText = rawSessionBranch || "(detached)";
+    title = displayName || autoReviewTitle || branchText;
+  }
 
   const customNote = cardMeta?.note?.trim() || "";
   const subParts: string[] = [];

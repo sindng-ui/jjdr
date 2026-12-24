@@ -1,0 +1,130 @@
+JJDR Worktree (detached) 핵심 버그·하드닝 + 비정상 HEAD 분리 복구 테스트 결과
+================================================================================
+실행일: 2026-12-24
+계획서: docs/worktree_detached_hardening_and_recovery_plan_2026-12-24.md
+
+1. 자동 검증 결과 요약
+--------------------------------------------------------------------------------
+[PASS] npm run docs:archive
+       - 7일 경과 계획서 없음 (No plan docs older than 7 days found in docs/.)
+
+[PASS] npm run check:map
+       - Mapped entries: 468 | Checked in 31ms
+       - 모든 APP_MAP 서브맵 150줄·30KB 상한 및 링크/커버리지 무결성 충족
+       - 업데이트 서브맵:
+         * docs/app_map/backend_core.md (97 lines, 26.6 KB)
+         * docs/app_map/backend_team.md (82 lines, 29.6 KB)
+         * docs/app_map/frontend_core.md (130 lines, 29.5 KB)
+         * docs/app_map/frontend_views.md (77 lines, 16.0 KB)
+         * docs/app_map/frontend_modals_viewers.md (114 lines, 21.9 KB)
+
+[PASS] npm run check:perf
+       - Test Files: 6 passed (6)
+       - Tests: 48 passed (48) (Duration: 1.12s)
+       - 900줄 상한, Zero-Blur, O(1) Narrow Selector, reconcileDashboard 계약 전부 통과
+
+[PASS] npm run test (Vitest)
+       - Test Files: 89 passed (89)
+       - Tests: 466 passed (466) (Duration: 4.72s)
+       - 신규/확장 테스트:
+         * src/utils/worktreeDisplay.test.ts (7 tests)
+         * src/utils/reconcileDashboard.test.ts (3 tests, rebase_branch 비교 포함)
+
+[PASS] npm run check:review (리뷰 시스템 가드레일)
+       - Vitest: 18 files / 104 passed (104)
+       - Cargo (team/pr_worktree/repoless/sparse/team_settings): 178 passed; 0 failed (6.04s)
+
+[PASS] npm run build (tsc && vite build)
+       - TypeScript 타입 검사 오류 0건
+       - Vite 프로덕션 번들 빌드 성공 (3510 modules transformed, 22.40s)
+
+[PASS] cargo test --manifest-path src-tauri/Cargo.toml
+       - Unit & Real-Git Integration Tests: 367 passed; 0 failed; 0 ignored (31.18s)
+       - 신규 핵심 테스트:
+         * store::projects::tests::save_ui_state_preserves_backend_auto_review_meta_when_missing_from_fe
+         * git::worktree::tests::filters_locked_initializing_null_oid_entries_for_ui_but_keeps_for_recovery
+         * git::worktree_recovery::tests::detects_null_oids_for_sha1_and_sha256
+         * git::worktree_recovery::tests::resolves_rebase_branch_for_main_and_linked_worktrees
+         * git::worktree_recovery::tests::real_git_attach_branch_preserves_detached_commits_and_dirty_files
+         * git::worktree_recovery::tests::real_git_refuses_attach_during_rebase_and_surfaces_rebase_branch
+         * git::worktree_recovery::tests::real_git_remove_worktree_unlocks_and_removes_locked_initializing_worktree
+
+2. 성능·회귀·900줄 사후 점검
+--------------------------------------------------------------------------------
+- 900줄 상한 준수 (변경·신규 28개 코드 파일 전체 <= 900줄):
+  * src-tauri/src/team/launcher.rs                 897 lines (순증 0줄)
+  * src-tauri/src/team/orchestrator.rs             890 lines
+  * src/hooks/useHerdrSync.ts                      889 lines
+  * src/components/board/RadarWorktreeRow.tsx      887 lines
+  * src/components/board/RadarGlanceStage.tsx      862 lines
+  * src/types/domain.ts                            849 lines
+  * src/components/zen/ZenModeView.tsx             838 lines
+  * src-tauri/src/team/lifecycle.rs                804 lines
+  * src-tauri/src/store/projects.rs                778 lines
+  * src/services/tauriBridge.ts                    721 lines
+  * src-tauri/src/git/worktree.rs                  708 lines
+  * src-tauri/src/commands/worktrees.rs            602 lines
+  * src/components/modals/EditWorktreeModal.tsx    590 lines
+  * src/components/board/WorktreeContextMenu.tsx   567 lines
+  * src-tauri/src/team/recovery.rs                 520 lines
+  * src-tauri/src/git/inspect.rs                   485 lines
+  * src-tauri/src/lib.rs                           464 lines
+  * src/store/uiStoreTypes.ts                      385 lines
+  * src-tauri/src/git/worktree_recovery.rs         350 lines (NEW)
+  * src/utils/reconcileDashboard.ts                337 lines
+  * src/services/tauriTeamBridge.ts                311 lines
+  * src/hooks/useZenDispatchActions.ts             233 lines
+  * src/utils/worktreeDisplay.ts                   233 lines (NEW)
+  * src/components/board/DetachedWorktreeBanner.tsx 208 lines (NEW)
+  * src/components/modals/TeardownModal.tsx        202 lines
+  * src/utils/reconcileDashboard.test.ts           192 lines
+  * src/utils/worktreeDisplay.test.ts              142 lines (NEW)
+  * src-tauri/src/git/mod.rs                         7 lines
+- Zero-Blur 계약 준수: 신규/수정 UI 컴포넌트 전체 backdrop-blur / filter:blur / drop-shadow 미사용 (check:perf 확인).
+- Git I/O / IPC 부하 점검:
+  * jjdr:team-worktree-meta-updated 이벤트는 순수 RAM 메타만 반영(git 호출 0회).
+  * resolve_worktree_rebase_branch_async는 detached worktree에 대해서만 순수 파일 2개 읽기(git 프로세스 spawn 0회).
+  * EditWorktreeModal의 inspectGitRepo는 detached 워크트리일 때만 1회 lazy 호출.
+  * RadarGlanceStage의 autoReviewJob 구독은 단일 키 O(1) selector로 격리.
+
+3. 3축 문서 동기화 현황
+--------------------------------------------------------------------------------
+- APP_MAP 서브맵 5개 업데이트: backend_core, backend_team, frontend_core, frontend_views, frontend_modals_viewers
+- docs/UI_SCENARIOS.md 업데이트: S2-3, S2-4, S2-5, S2-7, S2-8
+- docs/FAILURE_MODES_AND_RECOVERY.md 업데이트: F10 (Worktree detached / locked initializing / auto_review 메타 유실)
+- docs/REVIEW_SYSTEM_INVARIANTS.md 업데이트: Section 7.3 및 R-INV-11
+- docs/STATE_AND_PERSISTENCE_SCHEMA.md 업데이트: save_ui_state 서버 병합 보호 및 WorktreeInfo.rebase_branch
+- docs/TEST_COVERAGE_MATRIX.md 업데이트: 전체 스위트 최신 카운트 및 S2-3~S2-8 테스트 매핑 반영
+
+4. Final-Check (ecd69a35 + 미커밋 전체 4축 감사) 수정 및 v0.8.17 재검증
+--------------------------------------------------------------------------------
+패치 버전: v0.8.16 -> v0.8.17 (package.json)
+
+[발견 및 수정 완료 6건]
+1) [Re-render] ZenModeView.tsx & ZenPebbleStampStub.tsx:
+   - <ZenHeroCard>에 volatile 콜백 대신 안정 ref 콜백(invokePrimaryAction / invokeManualNext) 전달해 ZenPebbleStampStub React.memo 보호.
+   - computeDispatchLanesSig에 is_detached / rebase_branch 반영.
+   - ZenPebbleStampStub handlePointerDown / onKeyDown에 tearActive 가드 추가(650ms 찢김 중 중복 펀치 차단).
+2) [Re-render] useAppStore.ts (setWorktreeMeta):
+   - 없는 키 삭제(null) 또는 동일 메타 저장 시 state 참조 그대로 반환(0-rerender, useAppStore.test.ts 검증 추가).
+3) [Regression] zenHeroBriefing.ts:
+   - Zen Inbox 카드에서 자동 리뷰/리베이스/비정상 detached 워크트리에 raw '(detached)'가 subline에 노출되던 누락 수정(resolveWorktreeDisplay 연동, zenHeroBriefing.test.ts 회귀 테스트 추가).
+4) [Memory/Async] DetachedWorktreeBanner.tsx:
+   - mountedRef / activePathRef / userEditedRef 도입으로 언마운트·워크트리 전환 시 stale 에러/busy 누수 차단 및 백그라운드 head 갱신 시 사용자 입력 덮어쓰기 방지.
+5) [UX/Perf] EditWorktreeModal.tsx / WorktreeContextMenu.tsx / TeardownModal.tsx:
+   - EditWorktreeModal recoveryBranchInput Enter 키가 외부 메타 form을 제출하지 않고 브랜치 복구를 직접 실행하도록 수정.
+   - 폼 초기화 useEffect를 [target] 단일 의존성으로 격리(백그라운드 worktreeMeta 갱신 시 입력 유실 방지).
+   - 기존 브랜치 드롭다운 로딩/빈 상태 구분 및 타 워크트리 체크아웃 브랜치 제외 필터, autoReviewJobsByWorktree 가드 보강.
+   - WorktreeContextMenu JSX 내 중복 resolveWorktreeDisplay 제거(useMemo headerSubtitle 재사용).
+   - TeardownModal '(detached) (detached)' 이중 표기 가드.
+6) [Rust Safety] worktree_recovery.rs & worktree.rs:
+   - attach_worktree_branch 단일 porcelain 파싱으로 bare / null-OID initializing / 이미 브랜치 연결됨(!is_detached) 거부 가드 추가 및 실-Git 테스트 보강.
+   - create_worktree 비동기 tokio::fs::try_exists 적용 및 remove_worktree fast-path 내 delete_branch를 !is_worktree_registered 확인 후로 이동.
+
+[v0.8.17 최종 재검증 결과 — ALL PASS]
+- npm run check:map    : PASS (468 entries, 23ms)
+- npm run check:perf   : PASS (6 files / 48 passed, 900줄 이하 33/33 파일 준수)
+- npm run test         : PASS (89 files / 467 passed)
+- npm run check:review : PASS (FE 18 files / 104 passed + Rust 178 passed)
+- npm run build        : PASS (tsc && vite build, 22.79s)
+- cargo test           : PASS (367 passed; 0 failed)

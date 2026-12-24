@@ -45,6 +45,9 @@ import {
   RadarFleetOverview,
   type MergedWorktreeCandidate,
 } from "./RadarFleetGlance";
+import { DetachedWorktreeBanner } from "./DetachedWorktreeBanner";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
 
 import type { EnrichedSession, ProjectConfig, WorktreeInfo } from "../../types/domain";
 
@@ -112,37 +115,21 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
     })
   );
 
-  const teamEnabled = useActiveAppStore(
-    isActive,
-    (s) => s.settings.team?.enabled ?? false
-  );
-  const showOverlap = useActiveAppStore(
-    isActive,
-    (s) => s.settings.show_merge_overlap
-  );
+  const teamEnabled = useActiveAppStore(isActive, (s) => s.settings.team?.enabled ?? false);
+  const showOverlap = useActiveAppStore(isActive, (s) => s.settings.show_merge_overlap);
 
   // O(1) lookup via `computedStructureToken`-keyed WeakMap so `j`/`k` and store ticks skip O(P*W) scans.
   const resolvedWorktree = useActiveAppStore(isActive, (s) => {
     if (!selectedCardKey || !selectedCardKey.startsWith("wt::")) return null;
-    return (
-      getWorktreeLookupMap(
-        s.computedStructureToken,
-        s.computed.matrixLanes
-      ).get(selectedCardKey) ?? null
-    );
+    return getWorktreeLookupMap(s.computedStructureToken, s.computed.matrixLanes).get(selectedCardKey) ?? null;
   });
 
   const activeNormPath = resolvedWorktree?.normPath ?? null;
   const activeBranch = resolvedWorktree?.worktree.branch ?? "";
-  const cardMeta = useActiveAppStore(isActive, (s) =>
-    activeNormPath ? s.worktreeMeta[activeNormPath] : undefined
-  );
-  const autoMission = useActiveAppStore(isActive, (s) =>
-    activeNormPath ? s.autoMissionByWorktree[activeNormPath] : undefined
-  );
-  const isAutoReviewWt = useActiveAppStore(isActive, (s) =>
-    activeNormPath ? Boolean(s.autoReviewJobsByWorktree[activeNormPath]) : false
-  );
+  const cardMeta = useActiveAppStore(isActive, (s) => (activeNormPath ? s.worktreeMeta[activeNormPath] : undefined));
+  const autoMission = useActiveAppStore(isActive, (s) => (activeNormPath ? s.autoMissionByWorktree[activeNormPath] : undefined));
+  const autoReviewJob = useActiveAppStore(isActive, (s) => (activeNormPath ? s.autoReviewJobsByWorktree[activeNormPath] ?? null : null));
+  const isAutoReviewWt = Boolean(autoReviewJob) || (activeNormPath ? isAutoReviewWorktreePath(activeNormPath) : false);
   const activePrNumber = cardMeta?.pr_number ?? autoMission?.prNumber ?? null;
   const candidateReviews = useActiveAppStore(isActive, (s) => {
     if (!teamEnabled || isAutoReviewWt || !activeNormPath) return undefined;
@@ -272,10 +259,19 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
     primary && isLive && isPermissionApprovalPending(primary.terminal)
   );
 
-  const displayName = cardMeta?.display_name?.trim() || "";
   const customNote = cardMeta?.note?.trim() || "";
-  const branchText = worktree.branch || "(detached)";
-  const titleText = displayName || branchText;
+  const sessionBranchHint =
+    primary?.terminal.labels["jjdr.branch"] ??
+    sessions[0]?.terminal.labels["jjdr.branch"] ??
+    null;
+  const display = resolveWorktreeDisplay({
+    worktree,
+    displayName: cardMeta?.display_name,
+    isAutoReview: isAutoReviewWt,
+    autoReviewJob,
+    sessionBranchHint,
+  });
+  const titleText = display.titleText;
 
   const prNumber = activePrNumber;
   const prUrl = cardMeta?.pr_url ?? autoMission?.prUrl ?? null;
@@ -295,36 +291,12 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
     worktree.deleted_lines > 0;
 
   const stateMeta = isNeedsYou
-    ? {
-        label: "확인 필요",
-        bg: "var(--action-soft)",
-        border: "var(--action-border)",
-        fg: "var(--action-fg)",
-        pulse: true,
-      }
+    ? { label: "확인 필요", bg: "var(--action-soft)", border: "var(--action-border)", fg: "var(--action-fg)", pulse: true }
     : isReady
-    ? {
-        label: "완료 · 대기 중",
-        bg: "var(--ready-soft)",
-        border: "var(--ready-border)",
-        fg: "var(--ready-fg)",
-        pulse: false,
-      }
+    ? { label: "완료 · 대기 중", bg: "var(--ready-soft)", border: "var(--ready-border)", fg: "var(--ready-fg)", pulse: false }
     : isRunning
-    ? {
-        label: "작업 중",
-        bg: "var(--run-soft)",
-        border: "var(--run-border)",
-        fg: "var(--run-fg)",
-        pulse: true,
-      }
-    : {
-        label: "대기 (Standby)",
-        bg: "var(--pill-bg)",
-        border: "var(--pill-border)",
-        fg: "var(--text-muted)",
-        pulse: false,
-      };
+    ? { label: "작업 중", bg: "var(--run-soft)", border: "var(--run-border)", fg: "var(--run-fg)", pulse: true }
+    : { label: "대기 (Standby)", bg: "var(--pill-bg)", border: "var(--pill-border)", fg: "var(--text-muted)", pulse: false };
 
   const handleLaunchDefaultAi = async (withSplitShell: boolean) => {
     if (busyAction) return;
@@ -341,7 +313,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
           cwd: worktree.path,
           branch: worktree.branch,
           argv,
-          name: `${project.name}-${worktree.branch || "main"}`,
+          name: `${project.name}-${display.sessionNameBranch}`,
           autonomous: true,
         });
         useAppStore.getState().recordLastAgent(normPath, argv);
@@ -372,7 +344,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
               cwd: worktree.path,
               branch: worktree.branch,
               argv: [],
-              name: `${project.name}-${worktree.branch || "main"}-sh`,
+              name: `${project.name}-${display.sessionNameBranch}-sh`,
             });
             if (shellAddr) {
               useUiStore
@@ -431,7 +403,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
         cwd: worktree.path,
         branch: worktree.branch,
         argv: [],
-        name: `${project.name}-${worktree.branch || "main"}-sh`,
+        name: `${project.name}-${display.sessionNameBranch}-sh`,
       });
       if (shellAddr) {
         openSessionInTerminal(cardKey, shellAddr);
@@ -506,13 +478,13 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
             >
               {titleText}
             </h1>
-            {displayName && displayName !== branchText && (
+            {display.branchSubtitle && display.branchSubtitle !== titleText && (
               <div
                 className="inline-flex items-center gap-1.5 text-xs font-mono-code"
-                style={{ color: "var(--text-muted)" }}
+                style={{ color: display.isUnexpectedDetached ? "var(--warn-fg)" : "var(--text-muted)" }}
               >
                 <GitBranch className="w-3.5 h-3.5" />
-                <span>{branchText}</span>
+                <span>{display.branchSubtitle}</span>
               </div>
             )}
           </div>
@@ -673,6 +645,10 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
                   worktreePath: worktree.path,
                   branch: worktree.branch,
                   isMain: worktree.is_main,
+                  isDetached: worktree.is_detached,
+                  headSha: worktree.head,
+                  rebaseBranch: worktree.rebase_branch ?? null,
+                  sessionBranchHint,
                 })
               }
               title="이름 / 메모 수정"
@@ -700,6 +676,17 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
             </button>
           </div>
         </div>
+
+        {(display.isUnexpectedDetached || display.isRebasing) && (
+          <DetachedWorktreeBanner
+            project={project}
+            worktree={worktree}
+            sessionBranchHint={sessionBranchHint}
+            primarySessionAddress={isLive && primary ? primary.address : null}
+            cardKey={cardKey}
+            onOpenTerminal={openSessionInTerminal}
+          />
+        )}
 
         {/* 3. Merged Cleanup Banner (only when merged & removable) */}
         {worktree.is_merged && !worktree.is_main && (

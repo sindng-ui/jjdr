@@ -71,6 +71,11 @@ export interface EditWorktreeTarget {
   worktreePath: string;
   branch: string;
   isMain: boolean;
+  isDetached?: boolean;
+  headSha?: string;
+  rebaseBranch?: string | null;
+  sessionBranchHint?: string | null;
+  focusBranchRecovery?: boolean;
 }
 
 export interface WorktreeContextMenuTarget {

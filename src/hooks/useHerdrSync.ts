@@ -31,6 +31,7 @@ import {
 import { listenWorktreeBatchTeardownResult } from "../services/tauriMaintenanceBridge";
 import {
   getWorktreeMeta,
+  listenTeamWorktreeMetaUpdated,
   listenTeamWorktreeRemoved,
 } from "../services/tauriTeamBridge";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
@@ -446,7 +447,7 @@ export function useHerdrSync() {
 
     void bootstrap();
 
-    // Periodic lightweight Git worktree refresh (45s) in Rust background worker;
+    // Periodic lightweight Git worktree + in-memory meta refresh (45s) in Rust background worker;
     // skips Zustand state updates when nothing changed to avoid unnecessary re-renders.
     const gitTimer = setInterval(() => {
       if (
@@ -457,19 +458,7 @@ export function useHerdrSync() {
       ) {
         return;
       }
-      worktreeRefreshInFlightRef.current = true;
-      lastWorktreesRefreshAtRef.current = Date.now();
-      void listAllWorktrees()
-        .then((rawMap) => {
-          if (!active) return;
-          const map = filterRecentlyRemovedWorktrees(rawMap);
-          const sig = JSON.stringify(map);
-          if (sig === lastWorktreesJsonRef.current) return;
-          lastWorktreesJsonRef.current = sig;
-          useAppStore.getState().setWorktreesByProject(map);
-        })
-        .catch(() => {})
-        .finally(drainPendingWorktreeRefresh);
+      refreshWorktreesAndMeta(false);
     }, 45_000);
 
     return () => {
@@ -494,6 +483,7 @@ export function useHerdrSync() {
     let unlistenJobs: (() => void) | null = null;
     let unlistenDirty: (() => void) | null = null;
     let unlistenWtRemoved: (() => void) | null = null;
+    let unlistenWtMeta: (() => void) | null = null;
     const removalTimers = new Set<ReturnType<typeof setTimeout>>();
 
     void listenTeamStateChanged((snapshot) => {
@@ -585,6 +575,17 @@ export function useHerdrSync() {
       else fn();
     });
 
+    // Zero-git immediate worktree_meta sync when backend creates/cleans auto-review metadata
+    void listenTeamWorktreeMetaUpdated((ev) => {
+      if (!active || !ev?.worktree_path) return;
+      const app = useAppStore.getState();
+      if (ev.meta) app.mergeWorktreeMeta({ [ev.worktree_path]: ev.meta });
+      else app.setWorktreeMeta(ev.worktree_path, null);
+    }).then((fn) => {
+      if (active) unlistenWtMeta = fn;
+      else fn();
+    });
+
     return () => {
       active = false;
       if (teamDirtyTimer !== null) clearTimeout(teamDirtyTimer);
@@ -596,6 +597,7 @@ export function useHerdrSync() {
       if (unlistenJobs) unlistenJobs();
       if (unlistenDirty) unlistenDirty();
       if (unlistenWtRemoved) unlistenWtRemoved();
+      if (unlistenWtMeta) unlistenWtMeta();
     };
   }, []);
 

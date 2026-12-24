@@ -80,6 +80,7 @@ function worktreeEqual(a: WorktreeInfo | null, b: WorktreeInfo | null): boolean 
     a.is_bare === b.is_bare &&
     a.is_detached === b.is_detached &&
     a.is_merged === b.is_merged &&
+    (a.rebase_branch ?? null) === (b.rebase_branch ?? null) &&
     a.dirty_count === b.dirty_count &&
     a.added_lines === b.added_lines &&
     a.deleted_lines === b.deleted_lines &&

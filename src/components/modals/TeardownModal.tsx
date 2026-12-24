@@ -8,6 +8,7 @@ import {
 } from "../../services/tauriBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { cleanupUiForRemovedWorktrees } from "../../utils/teardownUiCleanup";
+import { extractWorktreeFolderSlug } from "../../utils/worktreeDisplay";
 
 export const TeardownModal = React.memo(function TeardownModal() {
   const target = useUiStore((s) => s.teardownTarget);
@@ -19,12 +20,18 @@ export const TeardownModal = React.memo(function TeardownModal() {
 
   useEffect(() => {
     if (target) {
-      setDeleteBranch(target.isMerged);
+      setDeleteBranch(Boolean(target.branch) && target.isMerged);
       setForce(false);
     }
   }, [target]);
 
   if (!target) return null;
+
+  const hasBranch = Boolean(target.branch?.trim());
+  const branchDisplay =
+    target.branch?.trim() ||
+    extractWorktreeFolderSlug(target.worktreePath) ||
+    "(detached)";
 
   const handleConfirm = () => {
     const snap = target;
@@ -42,7 +49,7 @@ export const TeardownModal = React.memo(function TeardownModal() {
     // 2. Optimistically animate exit (260ms shrink-collapse) or remove immediately in low-power mode
     const lowPower = useAppStore.getState().settings.low_power_animations ?? false;
     setTarget(null);
-    showToast(`'${snap.branch}' 백그라운드에서 삭제 중...`, "info", 2800);
+    showToast(`'${branchDisplay}' 백그라운드에서 삭제 중...`, "info", 2800);
     if (lowPower) {
       useAppStore.getState().markWorktreeRemoving(snap.projectId, normWt);
     } else {
@@ -58,9 +65,9 @@ export const TeardownModal = React.memo(function TeardownModal() {
     void teardownWorktree({
       project_id: snap.projectId,
       worktree_path: snap.worktreePath,
-      branch_name: snap.branch,
+      branch_name: snap.branch || undefined,
       force,
-      delete_branch: deleteBranch,
+      delete_branch: hasBranch && deleteBranch,
       terminal_addresses: allTerminals,
     }).catch(async (err) => {
       const latest = await listProjectWorktrees(snap.projectId).catch(() => null);
@@ -69,7 +76,7 @@ export const TeardownModal = React.memo(function TeardownModal() {
         .finishWorktreeRemoving(snap.projectId, normWt, latest);
       useUiStore
         .getState()
-        .showToast(`Worktree 삭제 시작 실패 (${snap.branch}): ${String(err)}`, "error", 6000);
+        .showToast(`Worktree 삭제 시작 실패 (${branchDisplay}): ${String(err)}`, "error", 6000);
     });
   };
 
@@ -107,7 +114,14 @@ export const TeardownModal = React.memo(function TeardownModal() {
             className="font-mono-code"
             style={{ color: "var(--text-primary)" }}
           >
-            Branch: <span className="font-bold">{target.branch}</span>
+            Branch:{" "}
+            <span className="font-bold">
+              {hasBranch
+                ? target.branch
+                : branchDisplay === "(detached)"
+                ? "(detached)"
+                : `${branchDisplay} (detached)`}
+            </span>
           </div>
           <div
             className="text-[11px] font-mono-code break-all"
@@ -133,18 +147,20 @@ export const TeardownModal = React.memo(function TeardownModal() {
             </div>
           )}
 
-          <label
-            className="flex items-center gap-2 cursor-pointer"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <input
-              type="checkbox"
-              checked={deleteBranch}
-              onChange={(e) => setDeleteBranch(e.target.checked)}
-            />
-            Also delete local Git branch (
-            {target.isMerged ? "already merged" : "unmerged"})
-          </label>
+          {hasBranch && (
+            <label
+              className="flex items-center gap-2 cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <input
+                type="checkbox"
+                checked={deleteBranch}
+                onChange={(e) => setDeleteBranch(e.target.checked)}
+              />
+              Also delete local Git branch (
+              {target.isMerged ? "already merged" : "unmerged"})
+            </label>
+          )}
 
           {target.dirtyCount > 0 && (
             <label

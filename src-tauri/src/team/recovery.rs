@@ -97,7 +97,7 @@ impl AutoReviewOrchestrator {
                         }
                     }
                     if res.is_ok() {
-                        self.save_worktree_meta(normalize_path(stale_wt), None).await;
+                        self.save_worktree_meta(app, normalize_path(stale_wt), None).await;
                     }
                 }
                 continue;
@@ -377,7 +377,7 @@ impl AutoReviewOrchestrator {
                 remove_worktree(&repo_path, &stale_wt, None, true, false).await
             };
             if res.is_ok() {
-                self.save_worktree_meta(normalize_path(&stale_wt), None).await;
+                self.save_worktree_meta(app, normalize_path(&stale_wt), None).await;
                 if let Ok(mut g) = self.jobs.lock() {
                     if let Some(mut updated) = g.find(&req_id).cloned() {
                         if updated.phase == AutoReviewJobPhase::CleaningUp {
@@ -453,7 +453,7 @@ impl AutoReviewOrchestrator {
                         .await
                         .is_ok()
                     {
-                        self.save_worktree_meta(norm, None).await;
+                        self.save_worktree_meta(app, norm, None).await;
                         let _ = app.emit_to(
                             "main",
                             "jjdr:team-worktree-removed",

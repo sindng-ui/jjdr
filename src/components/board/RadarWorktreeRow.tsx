@@ -30,10 +30,10 @@ import {
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
 import {
-  extractAutoReviewPrNumberFromPath,
   resolveAutoReviewRowStatus,
   type AutoReviewRowStatus,
 } from "../../utils/radarAutoReview";
+import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
 import {
   resolveWorktreePrBadge,
   selectWorktreeMatchedOpenPr,
@@ -221,23 +221,18 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     session && isLive && isPermissionApprovalPending(session.terminal)
   );
 
-  const displayName = cardMeta?.display_name?.trim() || "";
-  const parsedAutoPrNum =
-    showProjectBadge && !displayName && !worktree.branch
-      ? extractAutoReviewPrNumberFromPath(worktree.path)
-      : null;
-  const branchText = worktree.branch || "(detached)";
-  const titleText =
-    displayName ||
-    (showProjectBadge && !worktree.branch
-      ? autoReviewJob
-        ? `PR #${autoReviewJob.pr_number}${
-            autoReviewJob.pr_title ? ` · ${autoReviewJob.pr_title}` : ""
-          }`
-        : parsedAutoPrNum
-        ? `PR #${parsedAutoPrNum} (임시 리뷰)`
-        : "(detached)"
-      : branchText);
+  const sessionBranchHint =
+    attachTarget?.terminal.labels["jjdr.branch"] ??
+    session?.terminal.labels["jjdr.branch"] ??
+    null;
+  const display = resolveWorktreeDisplay({
+    worktree,
+    displayName: cardMeta?.display_name,
+    isAutoReview: showProjectBadge,
+    autoReviewJob,
+    sessionBranchHint,
+  });
+  const titleText = display.titleText;
   const prBadge = resolveWorktreePrBadge({
     isMain: worktree.is_main,
     worktreePath: worktree.path,
@@ -307,7 +302,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         cwd: worktree.path,
         branch: worktree.branch,
         argv,
-        name: `${project.name}-${worktree.branch || "main"}`,
+        name: `${project.name}-${display.sessionNameBranch}`,
         autonomous: true,
       });
       useAppStore.getState().recordLastAgent(normWtPath, argv);
@@ -618,9 +613,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
 
           <span
             className="text-[14px] font-bold tracking-tight truncate"
-            title={
-              displayName ? `${displayName} (${branchText})` : branchText
-            }
+            title={display.tooltipText}
             style={{
               color:
                 isStandby && !isSelected
@@ -630,6 +623,54 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           >
             {titleText}
           </span>
+
+          {display.isRebasing && (
+            <span
+              className="px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-bold shrink-0"
+              style={{
+                background: "var(--run-soft)",
+                border: "1px solid var(--run-border)",
+                color: "var(--run-fg)",
+              }}
+              title={`Git Rebase 진행 중 (${worktree.rebase_branch})`}
+            >
+              rebase
+            </span>
+          )}
+
+          {display.isUnexpectedDetached && (
+            <button
+              type="button"
+              data-no-drag="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                useUiStore.getState().setEditWorktreeTarget({
+                  projectId: project.id,
+                  worktreePath: worktree.path,
+                  branch: worktree.branch,
+                  isMain: worktree.is_main,
+                  isDetached: worktree.is_detached,
+                  headSha: worktree.head,
+                  rebaseBranch: worktree.rebase_branch ?? null,
+                  sessionBranchHint,
+                  focusBranchRecovery: true,
+                });
+              }}
+              className="px-1.5 py-0.2 rounded-full text-[10px] font-bold shrink-0 cursor-pointer transition-opacity hover:opacity-85"
+              style={{
+                background: "var(--warn-soft)",
+                border: "1px solid var(--warn-border)",
+                color: "var(--warn-fg)",
+              }}
+              title={`HEAD가 브랜치에서 분리되었습니다${
+                display.shortSha ? ` (@${display.shortSha})` : ""
+              } — 클릭하여 브랜치 복구/생성`}
+            >
+              HEAD 분리
+            </button>
+          )}
 
           {isRecentlyAdded && (
             <span

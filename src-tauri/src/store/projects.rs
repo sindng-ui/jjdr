@@ -435,9 +435,14 @@ impl PersistenceStore {
 
     pub async fn save_ui_state(&self, client: &Arc<HerdrClient>, state: PersistedUiState) {
         let _save_guard = self.ui_save_lock.lock().await;
-        *self.ui_state.write().await = state.clone();
-        write_local_json_async(&self.local_dir.join("ui_state.json"), &state).await;
-        self.doc_set_cached(client, DOC_UI_STATE_KEY, json!(state))
+        let merged = {
+            let mut guard = self.ui_state.write().await;
+            let next = merge_ui_state_preserving_auto_review_meta(&guard, state);
+            *guard = next.clone();
+            next
+        };
+        write_local_json_async(&self.local_dir.join("ui_state.json"), &merged).await;
+        self.doc_set_cached(client, DOC_UI_STATE_KEY, json!(merged))
             .await;
     }
 
@@ -575,6 +580,25 @@ async fn write_local_json_async<T: Serialize>(path: &PathBuf, value: &T) {
     }
 }
 
+/// Preserve backend-owned ephemeral auto-review `worktree_meta` entries when a debounced
+/// frontend `save_ui_state` snapshot arrives before the frontend has synced the new metadata.
+/// Regular dev worktree edits/deletions and explicit user edits on auto-review cards still win.
+pub fn merge_ui_state_preserving_auto_review_meta(
+    prev: &PersistedUiState,
+    mut incoming: PersistedUiState,
+) -> PersistedUiState {
+    for (norm_wt, prev_meta) in &prev.worktree_meta {
+        if crate::git::pr_worktree::is_auto_review_worktree_dir(norm_wt)
+            && !incoming.worktree_meta.contains_key(norm_wt)
+        {
+            incoming
+                .worktree_meta
+                .insert(norm_wt.clone(), prev_meta.clone());
+        }
+    }
+    incoming
+}
+
 pub fn apply_project_order(
     projects: Vec<ProjectConfig>,
     ordered_ids: &[String],
@@ -688,5 +712,67 @@ mod tests {
             serde_json::from_str(r#"{"pr_badge_hidden":true}"#).unwrap();
         assert_eq!(hidden.pr_badge_hidden, Some(true));
         assert_eq!(hidden.pr_number, None);
+    }
+
+    #[test]
+    fn save_ui_state_preserves_backend_auto_review_meta_when_missing_from_fe() {
+        let auto_key = "k:/repo/jjdr-rev-pr42-abc123".to_string();
+        let dev_key = "k:/repo/jjdr-wt-feat-login".to_string();
+        let mut prev = PersistedUiState::default();
+        prev.worktree_meta.insert(
+            auto_key.clone(),
+            WorktreeCardMeta {
+                display_name: Some("PR #42 · Fix auth".into()),
+                note: Some("Auto-Review · by @alice".into()),
+                mission_kind: Some("review".into()),
+                pr_number: Some(42),
+                pr_url: Some("https://github.com/org/repo/pull/42".into()),
+                pr_badge_hidden: None,
+            },
+        );
+        prev.worktree_meta.insert(
+            dev_key.clone(),
+            WorktreeCardMeta {
+                display_name: Some("Old dev label".into()),
+                note: None,
+                mission_kind: None,
+                pr_number: None,
+                pr_url: None,
+                pr_badge_hidden: None,
+            },
+        );
+
+        // Case 1: Stale FE snapshot missing both keys preserves auto-review meta, honors dev delete
+        let merged = merge_ui_state_preserving_auto_review_meta(&prev, PersistedUiState::default());
+        assert_eq!(
+            merged
+                .worktree_meta
+                .get(&auto_key)
+                .and_then(|m| m.display_name.as_deref()),
+            Some("PR #42 · Fix auth")
+        );
+        assert!(!merged.worktree_meta.contains_key(&dev_key));
+
+        // Case 2: Explicit FE edit on auto-review key takes precedence
+        let mut fe_edited = PersistedUiState::default();
+        fe_edited.worktree_meta.insert(
+            auto_key.clone(),
+            WorktreeCardMeta {
+                display_name: Some("Custom PR #42".into()),
+                note: None,
+                mission_kind: Some("review".into()),
+                pr_number: Some(42),
+                pr_url: None,
+                pr_badge_hidden: None,
+            },
+        );
+        let merged2 = merge_ui_state_preserving_auto_review_meta(&prev, fe_edited);
+        assert_eq!(
+            merged2
+                .worktree_meta
+                .get(&auto_key)
+                .and_then(|m| m.display_name.as_deref()),
+            Some("Custom PR #42")
+        );
     }
 }

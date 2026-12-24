@@ -9,8 +9,9 @@ use tokio::task::JoinSet;
 use crate::commands::terminals::{call_terminal_run_safe, normalize_agent_argv};
 use crate::git::bootstrap::{run_bootstrap, BootstrapResult};
 use crate::git::worktree::{
-    create_worktree, get_worktree_diff, list_worktrees_with_status, normalize_path,
-    remove_worktree, rename_worktree_branch as rename_branch_impl, DiffDetail, WorktreeInfo,
+    attach_worktree_branch as attach_branch_impl, create_worktree, get_worktree_diff,
+    list_worktrees_with_status, normalize_path, remove_worktree,
+    rename_worktree_branch as rename_branch_impl, DiffDetail, WorktreeInfo,
 };
 use crate::AppState;
 
@@ -78,6 +79,14 @@ pub struct RenameBranchInput {
     pub project_id: String,
     pub old_branch: String,
     pub new_branch: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AttachWorktreeBranchInput {
+    pub project_id: String,
+    pub worktree_path: String,
+    pub branch_name: String,
+    pub create_new: bool,
 }
 
 #[tauri::command]
@@ -536,6 +545,25 @@ pub async fn rename_worktree_branch(
         .find(|p| p.id == input.project_id)
         .ok_or_else(|| "Project not found".to_string())?;
     rename_branch_impl(&proj.repo_path, &input.old_branch, &input.new_branch).await
+}
+
+#[tauri::command]
+pub async fn attach_worktree_branch(
+    state: State<'_, AppState>,
+    input: AttachWorktreeBranchInput,
+) -> Result<String, String> {
+    let projects = state.store.list_projects().await;
+    let proj = projects
+        .into_iter()
+        .find(|p| p.id == input.project_id)
+        .ok_or_else(|| "Project not found".to_string())?;
+    attach_branch_impl(
+        &proj.repo_path,
+        &input.worktree_path,
+        &input.branch_name,
+        input.create_new,
+    )
+    .await
 }
 
 #[tauri::command]

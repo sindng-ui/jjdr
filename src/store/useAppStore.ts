@@ -802,13 +802,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setWorktreeMeta: (normWorktreePath, meta) =>
     set((state) => {
-      const next = { ...state.worktreeMeta };
       const normalized = normalizeWorktreeMetaEntry(meta);
       if (!normalized) {
+        if (!(normWorktreePath in state.worktreeMeta)) return state;
+        const next = { ...state.worktreeMeta };
         delete next[normWorktreePath];
-      } else {
-        next[normWorktreePath] = normalized;
+        return { worktreeMeta: next };
       }
+      if (isSameWorktreeMetaEntry(state.worktreeMeta[normWorktreePath], normalized)) {
+        return state;
+      }
+      const next = { ...state.worktreeMeta, [normWorktreePath]: normalized };
       return { worktreeMeta: capRecordEntries(next, 400) };
     }),
 

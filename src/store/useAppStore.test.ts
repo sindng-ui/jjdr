@@ -130,6 +130,13 @@ describe("useAppStore pruning and bounded maps", () => {
     // Mutating a field updates worktreeMeta cleanly
     afterBatch.mergeWorktreeMeta({ "k:/repo/wt-1": { display_name: "Beta" } });
     expect(useAppStore.getState().worktreeMeta["k:/repo/wt-1"]?.display_name).toBe("Beta");
+
+    // No-op setWorktreeMeta (deleting absent key or setting identical entry) preserves reference
+    const beforeSetMeta = useAppStore.getState().worktreeMeta;
+    useAppStore.getState().setWorktreeMeta("k:/repo/not-present", null);
+    expect(useAppStore.getState().worktreeMeta).toBe(beforeSetMeta);
+    useAppStore.getState().setWorktreeMeta("k:/repo/wt-1", { display_name: "Beta" });
+    expect(useAppStore.getState().worktreeMeta).toBe(beforeSetMeta);
   });
 
   it("survives 500 churn cycles with bounded ackTurns, ackedSnapshots, and autoMissionByWorktree", () => {

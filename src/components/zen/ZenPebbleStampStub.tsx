@@ -129,7 +129,7 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0 || activeRef.current) return;
+    if (tearActive || e.button !== 0 || activeRef.current) return;
     stopPressAnim();
     activeRef.current = true;
     triggeredRef.current = false;
@@ -294,6 +294,7 @@ export const ZenPebbleStampStub = React.memo(function ZenPebbleStampStub({
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
+            if (tearActive) return;
             triggerRotaryPunch();
             onTrigger();
           }

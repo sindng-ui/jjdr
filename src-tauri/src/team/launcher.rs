@@ -186,7 +186,7 @@ impl AutoReviewOrchestrator {
                 pr_url: Some(job.pr_url.clone()),
                 pr_badge_hidden: None,
             };
-            self.save_worktree_meta(norm_wt.clone(), Some(meta)).await;
+            self.save_worktree_meta(app, norm_wt.clone(), Some(meta)).await;
         }
 
         let req_payload = ReviewRequestPayload {
@@ -780,7 +780,7 @@ impl AutoReviewOrchestrator {
             pr_url: Some(job.pr_url.clone()),
             pr_badge_hidden: None,
         };
-        self.save_worktree_meta(norm_wt, Some(meta)).await;
+        self.save_worktree_meta(app, norm_wt, Some(meta)).await;
         self.emit_jobs(app);
         Ok((wt, is_git_checkout, sparse_excluded))
     }

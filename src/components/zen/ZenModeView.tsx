@@ -88,7 +88,7 @@ export function computeDispatchLanesSig(
         )
         .join(",");
       parts.push(
-        `${cell.worktree.path}|${cell.worktree.branch}|${cell.worktree.is_main ? 1 : 0}|${cell.worktree.is_merged ? 1 : 0}|${cell.worktree.dirty_count}|${cell.topBucket}|${sPart}`
+        `${cell.worktree.path}|${cell.worktree.branch}|${cell.worktree.is_main ? 1 : 0}|${cell.worktree.is_detached ? 1 : 0}|${cell.worktree.rebase_branch ?? ""}|${cell.worktree.is_merged ? 1 : 0}|${cell.worktree.dirty_count}|${cell.topBucket}|${sPart}`
       );
     }
   }
@@ -273,6 +273,10 @@ export const ZenModeView = React.memo(function ZenModeView() {
         worktreePath: session.worktree?.path ?? session.worktreePath,
         branch: session.worktree?.branch ?? session.branch ?? "",
         isMain: session.worktree?.is_main ?? false,
+        isDetached: session.worktree?.is_detached ?? false,
+        headSha: session.worktree?.head,
+        rebaseBranch: session.worktree?.rebase_branch ?? null,
+        sessionBranchHint: session.terminal.labels["jjdr.branch"] ?? null,
       });
     },
     [setEditWorktreeTarget]
@@ -810,8 +814,8 @@ export const ZenModeView = React.memo(function ZenModeView() {
               thumpActive={thumpActive}
               stubTearActive={stubTearActive}
               stampPulseNonce={stampPulseNonce}
-              onPrimaryAction={handlePrimaryAction}
-              onSkip={handleManualNext}
+              onPrimaryAction={invokePrimaryAction}
+              onSkip={invokeManualNext}
               onOpenDiff={
                 displayCard.projectId && displayCard.worktree
                   ? handleOpenHeroDiff
