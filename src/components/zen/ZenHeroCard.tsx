@@ -33,10 +33,6 @@ import { ZenPebbleStampStub } from "./ZenPebbleStampStub";
 const INK_SPARK_VECTORS: ReadonlyArray<readonly [number, number]> = [
   [-58, -32],
   [58, -28],
-  [-70, 12],
-  [68, 16],
-  [-28, -46],
-  [30, 44],
   [-48, 36],
   [46, -42],
 ];
@@ -405,10 +401,10 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
               className="zen-pebble-stamp-mark absolute left-1/2 top-1/2 px-7 py-2.5 rounded-full font-mono-code font-black text-2xl sm:text-3xl tracking-[0.2em] whitespace-nowrap"
               style={{
                 color: "#fb4d67",
-                border: "3.5px solid #fb4d67",
+                border: "3px solid #fb4d67",
+                outline: "2px solid #fb4d67",
+                outlineOffset: "-6px",
                 background: "var(--modal-bg)",
-                boxShadow:
-                  "inset 0 0 0 2.5px var(--modal-bg), inset 0 0 0 4.5px #fb4d67",
               }}
             >
               ✓ {stampLabel}
