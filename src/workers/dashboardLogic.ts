@@ -12,7 +12,7 @@ import type {
   WorktreeCardMeta,
   WorktreeInfo,
 } from "../types/domain";
-import { extractLiveActivityDigest } from "../utils/liveDigest";
+import { extractLiveActivityDetail } from "../utils/liveDigest";
 
 export interface DashboardComputeInput {
   terminals: TerminalInfo[];
@@ -527,6 +527,7 @@ export function computeDashboard(
     // Prefer more recently updated sessions within the same bucket without modulo wrap-around
     priorityScore += Math.min(9_999, Math.floor(elapsedMs / 1000));
 
+    const liveActivity = extractLiveActivityDetail(previewLines, t.status?.msg);
     const session: EnrichedSession = {
       address: t.address,
       terminal: t,
@@ -543,7 +544,8 @@ export function computeDashboard(
       branch,
       worktree,
       previewLines,
-      liveDigest: extractLiveActivityDigest(previewLines, t.status?.msg),
+      liveDigest: liveActivity.digest,
+      liveDigestStage: liveActivity.stage,
       queuedCount: queuedPrompts[t.address]?.length ?? 0,
       agentLabel,
       elapsedMs,

@@ -1,0 +1,35 @@
+# Flow 개발 모드 마스터 지침 · 자동 가드레일 · 회귀 테스트 & Phase 2 확장 검증 결과 (2026-12-25)
+
+## 1. 검증 일시 및 환경
+- 일시: 2026-12-25
+- 대상 레포: `k:\Antigravity_Projects\gitbase\jjdr`
+
+## 2. 실행된 자동 검증 게이트 (6종 ALL PASS)
+1. **`npm run check:flow`** — **PASS**
+   - Frontend Vitest (5 files / 30 passed):
+     - `src/utils/flowMachine.test.ts` (4)
+     - `src/utils/flowViewState.test.ts` (9)
+     - `src/utils/flowWorkspace.test.ts` (6)
+     - `src/store/useFlowStore.test.ts` (2)
+     - `src/utils/__tests__/flowHardening.test.ts` (9)
+   - Backend Cargo `flow::` (16 passed):
+     - `flow::tests` (6), `flow::prompts::tests` (4), `flow::storage::tests` (2), `flow::regression_tests` (4)
+2. **`npm run build` (`tsc && vite build`)** — **PASS** (3,533 modules transformed)
+3. **`npm run test` (전체 Vitest 스위트)** — **PASS** (96 files / 522 tests passed)
+4. **`npm run check:perf` (성능·아키텍처 계약)** — **PASS** (6 files / 49 tests passed)
+   - Zero-Blur, `src/components/flow` & `src/hooks` O(1) 구독 격리, `.jjdr-flow-beam` 절전, 전 파일 900줄 이하 (`FlowLeftPaneShell.tsx` 862줄, `src-tauri/src/flow/mod.rs` 819줄)
+5. **`npm run check:map` (`APP_MAP` 무결성·커버리지·용량)** — **PASS**
+   - `APP_MAP.md`: 85 lines / 11.6 KB (<= 12 KB 상한)
+   - `docs/app_map/flow.md`: 53 lines / 10.9 KB (<= 30 KB / 150줄 상한)
+   - Mapped entries: 496 (누락·유령·중복·깨진 링크 0건)
+6. **`cargo test --manifest-path src-tauri/Cargo.toml` (전체 Rust 백엔드)** — **PASS** (387 passed, 0 failed)
+
+## 3. 주요 반영 산출물
+- 영구 마스터 문서: `docs/FLOW_DEVELOPMENT_MODE_SPEC.md` (`F1`~`F9` 시나리오, `F-INV-01`~`F-INV-16`, Pitfalls 8선, 1:1 테스트 매핑, Phase 2+ 확장 규칙)
+- 자동 숙지 가드레일: `important/flow_guardrails.md` (새 대화/날짜 변경 시 자동 숙지 + 영구 동기화 의무)
+- 스킬·문서·맵 연계: `.agents/skills/final-check/SKILL.md`, `APP_MAP.md`, `docs/app_map/flow.md`, `important/ui_scenarios_guidelines.md`, `docs/UI_SCENARIOS.md`, `docs/TEST_COVERAGE_MATRIX.md`
+- 4대 추가 확장 구현:
+  - A. `final-check` 스킬에 `important/flow_guardrails.md` & `npm run check:flow` 자동 포함
+  - B. 중단된 `active` Flow 자동 감지(`isFlowStageInterrupted`) 및 `[▶ 이어서 진행]` 원클릭 복구 (`FlowDecisionHeroCard`, `FlowLeftPaneShell`)
+  - C. `Alt+W` `pr_fix` 인-패인 PR 리뷰 루프(`FlowPrReviewPanel.tsx` — O(1) 리뷰어 배지, 코멘트 AI 반영 & `04-pr-log.md` 누적, 원클릭 `Re-req` + 15초 `[강제 재요청]`)
+  - D. 작업 성격별 Flow 프리셋(`FlowPresetId`: `Full 6단계` / `Hotfix 경량` / `문서·리팩토링`, `#[serde(default)]` 하위 호환, `FlowPlanGoalCard` 선택기 + `FlowStepperHeader` 뱃지 + Rust/FE 프롬프트·게이트 분기)

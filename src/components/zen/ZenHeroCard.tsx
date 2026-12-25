@@ -28,6 +28,7 @@ import { selectCanonicalWorktreeAuthoredReview } from "../../utils/worktreeRevie
 import { buildZenHeroBriefing, type ZenHeroTone } from "../../utils/zenHeroBriefing";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
+import { FlowZenGateBanner } from "../flow/FlowZenGateBanner";
 import { ZenPebbleStampStub } from "./ZenPebbleStampStub";
 
 const INK_SPARK_VECTORS: ReadonlyArray<readonly [number, number]> = [
@@ -718,6 +719,14 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
                   compact
                 />
               )}
+
+              <FlowZenGateBanner
+                projectId={session.projectId}
+                projectName={session.projectName}
+                worktreePath={session.worktreePath}
+                branch={effectiveBranch}
+                sessionAddress={session.address}
+              />
 
               {session.terminal.state === "live" && (
                 <QuickReplyBar session={session} compact variant="zen_pill" />

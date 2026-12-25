@@ -1,0 +1,85 @@
+import React from "react";
+import { Compass } from "lucide-react";
+import { useFlowStore } from "../../store/useFlowStore";
+import { normalizePath } from "../../workers/dashboardLogic";
+import { resolveFlowChipSummary } from "../../utils/flowMachine";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
+
+interface FlowStageChipProps {
+  projectId: string;
+  projectName: string;
+  worktreePath: string;
+  branch: string;
+  sessionAddress?: string | null;
+  showFullLabel?: boolean;
+  returnToZenInbox?: boolean;
+}
+
+const TONE_STYLE: Record<"action" | "ready" | "run" | "muted", React.CSSProperties> = {
+  action: {
+    background: "var(--action-soft)",
+    border: "1px solid var(--action-border)",
+    color: "var(--action-fg)",
+  },
+  ready: {
+    background: "var(--ready-soft)",
+    border: "1px solid var(--ready-border)",
+    color: "var(--ready-fg)",
+  },
+  run: {
+    background: "var(--accent-soft)",
+    border: "1px solid var(--accent-border)",
+    color: "var(--accent)",
+  },
+  muted: {
+    background: "var(--pill-bg)",
+    border: "1px solid var(--pill-border)",
+    color: "var(--text-secondary)",
+  },
+};
+
+/**
+ * O(1) ultra-slim Flow stage chip for `RadarWorktreeRow` and Zen Working rows.
+ * Returns `null` (0 DOM, 0 re-renders) for Quick (non-Flow) worktrees.
+ */
+export const FlowStageChip = React.memo(function FlowStageChip({
+  projectId,
+  projectName,
+  worktreePath,
+  branch,
+  sessionAddress = null,
+  showFullLabel = false,
+  returnToZenInbox = false,
+}: FlowStageChipProps) {
+  const normWt = normalizePath(worktreePath);
+  const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
+  if (!flow) return null;
+
+  const summary = resolveFlowChipSummary(flow);
+  const style = TONE_STYLE[summary.tone] ?? TONE_STYLE.muted;
+
+  return (
+    <button
+      type="button"
+      data-no-drag="true"
+      onClick={(e) => {
+        e.stopPropagation();
+        openFlowWorkspace({
+          projectId,
+          projectName,
+          worktreePath,
+          branch,
+          address: sessionAddress,
+          stage: flow.current_stage,
+          returnToZenInbox,
+        });
+      }}
+      title={summary.tooltip}
+      style={style}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+    >
+      <Compass className="w-3 h-3 shrink-0" />
+      <span>{showFullLabel ? summary.label : summary.shortLabel}</span>
+    </button>
+  );
+});

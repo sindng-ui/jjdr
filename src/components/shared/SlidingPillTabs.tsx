@@ -9,7 +9,7 @@ export interface SlidingPillOption<T extends string> {
 
 interface SlidingPillTabsProps<T extends string> {
   options: ReadonlyArray<SlidingPillOption<T>>;
-  value: T;
+  value: T | null;
   onChange: (value: T) => void;
   className?: string;
   buttonClassName?: string;
@@ -42,7 +42,14 @@ function SlidingPillTabsInner<T extends string>({
   }>({ left: 0, width: 0, ready: false });
 
   const measure = useCallback(() => {
-    const btn = btnRefs.current[valueRef.current];
+    const cur = valueRef.current;
+    if (cur === null) {
+      setIndicator((prev) =>
+        prev.ready ? { left: 0, width: 0, ready: false } : prev
+      );
+      return;
+    }
+    const btn = btnRefs.current[cur];
     if (!btn) return;
     const nextLeft = btn.offsetLeft;
     const nextWidth = btn.offsetWidth;
@@ -92,7 +99,7 @@ function SlidingPillTabsInner<T extends string>({
         />
       )}
       {options.map((opt) => {
-        const active = opt.value === value;
+        const active = value !== null && opt.value === value;
         return (
           <button
             key={opt.value}

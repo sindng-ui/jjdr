@@ -182,6 +182,34 @@ export function detectPrCreatedSignal(
 
 const RECENT_REVIEWERS_STORAGE_KEY = "jjdr.recent_github_reviewers.v1";
 const FAVORITE_REVIEWERS_STORAGE_KEY = "jjdr.favorite_github_reviewers.v1";
+export const MAX_REVIEWER_PREF_REPOS = 100;
+
+/**
+ * Caps a per-repo reviewer handle map at `maxRepos` entries (LRU by insertion order,
+ * refreshing `touchKey` to the tail and pruning empty lists).
+ */
+export function capRepoReviewerMap(
+  map: Record<string, string[]>,
+  touchKey?: string,
+  maxRepos = MAX_REVIEWER_PREF_REPOS
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const entries = Object.entries(map).filter(
+    ([k, list]) => Boolean(k) && Array.isArray(list) && list.length > 0
+  );
+  if (touchKey) {
+    const idx = entries.findIndex(([k]) => k === touchKey);
+    if (idx >= 0) {
+      const [item] = entries.splice(idx, 1);
+      entries.push(item);
+    }
+  }
+  const start = Math.max(0, entries.length - Math.max(0, maxRepos));
+  for (let i = start; i < entries.length; i += 1) {
+    out[entries[i][0]] = entries[i][1];
+  }
+  return out;
+}
 
 /** Read pinned favorite GitHub reviewer handles for a given normalized repo URL. */
 export function readFavoriteReviewers(repoUrl: string): string[] {
@@ -217,8 +245,13 @@ export function toggleFavoriteReviewer(repoUrl: string, handle: string): string[
     } else {
       next = [...prev, norm].slice(0, 8);
     }
-    map[key] = next;
-    window.localStorage.setItem(FAVORITE_REVIEWERS_STORAGE_KEY, JSON.stringify(map));
+    if (next.length > 0) {
+      map[key] = next;
+    } else {
+      delete map[key];
+    }
+    const capped = capRepoReviewerMap(map, next.length > 0 ? key : undefined);
+    window.localStorage.setItem(FAVORITE_REVIEWERS_STORAGE_KEY, JSON.stringify(capped));
     return next;
   } catch {
     return readFavoriteReviewers(repoUrl);
@@ -256,7 +289,8 @@ export function recordRecentReviewers(repoUrl: string, handles: string[]): void 
       if (next.length >= 8) break;
     }
     map[key] = next;
-    window.localStorage.setItem(RECENT_REVIEWERS_STORAGE_KEY, JSON.stringify(map));
+    const capped = capRepoReviewerMap(map, key);
+    window.localStorage.setItem(RECENT_REVIEWERS_STORAGE_KEY, JSON.stringify(capped));
   } catch {
     // ignore storage errors
   }
@@ -618,4 +652,108 @@ export function extractPrUrlHintFromInput(raw: string): string | null {
     return `https://${trimmed}`;
   }
   return null;
+}
+
+export interface QuickSuggestReviewer {
+  handle: string;
+  source: "favorite" | "recent" | "history";
+}
+
+/**
+ * Extracts the base repository URL (`https://host/owner/repo`) from a PR URL
+ * (`https://host/owner/repo/pull/42`), returning `""` when not a PR URL.
+ */
+export function extractRepoUrlFromPrUrl(prUrl?: string | null): string {
+  const trimmed = (prUrl ?? "").trim();
+  if (!trimmed) return "";
+  const match = trimmed.match(
+    /^(https?:\/\/[^/?#]+\/[^/?#\s]+\/[^/?#\s]+)\/(?:pull|pulls)\/\d+/i
+  );
+  return match ? match[1] : "";
+}
+
+/**
+ * Returns a stable comma-joined key of up to `limit` unique reviewer handles previously
+ * requested on the same repository (newest PR first, excluding `myGithubId`).
+ * Designed for O(1) Zustand primitive equality (`Object.is`) without array churn.
+ */
+export function collectRepoHistoryReviewerHandlesKey(
+  authoredReviews: readonly ReviewRequestWithAssignments[],
+  repoUrl: string,
+  myGithubId?: string | null,
+  limit = 6
+): string {
+  const targetRepo = normalizeRepoKey(repoUrl);
+  if (!targetRepo || authoredReviews.length === 0 || limit <= 0) return "";
+  const me = normalizeGithubHandle(myGithubId);
+  const matching = authoredReviews.filter(
+    (item) => normalizeRepoKey(item.request.repo_url) === targetRepo
+  );
+  if (matching.length === 0) return "";
+  matching.sort(
+    (a, b) => (b.request.created_ms ?? 0) - (a.request.created_ms ?? 0)
+  );
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of matching) {
+    for (const a of item.assignments) {
+      const h = normalizeGithubHandle(a.reviewer_id);
+      if (!h || h === me || seen.has(h)) continue;
+      seen.add(h);
+      out.push(h);
+      if (out.length >= limit) return out.join(",");
+    }
+  }
+  return out.join(",");
+}
+
+/**
+ * Builds up to `maxCount` 1-click quick-suggest reviewers for a newly created PR:
+ * 1) Pinned Favorites (★) for this repo
+ * 2) Recently requested teammates for this repo
+ * 3) Past authored PR history fallback for this repo
+ * Strictly excludes `myGithubId`, `prAuthorId`, and `alreadyAssignedIds`.
+ */
+export function collectQuickSuggestReviewers(opts: {
+  favoriteHandles: readonly string[];
+  recentHandles: readonly string[];
+  historyHandles?: readonly string[];
+  myGithubId?: string | null;
+  prAuthorId?: string | null;
+  alreadyAssignedIds?: readonly string[];
+  maxCount?: number;
+}): QuickSuggestReviewer[] {
+  const maxCount = opts.maxCount ?? 4;
+  if (maxCount <= 0) return [];
+
+  const excluded = new Set<string>();
+  const me = normalizeGithubHandle(opts.myGithubId);
+  const author = normalizeGithubHandle(opts.prAuthorId);
+  if (me) excluded.add(me);
+  if (author) excluded.add(author);
+  for (const id of opts.alreadyAssignedIds ?? []) {
+    const norm = normalizeGithubHandle(id);
+    if (norm) excluded.add(norm);
+  }
+
+  const out: QuickSuggestReviewer[] = [];
+  const pushFrom = (
+    list: readonly string[] | undefined,
+    source: QuickSuggestReviewer["source"]
+  ) => {
+    if (!list) return;
+    for (const raw of list) {
+      if (out.length >= maxCount) return;
+      const handle = normalizeGithubHandle(raw);
+      if (!handle || excluded.has(handle)) continue;
+      excluded.add(handle);
+      out.push({ handle, source });
+    }
+  };
+
+  pushFrom(opts.favoriteHandles, "favorite");
+  pushFrom(opts.recentHandles, "recent");
+  pushFrom(opts.historyHandles, "history");
+  return out;
 }

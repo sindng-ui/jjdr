@@ -34,7 +34,9 @@ import {
   upsertPendingAutoRerequestsMap,
 } from "../utils/autoRerequest";
 import type { UiStoreState, ViewMode } from "./uiStoreTypes";
+import { useFlowStore } from "./useFlowStore";
 import {
+  buildExitDocSplitPatch,
   buildSelectCardAndAttachPatch,
   capRecordEntries,
   clearExitingPathsMap,
@@ -76,7 +78,14 @@ export type {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-export const useUiStore = create<UiStoreState>((set) => ({
+function clearFlowWorkspaceAfterSplitExit(wasDocSplit: boolean): void {
+  if (!wasDocSplit) return;
+  if (useFlowStore.getState().activeFlowWorkspace !== null) {
+    useFlowStore.getState().setActiveFlowWorkspace(null);
+  }
+}
+
+export const useUiStore = create<UiStoreState>((set, get) => ({
   startupReady: false,
   mainInBackground: false,
   companionMode: false,
@@ -153,12 +162,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
   updateModalBusy: false,
   toast: null,
 
-  setViewMode: (viewMode) =>
+  setViewMode: (viewMode) => {
+    const wasDocSplit = get().docTerminalSplitMode;
     set((s) => {
       const focusPatch = transitionBoardFocus(s, viewMode);
-      if (viewMode === "zen" && s.viewMode !== "zen") {
+      const exitSplitPatch = buildExitDocSplitPatch(s);
+      if (viewMode === "zen" && (s.viewMode !== "zen" || s.docTerminalSplitMode)) {
         return {
           ...focusPatch,
+          ...exitSplitPatch,
           viewMode,
           startupReady: true,
           zenModeTab: "inbox",
@@ -172,6 +184,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
       if (viewMode === "reviews") {
         return {
           ...focusPatch,
+          ...exitSplitPatch,
           viewMode,
           startupReady: true,
           zenReviewSettingsOpen:
@@ -184,11 +197,14 @@ export const useUiStore = create<UiStoreState>((set) => ({
       }
       return {
         ...focusPatch,
+        ...exitSplitPatch,
         viewMode,
         startupReady: true,
         zenReviewSettingsOpen: false,
       };
-    }),
+    });
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
   setLeftNavRailOpen: (leftNavRailOpen) => set({ leftNavRailOpen }),
   toggleLeftNavRail: () => set((s) => ({ leftNavRailOpen: !s.leftNavRailOpen })),
   openQuickDispatch: (target) => set({ quickDispatchTarget: target ?? {} }),
@@ -247,7 +263,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
         zenHiredSolo: null,
       };
     }),
-  toggleViewMode: () =>
+  toggleViewMode: () => {
+    const wasDocSplit = get().docTerminalSplitMode;
     set((s) => {
       const next: ViewMode =
         s.viewMode === "radar"
@@ -256,9 +273,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
           ? "zen"
           : "radar";
       const focusPatch = transitionBoardFocus(s, next);
+      const exitSplitPatch = buildExitDocSplitPatch(s);
       if (next === "zen") {
         return {
           ...focusPatch,
+          ...exitSplitPatch,
           viewMode: next,
           zenModeTab: "inbox",
           zenReviewSettingsOpen: false,
@@ -268,8 +287,15 @@ export const useUiStore = create<UiStoreState>((set) => ({
           zenHiringState: null,
         };
       }
-      return { ...focusPatch, viewMode: next, zenReviewSettingsOpen: false };
-    }),
+      return {
+        ...focusPatch,
+        ...exitSplitPatch,
+        viewMode: next,
+        zenReviewSettingsOpen: false,
+      };
+    });
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
   setActiveGroup: (activeGroup) =>
     set((s) => (s.activeGroup === activeGroup ? s : { activeGroup })),
   setSelectedProjectId: (selectedProjectId) =>
@@ -385,38 +411,52 @@ export const useUiStore = create<UiStoreState>((set) => ({
     set((s) => ({ zenPrevNonce: s.zenPrevNonce + 1 })),
   requestZenApprove: () =>
     set((s) => ({ zenApproveNonce: s.zenApproveNonce + 1 })),
-  setZenModeTab: (zenModeTab) =>
-    set({
+  setZenModeTab: (zenModeTab) => {
+    const wasDocSplit = get().docTerminalSplitMode;
+    set((s) => ({
+      ...buildExitDocSplitPatch(s),
       zenModeTab,
       zenReviewSettingsOpen: false,
       zenDispatchStep:
         zenModeTab === "dispatch" ? "browse_worker" : "pick_project",
-    }),
+    }));
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
   setZenReviewSettingsOpen: (zenReviewSettingsOpen) =>
     set({ zenReviewSettingsOpen }),
-  openZenDispatch: (projectId = null) =>
+  openZenDispatch: (projectId = null) => {
+    const wasDocSplit = get().docTerminalSplitMode;
     set((s) => ({
       ...transitionBoardFocus(s, "zen"),
+      ...buildExitDocSplitPatch(s),
       viewMode: "zen",
       zenModeTab: "dispatch",
       zenReviewSettingsOpen: false,
       zenDispatchProjectId: projectId,
       zenDispatchStep: "browse_worker",
       zenHiredSolo: null,
-    })),
-  openZenReviews: () =>
+    }));
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
+  openZenReviews: () => {
+    const wasDocSplit = get().docTerminalSplitMode;
     set((s) => ({
       ...transitionBoardFocus(s, "reviews"),
+      ...buildExitDocSplitPatch(s),
       viewMode: "reviews",
       zenReviewSettingsOpen: false,
       zenHiredSolo: null,
       zenHiringState: null,
       attachedAddress: null,
       terminalDrawerOpen: false,
-    })),
-  openZenReviewSettings: () =>
+    }));
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
+  openZenReviewSettings: () => {
+    const wasDocSplit = get().docTerminalSplitMode;
     set((s) => ({
       ...transitionBoardFocus(s, "reviews"),
+      ...buildExitDocSplitPatch(s),
       viewMode: "reviews",
       zenReviewSettingsOpen: true,
       settingsOpen: false,
@@ -424,7 +464,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenHiringState: null,
       attachedAddress: null,
       terminalDrawerOpen: false,
-    })),
+    }));
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
   setZenDispatchStep: (zenDispatchStep) =>
     set((s) => ({
       zenDispatchStep,
@@ -432,9 +474,11 @@ export const useUiStore = create<UiStoreState>((set) => ({
     })),
   setZenDispatchProjectId: (zenDispatchProjectId) =>
     set({ zenDispatchProjectId }),
-  returnToZenInbox: () =>
+  returnToZenInbox: () => {
+    const wasDocSplit = get().docTerminalSplitMode;
     set((s) => ({
       ...transitionBoardFocus(s, "zen"),
+      ...buildExitDocSplitPatch(s),
       viewMode: "zen",
       zenModeTab: "inbox",
       zenReviewSettingsOpen: false,
@@ -442,7 +486,9 @@ export const useUiStore = create<UiStoreState>((set) => ({
       zenDispatchProjectId: null,
       zenHiredSolo: null,
       zenHiringState: null,
-    })),
+    }));
+    clearFlowWorkspaceAfterSplitExit(wasDocSplit);
+  },
   recordZenAcked: (cardKey, nowMs = Date.now()) =>
     set((s) => ({
       zenRecentAckedAt: capRecordEntries(

@@ -1,6 +1,6 @@
 # JJDR 영속 데이터 스키마 · 상한 · 핵심 상태 머신 (`STATE_AND_PERSISTENCE_SCHEMA.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **목적**: 버전 업그레이드 시 사용자 설정·이력 호환성을 보장하고, FE↔Rust 간 상태 전이 불일치를 예방하기 위한 영속 스키마 및 상태 머신 사전입니다.
 
@@ -40,7 +40,7 @@
 | `localStorage` | `utils/uiZoom.ts` | UI 줌 배율 (`0.75` ~ `1.50`) | 기본 `1.0` | `S1-3` |
 | `localStorage` | `hooks/useResizableModalWidth.ts` | 리사이즈 가능한 모달 너비 | 키별 저장 | `S7-4`, `S7-5` |
 | `localStorage` | `hooks/useReviewCommentNotifier.ts` | 이미 알림 표시한 리뷰 코멘트 ID | 중복 팝업 방지 | `S6-7` |
-| `localStorage` | `utils/teamReviews.ts`, `utils/zenReviews.ts`, `utils/incomingCompletedFilter.ts` | 리뷰 필터·정렬·Completed 묶어보기(`jjdr.incoming_completed_view.v1`)·`My Open PRs` 3순위 그룹 접기 상태(`jjdr.zen_outgoing_groups_collapsed.v1`, 3 boolean 키)·로컬 확인 상태 | 경량 JSON (고정 키) | `S6-1`, `S6-2` |
+| `localStorage` | `utils/teamReviews.ts`, `utils/zenReviews.ts`, `utils/incomingCompletedFilter.ts` | 리뷰 필터·정렬·Completed 묶어보기(`jjdr.incoming_completed_view.v1`)·`My Open PRs` 3순위 그룹 접기 상태(`jjdr.zen_outgoing_groups_collapsed.v1`, 3 boolean 키)·로컬 확인 상태·레포별 즐겨찾기/최근 리뷰어(`jjdr.favorite_github_reviewers.v1`, `jjdr.recent_github_reviewers.v1`) | 경량 JSON (고정 키 · 레포당 최대 **8명** · 최대 **100레포** LRU 상한) | `S6-1`, `S6-2`, `S10-2` |
 | `localStorage` | `utils/outgoingOpenPrs.ts` | `My Open PRs` 전체(Repo별) 보기 정렬(`repoSort`), 수동 Repo 순서(`manualRepoOrder`), 접힌 Repo(`collapsedRepos`) (`jjdr.outgoing_prs_view.v1`) | `manualRepoOrder` 최대 **100건**, `collapsedRepos` 최대 **100건** | `S6-2` |
 | `localStorage` | `utils/zenChillBackdrop.ts`, `zenChillOverview.ts`, `zenSound.ts` | Scenic 씬/무드, 개요 표시 모드, 사운드 볼륨/음소거 | 경량 JSON | `S5-4`, `S5-5` |
 | `localStorage` | `utils/zenQueue.ts` | Zen Inbox 스킵/우선순위 보조 상태 | 경량 JSON | `S5-2` |
@@ -102,3 +102,14 @@ stateDiagram-v2
     LivingPillVisible --> FullMode: "Pill 클릭 (메인 창 포커스)"
     LivingPillVisible --> BackgroundIdle: "답장/닫기 (5분 후 보조 WebView2 파괴)"
 ```
+
+
+---
+
+## Development Flow (AIDLC) 영속화 & 유계 상한 (`S10-1` ~ `S10-4`)
+
+- **Worktree 로컬 격리 저장소**: `<worktree>/.jjdr-flow/{flow.json, prompt-latest.md, 01-plan.md, 02-self-review.md, 03-pr-draft.md, 04-pr-log.md, 05-summary.md}` (6단계 정규 스키마 `plan | build | self_review | pr | code_review | cleanup` · 구 6단계 `pr_fix`/`merge` serde alias 및 5단계 `pr(pr_number!=null)`는 `normalize_legacy_stage_map`으로 무손실 정규화 · `FlowState.review_tracker`: `current_round`/`request_count`/`feedback_count`/`fix_count`/`events`(최대 `50`건 FIFO) `#[serde(default)]` · worktree별 32-stripe 뮤텍스 직렬화, NTFS 안전 `tmp + rename` 백오프 쓰기, 문서당 1MiB 상한, `04-pr-log.md` UTF-8 문자 경계 안전 절삭, `<common-git-dir>/info/exclude` raw-bytes 멱등 등록으로 비-UTF-8 보존 및 Git Clean 유지, `FlowState.preset`: `"full" | "hotfix" | "refactor_docs"` `#[serde(default)]`).
+- **PR 단위 프로젝트 산출물 폴더 (Stage 6 선택 옵션)**: `<repo_path>/docs/pr-archive/<PR-N_slug>/` — Worktree 삭제 후에도 메인 레포에 보존되도록 선택한 `.jjdr-flow/*.md` 문서 + 0-AI 자동 생성 `README.md`를 `canonicalize` 경로 탈출 차단·화이트리스트·1MiB 상한 아래 원자 저장.
+- **영구 아카이브**: `%APPDATA%/jjdr/flow-archive/<project_id>/<YYYY-MM-DD>_<branch>_<ts>_<uuid6>/` — Worktree 단건/일괄 Teardown 직전 또는 Stage 6 마무리 시 자동 스냅샷 저장 (`MAX_FLOW_ARCHIVES_PER_PROJECT = 100`, `MAX_TOTAL_FLOW_ARCHIVES = 400` FIFO 정리, `ARCHIVE_LOCK` 직렬화).
+- **프론트엔드 격리 스토어 (`useFlowStore`) & UI 기본값**: `flowsByWorktree` 최대 `300`건 상한(단조 `updated_ms` 보호 · `review_tracker` 동등성 비교 · `removeFlows` 일괄 프루닝), `zenAutoOpenedStamps` 최대 `200`건 LRU 상한, `useFlowSync` `lastBucketByWt`/`lastPrSyncSigByWt`/`lastReviewTrackSigByWt` 각 `400`건 LRU 상한, Stage 6 마무리 선택지 사용자 기본값 `localStorage["jjdr.flow_cleanup_prefs.v1"]`.
+- **`ProjectConfig` 확장 (`projects.json`)**: `build_policy?: "local" | "ci_only"` (기본 `"local"`), `flow_context_docs?: string[]` (최대 16개 경로), `flow_plan_skill?: string | null`, `flow_review_skill?: string | null`.

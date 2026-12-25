@@ -1,7 +1,7 @@
 {
   "name": "jjdr",
   "private": true,
-  "version": "0.8.18",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "check:perf": "vitest run src/utils/performanceContracts.test.ts src/workers/dashboardIncremental.test.ts src/utils/reconcileDashboard.test.ts src/utils/performanceSettings.test.ts src/store/useAppStore.test.ts src/store/useUiStore.test.ts",
     "check:map": "node scripts/check-app-map.mjs",
     "check:review": "vitest run src/hooks/useReviewCommentNotifier.test.ts src/utils/autoRerequest.test.ts src/utils/autoReviewTimeout.test.ts src/utils/commentFixCopy.test.ts src/utils/incomingCompletedFilter.test.ts src/utils/outgoingOpenPrs.test.ts src/utils/prWorkingStatus.test.ts src/utils/prWorktreeActions.test.ts src/utils/radarAutoReview.test.ts src/utils/reviewDiagnosticsHint.test.ts src/utils/reviewOnlyLayout.test.ts src/utils/teamReviews.test.ts src/utils/teamSettings.test.ts src/utils/worktreePrBadge.test.ts src/utils/worktreeReviewStatus.test.ts src/utils/zenChillOutgoing.test.ts src/utils/zenReviews.test.ts src/utils/__tests__/reviewHardening.test.ts && cargo test --manifest-path src-tauri/Cargo.toml -- team:: git::pr_worktree:: git::repoless_worktree:: git::sparse_checkout:: store::team_settings:: commands::review_window:: commands::team_author_helpers::",
+    "check:flow": "vitest run src/utils/flowMachine.test.ts src/utils/flowViewState.test.ts src/utils/flowWorkspace.test.ts src/utils/flowCleanupSummary.test.ts src/store/useFlowStore.test.ts src/utils/__tests__/flowHardening.test.ts && cargo test --manifest-path src-tauri/Cargo.toml -- flow::",
     "docs:archive": "node scripts/archive-old-plans.mjs",
     "test:update-mock": "node scripts/mock-update-server.mjs",
     "release:notes": "node scripts/generate-release-notes.mjs",

@@ -1,6 +1,6 @@
 # JJDR 전체 UI 시나리오 마스터 명세서 (`UI_SCENARIOS.md`)
 
-> **단일 진실 원천 (SSOT)**: 이 문서는 JJDR 앱의 처음부터 끝까지 모든 사용자 시나리오(**10개 Phase · 37개 시나리오, `S0-1` ~ `S9-3`**)를 정의합니다.
+> **단일 진실 원천 (SSOT)**: 이 문서는 JJDR 앱의 처음부터 끝까지 모든 사용자 시나리오(**11개 Phase · 55개 시나리오, `S0-1` ~ `S10-4`**)를 정의합니다.
 >
 > **필수 유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md) — UI 흐름·뷰·모달·단축키·오버레이가 추가/삭제/수정될 때마다 반드시 이 문서를 동기화하세요.
 >
@@ -19,9 +19,10 @@
 | **Phase 4** | [하이브리드 터미널 드로어 & Split Shell](#phase-4-하이브리드-터미널-드로어--split-shell) | `S4-1` ~ `S4-4` | 4 |
 | **Phase 5** | [Zen(놈팽이) 모드 · Time to Chill · Recap](#phase-5-zen놈팽이-모드--time-to-chill--recap) | `S5-1` ~ `S5-6` | 6 |
 | **Phase 6** | [팀 자동 PR 리뷰 · Track B · 최상위 알림](#phase-6-팀-자동-pr-리뷰--track-b--최상위-알림) | `S6-1` ~ `S6-7` | 7 |
-| **Phase 7** | [팔레트 · 검색 · 내장 뷰어 · 관리 모달 · Settings](#phase-7-팔레트--검색--내장-뷰어--관리-모달--settings) | `S7-1` ~ `S7-7` | 7 |
+| **Phase 7** | [팔레트 · 검색 · 내장 뷰어 · 관리 모달 · Settings](#phase-7-팔레트--검색--내장-뷰어--관리-모달--settings) | `S7-1` ~ `S7-12` | 12 |
 | **Phase 8** | [Companion Rail 모핑 & 30초 드로어 유예](#phase-8-companion-rail-모핑--30초-드로어-유예) | `S8-1` ~ `S8-2` | 2 |
-| **Phase 9** | [백그라운드/모니터 OFF 절전 · Living Pill · 감시 훅](#phase-9-백그라운드모니터-off-절전--living-pill--감시-훅) | `S9-1` ~ `S9-3` | 3 |
+| **Phase 9** | [백그라운드/모니터 OFF 절전 · Living Pill · 감시 훅 · Review-Only](#phase-9-백그라운드모니터-off-절전--living-pill--감시-훅) | `S9-1` ~ `S9-4` | 4 |
+| **Phase 10** | [Development Flow (AIDLC)](#phase-10-development-flow-aidlc-s10-1--s10-4) | `S10-1` ~ `S10-4` | 4 |
 
 ---
 
@@ -63,7 +64,7 @@
 
 ### `S1-3` 좌측 슬림 네비게이션 레일 & 전역 단축키
 - **진입 트리거**: 좌측 48px `LeftNavRail` 클릭 또는 `Ctrl+1`(Radar) / `Ctrl+2`(Queue) / `Ctrl+3`(Zen) / `Ctrl+4`(Reviews) / `Ctrl+M`(토글) / `Ctrl+=/-/0`(UI 줌) / `Ctrl+Shift+Alt+P`(성능 HUD)
-- **핵심 흐름**: 뷰 전환 시 보드 포커스(`savedBoardFocus`) 스냅샷·복원, Companion 모드에서 전체 뷰 단축키 입력 시 자동 Full 확장.
+- **핵심 흐름**: 뷰 전환 시 보드 포커스(`savedBoardFocus`) 스냅샷·복원, Companion 모드에서 전체 뷰 단축키 입력 시 자동 Full 확장. `Alt+W` 분할 모드 활성 중에는 좌측 레일·접힘 상단 탭의 활성 하이라이트를 해제해 4개 뷰가 모두 클릭 가능한 이동 대상임을 명확히 표시하고, `Ctrl+1~4`/`Ctrl+M`/`Ctrl+Shift+D`/`Ctrl+Shift+R`/`Ctrl+N` 또는 레일·상단 탭·상태 캡슐 클릭 시 `Alt+W`와 인라인 뷰어·`activeFlowWorkspace`를 원자 해제하고 목적지 뷰로 즉시 이동.
 - **연관 핵심 파일**: `src/components/layout/LeftNavRail.tsx`, `src/hooks/useGlobalShortcuts.ts`, `src/utils/shortcutActions.ts`, `src/components/shared/PerfProfilerHud.tsx`
 - **성능·UX 불변식**: 일반 입력(`INPUT`/`TEXTAREA`) 시 비수정키 조기 리턴. `PerfProfilerHud`는 닫힘 시 `React.lazy` 0-cost.
 
@@ -104,8 +105,8 @@
 ### `S2-5` Worktree Row 탐색 · 승인 · 완료 · 키보드 카드 교환 · `#PR` 뱃지 & 리뷰 상태 표시
 - **진입 트리거**: `↑↓`/`jk` 이동, `Enter` 터미널 열기/기동, `Ctrl+Arrow` 카드+터미널 동기 전환, `Ctrl+Shift+Alt+Arrow` 키보드 그랩 교환, 포인터 드래그 순서 변경, 카드 왼쪽 `#PR` 뱃지(또는 리뷰 상태 칩) 클릭
 - **핵심 흐름**: 선택 카드 강조, 실시간 상태 배지/경과 시간/프리뷰 1줄 요약 표시, 1:1 카드 순서 교환 시 `worktreeOrderByProject` 저장. 일반 Worktree가 `git rebase` 진행 중일 때는 `rebase-merge/head-name`을 복원해 원래 브랜치명 + `rebase` 미니 칩으로 표시하고, 실제 분리 HEAD 상태가 되면 경고 칩 `HEAD 분리`(클릭 시 `EditWorktreeModal` 브랜치 복구 섹션 바로 이동)를 노출. 팀 모드 활성 시 각 Worktree 행은 `selectWorktreeAuthoredReview` + `resolveWorktreeOutgoingReviewStatus`로 Outgoing PR 리뷰 상태를 `#PR` 뱃지 내부에 결합(`#123 · 수정` / `리뷰중` / `코멘트` / `✓`, `#PR` 접두어 생략 시 단독 미니 칩, `pr_badge_hidden` 존중)해 1줄 공간에서 즉시 판별 가능하며, `'코멘트'`(`commented`) 색상은 Reviews·터미널 헤더·Zen Dispatch와 동일하게 초록(`ready` / `--ready-fg`)으로 통일. 클릭 시 인라인 팝오버(`WorktreePrBadgePopover`) 상단에 리뷰 상태·리뷰어별 1줄 요약 스트립과 함께 PR 번호 수동 입력·프로젝트 오픈 PR 원클릭 선택·GitHub 열기·자동 감지 복원·뱃지 숨김을 제공.
-- **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/components/board/WorktreePrBadgePopover.tsx`, `src/utils/{worktreePrBadge,worktreeReviewStatus}.ts`, `src/store/prBadgePopoverStore.ts`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
-- **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드. 팝오버 닫힘 시 0-cost·Zero-Blur, `selectWorktreeMatchedOpenPr`·`selectWorktreeAuthoredReview` O(1) 단일 참조 구독(팀 OFF/ROOT/자동리뷰 0-cost).
+- **연관 핵심 파일**: `src/components/board/RadarWorktreeRow.tsx`, `src/components/board/WorktreePrBadgePopover.tsx`, `src/components/shared/LiveDigestLine.tsx`, `src/utils/{liveDigest,worktreePrBadge,worktreeReviewStatus}.ts`, `src/store/prBadgePopoverStore.ts`, `src/hooks/usePointerReorder.ts`, `src/utils/shortcutActions.ts`
+- **성능·UX 불변식**: `readBoardCardNodes()`로 `getBoundingClientRect()` 레이아웃 스래싱 제거. `liveDigest !== undefined` 가드, `LiveDigestLine` 0-구독·Zero-Blur(가로선/TUI 크롬 차단·툴 우선·단계 뱃지·같은 턴 6초 홀드). 팝오버 닫힘 시 0-cost·Zero-Blur, `selectWorktreeMatchedOpenPr`·`selectWorktreeAuthoredReview` O(1) 단일 참조 구독(팀 OFF/ROOT/자동리뷰 0-cost).
 
 ### `S2-6` 다중 정리 (Bulk Select & Batch Teardown)
 - **진입 트리거**: Radar 다중 선택 모드 진입 → 워크트리 체크 → `[일괄 삭제]`
@@ -191,8 +192,8 @@
 ### `S5-4` All Clear / Time to Chill (Classic & Scenic)
 - **진입 트리거**: Zen Inbox 처리 대기 0건 도달
 - **핵심 흐름**: 기본(`none`) Backdrop은 외곽 박스·중복 카운터·Dispatch 프로젝트 칩을 제거한 **Quiet Lounge 노-박스 오픈 캔버스**로 표시: Zero-Blur 방사형 오라 + 숨쉬는 Zen 링 히어로 + `buildChillQuietSubtitle` 1줄 상태 문구(`needs feedback`/`ready to check`/`approved`/`waiting` 연동) 아래 **① `요청한 리뷰` 상단**(`ZenChillClassicReviews`: 단일 시트 내 `확인 · 액션`(수정요청→코멘트→전원 승인) / `리뷰 받는 중`(1명이라도 대기 중이면 최우선 `waiting` 통일) 2단계 Whisper 마이크로 라벨 구분 및 두 그룹 공존 시 `리뷰 받는 중` 제목 `.zen-chill-row-waiting` 미세 톤 다운·단일 그룹 시 헤더 보조 라벨, 상태 인식 경과 시간(`displayActivityMs`/`displayMs`), 좌측 상태 인디케이터 `✓`/`💬`/빨간·노란 점, 3-신호+무채색 리뷰어 문법(`수정요청` 빨간 필·`대기` 7개 테마 일관 노란색 `--warn-fg`·`승인` 초록 체크 필·`코멘트` 무채색 말풍선), 로컬 수정 중 워크트리 스피너 배지(`PrWorkingSpinnerBadge` 1클릭 터미널 Peek)·`+ 요청`·`Reviews →` 일원화, 클릭 시 공용 `ZenOutgoingPrPopover` 동일 3-신호+무채색 뱃지 및 1클릭 `[AI 코멘트 반영]`/`[전원 재요청]`(`__all__` 전용 강제 오퍼 격리)/`Re-req`/`터미널 Peek`/`GitHub 열기`) → **② `Working` 하단**(`ZenChillClassicWorking`: 단일 세로 축 헤어라인 리스트 + 헤더 인라인 카테고리 탭 + Radar 동일 `selectWorktreeMatchedOpenPr`·`resolveCanonicalWorktreePr` 기반 `#PR` 뱃지·리뷰 상태 색상 동기화·클릭 시 `WorktreePrBadgePopover` 연동 + 2px GPU `scaleX` 진행선 + **기본 최대 6건** `CHILL_CLASSIC_INITIAL_VISIBLE_LIMIT = 6` 초과 시 `Show N more` + Queued 자동 리뷰 행) → **③ 하단 중앙 `[Dispatch Ctrl+Shift+D]` · `[Radar]` 2버튼**으로 정돈. Scenic 배경 선택 시 `ZenScenicEmptyHud` + `ZenChillOutgoingStrip`(단계 우선 정렬·동일 3-신호+무채색 리뷰어 칩·수정 중 PR 스카이 스피너·1클릭 Peek 포함) + `ZenChillWorkingBoard` + `ZenRunningMissionCard`(동일 Radar `#PR`·리뷰 색상·클릭 `WorktreePrBadgePopover` 연동) 구성을 유지.
-- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/components/zen/ZenChillClassicReviews.tsx`, `src/components/zen/ZenChillClassicReviewRow.tsx`, `src/components/zen/ZenChillClassicWorking.tsx`, `src/components/zen/ZenRunningMissionCard.tsx`, `src/components/zen/ZenOutgoingPrPopover.tsx`, `src/components/zen/ZenChillOutgoingStrip.tsx`, `src/components/shared/PrWorkingSpinnerBadge.tsx`, `src/hooks/useRunningPrWorkers.ts`, `src/utils/{zenChillOverview,zenChillOutgoing,prWorkingStatus,worktreePrBadge,worktreeReviewStatus}.ts`
-- **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트), `splitChillOutgoingStages` `useMemo` 격리(1분 경과 틱 재정렬 0회), `liveDigest !== undefined` 준수, `:root[data-jjdr-idle="true"]`에서 `.zen-chill-breath`/`.zen-chill-orbit-slow` 정지.
+- **연관 핵심 파일**: `src/components/zen/ZenEmptyBriefing.tsx`, `src/components/zen/ZenChillClassicReviews.tsx`, `src/components/zen/ZenChillClassicReviewRow.tsx`, `src/components/zen/ZenChillClassicWorking.tsx`, `src/components/zen/ZenRunningMissionCard.tsx`, `src/components/zen/ZenOutgoingPrPopover.tsx`, `src/components/zen/ZenChillOutgoingStrip.tsx`, `src/components/shared/{PrWorkingSpinnerBadge,LiveDigestLine}.tsx`, `src/hooks/useRunningPrWorkers.ts`, `src/utils/{liveDigest,zenChillOverview,zenChillOutgoing,prWorkingStatus,worktreePrBadge,worktreeReviewStatus}.ts`
+- **성능·UX 불변식**: `WeakMap` 캐시로 변경 없는 미션 카드 참조 보존(`React.memo` 100% 히트), `splitChillOutgoingStages` `useMemo` 격리(1분 경과 틱 재정렬 0회), `liveDigest !== undefined` + `LiveDigestLine` 가로선·크롬 차단/툴 단계 뱃지/6초 Anti-Flicker 홀드 준수, `:root[data-jjdr-idle="true"]`에서 `.zen-chill-breath`/`.zen-chill-orbit-slow` 정지.
 
 ### `S5-5` 2D 픽셀/사진 배경 & Chill 사운드
 - **진입 트리거**: Scenic 배경 선택(`ZenChillBackdropPicker`) 및 사운드 토글
@@ -363,4 +364,27 @@
 - **`S7-9` Workspace Search 2.0 (`Ctrl+Shift+F` & `F4`/`Shift+F4`)**: `rg` 자동 감지 + 4스레드 병렬 폴백, Include/Exclude Glob·`Git Diff만`·`코드만` 필터, 파일별 접이식 그룹 가상 트리, 우측 ±8줄 컨텍스트 프리뷰, 닫힌 뒤 `F4`/`Shift+F4` 연속 순회.
 - **`S7-10` 온디맨드 정밀 심볼 분석 (`Shift+F12` / `Alt+F12` / `Ctrl+F12` / `Ctrl+Hover`)**: 로컬 변수 타입 추론(`player.TakeDamage()` → `Player`), AST 검증 참조 찾기(주석/문자열 제외 + 역할 분류), Call Hierarchy(Incoming/Outgoing), 구현체 점프, `Ctrl+Hover` 시그니처/Doc 주석 프리뷰, 다국어 Import/Include 점프.
 - **`S7-11` CodeViewer 경량 IDE & 단축키 가이드 (`Alt+D` / `Alt+O` / `Ctrl+G` / `Ctrl+/`)**: 멀티 탭(최대 12탭 LRU), `Alt+D` 좌측 도킹(우측 AI 터미널 나란히 동시 조작), Breadcrumbs & 아웃라인 사이드바, `Ctrl+F`(`Aa`/`ab`/`.*` + 뷰포트 단어 하이라이트), Git Diff 거터, `[AI 전송]` 컨텍스트 주입, `Ctrl+/`·5곳 `?` 진입점 `ShortcutGuideModal`.
-- **`S7-12` `Alt+W` 좌문서|우터미널 워크스페이스 홈 진입 · 키보드 탐색 · 단계별 `Esc`**: `Alt+W` 재진입 시 직전 파일을 자동 복원하지 않고 항상 `'좌문서 | 우터미널 워크스페이스'`(Dirty / 최근 열어본 파일 리스트) 홈으로 진입하며 자동 포커스(`AttachedTerminalDrawer` 자동 포커스 탈취 차단). `↑`/`↓` + `Enter`, 클릭, `Ctrl+P`, `Ctrl+Shift+F`(`recordRecentFile` 자동 기록)로 문서를 열 수 있고, XTerm 외부에서 `Esc` 입력 시 ① 문서 내부 서브오버레이 닫기 → ② `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ `Alt+W` 모드 해제 순으로 동작(XTerm 포커스 중에는 AI CLI/Vim으로 `Esc` 정상 전달).
+- **`S7-12` `Alt+W` 좌문서|우터미널 워크스페이스 홈 진입 · 키보드 탐색 · 단계별 `Esc` · 뷰 전환 자동 해제**: `Alt+W` 재진입 시 직전 파일을 자동 복원하지 않고 항상 `'좌문서 | 우터미널 워크스페이스'`(Dirty / 최근 열어본 파일 리스트) 홈으로 진입하며 자동 포커스(`AttachedTerminalDrawer` 자동 포커스 탈취 차단). `↑`/`↓` + `Enter`, 클릭, `Ctrl+P`, `Ctrl+Shift+F`(`recordRecentFile` 자동 기록)로 문서를 열 수 있고, XTerm 외부에서 `Esc` 입력 시 ① 문서 내부 서브오버레이 닫기 → ② `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ `Alt+W` 모드 해제 순으로 동작(XTerm 포커스 중에는 AI CLI/Vim으로 `Esc` 정상 전달). 또한 `Alt+W` 상태에서 `Ctrl+1/2/3/4`·`Ctrl+Shift+D`(Zen Inbox)·`Ctrl+Shift+R`(Reviews)·`Ctrl+M`·`Ctrl+N` 또는 `LeftNavRail`/`TopStatusBar`/`TopBarStatusCapsule` 클릭으로 다른 뷰로 이동하면 `Alt+W`와 인라인 뷰어(모달 팝업 방지)를 원자 해제하고 목적지 뷰로 즉시 전환(`lastDocTarget` 보존).
+
+---
+
+### Phase 10: Development Flow (AIDLC) (`S10-1` ~ `S10-4`)
+
+- **`S10-1` Worktree Flow 생성 · Step 1 목표 입력 · 중간 승격 · CI 의존 빌드 정책**:
+  - `CreateWorktreeModal` 상단 2단 토글(`Quick (단발성)` | `Flow (개발 절차)`)에서 `Flow` 선택 시 브랜치명과 AI만 고르고 즉시 생성(목표 사전 입력 불필요, 0ms 모달 닫힘). Rust가 `.git/info/exclude`에 `.jjdr-flow/`를 멱등 등록하고 `plan(pending)` 상태로 초기화한 뒤, 생성 완료 즉시 `Alt+W` Flow 스플릿 좌측 **Step 1 · 계획 수립(`FlowPlanGoalCard`)** 화면으로 자동 진입.
+  - 좌측 넓은 입력창에서 작업 성격별 **Flow 프리셋(`Full 6단계` / `Hotfix 경량(리뷰 스킵→바로 PR)` / `문서·리팩토링`)**과 개발 목표(Goal)를 입력하고 `[▶ 계획서 작성 시작 (Ctrl+Enter)]`(`flow_start_plan`)를 누르면 우측 대기 중인 AI 터미널에 계획서 작성 지시가 전달되어 `01-plan.md` 작성 시작. 0-커밋 신규 브랜치의 `is_merged` 오탐을 백엔드·프론트엔드 이중 가드로 차단해 절대로 `정리` 단계로 오인 전이되지 않음.
+  - 기존 단발성 Worktree는 우클릭 메뉴(`WorktreeContextMenu`) 또는 `Ctrl+K` Command Palette의 `Flow 모드로 전환`(`FlowPromoteModal`)으로 언제든 중간 승격 가능.
+  - `ProjectModal` 고급 옵션에서 `로컬 검증 (기본)` vs `CI 의존 (로컬 전체 빌드 금지)` 정책(`build_policy: "ci_only"`), `Flow 필독 규칙 문서`(`flow_context_docs`), 및 선택적 `Plan 스킬 / Self-Review 스킬`(`flow_plan_skill`/`flow_review_skill`)을 설정 가능하며, 미설정 시에도 레포 내 스킬(`.agents/skills/`, `.claude/skills/`, `CLAUDE.md`, `AGENTS.md`)을 우선 존중하도록 프롬프트에 자동 안내.
+- **`S10-2` `Alt+W` Flow 6단계 좌문서 워크스페이스 · PR 생성 전용(4단계) · 장기 코드리뷰 트래킹(5단계) · 커스터마이징 정리(6단계)**:
+  - Flow Worktree가 `Alt+W`로 열리면 `DocTerminalLeftPane`이 `<FlowLeftPaneShell>`을 렌더링하며, **6단계(`Plan`/`Build`/`Self-Review`/`PR`/`Code Review`/`Cleanup`)에서 우측 AI가 실행 중(`isAiRunning`)이거나 프롬프트 발송 직후 6초 낙관적 핸드오프(`useFlowDispatchHandoff`) 중이면 절제된 고급 아키텍처 카드(`<FlowWorkingHero>`)를 즉시 표시하고 승인 버튼을 잠금**.
+  - **4단계 `PR` (PR 생성 전용)**: 오직 1클릭 직접 `PR 생성(gh pr create)`(+ `Draft PR` 토글, 선택적 `[PR 초안 먼저 작성]` 보조 버튼)만 담당하며 리뷰어 지정이나 `"PR 피드백을 반영하고 있습니다"` 문구를 절대 표시하지 않음. 터미널 출력에서 0-API로 PR URL이 감지되면 `pr(Done) → code_review(Active)`로 자동 전이하며 AI가 마무리 중일 때도 `finishing_create` 모드로 `"PR #N 생성을 마무리하고 있습니다"`를 표시.
+  - **5단계 `Code Review` (`<FlowCodeReviewWorkspace>`)**: 며칠 이상 길어질 수 있는 반복 코드 리뷰 전용 워크스페이스(경과 일수 `2일차` 배지 · ETag Sync · 미요청 새 커밋 경고 · 4칸 요약 `라운드`/`요청`/`피드백`/`반영` · `<FlowPrReviewPanel>`의 `<FlowQuickReviewerBanner>`/`[리뷰어 지정]`/`[코멘트 AI 반영 & 로그]`/`[재리뷰 요청]` · 접이식 최근 3건 타임라인 + `[상세 로그 (04-pr-log.md)]` 토글 · `[정리 단계로 이동 →]`). 장기 체류 시 오탐 중단 경고를 표시하지 않음.
+  - **6단계 `Cleanup` (`<FlowCleanupWorkspace>`)**: GitHub 직접 머지 또는 수동 진입 후 ① 메인 레포 `<repo>/docs/pr-archive/<PR-N_slug>/` 선택 산출물+0-AI `README.md` 번들 저장, ② JJDR 영구 아카이브(Worktree 삭제 시 중복 방지), ③ 3-Way 로컬 정리(`Worktree 삭제`+브랜치/Dirty Force / `Flow만 종료·Worktree 유지` / `문서만 정리`), ④ `[PR 완료 요약 복사]` · 선택적 `[AI 회고 요약 생성 (05-summary.md)]` · `[+ 새 Flow Worktree]`를 한 곳에서 선택 실행.
+  - 상단 결재 배너(`<FlowGateActionBar>`)·중앙 선택지 카드(`<FlowDecisionHeroCard>`) 모두 `Ctrl+Enter` 도장 결재(`[같은 세션 ▾]` 피커), `[💬 수정 요청]`, `[✏️ 직접 편집]`, 즉석 1클릭 스킵, 스테퍼 점프를 지원하며 `Esc`는 4단 우선순위로 동작.
+- **`S10-3` 전 뷰 1클릭 진입 · Zen Inbox 자동 `Alt+W` 오픈/복귀 · 기존 PR · 리뷰 · 머지 자동 연동**:
+  - `RadarWorktreeRow`(`FlowStageChip`: `PR #N · R2`/`정리 대기` 포함), `RadarGlanceStage`(`FlowGlanceStrip`), `ZenHeroCard`(`FlowZenGateBanner`), `ZenChillClassicWorking`/`ZenRunningMissionCard`(`FlowStageChip showFullLabel`), `TerminalDrawerHeader`(`FlowHeaderPill`) 어디서든 1클릭으로 `openFlowWorkspace` 호출(비-Flow Worktree는 O(1) `null` 0-cost).
+  - **Zen Mode 자동 연동**: Zen Inbox에 Flow Worktree 카드가 도장/결재 상태로 올라오면(`permission` 승인은 Pebble Slip 유지) `tryAutoOpenZenFlowCard`가 `Alt+W` 자동 오픈(`zenAutoOpenedStamps`·`cleanupFlowWorkspaceOnDocSplitExit`로 이탈 시 무한 재오픈 차단). 좌측 액션 또는 우측 AI 입력/재개 시 `completeZenFlowAndReturnToInbox`로 자동 결재 + Zen Inbox 복귀.
+  - `useFlowSync`(0-리렌더 `subscribe`)가 `authoredReviews`/`myOpenPrByProjectBranch`/`worktree.is_merged`를 읽기 전용으로 관찰해 `pr → code_review → cleanup` 전환 및 `flowRecordReviewEvent` 자동 트래킹을 수행하며(구 6단계 `pr_fix`/`merge` 및 5단계 `pr`+`pr_number` 무손실 정규화), 미커밋 0-커밋 브랜치의 `is_merged` 오탐을 완전 차단.
+- **`S10-4` Git Clean 격리 · PR 단위 폴더 번들 · Teardown 영구 아카이브 · `FlowArchiveModal` 열람**:
+  - `.jjdr-flow/`는 `<common-git-dir>/info/exclude`에만 등록되어 `.gitignore`를 수정하지 않고 `git status`를 100% 깨끗하게 유지하며, 필요시 `[docs/ 내보내기]` 또는 Stage 6 PR 단위 `<repo>/docs/pr-archive/<PR-N_slug>/` 번들 저장으로 메인 레포에 영구 보관 가능.
+  - 단건(`teardown_worktree`)·일괄(`teardown_worktrees_batch`) Worktree 삭제 직전 `.jjdr-flow/` 문서와 메타를 `%APPDATA%/jjdr/flow-archive/`(프로젝트당 100건·전체 400건 FIFO 상한)로 자동 영구 보관하며, `Ctrl+K` Command Palette 및 `ZenRecapModal`의 `[Flow 아카이브]`에서 `React.lazy` `<FlowArchiveModal>`로 언제든 검색·열람 가능.

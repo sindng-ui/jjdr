@@ -1,0 +1,533 @@
+import fs from "node:fs";
+import path from "node:path";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { FlowState } from "../../types/flow";
+import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
+import { useUiStore } from "../../store/useUiStore";
+import { handleDocSplitEscape } from "../docSplitWorkspace";
+import { cleanupUiForRemovedWorktrees } from "../teardownUiCleanup";
+import { resolveFlowGateActions } from "../flowMachine";
+import {
+  extractPrUrlFromPreviewLines,
+  isEligibleForPassiveFlowMerge,
+  isFlowStageInterrupted,
+  resolveFlowPaneMode,
+  resolveInterruptedResumeSpec,
+  resolvePassiveFlowReviewSignals,
+} from "../flowViewState";
+
+const ROOT = path.resolve(__dirname, "../../..");
+
+function readRepoFile(rel: string): string {
+  return fs.readFileSync(path.join(ROOT, rel), "utf8");
+}
+
+function mkFlow(overrides: Partial<FlowState> = {}): FlowState {
+  return {
+    version: 1,
+    id: "flow-hardening",
+    project_id: "p1",
+    branch: "feat/hardening",
+    goal: "Harden Flow regressions",
+    preset: "full",
+    current_stage: "plan",
+    stages: {
+      plan: { status: "active", doc_file: "01-plan.md", doc_revision: 0 },
+      build: { status: "pending", doc_file: null, doc_revision: 0 },
+      self_review: { status: "pending", doc_file: "02-self-review.md", doc_revision: 0 },
+      pr: { status: "pending", doc_file: "03-pr-draft.md", doc_revision: 0 },
+      code_review: { status: "pending", doc_file: "04-pr-log.md", doc_revision: 0 },
+      cleanup: { status: "pending", doc_file: "05-summary.md", doc_revision: 0 },
+    },
+    waiting_for_answer: false,
+    created_ms: 1000,
+    updated_ms: 1000,
+    ...overrides,
+  };
+}
+
+describe("Flow Development Mode hardening & regression suite", () => {
+  beforeEach(() => {
+    useAppStore.setState({ terminals: {} });
+    useFlowStore.setState({
+      flowsByWorktree: {},
+      activeFlowWorkspace: null,
+      promoteFlowTarget: null,
+      flowArchiveModalOpen: false,
+      zenAutoOpenedStamps: {},
+    });
+    useUiStore.setState({
+      viewMode: "radar",
+      zenModeTab: "inbox",
+      docTerminalSplitMode: false,
+      markdownViewerTarget: null,
+      codeViewerTarget: null,
+      attachedAddress: null,
+      selectedCardKey: null,
+      selectedAddress: null,
+      terminalDrawerOpen: false,
+    });
+  });
+
+  it("F-INV-07: extractPrUrlFromPreviewLines parses GitHub/GHE URLs, picks latest, ignores noise", () => {
+    expect(
+      extractPrUrlFromPreviewLines([
+        "Creating pull request for feat/x into main",
+        "https://github.com/org/repo/pull/12",
+        "Done!",
+        "https://github.sec.samsung.net/team/app/pull/408",
+      ])
+    ).toEqual({
+      prNumber: 408,
+      prUrl: "https://github.sec.samsung.net/team/app/pull/408",
+    });
+
+    expect(
+      extractPrUrlFromPreviewLines([
+        "https://github.com/org/repo/issues/99",
+        "no pr created here",
+      ])
+    ).toBeNull();
+  });
+
+  it("F-INV-06: isEligibleForPassiveFlowMerge blocks uncommitted / pre-PR branches", () => {
+    // 0-commit fresh branch or dirty working tree -> strictly blocked
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "plan" }, null, 0, true)
+    ).toBe(false);
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "self_review" }, null, 0, true)
+    ).toBe(false);
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "pr" }, null, 0, true)
+    ).toBe(false);
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "pr" }, 42, 2, true)
+    ).toBe(false);
+
+    // Real PR + clean tree at pr/code_review, or already in cleanup with clean tree -> allowed
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "pr" }, 42, 0, true)
+    ).toBe(true);
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "code_review" }, 42, 0, true)
+    ).toBe(true);
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "cleanup" }, null, 0, true)
+    ).toBe(true);
+  });
+
+  it("F-INV-15: Hotfix preset promotes Build primary CTA to direct 1-click PR creation while keeping optional draft and self-review", () => {
+    const hotfixBuild = mkFlow({
+      preset: "hotfix",
+      current_stage: "build",
+      stages: {
+        ...mkFlow().stages,
+        plan: { status: "done", doc_file: "01-plan.md", doc_revision: 1 },
+        build: { status: "awaiting_approval", doc_file: null, doc_revision: 0 },
+        self_review: { status: "skipped", doc_file: "02-self-review.md", doc_revision: 0 },
+      },
+    });
+    const gate = resolveFlowGateActions(hotfixBuild, { buildPolicy: "ci_only" });
+    expect(gate.primary?.id).toBe("create_pr");
+    expect(gate.primary?.promptKind).toBe("pr_create");
+    expect(gate.primary?.targetStage).toBe("pr");
+    expect(gate.secondaryPrDraft?.id).toBe("prepare_pr_draft");
+    expect(gate.secondaryPrDraft?.targetStage).toBe("pr");
+    expect(gate.skip?.targetStage).toBe("self_review");
+    expect(gate.showLocalVerify).toBe(false);
+  });
+
+  it("F-INV-16: interrupted active stage without live AI never traps in working_hero", () => {
+    const activePlan = mkFlow({ current_stage: "plan" });
+    expect(
+      resolveFlowPaneMode({
+        needsGoalEntry: false,
+        editingDoc: false,
+        hasDocFilename: true,
+        hasCodeDoc: false,
+        hasMarkdownDoc: false,
+        viewingStage: "plan",
+        viewingStatus: "active",
+        viewingDocUpdatedMs: 0,
+        isViewingCurrentStage: true,
+        peekPlanDuringBuild: false,
+        isAiRunning: false,
+        dispatchPending: false,
+        waitingForAnswer: false,
+        hasLiveAiSession: false,
+      })
+    ).toBe("decision_hero");
+
+    expect(
+      isFlowStageInterrupted({
+        flow: activePlan,
+        viewingStage: "plan",
+        isViewingCurrentStage: true,
+        isAiRunning: false,
+        dispatchPending: false,
+        hasLiveAiSession: false,
+        hasMarkdownDoc: false,
+      })
+    ).toBe(true);
+
+    expect(resolveInterruptedResumeSpec("build").promptKind).toBe("build");
+    expect(resolveInterruptedResumeSpec("self_review").promptKind).toBe("self_review");
+    expect(resolveInterruptedResumeSpec("pr").promptKind).toBe("pr_create");
+    expect(
+      resolveInterruptedResumeSpec("pr", { stageNote: "drafting_pr" }).promptKind
+    ).toBe("pr_draft");
+    expect(
+      resolveInterruptedResumeSpec("pr", { stageNote: "creating_pr" }).promptKind
+    ).toBe("pr_create");
+    expect(
+      resolveInterruptedResumeSpec("pr", { prNumber: 42 }).promptKind
+    ).toBeNull();
+    // Long-lived Stage 5 (code_review) and Stage 6 (cleanup) must NEVER show false "interrupted" warning
+    expect(
+      isFlowStageInterrupted({
+        flow: mkFlow({
+          current_stage: "code_review",
+          stages: {
+            ...mkFlow().stages,
+            code_review: { status: "active", doc_file: "04-pr-log.md", doc_revision: 0 },
+          },
+        }),
+        viewingStage: "code_review",
+        isViewingCurrentStage: true,
+        isAiRunning: false,
+        dispatchPending: false,
+        hasLiveAiSession: false,
+        hasMarkdownDoc: false,
+      })
+    ).toBe(false);
+    expect(
+      isFlowStageInterrupted({
+        flow: mkFlow({
+          current_stage: "cleanup",
+          stages: {
+            ...mkFlow().stages,
+            cleanup: { status: "active", doc_file: "05-summary.md", doc_revision: 0 },
+          },
+        }),
+        viewingStage: "cleanup",
+        isViewingCurrentStage: true,
+        isAiRunning: false,
+        dispatchPending: false,
+        hasLiveAiSession: false,
+        hasMarkdownDoc: false,
+      })
+    ).toBe(false);
+  });
+
+  it("F-INV-14: handleDocSplitEscape follows 4-tier priority and returns to Zen Inbox", () => {
+    useUiStore.setState({
+      docTerminalSplitMode: true,
+      codeViewerTarget: {
+        absolutePath: "K:/repo/a.ts",
+        relativePath: "a.ts",
+        projectName: "jjdr",
+        rootPath: "K:/repo",
+      },
+    });
+    useFlowStore.setState({
+      activeFlowWorkspace: {
+        worktreePath: "K:\\repo-wt-1",
+        projectId: "p1",
+        projectName: "jjdr",
+        branch: "feat/1",
+        viewingStage: "plan",
+        browseAllFiles: false,
+        editingDoc: true,
+        docVersionTick: 0,
+        returnToZenInbox: true,
+        openedAtMs: 1000,
+      },
+    });
+
+    // 1. Editing doc -> closes editor first
+    expect(handleDocSplitEscape()).toBe("yield_suboverlay");
+    expect(useFlowStore.getState().activeFlowWorkspace?.editingDoc).toBe(false);
+
+    // 2. Code viewer open -> closes code viewer and bumps doc version
+    expect(handleDocSplitEscape()).toBe("closed_doc");
+    expect(useUiStore.getState().codeViewerTarget).toBeNull();
+    expect(useFlowStore.getState().activeFlowWorkspace?.docVersionTick).toBe(1);
+
+    // 3. Final Esc -> exits Alt+W and returns to Zen Inbox
+    expect(handleDocSplitEscape()).toBe("exited_split");
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+    expect(useUiStore.getState().viewMode).toBe("zen");
+    expect(useUiStore.getState().zenModeTab).toBe("inbox");
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+  });
+
+  it("F-INV-12: cleanupUiForRemovedWorktrees closes active Flow Alt+W, removes flow, and returns to Zen Inbox", () => {
+    const wt = "K:\\repo-wt-done";
+    useFlowStore.getState().upsertFlow(wt, mkFlow({ current_stage: "cleanup" }));
+    useFlowStore.getState().setActiveFlowWorkspace({
+      worktreePath: wt,
+      projectId: "p1",
+      projectName: "jjdr",
+      branch: "feat/done",
+      viewingStage: "cleanup",
+      browseAllFiles: false,
+      editingDoc: false,
+      docVersionTick: 0,
+      returnToZenInbox: true,
+      openedAtMs: 1000,
+    });
+    useUiStore.setState({
+      docTerminalSplitMode: true,
+      selectedCardKey: "wt::p1::k:/repo-wt-done",
+      attachedAddress: "term-1",
+      terminalDrawerOpen: true,
+    });
+
+    cleanupUiForRemovedWorktrees([
+      { projectId: "p1", worktreePath: wt, terminalAddresses: ["term-1"] },
+    ]);
+
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+    expect(useFlowStore.getState().flowsByWorktree["k:/repo-wt-done"]).toBeUndefined();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+    expect(useUiStore.getState().viewMode).toBe("zen");
+    expect(useUiStore.getState().zenModeTab).toBe("inbox");
+  });
+
+  it("F-INV-10 & F-INV-13: zenAutoOpenedStamps stays capped at 200 and bumpFlowDocVersion normalizes paths", () => {
+    const store = useFlowStore.getState();
+    for (let i = 0; i < 225; i += 1) {
+      store.markZenAutoOpened(`wt::p1::/repo/wt-${i}`, `stamp-${i}`);
+    }
+    expect(Object.keys(useFlowStore.getState().zenAutoOpenedStamps).length).toBeLessThanOrEqual(
+      200
+    );
+
+    useFlowStore.getState().setActiveFlowWorkspace({
+      worktreePath: "K:\\Repo\\WT-1\\",
+      projectId: "p1",
+      projectName: "jjdr",
+      branch: "feat/1",
+      viewingStage: "plan",
+      browseAllFiles: false,
+      editingDoc: false,
+      docVersionTick: 0,
+    });
+    useFlowStore.getState().bumpFlowDocVersion("k:/repo/wt-1");
+    expect(useFlowStore.getState().activeFlowWorkspace?.docVersionTick).toBe(1);
+  });
+
+  it("F-INV-03 & F-INV-14 static contracts: luxury minimal UI, handoff latch, and build copy branch", () => {
+    const workingHero = readRepoFile("src/components/flow/FlowWorkingHero.tsx");
+    expect(workingHero).not.toMatch(/MonsterAvatar|workerPersona|jjdr-run-spinner|LIVE TELEMETRY/);
+    // Stage 4 (pr) must strictly remain PR creation / draft — never feedback copy
+    expect(workingHero).toContain("prWorkingMode?: FlowPrWorkingMode");
+    expect(workingHero).toContain("finishing_create");
+
+    const gateActionBar = readRepoFile("src/components/flow/FlowGateActionBar.tsx");
+    expect(gateActionBar).not.toContain("jjdr-run-spinner");
+    expect(gateActionBar).toContain("jjdr-dot-pulse");
+
+    const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
+    expect(leftShell).toContain("useFlowDispatchHandoff");
+    expect(leftShell).toContain("resolveFlowPaneMode");
+    expect(leftShell).toContain("isFlowStageInterrupted");
+    expect(leftShell).toContain("FlowCodeReviewWorkspace");
+    expect(leftShell).toContain("FlowCleanupWorkspace");
+
+    const decisionCard = readRepoFile("src/components/flow/FlowDecisionHeroCard.tsx");
+    expect(decisionCard).toContain('flow.stages.build?.status === "awaiting_approval"');
+    // Stage 4 decision card must NOT mount reviewer assignment / PR review panel
+    expect(decisionCard).not.toContain("FlowPrReviewPanel");
+
+    const codeReviewWs = readRepoFile("src/components/flow/FlowCodeReviewWorkspace.tsx");
+    expect(codeReviewWs).toContain("FlowPrReviewPanel");
+    expect(codeReviewWs).not.toContain("jjdr-run-spinner");
+
+    const cleanupWs = readRepoFile("src/components/flow/FlowCleanupWorkspace.tsx");
+    expect(cleanupWs).toContain("flowCompleteCleanup");
+    expect(cleanupWs).not.toContain("jjdr-run-spinner");
+
+    const prPanel = readRepoFile("src/components/flow/FlowPrReviewPanel.tsx");
+    expect(prPanel).toContain("FlowQuickReviewerBanner");
+    const quickBanner = readRepoFile("src/components/flow/FlowQuickReviewerBanner.tsx");
+    expect(quickBanner).not.toContain("jjdr-run-spinner");
+    expect(quickBanner).not.toContain("flowAppendPrLog");
+    expect(quickBanner).toContain("candidate.is_draft");
+  });
+
+  it("F-INV-06 & F-INV-07 hardening: bounded PR URL last-match, overflow rejection, and positive prNumber merge guard", () => {
+    expect(
+      extractPrUrlFromPreviewLines([
+        "First https://github.com/org/repo/pull/12 then https://github.com/org/repo/pull/456.",
+      ])
+    ).toEqual({
+      prNumber: 456,
+      prUrl: "https://github.com/org/repo/pull/456",
+    });
+
+    expect(
+      extractPrUrlFromPreviewLines([
+        "https://github.com/org/repo/pull/9999999999",
+        "https://github.com/org/repo/pull/4294967296",
+        "https://github.com/org/repo/pull/123abc",
+      ])
+    ).toBeNull();
+
+    expect(
+      extractPrUrlFromPreviewLines(["Created (https://github.com/org/repo/pull/789)"])
+    ).toEqual({
+      prNumber: 789,
+      prUrl: "https://github.com/org/repo/pull/789",
+    });
+
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "pr" }, 0, 0, true)
+    ).toBe(false);
+    expect(
+      isEligibleForPassiveFlowMerge({ current_stage: "pr" }, -5, 0, true)
+    ).toBe(false);
+  });
+
+  it("F-INV-03 hardening: peekPlanDuringBuild enters loading_doc and docSyncResolved avoids infinite loading", () => {
+    expect(
+      resolveFlowPaneMode({
+        needsGoalEntry: false,
+        editingDoc: false,
+        hasDocFilename: false,
+        hasCodeDoc: false,
+        hasMarkdownDoc: false,
+        docSyncResolved: false,
+        viewingStage: "build",
+        viewingStatus: "awaiting_approval",
+        viewingDocUpdatedMs: 0,
+        isViewingCurrentStage: true,
+        peekPlanDuringBuild: true,
+        isAiRunning: false,
+        dispatchPending: false,
+        waitingForAnswer: false,
+        hasLiveAiSession: true,
+      })
+    ).toBe("loading_doc");
+
+    expect(
+      resolveFlowPaneMode({
+        needsGoalEntry: false,
+        editingDoc: false,
+        hasDocFilename: true,
+        hasCodeDoc: false,
+        hasMarkdownDoc: false,
+        docSyncResolved: true,
+        viewingStage: "plan",
+        viewingStatus: "awaiting_approval",
+        viewingDocUpdatedMs: 1234,
+        isViewingCurrentStage: true,
+        peekPlanDuringBuild: false,
+        isAiRunning: false,
+        dispatchPending: false,
+        waitingForAnswer: false,
+        hasLiveAiSession: true,
+      })
+    ).toBe("decision_hero");
+  });
+
+  it("F-INV-12 hardening: cleanupUiForRemovedWorktrees purges non-active Flow worktrees in batch teardown", () => {
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-active", mkFlow({ id: "a" }));
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-bg", mkFlow({ id: "b" }));
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-keep", mkFlow({ id: "c" }));
+
+    cleanupUiForRemovedWorktrees([
+      { projectId: "p1", worktreePath: "K:\\repo\\wt-active" },
+      { projectId: "p1", worktreePath: "K:\\repo\\wt-bg" },
+    ]);
+
+    expect(Object.keys(useFlowStore.getState().flowsByWorktree)).toEqual([
+      "k:/repo/wt-keep",
+    ]);
+  });
+
+  it("Documentation & guardrail cross-link integrity: spec, important guardrail, APP_MAP, flow map, and final-check skill", () => {
+    const spec = readRepoFile("docs/FLOW_DEVELOPMENT_MODE_SPEC.md");
+    const guardrail = readRepoFile("important/flow_guardrails.md");
+    const appMap = readRepoFile("APP_MAP.md");
+    const flowMap = readRepoFile("docs/app_map/flow.md");
+    const finalCheckSkill = readRepoFile(".agents/skills/final-check/SKILL.md");
+
+    expect(spec).toContain("F-INV-01");
+    expect(spec).toContain("F-INV-16");
+    expect(guardrail).toContain("docs/FLOW_DEVELOPMENT_MODE_SPEC.md");
+    expect(guardrail).toContain("npm run check:flow");
+    expect(appMap).toContain("docs/FLOW_DEVELOPMENT_MODE_SPEC.md");
+    expect(appMap).toContain("important/flow_guardrails.md");
+    expect(appMap).toContain("check:flow");
+    expect(flowMap).toContain("FLOW_DEVELOPMENT_MODE_SPEC.md");
+    expect(flowMap).toContain("flow_guardrails.md");
+    expect(finalCheckSkill).toContain("npm run check:flow");
+    expect(finalCheckSkill).toContain("important/flow_guardrails.md");
+  });
+
+  it("Pre-commit hardening: prevents code_review -> cleanup snap-back on stale feedback, cleans browseAllFiles Esc leak, and guards Zen Ctrl+Enter & cross-worktree liveness", () => {
+    // 1. Stale `commented`/`changes_requested` before `code_review.completed_ms` must NOT bounce `cleanup` back to `code_review`
+    const cleanupFlow = mkFlow({
+      current_stage: "cleanup",
+      stages: {
+        ...mkFlow().stages,
+        pr: { status: "done", completed_ms: 3_000, doc_file: "03-pr-draft.md", doc_revision: 1 },
+        code_review: { status: "done", completed_ms: 5_000, doc_file: "04-pr-log.md", doc_revision: 1 },
+        cleanup: { status: "active", started_ms: 5_000, doc_file: "05-summary.md", doc_revision: 0 },
+      },
+    });
+    expect(
+      resolvePassiveFlowReviewSignals(cleanupFlow, [
+        { status: "commented", updated_ms: 4_000 },
+        { status: "changes_requested", updated_ms: 5_000 },
+      ])
+    ).toEqual({ hasChangesRequested: false, allApproved: false });
+
+    // Genuinely newer review feedback strictly after `code_review.completed_ms` DOES trigger `hasChangesRequested`
+    expect(
+      resolvePassiveFlowReviewSignals(cleanupFlow, [
+        { status: "changes_requested", updated_ms: 5_001 },
+      ])
+    ).toEqual({ hasChangesRequested: true, allApproved: false });
+
+    // 2. Exiting Alt+W via Esc while `browseAllFiles === true` must clear `activeFlowWorkspace` and return to Zen Inbox
+    useUiStore.setState({ docTerminalSplitMode: true, viewMode: "radar", zenModeTab: "dispatch" });
+    useFlowStore.setState({
+      activeFlowWorkspace: {
+        worktreePath: "K:\\repo-wt-browse",
+        projectId: "p1",
+        projectName: "jjdr",
+        branch: "feat/browse",
+        viewingStage: "plan",
+        browseAllFiles: true,
+        editingDoc: false,
+        docVersionTick: 0,
+        returnToZenInbox: true,
+        openedAtMs: 1000,
+      },
+    });
+    expect(handleDocSplitEscape()).toBe("exited_split");
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+    expect(useUiStore.getState().viewMode).toBe("zen");
+    expect(useUiStore.getState().zenModeTab).toBe("inbox");
+
+    // 3. Static contracts: Zen Ctrl+Enter must not hijack Flow Alt+W / modals, and FlowLeftPaneShell must scope attached liveness to normWt
+    const shortcuts = readRepoFile("src/hooks/useGlobalShortcuts.ts");
+    expect(shortcuts).toMatch(
+      /e\.key === "Enter" &&\s*ui\.viewMode === "zen" &&\s*!ui\.docTerminalSplitMode &&\s*!hasBlockingModalOpen\(ui\) &&\s*!inInput/
+    );
+    const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
+    expect(leftShell).toContain("terminalBelongsToWorktree(attached, normWt)");
+    expect(leftShell).toContain("invalidateFlowDocSync()");
+
+    // 4. Static contracts: Ctrl+Shift+D / Ctrl+Shift+R always exit Alt+W and useFlowSync cleans up Flow workspace on docSplit exit
+    expect(shortcuts).toContain("ui.docTerminalSplitMode ||");
+    expect(shortcuts).toContain("!ui.docTerminalSplitMode && ui.viewMode === \"reviews\"");
+    const flowSync = readRepoFile("src/hooks/useFlowSync.ts");
+    expect(flowSync).toContain("cleanupFlowWorkspaceOnDocSplitExit(state.viewMode, state.zenModeTab)");
+  });
+});

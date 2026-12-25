@@ -10,6 +10,8 @@ import {
   sendTerminalKeys,
   sendTerminalText,
 } from "../../services/tauriBridge";
+import { flowAppendPrLog } from "../../services/tauriFlowBridge";
+import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { isPlainShellSession } from "../../utils/worktreeSessions";
 import {
@@ -349,6 +351,20 @@ export const GlobalQuickDispatchPopover = React.memo(
             "success",
             2600
           );
+        }
+
+        if (
+          dispatchedWorktreePath &&
+          reviewFixContext &&
+          useFlowStore.getState().flowsByWorktree[normalizePath(dispatchedWorktreePath)]
+        ) {
+          const wtPath = dispatchedWorktreePath;
+          const logEntry = `Dispatched PR #${reviewFixContext.prNumber} review comment fixes (${selectedHandlesLabel || "reviewers"}) to AI session.`;
+          void flowAppendPrLog(wtPath, logEntry)
+            .then((updated) => {
+              if (updated) useFlowStore.getState().upsertFlow(wtPath, updated);
+            })
+            .catch(() => {});
         }
 
         if (shouldAttachAutoRerequest && reviewFixContext) {

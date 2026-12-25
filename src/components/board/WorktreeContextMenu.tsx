@@ -9,6 +9,7 @@ import React, {
 import {
   Bot,
   Code2,
+  Compass,
   Copy,
   FileDiff,
   FolderOpen,
@@ -20,7 +21,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
@@ -285,6 +288,46 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
       },
       ...(!worktree.is_main && !isAutoReviewWorktreePath(worktree.path)
         ? [
+            (() => {
+              const existingFlow =
+                useFlowStore.getState().flowsByWorktree[
+                  normalizePath(worktree.path)
+                ] ?? null;
+              return {
+                id: "worktree-flow",
+                label: existingFlow
+                  ? "Flow 문서 · 결재 열기 (Alt+W)"
+                  : "Flow 모드로 전환 (Plan 시작)…",
+                icon: (
+                  <Compass
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                ),
+                onSelect: () => {
+                  const primaryAddr = sessions[0]?.address ?? null;
+                  close();
+                  if (existingFlow) {
+                    openFlowWorkspace({
+                      projectId: project.id,
+                      projectName: project.name,
+                      worktreePath: worktree.path,
+                      branch: worktree.branch,
+                      address: primaryAddr,
+                      stage: existingFlow.current_stage,
+                    });
+                  } else {
+                    useFlowStore.getState().setPromoteFlowTarget({
+                      projectId: project.id,
+                      projectName: project.name,
+                      worktreePath: worktree.path,
+                      branch: worktree.branch,
+                      address: primaryAddr,
+                    });
+                  }
+                },
+              } satisfies MenuActionItem;
+            })(),
             {
               id: "edit-pr-badge",
               label: "PR 번호 설정 / 숨김…",

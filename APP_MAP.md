@@ -8,11 +8,12 @@
 
 ## 1. 아키텍처 핵심 원칙 & 스크립트
 
-- **실행/빌드 스크립트 (`package.json`)**: `tauri:dev`, `tauri:build`, `test` (Vitest), `check:perf` (성능 계약), `check:map` (APP_MAP 검증), `check:review` (리뷰 회귀 게이트), `test:update-mock`, `release:notes`, `build`.
-- **성능 아키텍처 지침**: [docs/PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) · [important/performance_guidelines.md](important/performance_guidelines.md) — 구독 격리, 유계 메모리, BG 절전, Zero-Blur, 900줄 상한을 UT로 강제.
-- **리뷰 불변식 & 엣지케이스 지침**: [docs/REVIEW_SYSTEM_INVARIANTS.md](docs/REVIEW_SYSTEM_INVARIANTS.md) · [important/review_guardrails.md](important/review_guardrails.md) — 3-Way 역할, Multi-Host ID, Marker v2, Outgoing 12종 진리표, 완료 5중 게이트, Rate Limit 3-버킷, Sparse/고아 방어(`npm run check:review`).
-- **UI 시나리오 & 대응 규격**: [docs/UI_SCENARIOS.md](docs/UI_SCENARIOS.md) · [important/ui_scenarios_guidelines.md](important/ui_scenarios_guidelines.md) — 연계: [TEST_COVERAGE_MATRIX.md](docs/TEST_COVERAGE_MATRIX.md), [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md), [FAILURE_MODES_AND_RECOVERY.md](docs/FAILURE_MODES_AND_RECOVERY.md), [STATE_AND_PERSISTENCE_SCHEMA.md](docs/STATE_AND_PERSISTENCE_SCHEMA.md).
-- **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json` 단일 버전 소스(`tauri.conf.json`/`build.rs` 참조). `master`/`main` 버전 변경 시 테스트/빌드 → `scripts/generate-release-notes.mjs` What's New 생성 → Windows 인스톨러(`.exe`/`.msi`) GitHub Release 자동 배포.
+- **실행/빌드 스크립트 (`package.json`)**: `tauri:dev`, `tauri:build`, `test`, `check:perf`, `check:map`, `check:review`, `check:flow`, `test:update-mock`, `release:notes`, `build`.
+- **성능 아키텍처 지침**: [docs/PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) · [important/performance_guidelines.md](important/performance_guidelines.md) — 구독 격리, 유계 메모리, BG 절전, Zero-Blur, 900줄 상한 (`npm run check:perf`).
+- **리뷰 불변식 지침**: [docs/REVIEW_SYSTEM_INVARIANTS.md](docs/REVIEW_SYSTEM_INVARIANTS.md) · [important/review_guardrails.md](important/review_guardrails.md) — 3-Way 역할, Multi-Host ID, Marker v2, Outgoing 진리표, 5중 완료 게이트, Rate Limit 3-버킷 (`npm run check:review`).
+- **Flow 개발 모드 지침**: [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](docs/FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](important/flow_guardrails.md) — AIDLC 시나리오(`F1`~`F9`), 16대 불변식(`F-INV-01`~`F-INV-16`), 프리셋·중단복구·Zen 왕복·PR 루프 (`npm run check:flow`).
+- **UI 시나리오 & 규격**: [docs/UI_SCENARIOS.md](docs/UI_SCENARIOS.md) · [important/ui_scenarios_guidelines.md](important/ui_scenarios_guidelines.md) — 연계: [TEST_COVERAGE_MATRIX.md](docs/TEST_COVERAGE_MATRIX.md), [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md), [FAILURE_MODES_AND_RECOVERY.md](docs/FAILURE_MODES_AND_RECOVERY.md), [STATE_AND_PERSISTENCE_SCHEMA.md](docs/STATE_AND_PERSISTENCE_SCHEMA.md).
+- **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json` 단일 버전 소스. `master`/`main` 버전 변경 시 테스트/빌드 → `generate-release-notes.mjs` → Windows 인스톨러(`.exe`/`.msi`) 자동 배포.
 - **외부 `herdr-core` / `hc` 연동**: `hc connect` `stdin/stdout` 바이너리 Framed 프로토콜(`[channel u32 LE][kind u8][len u32 LE][payload]`).
 - **세션 영속성**: 모든 AI CLI는 `outlive_parent`/`no_parent`/`keep: true`로 기동, 앱 종료 시 Detach 유지. 재실행 시 `events.subscribe` + `labels`/`cwd` + `doc.get("jjdr.*")`로 복원.
 - **방식 C+ (재사용 하이브리드 터미널 + 2-Stage 즉시 전환)**: 평소 DOM `xterm.js` 0개 유지, 드로어 오픈 시 `React.lazy` 단일 `xterm.js`+WebGL 재사용(단독 0ms/연타 55ms 디바운스·Stage 1 350줄 단일 IPC·스크롤 상단 Stage 2 업그레이드).
@@ -28,6 +29,7 @@
 | `src-tauri/src/gemini/*`, `commands/gemini_bridge.rs` | [docs/app_map/backend_gemini.md](docs/app_map/backend_gemini.md) |
 | `src-tauri/src/symbols/*`, `commands/symbols.rs` | [docs/app_map/backend_symbols.md](docs/app_map/backend_symbols.md) |
 | `src-tauri/src/team/*`, `store/team_settings.rs`, `commands/team*.rs` | [docs/app_map/backend_team.md](docs/app_map/backend_team.md) |
+| `src-tauri/src/flow/*`, `commands/flow.rs`, `src/types/flow.ts`, `src/store/useFlowStore.ts`, `src/services/tauriFlowBridge.ts`, `src/hooks/useFlow*.ts`, `src/utils/flow*.ts`, `src/components/flow/*` | [docs/app_map/flow.md](docs/app_map/flow.md) |
 | `src/{main,App}.tsx`, `index.css`, `types/*`, `services/*`, `workers/*`, `store/*`, 공용 `hooks/*`, 공용 `utils/*`, `components/{layout,shared,overlay}/*` | [docs/app_map/frontend_core.md](docs/app_map/frontend_core.md) |
 | `src/components/{board,attention,terminal}/*`, `services/tauriAttachBridge.ts`, `hooks/{useXterm*,useDrawer*}.ts`, `utils/xterm*.ts` | [docs/app_map/frontend_views.md](docs/app_map/frontend_views.md) |
 | `src/components/zen/*` (`Zen*Review*` 제외), `hooks/{useZen*,useCosmosStageMotion}.ts`, `utils/{zen*,workerPersona}.ts` (`zenReviews.ts` 제외), `styles/zenMode.css` | [docs/app_map/frontend_zen.md](docs/app_map/frontend_zen.md) |
@@ -57,6 +59,7 @@
 | [frontend_zen.md](docs/app_map/frontend_zen.md) | Zen(놈팽이) 모드(`Ctrl+3`) Inbox/Dispatch, 몬스터 페르소나, 2D 픽셀/사진 배경 & Chill 사운드, Recap | `ZenModeView`, `ZenHeroCard`, `ZenDispatchView`, `ZenChillBackdropCanvas`, `ChillSoundscapeEngine`, `ZenRecapModal` |
 | [frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) | 검색/팔레트/프로젝트/Worktree/Diff/업데이트 모달, 내장 Markdown·Code 뷰어, 일반/외관/브릿지 설정 | `QuickFileModal`, `WorkspaceSearchModal`, `MarkdownViewerModal`, `CodeViewerModal`, `SettingsModal`, `UpdateModal` |
 | [frontend_team.md](docs/app_map/frontend_team.md) | GitHub 자동 리뷰 프론트엔드 훅/유틸, 리뷰어별 3-Tier 피커, Zen `Reviews` 대시보드·풀-폭 세부 설정 워크스페이스, **리뷰 전용 Partial 모드(`ReviewOnlyAppShell`, Dock-Aware 터미널 인스펙터, Zero-Project 설정)**, Settings 연결 탭 | `ZenReviewsView`, `ZenReviewSettingsWorkspace`, `ReviewOnlyAppShell`, `ReviewTerminalInspector`, `ReviewerPickerModal`, `ManualPrReviewModal`, `TeamOrchestrationSettingsTab`, `useTrackBPrDetector` |
+| [flow.md](docs/app_map/flow.md) | Worktree 경량 AIDLC 개발 플로우 6단계(`Plan→Build→Self-Review→PR→Code Review→Cleanup`), `.jjdr-flow/` Git 격리·PR 단위 폴더 아카이브·영구 아카이브, `ci_only` 빌드 정책, `Alt+W` 좌문서 결재·장기 코드리뷰 트래킹·3-Way 정리 워크스페이스 및 전 뷰 1클릭 진입점 | `FlowState`, `FlowReviewTracker`, `useFlowStore`, `useFlowSync`, `FlowLeftPaneShell`, `FlowCodeReviewWorkspace`, `FlowCleanupWorkspace`, `FlowGateActionBar`, `FlowArchiveModal`, `openFlowWorkspace` |
 
 ---
 

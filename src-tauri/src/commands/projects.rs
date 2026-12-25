@@ -27,6 +27,14 @@ pub struct UpsertProjectInput {
     pub default_branch: Option<String>,
     pub default_agent: Option<String>,
     pub verify_command: Option<String>,
+    #[serde(default)]
+    pub build_policy: Option<String>,
+    #[serde(default)]
+    pub flow_context_docs: Option<Vec<String>>,
+    #[serde(default)]
+    pub flow_plan_skill: Option<String>,
+    #[serde(default)]
+    pub flow_review_skill: Option<String>,
     pub bootstrap: Option<BootstrapConfig>,
     pub group: Option<String>,
 }
@@ -55,6 +63,23 @@ pub async fn upsert_project(
         default_branch,
         default_agent: input.default_agent.unwrap_or_else(|| "claude".into()),
         verify_command: input.verify_command.filter(|s| !s.trim().is_empty()),
+        build_policy: input.build_policy.filter(|s| !s.trim().is_empty()),
+        flow_context_docs: input
+            .flow_context_docs
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(16)
+            .collect(),
+        flow_plan_skill: input
+            .flow_plan_skill
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        flow_review_skill: input
+            .flow_review_skill
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
         bootstrap: input.bootstrap.unwrap_or_default(),
         group: input.group.unwrap_or_else(|| "Default".into()),
     };

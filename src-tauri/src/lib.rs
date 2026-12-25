@@ -1,5 +1,6 @@
 #[cfg(not(test))]
 pub mod commands;
+pub mod flow;
 pub mod gemini;
 pub mod git;
 pub mod herdr;
@@ -389,6 +390,23 @@ pub fn run() {
             commands::team_author::rerequest_authored_team_review,
             commands::team_author::rerequest_authored_team_reviews,
             commands::team_author::inspect_worktree_push_status,
+            commands::flow::flow_init_worktree,
+            commands::flow::flow_start_plan,
+            commands::flow::flow_scan_worktrees,
+            commands::flow::flow_get_state,
+            commands::flow::flow_check_stage_doc,
+            commands::flow::flow_prepare_stage_prompt,
+            commands::flow::flow_transition_stage,
+            commands::flow::flow_skip_to_stage,
+            commands::flow::flow_sync_pr_status,
+            commands::flow::flow_save_doc,
+            commands::flow::flow_export_doc,
+            commands::flow::flow_append_pr_log,
+            commands::flow::flow_record_review_event,
+            commands::flow::flow_export_pr_bundle,
+            commands::flow::flow_complete_cleanup,
+            commands::flow::flow_list_archives,
+            commands::flow::flow_read_archive_doc,
         ])
         .build(tauri::generate_context!())
         .expect("error while building jjdr tauri application");

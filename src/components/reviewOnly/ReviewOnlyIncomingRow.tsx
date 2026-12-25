@@ -25,7 +25,8 @@ import {
   getJobDurationMs,
 } from "../../utils/incomingCompletedFilter";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
-import { extractLiveActivityDigest } from "../../utils/liveDigest";
+import { extractLiveActivityDetail } from "../../utils/liveDigest";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
 
@@ -179,12 +180,9 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
     ? Math.max(0, Math.min(1, progressVis.percent / 100))
     : 0;
 
-  const digest = useMemo(() => {
+  const digestDetail = useMemo(() => {
     if (!isReviewing) return null;
-    return (
-      extractLiveActivityDigest(preview?.lines ?? [], term?.status?.msg) ||
-      "리뷰 진행 중..."
-    );
+    return extractLiveActivityDetail(preview?.lines ?? [], term?.status?.msg);
   }, [isReviewing, preview?.lines, term?.status?.msg]);
 
   const canOpenTerminal = Boolean(job.terminal_address && (isLive || job.phase === "reviewing" || isGhMissing));
@@ -359,16 +357,22 @@ export const ReviewOnlyIncomingRow = React.memo(function ReviewOnlyIncomingRow({
       </div>
 
       {/* Live 1-line digest / retry / error info */}
-      {isReviewing && digest && (
+      {isReviewing && digestDetail && (
         <div
-          className="pl-[30px] text-[11px] truncate"
+          className="pl-[30px] text-[11px] flex items-center gap-1 min-w-0"
           style={{
             color: isBlockedPermission ? "var(--warn-fg)" : "var(--text-secondary)",
           }}
-          title={digest}
         >
-          {isBlockedPermission ? "권한 승인 대기 중 · " : ""}
-          {digest}
+          {isBlockedPermission && (
+            <span className="shrink-0">권한 승인 대기 중 ·</span>
+          )}
+          <LiveDigestLine
+            digest={digestDetail.digest}
+            stage={digestDetail.stage}
+            fallbackText="리뷰 진행 중..."
+            className="min-w-0 flex-1"
+          />
         </div>
       )}
 

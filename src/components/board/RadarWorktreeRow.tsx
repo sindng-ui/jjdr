@@ -20,7 +20,8 @@ import {
   normalizePath,
 } from "../../workers/dashboardLogic";
 import { pickPreferredWorktreeSession } from "../../utils/worktreeSessions";
-import { extractLiveActivityDigest } from "../../utils/quickReply";
+import { extractLiveActivityDetail } from "../../utils/liveDigest";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import {
   approveTerminal,
   cancelAutoReviewJob,
@@ -33,6 +34,8 @@ import {
   resolveAutoReviewRowStatus,
   type AutoReviewRowStatus,
 } from "../../utils/radarAutoReview";
+import { getAutoReviewPillStyle } from "../../utils/radarRowHelpers";
+import { FlowStageChip } from "../flow/FlowStageChip";
 import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
 import {
   resolveWorktreePrBadge,
@@ -64,30 +67,7 @@ interface RadarWorktreeRowProps {
 }
 
 function renderAutoReviewStatusPill(status: AutoReviewRowStatus) {
-  const palette =
-    status.tone === "action"
-      ? {
-          bg: "var(--action-soft)",
-          border: "1px solid var(--action-border)",
-          fg: "var(--action-fg)",
-        }
-      : status.tone === "warn"
-      ? {
-          bg: "var(--action-soft)",
-          border: "1px solid var(--action-border)",
-          fg: "var(--action-fg)",
-        }
-      : status.tone === "run"
-      ? {
-          bg: "var(--run-soft)",
-          border: "1px solid var(--run-border)",
-          fg: "var(--run-fg)",
-        }
-      : {
-          bg: "var(--pill-bg)",
-          border: "1px solid var(--pill-border)",
-          fg: "var(--text-secondary)",
-        };
+  const palette = getAutoReviewPillStyle(status.tone);
   return (
     <span
       title={status.tooltip}
@@ -669,6 +649,16 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             </button>
           )}
 
+          {!showProjectBadge && (
+            <FlowStageChip
+              projectId={project.id}
+              projectName={project.name}
+              worktreePath={worktree.path}
+              branch={worktree.branch}
+              sessionAddress={session?.address ?? null}
+            />
+          )}
+
           {isRecentlyAdded && (
             <span
               className="px-1.5 py-0.2 rounded-full text-[9.5px] font-mono-code font-extrabold tracking-wider shrink-0"
@@ -692,20 +682,31 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           )}
 
           {isRunning && session && (() => {
-            const digest =
+            const fallbackDetail =
               session.liveDigest !== undefined
-                ? session.liveDigest
-                : extractLiveActivityDigest(
+                ? null
+                : extractLiveActivityDetail(
                     session.previewLines,
                     session.terminal.status?.msg
                   );
+            const digest =
+              session.liveDigest !== undefined
+                ? session.liveDigest
+                : fallbackDetail?.digest ?? null;
+            const stage =
+              session.liveDigest !== undefined
+                ? session.liveDigestStage ?? null
+                : fallbackDetail?.stage ?? null;
             return digest ? (
               <span
-                className="text-[11px] font-mono-code truncate min-w-0 max-w-[160px] opacity-70"
+                className="inline-flex items-center min-w-0 max-w-[190px] opacity-80"
                 style={{ color: "var(--text-muted)" }}
-                title={digest}
               >
-                {digest}
+                <LiveDigestLine
+                  digest={digest}
+                  stage={stage}
+                  textClassName="text-[11px] font-mono-code"
+                />
               </span>
             ) : null;
           })()}

@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   Code2,
+  Compass,
   DownloadCloud,
   Eye,
   FolderPlus,
@@ -20,7 +22,12 @@ import {
   Zap,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
+import { resolveSmartActiveWorktreeScope } from "../../utils/docSplitWorkspace";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
+import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
+import { normalizePath } from "../../workers/dashboardLogic";
 import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import { runManualUpdateCheck } from "../../hooks/useUpdateChecker";
 import { buildMockUpdateResult } from "../../utils/updatePolicy";
@@ -65,6 +72,65 @@ export const CommandPalette = React.memo(function CommandPalette() {
       }
     };
     const list: PaletteItem[] = [
+      {
+        id: "open-flow-archive",
+        label: "Open Flow Archive (영구 보관된 개발 문서)",
+        detail: "머지·정리된 Worktree의 Plan · Self-Review · PR 문서 열람",
+        icon: <Archive className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        run: () => {
+          expandIfCompanion();
+          useFlowStore.getState().setFlowArchiveModalOpen(true);
+        },
+      },
+      {
+        id: "open-or-promote-flow",
+        label: "Current Worktree Flow 열기 / 전환",
+        detail: "Flow 워크트리는 Alt+W 결재로 이동, 단발성 워크트리는 Flow 전환",
+        icon: <Compass className="w-4 h-4" style={{ color: "var(--accent)" }} />,
+        run: () => {
+          expandIfCompanion();
+          const scope = resolveSmartActiveWorktreeScope();
+          if (!scope) return;
+          const normWt = normalizePath(scope.worktreePath);
+          const existing =
+            useFlowStore.getState().flowsByWorktree[normWt] ?? null;
+          const addr = useUiStore.getState().attachedAddress ?? null;
+          if (existing) {
+            openFlowWorkspace({
+              projectId: scope.projectId,
+              projectName: scope.projectName,
+              worktreePath: scope.worktreePath,
+              branch: scope.branch,
+              address: addr,
+              stage: existing.current_stage,
+            });
+          } else {
+            const wts =
+              useAppStore.getState().worktreesByProject[scope.projectId] ?? [];
+            const matchedWt = wts.find((w) => normalizePath(w.path) === normWt);
+            if (
+              matchedWt?.is_main ||
+              isAutoReviewWorktreePath(scope.worktreePath)
+            ) {
+              useUiStore
+                .getState()
+                .showToast(
+                  "메인 워크트리나 자동 리뷰 전용 워크트리는 Flow 모드로 전환할 수 없습니다.",
+                  "info",
+                  3000
+                );
+              return;
+            }
+            useFlowStore.getState().setPromoteFlowTarget({
+              projectId: scope.projectId,
+              projectName: scope.projectName,
+              worktreePath: scope.worktreePath,
+              branch: scope.branch,
+              address: addr,
+            });
+          }
+        },
+      },
       {
         id: "toggle-companion",
         label: ui.companionMode

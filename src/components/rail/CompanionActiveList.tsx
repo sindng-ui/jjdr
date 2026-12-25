@@ -11,7 +11,8 @@ import {
 } from "../../utils/workerPersona";
 import { formatElapsed } from "../../utils/format";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
-import { extractLiveActivityDigest } from "../../utils/quickReply";
+import { extractLiveActivityDetail } from "../../utils/liveDigest";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import { cardKeyForSession } from "../../utils/worktreeSessions";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
@@ -52,14 +53,19 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
   );
   const persona = personaOverride ?? fallbackPersona;
 
-  const digest = useMemo(
-    () =>
-      (s.liveDigest !== undefined
-        ? s.liveDigest
-        : extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg)) ??
-      "Working...",
-    [s.liveDigest, s.previewLines, s.terminal.status?.msg]
-  );
+  const { digest, digestStage } = useMemo(() => {
+    if (s.liveDigest !== undefined) {
+      return {
+        digest: s.liveDigest,
+        digestStage: s.liveDigestStage ?? null,
+      };
+    }
+    const detail = extractLiveActivityDetail(
+      s.previewLines,
+      s.terminal.status?.msg
+    );
+    return { digest: detail.digest, digestStage: detail.stage };
+  }, [s.liveDigest, s.liveDigestStage, s.previewLines, s.terminal.status?.msg]);
 
   const progress = computeRunningProgressVisual(
     s.elapsedMs,
@@ -150,11 +156,15 @@ const CompanionActiveRow = React.memo(function CompanionActiveRow({
 
         {/* Live 1-line digest */}
         <div
-          className="text-[11px] font-mono-code truncate"
+          className="text-[11px] font-mono-code min-w-0"
           style={{ color: "var(--text-muted)" }}
-          title={digest}
         >
-          {digest}
+          <LiveDigestLine
+            digest={digest}
+            stage={digestStage}
+            fallbackText="Working..."
+            className="w-full"
+          />
         </div>
       </button>
 

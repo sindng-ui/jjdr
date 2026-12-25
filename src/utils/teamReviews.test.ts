@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  capRepoReviewerMap,
   collectCompletedCurrentShaReviewers,
+  collectQuickSuggestReviewers,
+  collectRepoHistoryReviewerHandlesKey,
   detectPrCreatedSignal,
   extractPrUrlHintFromInput,
+  extractRepoUrlFromPrUrl,
   findAuthoredReviewForCard,
+  MAX_REVIEWER_PREF_REPOS,
   formatAssignmentChip,
   formatAssignmentElapsedTooltip,
   formatAutoAckCountdown,
@@ -498,5 +503,115 @@ describe("teamReviews utilities", () => {
     expect(formatAutoAckCountdown(start, start + 120_000)).toBe("약 8분 후 자동 확인");
     expect(formatAutoAckCountdown(start, start + READY_FOR_ACK_AUTO_ACK_DELAY_MS - 30_000)).toBe("1분 이내 자동 확인");
     expect(formatAutoAckCountdown(start, start + READY_FOR_ACK_AUTO_ACK_DELAY_MS)).toBe("곧 자동 확인");
+  });
+
+  it("extracts base repo URL from GitHub/GHE PR URLs and collects newest repo history reviewers excluding self", () => {
+    expect(
+      extractRepoUrlFromPrUrl("https://github.com/Org/Repo/pull/42/files")
+    ).toBe("https://github.com/Org/Repo");
+    expect(
+      extractRepoUrlFromPrUrl("https://github.sec.samsung.net/team/app/pulls/108#top")
+    ).toBe("https://github.sec.samsung.net/team/app");
+    expect(extractRepoUrlFromPrUrl("https://github.com/Org/Repo/issues/5")).toBe("");
+    expect(extractRepoUrlFromPrUrl(null)).toBe("");
+
+    const authored: ReviewRequestWithAssignments[] = [
+      {
+        request: {
+          request_id: "old",
+          repo_url: "https://github.com/Org/Repo",
+          pr_number: 1,
+          pr_url: "https://github.com/Org/Repo/pull/1",
+          pr_title: "Old PR",
+          base_branch: "main",
+          head_branch: "feat/old",
+          head_sha: "111",
+          author_id: "me",
+          created_ms: 1000,
+        },
+        assignments: [
+          { request_id: "old", reviewer_id: "carol", status: "approved", updated_ms: 1100 },
+          { request_id: "old", reviewer_id: "ME", status: "commented", updated_ms: 1200 },
+        ],
+      },
+      {
+        request: {
+          request_id: "newer",
+          repo_url: "git@github.com:org/repo.git",
+          pr_number: 2,
+          pr_url: "https://github.com/Org/Repo/pull/2",
+          pr_title: "New PR",
+          base_branch: "main",
+          head_branch: "feat/new",
+          head_sha: "222",
+          author_id: "me",
+          created_ms: 2000,
+        },
+        assignments: [
+          { request_id: "newer", reviewer_id: "Alice", status: "requested", updated_ms: 2100 },
+          { request_id: "newer", reviewer_id: "bob", status: "commented", updated_ms: 2200 },
+        ],
+      },
+      {
+        request: {
+          request_id: "other-repo",
+          repo_url: "https://github.com/Org/Other",
+          pr_number: 9,
+          pr_url: "https://github.com/Org/Other/pull/9",
+          pr_title: "Other repo",
+          base_branch: "main",
+          head_branch: "feat/other",
+          head_sha: "999",
+          author_id: "me",
+          created_ms: 9000,
+        },
+        assignments: [
+          { request_id: "other-repo", reviewer_id: "zoe", status: "approved", updated_ms: 9100 },
+        ],
+      },
+    ];
+
+    expect(
+      collectRepoHistoryReviewerHandlesKey(authored, "https://github.com/Org/Repo", "me")
+    ).toBe("alice,bob,carol");
+    expect(
+      collectRepoHistoryReviewerHandlesKey(authored, "https://github.com/Org/Repo", "me", 2)
+    ).toBe("alice,bob");
+  });
+
+  it("prioritizes favorite -> recent -> history quick-suggest reviewers, deduplicates, caps at 4, and excludes self/author/assigned", () => {
+    const picked = collectQuickSuggestReviewers({
+      favoriteHandles: ["@Alice", "me"],
+      recentHandles: ["alice", "Bob", "authorUser"],
+      historyHandles: ["BOB", "carol", "dave", "erin", "frank"],
+      myGithubId: "ME",
+      prAuthorId: "@authoruser",
+      alreadyAssignedIds: ["dave"],
+      maxCount: 4,
+    });
+    expect(picked).toEqual([
+      { handle: "alice", source: "favorite" },
+      { handle: "bob", source: "recent" },
+      { handle: "carol", source: "history" },
+      { handle: "erin", source: "history" },
+    ]);
+  });
+
+  it("caps per-repo reviewer preference maps at MAX_REVIEWER_PREF_REPOS using LRU order and prunes empty entries", () => {
+    expect(MAX_REVIEWER_PREF_REPOS).toBe(100);
+    const map: Record<string, string[]> = {
+      "github.com/org/empty": [],
+    };
+    for (let i = 0; i < 105; i += 1) {
+      map[`github.com/org/repo-${i}`] = ["alice"];
+    }
+    const capped = capRepoReviewerMap(map, "github.com/org/repo-0");
+    const keys = Object.keys(capped);
+    expect(keys.length).toBe(100);
+    expect(capped["github.com/org/empty"]).toBeUndefined();
+    // Touched key promoted to tail survives eviction while untouched oldest keys are dropped
+    expect(capped["github.com/org/repo-0"]).toEqual(["alice"]);
+    expect(capped["github.com/org/repo-1"]).toBeUndefined();
+    expect(capped["github.com/org/repo-104"]).toEqual(["alice"]);
   });
 });

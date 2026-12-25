@@ -5,7 +5,8 @@ import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { jumpToNextActionable } from "../../hooks/useGlobalShortcuts";
 import { cardKeyForSession } from "../../utils/worktreeSessions";
-import { extractLiveActivityDigest } from "../../utils/quickReply";
+import { extractLiveActivityDetail } from "../../utils/liveDigest";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import { formatElapsed } from "../../utils/format";
 import { normalizePath } from "../../workers/dashboardLogic";
 
@@ -26,13 +27,21 @@ const RunningWorkerPopoverRow = React.memo(function RunningWorkerPopoverRow({
     Boolean(displayName) &&
     Boolean(session.branch) &&
     displayName !== session.branch;
-  const digest =
+  const fallbackActivity =
     session.liveDigest !== undefined
-      ? session.liveDigest
-      : extractLiveActivityDigest(
+      ? null
+      : extractLiveActivityDetail(
           session.previewLines,
           session.terminal.status?.msg
         );
+  const digest =
+    session.liveDigest !== undefined
+      ? session.liveDigest
+      : fallbackActivity?.digest ?? null;
+  const digestStage =
+    session.liveDigest !== undefined
+      ? session.liveDigestStage ?? null
+      : fallbackActivity?.stage ?? null;
 
   return (
     <button
@@ -87,11 +96,15 @@ const RunningWorkerPopoverRow = React.memo(function RunningWorkerPopoverRow({
       </div>
       {digest && (
         <div
-          className="text-[11px] font-mono-code truncate"
+          className="text-[11px] font-mono-code min-w-0"
           style={{ color: "var(--text-muted)" }}
-          title={digest}
         >
-          ▸ {digest}
+          <LiveDigestLine
+            digest={digest}
+            stage={digestStage}
+            prefix="▸"
+            className="w-full"
+          />
         </div>
       )}
     </button>
@@ -126,9 +139,11 @@ const RunningWorkersPopover = React.memo(function RunningWorkersPopover({
     (session: EnrichedSession) => {
       onClose();
       const ui = useUiStore.getState();
-      // Respect strict Reviews no-terminal rule by switching to Radar first
+      // Respect strict Reviews no-terminal rule and exit Alt+W split so user lands on target worker
       if (ui.viewMode === "reviews") {
         ui.setViewMode("radar");
+      } else if (ui.docTerminalSplitMode) {
+        ui.setViewMode(ui.viewMode);
       }
       if (ui.activeGroup !== "All" && session.projectGroup !== ui.activeGroup) {
         ui.setActiveGroup("All");
@@ -270,7 +285,9 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
         onClick={() => {
           setRunOpen(false);
           const ui = useUiStore.getState();
-          if (ui.viewMode === "zen") {
+          if (ui.docTerminalSplitMode && ui.viewMode === "zen") {
+            ui.returnToZenInbox();
+          } else if (ui.viewMode === "zen") {
             ui.requestZenSkip();
           } else {
             jumpToNextActionable(1, "needs_you");
@@ -388,7 +405,9 @@ export const TopBarStatusCapsule = React.memo(function TopBarStatusCapsule() {
             onClick={() => {
               setRunOpen(false);
               const ui = useUiStore.getState();
-              if (ui.viewMode === "zen") {
+              if (ui.docTerminalSplitMode && ui.viewMode === "zen") {
+                ui.returnToZenInbox();
+              } else if (ui.viewMode === "zen") {
                 ui.requestZenSkip();
               } else {
                 jumpToNextActionable();

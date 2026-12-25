@@ -28,6 +28,8 @@ const EMPTY_AUTO_REVIEW_JOBS: AutoReviewJob[] = [];
  */
 export const LeftNavRail = React.memo(function LeftNavRail() {
   const viewMode = useUiStore((s) => s.viewMode);
+  const docTerminalSplitMode = useUiStore((s) => s.docTerminalSplitMode);
+  const activeNavView = docTerminalSplitMode ? null : viewMode;
   const setViewMode = useUiStore((s) => s.setViewMode);
   const openZenReviews = useUiStore((s) => s.openZenReviews);
   const openQuickDispatch = useUiStore((s) => s.openQuickDispatch);
@@ -97,12 +99,12 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
           onClick={() => setViewMode("radar")}
           title="Radar · 전체 프로젝트·Worktree 레이더 (Ctrl+1)"
           aria-label="Radar"
-          className={navBtnClass(viewMode === "radar")}
+          className={navBtnClass(activeNavView === "radar")}
           style={
-            viewMode === "radar" ? undefined : { color: "var(--text-muted)" }
+            activeNavView === "radar" ? undefined : { color: "var(--text-muted)" }
           }
         >
-          {viewMode === "radar" && (
+          {activeNavView === "radar" && (
             <span
               className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
               style={{ background: "var(--accent)" }}
@@ -116,12 +118,12 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
           onClick={() => setViewMode("queue")}
           title="Queue · 우선순위 할 일 인박스 (Ctrl+2)"
           aria-label="Queue"
-          className={navBtnClass(viewMode === "queue")}
+          className={navBtnClass(activeNavView === "queue")}
           style={
-            viewMode === "queue" ? undefined : { color: "var(--text-muted)" }
+            activeNavView === "queue" ? undefined : { color: "var(--text-muted)" }
           }
         >
-          {viewMode === "queue" && (
+          {activeNavView === "queue" && (
             <span
               className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
               style={{ background: "var(--accent)" }}
@@ -135,10 +137,12 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
           onClick={() => setViewMode("zen")}
           title="Zen · 최상단 1장 집중 결재 (Ctrl+3)"
           aria-label="Zen"
-          className={navBtnClass(viewMode === "zen")}
-          style={viewMode === "zen" ? undefined : { color: "var(--text-muted)" }}
+          className={navBtnClass(activeNavView === "zen")}
+          style={
+            activeNavView === "zen" ? undefined : { color: "var(--text-muted)" }
+          }
         >
-          {viewMode === "zen" && (
+          {activeNavView === "zen" && (
             <span
               className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
               style={{ background: "var(--accent)" }}
@@ -163,9 +167,9 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
           onClick={() => openZenReviews()}
           title={reviewTooltip}
           aria-label="PR Reviews"
-          className={navBtnClass(viewMode === "reviews")}
+          className={navBtnClass(activeNavView === "reviews")}
           style={
-            viewMode === "reviews"
+            activeNavView === "reviews"
               ? undefined
               : {
                   color: reviewHasAttention
@@ -174,7 +178,7 @@ export const LeftNavRail = React.memo(function LeftNavRail() {
                 }
           }
         >
-          {viewMode === "reviews" && (
+          {activeNavView === "reviews" && (
             <span
               className="absolute -left-1.5 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-full"
               style={{ background: "var(--accent)" }}

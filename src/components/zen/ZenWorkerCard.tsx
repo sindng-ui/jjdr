@@ -20,6 +20,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
 import { resolveEffectiveMission } from "../../utils/missionDetector";
 import { MissionBadges } from "../shared/MissionBadges";
+import { isNoiseActivityLine, pickCleanPreviewTail } from "../../utils/liveDigest";
 
 interface ZenWorkerCardProps {
   worker: ZenDispatchWorker;
@@ -199,9 +200,11 @@ export const ZenWorkerCard = React.memo(function ZenWorkerCard({
       return `${persona.name} (${persona.role}) has arrived! Click "Hire & Assign" below to stamp the contract and open the mission terminal.`;
     }
     if (aiSession) {
-      if (aiSession.terminal.status?.msg) return aiSession.terminal.status.msg;
-      if (aiSession.previewLines.length > 0) {
-        return aiSession.previewLines.slice(-4).join("\n");
+      const statusMsg = aiSession.terminal.status?.msg?.trim() || "";
+      if (statusMsg && !isNoiseActivityLine(statusMsg)) return statusMsg;
+      const cleanTail = pickCleanPreviewTail(aiSession.previewLines, 4);
+      if (cleanTail.length > 0) {
+        return cleanTail.join("\n");
       }
       return `${persona.name} is standing by. Type your instructions in the right terminal to deploy immediately.`;
     }

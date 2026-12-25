@@ -1,4 +1,5 @@
 import { useAppStore } from "../store/useAppStore";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { normalizePath } from "../workers/dashboardLogic";
 
@@ -73,8 +74,30 @@ export function cleanupUiForRemovedWorktrees(
   if (ui.cardGrabState && cardKeys.has(ui.cardGrabState.sourceKey)) {
     uiPatch.cardGrabState = null;
   }
+
+  // Remove all torn-down Flow worktrees atomically and close Alt+W Flow Workspace if active
+  const flowStore = useFlowStore.getState();
+  const activeFlowWs = flowStore.activeFlowWorkspace;
+  const activeFlowMatches = Boolean(
+    activeFlowWs && normPaths.has(normalizePath(activeFlowWs.worktreePath))
+  );
+  const returnZenAfterTeardown = Boolean(
+    activeFlowMatches && activeFlowWs?.returnToZenInbox
+  );
+  if (normPaths.size > 0) {
+    flowStore.removeFlows(Array.from(normPaths));
+  }
+  if (activeFlowMatches) {
+    uiPatch.docTerminalSplitMode = false;
+    uiPatch.markdownViewerTarget = null;
+    uiPatch.codeViewerTarget = null;
+  }
+
   if (Object.keys(uiPatch).length > 0) {
     useUiStore.setState(uiPatch);
+  }
+  if (returnZenAfterTeardown) {
+    useUiStore.getState().returnToZenInbox();
   }
 
   // Batch-prune any split shell mappings tied to removed terminals (1 store update + 1 localStorage write)

@@ -33,6 +33,7 @@ import {
   resolveWorktreePrBadge,
   selectWorktreeMatchedOpenPr,
 } from "../../utils/worktreePrBadge";
+import { extractLiveActivityDigest } from "../../utils/liveDigest";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 
 interface SessionCardProps {
@@ -137,11 +138,11 @@ export const SessionCard = React.memo(function SessionCard({
   });
   const tabCount = session.worktreeSessionCount ?? 1;
 
-  const lastSummary =
-    terminal.status?.msg ||
-    (session.previewLines.length > 0
-      ? session.previewLines[session.previewLines.length - 1]
-      : terminal.title || "Standby");
+  const cleanDigest =
+    session.liveDigest !== undefined
+      ? session.liveDigest
+      : extractLiveActivityDigest(session.previewLines, terminal.status?.msg);
+  const lastSummary = cleanDigest || terminal.title || "Standby";
 
   const handleKill = async () => {
     const ui = useUiStore.getState();

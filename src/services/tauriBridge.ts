@@ -288,6 +288,10 @@ export interface UpsertProjectPayload {
   default_branch?: string;
   default_agent?: string;
   verify_command?: string;
+  build_policy?: "local" | "ci_only";
+  flow_context_docs?: string[];
+  flow_plan_skill?: string;
+  flow_review_skill?: string;
   bootstrap?: BootstrapConfig;
   group?: string;
 }
@@ -338,6 +342,8 @@ export interface CreateWorktreePayload {
   session_name?: string;
   autonomous?: boolean;
   request_id?: string;
+  flow_enabled?: boolean;
+  flow_goal?: string;
 }
 
 export interface CreateWorktreeOutput {

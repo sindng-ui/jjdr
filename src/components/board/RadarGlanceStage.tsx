@@ -48,6 +48,7 @@ import {
   type MergedWorktreeCandidate,
 } from "./RadarFleetGlance";
 import { DetachedWorktreeBanner } from "./DetachedWorktreeBanner";
+import { FlowGlanceStrip } from "../flow/FlowGlanceStrip";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
 
@@ -518,6 +519,14 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
             </p>
           )}
         </div>
+
+        <FlowGlanceStrip
+          projectId={project.id}
+          projectName={project.name}
+          worktreePath={worktree.path}
+          branch={worktree.branch}
+          sessionAddress={primary?.address ?? null}
+        />
 
         {/* 2. Big High-Visibility Action Bar */}
         <div className="flex items-center gap-2.5 flex-wrap">

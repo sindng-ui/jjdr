@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { useFlowStore } from "../store/useFlowStore";
 import { hasBlockingModalOpen, type BlockingModalState } from "./modalGuard";
 
 function emptyState(): BlockingModalState {
@@ -163,5 +164,31 @@ describe("hasBlockingModalOpen", () => {
         quickFileOpen: true,
       })
     ).toBe(true);
+  });
+
+  it("treats FlowArchiveModal and FlowPromoteModal in useFlowStore as blocking modals", () => {
+    useFlowStore.setState({
+      flowArchiveModalOpen: true,
+      promoteFlowTarget: null,
+    });
+    expect(hasBlockingModalOpen(emptyState())).toBe(true);
+
+    useFlowStore.setState({
+      flowArchiveModalOpen: false,
+      promoteFlowTarget: {
+        projectId: "p1",
+        projectName: "jjdr",
+        worktreePath: "/repo/wt",
+        branch: "feat/x",
+        address: null,
+      },
+    });
+    expect(hasBlockingModalOpen(emptyState())).toBe(true);
+
+    useFlowStore.setState({
+      flowArchiveModalOpen: false,
+      promoteFlowTarget: null,
+    });
+    expect(hasBlockingModalOpen(emptyState())).toBe(false);
   });
 });

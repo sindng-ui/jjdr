@@ -16,7 +16,7 @@ description: >-
 ## 1. 변경 범위 수집 (Scope Collection)
 1. `git status -s`, `git diff --stat`, `git diff`로 수정·추가된 파일 목록과 변경 라인을 확인한다.
 2. **신규(untracked) 파일도 모두 전문 열람**하여 라인 단위로 감사한다.
-3. `important/performance_guidelines.md`, `important/ui_scenarios_guidelines.md`, 및(리뷰 도메인 파일이 변경 범위에 포함된 경우) `important/review_guardrails.md`·`docs/REVIEW_SYSTEM_INVARIANTS.md` 해당 섹션 가드레일 위반 여부를 함께 대조한다.
+3. `important/performance_guidelines.md`, `important/ui_scenarios_guidelines.md`, 및 변경 범위에 따라 리뷰 도메인(`important/review_guardrails.md`·`docs/REVIEW_SYSTEM_INVARIANTS.md`)·Flow 도메인(`important/flow_guardrails.md`·`docs/FLOW_DEVELOPMENT_MODE_SPEC.md`) 해당 섹션 가드레일 위반 여부를 함께 대조한다.
 
 ---
 
@@ -65,6 +65,7 @@ description: >-
 4. 타입 체크 / 빌드 (`npx tsc --noEmit` 또는 `npm run build`)
 5. Rust(`src-tauri/`) 변경이 있는 경우 `cargo test --manifest-path src-tauri/Cargo.toml`
 6. 리뷰 도메인 파일(`src-tauri/src/team/*`, `commands/team*.rs`, `git/{pr_worktree,repoless_worktree,sparse_checkout}.rs`, `components/{team,reviewOnly}/*`, `Zen*Review*`, 리뷰 훅/유틸) 변경이 있는 경우 `npm run check:review`
+7. Flow 도메인 파일(`src-tauri/src/flow/*`, `commands/flow.rs`, `src/types/flow.ts`, `src/store/useFlowStore.ts`, `src/services/tauriFlowBridge.ts`, `src/hooks/useFlow*.ts`, `src/utils/flow*.ts`, `src/components/flow/*`) 변경이 있는 경우 `npm run check:flow`
 
 ---
 

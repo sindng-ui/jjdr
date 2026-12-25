@@ -1,4 +1,5 @@
 import { useAppStore } from "../store/useAppStore";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { usePrBadgePopoverStore } from "../store/prBadgePopoverStore";
 import { handleDocSplitEscape } from "./docSplitWorkspace";
@@ -40,6 +41,20 @@ export function handleGlobalEscapeKey(
   }
   if (ui.recapModalOpen) {
     ui.setRecapModalOpen(false);
+    return true;
+  }
+  if (useFlowStore.getState().flowArchiveModalOpen) {
+    useFlowStore.getState().setFlowArchiveModalOpen(false);
+    return true;
+  }
+  if (useFlowStore.getState().promoteFlowTarget) {
+    if (
+      typeof document !== "undefined" &&
+      document.querySelector("[data-flow-promote-busy='true']")
+    ) {
+      return true;
+    }
+    useFlowStore.getState().setPromoteFlowTarget(null);
     return true;
   }
   if (ui.manualReviewModalOpen) {

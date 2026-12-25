@@ -379,6 +379,9 @@ export function jumpToNextActionable(
   if (ui.viewMode === "reviews") {
     ui.setViewMode("radar");
     ui = useUiStore.getState();
+  } else if (ui.docTerminalSplitMode) {
+    ui.setViewMode(ui.viewMode);
+    ui = useUiStore.getState();
   }
   const curIdx = actionable.findIndex(
     (item) =>

@@ -137,27 +137,35 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Frame, P
     })
 }
 
-/// Single-pass bulk-slice ANSI CSI / OSC escape stripper (fast-paths plain strings with 0 per-char decode).
+/// Single-pass bulk-slice ANSI CSI / OSC / DCS / APC / charset escape stripper
+/// (fast-paths plain strings with 0 per-char decode).
 pub fn strip_ansi(input: &str) -> String {
     let bytes = input.as_bytes();
-    if !bytes.iter().any(|&b| b == 0x1b || b == b'\r') {
+    if !bytes
+        .iter()
+        .any(|&b| b == 0x1b || b == b'\r' || b == 0x7f || (b < 0x20 && b != b'\n' && b != b'\t'))
+    {
         return input.to_string();
     }
     let mut out = String::with_capacity(input.len());
     let mut i = 0;
     while i < bytes.len() {
         let chunk_start = i;
-        while i < bytes.len() && bytes[i] != 0x1b && bytes[i] != b'\r' {
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == 0x1b || b == b'\r' || b == 0x7f || (b < 0x20 && b != b'\n' && b != b'\t') {
+                break;
+            }
             i += 1;
         }
         if i > chunk_start {
-            // Safe: 0x1b and 0x0d are single-byte ASCII and can never appear inside a UTF-8 continuation sequence.
+            // Safe: ASCII control bytes (<0x20, 0x7f) can never appear inside a UTF-8 continuation sequence.
             out.push_str(&input[chunk_start..i]);
         }
         if i >= bytes.len() {
             break;
         }
-        if bytes[i] == b'\r' {
+        if bytes[i] != 0x1b {
             i += 1;
             continue;
         }
@@ -177,8 +185,8 @@ pub fn strip_ansi(input: &str) -> String {
                     i += 1;
                 }
             }
-            b']' => {
-                // OSC sequence terminated by BEL or ST (ESC \)
+            b']' | b'P' | b'_' | b'^' | b'X' => {
+                // OSC / DCS / APC / PM / SOS sequence terminated by BEL or ST (ESC \)
                 i += 1;
                 while i < bytes.len() {
                     if bytes[i] == 0x07 {
@@ -189,6 +197,15 @@ pub fn strip_ansi(input: &str) -> String {
                         i += 2;
                         break;
                     }
+                    i += 1;
+                }
+            }
+            0x20..=0x2f => {
+                // nF / charset designation sequences such as ESC ( B, ESC ( 0, ESC # 8
+                while i < bytes.len() && (0x20..=0x2f).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() && (0x30..=0x7e).contains(&bytes[i]) {
                     i += 1;
                 }
             }
@@ -294,6 +311,60 @@ auto · Gemini 3.8 Flash · medium
         let lines = extract_smart_preview_lines(sample, 4);
         assert_eq!(lines, vec!["형님, 작업 완료했습니다!", "› Ask Codex anything"]);
     }
+
+    #[test]
+    fn strip_ansi_handles_charset_dcs_apc_and_controls() {
+        let raw = "\x1b(B──────────\x1bP+q544e\x1b\\\x1b_Gi=1;OK\x1b\\\x00\x08hello\t\x7fworld\r\n";
+        assert_eq!(strip_ansi(raw), "──────────hello\tworld\n");
+    }
+
+    #[test]
+    fn smart_preview_never_leaks_dividers_via_fallback() {
+        let sample = "\
+------------------------------------------
+──────────────────────────────────────────
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+╭────────────────────────────────────────╮
+╰────────────────────────────────────────╯
+| --- | --- | --- |
+────────────────────── 12% ──
+\x1b(B──────────────────────────────
+❯ 
+";
+        let lines = extract_smart_preview_lines(sample, 6);
+        assert!(lines.is_empty(), "expected no divider leaks, got: {:?}", lines);
+    }
+
+    #[test]
+    fn smart_preview_filters_claude_cli_double_dash_and_banner_rules() {
+        let sample = "\
+╭─ Claude Code v2.1.45 ────────────────────────────────────╮
+● Read(src/App.tsx)
+  ⎿  (No content)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+❯ Try \"refactor src/App.tsx\"
+────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)   12% context left
+";
+        let lines = extract_smart_preview_lines(sample, 6);
+        assert_eq!(lines, vec!["● Read(src/App.tsx)"]);
+    }
+
+    #[test]
+    fn smart_preview_preserves_normal_prose_mentioning_no_content_or_claude_code() {
+        let sample = "\
+The file had (no content) so I added default configuration.
+Upgraded claude code v2.1 config for the project.
+";
+        let lines = extract_smart_preview_lines(sample, 4);
+        assert_eq!(
+            lines,
+            vec![
+                "The file had (no content) so I added default configuration.",
+                "Upgraded claude code v2.1 config for the project.",
+            ]
+        );
+    }
 }
 
 /// Extract meaningful conversation/output lines from interactive AI CLI TUIs
@@ -315,6 +386,9 @@ pub fn extract_smart_preview_lines_from_clean(clean: &str, max_lines: usize) -> 
     for raw_line in clean.lines().rev() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if is_decorative_or_rule_line(trimmed) {
             continue;
         }
         if fallback.len() < max_lines {
@@ -365,26 +439,102 @@ fn starts_with_ascii_ci(haystack: &str, prefix_lower: &str) -> bool {
         .all(|(&a, &b)| a.to_ascii_lowercase() == b)
 }
 
+#[inline]
+fn is_ignorable_blank_char(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}' | '\u{2028}' | '\u{2029}' | '\u{2060}' | '\u{FEFF}' | '\u{2800}'
+        )
+}
+
+#[inline]
+fn is_rule_or_box_char(c: char) -> bool {
+    matches!(
+        c,
+        '-' | '='
+            | '_'
+            | '~'
+            | '|'
+            | '+'
+            | '*'
+            | '\u{2500}'..='\u{257F}'
+            | '\u{2580}'..='\u{259F}'
+            | '\u{2010}'..='\u{2015}'
+            | '\u{2017}'
+            | '\u{203E}'
+            | '\u{2212}'
+            | '\u{23AF}'
+            | '\u{FE31}'
+            | '\u{FE32}'
+            | '\u{FE58}'
+            | '\u{FE63}'
+            | '\u{FF0D}'
+            | '\u{FF3F}'
+    )
+}
+
+#[inline]
+fn is_block_art_char(c: char) -> bool {
+    matches!(c, '█' | '▀' | '▄' | '▌' | '▐' | '░' | '▒' | '▓' | '■' | '□')
+}
+
+/// Zero-allocation detector for pure horizontal rules, box-drawing borders, block-art logos,
+/// and rule-dominated separator lines (e.g. `----------`, `──────────`, `╌╌╌╌╌`, `──── 12% ──`).
+pub fn is_decorative_or_rule_line(line: &str) -> bool {
+    let mut alnum_chars: usize = 0;
+    let mut non_space_chars: usize = 0;
+    let mut rule_chars: usize = 0;
+    let mut cur_rule_run: usize = 0;
+    let mut max_rule_run: usize = 0;
+    let mut block_chars: usize = 0;
+
+    for c in line.chars() {
+        if is_ignorable_blank_char(c) {
+            cur_rule_run = 0;
+            continue;
+        }
+        non_space_chars += 1;
+        if is_block_art_char(c) {
+            block_chars += 1;
+        }
+        if is_rule_or_box_char(c) {
+            rule_chars += 1;
+            cur_rule_run += 1;
+            if cur_rule_run > max_rule_run {
+                max_rule_run = cur_rule_run;
+            }
+        } else {
+            cur_rule_run = 0;
+            if c.is_alphanumeric() {
+                alnum_chars += 1;
+            }
+        }
+    }
+
+    alnum_chars == 0
+        || block_chars >= 3
+        || (max_rule_run >= 5 && (alnum_chars < 3 || rule_chars * 100 >= non_space_chars * 55))
+}
+
 fn is_tui_chrome_line(line: &str) -> bool {
-    // 1. Pure divider / box-drawing / block-art lines (e.g. ────────, ████)
-    let has_text_char = line.chars().any(|c| {
-        c.is_alphanumeric()
-            && !matches!(
-                c,
-                '─' | '━' | '═' | '│' | '┃' | '┌' | '┐' | '└' | '┘' | '╭' | '╮' | '╰' | '╯'
-            )
-    });
-    if !has_text_char {
+    // 1. Pure divider / box-drawing / block-art / rule-dominated lines
+    if is_decorative_or_rule_line(line) {
         return true;
     }
 
     // 2. Empty interactive prompt markers (">", "❯", "›", "$")
     let stripped_prompt = line.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '>' | '❯' | '›' | '»' | '$' | '│' | '┃')
+        is_ignorable_blank_char(c) || matches!(c, '>' | '❯' | '›' | '»' | '$' | '│' | '┃')
     });
     if stripped_prompt.is_empty() {
         return true;
     }
+
+    let trimmed_chrome = line.trim_start_matches(|c: char| {
+        is_ignorable_blank_char(c)
+            || matches!(c, '⎿' | '└' | '╰' | '╭' | '─' | '━' | '│' | '┃')
+    });
 
     // 3. Common AI CLI TUI footer/hint/status bars (zero-allocation ASCII case-insensitive match)
     if contains_ascii_ci(line, "? for shortcuts")
@@ -396,30 +546,31 @@ fn is_tui_chrome_line(line: &str) -> bool {
         || contains_ascii_ci(line, "esc to cancel")
         || contains_ascii_ci(line, "ctrl+c to exit")
         || contains_ascii_ci(line, "ctrl+o to expand")
+        || contains_ascii_ci(line, "ctrl+r to search")
+        || contains_ascii_ci(line, "ctrl+g to edit")
+        || contains_ascii_ci(line, "tab to toggle")
         || contains_ascii_ci(line, "press enter to send")
         || contains_ascii_ci(line, "type your message")
         || contains_ascii_ci(line, "bypass permissions on")
         || contains_ascii_ci(line, "accept edits on")
+        || contains_ascii_ci(line, "auto-accept edits")
+        || contains_ascii_ci(line, "plan mode on")
         || contains_ascii_ci(line, "yolo mode")
         || contains_ascii_ci(line, "% context left")
         || contains_ascii_ci(line, "context left")
+        || contains_ascii_ci(line, "until auto-compact")
         || contains_ascii_ci(line, "no sandbox")
+        || starts_with_ascii_ci(trimmed_chrome, "claude code v")
+        || trimmed_chrome.eq_ignore_ascii_case("(no content)")
         || starts_with_ascii_ci(line, "auto · ")
         || starts_with_ascii_ci(line, "plan · ")
         || starts_with_ascii_ci(line, "accept-edits · ")
+        || starts_with_ascii_ci(line, "❯ try \"")
+        || starts_with_ascii_ci(line, "> try \"")
         || contains_ascii_ci(line, "ai: out of credit")
         || contains_ascii_ci(line, "antigravity cli ")
         || contains_ascii_ci(line, "(google ai pro)")
     {
-        return true;
-    }
-
-    // 4. Lines dominated by block-art logo characters (e.g. "████  Antigravity...")
-    let block_count = line
-        .chars()
-        .filter(|c| matches!(c, '█' | '▀' | '▄' | '▌' | '▐' | '░' | '▒' | '▓' | '■' | '□'))
-        .count();
-    if block_count >= 3 {
         return true;
     }
 

@@ -1,0 +1,156 @@
+export type FlowStageId =
+  | "plan"
+  | "build"
+  | "self_review"
+  | "pr"
+  | "code_review"
+  | "cleanup";
+
+export type FlowStageStatus =
+  | "pending"
+  | "active"
+  | "awaiting_approval"
+  | "done"
+  | "skipped";
+
+export type FlowSessionMode = "same_session" | "new_session";
+
+export type FlowPresetId = "full" | "hotfix" | "refactor_docs";
+
+export type BuildPolicy = "local" | "ci_only";
+
+export type FlowPromptKind =
+  | "plan"
+  | "plan_revise"
+  | "build"
+  | "self_review"
+  | "self_review_fix"
+  | "pr_draft"
+  | "pr_create"
+  | "pr_summary";
+
+export type FlowReviewEventKind =
+  | "requested"
+  | "feedback_received"
+  | "fix_dispatched"
+  | "approved"
+  | "merged";
+
+export interface FlowReviewEvent {
+  id: string;
+  kind: FlowReviewEventKind;
+  round: number;
+  ts_ms: number;
+  reviewers: string[];
+  summary: string;
+}
+
+export interface FlowReviewTracker {
+  current_round: number;
+  request_count: number;
+  feedback_count: number;
+  fix_count: number;
+  events: FlowReviewEvent[];
+}
+
+export interface FlowCleanupBundleResult {
+  target_dir: string;
+  exported_files: string[];
+  readme_created: boolean;
+}
+
+export interface FlowCleanupCompleteResult {
+  archive_dir?: string | null;
+  bundle?: FlowCleanupBundleResult | null;
+  flow_dir_removed: boolean;
+}
+
+export interface FlowStageRecord {
+  status: FlowStageStatus;
+  started_ms?: number | null;
+  completed_ms?: number | null;
+  doc_file?: string | null;
+  doc_updated_ms?: number | null;
+  doc_revision: number;
+  session_mode?: FlowSessionMode | null;
+  note?: string | null;
+}
+
+export interface FlowState {
+  version: number;
+  id: string;
+  project_id: string;
+  branch: string;
+  goal: string;
+  preset?: FlowPresetId;
+  current_stage: FlowStageId;
+  stages: Record<FlowStageId, FlowStageRecord>;
+  waiting_for_answer: boolean;
+  pr_number?: number | null;
+  pr_url?: string | null;
+  review_tracker?: FlowReviewTracker;
+  created_ms: number;
+  updated_ms: number;
+}
+
+export interface FlowStageDocCheck {
+  exists: boolean;
+  non_empty: boolean;
+  updated_ms?: number | null;
+  abs_path?: string | null;
+  state: FlowState;
+}
+
+export interface FlowInitOutput {
+  state: FlowState;
+  prompt_instruction: string;
+  doc_path?: string | null;
+}
+
+export interface FlowPreparedPrompt {
+  state: FlowState;
+  prompt_instruction: string;
+  doc_path?: string | null;
+}
+
+export interface FlowSaveDocOutput {
+  abs_path: string;
+  updated_ms: number;
+  state: FlowState;
+}
+
+export interface FlowArchiveSummary {
+  archive_id: string;
+  project_id: string;
+  project_name: string;
+  branch: string;
+  goal: string;
+  pr_number?: number | null;
+  pr_url?: string | null;
+  created_ms: number;
+  archived_ms: number;
+  archive_dir: string;
+  doc_files: string[];
+  stages: Record<FlowStageId, FlowStageRecord>;
+}
+
+export interface ActiveFlowWorkspace {
+  worktreePath: string;
+  projectId: string;
+  projectName: string;
+  branch: string;
+  viewingStage: FlowStageId;
+  browseAllFiles: boolean;
+  editingDoc: boolean;
+  docVersionTick: number;
+  returnToZenInbox?: boolean;
+  openedAtMs?: number;
+}
+
+export interface FlowPromoteTarget {
+  projectId: string;
+  projectName: string;
+  worktreePath: string;
+  branch: string;
+  address: string | null;
+}

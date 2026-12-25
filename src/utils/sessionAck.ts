@@ -12,6 +12,7 @@ import {
 } from "../workers/dashboardLogic";
 import { incrementTodayClearedCount } from "./zenQueue";
 import { recordZenRecapEvent } from "./zenRecap";
+import { extractLiveActivityDigest } from "./liveDigest";
 import { playZenStampSfx, readStoredZenSfxEnabled } from "./zenSound";
 
 export interface AcknowledgeReadySessionOptions {
@@ -96,7 +97,12 @@ export function acknowledgeReadySession(
     deletedLines: session.worktree?.deleted_lines,
     isMerged: session.worktree?.is_merged,
     summary:
-      session.terminal.status?.msg || session.previewLines.slice(-1)[0] || "",
+      (session.liveDigest !== undefined
+        ? session.liveDigest
+        : extractLiveActivityDigest(
+            session.previewLines,
+            session.terminal.status?.msg
+          )) || "",
   });
 
   let nextClearedToday: number | undefined;

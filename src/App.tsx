@@ -10,6 +10,8 @@ import { useAutoReviewTimeoutNotifier } from "./hooks/useAutoReviewTimeoutNotifi
 import { useAutoRerequestWatcher } from "./hooks/useAutoRerequestWatcher";
 import { useCompanionWindowMode } from "./hooks/useCompanionWindowMode";
 import { useLivingPillSync } from "./hooks/useLivingPillSync";
+import { useFlowSync } from "./hooks/useFlowSync";
+import { useFlowStore } from "./store/useFlowStore";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
 import { LeftNavRail } from "./components/layout/LeftNavRail";
@@ -146,6 +148,16 @@ const ReviewOnlyAppShell = lazy(() =>
     default: m.ReviewOnlyAppShell,
   }))
 );
+const FlowPromoteModal = lazy(() =>
+  import("./components/flow/FlowPromoteModal").then((m) => ({
+    default: m.FlowPromoteModal,
+  }))
+);
+const FlowArchiveModal = lazy(() =>
+  import("./components/flow/FlowArchiveModal").then((m) => ({
+    default: m.FlowArchiveModal,
+  }))
+);
 
 /** Hosts global synchronization, shortcut, index warmup, update, and PR detection hooks without re-rendering App. */
 const AppSyncControllers = React.memo(function AppSyncControllers() {
@@ -159,6 +171,7 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useAutoRerequestWatcher();
   useCompanionWindowMode();
   useLivingPillSync();
+  useFlowSync();
 
   // Imperative idle/AFK controller: 0 React state, 0 re-renders for AppSyncControllers.
   useEffect(() => {
@@ -286,6 +299,8 @@ const AppModals = React.memo(function AppModals() {
   const setRecapModalOpen = useUiStore((s) => s.setRecapModalOpen);
   const updateModalOpen = useUiStore((s) => s.updateModalOpen);
   const perfHudOpen = useUiStore((s) => s.perfHudOpen);
+  const promoteFlowOpen = useFlowStore((s) => s.promoteFlowTarget !== null);
+  const flowArchiveModalOpen = useFlowStore((s) => s.flowArchiveModalOpen);
   const handleCloseManualReviewModal = React.useCallback(
     () => setManualReviewModalOpen(false),
     [setManualReviewModalOpen]
@@ -387,6 +402,16 @@ const AppModals = React.memo(function AppModals() {
       {perfHudOpen && (
         <Suspense fallback={null}>
           <PerfProfilerHud />
+        </Suspense>
+      )}
+      {promoteFlowOpen && (
+        <Suspense fallback={null}>
+          <FlowPromoteModal />
+        </Suspense>
+      )}
+      {flowArchiveModalOpen && (
+        <Suspense fallback={null}>
+          <FlowArchiveModal />
         </Suspense>
       )}
     </>

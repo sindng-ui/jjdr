@@ -61,6 +61,25 @@ export function isBoardView(mode: ViewMode): boolean {
   return mode === "radar" || mode === "queue";
 }
 
+/** Clears Alt+W split workspace and its inline document targets atomically on view navigation. */
+export function buildExitDocSplitPatch(
+  s: Pick<
+    UiStoreState,
+    | "docTerminalSplitMode"
+    | "markdownViewerTarget"
+    | "codeViewerTarget"
+    | "codeViewerDocked"
+  >
+): Partial<UiStoreState> {
+  if (!s.docTerminalSplitMode) return {};
+  return {
+    docTerminalSplitMode: false,
+    markdownViewerTarget: null,
+    codeViewerTarget: null,
+    codeViewerDocked: false,
+  };
+}
+
 /** Snapshot radar/queue focus & drawer state when leaving board views, and restore it when returning. */
 export function transitionBoardFocus(
   s: UiStoreState,

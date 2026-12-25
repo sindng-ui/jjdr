@@ -6,7 +6,12 @@ import type {
   TerminalPreview,
 } from "../types/domain";
 import { formatElapsed } from "../utils/format";
-import { extractLiveActivityDigest } from "../utils/liveDigest";
+import {
+  extractLiveActivityDetail,
+  resolveHeldLiveDigest,
+  type LiveActivityStage,
+  type LiveDigestHoldEntry,
+} from "../utils/liveDigest";
 import {
   classifyBucket,
   computeDashboard,
@@ -17,6 +22,7 @@ import {
 export interface PreviewDeltaEntry {
   previewLines: string[];
   liveDigest: string | null;
+  liveDigestStage?: LiveActivityStage | null;
 }
 
 export interface ElapsedDeltaEntry {
@@ -67,70 +73,11 @@ interface PreviewPatchOutcome {
   updates: Record<string, PreviewDeltaEntry>;
 }
 
-function patchDashboardPreviewsDetailed(
+function remapResultSessions(
   prevResult: DashboardWorkerResult,
-  cachedInput: DashboardComputeInput,
-  changedPreviews: Record<string, TerminalPreview>,
-  removedAddresses: string[] = [],
-  nowMs = Date.now()
-): PreviewPatchOutcome | null {
-  const dirtyAddrs = new Set<string>(Object.keys(changedPreviews));
-  for (const addr of removedAddresses) dirtyAddrs.add(addr);
-  if (dirtyAddrs.size === 0) return { result: prevResult, updates: {} };
-
-  const termByAddr = new Map<string, DashboardComputeInput["terminals"][number]>();
-  for (const t of cachedInput.terminals) {
-    termByAddr.set(t.address, t);
-  }
-
-  const updatedByAddr = new Map<string, EnrichedSession>();
-  const deltaUpdates: Record<string, PreviewDeltaEntry> = {};
-  for (const s of prevResult.allSessions) {
-    if (!dirtyAddrs.has(s.address)) continue;
-    const term = termByAddr.get(s.address) ?? s.terminal;
-    const nextLines = cachedInput.previews[s.address]?.lines ?? [];
-    if (
-      s.previewLines.length === nextLines.length &&
-      s.previewLines.every((line, idx) => line === nextLines[idx])
-    ) {
-      continue;
-    }
-
-    const ackTurn = cachedInput.ackTurns[s.address] ?? 0;
-    const ackedSnapshot = cachedInput.ackedSnapshots?.[s.address];
-    const digest = computeSessionDigest(term, nextLines);
-    const nextClass = classifyBucket(
-      term,
-      ackTurn,
-      cachedInput.stuckMinutesThreshold,
-      nowMs,
-      ackedSnapshot,
-      digest,
-      nextLines
-    );
-
-    // If preview text caused a bucket/stuck/unacked transition (e.g. Auto-Review Trust cleared),
-    // trigger a full recomputation so priority sorting, counts, and buckets stay exact.
-    if (
-      nextClass.bucket !== s.bucket ||
-      nextClass.isStuck !== s.isStuck ||
-      nextClass.unackedDone !== s.unackedDone
-    ) {
-      return null;
-    }
-
-    const liveDigest = extractLiveActivityDigest(nextLines, term.status?.msg);
-    deltaUpdates[s.address] = { previewLines: nextLines, liveDigest };
-    updatedByAddr.set(s.address, {
-      ...s,
-      previewLines: nextLines,
-      liveDigest,
-    });
-  }
-
-  if (updatedByAddr.size === 0) {
-    return { result: prevResult, updates: {} };
-  }
+  updatedByAddr: Map<string, EnrichedSession>
+): DashboardWorkerResult {
+  if (updatedByAddr.size === 0) return prevResult;
 
   const mapSession = (s: EnrichedSession): EnrichedSession => {
     const patched = updatedByAddr.get(s.address);
@@ -177,17 +124,144 @@ function patchDashboardPreviewsDetailed(
   });
 
   return {
-    result: {
-      allSessions,
-      sessions,
-      byBucket,
-      globalRunning,
-      matrixLanes: lanesChanged ? matrixLanes : prevResult.matrixLanes,
-      unassignedSessions,
-      counts: prevResult.counts,
-      globalCounts: prevResult.globalCounts,
-      groups: prevResult.groups,
-    },
+    allSessions,
+    sessions,
+    byBucket,
+    globalRunning,
+    matrixLanes: lanesChanged ? matrixLanes : prevResult.matrixLanes,
+    unassignedSessions,
+    counts: prevResult.counts,
+    globalCounts: prevResult.globalCounts,
+    groups: prevResult.groups,
+  };
+}
+
+function applyDigestHoldToResult(
+  result: DashboardWorkerResult,
+  holdMap: Map<string, LiveDigestHoldEntry>,
+  nowMs: number
+): DashboardWorkerResult {
+  const activeAddrs = new Set<string>();
+  const updatedByAddr = new Map<string, EnrichedSession>();
+
+  for (const s of result.allSessions) {
+    activeAddrs.add(s.address);
+    const rawDigest = s.liveDigest !== undefined ? s.liveDigest : null;
+    const rawStage = s.liveDigestStage !== undefined ? s.liveDigestStage : null;
+    const effective = resolveHeldLiveDigest(
+      holdMap,
+      s.address,
+      { digest: rawDigest, stage: rawStage },
+      {
+        isLive: s.terminal.state === "live",
+        bucket: s.bucket,
+        turn: s.terminal.turn,
+        nowMs,
+      }
+    );
+    if (effective.digest !== rawDigest || effective.stage !== rawStage) {
+      updatedByAddr.set(s.address, {
+        ...s,
+        liveDigest: effective.digest,
+        liveDigestStage: effective.stage,
+      });
+    }
+  }
+
+  for (const addr of holdMap.keys()) {
+    if (!activeAddrs.has(addr)) {
+      holdMap.delete(addr);
+    }
+  }
+
+  return remapResultSessions(result, updatedByAddr);
+}
+
+function patchDashboardPreviewsDetailed(
+  prevResult: DashboardWorkerResult,
+  cachedInput: DashboardComputeInput,
+  changedPreviews: Record<string, TerminalPreview>,
+  removedAddresses: string[] = [],
+  nowMs = Date.now(),
+  holdMap?: Map<string, LiveDigestHoldEntry>
+): PreviewPatchOutcome | null {
+  const dirtyAddrs = new Set<string>(Object.keys(changedPreviews));
+  for (const addr of removedAddresses) {
+    dirtyAddrs.add(addr);
+    holdMap?.delete(addr);
+  }
+  if (dirtyAddrs.size === 0) return { result: prevResult, updates: {} };
+
+  const termByAddr = new Map<string, DashboardComputeInput["terminals"][number]>();
+  for (const t of cachedInput.terminals) {
+    termByAddr.set(t.address, t);
+  }
+
+  const updatedByAddr = new Map<string, EnrichedSession>();
+  const deltaUpdates: Record<string, PreviewDeltaEntry> = {};
+  for (const s of prevResult.allSessions) {
+    if (!dirtyAddrs.has(s.address)) continue;
+    const term = termByAddr.get(s.address) ?? s.terminal;
+    const nextLines = cachedInput.previews[s.address]?.lines ?? [];
+    if (
+      s.previewLines.length === nextLines.length &&
+      s.previewLines.every((line, idx) => line === nextLines[idx])
+    ) {
+      continue;
+    }
+
+    const ackTurn = cachedInput.ackTurns[s.address] ?? 0;
+    const ackedSnapshot = cachedInput.ackedSnapshots?.[s.address];
+    const digest = computeSessionDigest(term, nextLines);
+    const nextClass = classifyBucket(
+      term,
+      ackTurn,
+      cachedInput.stuckMinutesThreshold,
+      nowMs,
+      ackedSnapshot,
+      digest,
+      nextLines
+    );
+
+    // If preview text caused a bucket/stuck/unacked transition (e.g. Auto-Review Trust cleared),
+    // trigger a full recomputation so priority sorting, counts, and buckets stay exact.
+    if (
+      nextClass.bucket !== s.bucket ||
+      nextClass.isStuck !== s.isStuck ||
+      nextClass.unackedDone !== s.unackedDone
+    ) {
+      return null;
+    }
+
+    const rawActivity = extractLiveActivityDetail(nextLines, term.status?.msg);
+    const effective = holdMap
+      ? resolveHeldLiveDigest(holdMap, s.address, rawActivity, {
+          isLive: term.state === "live",
+          bucket: nextClass.bucket,
+          turn: term.turn,
+          nowMs,
+        })
+      : rawActivity;
+
+    deltaUpdates[s.address] = {
+      previewLines: nextLines,
+      liveDigest: effective.digest,
+      liveDigestStage: effective.stage,
+    };
+    updatedByAddr.set(s.address, {
+      ...s,
+      previewLines: nextLines,
+      liveDigest: effective.digest,
+      liveDigestStage: effective.stage,
+    });
+  }
+
+  if (updatedByAddr.size === 0) {
+    return { result: prevResult, updates: {} };
+  }
+
+  return {
+    result: remapResultSessions(prevResult, updatedByAddr),
     updates: deltaUpdates,
   };
 }
@@ -244,11 +318,16 @@ function mergePreviewPatch(
 export function createDashboardWorkerDispatcher() {
   let cachedInput: DashboardComputeInput | null = null;
   let lastResult: DashboardWorkerResult | null = null;
+  const digestHoldByAddr = new Map<string, LiveDigestHoldEntry>();
 
   return (msg: DashboardWorkerMessage): DashboardWorkerResponse | null => {
     if (!msg.kind || msg.kind === "full") {
       cachedInput = msg.payload;
-      lastResult = computeDashboard(cachedInput);
+      lastResult = applyDigestHoldToResult(
+        computeDashboard(cachedInput),
+        digestHoldByAddr,
+        cachedInput.nowMs
+      );
       return { id: msg.id, kind: "full", result: lastResult };
     }
 
@@ -269,7 +348,11 @@ export function createDashboardWorkerDispatcher() {
         previews: nextPreviews,
         nowMs: msg.nowMs,
       };
-      lastResult = computeDashboard(cachedInput);
+      lastResult = applyDigestHoldToResult(
+        computeDashboard(cachedInput),
+        digestHoldByAddr,
+        msg.nowMs
+      );
       return { id: msg.id, kind: "full", result: lastResult };
     }
 
@@ -292,13 +375,18 @@ export function createDashboardWorkerDispatcher() {
         cachedInput,
         msg.changedPreviews,
         msg.removedAddresses,
-        msg.nowMs
+        msg.nowMs,
+        digestHoldByAddr
       );
       if (outcome) {
         lastResult = outcome.result;
         return { id: msg.id, kind: "preview_delta", updates: outcome.updates };
       }
-      lastResult = computeDashboard(cachedInput);
+      lastResult = applyDigestHoldToResult(
+        computeDashboard(cachedInput),
+        digestHoldByAddr,
+        msg.nowMs
+      );
       return { id: msg.id, kind: "full", result: lastResult };
     }
 
@@ -403,11 +491,16 @@ export function createDashboardWorkerDispatcher() {
 export function createDashboardWorkerSession() {
   let cachedInput: DashboardComputeInput | null = null;
   let lastResult: DashboardWorkerResult | null = null;
+  const digestHoldByAddr = new Map<string, LiveDigestHoldEntry>();
 
   return (msg: DashboardWorkerMessage): DashboardWorkerResult | null => {
     if (!msg.kind || msg.kind === "full") {
       cachedInput = msg.payload;
-      lastResult = computeDashboard(cachedInput);
+      lastResult = applyDigestHoldToResult(
+        computeDashboard(cachedInput),
+        digestHoldByAddr,
+        cachedInput.nowMs
+      );
       return lastResult;
     }
 
@@ -428,7 +521,11 @@ export function createDashboardWorkerSession() {
         previews: nextPreviews,
         nowMs: msg.nowMs,
       };
-      lastResult = computeDashboard(cachedInput);
+      lastResult = applyDigestHoldToResult(
+        computeDashboard(cachedInput),
+        digestHoldByAddr,
+        msg.nowMs
+      );
       return lastResult;
     }
 
@@ -446,18 +543,23 @@ export function createDashboardWorkerSession() {
         previews: nextPreviews,
         nowMs: msg.nowMs,
       };
-      const patched = patchDashboardPreviews(
+      const outcome = patchDashboardPreviewsDetailed(
         lastResult,
         cachedInput,
         msg.changedPreviews,
         msg.removedAddresses,
-        msg.nowMs
+        msg.nowMs,
+        digestHoldByAddr
       );
-      if (patched) {
-        lastResult = patched;
+      if (outcome) {
+        lastResult = outcome.result;
         return lastResult;
       }
-      lastResult = computeDashboard(cachedInput);
+      lastResult = applyDigestHoldToResult(
+        computeDashboard(cachedInput),
+        digestHoldByAddr,
+        msg.nowMs
+      );
       return lastResult;
     }
 

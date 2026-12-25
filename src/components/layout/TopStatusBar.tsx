@@ -106,7 +106,7 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
 
   const leftNavRailOpen = useUiStore((s) => s.leftNavRailOpen);
   const fallbackViewMode = useUiStore((s) =>
-    leftNavRailOpen ? "radar" : s.viewMode
+    s.leftNavRailOpen ? "radar" : s.docTerminalSplitMode ? null : s.viewMode
   );
   const setViewMode = useUiStore((s) => s.setViewMode);
   const openZenReviews = useUiStore((s) => s.openZenReviews);

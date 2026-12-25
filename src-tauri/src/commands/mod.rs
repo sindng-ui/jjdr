@@ -1,5 +1,6 @@
 pub mod attach;
 pub mod files;
+pub mod flow;
 pub mod gemini_bridge;
 pub mod overlay;
 pub mod projects;

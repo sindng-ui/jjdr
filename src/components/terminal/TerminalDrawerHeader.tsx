@@ -15,12 +15,16 @@ import {
 import { useUiStore } from "../../store/useUiStore";
 import { DEFAULT_TERMINAL_FONT_SIZE } from "../../utils/terminalFont";
 import { StatusBadge } from "../shared/StatusBadge";
+import { FlowHeaderPill } from "../flow/FlowHeaderPill";
 
 interface TerminalDrawerHeaderProps {
   session: EnrichedSession | null;
   attachedAddress: string | null;
   displayName?: string;
   prBadge?: TerminalHeaderPrBadge | null;
+  flowProjectId?: string | null;
+  flowProjectName?: string | null;
+  flowWorktreePath?: string | null;
   fallbackTitle?: string;
   fallbackBranch?: string;
   statusText: string;
@@ -40,6 +44,9 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   attachedAddress,
   displayName,
   prBadge = null,
+  flowProjectId = null,
+  flowProjectName = null,
+  flowWorktreePath = null,
   fallbackTitle,
   fallbackBranch,
   statusText,
@@ -127,6 +134,13 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
             ) : null}
           </button>
         )}
+        <FlowHeaderPill
+          projectId={flowProjectId ?? session?.projectId ?? null}
+          projectName={flowProjectName ?? session?.projectName ?? fallbackTitle ?? null}
+          worktreePath={flowWorktreePath ?? session?.worktreePath ?? null}
+          branch={branchLabel || null}
+          sessionAddress={attachedAddress}
+        />
         {showProjectPrefix && (
           <>
             <span className="text-xs font-semibold text-slate-400 truncate max-w-[140px]">

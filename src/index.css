@@ -463,6 +463,19 @@ body,
   animation: jjdr-soft-pulse 2.2s ease-in-out infinite;
 }
 
+@keyframes jjdr-flow-beam-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.jjdr-flow-beam {
+  animation: jjdr-flow-beam-sweep 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @keyframes jjdr-spin {
   to {
     transform: rotate(360deg);
@@ -543,6 +556,7 @@ html.jjdr-overlay-root #root {
 @media (prefers-reduced-motion: reduce) {
   .jjdr-dot-pulse,
   .jjdr-run-spinner,
+  .jjdr-flow-beam,
   .jjdr-overlay-beacon {
     animation: none !important;
   }
@@ -550,6 +564,7 @@ html.jjdr-overlay-root #root {
 
 :root[data-jjdr-idle="true"] .jjdr-dot-pulse,
 :root[data-jjdr-idle="true"] .jjdr-run-spinner,
+:root[data-jjdr-idle="true"] .jjdr-flow-beam,
 :root[data-jjdr-idle="true"] .jjdr-overlay-beacon,
 :root[data-jjdr-idle="true"] .animate-spin,
 :root[data-jjdr-idle="true"] .animate-pulse,

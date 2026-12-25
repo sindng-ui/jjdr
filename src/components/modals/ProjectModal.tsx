@@ -41,6 +41,10 @@ export const ProjectModal = React.memo(function ProjectModal() {
   const [selectedEnvFiles, setSelectedEnvFiles] = useState<string[]>([]);
   const [setupCommand, setSetupCommand] = useState("");
   const [verifyCommand, setVerifyCommand] = useState("");
+  const [buildPolicy, setBuildPolicy] = useState<"local" | "ci_only">("local");
+  const [flowContextDocsText, setFlowContextDocsText] = useState("");
+  const [flowPlanSkill, setFlowPlanSkill] = useState("");
+  const [flowReviewSkill, setFlowReviewSkill] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -123,6 +127,10 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setSelectedEnvFiles(editing.bootstrap?.copy_files ?? []);
       setSetupCommand(editing.bootstrap?.setup_command ?? "");
       setVerifyCommand(editing.verify_command ?? "");
+      setBuildPolicy(editing.build_policy === "ci_only" ? "ci_only" : "local");
+      setFlowContextDocsText((editing.flow_context_docs ?? []).join(", "));
+      setFlowPlanSkill(editing.flow_plan_skill ?? "");
+      setFlowReviewSkill(editing.flow_review_skill ?? "");
       void runInspect(editing.repo_path, false);
     } else {
       setRepoPath("");
@@ -135,6 +143,10 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setSelectedEnvFiles([]);
       setSetupCommand("");
       setVerifyCommand("");
+      setBuildPolicy("local");
+      setFlowContextDocsText("");
+      setFlowPlanSkill("");
+      setFlowReviewSkill("");
     }
   }, [target, editing, templates, existingProjects.length]);
 
@@ -195,6 +207,13 @@ export const ProjectModal = React.memo(function ProjectModal() {
           undefined,
         default_agent: defaultAgent.trim() || "agy",
         verify_command: verifyCommand.trim() || undefined,
+        build_policy: buildPolicy,
+        flow_context_docs: flowContextDocsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        flow_plan_skill: flowPlanSkill.trim() || undefined,
+        flow_review_skill: flowReviewSkill.trim() || undefined,
         group: group.trim() || "Default",
         bootstrap: {
           copy_files: selectedEnvFiles,
@@ -427,6 +446,14 @@ export const ProjectModal = React.memo(function ProjectModal() {
             verifyCommand={verifyCommand}
             verifyChoices={verifyChoices}
             onChangeVerifyCommand={setVerifyCommand}
+            buildPolicy={buildPolicy}
+            onChangeBuildPolicy={setBuildPolicy}
+            flowContextDocsText={flowContextDocsText}
+            onChangeFlowContextDocsText={setFlowContextDocsText}
+            flowPlanSkill={flowPlanSkill}
+            onChangeFlowPlanSkill={setFlowPlanSkill}
+            flowReviewSkill={flowReviewSkill}
+            onChangeFlowReviewSkill={setFlowReviewSkill}
           />
         </div>
 

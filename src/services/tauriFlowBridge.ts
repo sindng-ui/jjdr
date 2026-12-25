@@ -1,0 +1,206 @@
+import { invoke } from "@tauri-apps/api/core";
+import { normalizePath } from "../workers/dashboardLogic";
+import type {
+  FlowArchiveSummary,
+  FlowCleanupBundleResult,
+  FlowCleanupCompleteResult,
+  FlowInitOutput,
+  FlowPreparedPrompt,
+  FlowPresetId,
+  FlowPromptKind,
+  FlowReviewEventKind,
+  FlowSaveDocOutput,
+  FlowSessionMode,
+  FlowStageDocCheck,
+  FlowStageId,
+  FlowStageStatus,
+  FlowState,
+} from "../types/flow";
+
+export function flowInitWorktree(input: {
+  project_id: string;
+  worktree_path: string;
+  branch: string;
+  goal: string;
+  preset?: FlowPresetId;
+}): Promise<FlowInitOutput> {
+  return invoke<FlowInitOutput>("flow_init_worktree", { input });
+}
+
+export function flowStartPlan(input: {
+  project_id: string;
+  worktree_path: string;
+  goal: string;
+  preset?: FlowPresetId;
+}): Promise<FlowPreparedPrompt> {
+  return invoke<FlowPreparedPrompt>("flow_start_plan", { input });
+}
+
+export function flowScanWorktrees(
+  worktreePaths: string[]
+): Promise<Record<string, FlowState>> {
+  return invoke<Record<string, FlowState>>("flow_scan_worktrees", {
+    worktreePaths,
+  });
+}
+
+export function flowGetState(worktreePath: string): Promise<FlowState | null> {
+  return invoke<FlowState | null>("flow_get_state", { worktreePath });
+}
+
+const inFlightDocChecks = new Map<string, Promise<FlowStageDocCheck>>();
+
+export function flowCheckStageDoc(
+  worktreePath: string,
+  stage: FlowStageId
+): Promise<FlowStageDocCheck> {
+  const key = `${normalizePath(worktreePath)}::${stage}`;
+  const existing = inFlightDocChecks.get(key);
+  if (existing) return existing;
+  const req = invoke<FlowStageDocCheck>("flow_check_stage_doc", {
+    worktreePath,
+    stage,
+  }).finally(() => {
+    if (inFlightDocChecks.get(key) === req) {
+      inFlightDocChecks.delete(key);
+    }
+  });
+  inFlightDocChecks.set(key, req);
+  return req;
+}
+
+export function flowPrepareStagePrompt(input: {
+  project_id: string;
+  worktree_path: string;
+  kind: FlowPromptKind;
+  target_stage?: FlowStageId;
+  mark_current?: FlowStageStatus;
+  session_mode?: FlowSessionMode;
+  feedback?: string;
+  is_draft_pr?: boolean;
+}): Promise<FlowPreparedPrompt> {
+  return invoke<FlowPreparedPrompt>("flow_prepare_stage_prompt", { input });
+}
+
+export function flowTransitionStage(
+  worktreePath: string,
+  target: FlowStageId,
+  markCurrent: FlowStageStatus,
+  sessionMode?: FlowSessionMode | null
+): Promise<FlowState> {
+  return invoke<FlowState>("flow_transition_stage", {
+    worktreePath,
+    target,
+    markCurrent,
+    sessionMode: sessionMode ?? null,
+  });
+}
+
+export function flowSkipToStage(
+  worktreePath: string,
+  target: FlowStageId
+): Promise<FlowState> {
+  return invoke<FlowState>("flow_skip_to_stage", { worktreePath, target });
+}
+
+export function flowSyncPrStatus(params: {
+  worktreePath: string;
+  prNumber: number | null;
+  prUrl: string | null;
+  hasChangesRequested: boolean;
+  allApproved: boolean;
+  isMerged: boolean;
+}): Promise<FlowState | null> {
+  return invoke<FlowState | null>("flow_sync_pr_status", {
+    worktreePath: params.worktreePath,
+    prNumber: params.prNumber,
+    prUrl: params.prUrl,
+    hasChangesRequested: params.hasChangesRequested,
+    allApproved: params.allApproved,
+    isMerged: params.isMerged,
+  });
+}
+
+export function flowSaveDoc(
+  worktreePath: string,
+  stage: FlowStageId,
+  content: string
+): Promise<FlowSaveDocOutput> {
+  return invoke<FlowSaveDocOutput>("flow_save_doc", {
+    worktreePath,
+    stage,
+    content,
+  });
+}
+
+export function flowExportDoc(
+  worktreePath: string,
+  stage: FlowStageId
+): Promise<string> {
+  return invoke<string>("flow_export_doc", { worktreePath, stage });
+}
+
+export function flowAppendPrLog(
+  worktreePath: string,
+  entry: string
+): Promise<FlowState | null> {
+  return invoke<FlowState | null>("flow_append_pr_log", {
+    worktreePath,
+    entry,
+  });
+}
+
+export function flowRecordReviewEvent(params: {
+  worktreePath: string;
+  kind: FlowReviewEventKind;
+  reviewers: string[];
+  summary: string;
+  dedupeKey?: string | null;
+}): Promise<FlowState | null> {
+  return invoke<FlowState | null>("flow_record_review_event", {
+    worktreePath: params.worktreePath,
+    kind: params.kind,
+    reviewers: params.reviewers,
+    summary: params.summary,
+    dedupeKey: params.dedupeKey ?? null,
+  });
+}
+
+export function flowExportPrBundle(input: {
+  project_id: string;
+  worktree_path: string;
+  folder_name: string;
+  include_files: string[];
+  include_readme?: boolean;
+}): Promise<FlowCleanupBundleResult> {
+  return invoke<FlowCleanupBundleResult>("flow_export_pr_bundle", { input });
+}
+
+export function flowCompleteCleanup(input: {
+  project_id: string;
+  project_name: string;
+  worktree_path: string;
+  save_archive: boolean;
+  export_bundle: boolean;
+  bundle_folder_name: string;
+  bundle_include_files: string[];
+  bundle_include_readme: boolean;
+  remove_flow_dir: boolean;
+}): Promise<FlowCleanupCompleteResult> {
+  return invoke<FlowCleanupCompleteResult>("flow_complete_cleanup", { input });
+}
+
+export function flowListArchives(
+  projectId?: string | null
+): Promise<FlowArchiveSummary[]> {
+  return invoke<FlowArchiveSummary[]>("flow_list_archives", {
+    projectId: projectId ?? null,
+  });
+}
+
+export function flowReadArchiveDoc(
+  archiveDir: string,
+  filename: string
+): Promise<string> {
+  return invoke<string>("flow_read_archive_doc", { archiveDir, filename });
+}

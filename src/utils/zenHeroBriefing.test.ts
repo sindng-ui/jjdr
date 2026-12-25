@@ -326,4 +326,28 @@ describe("buildZenHeroBriefing", () => {
     expect(withNoRadarPr.prNumber).toBeNull();
     expect(withNoRadarPr.prUrl).toBeNull();
   });
+
+  it("ignores decorative horizontal lines in status.msg and falls back to clean previewLines", () => {
+    const base = mkSession();
+    const res = buildZenHeroBriefing({
+      session: {
+        ...base,
+        terminal: {
+          ...base.terminal,
+          status: {
+            state: "done",
+            msg: "------------------------------------------",
+          },
+        },
+        liveDigest: null,
+        previewLines: [
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          "All 18 unit tests passed",
+          "------------------------------------------",
+        ],
+      },
+      mission: EMPTY_MISSION,
+    });
+    expect(res.summaryText).toBe("All 18 unit tests passed");
+  });
 });

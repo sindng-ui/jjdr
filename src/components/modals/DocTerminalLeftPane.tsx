@@ -17,6 +17,7 @@ import {
   Search,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { getDirtyWorktreeFilesCached } from "../../utils/dirtyFilesCache";
 import { normalizePath } from "../../workers/dashboardLogic";
@@ -39,6 +40,12 @@ const MarkdownViewerModal = lazy(() =>
 const CodeViewerModal = lazy(() =>
   import("./CodeViewerModal").then((m) => ({
     default: m.CodeViewerModal,
+  }))
+);
+
+const FlowLeftPaneShell = lazy(() =>
+  import("../flow/FlowLeftPaneShell").then((m) => ({
+    default: m.FlowLeftPaneShell,
   }))
 );
 
@@ -442,10 +449,58 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker({
 export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
   const hasMarkdownDoc = useUiStore((s) => s.markdownViewerTarget !== null);
   const hasCodeDoc = useUiStore((s) => s.codeViewerTarget !== null);
+  const attachedAddress = useUiStore((s) => s.attachedAddress);
+  const selectedCardKey = useUiStore((s) => s.selectedCardKey);
+  const projectsCount = useAppStore((s) => s.projects.length);
+  const activeFlowWorkspace = useFlowStore((s) => s.activeFlowWorkspace);
+
+  const scope = useMemo<ActiveWorktreeScope | null>(
+    () => resolveSmartActiveWorktreeScope(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [attachedAddress, selectedCardKey, projectsCount]
+  );
+
+  const effectiveWtPath =
+    activeFlowWorkspace?.worktreePath || scope?.worktreePath || "";
+  const normEffectiveWt = effectiveWtPath ? normalizePath(effectiveWtPath) : "";
+  const activeFlow = useFlowStore((s) =>
+    normEffectiveWt ? s.flowsByWorktree[normEffectiveWt] ?? null : null
+  );
+
+  const showFlowShell = Boolean(
+    activeFlow && !activeFlowWorkspace?.browseAllFiles
+  );
   const isDocOpen = hasMarkdownDoc || hasCodeDoc;
+
+  if (showFlowShell && activeFlow) {
+    return (
+      <Suspense fallback={null}>
+        <FlowLeftPaneShell
+          key={normEffectiveWt}
+          flow={activeFlow}
+          worktreePath={effectiveWtPath}
+          projectId={activeFlowWorkspace?.projectId || scope?.projectId || activeFlow.project_id}
+          projectName={activeFlowWorkspace?.projectName || scope?.projectName || "Project"}
+          branch={activeFlowWorkspace?.branch || scope?.branch || activeFlow.branch}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <>
+      {activeFlow && activeFlowWorkspace?.browseAllFiles && (
+        <div className="mb-1.5 px-1 flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => useFlowStore.getState().setFlowBrowseAllFiles(false)}
+            className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+            style={{ color: "var(--accent)" }}
+          >
+            <span>← Flow 문서 · 결재로 돌아가기</span>
+          </button>
+        </div>
+      )}
       <div
         className={isDocOpen ? "hidden" : "contents"}
         aria-hidden={isDocOpen}

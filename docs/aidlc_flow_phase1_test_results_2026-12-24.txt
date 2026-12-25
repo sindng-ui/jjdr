@@ -1,0 +1,145 @@
+JJDR Development Flow (AIDLC) Phase 1 MVP — Verification Results
+Date: 2026-12-24
+
+1. Production TypeScript & Vite Build (`npm run build`)
+   - Result: PASS (0 TypeScript errors, 3,527 modules transformed, built in 21.10s)
+   - Lazy code-split verification:
+     - FlowPromoteModal chunk: 3.62 kB (gzip 1.68 kB)
+     - FlowArchiveModal chunk: 7.72 kB
+     - FlowLeftPaneShell: lazy-loaded inside DocTerminalLeftPane
+
+2. Full Frontend Unit Tests (`npm run test`)
+   - Result: PASS — 93/93 test files, 498/498 tests passed (5.36s)
+   - New suites included:
+     - src/utils/flowMachine.test.ts (4 tests)
+     - src/store/useFlowStore.test.ts (2 tests)
+
+3. Performance & Architecture Contracts (`npm run check:perf`)
+   - Result: PASS — 6/6 test files, 49/49 tests passed (1.49s)
+   - Verified:
+     - Zero-Blur across all new Flow components/styles
+     - Strict <= 900-line ceiling across every FE and Rust source file
+       (RadarWorktreeRow.tsx: 885 lines, RadarGlanceStage.tsx: 887 lines, FlowLeftPaneShell.tsx: < 560 lines)
+     - `src/components/flow` added to `strictDirs` (whole-collection subscription prohibition)
+     - O(1) `flowsByWorktree[normWt]` isolation (0-cost for Quick worktrees)
+     - ADE-Zero-Impact & infinite animation BG pause guardrails
+
+4. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS — 490 mapped entries, 0 missing/ghost/duplicate paths, all size/line caps met (22ms)
+   - New domain map added: docs/app_map/flow.md (47 lines, 7.3 KB)
+
+5. Review Regression Gate (`npm run check:review`)
+   - Result: PASS — 18/18 FE suites (104/104 tests) + 178/178 Rust review tests passed (0 regressions)
+
+6. Full Rust Backend Test Suite (`cargo test` in `src-tauri`)
+   - Result: PASS — 379/379 tests passed, 0 failed
+   - New Flow tests verified:
+     - flow::tests::new_flow_starts_in_plan_with_all_six_stages
+     - flow::tests::transition_skips_intermediate_stages_cleanly
+     - flow::tests::skip_to_stage_preserves_done_and_marks_uncompleted_skipped
+     - flow::tests::sync_pr_and_merge_advances_through_review_fix_and_merge
+     - flow::prompts::tests::ci_only_policy_injects_no_local_build_guardrail_and_hides_verify_cmd
+     - flow::prompts::tests::local_policy_includes_verify_command_and_draft_pr_flag
+     - flow::storage::tests::git_info_exclude_keeps_main_and_linked_worktree_status_clean (real git init + git worktree add + git status --porcelain clean verification)
+     - flow::storage::tests::archive_and_export_and_doc_checks_work_end_to_end
+
+7. UI Scenarios & Companion Docs Synced
+   - docs/UI_SCENARIOS.md (added Phase 10: S10-1 ~ S10-4)
+   - docs/STATE_AND_PERSISTENCE_SCHEMA.md
+   - docs/INTERACTION_AND_SHORTCUT_SPEC.md
+   - docs/TEST_COVERAGE_MATRIX.md
+   - docs/FAILURE_MODES_AND_RECOVERY.md
+
+
+---
+Update 2 (2026-12-24): Premature-Merge Guard + Plan-Stage Goal Entry UX Overhaul
+- Fixed root cause: newly created 0-commit worktrees report `is_merged=true` from `git branch --merged`, which previously jumped fresh Flow worktrees straight to `Merge`. Guarded in both Rust (`FlowState::sync_pr_and_merge`) and FE (`useFlowSync.ts`).
+- Moved Goal entry out of `CreateWorktreeModal` into Step 1 (`FlowPlanGoalCard.tsx`), auto-opening `Alt+W` Flow workspace upon Flow worktree creation.
+- Scoped `waiting_for_answer` strictly to `plan` stage, added inline recovery CTAs (`계획서 작성 다시 요청`, `목표 수정`, `계획 단계로 돌아가기`), and kept approved `01-plan.md` visible during `Build`.
+- Full re-verification (`npm run build && npm run test && npm run check:perf && npm run check:map && npm run check:review && cargo test`):
+  - `npm run build`: PASS (3,528 modules)
+  - `npm run test`: PASS (93 suites, 498 tests)
+  - `npm run check:perf`: PASS (49/49 contracts)
+  - `npm run check:map`: PASS (491 mapped entries, added FlowPlanGoalCard.tsx)
+  - `npm run check:review`: PASS (FE 104 + Rust 178)
+  - `cargo test`: PASS (380/380 tests, including `fresh_worktree_with_is_merged_true_never_jumps_from_plan_to_merge`)
+
+
+---
+Update 3 (2026-12-24): Auto-Attach Right AI Terminal Fix & Doc Waiting Guard
+- Root cause: `selectCardAndAttach({ cardKey, address })` in `flowWorkspace.ts` / `useFlowSync.ts` was missing `attach: true, remember: true` (so `attachedAddress` stayed `null`), and `openFlowWorkspace` discarded freshly created `input.address` before the 80ms `dashboardWorker` tick.
+- Fixed in `src/utils/flowWorkspace.ts` (added `attach: true, remember: true`, raw `terminals` fallback, and explicit `input.address` trust) and `src/hooks/useFlowSync.ts` (auto-attach safety net when Flow pane is open with empty right drawer).
+- Polished `FlowGateActionBar.tsx` + `FlowLeftPaneShell.tsx` to show `"문서 작성 대기 중…"` (disabled) on the primary approve button while AI is actively writing `01-plan.md` / `02-self-review.md` before the file exists.
+- Added unit tests: `src/utils/flowWorkspace.test.ts` (2 tests).
+- Verification:
+  - `npm run build`: PASS (3,528 modules)
+  - `npm run test`: PASS (94/94 suites, 500/500 tests)
+  - `npm run check:perf`: PASS (49/49 contracts)
+  - `npm run check:map`: PASS (491 mapped entries)
+
+
+---
+Update 4 (2026-12-24): Center-Stage Working Hero, Center/Top Decision UI, Live Running Lock & Project Skill Compatibility
+- Added `src/components/flow/FlowWorkingHero.tsx`: Center-stage live progress hero across ALL stages (`Plan`/`Build`/`Self-Review`/`PR`/`PR Fix`/`Merge`) whenever the right AI CLI is actively working (`WorkerMonsterAvatar` + `LiveDigestLine` + GPU `scaleX` progress bar + elapsed time + quiet footer actions).
+- Added `src/components/flow/FlowDecisionHeroCard.tsx`: Prominent centered decision card when AI is idle/done on stages without a rendered Markdown doc (`Build` done, `PR` draft start, `PR Fix`, `Merge`, `Plan` recovery) with large primary CTA (`Ctrl+Enter`), session picker, and secondary/skip cards.
+- Upgraded `src/components/flow/FlowGateActionBar.tsx` into a prominent Top Decision Banner rendered above rendered Markdown documents, with a live AI running lock (`isAiRunning` hides/locks next-stage actions and shows calm status strip + `[← 진행 화면으로]`).
+- Refactored `src/components/flow/FlowLeftPaneShell.tsx` to mutually exclusive center layouts with O(1) `isAiRunning` lookup and Build-stage `peekPlanDuringBuild` toggle.
+- Added project-level Plan & Self-Review skill compatibility (`flow_plan_skill`, `flow_review_skill`) across Rust (`ProjectConfig`, `UpsertProjectInput`, `prompts.rs`, `commands/flow.rs`, `commands/worktrees.rs`) and Frontend (`domain.ts`, `tauriBridge.ts`, `ProjectAdvancedSection.tsx`, `ProjectModal.tsx`), plus default repo skill respect (`.agents/skills/`, `.claude/skills/`, `CLAUDE.md`, `AGENTS.md`) and 3s boot grace guard against false `waiting_for_answer` in `flow_check_stage_doc`.
+- Synced `docs/app_map/flow.md` (50 lines, 8.7 KB) and `docs/UI_SCENARIOS.md` (`S10-1`, `S10-2`).
+- Verification:
+  - `cargo test`: PASS (382/382 tests, including 2 new skill prompt tests)
+  - `npm run build`: PASS (3,530 modules)
+  - `npm run test`: PASS (94/94 suites, 500/500 tests)
+  - `npm run check:perf`: PASS (6/6 suites, 49/49 contracts)
+  - `npm run check:map`: PASS (493 mapped entries)
+  - `npm run check:review`: PASS (FE 104 + Rust 178)
+
+
+---
+Update 5 (2026-12-24): Self-Review → Merge Jump Fix, Luxury Architectural FlowWorkingHero, & Loophole-Free Zen Mode ↔ Flow Alt+W Auto-Open/Return
+- Fixed critical bug where clicking "자체 리뷰 시작" after uncommitted Build edits jumped straight to `Merge` because `git branch --merged` reports `is_merged=true` for 0-commit branches and `eligible_for_merge` previously checked `build_done`. Guarded strictly in both Rust (`src-tauri/src/flow/mod.rs`: requires real `has_pr` at `Pr+` or already in `Merge`) and FE (`src/hooks/useFlowSync.ts`: also requires `dirty_count === 0`). Added Rust regression test `build_done_entering_self_review_with_uncommitted_changes_never_jumps_to_merge`.
+- Replaced circular spinner in `src/components/flow/FlowWorkingHero.tsx` with a serious, luxury architectural control-plane card (Zero-Blur, 2px top accent hairline, left-aligned editorial typography, 6-segment precision pipeline rail with GPU `.jjdr-flow-beam` sweep paused on `:root[data-jjdr-idle="true"]` & `prefers-reduced-motion`, recessed `LIVE TELEMETRY` console, editorial `GOAL` quote block).
+- Implemented loophole-free Zen Mode Inbox ↔ Flow `Alt+W` integration (`tryAutoOpenZenFlowCard`, `completeZenFlowAndReturnToInbox`, `zenAutoOpenedStamps` loop prevention, permission-prompt exemption, right AI terminal submit + non-working→working auto-return watcher in `useFlowSync.ts`, teardown cleanup in `teardownUiCleanup.ts`, `Esc` / `[Inbox]` exit cue). Added 2 unit tests in `src/utils/flowWorkspace.test.ts`.
+- Synced `docs/app_map/flow.md` (50 lines, 9.3 KB) and `docs/UI_SCENARIOS.md` (`S10-2`, `S10-3`).
+- Verification:
+  - `cargo test`: PASS (383/383 tests)
+  - `npm run build`: PASS (3,530 modules)
+  - `npm run test`: PASS (94/94 suites, 503/503 tests)
+  - `npm run check:perf`: PASS (6/6 suites, 49/49 contracts)
+  - `npm run check:map`: PASS (493 mapped entries)
+  - `npm run check:review`: PASS (FE 104 + Rust 178)
+
+
+---
+Update 6 (2026-12-24): PR Create Stage Progression Fix, Distilled Unified Luxury Flow Cards, & Zen Inbox Working Flow Stage Badge
+- Fixed `create_pr` loop bug in `src/utils/flowMachine.ts`: clicking `PR 생성 (gh pr create)` now transitions `targetStage: "pr_fix"` with `markCurrent: "done"`, and `src/hooks/useFlowSync.ts` parses newly printed GitHub PR URLs (`https?://.../pull/(\d+)`) from terminal previews for 0-API instant `pr_number`/`pr_url` sync.
+- Distilled `src/components/flow/FlowWorkingHero.tsx`: removed redundant 6-stage pipeline track and `LIVE TELEMETRY` box, leaving a crisp minimal card (2px top hairline, mono stage code & elapsed, editorial headline, single 2px GPU `.jjdr-flow-beam` sweep, `GOAL` quote block, quiet utility footer) with only a single O(1) `terminals[addr]` selector.
+- Harmonized `src/components/flow/FlowDecisionHeroCard.tsx` and `src/components/flow/FlowPlanGoalCard.tsx` 1:1 with `FlowWorkingHero` (2px top gradient hairline, radial accent mist, mono micro-header, left-bordered `GOAL` block, unified hairline-separated secondary action list, PR GitHub open row on `pr_fix`).
+- Added O(1) `<FlowStageChip showFullLabel returnToZenInbox />` to Zen Inbox Working rows (`src/components/zen/ZenChillClassicWorking.tsx` & `src/components/zen/ZenRunningMissionCard.tsx`) so running Flow worktrees display their live stage (`자체리뷰 중`, `구현 중`, etc.) and open `Alt+W` in 1 click.
+- Synced `docs/app_map/flow.md` (50 lines, 9.4 KB) and `docs/UI_SCENARIOS.md` (`S10-2`, `S10-3`).
+- Verification:
+  - `npm run build`: PASS (3,530 modules)
+  - `npm run test`: PASS (94/94 suites, 503/503 tests)
+  - `npm run check:perf`: PASS (6/6 suites, 49/49 contracts)
+  - `npm run check:map`: PASS (493 mapped entries)
+  - `npm run check:review`: PASS (FE 104 + Rust 178)
+
+
+---
+
+## Update 7 (2026-12-25): 전 단계 전환 시 중간 상태 깜빡임(Intermediate Flash) 전면 제거
+1. **원인 진단 및 순수 화면 모드 결정기 도입 (`src/utils/flowViewState.ts`, `src/utils/flowViewState.test.ts`)**:
+   - `Plan → Build`, `Self-Review → PR 초안`, `PR 초안 → PR 생성(pr_fix)`, `계획/리뷰 수정 요청`, `목표 입력 직후` 등 프롬프트 전달 직후 `herdr-core`가 `isAiRunning = true`로 전환되기 전 150ms~2.5s 공백 동안 `FlowDecisionHeroCard`("구현이 완료되었습니다" / "PR 초안을 작성할 준비가 되었습니다" / "PR 리뷰 및 수정 단계")나 이전 마크다운 문서, `[지시 다시 보내기]` 버튼이 잠시 깜빡이던 6개 전환 지점을 전수 점검.
+   - `DISPATCH_HANDOFF_GRACE_MS = 6_000` 및 순수 함수 `resolveFlowPaneMode` 도입: `isAiRunning || dispatchPending || waitingForDocCreation` 조건이 기존 마크다운/결정 카드보다 우선해 프레임 1부터 즉시 `FlowWorkingHero`로 직행하도록 보장(유닛 테스트 9건 추가).
+2. **낙관적 핸드오프 래치 연결 (`src/components/flow/FlowLeftPaneShell.tsx`)**:
+   - 모든 AI 프롬프트 발송 핸들러(`runPrimaryAction`, `handleRunSecondaryDirectPr`, `handleRunSkip`, `handleSubmitFeedback`, `handleRunLocalVerify`, `handleStartPlanWithGoal`)를 공통 `executeFlowDispatch` + `beginDispatchHandoff()` 래치로 통합(`upsertFlow`/`setViewingFlowStage` 직전 활성화, 발송 완료 시 6초 재무장, `isAiRunning=true` 감지·탭 전환·워크트리 변경·오류·언마운트 시 즉시 해제).
+   - `FlowWorkingHero`·`FlowGateActionBar`에 `isAiRunning={isAiRunning || dispatchPending}` 전달 및 2.5초 안전 폴링 조건에 `!dispatchPending` 가드 추가. 파일 길이 883줄(900줄 한도 유지).
+3. **단계 문구 정합성 보완 (`FlowDecisionHeroCard.tsx`, `FlowWorkingHero.tsx`)**:
+   - `FlowDecisionHeroCard`의 `build` 단계는 `stages.build.status`가 `awaiting_approval` 또는 `done`일 때만 `"구현이 완료되었습니다"`를 표시하고, 수동 스킵 등으로 `active` 상태일 때는 `"구현을 진행할 준비가 되었습니다"`로 분기.
+   - `FlowWorkingHero`의 `pr_fix` 단계는 `flow.pr_number` 유무에 따라 `"PR을 생성하고 있습니다"` vs `"PR 피드백을 반영하고 있습니다"`로 분기.
+4. **APP_MAP 및 검증 결과**:
+   - `docs/app_map/flow.md`에 `src/utils/flowViewState.ts` 등록.
+   - `npm run build`: PASS (3,531 modules)
+   - `npm run test`: PASS (95 suites, 513 tests)
+   - `npm run check:perf`: PASS (6 suites, 49 tests — Zero-Blur, O(1) 셀렉터, 전 파일 <= 900줄)
+   - `npm run check:map`: PASS (494 entries)

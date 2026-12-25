@@ -1,6 +1,6 @@
 # JJDR 인터랙션 · 단축키 · 포커스 · UX 규격서 (`INTERACTION_AND_SHORTCUT_SPEC.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **목적**: 단축키 충돌, XTerm↔모달 포커스 뺏김, 한글 IME 오동작, `z-index` 겹침, 디자인 시스템 이탈을 구조적으로 방지하는 단일 인터랙션 규격입니다.
 
@@ -26,7 +26,7 @@
 | `Alt+Arrow` | Primary AI ↔ Split Shell 포커스 전환 | `S4-3` | 분할 활성 시 |
 | `Alt+0..9` | Radar Project Pulse Dock 프로젝트 즉시 필터 | `S2-2` | Radar 뷰 전용 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 현재 워크트리 내 AI/Shell 탭 순환 | `S4-2` | `attachedAddress` 존재 시 |
-| `Alt+W` | 좌문서 \| 우터미널 워크스페이스 모드 토글 | `S7-12` | XTerm 내부 포함 어디서나 동작(단 `WorkspaceSearchModal` 열림 시 Whole-Word 토글에 양보), 재진입 시 항상 워크스페이스 홈으로 진입 |
+| `Alt+W` | 좌문서 \| 우터미널 워크스페이스 모드 토글 | `S7-12` | XTerm 내부 포함 어디서나 동작(단 `WorkspaceSearchModal` 열림 시 Whole-Word 토글에 양보), 재진입 시 항상 워크스페이스 홈으로 진입; `Ctrl+1..4`/`Ctrl+Shift+D`/`Ctrl+Shift+R`/`Ctrl+M`/레일·상단 탭 클릭 시 `Alt+W` 자동 해제 후 즉시 이동 |
 
 ### 2) 드로어 · 뷰 · 모달 전역 단축키
 | 단축키 | 동작 | 연계 시나리오 | 비고 |
@@ -37,9 +37,9 @@
 | `Ctrl+Shift+A` | 현재 워크트리에 `+AI 세션` 실행 모달 열기 | `S4-2`, `S7-6` | Full 모드 + 드로어 활성 시 |
 | `Ctrl+Shift+M` | Full ↔ Companion 모드 모핑 토글 | `S8-1` | `e.repeat` 무시 |
 | `Ctrl+Shift+F` | Workspace 전체 텍스트/정규식 검색 토글 | `S7-3` | Companion에서 자동 Full 확장 |
-| `Ctrl+Shift+R` / `Ctrl+4` | Zen Reviews 대시보드 열기/복귀 | `S6-1` | Companion에서 자동 Full 확장 |
-| `Ctrl+Shift+D` | Zen Inbox ↔ Dispatch 토글 | `S5-3` | Companion에서 자동 Full 확장 |
-| `Ctrl+N` | 다음 처리 필요 세션 점프 / Zen 스킵 | `S1-1`, `S3-1`, `S5-2` | Companion에서 Radar+Full 자동 확장 |
+| `Ctrl+Shift+R` / `Ctrl+4` | Zen Reviews 대시보드 열기/복귀 | `S6-1` | Companion에서 자동 Full 확장 · `Alt+W` 활성 중 즉시 해제 후 Reviews 이동 |
+| `Ctrl+Shift+D` | Zen Inbox ↔ Dispatch 토글 | `S5-3` | Companion에서 자동 Full 확장 · `Alt+W` 활성 중 즉시 해제 후 Zen Inbox 직행 |
+| `Ctrl+N` | 다음 처리 필요 세션 점프 / Zen 스킵 | `S1-1`, `S3-1`, `S5-2` | Companion에서 Radar+Full 자동 확장 · `Alt+W` 활성 중 자동 해제 후 이동 |
 | `Ctrl+Enter` | Zen Inbox 현재 Hero Card 승인/답장 · Zen Dispatch Solo 고용 확정 / 빈 슬롯 AI 깨우기 | `S5-2`, `S5-3` | Zen 뷰 전용 |
 | `Ctrl+F` | 보드/Dispatch 검색창 포커스 | `S1-1`, `S5-3`, `S7-4`, `S7-5` | Code/Markdown 뷰어 오픈 시 문서 내 검색에 양보 |
 | `Ctrl+K` | Command Palette 토글 | `S7-1` | — |
@@ -48,8 +48,8 @@
 | `Ctrl+T` | Workspace Symbol Search (`#` 모드 직행) | `S7-8` | Companion에서 자동 Full 확장 |
 | `Ctrl+/` / `?` | 단축키 & 코드 탐색 가이드 모달 (`ShortcutGuideModal`) | `S7-11` | `?`는 입력창/XTerm 외부 전용 |
 | `F4` / `Shift+F4` | 직전 `Ctrl+Shift+F` 검색 결과 다음/이전 순회 | `S7-9` | XTerm 외부 |
-| `Ctrl+M` | 뷰 모드 순환 토글 | `S1-3` | Companion에서 자동 Full 확장 |
-| `Ctrl+1` / `2` / `3` / `4` | Radar / Queue / Zen / Reviews 즉시 전환 | `S1-3` | Companion에서 자동 Full 확장 |
+| `Ctrl+M` | 뷰 모드 순환 토글 | `S1-3` | Companion에서 자동 Full 확장 · `Alt+W` 자동 해제 |
+| `Ctrl+1` / `2` / `3` / `4` | Radar / Queue / Zen / Reviews 즉시 전환 | `S1-3` | Companion에서 자동 Full 확장 · `Alt+W` 활성 중 자동 해제 + 인라인 문서/Flow 정리 후 즉시 이동 |
 
 ### 3) 일반 탐색 단축키 (입력창 · XTerm · 컨텍스트 메뉴 외부 전용)
 | 단축키 | 동작 | 연계 시나리오 |
@@ -117,3 +117,14 @@
 - **4-Theme CSS 토큰**: 모든 배경·테두리·텍스트는 `var(--modal-bg)`, `var(--term-bg)` 등 테마 토큰만 사용 (`src/utils/themes.ts`).
 - **60fps 직접 DOM 조작**: 리사이즈 분할선·카드 드래그·Zen 틸트는 `ref` + `style` 직접 조작 후 `pointerup`에서 1회 상태 커밋.
 - **절전 애니메이션 정지**: `:root[data-jjdr-idle="true"]` 적용 시 모든 CSS 무한 애니메이션 일시정지.
+
+
+---
+
+## Development Flow (`Alt+W` 좌문서 결재) 단축키 및 `Esc` 우선순위 (`S10-2`, `S10-4`)
+
+- **`Ctrl+Enter`** (Flow 좌문서 결재 바 활성, 입력창/XTerm 외부): 현재 단계 주 결재 액션 실행 (`승인 → 구현 시작` 등, 도장 SFX 연동).
+- **`Ctrl+S`** (`FlowDocEditor` 인라인 편집 중): 현재 Flow 마크다운 문서 즉시 저장.
+- **`Esc` 캐스케이드 확장**:
+  1. `FlowArchiveModal` / `FlowPromoteModal` 열림 시 즉시 닫기.
+  2. `Alt+W` Flow 스플릿 활성 중: ① 인라인 편집기(`FlowDocEditor`) / 수정 요청 입력창 닫기 → ② 코드 참조(`CodeViewerModal`)에서 Flow 단계 문서로 복귀 → ③ `MarkdownViewerModal` 찾기/Mermaid 확대 닫기 → ④ `Alt+W` Flow 스플릿 종료.

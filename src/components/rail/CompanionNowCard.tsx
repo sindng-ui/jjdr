@@ -20,6 +20,7 @@ import { openExternalUrl, requestPreviewRefresh } from "../../services/tauriBrid
 import { toggleCompanionWindowMode } from "../../services/tauriCompanionBridge";
 import { buildReviewFixQuickDispatchTarget } from "../../utils/prWorktreeActions";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
+import { pickCleanPreviewTail } from "../../utils/liveDigest";
 import { WorkerMonsterAvatar } from "../zen/WorkerMonsterAvatar";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { StatusBadge } from "../shared/StatusBadge";
@@ -78,11 +79,7 @@ export const CompanionNowCard = React.memo(function CompanionNowCard({
   const previewTail = useMemo(
     () =>
       topSession
-        ? topSession.previewLines
-            .map((l) => l.trimEnd())
-            .filter((l) => l.trim().length > 0)
-            .slice(-3)
-            .join("\n")
+        ? pickCleanPreviewTail(topSession.previewLines, 3).join("\n")
         : "",
     [topSession]
   );

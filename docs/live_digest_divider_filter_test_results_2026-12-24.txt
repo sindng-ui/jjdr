@@ -1,0 +1,43 @@
+=== Live Digest Divider/Chrome Elimination + Tool Action Priority + Anti-Flicker Hold & Stage Micro-Tag ===
+Date: 2026-12-24 (Post Final-Check Hardening Applied)
+
+1. Frontend Vitest Full Suite (`npm run test`):
+   PASS — 91 test files passed, 492 tests passed (0 failed)
+   - `src/utils/liveDigest.test.ts` (13 tests — dividers, rule-dominated, statusMsg fallback, Claude footers, tool priority, stage micro-tag, 6s hold, O(1) LRU eviction, astral emoji surrogate pairs)
+   - `src/workers/dashboardIncremental.test.ts` (7 tests — liveDigestStage propagation & 6s same-turn anti-flicker hold)
+   - `src/utils/zenHeroBriefing.test.ts` (9 tests — horizontal-line status.msg fallback)
+   - `src/utils/sessionAck.test.ts` (3 tests — clean liveDigest recap summary)
+
+2. Performance Contracts (`npm run check:perf`):
+   PASS — 6 test files passed, 49 tests passed (0 failed)
+   - Verified: 900-line ceiling across all FE/Rust source files
+   - Verified: `.liveDigest !== undefined` strict guard (no `.liveDigest ??`)
+   - Verified: Zero-Blur compliance, subscription isolation, idle animation pause
+
+3. APP_MAP Integrity (`npm run check:map`):
+   PASS — 469 mapped entries, all link/path/coverage/size limits satisfied
+   - `docs/app_map/frontend_core.md`: 131 lines, 29.9 KB (<= 30 KB / 150 lines)
+   - `docs/app_map/backend_core.md`: 97 lines, 26.7 KB
+
+4. TypeScript & Vite Production Build (`npm run build`):
+   PASS — `tsc` 0 errors, `vite build` succeeded in 20.39s
+
+5. Rust Backend Tests (`cargo test --manifest-path src-tauri/Cargo.toml -- herdr::protocol`):
+   PASS — 10 passed, 0 failed (full Rust suite: 371 tests)
+   - `herdr::protocol::tests` (10 passed):
+     * `strip_ansi_handles_charset_dcs_apc_and_controls`
+     * `smart_preview_never_leaks_dividers_via_fallback`
+     * `smart_preview_filters_claude_cli_double_dash_and_banner_rules`
+     * `smart_preview_preserves_normal_prose_mentioning_no_content_or_claude_code`
+     * `smart_preview_filters_modern_cli_footers`
+     * `smart_preview_filters_tui_chrome_and_keeps_answer`
+     * `strip_ansi_removes_csi_and_osc`
+     * `strip_ansi_preserves_multibyte_utf8_and_fast_paths_plain_text`
+     * `frame_roundtrip_all_kinds`
+     * `frame_large_payload_roundtrip`
+
+6. Final-Check Hardening Fixes Applied:
+   - `src/utils/liveDigest.ts` (479 lines < 500): single-pass `*Cleaned` helpers (eliminating 6x `stripAnsiFast` & 2x redundant noise check per line), `codePointAt(0)` surrogate-pair safety, O(1) LRU eviction in `resolveHeldLiveDigest`.
+   - `src/utils/sessionAck.ts` & `src/hooks/useZenDispatchCelebration.ts`: unified Daily Recap `summary` onto `liveDigest !== undefined` / `extractLiveActivityDigest`.
+   - `src-tauri/src/herdr/protocol.rs` (533 lines): anchored `(no content)` & `claude code v` checks so normal prose is never false-positived.
+   - `src/components/shared/LiveDigestLine.tsx` (87 lines): removed unused `style` prop (strictly primitive props) & hoisted `STAGE_BADGE_STYLE` constants.

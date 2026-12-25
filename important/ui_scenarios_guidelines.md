@@ -1,6 +1,6 @@
 # Important: JJDR UI Scenarios & Companion Specs Sync Rules (필수 숙지 시나리오 지침)
 
-> **마스터 문서**: [docs/UI_SCENARIOS.md](../docs/UI_SCENARIOS.md) (10 Phases · 37 Scenarios, `S0-1` ~ `S9-3`)
+> **마스터 문서**: [docs/UI_SCENARIOS.md](../docs/UI_SCENARIOS.md) (11 Phases · 55 Scenarios, `S0-1` ~ `S10-4`)
 > **자동 숙지 원칙**: `important/` 폴더의 모든 문서는 새 대화 시작 및 날짜 변경 시 필수 숙지 대상입니다.
 
 ---
@@ -27,3 +27,4 @@
 - [ ] **사용자 시나리오·대응 규격**: `docs/UI_SCENARIOS.md` + 해당 대응 문서 업데이트
 - [ ] **성능 가드레일**: 성능 규칙 추가/변경 시 [important/performance_guidelines.md](performance_guidelines.md) 동기화 + `npm run check:perf` PASS
 - [ ] **리뷰 도메인 불변식**: 리뷰 내부 로직·엣지케이스 변경 시 [docs/REVIEW_SYSTEM_INVARIANTS.md](../docs/REVIEW_SYSTEM_INVARIANTS.md) / [important/review_guardrails.md](review_guardrails.md) 동기화 + `npm run check:review` PASS
+- [ ] **Flow 도메인 불변식**: Flow 개발 모드(AIDLC) 시나리오·로직·UI 변경 시 [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](../docs/FLOW_DEVELOPMENT_MODE_SPEC.md) / [important/flow_guardrails.md](flow_guardrails.md) 동기화 + `npm run check:flow` PASS

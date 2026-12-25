@@ -101,6 +101,7 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       "src/components/rail",
       "src/components/reviewOnly",
       "src/components/overlay",
+      "src/components/flow",
       "src/hooks",
     ];
     const targetFiles = [
@@ -278,6 +279,7 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
       "src/components/attention",
       "src/components/rail",
       "src/components/terminal",
+      "src/components/flow",
     ];
     const forbiddenImportRe =
       /^\s*import\s+[\s\S]*?\bfrom\s+["'][^"']*(?:tauriSymbolSearchBridge|CodeViewerModal|QuickFileModal|WorkspaceSearchModal|ShortcutGuideModal)["']/m;
@@ -307,13 +309,19 @@ describe("JJDR Performance Contracts (Static Architecture Guardrails)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("forbids raw synchronous `std::process::Command::new(\"git\")` in Rust commands/ and symbols/ (must use async semaphore git)", () => {
-    const dirs = ["src-tauri/src/commands", "src-tauri/src/symbols"];
+  it("forbids raw synchronous `std::process::Command::new(\"git\")` in Rust commands/, symbols/, and flow/ production code (must use async semaphore git)", () => {
+    const dirs = [
+      "src-tauri/src/commands",
+      "src-tauri/src/symbols",
+      "src-tauri/src/flow",
+    ];
     const violations: string[] = [];
     for (const dir of dirs) {
       for (const file of walkFiles(dir, new Set([".rs"]))) {
         if (file.endsWith("_tests.rs") || file.endsWith("tests.rs")) continue;
-        const code = stripComments(fs.readFileSync(file, "utf8"));
+        const raw = fs.readFileSync(file, "utf8");
+        const prodOnly = raw.split(/\n#\[cfg\(test\)\]/)[0] ?? raw;
+        const code = stripComments(prodOnly);
         if (/std::process::Command::new\(\s*"git"\s*\)/.test(code)) {
           violations.push(relPath(file));
         }

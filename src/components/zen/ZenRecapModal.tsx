@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
   Check,
   Copy,
   GitMerge,
@@ -8,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { getWorkerPersona } from "../../utils/workerPersona";
 import {
@@ -217,6 +219,19 @@ export const ZenRecapModal = React.memo(function ZenRecapModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                useFlowStore.getState().setFlowArchiveModalOpen(true);
+              }}
+              title="영구 보관된 Flow 계획·리뷰 문서 아카이브 열기"
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+              style={{ color: "var(--accent)" }}
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>Flow 아카이브</span>
+            </button>
             <div className="jjdr-pill inline-flex items-center rounded-full p-0.5 text-[11px]">
               {dateTabs.map((dk) => (
                 <button

@@ -1,0 +1,156 @@
+import React from "react";
+import { Check, Compass, FileText, SkipForward } from "lucide-react";
+import { useFlowStore } from "../../store/useFlowStore";
+import { normalizePath } from "../../workers/dashboardLogic";
+import {
+  FLOW_STAGE_META,
+  FLOW_STAGE_ORDER,
+  getFlowStageRecord,
+  resolveFlowChipSummary,
+} from "../../utils/flowMachine";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
+
+interface FlowGlanceStripProps {
+  projectId: string;
+  projectName: string;
+  worktreePath: string;
+  branch: string;
+  sessionAddress?: string | null;
+}
+
+/**
+ * O(1) Flow status & 1-click `Alt+W` gate card for `RadarGlanceStage`.
+ * Returns `null` for Quick (non-Flow) worktrees.
+ */
+export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
+  projectId,
+  projectName,
+  worktreePath,
+  branch,
+  sessionAddress = null,
+}: FlowGlanceStripProps) {
+  const normWt = normalizePath(worktreePath);
+  const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
+  if (!flow) return null;
+
+  const summary = resolveFlowChipSummary(flow);
+
+  return (
+    <div
+      className="rounded-2xl p-4 flex flex-col gap-3"
+      style={{
+        background: summary.needsApproval
+          ? "var(--action-soft)"
+          : "var(--card-bg)",
+        border: `1px solid ${
+          summary.needsApproval ? "var(--action-border)" : "var(--card-border)"
+        }`,
+      }}
+    >
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0">
+          <Compass
+            className="w-4 h-4 shrink-0"
+            style={{
+              color: summary.needsApproval
+                ? "var(--action-fg)"
+                : "var(--accent)",
+            }}
+          />
+          <span
+            className="text-xs font-extrabold truncate"
+            style={{ color: "var(--text-primary)" }}
+            title={flow.goal.trim() || branch}
+          >
+            {flow.goal.trim() || branch}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            openFlowWorkspace({
+              projectId,
+              projectName,
+              worktreePath,
+              branch,
+              address: sessionAddress,
+              stage: flow.current_stage,
+            })
+          }
+          className="jjdr-primary-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer shrink-0"
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>
+            {summary.needsApproval ? `${summary.label} 열기` : "Flow 문서 열기"}
+          </span>
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {FLOW_STAGE_ORDER.map((stage) => {
+          const rec = getFlowStageRecord(flow, stage);
+          const meta = FLOW_STAGE_META[stage];
+          const isCurrent = flow.current_stage === stage;
+          const isDone = rec.status === "done";
+          const isSkipped = rec.status === "skipped";
+          const isAwait = rec.status === "awaiting_approval";
+          return (
+            <button
+              key={stage}
+              type="button"
+              onClick={() =>
+                openFlowWorkspace({
+                  projectId,
+                  projectName,
+                  worktreePath,
+                  branch,
+                  address: sessionAddress,
+                  stage,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold cursor-pointer"
+              style={
+                isAwait
+                  ? {
+                      background: "var(--card-bg)",
+                      border: "1px solid var(--action-fg)",
+                      color: "var(--action-fg)",
+                    }
+                  : isCurrent
+                  ? {
+                      background: "var(--accent-soft)",
+                      border: "1px solid var(--accent-border)",
+                      color: "var(--accent)",
+                    }
+                  : isDone
+                  ? {
+                      background: "var(--ready-soft)",
+                      border: "1px solid var(--ready-border)",
+                      color: "var(--ready-fg)",
+                    }
+                  : {
+                      background: "transparent",
+                      border: `1px ${isSkipped ? "dashed" : "solid"} var(--divider)`,
+                      color: "var(--text-faint)",
+                    }
+              }
+            >
+              {isDone ? (
+                <Check className="w-2.5 h-2.5" />
+              ) : isSkipped ? (
+                <SkipForward className="w-2.5 h-2.5" />
+              ) : null}
+              <span>
+                {stage === "pr" && flow.pr_number
+                  ? `PR #${flow.pr_number}`
+                  : stage === "code_review" && (flow.review_tracker?.current_round ?? 0) > 0
+                  ? `${meta.shortLabel} R${flow.review_tracker?.current_round}`
+                  : meta.shortLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+});

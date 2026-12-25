@@ -1,4 +1,5 @@
 import { useAppStore } from "../store/useAppStore";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 import { pickPreferredWorktreeSession } from "./worktreeSessions";
@@ -149,9 +150,20 @@ export function toggleDocTerminalSplitMode(
   const ui = useUiStore.getState();
 
   if (ui.docTerminalSplitMode) {
-    ui.setDocTerminalSplitMode(false);
-    if (ui.codeViewerTarget) ui.setCodeViewerTarget(null);
-    if (ui.markdownViewerTarget) ui.setMarkdownViewerTarget(null);
+    const flowStore = useFlowStore.getState();
+    const shouldReturnZen = Boolean(
+      flowStore.activeFlowWorkspace?.returnToZenInbox
+    );
+    flowStore.setActiveFlowWorkspace(null);
+    useUiStore.setState({
+      docTerminalSplitMode: false,
+      codeViewerTarget: null,
+      codeViewerDocked: false,
+      markdownViewerTarget: null,
+    });
+    if (shouldReturnZen) {
+      useUiStore.getState().returnToZenInbox();
+    }
     return false;
   }
 
@@ -173,6 +185,32 @@ export function toggleDocTerminalSplitMode(
   }
 
   latest.setDocTerminalSplitMode(true);
+
+  // If the resolved active worktree is a Flow worktree, seed `activeFlowWorkspace`
+  // so FlowStepperHeader, FlowDocEditor, and live doc-sync hooks work seamlessly.
+  const scope = resolveSmartActiveWorktreeScope();
+  if (scope) {
+    const normWt = normalizePath(scope.worktreePath);
+    const flowStore = useFlowStore.getState();
+    const flow = flowStore.flowsByWorktree[normWt] ?? null;
+    if (flow) {
+      const existing = flowStore.activeFlowWorkspace;
+      if (!existing || normalizePath(existing.worktreePath) !== normWt) {
+        flowStore.setActiveFlowWorkspace({
+          worktreePath: scope.worktreePath,
+          projectId: scope.projectId,
+          projectName: scope.projectName,
+          branch: scope.branch,
+          viewingStage: flow.current_stage,
+          browseAllFiles: false,
+          editingDoc: false,
+          docVersionTick: 0,
+          returnToZenInbox: latest.viewMode === "zen",
+          openedAtMs: Date.now(),
+        });
+      }
+    }
+  }
   return true;
 }
 
@@ -196,6 +234,63 @@ export type DocSplitEscapeOutcome =
 export function handleDocSplitEscape(): DocSplitEscapeOutcome {
   const ui = useUiStore.getState();
   if (!ui.docTerminalSplitMode) return "inactive";
+
+  const flowStore = useFlowStore.getState();
+  const activeFlowWs = flowStore.activeFlowWorkspace;
+  if (activeFlowWs && !activeFlowWs.browseAllFiles) {
+    if (activeFlowWs.editingDoc) {
+      if (
+        typeof document !== "undefined" &&
+        document.querySelector(
+          "[data-flow-doc-saving='true'], [data-flow-doc-dirty='true']"
+        )
+      ) {
+        return "yield_suboverlay";
+      }
+      flowStore.setFlowEditingDoc(false);
+      return "yield_suboverlay";
+    }
+    if (
+      typeof document !== "undefined" &&
+      document.querySelector("[data-flow-feedback-open='true']")
+    ) {
+      return "yield_suboverlay";
+    }
+    if (ui.codeViewerTarget) {
+      if (
+        typeof document !== "undefined" &&
+        document.querySelector(
+          "[data-code-viewer-suboverlay='true'], [data-viewer-find-open='true']"
+        )
+      ) {
+        return "yield_suboverlay";
+      }
+      ui.setCodeViewerTarget(null);
+      flowStore.bumpFlowDocVersion(activeFlowWs.worktreePath);
+      return "closed_doc";
+    }
+    if (
+      ui.markdownViewerTarget &&
+      typeof document !== "undefined" &&
+      document.querySelector(
+        "[data-md-mermaid-zoom='true'], [data-md-find-open='true']"
+      )
+    ) {
+      return "yield_suboverlay";
+    }
+    const shouldReturnZen = Boolean(activeFlowWs.returnToZenInbox);
+    flowStore.setActiveFlowWorkspace(null);
+    useUiStore.setState({
+      markdownViewerTarget: null,
+      codeViewerTarget: null,
+      codeViewerDocked: false,
+      docTerminalSplitMode: false,
+    });
+    if (shouldReturnZen) {
+      useUiStore.getState().returnToZenInbox();
+    }
+    return "exited_split";
+  }
 
   if (ui.markdownViewerTarget) {
     if (
@@ -223,6 +318,18 @@ export function handleDocSplitEscape(): DocSplitEscapeOutcome {
     return "closed_doc";
   }
 
-  ui.setDocTerminalSplitMode(false);
+  const shouldReturnZen = Boolean(activeFlowWs?.returnToZenInbox);
+  if (activeFlowWs) {
+    flowStore.setActiveFlowWorkspace(null);
+  }
+  useUiStore.setState({
+    docTerminalSplitMode: false,
+    markdownViewerTarget: null,
+    codeViewerTarget: null,
+    codeViewerDocked: false,
+  });
+  if (shouldReturnZen) {
+    useUiStore.getState().returnToZenInbox();
+  }
   return "exited_split";
 }

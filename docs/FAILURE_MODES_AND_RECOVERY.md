@@ -1,6 +1,6 @@
 # JJDR 장애 · 엣지케이스 & 복구 플레이북 (`FAILURE_MODES_AND_RECOVERY.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **목적**: 외부 프로세스·네트워크·GPU·OS 절전·대용량 파일 등 실전 장애 상황에서 앱이 먹통·무한루프·데이터 손실 없이 Graceful Fallback 하도록 보장하는 FMEA(고장 모드 영향 분석) 플레이북입니다.
 
@@ -30,3 +30,12 @@
 2. **UI 스레드 비차단 원칙**: 모든 `git`, 파일 스캔, AST 파싱, JSON 디스크 쓰기는 `spawn_blocking` 또는 비동기 `tokio::fs`로 격리한다.
 3. **유계 메모리 원칙**: 장애로 재시도가 반복되더라도 모든 캐시·큐·이력 맵은 상한(Cap)을 초과하지 않는다.
 4. **Silent Startup, Loud Manual**: 부팅 중 자동 업데이트/네트워크 실패는 조용히 스킵하되, 사용자가 명시적으로 실행한 액션의 실패는 반드시 원인과 함께 토스트/배너로 알린다.
+
+
+---
+
+## Development Flow (AIDLC) 장애 복구 & 안전장치 (`S10-1` ~ `S10-4`)
+
+- **긴 프롬프트 CLI 입력 깨짐 방지**: 멀티라인 단계 지시문은 `.jjdr-flow/prompt-latest.md`에 원자 저장한 뒤 짧은 1줄 참조 지시문만 터미널에 전송해 Windows `.cmd` 개행/PasteBurst 오류를 원천 차단.
+- **AI 질문 vs 문서 완료 오판 방지**: `flow_check_stage_doc`에서 단계 문서 존재·비어있지 않음·mtime Freshness(1.5초 FS 오차 허용)를 검증해 AI가 질문하며 멈춘 경우 `waiting_for_answer`로 유지.
+- **Teardown 아카이브 실패 비블로킹**: `archive_flow_if_exists`는 Worktree 삭제 직전 `spawn_blocking` best-effort로 실행되어 아카이브 오류가 Worktree 삭제를 막지 않으며, `read_archive_doc`은 canonicalize 경로 이탈 차단 및 파일명 화이트리스트를 강제.

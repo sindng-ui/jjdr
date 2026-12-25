@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { useFlowStore } from "./useFlowStore";
 import { useUiStore } from "./useUiStore";
 
 describe("useUiStore Zen view transitions", () => {
@@ -337,5 +338,119 @@ describe("useUiStore Zen view transitions", () => {
     const afterClosed = useUiStore.getState();
     expect(afterClosed.terminalDrawerOpen).toBe(false);
     expect(afterClosed.attachedAddress).toBeNull();
+  });
+
+  it("exits Alt+W docTerminalSplitMode and clears inline viewers + activeFlowWorkspace on view navigation", () => {
+    const mdTarget = {
+      absolutePath: "K:\\repo\\.jjdr-flow\\01-plan.md",
+      relativePath: ".jjdr-flow/01-plan.md",
+      projectName: "jjdr",
+      rootPath: "K:\\repo",
+    };
+    const seedSplit = (
+      viewMode: "radar" | "queue" | "zen" | "reviews",
+      zenModeTab: "inbox" | "dispatch" = "inbox"
+    ) => {
+      useUiStore.setState({
+        viewMode,
+        zenModeTab,
+        docTerminalSplitMode: true,
+        markdownViewerTarget: mdTarget,
+        codeViewerTarget: null,
+        codeViewerDocked: false,
+        lastDocTarget: { kind: "markdown", target: mdTarget },
+        attachedAddress: "sess-1",
+        terminalDrawerOpen: true,
+      });
+      useFlowStore.setState({
+        activeFlowWorkspace: {
+          worktreePath: "K:\\repo-wt-1",
+          projectId: "p1",
+          projectName: "jjdr",
+          branch: "feat/x",
+          viewingStage: "plan",
+          browseAllFiles: false,
+          editingDoc: false,
+          docVersionTick: 0,
+          returnToZenInbox: viewMode === "zen",
+          openedAtMs: 1000,
+        },
+      });
+    };
+
+    const store = useUiStore.getState();
+
+    // 1. Same view (radar -> Alt+W -> click Radar / Ctrl+1) exits Alt+W cleanly without popping modal
+    seedSplit("radar");
+    store.setViewMode("radar");
+    let after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("radar");
+    expect(after.markdownViewerTarget).toBeNull();
+    expect(after.lastDocTarget?.kind).toBe("markdown");
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    // 2. radar -> Alt+W -> Queue (Ctrl+2)
+    seedSplit("radar");
+    store.setViewMode("queue");
+    after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("queue");
+    expect(after.markdownViewerTarget).toBeNull();
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    // 3. zen(dispatch) -> Alt+W -> Zen (Ctrl+3) exits Alt+W and lands on Zen Inbox
+    seedSplit("zen", "dispatch");
+    store.setViewMode("zen");
+    after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("zen");
+    expect(after.zenModeTab).toBe("inbox");
+    expect(after.markdownViewerTarget).toBeNull();
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    // 4. radar -> Alt+W -> Reviews (Ctrl+4 / Ctrl+Shift+R) exits Alt+W and closes terminal drawer
+    seedSplit("radar");
+    store.openZenReviews();
+    after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("reviews");
+    expect(after.attachedAddress).toBeNull();
+    expect(after.terminalDrawerOpen).toBe(false);
+    expect(after.markdownViewerTarget).toBeNull();
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    // 5. Alt+W -> Ctrl+Shift+D (returnToZenInbox) & openZenDispatch & toggleViewMode (Ctrl+M)
+    seedSplit("radar");
+    store.returnToZenInbox();
+    after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("zen");
+    expect(after.zenModeTab).toBe("inbox");
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    seedSplit("zen", "inbox");
+    store.openZenDispatch("p1");
+    after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("zen");
+    expect(after.zenModeTab).toBe("dispatch");
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    seedSplit("radar");
+    store.toggleViewMode();
+    after = useUiStore.getState();
+    expect(after.docTerminalSplitMode).toBe(false);
+    expect(after.viewMode).toBe("queue");
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    // 6. Non-split standalone modal viewer is NOT dismissed by view switching
+    useUiStore.setState({
+      viewMode: "radar",
+      docTerminalSplitMode: false,
+      markdownViewerTarget: mdTarget,
+    });
+    store.setViewMode("queue");
+    expect(useUiStore.getState().markdownViewerTarget).toEqual(mdTarget);
   });
 });

@@ -122,6 +122,7 @@ function sessionEqual(a: EnrichedSession, b: EnrichedSession): boolean {
     a.worktreeSessionCount === b.worktreeSessionCount &&
     formatElapsed(a.elapsedMs) === formatElapsed(b.elapsedMs) &&
     a.liveDigest === b.liveDigest &&
+    (a.liveDigestStage ?? null) === (b.liveDigestStage ?? null) &&
     stringArraysEqual(a.previewLines, b.previewLines) &&
     worktreeEqual(a.worktree, b.worktree) &&
     terminalVisuallyEqual(a.terminal, b.terminal)

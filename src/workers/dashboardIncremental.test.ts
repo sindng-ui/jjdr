@@ -378,4 +378,65 @@ describe("dashboardIncremental", () => {
     if (!deltaResp || deltaResp.kind !== "elapsed_delta") return;
     expect(deltaResp.updates.t1?.elapsedMs).toBeGreaterThanOrEqual(130_000);
   });
+
+  it("propagates liveDigestStage and holds last valid digest across brief noise-only screens on the same turn", () => {
+    const baseInput = makeBaseInput();
+    const dispatch = createDashboardWorkerDispatcher();
+    const first = dispatch({ id: 1, kind: "full", payload: baseInput });
+    expect(first?.kind).toBe("full");
+
+    // 1. Valid Claude tool invocation populates liveDigest + liveDigestStage ("reading")
+    const readResp = dispatch({
+      id: 2,
+      kind: "patch_previews",
+      changedPreviews: {
+        t1: {
+          address: "t1",
+          lines: ["● Read(src/utils/liveDigest.ts)", "  ⎿  Read 59 lines"],
+          updated_ms: 2_002_000,
+        },
+      },
+      nowMs: 2_002_000,
+    });
+    expect(readResp?.kind).toBe("preview_delta");
+    if (!readResp || readResp.kind !== "preview_delta") return;
+    expect(readResp.updates.t1?.liveDigest).toBe("Read(src/utils/liveDigest.ts)");
+    expect(readResp.updates.t1?.liveDigestStage).toBe("reading");
+
+    // 2. 2s later on same turn, screen momentarily only shows horizontal dividers -> anti-flicker hold preserves digest
+    const noiseResp = dispatch({
+      id: 3,
+      kind: "patch_previews",
+      changedPreviews: {
+        t1: {
+          address: "t1",
+          lines: ["------------------------------------------", "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌"],
+          updated_ms: 2_004_000,
+        },
+      },
+      nowMs: 2_004_000,
+    });
+    expect(noiseResp?.kind).toBe("preview_delta");
+    if (!noiseResp || noiseResp.kind !== "preview_delta") return;
+    expect(noiseResp.updates.t1?.liveDigest).toBe("Read(src/utils/liveDigest.ts)");
+    expect(noiseResp.updates.t1?.liveDigestStage).toBe("reading");
+
+    // 3. After >6s expiry with still noise-only screen -> hold expires cleanly to null
+    const expiredResp = dispatch({
+      id: 4,
+      kind: "patch_previews",
+      changedPreviews: {
+        t1: {
+          address: "t1",
+          lines: ["──────────────────────────────────────────"],
+          updated_ms: 2_010_000,
+        },
+      },
+      nowMs: 2_010_000,
+    });
+    expect(expiredResp?.kind).toBe("preview_delta");
+    if (!expiredResp || expiredResp.kind !== "preview_delta") return;
+    expect(expiredResp.updates.t1?.liveDigest).toBeNull();
+    expect(expiredResp.updates.t1?.liveDigestStage).toBeNull();
+  });
 });

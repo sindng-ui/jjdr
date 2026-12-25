@@ -1,0 +1,48 @@
+JJDR Worktree Flow Final-Check Hardening Test Results (2026-12-25)
+==================================================================
+
+1. npm run docs:archive
+   Result: PASS
+   Output: No plan docs older than 7 days found in docs/.
+           (Note: 2026-12-18 plan docs are ~6.73 days old in UTC at 2026-12-24T17:37Z.)
+
+2. npm run check:flow
+   Result: PASS
+   - Frontend (Vitest): 5 files / 36 passed (flowMachine 5, flowViewState 9, flowWorkspace 7, useFlowStore 3, flowHardening 12)
+   - Backend (Cargo flow::): 19 passed; 0 failed (prompts 4, regression_tests 13, storage 2)
+
+3. npm run check:perf
+   Result: PASS
+   - 6 files / 49 passed (Zero-Blur, 900-line ceiling, strictDirs O(1) subscriptions, idle animation pause, scrollback/history constants)
+
+4. npm run check:map
+   Result: PASS
+   - Mapped entries: 497 | Checked in 30ms (includes new src/hooks/useFlowPaneActions.ts)
+
+5. npm run check:review
+   Result: PASS
+   - Frontend (Vitest): 18 files / 104 passed
+   - Backend (Cargo): 178 passed; 0 failed
+
+6. npm run test (Full Frontend Vitest Suite)
+   Result: PASS
+   - 96 files / 529 passed (Duration: 4.86s)
+
+7. cargo test --manifest-path src-tauri/Cargo.toml (Full Rust Suite)
+   Result: PASS
+   - 390 passed; 0 failed; 0 ignored (Duration: 36.69s)
+
+8. npm run build (tsc && vite build)
+   Result: PASS
+   - TypeScript 0 errors; Vite production bundle built in 19.54s
+
+Key Modified / Split File Line Counts (Ceiling: <= 900 lines)
+-------------------------------------------------------------
+- src/components/flow/FlowLeftPaneShell.tsx : 592 lines (down from 862)
+- src/hooks/useFlowPaneActions.ts           : 661 lines (newly extracted)
+- src/hooks/useFlowSync.ts                  : 554 lines
+- src/components/flow/FlowDecisionHeroCard.tsx : 778 lines
+- src/components/flow/FlowGateActionBar.tsx : 571 lines
+- src-tauri/src/flow/mod.rs                 : 676 lines (down from 819)
+- src-tauri/src/flow/storage.rs             : 743 lines
+- src-tauri/src/flow/regression_tests.rs    : 502 lines

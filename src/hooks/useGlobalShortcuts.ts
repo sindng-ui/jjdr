@@ -565,7 +565,7 @@ export function useGlobalShortcuts() {
           e.preventDefault();
           e.stopPropagation();
           if (e.repeat) return;
-          if (ui.viewMode === "reviews") {
+          if (!ui.docTerminalSplitMode && ui.viewMode === "reviews") {
             ui.returnToZenInbox();
           } else {
             ui.openZenReviews();
@@ -577,7 +577,11 @@ export function useGlobalShortcuts() {
           e.preventDefault();
           e.stopPropagation();
           if (e.repeat) return;
-          if (ui.viewMode !== "zen" || ui.zenModeTab === "dispatch") {
+          if (
+            ui.docTerminalSplitMode ||
+            ui.viewMode !== "zen" ||
+            ui.zenModeTab === "dispatch"
+          ) {
             ui.returnToZenInbox();
           } else {
             ui.openZenDispatch();
@@ -606,14 +610,22 @@ export function useGlobalShortcuts() {
             expandIfCompanion();
             return;
           }
-          if (ui.viewMode === "zen") {
+          if (ui.docTerminalSplitMode && ui.viewMode === "zen") {
+            ui.returnToZenInbox();
+          } else if (ui.viewMode === "zen") {
             ui.requestZenSkip();
           } else {
             jumpToNextActionable();
           }
           return;
         }
-        if (e.key === "Enter" && ui.viewMode === "zen") {
+        if (
+          e.key === "Enter" &&
+          ui.viewMode === "zen" &&
+          !ui.docTerminalSplitMode &&
+          !hasBlockingModalOpen(ui) &&
+          !inInput
+        ) {
           e.preventDefault();
           e.stopPropagation();
           ui.requestZenApprove();

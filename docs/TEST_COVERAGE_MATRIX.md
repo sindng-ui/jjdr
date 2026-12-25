@@ -1,17 +1,19 @@
 # JJDR 테스트 커버리지 매트릭스 & 릴리즈 스모크 체크리스트 (`TEST_COVERAGE_MATRIX.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S9-3`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
-> **자동 검증 스위트 현황 (기준일 2026-12-24)**:
-> - `npm run test` (Vitest): **89 files / 467 passed** (`worktreeDisplay.test.ts` 7건 · `reconcileDashboard.test.ts` 3건 · `zenHeroBriefing.test.ts` 7건 · `teamReviews.test.ts` 14건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 13건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
-> - `npm run check:perf` (성능 계약 가드레일): **6 files / 48 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (468 entries)
+> **자동 검증 스위트 현황 (기준일 2026-12-25)**:
+> - `npm run test` (Vitest): **97 files / 540 passed** (`flowMachine.test.ts` 5건 · `flowViewState.test.ts` 10건 · `flowWorkspace.test.ts` 9건 · `flowCleanupSummary.test.ts` 3건 · `useFlowStore.test.ts` 3건 · `flowHardening.test.ts` 13건 · `modalGuard.test.ts` 5건 · `liveDigest.test.ts` 13건 · `dashboardIncremental.test.ts` 7건 · `zenHeroBriefing.test.ts` 9건 · `worktreeDisplay.test.ts` 7건 · `reconcileDashboard.test.ts` 3건 · `teamReviews.test.ts` 17건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 14건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> - `npm run check:flow` (Flow 회귀 가드레일): **FE 6 files / 43 passed + Rust `flow::` 23 passed**
+> - `npm run check:perf` (성능 계약 가드레일): **6 files / 50 passed**
+> - `npm run check:review` (리뷰 회귀 가드레일): **FE 18 files / 107 passed + Rust 178 passed**
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (504 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **367 passed** (`git::worktree_recovery::tests` 5건·`git::worktree::tests` `locked initializing` 필터·`store::projects::tests` `auto_review_meta` 보존·`team::poller_status_tests`·`team::poller_authored::tests`·`team::authored_tracker::tests`·`commands::team_author_helpers::tests` S1~S18 회귀 테스트, `team_settings::tests` 동시 상한 `1~6`, `jobs::tests` 동적 워크트리 상한 포함)
+> - `cargo test` (Rust 백엔드): **394 passed** (`flow::` 23건 포함 — 6단계 `Plan→Build→Self-Review→PR→Code Review→Cleanup` · `FlowReviewTracker` 라운드/중복방지/50건 FIFO · `cleanup.rs` PR 단위 `docs/pr-archive/` 번들+0-AI `README.md`·symlink-safe `.jjdr-flow/` 삭제 · 32-stripe worktree 락·NTFS 안전 `write_atomic`·UTF-8 `append_pr_log` 유계 tail 절삭·비-UTF-8 `info/exclude` 보존·구 6단계 `pr_fix`/`merge` 및 5단계 `pr` 무손실 정규화, `herdr::protocol::tests` 10건, `git::worktree_recovery::tests` 5건, `store::projects::tests`, `team::*` 178건 포함)
 
 ---
 
-## 1. 시나리오별 테스트 커버리지 매트릭스 (`S0-1` ~ `S9-3`)
+## 1. 시나리오별 테스트 커버리지 매트릭스 (`S0-1` ~ `S10-4`)
 
 | ID | 시나리오 | FE UT (Vitest) | Rust UT (Cargo) | 성능 계약 (`check:perf`) | 등급 | 실기 확인 포인트 |
 | :---: | :--- | :--- | :--- | :--- | :---: | :--- |
@@ -20,13 +22,13 @@
 | `S0-3` | 자동/수동 앱 업데이트 | `updatePolicy.test.ts` | `update::{github,web_fallback,installer,win_http,semver}::tests` | — | **Full** | `npm run test:update-mock` 로컬 E2E |
 | `S1-1` | 프레임리스 상단바 & Status Capsule | `themes.test.ts`, `uiZoom.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 멀티모니터 최대화 클램핑 (`F11`) |
 | `S1-2` | 퇴근 자동승인 모드 토글 | — | `herdr::auto_approve` | — | **Partial** | 재실행 후 `auto_approve.json` 복원 |
-| `S1-3` | 좌측 레일 & 전역 단축키 & 성능 HUD | `shortcutActions.test.ts`, `perfMetrics.test.ts`, `modalGuard.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+Alt+P` HUD 2초 통계 갱신 |
+| `S1-3` | 좌측 레일 & 전역 단축키 & 성능 HUD | `shortcutActions.test.ts`, `useUiStore.test.ts`, `perfMetrics.test.ts`, `modalGuard.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Alt+W` 중 `Ctrl+1..4`/`Ctrl+Shift+D`/`R`/`Ctrl+M`/레일 클릭 자동 해제 + `Ctrl+Shift+Alt+P` HUD 2초 통계 갱신 |
 | `S1-4` | 전역 Quick Dispatch 팝오버 | `agents.test.ts` | — | — | **Partial** | 팝오버 열기/ESC 닫기/세션 기동 |
 | `S2-1` | Radar 빈 상태 & 필터 0건 | `dashboardLogic.test.ts` | — | `dashboardIncremental.test.ts` | **Full** | 검색 0건 후 `Esc` 복귀 |
 | `S2-2` | Project Pulse Dock | `dashboardLogic.test.ts` | — | `useAppStore.test.ts` (`computedStructureToken`) | **Full** | `Alt+0..9` 즉시 필터 전환 |
 | `S2-3` | Project Nest / Solo / ROOT & 생성 중 카드 | `dashboardLogic.test.ts`, `useUiStore.test.ts`, `pendingWorktreeCreateStore.test.ts` | `commands::worktrees::tests`, `git::worktree::tests`, `git::worktree_recovery::tests` | `reconcileDashboard.test.ts` | **Full** | 프로젝트 접기/펼치기, 새 Worktree 0ms 생성 중 카드·120초 타임아웃/자동 롤백·`locked initializing` UI 필터 |
 | `S2-4` | PR Auto-Review 전용 Nest | `radarAutoReview.test.ts`, `worktreeDisplay.test.ts`, `sessionAck.test.ts` | `git::worktree::tests`, `store::projects::tests`, `team::jobs::tests` | `performanceContracts.test.ts` | **Full** | 자동 리뷰 Nest 분리, `save_ui_state` 메타 보존·즉시 이벤트 동기화·`(detached)` 제거(`PR #N` 표기)·3분 고아 청소·원클릭 `[정리]` |
-| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 리뷰 상태 뱃지 · HEAD 분리/리베이스 | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts`, `worktreeReviewStatus.test.ts`, `worktreeDisplay.test.ts` | `store::projects::tests`, `git::worktree_recovery::tests` | `performanceContracts.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR` 상태 뱃지, `rebase` 원브랜치 복원, 비정상 detached `HEAD 분리` 복구 알약 |
+| `S2-5` | Worktree Row 탐색 · 교환 · `#PR` 리뷰 상태 뱃지 · HEAD 분리/리베이스 · 1줄 Live Digest | `shortcutActions.test.ts`, `spatialNav.test.ts`, `usePointerReorder.test.ts`, `worktreeSessions.test.ts`, `worktreePrBadge.test.ts`, `worktreeReviewStatus.test.ts`, `worktreeDisplay.test.ts`, `liveDigest.test.ts` | `herdr::protocol::tests`, `store::projects::tests`, `git::worktree_recovery::tests` | `performanceContracts.test.ts`, `dashboardIncremental.test.ts` | **Full** | 포인터 드래그, `Ctrl+Shift+Alt+Arrow` 교환, `#PR` 상태 뱃지, `rebase` 원브랜치 복원, 비정상 detached `HEAD 분리` 복구 알약, 가로선/크롬 무노출 + 툴 단계 마이크로 뱃지 |
 | `S2-6` | 다중 정리 (Batch Teardown) | `useUiStore.test.ts` | `commands::worktrees`, `git::worktree_recovery::tests` | — | **Partial** | `force`/`delete_branch` 옵션별 일괄 삭제·`locked` 워크트리 자동 `unlock` + `--force --force` 정리 |
 | `S2-7` | 좌우 패인 리사이즈 & Glance Stage · HEAD 분리 복구 배너 | `worktreeDisplay.test.ts` | `git::worktree_recovery::tests` | `performanceContracts.test.ts` | **Partial** | 분할선 60fps 드래그, 0ms Glance 전환, `DetachedWorktreeBanner` 원클릭 새 브랜치 생성/기존 브랜치 연결 |
 | `S2-8` | 독립 Shell Tray & 컨텍스트 메뉴 | `shellFavorites.test.ts`, `modalGuard.test.ts`, `worktreeDisplay.test.ts` | `git::worktree_recovery::tests` | — | **Partial** | `Alt+Enter` 메뉴 키보드 탐색, detached 시 `브랜치 복구 / 새 브랜치 연결…` 메뉴 및 `EditWorktreeModal` 2모드 복구 |
@@ -38,7 +40,7 @@
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
 | `S5-2` | Zen Inbox Hero Card 결재 (`Z1 · Zen Pebble Slip`) | `zenHeroBriefing.test.ts`, `zenQueue.test.ts`, `zenSimulation.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 조약돌 스쿼클·대형 `#PR`·일체형 절취선 도장 찢어 넘기기, `Ctrl+Enter` 결재 / `Ctrl+N` 스킵, 좁은 폭 하단 스텁 전환 |
 | `S5-3` | Zen Dispatch 1-Screen 스위치보드 (우주 기본 · 포멀 리스트 스위칭 · 고용/PR 배정) | `zenDispatchFormal.test.ts`, `zenDispatchCosmos.test.ts`, `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `useUiStore.test.ts`, `workerPersona.test.ts` | — | `performanceContracts.test.ts` | **Full** | 기본 우주 모드 + `ZenModeTopBar` `[우주 \| 리스트]` 1클릭 전환(`localStorage` `viewMode`/`drawerOpen` 영속화·이전 터미널 열림 유지), 포멀 리스트 시안 A-P2 3-Tier 좁은 폭 적응, PR `'코멘트'` 초록 통일, `↑/↓`+`Enter`·노클릭 숫자 다이얼러, `연속배정`, `Esc` 1회 Inbox 복귀 |
-| `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `zenChillWorkingPr.test.ts`, `zenChillOutgoing.test.ts`, `prWorkingStatus.test.ts` | — | `performanceContracts.test.ts` | **Full** | Radar 동일 `#PR` 해석·클릭 팝오버/리뷰 색상, 2단계 Whisper 구분(`확인 · 액션`/`리뷰 받는 중`), `대기`(노랑)·`승인`(초록 `✓`)·`코멘트`(무채색 `💬`) 구분, Hero 서브타이틀 연동, 미션 카드 유지 & 깜빡임 없음 |
+| `S5-4` | All Clear / Time to Chill | `zenChillOverview.test.ts`, `zenChillWorkingPr.test.ts`, `zenChillOutgoing.test.ts`, `prWorkingStatus.test.ts`, `liveDigest.test.ts` | `herdr::protocol::tests` | `performanceContracts.test.ts`, `dashboardIncremental.test.ts` | **Full** | Radar 동일 `#PR` 해석·클릭 팝오버/리뷰 색상, 2단계 Whisper 구분(`확인 · 액션`/`리뷰 받는 중`), `대기`(노랑)·`승인`(초록 `✓`)·`코멘트`(무채색 `💬`) 구분, Hero 서브타이틀 연동, 미션 카드 유지 & 1줄 Live Digest 가로선 차단·단계 뱃지·6초 Anti-Flicker 홀드 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
 | `S5-6` | Daily Work Recap 모달 | `zenRecap.test.ts` | — | — | **Full** | 일일 200건 상한 및 스냅샷 표시 |
 | `S6-1` | Zen Reviews 대시보드 | `zenReviews.test.ts`, `teamReviews.test.ts`, `teamSettings.test.ts`, `incomingCompletedFilter.test.ts` | `team::{poller_classifier,poller_authored,poller_status_tests,poller_discovery,authored_tracker,github_api,rate_limit,remotes,types}::tests`, `store::team_settings::tests` | — | **Full** | ETag 유지 Sync(`Shift+클릭` ETag 우회 강제 동기화)·3-Way PC 역할 전환(`양방향/요청 전용/수신 전용`)·Rate Limit 적응형 폴링·Outgoing 보존·Completed 검색/그룹핑 |
@@ -83,3 +85,23 @@
 - [ ] **4. Zen Chill & 사운드 (`S5-5`)**: 리조트 해변 씬 야자수 흔들림 정상 렌더, 창 숨김 시 오디오/애니메이션 자동 일시정지
 - [ ] **5. Companion & Living Pill (`S8-1`, `S9-2`)**: `Ctrl+Shift+M` 왕복 시 창 크기·위치 클램핑 및 30초 내 드로어 0ms 복귀, 최소화 중 알림 시 Living Pill 정상 표시
 - [ ] **6. 성능 HUD 점검 (`S1-3`)**: `Ctrl+Shift+Alt+P`로 HUD 열어 Worker 지연(ms), `applyBatch` Hz, JS Heap, Rust 활성 스트림 수가 정상 범위인지 확인 후 닫기
+
+
+---
+
+## Development Flow (`S10-1` ~ `S10-4`) 자동 테스트 커버리지 (`npm run check:flow`)
+
+- **마스터 불변식 & 자동 가드레일**: [FLOW_DEVELOPMENT_MODE_SPEC.md](FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](../important/flow_guardrails.md) (`F-INV-01`~`F-INV-16`)
+- **Frontend Vitest (`npm run check:flow` — 6 files / 43 passed + `modalGuard.test.ts`)**:
+  - `src/utils/flowMachine.test.ts` — 질문 대기 vs 결재 대기·`PR 생성 중`/`PR 초안 중`/`PR #N · R2`/`정리 대기` 칩 요약 판별, `ci_only`(대소문자/공백 무시) 로컬 검증 버튼 숨김, 6단계 `pr`(PR 생성 전용 + `advance_to_code_review`) · `code_review`(`complete_code_review → cleanup`) · `cleanup`, Self-Review 마지막 `Verdict: CLEAN`/`NEEDS_FIX` 판정 및 부정 문장 비오탐 차단, 목표→브랜치명 안전 폴백
+  - `src/utils/flowViewState.test.ts` — 6단계 전환 `dispatchPending` 낙관적 핸드오프(중간 상태 깜빡임 0), `loading_doc`, Build 계획서 잠깐 보기, Stage 5(`code_review`)/Stage 6(`cleanup`) `explicitDocPreview` 워크스페이스 보호
+  - `src/utils/flowWorkspace.test.ts` — 신규 `address` 즉시 부착, `Trust Folder` 감지(명시적 보안 경고·산문 비오탐 차단), 빈 경로 가드, `withFlowPaneDispatchGuard` 중첩/예외 해제, Zen Inbox 자동 `Alt+W` 오픈/루프 차단/복귀, `cleanupFlowWorkspaceOnDocSplitExit` 뷰 전환 이탈 시 Zen Inbox 자동 재오픈 억제 및 Flow 정리, 일반 `Alt+W` `activeFlowWorkspace` 자동 시딩
+  - `src/utils/flowCleanupSummary.test.ts` — Stage 6 PR 단위 폴더명(`PR-N_slug`/날짜 폴백) 생성, 클립보드 완료 요약 마크다운(리뷰 메트릭 포함), Stage 5 장기 경과 일수(`방금 시작`/`분`/`시간`/`N일차`) 포맷
+  - `src/store/useFlowStore.test.ts` — 동등성 리렌더 방지(`review_tracker` 포함), 단조 `updated_ms` 역행 방지, `preset` 변경 감지, `removeFlows` 일괄 제거 및 고아 `activeFlowWorkspace`/`promoteFlowTarget` 정리, `MAX_TRACKED_FLOWS(300)` 유계 상한 및 Worktree 삭제 프루닝
+  - `src/utils/__tests__/flowHardening.test.ts` — 유계 PR URL 마지막 매치·오버플로우 거부, `isEligibleForPassiveFlowMerge` 미커밋·비양수 PR 차단(`pr`/`code_review`/`cleanup`), `Hotfix`/`RefactorDocs` 프리셋 게이트, 중단된 `active` Flow 감지/복구(`code_review`/`cleanup` 장기 체류 오탐 차단), `code_review → cleanup` 구 피드백 스냅백 방지, `peekPlanDuringBuild`+`docSyncResolved` 로딩 루프 방지, `handleDocSplitEscape` 4단 우선순위, Teardown `cleanupUiForRemovedWorktrees` 비활성 Flow 일괄 제거+Zen 복귀, `zenAutoOpenedStamps(200)` 상한, Stage 4 `FlowDecisionHeroCard` `FlowPrReviewPanel` 비포함·Stage 5/6 워크스페이스·`FlowWorkingHero` `finishing_create` 정적 계약 & 문서 상호 링크 계약
+  - `src/utils/modalGuard.test.ts` — `useFlowStore` `flowArchiveModalOpen`/`promoteFlowTarget` 모달 차단 계약
+  - `src/utils/performanceContracts.test.ts` — `src/components/flow`·`src/hooks`(`useFlowPaneActions.ts` 포함) `strictDirs` O(1) 구독 격리 · Zero-Blur · 900줄 상한 · `.jjdr-flow-beam` 절전 자동 검증
+- **Backend Rust (`cargo test -- flow::` — 23 passed)**:
+  - `flow::regression_tests` — 6단계 초기화·전이·`skip_to_stage` 완료 보존·`sync_pr_and_merge`(`creating_pr` 비게이트 가드·PR 감지 시 `Pr(Done)→CodeReview(Active)`·`all_approved` Stage 5 유지·머지 시 `CodeReview(Done)→Cleanup(AwaitingApproval)`+`Merged` 이벤트)·구 6단계(`pr_fix`/`merge`) 및 5단계(`pr`+`pr_number`) JSON/아카이브 무손실 6단계 정규화·`FlowReviewTracker` 라운드/ID 중복 차단/50건 FIFO 상한·`cleanup.rs` PR 단위 `<repo>/docs/pr-archive/` 번들 내보내기+0-AI `README.md`+경로 탈출/프롬프트 파일 차단+symlink-safe `.jjdr-flow/` 삭제·0-커밋/미커밋 `is_merged` 오탐 차단·`apply_stage_doc_check` 3초 부팅 유예 & 1.5초 NTFS mtime 관용 & 빠른 재수정 stale mtime 차단·`FlowPresetId` 하위 호환 & Hotfix/RefactorDocs 프롬프트·`mark_current_revise` & 후진 스킵 메타 보존·1 MiB/경로 탈출(`escapes archive root`)/`prompt-latest.md` export 차단·한글 멀티바이트 UTF-8 `append_pr_log` 1MiB 안전 절삭·비-UTF-8 `info/exclude` 바이트 보존·`prune_flow_archives` FIFO 상한
+  - `flow::storage::tests` — 실제 `git init` + `git worktree add` `.git/info/exclude` `git status --porcelain` 무오염 검증, `docs/` 내보내기, 영구 아카이브 스냅샷·조회·보안 화이트리스트 검증
+  - `flow::prompts::tests` — `ci_only` 로컬 전체 빌드 금지 가드레일, `flow_context_docs`, 프로젝트/레포 Plan·Self-Review 스킬 자동 주입 검증

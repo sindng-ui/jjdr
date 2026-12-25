@@ -37,8 +37,10 @@ import {
   resolveWorktreeOutgoingReviewStatus,
 } from "../../utils/worktreeReviewStatus";
 import { openExternalUrl } from "../../services/tauriBridge";
-import { extractLiveActivityDigest } from "../../utils/quickReply";
+import { extractLiveActivityDetail } from "../../utils/liveDigest";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import { MissionBadges } from "../shared/MissionBadges";
+import { FlowStageChip } from "../flow/FlowStageChip";
 import { useAppStore } from "../../store/useAppStore";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 
@@ -354,9 +356,21 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                 @{autoReviewJob.author_id}
               </span>
             ) : (
-              <span className="text-[11px] font-mono-code font-bold text-slate-100 truncate">
-                {cardDisplayName || branchText}
-              </span>
+              <>
+                <span className="text-[11px] font-mono-code font-bold text-slate-100 truncate">
+                  {cardDisplayName || branchText}
+                </span>
+                {s.projectId && (
+                  <FlowStageChip
+                    projectId={s.projectId}
+                    projectName={s.projectName}
+                    worktreePath={s.worktreePath}
+                    branch={canonicalBranch}
+                    sessionAddress={s.address}
+                    returnToZenInbox
+                  />
+                )}
+              </>
             )}
             {autoReviewJob?.is_rereview && (
               <span
@@ -617,6 +631,17 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                   >
                     {cardDisplayName || branchText}
                   </span>
+                  {s.projectId && (
+                    <FlowStageChip
+                      projectId={s.projectId}
+                      projectName={s.projectName}
+                      worktreePath={s.worktreePath}
+                      branch={canonicalBranch}
+                      sessionAddress={s.address}
+                      showFullLabel
+                      returnToZenInbox
+                    />
+                  )}
                 </>
               )}
             </div>
@@ -770,12 +795,33 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
         className="flex items-center justify-between text-[11px]"
         style={{ color: "var(--text-muted)" }}
       >
-        <span className="truncate">
-          {s.agentLabel} ·{" "}
-          {(s.liveDigest !== undefined
-            ? s.liveDigest
-            : extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg)) ??
-            "Working..."}
+        <span className="inline-flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
+          <span className="shrink-0">{s.agentLabel} ·</span>
+          {(() => {
+            const fallbackActivity =
+              s.liveDigest !== undefined
+                ? null
+                : extractLiveActivityDetail(
+                    s.previewLines,
+                    s.terminal.status?.msg
+                  );
+            const digest =
+              s.liveDigest !== undefined
+                ? s.liveDigest
+                : fallbackActivity?.digest ?? null;
+            const stage =
+              s.liveDigest !== undefined
+                ? s.liveDigestStage ?? null
+                : fallbackActivity?.stage ?? null;
+            return (
+              <LiveDigestLine
+                digest={digest}
+                stage={stage}
+                fallbackText="Working..."
+                className="min-w-0 flex-1"
+              />
+            );
+          })()}
         </span>
         <Terminal
           className="w-3 h-3 shrink-0 ml-1"

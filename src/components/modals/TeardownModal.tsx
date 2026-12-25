@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Trash2, X } from "lucide-react";
+import { AlertTriangle, Compass, Trash2, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   listProjectWorktrees,
@@ -14,6 +15,9 @@ export const TeardownModal = React.memo(function TeardownModal() {
   const target = useUiStore((s) => s.teardownTarget);
   const setTarget = useUiStore((s) => s.setTeardownTarget);
   const showToast = useUiStore((s) => s.showToast);
+  const hasFlow = useFlowStore((s) =>
+    target ? Boolean(s.flowsByWorktree[normalizePath(target.worktreePath)]) : false
+  );
 
   const [deleteBranch, setDeleteBranch] = useState(true);
   const [force, setForce] = useState(false);
@@ -129,6 +133,23 @@ export const TeardownModal = React.memo(function TeardownModal() {
           >
             {target.worktreePath}
           </div>
+
+          {hasFlow && (
+            <div
+              className="p-3 rounded-2xl flex items-start gap-2"
+              style={{
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
+                color: "var(--accent)",
+              }}
+            >
+              <Compass className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                <code className="font-mono-code">.jjdr-flow/</code> 문서가 삭제 전
+                영구 아카이브에 자동 보관됩니다.
+              </span>
+            </div>
+          )}
 
           {target.dirtyCount > 0 && (
             <div

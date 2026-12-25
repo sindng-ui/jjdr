@@ -1,3 +1,5 @@
+import type { LiveActivityStage } from "../utils/liveDigest";
+
 export interface StatusInfo {
   state: "idle" | "working" | "done" | "blocked" | "error" | string;
   app?: string | null;
@@ -93,6 +95,10 @@ export interface ProjectConfig {
   default_branch: string;
   default_agent: string;
   verify_command?: string | null;
+  build_policy?: "local" | "ci_only" | null;
+  flow_context_docs?: string[];
+  flow_plan_skill?: string | null;
+  flow_review_skill?: string | null;
   bootstrap: BootstrapConfig;
   group: string;
 }
@@ -598,6 +604,8 @@ export interface EnrichedSession {
   previewLines: string[];
   /** Pre-computed single-line live activity digest extracted in Web Worker (zero UI-thread regex work) */
   liveDigest?: string | null;
+  /** Pre-computed tool/activity stage micro-label paired with `liveDigest` */
+  liveDigestStage?: LiveActivityStage | null;
   queuedCount: number;
   agentLabel: string;
   elapsedMs: number;

@@ -1,4 +1,5 @@
 import type { UiStoreState } from "../store/useUiStore";
+import { useFlowStore } from "../store/useFlowStore";
 
 export type BlockingModalState = Pick<
   UiStoreState,
@@ -28,6 +29,8 @@ export type BlockingModalState = Pick<
   codeViewerDocked?: UiStoreState["codeViewerDocked"];
   docTerminalSplitMode?: UiStoreState["docTerminalSplitMode"];
   batchTeardownTargets?: UiStoreState["batchTeardownTargets"];
+  flowArchiveModalOpen?: boolean;
+  promoteFlowTarget?: unknown;
 };
 
 /**
@@ -60,6 +63,10 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.standaloneShellModalMode ||
       ui.quickDispatchTarget ||
       ui.recapModalOpen ||
-      ui.contextMenu
+      ui.contextMenu ||
+      ui.flowArchiveModalOpen ||
+      ui.promoteFlowTarget ||
+      useFlowStore.getState().flowArchiveModalOpen ||
+      useFlowStore.getState().promoteFlowTarget
   );
 }

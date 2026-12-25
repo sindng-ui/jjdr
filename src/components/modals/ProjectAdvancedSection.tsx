@@ -13,6 +13,14 @@ interface ProjectAdvancedSectionProps {
   verifyCommand: string;
   verifyChoices: string[];
   onChangeVerifyCommand: (cmd: string) => void;
+  buildPolicy: "local" | "ci_only";
+  onChangeBuildPolicy: (policy: "local" | "ci_only") => void;
+  flowContextDocsText: string;
+  onChangeFlowContextDocsText: (val: string) => void;
+  flowPlanSkill: string;
+  onChangeFlowPlanSkill: (val: string) => void;
+  flowReviewSkill: string;
+  onChangeFlowReviewSkill: (val: string) => void;
 }
 
 export const ProjectAdvancedSection = React.memo(
@@ -28,6 +36,14 @@ export const ProjectAdvancedSection = React.memo(
     verifyCommand,
     verifyChoices,
     onChangeVerifyCommand,
+    buildPolicy,
+    onChangeBuildPolicy,
+    flowContextDocsText,
+    onChangeFlowContextDocsText,
+    flowPlanSkill,
+    onChangeFlowPlanSkill,
+    flowReviewSkill,
+    onChangeFlowReviewSkill,
   }: ProjectAdvancedSectionProps) {
     return (
       <div
@@ -131,6 +147,118 @@ export const ProjectAdvancedSection = React.memo(
                 ))}
               </select>
             </div>
+
+            <div>
+              <label
+                className="block mb-1.5"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Flow 빌드·검증 정책
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeBuildPolicy("local")}
+                  className="px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={
+                    buildPolicy === "local"
+                      ? {
+                          background: "var(--accent-soft)",
+                          border: "1px solid var(--accent-border)",
+                          color: "var(--accent)",
+                        }
+                      : {
+                          background: "var(--input-bg)",
+                          border: "1px solid var(--input-border)",
+                          color: "var(--text-muted)",
+                        }
+                  }
+                >
+                  로컬 검증 (기본)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeBuildPolicy("ci_only")}
+                  className="px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={
+                    buildPolicy === "ci_only"
+                      ? {
+                          background: "var(--warn-soft)",
+                          border: "1px solid var(--warn-border)",
+                          color: "var(--warn-fg)",
+                        }
+                      : {
+                          background: "var(--input-bg)",
+                          border: "1px solid var(--input-border)",
+                          color: "var(--text-muted)",
+                        }
+                  }
+                >
+                  CI 의존 (로컬 전체 빌드 금지)
+                </button>
+              </div>
+              <p
+                className="mt-1 text-[10.5px]"
+                style={{ color: "var(--text-faint)" }}
+              >
+                빌드가 오래 걸리는 대형 레포는 CI 의존을 선택하면 AI가 임의로 전체 빌드를 실행하지 않습니다.
+              </p>
+            </div>
+
+            <div>
+              <label
+                className="block mb-1"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Flow 필독 규칙 문서 (선택, 쉼표 구분)
+              </label>
+              <input
+                type="text"
+                value={flowContextDocsText}
+                onChange={(e) => onChangeFlowContextDocsText(e.target.value)}
+                placeholder="예: important/*.md, CLAUDE.md, AGENTS.md"
+                className="jjdr-input w-full px-3.5 py-2 rounded-full font-mono-code text-[11px]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  className="block mb-1"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Plan 스킬 / 명령 (선택)
+                </label>
+                <input
+                  type="text"
+                  value={flowPlanSkill}
+                  onChange={(e) => onChangeFlowPlanSkill(e.target.value)}
+                  placeholder="예: /plan, 회사 계획 스킬명"
+                  className="jjdr-input w-full px-3.5 py-2 rounded-full font-mono-code text-[11px]"
+                />
+              </div>
+              <div>
+                <label
+                  className="block mb-1"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Self-Review 스킬 / 명령 (선택)
+                </label>
+                <input
+                  type="text"
+                  value={flowReviewSkill}
+                  onChange={(e) => onChangeFlowReviewSkill(e.target.value)}
+                  placeholder="예: /final-check, 회사 리뷰 스킬명"
+                  className="jjdr-input w-full px-3.5 py-2 rounded-full font-mono-code text-[11px]"
+                />
+              </div>
+            </div>
+            <p
+              className="-mt-1.5 text-[10.5px]"
+              style={{ color: "var(--text-faint)" }}
+            >
+              비워두어도 레포 내 스킬(.agents/skills, .claude/skills 등)을 존중하며, 이름을 명시하면 해당 스킬을 우선 호출하도록 지시합니다.
+            </p>
           </div>
         )}
       </div>

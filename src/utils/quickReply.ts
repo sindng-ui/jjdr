@@ -2,7 +2,15 @@ import { sendTerminalKeys, sendTerminalText } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { isCodexTerminalInfo } from "./xtermImeBridge";
-export { extractLiveActivityDigest } from "./liveDigest";
+export {
+  detectLiveActivityStage,
+  extractLiveActivityDetail,
+  extractLiveActivityDigest,
+  formatLiveDigestForStage,
+  LIVE_ACTIVITY_STAGE_META,
+  type LiveActivityDetail,
+  type LiveActivityStage,
+} from "./liveDigest";
 export {
   extractSmartReplyChips,
   type SmartReplyChip,

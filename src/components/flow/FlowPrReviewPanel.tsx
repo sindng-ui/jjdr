@@ -1,0 +1,454 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { MessageSquareCode, RefreshCw, Users, Zap } from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
+import { useUiStore } from "../../store/useUiStore";
+import {
+  flowAppendPrLog,
+  flowRecordReviewEvent,
+} from "../../services/tauriFlowBridge";
+import {
+  inspectPrForReviewRequest,
+  rerequestAuthoredTeamReviews,
+} from "../../services/tauriTeamBridge";
+import type { ReviewAssignmentStatus, ReviewModelTier } from "../../types/domain";
+import type { FlowState } from "../../types/flow";
+import {
+  buildReviewCommentFixPrompt,
+  findActionableCommentReviewers,
+} from "../../utils/prWorktreeActions";
+import { formatReviewRequestOutcomeToast } from "../../utils/teamReviews";
+import {
+  getWorktreeReviewTonePalette,
+  selectWorktreeAuthoredReview,
+  type WorktreeReviewTone,
+} from "../../utils/worktreeReviewStatus";
+import { FlowQuickReviewerBanner } from "./FlowQuickReviewerBanner";
+
+interface FlowPrReviewPanelProps {
+  flow: FlowState;
+  worktreePath: string;
+  projectId: string;
+  branch: string;
+  busy: boolean;
+  onDispatchPrompt: (prompt: string, label: string) => Promise<void>;
+}
+
+const STATUS_BADGE_META: Record<
+  ReviewAssignmentStatus,
+  { label: string; tone: WorktreeReviewTone }
+> = {
+  changes_requested: { label: "수정 요청", tone: "action" },
+  commented: { label: "코멘트", tone: "ready" },
+  requested: { label: "대기", tone: "run" },
+  approved: { label: "승인", tone: "ready" },
+  dismissed: { label: "취소", tone: "warn" },
+};
+
+/**
+ * Self-contained in-pane PR Review panel rendered inside `Alt+W` once a PR
+ * exists in Stage 4 (`pr`): 1-click Reviewer Picker -> Comment Fix -> `04-pr-log.md` -> `Re-req`.
+ * Zero-Blur, O(1) `selectWorktreeAuthoredReview`, `React.memo`.
+ */
+export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
+  flow,
+  worktreePath,
+  projectId,
+  branch,
+  busy,
+  onDispatchPrompt,
+}: FlowPrReviewPanelProps) {
+  const project = useAppStore((s) => s.projects.find((p) => p.id === projectId));
+  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
+  const trackOutgoing = useAppStore(
+    (s) => s.settings.team?.track_outgoing_prs !== false
+  );
+  const commentFixTemplate = useAppStore((s) => s.settings.team?.comment_fix_prompt_template);
+  const authoredReview = useAppStore((s) =>
+    selectWorktreeAuthoredReview(s, {
+      isMain: false,
+      isAutoReview: false,
+      project,
+      branch,
+      prNumber: flow.pr_number,
+      prUrl: flow.pr_url,
+    })
+  );
+  const showToast = useUiStore((s) => s.showToast);
+
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [rereqBusy, setRereqBusy] = useState(false);
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [forceReviewerIds, setForceReviewerIds] = useState<string[] | null>(null);
+  const forceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const applyBusyRef = useRef(false);
+  const rereqBusyRef = useRef(false);
+  const pickerBusyRef = useRef(false);
+  const contextKeyRef = useRef("");
+
+  const assignments = authoredReview?.assignments ?? [];
+  const actionable = findActionableCommentReviewers(assignments);
+  const prNumber = authoredReview?.request.pr_number ?? flow.pr_number ?? null;
+  const prUrl = authoredReview?.request.pr_url ?? flow.pr_url ?? null;
+  const currentContextKey = `${worktreePath}::${prNumber ?? ""}`;
+  contextKeyRef.current = currentContextKey;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (forceTimerRef.current !== null) {
+        clearTimeout(forceTimerRef.current);
+        forceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (forceTimerRef.current !== null) {
+      clearTimeout(forceTimerRef.current);
+      forceTimerRef.current = null;
+    }
+    setForceReviewerIds(null);
+    setQuickBusy(false);
+  }, [worktreePath, prNumber]);
+
+  const handleQuickBusyChange = useCallback((nextBusy: boolean) => {
+    if (mountedRef.current) setQuickBusy(nextBusy);
+  }, []);
+
+  if (!authoredReview && !(prNumber && prUrl)) {
+    return null;
+  }
+
+  const canPickReviewers = Boolean(prNumber && prUrl && teamEnabled && trackOutgoing);
+
+  const handleOpenReviewerPicker = async () => {
+    if (!prNumber || !prUrl || busy || pickerBusyRef.current) return;
+    pickerBusyRef.current = true;
+    if (mountedRef.current) setPickerBusy(true);
+    try {
+      const candidate = await inspectPrForReviewRequest({
+        projectId,
+        worktreePath,
+        prNumber,
+        prUrlHint: prUrl,
+        manual: true,
+      });
+      if (!mountedRef.current) return;
+      if (!candidate.eligible_for_auto_prompt) {
+        showToast(
+          `PR #${prNumber} 리뷰 요청 불가 (${candidate.skip_reason ?? "열린 PR 아님"})`,
+          "info",
+          3600
+        );
+        return;
+      }
+      useUiStore.getState().setReviewPickerTarget({ candidate, maxReviewers: 4 });
+    } catch (err) {
+      showToast(`PR #${prNumber} 리뷰어 조회 실패: ${String(err)}`, "error", 4200);
+    } finally {
+      pickerBusyRef.current = false;
+      if (mountedRef.current) setPickerBusy(false);
+    }
+  };
+
+  const handleApplyComments = async () => {
+    if (busy || applyBusyRef.current || !prNumber || !prUrl) return;
+    applyBusyRef.current = true;
+    if (mountedRef.current) setApplyBusy(true);
+    try {
+      const reviewerIds =
+        actionable.length > 0
+          ? actionable.map((a) => a.reviewer_id)
+          : assignments.map((a) => a.reviewer_id);
+      const prompt = buildReviewCommentFixPrompt(
+        prNumber,
+        prUrl,
+        reviewerIds.length > 0 ? reviewerIds : "reviewer",
+        {
+          template: commentFixTemplate,
+          prTitle: authoredReview?.request.pr_title,
+          headBranch: authoredReview?.request.head_branch ?? branch,
+          baseBranch: authoredReview?.request.base_branch ?? project?.default_branch,
+          repoName: project?.name,
+        }
+      );
+      const reviewerSummary =
+        reviewerIds.length > 0
+          ? reviewerIds.map((r) => `@${r}`).join(", ")
+          : "PR 코멘트";
+      const curRound = Math.max(1, flow.review_tracker?.current_round ?? 1);
+      try {
+        const updated = await flowAppendPrLog(
+          worktreePath,
+          `[Round ${curRound}] PR #${prNumber} 리뷰 코멘트 반영 시작 (${reviewerSummary})`
+        );
+        if (updated) {
+          useFlowStore.getState().upsertFlow(worktreePath, updated);
+          useFlowStore.getState().bumpFlowDocVersion(worktreePath);
+        }
+        const tracked = await flowRecordReviewEvent({
+          worktreePath,
+          kind: "fix_dispatched",
+          reviewers: reviewerIds,
+          summary: `AI 코멘트 수정 반영 (${reviewerSummary})`,
+          dedupeKey: `fix:${prNumber}:${Date.now()}`,
+        }).catch(() => null);
+        if (tracked) {
+          useFlowStore.getState().upsertFlow(worktreePath, tracked);
+        }
+      } catch {
+        // Non-fatal: still dispatch prompt to AI
+      }
+      await onDispatchPrompt(prompt, `PR #${prNumber} 코멘트 반영`);
+    } finally {
+      applyBusyRef.current = false;
+      if (mountedRef.current) setApplyBusy(false);
+    }
+  };
+
+  const handleRerequest = async (force: boolean, explicitIds?: string[]) => {
+    if (!authoredReview || rereqBusyRef.current || busy || applyBusyRef.current) {
+      return;
+    }
+    const targetIds =
+      explicitIds && explicitIds.length > 0
+        ? explicitIds
+        : actionable.length > 0
+        ? actionable.map((a) => a.reviewer_id)
+        : authoredReview.assignments.map((a) => a.reviewer_id);
+    if (targetIds.length === 0) return;
+
+    const reqContextKey = currentContextKey;
+    const tierMap: Record<string, ReviewModelTier> = {};
+    for (const a of authoredReview.assignments) {
+      if (a.requested_tier) {
+        tierMap[a.reviewer_id] = a.requested_tier;
+      }
+    }
+
+    rereqBusyRef.current = true;
+    if (mountedRef.current) setRereqBusy(true);
+    try {
+      const res = await rerequestAuthoredTeamReviews(
+        authoredReview.request.repo_url,
+        authoredReview.request.pr_number,
+        targetIds,
+        Object.keys(tierMap).length > 0 ? tierMap : null,
+        force
+      );
+      const canForceHint =
+        !force && res.reviewers_sent.length === 0 && res.skipped_reviewers.length > 0;
+      const toast = formatReviewRequestOutcomeToast(
+        authoredReview.request.pr_number,
+        res.reviewers_sent,
+        res.skipped_reviewers,
+        {
+          headShaShort: res.head_sha_short,
+          isRerequest: true,
+          tierByReviewer: Object.keys(tierMap).length > 0 ? tierMap : undefined,
+          failedIds: res.failed_reviewers,
+          warning: res.warning,
+          canForceHint,
+        }
+      );
+      showToast(toast.message, toast.tone, toast.durationMs);
+
+      const isSameContext =
+        mountedRef.current && contextKeyRef.current === reqContextKey;
+      if (res.reviewers_sent.length > 0) {
+        if (isSameContext) setForceReviewerIds(null);
+        const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
+        const nextRound = (flow.review_tracker?.current_round ?? 0) + 1;
+        const tracked = await flowRecordReviewEvent({
+          worktreePath,
+          kind: "requested",
+          reviewers: res.reviewers_sent,
+          summary: `${sentText} 재리뷰 요청${force ? " (강제)" : ""}`,
+          dedupeKey: `rereq:${authoredReview.request.pr_number}:${Date.now()}`,
+        }).catch(() => null);
+        if (tracked) {
+          useFlowStore.getState().upsertFlow(worktreePath, tracked);
+        }
+        const updated = await flowAppendPrLog(
+          worktreePath,
+          `[Round ${nextRound}] PR #${authoredReview.request.pr_number} 재리뷰 요청${
+            force ? " (강제)" : ""
+          }: ${sentText}`
+        ).catch(() => null);
+        if (updated) {
+          useFlowStore.getState().upsertFlow(worktreePath, updated);
+          useFlowStore.getState().bumpFlowDocVersion(worktreePath);
+        }
+      } else if (canForceHint && isSameContext) {
+        if (forceTimerRef.current !== null) clearTimeout(forceTimerRef.current);
+        setForceReviewerIds(res.skipped_reviewers);
+        forceTimerRef.current = setTimeout(() => {
+          forceTimerRef.current = null;
+          if (mountedRef.current && contextKeyRef.current === reqContextKey) {
+            setForceReviewerIds(null);
+          }
+        }, 15_000);
+      }
+    } catch (err) {
+      showToast(String(err), "error", 4800);
+    } finally {
+      rereqBusyRef.current = false;
+      if (mountedRef.current) setRereqBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="rounded-2xl p-3.5 flex flex-col gap-3"
+      style={{
+        background: "var(--input-bg)",
+        border: "1px solid var(--divider)",
+      }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="font-mono-code text-[10px] font-bold tracking-[0.14em] uppercase"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {assignments.length > 0 ? "PR REVIEW LOOP" : "PR REVIEW"}
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {canPickReviewers && assignments.length > 0 && (
+            <button
+              type="button"
+              disabled={busy || pickerBusy || applyBusy || rereqBusy}
+              onClick={() => void handleOpenReviewerPicker()}
+              className="inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer hover:underline disabled:opacity-40"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Users className="w-3 h-3 shrink-0" />
+              <span>{pickerBusy ? "불러오는 중…" : "+ 리뷰어"}</span>
+            </button>
+          )}
+          {prNumber && (
+            <span
+              className="font-mono-code text-[10.5px] font-semibold"
+              style={{ color: "var(--accent)" }}
+            >
+              PR #{prNumber}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {assignments.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {assignments.map((a) => {
+            const meta = STATUS_BADGE_META[a.status] ?? {
+              label: a.status,
+              tone: "warn" as WorktreeReviewTone,
+            };
+            const palette = getWorktreeReviewTonePalette(meta.tone);
+            return (
+              <span
+                key={a.reviewer_id}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                style={{
+                  background: palette.bg,
+                  border: `1px solid ${palette.border}`,
+                  color: palette.fg,
+                }}
+              >
+                <span>@{a.reviewer_id}</span>
+                <span className="opacity-80">· {meta.label}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {canPickReviewers && assignments.length === 0 && prNumber && prUrl && (
+        <FlowQuickReviewerBanner
+          projectId={projectId}
+          worktreePath={worktreePath}
+          prNumber={prNumber}
+          prUrl={prUrl}
+          busy={busy || pickerBusy || applyBusy || rereqBusy}
+          onBusyChange={handleQuickBusyChange}
+        />
+      )}
+
+      <div className="flex items-center gap-2 flex-wrap">
+        {canPickReviewers && assignments.length === 0 && (
+          <button
+            type="button"
+            disabled={busy || pickerBusy || applyBusy || rereqBusy || quickBusy}
+            onClick={() => void handleOpenReviewerPicker()}
+            className="jjdr-pill flex-1 min-w-[140px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
+            style={{
+              background: "var(--accent-soft)",
+              borderColor: "var(--accent-border)",
+              color: "var(--accent)",
+            }}
+          >
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              {pickerBusy ? "조회 중…" : "리뷰어 지정"}
+            </span>
+          </button>
+        )}
+
+        {prNumber && prUrl && (
+          <button
+            type="button"
+            disabled={busy || applyBusy || rereqBusy || pickerBusy || quickBusy}
+            onClick={() => void handleApplyComments()}
+            className="jjdr-pill flex-1 min-w-[155px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
+            style={{ color: "var(--text-primary)" }}
+          >
+            <MessageSquareCode
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+            <span className="truncate">
+              {applyBusy ? "전달 중…" : "코멘트 AI 반영 & 로그"}
+            </span>
+          </button>
+        )}
+
+        {authoredReview && assignments.length > 0 && (
+          <button
+            type="button"
+            disabled={busy || applyBusy || rereqBusy || pickerBusy}
+            onClick={() => void handleRerequest(false)}
+            className="jjdr-pill flex-1 min-w-[140px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
+            style={{ color: "var(--ready-fg)" }}
+          >
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              {rereqBusy ? "요청 중…" : "재리뷰 요청 (Re-req)"}
+            </span>
+          </button>
+        )}
+      </div>
+
+      {forceReviewerIds && forceReviewerIds.length > 0 && (
+        <button
+          type="button"
+          disabled={busy || applyBusy || rereqBusy}
+          onClick={() => void handleRerequest(true, forceReviewerIds)}
+          className="w-full px-3 py-1.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-40"
+          style={{
+            background: "var(--action-soft)",
+            border: "1px solid var(--action-border)",
+            color: "var(--action-fg)",
+          }}
+        >
+          <Zap className="w-3 h-3 shrink-0" />
+          <span className="truncate">
+            동일 커밋 강제 재요청 ({forceReviewerIds.map((r) => `@${r}`).join(", ")})
+          </span>
+        </button>
+      )}
+    </div>
+  );
+});

@@ -97,10 +97,14 @@ const MarkdownSegments = React.memo(function MarkdownSegments({
 
 export interface MarkdownViewerModalProps {
   inlineMode?: boolean;
+  embeddedInFlow?: boolean;
+  reloadNonce?: number;
 }
 
 export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
   inlineMode = false,
+  embeddedInFlow = false,
+  reloadNonce = 0,
 }: MarkdownViewerModalProps) {
   const target = useUiStore((s) => s.markdownViewerTarget);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
@@ -173,7 +177,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
       return;
     }
     void loadFile(target.absolutePath);
-  }, [target, loadFile]);
+  }, [target, loadFile, reloadNonce]);
 
   // Compile & sanitize Markdown (sync for <32KB, offloaded to Web Worker for >=32KB)
   useEffect(() => {
@@ -482,9 +486,19 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
       ref={modalCardRef}
       data-md-find-open={findOpen ? "true" : undefined}
       tabIndex={-1}
-      style={inlineMode ? undefined : { width: `${widthPx}px`, maxWidth: "96vw" }}
-      className={`jjdr-modal relative overflow-hidden flex flex-col outline-none ${
-        inlineMode ? "w-full h-full rounded-[18px]" : "h-[88vh] rounded-[22px]"
+      style={
+        embeddedInFlow
+          ? { background: "var(--stage-solid)" }
+          : inlineMode
+          ? undefined
+          : { width: `${widthPx}px`, maxWidth: "96vw" }
+      }
+      className={`${embeddedInFlow ? "" : "jjdr-modal"} relative overflow-hidden flex flex-col outline-none ${
+        embeddedInFlow
+          ? "w-full h-full"
+          : inlineMode
+          ? "w-full h-full rounded-[18px]"
+          : "h-[88vh] rounded-[22px]"
       }`}
     >
       {/* Left & Right Drag-to-Resize Handles (modal mode only, stored in localStorage) */}
@@ -587,7 +601,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {inlineMode && (
+            {inlineMode && !embeddedInFlow && (
               <button
                 type="button"
                 onClick={() => useUiStore.getState().openQuickOpen("files")}
@@ -702,7 +716,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
               <Code2 className="w-3 h-3" />
               <span>VS Code</span>
             </button>
-            {inlineMode && (
+            {inlineMode && !embeddedInFlow && (
               <button
                 type="button"
                 onClick={() => toggleDocTerminalSplitMode()}
@@ -714,15 +728,17 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
                 <span>Alt+W</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => useUiStore.getState().setMarkdownViewerTarget(null)}
-              title={inlineMode ? "파일 목록으로 돌아가기 (Esc)" : "닫기 (Esc)"}
-              className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!embeddedInFlow && (
+              <button
+                type="button"
+                onClick={() => useUiStore.getState().setMarkdownViewerTarget(null)}
+                title={inlineMode ? "파일 목록으로 돌아가기 (Esc)" : "닫기 (Esc)"}
+                className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 

@@ -29,6 +29,14 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub verify_command: Option<String>,
     #[serde(default)]
+    pub build_policy: Option<String>,
+    #[serde(default)]
+    pub flow_context_docs: Vec<String>,
+    #[serde(default)]
+    pub flow_plan_skill: Option<String>,
+    #[serde(default)]
+    pub flow_review_skill: Option<String>,
+    #[serde(default)]
     pub bootstrap: BootstrapConfig,
     #[serde(default)]
     pub group: String,
@@ -632,6 +640,10 @@ mod tests {
             default_branch: "main".into(),
             default_agent: "agy".into(),
             verify_command: None,
+            build_policy: None,
+            flow_context_docs: Vec::new(),
+            flow_plan_skill: None,
+            flow_review_skill: None,
             bootstrap: BootstrapConfig::default(),
             group: "Default".into(),
         }

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Check, GitBranch, GitBranchPlus, X, Zap } from "lucide-react";
+import { Check, Compass, GitBranch, GitBranchPlus, X, Zap } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { usePendingWorktreeCreateStore } from "../../store/pendingWorktreeCreateStore";
 import type { MissionKind } from "../../types/domain";
@@ -9,6 +10,7 @@ import {
   inspectGitRepo,
   listProjectWorktrees,
 } from "../../services/tauriBridge";
+import { flowGetState } from "../../services/tauriFlowBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
   AGENT_OPTIONS,
@@ -16,6 +18,7 @@ import {
   formatEffectiveCommand,
 } from "../../utils/agents";
 import { normalizePrNumber } from "../../utils/missionDetector";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
 import { MissionOptionalTagBar } from "../shared/MissionBadges";
 
 export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
@@ -34,6 +37,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
   const [overrideBase, setOverrideBase] = useState<string>("");
   const [showBasePicker, setShowBasePicker] = useState(false);
 
+  const [worktreeMode, setWorktreeMode] = useState<"quick" | "flow">("quick");
   const [agentCmd, setAgentCmd] = useState("agy");
   const [autonomous, setAutonomous] = useState(true);
   const [customAgentMode, setCustomAgentMode] = useState(false);
@@ -44,6 +48,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
 
   useEffect(() => {
     if (!project) return;
+    setWorktreeMode("quick");
     setBranchName("");
     setOverrideBase("");
     setShowBasePicker(false);
@@ -85,13 +90,15 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
       setError("Branch name is required.");
       return;
     }
+    const isFlowMode = worktreeMode === "flow";
 
     const snapProjectId = project.id;
+    const snapProjectName = project.name;
     const snapBase = overrideBase || undefined;
     const launchArgv = agentCmd.trim()
       ? agentCmd.trim().split(/\s+/)
       : undefined;
-    const snapPrompt = initialPrompt.trim() || undefined;
+    const snapPrompt = isFlowMode ? undefined : initialPrompt.trim() || undefined;
     const snapAutonomous = autonomous;
     const snapMissionKind = missionKind;
     const snapPrNumber = normalizePrNumber(prNumberText);
@@ -134,6 +141,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
       initial_prompt: snapPrompt,
       autonomous: snapAutonomous,
       request_id: requestId,
+      flow_enabled: isFlowMode,
     })
       .then(async (res) => {
         const pendingStore = usePendingWorktreeCreateStore.getState();
@@ -153,6 +161,12 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
         }
         if (snapPrompt) {
           appStore.recordWorktreePromptMission(normWt, snapPrompt);
+        }
+        if (isFlowMode) {
+          const loadedFlow = await flowGetState(res.worktree_path).catch(() => null);
+          if (loadedFlow) {
+            useFlowStore.getState().upsertFlow(res.worktree_path, loadedFlow);
+          }
         }
 
         const updatedWts = await listProjectWorktrees(snapProjectId).catch(
@@ -179,12 +193,25 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
 
         const ui = useUiStore.getState();
         ui.showToast(
-          res.terminal_address
+          isFlowMode
+            ? `Flow Worktree '${res.branch_name}' 준비 완료! 목표를 입력해 계획을 시작하세요.`
+            : res.terminal_address
             ? `Worker '${res.branch_name}' hired & ready!`
             : `Worktree '${res.branch_name}' created`,
           "success"
         );
-        if (
+        if (isFlowMode) {
+          ui.setZenHiringState(null);
+          openFlowWorkspace({
+            projectId: snapProjectId,
+            projectName: snapProjectName,
+            worktreePath: res.worktree_path,
+            branch: res.branch_name || trimmedBranch,
+            address: res.terminal_address ?? null,
+            stage: "plan",
+            returnToZenInbox: ui.viewMode === "zen",
+          });
+        } else if (
           launchedFromZenDispatch &&
           !snapPrompt &&
           ui.viewMode === "zen" &&
@@ -271,6 +298,82 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
               }}
             >
               {error}
+            </div>
+          )}
+
+          {/* Quick vs Flow 2-mode toggle */}
+          <div
+            className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl"
+            style={{
+              background: "var(--input-bg)",
+              border: "1px solid var(--input-border)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setWorktreeMode("quick")}
+              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+              style={
+                worktreeMode === "quick"
+                  ? {
+                      background: "var(--card-bg)",
+                      color: "var(--text-primary)",
+                      border: "1px solid var(--card-border)",
+                    }
+                  : { color: "var(--text-muted)", border: "1px solid transparent" }
+              }
+            >
+              <Zap className="w-3.5 h-3.5" style={{ color: "var(--warn-fg)" }} />
+              <span>Quick (단발성)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorktreeMode("flow")}
+              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+              style={
+                worktreeMode === "flow"
+                  ? {
+                      background: "var(--accent-soft)",
+                      color: "var(--accent)",
+                      border: "1px solid var(--accent-border)",
+                    }
+                  : { color: "var(--text-muted)", border: "1px solid transparent" }
+              }
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>Flow (개발 절차)</span>
+            </button>
+          </div>
+
+          {worktreeMode === "flow" && (
+            <div
+              className="px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-[11px]"
+              style={{
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span>
+                Worktree가 생성되면 좌측{" "}
+                <strong style={{ color: "var(--text-primary)" }}>
+                  Step 1 · 계획(Plan)
+                </strong>{" "}
+                화면이 바로 열립니다. 목표 입력 → 계획 승인 → 구현 → 리뷰 → PR까지
+                단계별 1클릭 스킵이 가능합니다.
+              </span>
+              {project.build_policy === "ci_only" && (
+                <span
+                  className="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                  style={{
+                    background: "var(--card-bg)",
+                    border: "1px solid var(--card-border)",
+                    color: "var(--warn-fg)",
+                  }}
+                >
+                  CI 의존
+                </span>
+              )}
             </div>
           )}
 
@@ -500,21 +603,23 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
                 </button>
               </div>
 
-              <div>
-                <label
-                  className="block mb-1.5 font-semibold"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  First Task (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={initialPrompt}
-                  onChange={(e) => setInitialPrompt(e.target.value)}
-                  placeholder="Leave blank to open interactive CLI immediately..."
-                  className="jjdr-input w-full px-3.5 py-2.5 rounded-2xl resize-none"
-                />
-              </div>
+              {worktreeMode === "quick" && (
+                <div>
+                  <label
+                    className="block mb-1.5 font-semibold"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    First Task (optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={initialPrompt}
+                    onChange={(e) => setInitialPrompt(e.target.value)}
+                    placeholder="Leave blank to open interactive CLI immediately..."
+                    className="jjdr-input w-full px-3.5 py-2.5 rounded-2xl resize-none"
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -539,7 +644,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
             disabled={!branchName.trim()}
             className="jjdr-primary-btn px-4 py-1.5 rounded-full text-xs font-semibold disabled:opacity-40 cursor-pointer"
           >
-            Create & Launch
+            {worktreeMode === "flow" ? "Flow Worktree 생성" : "Create & Launch"}
           </button>
         </div>
       </form>

@@ -1,6 +1,8 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
+import { tryAutoOpenZenFlowCard } from "../../utils/flowWorkspace";
 import {
   cardKeyForSession,
   getWorktreeLiveSessions,
@@ -34,6 +36,7 @@ import {
 import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
 import { readStoredDispatchViewMode, writeStoredDispatchViewMode, type ZenDispatchViewMode } from "../../utils/zenDispatchCosmos";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
+import { extractLiveActivityDigest } from "../../utils/liveDigest";
 import {
   assignDistinctWorkerPersonas,
   getWorkerPersona,
@@ -299,7 +302,13 @@ export const ZenModeView = React.memo(function ZenModeView() {
       addedLines: s.worktree?.added_lines,
       deletedLines: s.worktree?.deleted_lines,
       isMerged: s.worktree?.is_merged,
-      summary: s.terminal.status?.msg || s.previewLines.slice(-1)[0] || "",
+      summary:
+        (s.liveDigest !== undefined
+          ? s.liveDigest
+          : extractLiveActivityDigest(
+              s.previewLines,
+              s.terminal.status?.msg
+            )) || "",
     });
   }, []);
 
@@ -337,6 +346,10 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
   const activeCard = selection.activeCard;
   const activeKey = activeCard ? cardKeyForSession(activeCard) : null;
+  const activeCardNormWt = activeCard ? normalizePath(activeCard.worktreePath) : "";
+  const activeCardFlow = useFlowStore((s) =>
+    activeCardNormWt ? s.flowsByWorktree[activeCardNormWt] ?? null : null
+  );
 
   const triggerFloat = useCallback((text: string, color: string) => {
     setFloatNotice({ id: Date.now(), text, color });
@@ -463,6 +476,13 @@ export const ZenModeView = React.memo(function ZenModeView() {
       onPrimaryAction: invokePrimaryAction,
     });
 
+  // Auto-open Alt+W Flow Workspace when a Flow worktree reaches a Zen Inbox decision gate
+  useEffect(() => {
+    if (isNonInboxTab || exitingCard || animatingRef.current) return;
+    if (!activeCard || !activeKey || !activeCardFlow) return;
+    tryAutoOpenZenFlowCard(activeCard, activeKey, activeCardFlow);
+  }, [isNonInboxTab, exitingCard, activeCard, activeKey, activeCardFlow]);
+
   // Auto-attach right terminal pane to the active Zen Hero Card;
   // automatically close right pane whenever All Clear briefing is shown (unless user explicitly clicked to peek a running card).
   useEffect(() => {
@@ -479,7 +499,9 @@ export const ZenModeView = React.memo(function ZenModeView() {
         setSelectedAddress(activeCard.address);
         if (activeCard.terminal.state === "live") {
           setAttachedAddress(activeCard.address);
-          requestTerminalFocus();
+          if (!useUiStore.getState().docTerminalSplitMode) {
+            requestTerminalFocus();
+          }
         }
       }
     } else if (!exitingCard) {

@@ -1,0 +1,27 @@
+JJDR v0.9.0 — 6-Stage Flow (Plan -> Build -> Self-Review -> PR -> Code Review -> Cleanup) Verification Report
+Date: 2026-12-25
+Version: 0.9.0 (package.json; tauri.conf.json reads ../package.json)
+
+[Scope Verified]
+1. Stage 4 (PR) bug fix & PR creation isolation:
+   - Fixed premature "PR 피드백을 반영하고 있습니다" copy during Stage 4 PR creation via FlowPrWorkingMode.
+   - Stage 4 strictly handles 1-click gh pr create (+ Draft toggle / optional 03-pr-draft.md), with zero reviewer assignment UI.
+   - Auto-transitions Pr(Done) -> CodeReview(Active) upon 0-API PR URL detection, displaying "PR #N 생성을 마무리하고 있습니다" (finishing_create) if AI is still finishing its response.
+2. Stage 5 (Code Review) long-term iterative workspace:
+   - FlowReviewTracker (Rust + FE): round / request / feedback / fix counters, idempotent event dedup, 50-event FIFO cap.
+   - FlowCodeReviewWorkspace: age pill, ETag sync, unrequested new commit warning, FlowPrReviewPanel + FlowQuickReviewerBanner, expandable 3-item timeline, explicitDocPreview-gated 04-pr-log.md viewer, 1-click advance to Cleanup.
+3. Stage 6 (Cleanup) customizable finishing hub:
+   - FlowCleanupWorkspace & Rust cleanup.rs: main-repo <repo>/docs/pr-archive/<PR-N_slug>/ bundle export with 0-AI README.md (canonicalize escape guard, whitelist, 1 MiB cap), JJDR permanent archive (no duplicate snapshot on worktree teardown), 3-way local cleanup (delete_worktree / close_flow_only / keep_all), clipboard completion summary, optional AI 05-summary.md retrospective.
+4. Full legacy compatibility:
+   - Serde aliases (pr_fix -> code_review, merge -> cleanup) + normalize_legacy_stage_map for 5-stage (pr with pr_number) JSON & archive metadata.
+5. Non-Flow legacy worktree isolation:
+   - CreateWorktreeModal defaults to "quick" (flow_enabled: false); all Flow chips/banners/Alt+W/useFlowSync are O(1) 0-cost for non-Flow worktrees.
+
+[Automated Verification Results]
+- npm run check:map:    PASS (504 mapped entries, docs/app_map/flow.md 61 lines / 17.6 KB)
+- npm run check:perf:   PASS (6 files / 50 tests — Zero-Blur, <= 900 lines ceiling, strictDirs O(1) selectors)
+- npm run check:flow:   PASS (FE 6 files / 43 tests + Rust flow:: 23 tests)
+- npm run check:review: PASS (FE 18 files / 107 tests + Rust 178 tests)
+- npm run test:         PASS (97 files / 540 tests)
+- npm run build:        PASS (tsc && vite build)
+- cargo test:           PASS (394 passed, 0 failed, 0 compiler warnings)

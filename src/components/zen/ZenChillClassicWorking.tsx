@@ -24,7 +24,8 @@ import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { formatElapsed } from "../../utils/format";
 import { normalizePrNumber } from "../../utils/missionDetector";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
-import { extractLiveActivityDigest } from "../../utils/quickReply";
+import { extractLiveActivityDetail } from "../../utils/liveDigest";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import {
   getCanonicalWorktreeBranch,
   shouldShowWorktreePrPrefix,
@@ -34,6 +35,7 @@ import {
   resolveWorktreeOutgoingReviewStatus,
 } from "../../utils/worktreeReviewStatus";
 import { WorkerMonsterAvatar } from "./WorkerMonsterAvatar";
+import { FlowStageChip } from "../flow/FlowStageChip";
 
 interface ZenChillClassicWorkingProps {
   buckets: ChillWorkingBuckets;
@@ -121,11 +123,18 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
       ]
     : null;
 
+  const fallbackActivity =
+    s.liveDigest !== undefined
+      ? null
+      : extractLiveActivityDetail(s.previewLines, s.terminal.status?.msg);
   const digest =
-    (s.liveDigest !== undefined
+    s.liveDigest !== undefined
       ? s.liveDigest
-      : extractLiveActivityDigest(s.previewLines, s.terminal.status?.msg)) ||
-    "Working...";
+      : fallbackActivity?.digest ?? null;
+  const digestStage =
+    s.liveDigest !== undefined
+      ? s.liveDigestStage ?? null
+      : fallbackActivity?.stage ?? null;
 
   const primaryTitle = autoReviewJob
     ? autoReviewJob.pr_title || branchText
@@ -269,6 +278,17 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
           >
             {primaryTitle}
           </span>
+          {!autoReviewJob && s.projectId && (
+            <FlowStageChip
+              projectId={s.projectId}
+              projectName={s.projectName}
+              worktreePath={s.worktreePath}
+              branch={getCanonicalWorktreeBranch(s)}
+              sessionAddress={s.address}
+              showFullLabel
+              returnToZenInbox
+            />
+          )}
           {autoReviewJob && (
             <span
               className="font-mono-code text-[11.5px] shrink-0"
@@ -372,8 +392,16 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
         className="flex items-center justify-between gap-2 pl-[32px] mt-0.5 text-[11.5px]"
         style={{ color: "var(--text-muted)" }}
       >
-        <span className="truncate">
-          {s.projectName} · {s.agentLabel} · {digest}
+        <span className="inline-flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
+          <span className="shrink-0">
+            {s.projectName} · {s.agentLabel} ·
+          </span>
+          <LiveDigestLine
+            digest={digest}
+            stage={digestStage}
+            fallbackText="Working..."
+            className="min-w-0 flex-1"
+          />
         </span>
         <Terminal
           className="w-3 h-3 shrink-0 opacity-35 group-hover:opacity-85 transition-opacity"

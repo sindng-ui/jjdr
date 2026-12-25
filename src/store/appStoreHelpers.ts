@@ -419,13 +419,19 @@ export function applyPreviewDeltaToComputed(
     const sameLines =
       s.previewLines.length === delta.previewLines.length &&
       s.previewLines.every((line, idx) => line === delta.previewLines[idx]);
-    if (sameLines && s.liveDigest === delta.liveDigest) {
+    const nextStage =
+      delta.liveDigestStage !== undefined
+        ? delta.liveDigestStage
+        : s.liveDigestStage;
+    const sameStage = (s.liveDigestStage ?? null) === (nextStage ?? null);
+    if (sameLines && s.liveDigest === delta.liveDigest && sameStage) {
       continue;
     }
     updatedByAddr.set(s.address, {
       ...s,
       previewLines: delta.previewLines,
       liveDigest: delta.liveDigest,
+      liveDigestStage: nextStage,
     });
   }
 

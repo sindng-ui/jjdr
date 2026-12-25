@@ -11,6 +11,7 @@ import {
 } from "../utils/zenDispatchCosmos";
 import { getWorkerPersona } from "../utils/workerPersona";
 import { recordZenRecapEvent } from "../utils/zenRecap";
+import { extractLiveActivityDigest } from "../utils/liveDigest";
 import { playZenDeploySfx, playZenStampSfx } from "../utils/zenSound";
 import type { CosmosDispatchTrailEvent } from "../components/zen/ZenDispatchCosmosStage";
 
@@ -161,9 +162,14 @@ export function useZenDispatchCelebration({
         deletedLines: worker.worktree.deleted_lines,
         isMerged: worker.worktree.is_merged,
         summary:
-          worker.aiSession?.terminal.status?.msg ||
-          worker.aiSession?.previewLines.slice(-1)[0] ||
-          "",
+          (worker.aiSession
+            ? worker.aiSession.liveDigest !== undefined
+              ? worker.aiSession.liveDigest
+              : extractLiveActivityDigest(
+                  worker.aiSession.previewLines,
+                  worker.aiSession.terminal.status?.msg
+                )
+            : null) || "",
       });
 
       scheduleTimeout(() => {

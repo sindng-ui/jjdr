@@ -27,6 +27,10 @@ pub struct CreateWorktreeInput {
     pub autonomous: Option<bool>,
     #[serde(default)]
     pub request_id: Option<String>,
+    #[serde(default)]
+    pub flow_enabled: bool,
+    #[serde(default)]
+    pub flow_goal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,11 +169,77 @@ pub async fn create_worktree_and_launch(
     }
     let bootstrap = run_bootstrap(&proj.repo_path, &wt_path, &proj.bootstrap).await;
 
+    let mut effective_initial_prompt = input.initial_prompt;
+    let trimmed_goal = input
+        .flow_goal
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+
+    if input.flow_enabled || trimmed_goal.is_some() {
+        let repo_p = std::path::PathBuf::from(&proj.repo_path);
+        let wt_p = std::path::PathBuf::from(&wt_path);
+        let pid = proj.id.clone();
+        let br = input.branch_name.clone();
+        let goal_opt = trimmed_goal.clone();
+        let p_ctx = trimmed_goal.map(|g| crate::flow::prompts::PromptContext {
+            goal: g,
+            branch: br.clone(),
+            default_branch: proj.default_branch.clone(),
+            build_policy: proj.build_policy.clone(),
+            verify_command: proj.verify_command.clone(),
+            flow_context_docs: proj.flow_context_docs.clone(),
+            plan_skill: proj.flow_plan_skill.clone(),
+            review_skill: proj.flow_review_skill.clone(),
+            preset: crate::flow::FlowPresetId::Full,
+            feedback: None,
+            is_draft_pr: false,
+        });
+        let wt_p_log = wt_path.clone();
+        let init_res = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+            crate::flow::storage::with_worktree_lock(&wt_p, || {
+                let goal_str = goal_opt.as_deref().unwrap_or("");
+                let _ = crate::flow::storage::init_flow(&repo_p, &wt_p, &pid, &br, goal_str)?;
+                if let Some(ctx) = p_ctx {
+                    let full_prompt = crate::flow::prompts::build_stage_prompt(
+                        crate::flow::prompts::FlowPromptKind::Plan,
+                        &ctx,
+                    );
+                    let _ = crate::flow::storage::save_flow_doc(
+                        &wt_p,
+                        crate::flow::FLOW_PROMPT_FILE,
+                        &full_prompt,
+                    )?;
+                    return Ok(true);
+                }
+                Ok(false)
+            })
+        })
+        .await;
+        match init_res {
+            Ok(Ok(true)) => {
+                effective_initial_prompt =
+                    Some(crate::flow::prompts::build_short_dispatch_instruction("plan"));
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(err)) => {
+                eprintln!("[jjdr][flow] init_flow failed for {}: {}", wt_p_log, err);
+            }
+            Err(join_err) => {
+                eprintln!(
+                    "[jjdr][flow] init_flow task join failed for {}: {}",
+                    wt_p_log, join_err
+                );
+            }
+        }
+    }
+
     let mut terminal_address = None;
     if let Some(raw_argv) = input.launch_argv.filter(|a| !a.is_empty()) {
         emit_create_progress(&app, req_id, &proj.id, "launching_ai");
         let autonomous = input.autonomous.unwrap_or(true);
-        let argv = normalize_agent_argv(raw_argv, input.initial_prompt, autonomous);
+        let argv = normalize_agent_argv(raw_argv, effective_initial_prompt, autonomous);
 
         let agent_name = argv[0].clone();
         let raw_name = input
@@ -275,7 +345,9 @@ pub async fn teardown_worktree(
     let hub = state.hub.clone();
     let file_index = state.file_index.clone();
     let symbol_index = state.symbol_index.clone();
+    let local_dir = state.store.local_dir().clone();
     let project_id = input.project_id.clone();
+    let project_name = proj.name.clone();
     let repo_path = proj.repo_path.clone();
     let default_branch = proj.default_branch.clone();
     let worktree_path = input.worktree_path.clone();
@@ -326,6 +398,26 @@ pub async fn teardown_worktree(
             hub.sync_terminals_now(&herdr).await;
             // Give Windows processes (Node.js / Gemini CLI / ConPTY) a brief beat to release CWD handles
             tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+
+        // Best-effort snapshot of `.jjdr-flow/` into permanent archive before directory removal
+        {
+            let ld = local_dir.clone();
+            let pid = project_id.clone();
+            let pname = project_name.clone();
+            let wt = std::path::PathBuf::from(&worktree_path);
+            let br = branch_name.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = crate::flow::storage::archive_flow_if_exists(
+                    &ld,
+                    &pid,
+                    &pname,
+                    &wt,
+                    br.as_deref(),
+                    None,
+                );
+            })
+            .await;
         }
 
         let res = remove_worktree(
@@ -407,15 +499,16 @@ pub async fn teardown_worktrees_batch(
         return Ok(());
     }
     let projects = state.store.list_projects().await;
-    let proj_by_id: HashMap<String, (String, String)> = projects
+    let proj_by_id: HashMap<String, (String, String, String)> = projects
         .into_iter()
-        .map(|p| (p.id, (p.repo_path, p.default_branch)))
+        .map(|p| (p.id, (p.repo_path, p.default_branch, p.name)))
         .collect();
 
     let herdr = state.herdr.clone();
     let hub = state.hub.clone();
     let file_index = state.file_index.clone();
     let symbol_index = state.symbol_index.clone();
+    let local_dir = state.store.local_dir().clone();
 
     tokio::spawn(async move {
         // 1. Kill all terminals across all selected worktrees in parallel once
@@ -447,9 +540,10 @@ pub async fn teardown_worktrees_batch(
             let proj_meta = proj_by_id.get(&project_id).cloned();
             let file_index_c = file_index.clone();
             let symbol_index_c = symbol_index.clone();
+            let local_dir_c = local_dir.clone();
             join_set.spawn(async move {
                 let mut results: Vec<WorktreeBatchTeardownItemResult> = Vec::new();
-                let Some((repo_path, default_branch)) = proj_meta else {
+                let Some((repo_path, default_branch, project_name)) = proj_meta else {
                     for it in proj_items {
                         results.push(WorktreeBatchTeardownItemResult {
                             project_id: project_id.clone(),
@@ -475,6 +569,25 @@ pub async fn teardown_worktrees_batch(
                             error: Some("Cannot delete ROOT repository worktree".to_string()),
                         });
                         continue;
+                    }
+                    // Archive `.jjdr-flow/` before deleting worktree
+                    {
+                        let ld = local_dir_c.clone();
+                        let pid = project_id.clone();
+                        let pname = project_name.clone();
+                        let wt = std::path::PathBuf::from(&it.worktree_path);
+                        let br = it.branch_name.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = crate::flow::storage::archive_flow_if_exists(
+                                &ld,
+                                &pid,
+                                &pname,
+                                &wt,
+                                br.as_deref(),
+                                None,
+                            );
+                        })
+                        .await;
                     }
                     let res = remove_worktree(
                         &repo_path,

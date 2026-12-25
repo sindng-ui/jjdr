@@ -7,6 +7,7 @@ import type { EffectiveMission } from "./missionDetector";
 import { isPermissionApprovalPending } from "../workers/dashboardLogic";
 import { isAutoReviewWorktreePath } from "./radarAutoReview";
 import { resolveWorktreeDisplay } from "./worktreeDisplay";
+import { isNoiseActivityLine, pickCleanPreviewTail } from "./liveDigest";
 
 export type ZenHeroTone =
   | "approval"
@@ -42,17 +43,8 @@ export interface ZenHeroBriefing {
   diffFiles: number;
 }
 
-const DECORATIVE_SEPARATOR_RE = /^[\s─━═\-_*•·.=~│┃]+$/;
-
 function pickCleanTailLines(lines: string[], maxLines = 3): string {
-  const cleaned: string[] = [];
-  for (let i = lines.length - 1; i >= 0 && cleaned.length < maxLines; i--) {
-    const trimmed = lines[i].trim();
-    if (!trimmed || DECORATIVE_SEPARATOR_RE.test(trimmed)) continue;
-    cleaned.push(trimmed);
-  }
-  cleaned.reverse();
-  return cleaned.join("\n");
+  return pickCleanPreviewTail(lines, maxLines).join("\n");
 }
 
 function resolveStateLabel(
@@ -183,12 +175,14 @@ export function buildZenHeroBriefing({
   }
   const subline = subParts.length > 0 ? subParts.join(" · ") : null;
 
-  // Priority: explicit status.msg -> Worker pre-computed liveDigest (!== undefined) -> clean tail lines -> fallback
-  const statusMsg = terminal.status?.msg?.trim() || "";
+  // Priority: explicit non-noise status.msg -> Worker pre-computed liveDigest (!== undefined) -> clean tail lines -> fallback
+  const rawStatusMsg = terminal.status?.msg?.trim() || "";
+  const statusMsg =
+    rawStatusMsg && !isNoiseActivityLine(rawStatusMsg) ? rawStatusMsg : "";
   let summaryText = statusMsg;
   if (!summaryText && session.liveDigest !== undefined) {
     const workerDigest = session.liveDigest ? session.liveDigest.trim() : "";
-    if (workerDigest) {
+    if (workerDigest && !isNoiseActivityLine(workerDigest)) {
       summaryText = workerDigest;
     }
   }
