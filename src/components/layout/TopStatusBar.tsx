@@ -24,7 +24,10 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
-import { shouldShowUpdatePopup } from "../../utils/updatePolicy";
+import {
+  isPrereleaseVersion,
+  shouldShowUpdatePopup,
+} from "../../utils/updatePolicy";
 import { BrandMascotIcon } from "../shared/StartupSplash";
 import {
   listAllWorktrees,
@@ -124,8 +127,10 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
   const setWorkspaceSearchOpen = useUiStore((s) => s.setWorkspaceSearchOpen);
   const openShortcutGuide = useUiStore((s) => s.openShortcutGuide);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const appVersion = useUiStore((s) => s.appVersion);
   const updateInfo = useUiStore((s) => s.updateInfo);
   const openUpdateModal = useUiStore((s) => s.openUpdateModal);
+  const isBetaBuild = isPrereleaseVersion(appVersion);
   const uiZoomFactor = useUiStore((s) => s.uiZoomFactor);
   const setUiZoomFactor = useUiStore((s) => s.setUiZoomFactor);
   const showToast = useUiStore((s) => s.showToast);
@@ -278,6 +283,18 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           >
             jjdr
           </span>
+          {isBetaBuild && (
+            <span
+              className="text-[9px] font-mono-code font-bold uppercase px-1.5 py-0.2 rounded-full shrink-0"
+              style={{
+                background: "var(--action-soft)",
+                color: "var(--action-fg)",
+              }}
+              title={`베타 테스트 빌드 실행 중 (v${appVersion ?? ""})`}
+            >
+              BETA
+            </span>
+          )}
           <div className="flex items-center gap-1.5 text-[11px] font-mono-code tabular-nums">
             {(companionCounts?.needsYou ?? 0) > 0 && (
               <span style={{ color: "var(--action-fg)" }}>
@@ -379,6 +396,18 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           >
             jjdr
           </span>
+          {isBetaBuild && (
+            <span
+              className="text-[9.5px] font-mono-code font-bold uppercase tracking-wide px-1.5 py-0.2 rounded-full shrink-0"
+              style={{
+                background: "var(--action-soft)",
+                color: "var(--action-fg)",
+              }}
+              title={`베타 테스트 빌드 실행 중 (v${appVersion ?? ""})`}
+            >
+              BETA
+            </span>
+          )}
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0"
             style={{
@@ -543,15 +572,26 @@ export const TopStatusBar = React.memo(function TopStatusBar() {
           <button
             type="button"
             onClick={() => openUpdateModal(updateInfo)}
-            title={`새 버전 v${updateInfo.latest_version} 업데이트 보기`}
+            title={
+              updateInfo.is_prerelease
+                ? `새 베타 버전 v${updateInfo.latest_version} 업데이트 보기`
+                : `새 버전 v${updateInfo.latest_version} 업데이트 보기`
+            }
             className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[10.5px] font-mono-code font-semibold transition-opacity hover:opacity-90 cursor-pointer shrink-0 mr-1"
             style={{
-              background: "var(--accent-soft)",
-              color: "var(--accent)",
+              background: updateInfo.is_prerelease
+                ? "var(--action-soft)"
+                : "var(--accent-soft)",
+              color: updateInfo.is_prerelease
+                ? "var(--action-fg)"
+                : "var(--accent)",
             }}
           >
             <DownloadCloud className="w-3.5 h-3.5" />
             <span>v{updateInfo.latest_version}</span>
+            {updateInfo.is_prerelease && (
+              <span className="text-[9px] font-bold uppercase">BETA</span>
+            )}
           </button>
         )}
 

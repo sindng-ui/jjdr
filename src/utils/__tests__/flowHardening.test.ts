@@ -321,10 +321,12 @@ describe("Flow Development Mode hardening & regression suite", () => {
 
   it("F-INV-03 & F-INV-14 static contracts: luxury minimal UI, handoff latch, and build copy branch", () => {
     const workingHero = readRepoFile("src/components/flow/FlowWorkingHero.tsx");
+    const stageViewReg = readRepoFile("src/components/flow/stageViewRegistry.ts");
     expect(workingHero).not.toMatch(/MonsterAvatar|workerPersona|jjdr-run-spinner|LIVE TELEMETRY/);
     // Stage 4 (pr) must strictly remain PR creation / draft — never feedback copy
     expect(workingHero).toContain("prWorkingMode?: FlowPrWorkingMode");
-    expect(workingHero).toContain("finishing_create");
+    expect(workingHero).toContain("resolveWorkingHeroCopy");
+    expect(stageViewReg).toContain("finishing_create");
 
     const gateActionBar = readRepoFile("src/components/flow/FlowGateActionBar.tsx");
     expect(gateActionBar).not.toContain("jjdr-run-spinner");
@@ -332,13 +334,15 @@ describe("Flow Development Mode hardening & regression suite", () => {
 
     const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
     expect(leftShell).toContain("useFlowDispatchHandoff");
+    expect(leftShell).toContain("useFlowStageDocSync");
     expect(leftShell).toContain("resolveFlowPaneMode");
     expect(leftShell).toContain("isFlowStageInterrupted");
     expect(leftShell).toContain("FlowCodeReviewWorkspace");
     expect(leftShell).toContain("FlowCleanupWorkspace");
 
     const decisionCard = readRepoFile("src/components/flow/FlowDecisionHeroCard.tsx");
-    expect(decisionCard).toContain('flow.stages.build?.status === "awaiting_approval"');
+    expect(decisionCard).toContain("resolveDecisionHeroCopy");
+    expect(stageViewReg).toContain('flow.stages.build?.status === "awaiting_approval"');
     // Stage 4 decision card must NOT mount reviewer assignment / PR review panel
     expect(decisionCard).not.toContain("FlowPrReviewPanel");
 
@@ -521,8 +525,9 @@ describe("Flow Development Mode hardening & regression suite", () => {
       /e\.key === "Enter" &&\s*ui\.viewMode === "zen" &&\s*!ui\.docTerminalSplitMode &&\s*!hasBlockingModalOpen\(ui\) &&\s*!inInput/
     );
     const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
+    const docSyncHook = readRepoFile("src/hooks/useFlowStageDocSync.ts");
     expect(leftShell).toContain("terminalBelongsToWorktree(attached, normWt)");
-    expect(leftShell).toContain("invalidateFlowDocSync()");
+    expect(docSyncHook).toContain("invalidateFlowDocSync()");
 
     // 4. Static contracts: Ctrl+Shift+D / Ctrl+Shift+R always exit Alt+W and useFlowSync cleans up Flow workspace on docSplit exit
     expect(shortcuts).toContain("ui.docTerminalSplitMode ||");

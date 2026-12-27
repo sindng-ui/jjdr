@@ -40,11 +40,11 @@
 - **연관 핵심 파일**: `src/components/shared/HerdrHealthBanner.tsx`, `src-tauri/src/herdr/client.rs`, `src-tauri/src/commands/system.rs` (`get_herdr_health`, `reconnect_herdr`)
 - **성능·UX 불변식**: 백그라운드 AI 세션은 `outlive_parent: true`로 생존하며 재연결 시 `labels`/`cwd`로 무손실 복원.
 
-### `S0-3` 자동/수동 앱 업데이트 (`UpdateModal`)
-- **진입 트리거**: 부팅 완료 2.5초 후 자동 체크(`useUpdateChecker`) 또는 Settings 수동 체크(`runManualUpdateCheck`)
-- **핵심 흐름**: 3단 조회(`latest.json` CDN → 웹 리다이렉트 → GitHub API + Windows PAC 폴백)로 새 버전 감지 시 `UpdateModal`(`z-[80]`) 표시. `[업데이트 설치]` 클릭 시 스트리밍 다운로드 진행률(`jjdr:update-progress`) 표시 후 NSIS `/P /R` 패시브 업그레이드 및 자동 재실행. `[이 버전 건너뛰기]`로 `skipped_update_version` 저장.
-- **연관 핵심 파일**: `src/hooks/useUpdateChecker.ts`, `src/components/modals/UpdateModal.tsx`, `src-tauri/src/update/{github,web_fallback,installer,win_http,semver}.rs`, `src-tauri/src/commands/update.rs`
-- **성능·UX 불변식**: `useUpdateChecker`는 명령형 `subscribe`로 `AppSyncControllers` 0-rerender 유지. `UpdateModal` 오픈 중 전역 단축키 전면 차단.
+### `S0-3` 자동/수동 앱 업데이트 · 베타 테스트 채널 & 정식 복귀 (`UpdateModal`)
+- **진입 트리거**: 부팅 완료 2.5초 후 자동 체크(`useUpdateChecker`), Settings 채널 전환(`setUpdateChannelPreference`), 수동 체크(`runManualUpdateCheck`), 또는 베타 실행 중 정식 복귀(`runStableRollbackCheck`)
+- **핵심 흐름**: `Stable` 채널은 `latest.json` CDN → 웹 리다이렉트 → GitHub API 순으로 정식 릴리즈만 조회. `Beta` 채널은 `beta-channel/beta.json` CDN(API 폴백 포함, 비-SemVer 포인터 제외)과 `latest.json`을 `tokio::join!`으로 병렬 조회해 더 높은 SemVer를 선택하므로 정식 버전 승격 시 자동으로 정식 전환. 베타 빌드 실행 중에는 헤더(`TopStatusBar`/`ReviewOnlyTopBar`)·설정·모달에 `BETA` 배지가 표시되며, 설정에서 1클릭 `[최신 정식 버전으로 복귀]` 설치 시 업데이트 채널도 자동으로 `Stable`로 전환(무한 재알림 방지). 설치 시 진행률(`jjdr:update-progress`) 표시 후 NSIS `/P /R` 패시브 업그레이드 및 자동 재실행.
+- **연관 핵심 파일**: `src/hooks/useUpdateChecker.ts`, `src/components/modals/UpdateModal.tsx`, `src/components/modals/UpdateSettingsSection.tsx`, `src-tauri/src/update/{github,web_fallback,installer,win_http,semver}.rs`, `src-tauri/src/commands/update.rs`
+- **성능·UX 불변식**: `useUpdateChecker`는 명령형 `subscribe`로 `AppSyncControllers` 0-rerender 유지, `appVersion`은 `useUiStore`에 1회 캐싱(중복 IPC 0). `UpdateModal` 오픈 중 전역 단축키 전면 차단. Zero-Blur 유지.
 
 ---
 

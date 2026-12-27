@@ -22,6 +22,7 @@ import {
   getFlowStageDocFile,
   getFlowStageRecord,
 } from "../../utils/flowMachine";
+import { getStageNumberCode } from "../../utils/flowRegistry";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import { selectWorktreeAuthoredReview } from "../../utils/worktreeReviewStatus";
 import type { FlowReviewEventKind, FlowStageId, FlowState } from "../../types/flow";
@@ -249,7 +250,7 @@ export const FlowCodeReviewWorkspace = React.memo(
                   className="font-mono-code text-[10.5px] font-bold tracking-[0.14em] uppercase truncate"
                   style={{ color: palette.fg }}
                 >
-                  STAGE 05 · {copy.badge}
+                  {getStageNumberCode(flow, "code_review", copy.badge)}
                 </span>
                 <span
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono-code font-semibold shrink-0"

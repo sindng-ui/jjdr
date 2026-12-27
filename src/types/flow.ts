@@ -19,6 +19,30 @@ export type FlowPresetId = "full" | "hotfix" | "refactor_docs";
 
 export type BuildPolicy = "local" | "ci_only";
 
+export type FlowStageKind =
+  | "doc_gate"
+  | "action_gate"
+  | "external_action"
+  | "workspace";
+
+export type FlowDocRole =
+  | "gate"
+  | "optional_draft"
+  | "append_log"
+  | "summary"
+  | "none";
+
+export type FlowStageNote = "creating_pr" | "drafting_pr";
+
+export const FLOW_STAGE_NOTE_CREATING_PR: FlowStageNote = "creating_pr";
+export const FLOW_STAGE_NOTE_DRAFTING_PR: FlowStageNote = "drafting_pr";
+
+export interface FlowStageDocInspection {
+  needsFix: boolean;
+  badge?: string;
+  warningCount?: number;
+}
+
 export type FlowPromptKind =
   | "plan"
   | "plan_revise"
@@ -83,6 +107,7 @@ export interface FlowState {
   branch: string;
   goal: string;
   preset?: FlowPresetId;
+  pipeline?: FlowStageId[] | null;
   current_stage: FlowStageId;
   stages: Record<FlowStageId, FlowStageRecord>;
   waiting_for_answer: boolean;
@@ -127,6 +152,7 @@ export interface FlowArchiveSummary {
   goal: string;
   pr_number?: number | null;
   pr_url?: string | null;
+  pipeline?: FlowStageId[] | null;
   created_ms: number;
   archived_ms: number;
   archive_dir: string;

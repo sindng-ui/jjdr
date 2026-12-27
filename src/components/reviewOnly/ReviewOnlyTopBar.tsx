@@ -33,6 +33,7 @@ import {
   TEAM_REVIEW_ROLE_META,
 } from "../../utils/teamSettings";
 import { writeSavedReviewOnlyAlwaysOnTop } from "../../utils/reviewOnlyLayout";
+import { isPrereleaseVersion } from "../../utils/updatePolicy";
 import { TeamReviewRoleControl } from "../team/TeamReviewRoleControl";
 
 /**
@@ -44,6 +45,8 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
   const teamSettings = useAppStore((s) => s.settings.team);
   const teamSnapshot = useAppStore((s) => s.teamSnapshot);
   const healthConnected = useAppStore((s) => s.health.connected);
+  const appVersion = useUiStore((s) => s.appVersion);
+  const isBetaBuild = isPrereleaseVersion(appVersion);
   const alwaysOnTop = useUiStore((s) => s.alwaysOnTop);
   const setAlwaysOnTop = useUiStore((s) => s.setAlwaysOnTop);
   const autoApproveEnabled = useUiStore((s) => s.autoApproveEnabled);
@@ -251,6 +254,18 @@ export const ReviewOnlyTopBar = React.memo(function ReviewOnlyTopBar() {
         >
           jjdr
         </span>
+        {isBetaBuild && (
+          <span
+            className="text-[9px] font-mono-code font-bold uppercase px-1.5 py-0.2 rounded-full shrink-0"
+            style={{
+              background: "var(--action-soft)",
+              color: "var(--action-fg)",
+            }}
+            title={`베타 테스트 빌드 실행 중 (v${appVersion ?? ""})`}
+          >
+            BETA
+          </span>
+        )}
         <span
           className="text-[9.5px] font-bold px-1.5 py-0.2 rounded-full shrink-0"
           style={{

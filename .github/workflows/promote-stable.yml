@@ -1,0 +1,83 @@
+name: Promote Beta to Stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: "Branch containing the verified Beta code (merges into main if 'beta')"
+        required: true
+        type: choice
+        default: "main"
+        options:
+          - main
+          - beta
+      target_version:
+        description: "Optional stable version override (e.g. 0.9.1). Leave blank to strip -beta.N automatically."
+        required: false
+        type: string
+        default: ""
+      release_notes:
+        description: "Optional highlight notes to prepend to What's New"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  promote-version:
+    runs-on: ubuntu-latest
+    outputs:
+      promoted_version: ${{ steps.bump.outputs.version }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Configure Git Identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge beta into main (when source_branch == beta)
+        if: inputs.source_branch == 'beta'
+        run: |
+          git fetch origin beta
+          git merge --no-ff origin/beta -m "chore(release): merge beta into main for stable promotion"
+
+      - name: Promote package.json to Stable SemVer
+        id: bump
+        env:
+          TARGET_VERSION: ${{ inputs.target_version }}
+        run: |
+          if [ -n "$TARGET_VERSION" ]; then
+            node scripts/bump-version.mjs promote "--version=${TARGET_VERSION}"
+          else
+            node scripts/bump-version.mjs promote
+          fi
+          NEW_VER=$(node -p "require('./package.json').version")
+          echo "version=${NEW_VER}" >> "$GITHUB_OUTPUT"
+          echo "Promoted version: ${NEW_VER}"
+
+      - name: Commit & Push Stable Version to main
+        run: |
+          NEW_VER="${{ steps.bump.outputs.version }}"
+          git add package.json
+          git commit -m "chore(release): promote to v${NEW_VER}"
+          git push origin main
+
+  release-stable:
+    needs: promote-version
+    uses: ./.github/workflows/release.yml
+    with:
+      release_notes: ${{ inputs.release_notes }}
+      force_release: true
+      checkout_ref: main

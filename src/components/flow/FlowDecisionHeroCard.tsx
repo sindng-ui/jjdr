@@ -13,12 +13,18 @@ import {
   RotateCcw,
   SkipForward,
 } from "lucide-react";
-import type { FlowStageId, FlowState } from "../../types/flow";
+import {
+  FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowStageId,
+  type FlowState,
+} from "../../types/flow";
 import {
   FLOW_STAGE_META,
   getFlowStageDocFile,
   type FlowGateActionModel,
 } from "../../utils/flowMachine";
+import { getFlowStageDescriptor } from "../../utils/flowRegistry";
+import { resolveDecisionHeroCopy } from "./stageViewRegistry";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { useUiStore } from "../../store/useUiStore";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
@@ -79,135 +85,6 @@ const TONE_MAP: Record<"ready" | "action" | "accent", HeroTonePalette> = {
     border: "var(--accent-border)",
   },
 };
-
-function resolveHeroCopy(
-  flow: FlowState,
-  stage: FlowStageId,
-  isViewingCurrentStage: boolean
-): {
-  code: string;
-  tone: "ready" | "action" | "accent";
-  headline: string;
-  subtitle: string;
-  primarySubtext: string;
-} {
-  if (!isViewingCurrentStage) {
-    return {
-      code: FLOW_STAGE_META[stage].label,
-      tone: "accent",
-      headline: `${FLOW_STAGE_META[stage].label} 단계 기록`,
-      subtitle: "작성된 문서가 없는 단계입니다. 현재 활성 단계로 돌아가 이어서 진행하세요.",
-      primarySubtext: "현재 진행 중인 단계로 이동합니다.",
-    };
-  }
-
-  switch (stage) {
-    case "plan":
-      return {
-        code: flow.waiting_for_answer ? "STAGE 01 · WAITING" : "STAGE 01 · PLAN",
-        tone: "action",
-        headline: flow.waiting_for_answer
-          ? "AI가 확인을 기다리고 있습니다"
-          : "계획서 작성 준비가 되었습니다",
-        subtitle: flow.waiting_for_answer
-          ? "우측 터미널에서 답변하거나 계획서 작성을 다시 요청하세요."
-          : "우측 AI에게 01-plan.md 계획서 작성을 다시 요청할 수 있습니다.",
-        primarySubtext: "01-plan.md 작성 지시를 AI에게 전달합니다.",
-      };
-
-    case "build": {
-      const buildFinished =
-        flow.stages.build?.status === "awaiting_approval" ||
-        flow.stages.build?.status === "done";
-      const buildPrimarySubtext =
-        flow.preset === "hotfix"
-          ? "변경사항을 커밋·푸시하고 GitHub PR을 바로 생성합니다."
-          : "계획서와 변경 Diff를 대조해 02-self-review.md를 작성합니다.";
-      if (!buildFinished) {
-        return {
-          code: "STAGE 02 · BUILD",
-          tone: "accent",
-          headline: "구현을 진행할 준비가 되었습니다",
-          subtitle:
-            flow.preset === "hotfix"
-              ? "우측 AI 터미널에서 핫픽스를 진행하세요. 완료되면 바로 PR을 생성할 수 있습니다."
-              : "우측 AI 터미널에서 작업을 진행하세요. 완료되면 자체 리뷰나 PR 생성으로 넘어갈 수 있습니다.",
-          primarySubtext: buildPrimarySubtext,
-        };
-      }
-      return {
-        code: "STAGE 02 · READY",
-        tone: "ready",
-        headline: "구현이 완료되었습니다",
-        subtitle:
-          flow.preset === "hotfix"
-            ? "핫픽스 구현이 완료되었습니다. 바로 GitHub PR을 생성하거나 초안을 먼저 작성하세요."
-            : "자체 리뷰로 Diff를 점검하거나, 리뷰를 생략하고 바로 PR을 생성할 수 있습니다.",
-        primarySubtext: buildPrimarySubtext,
-      };
-    }
-
-    case "self_review":
-      return {
-        code: "STAGE 03 · SELF-REVIEW",
-        tone: "accent",
-        headline: "자체 리뷰 문서를 찾지 못했습니다",
-        subtitle:
-          "문서를 다시 확인하거나, 리뷰를 생략하고 바로 PR 생성으로 이동할 수 있습니다.",
-        primarySubtext: "변경사항을 커밋·푸시하고 GitHub PR을 바로 생성합니다.",
-      };
-
-    case "pr": {
-      if (flow.pr_number != null) {
-        return {
-          code: `STAGE 04 · PR #${flow.pr_number}`,
-          tone: "ready",
-          headline: `PR #${flow.pr_number} 생성이 완료되었습니다`,
-          subtitle:
-            "PR 생성이 완료되었습니다. 코드리뷰 단계로 이동해 리뷰어를 지정하고 리뷰 라운드를 관리하세요.",
-          primarySubtext: "5단계 코드리뷰 워크스페이스로 이동합니다.",
-        };
-      }
-      if (flow.stages.pr?.note === "creating_pr") {
-        return {
-          code: "STAGE 04 · PULL REQUEST",
-          tone: "accent",
-          headline: "PR 생성 결과를 확인해 주세요",
-          subtitle:
-            "우측 터미널에서 PR이 생성되었다면 곧 자동으로 코드리뷰 단계로 이어집니다. 실패했다면 다시 생성하거나 초안을 먼저 작성하세요.",
-          primarySubtext: "변경사항을 커밋·푸시하고 GitHub PR을 생성합니다.",
-        };
-      }
-      return {
-        code: "STAGE 04 · PULL REQUEST",
-        tone: "accent",
-        headline: "PR을 생성할 준비가 되었습니다",
-        subtitle:
-          "1클릭으로 커밋·푸시 및 GitHub PR을 바로 생성하거나, 초안(03-pr-draft.md)을 먼저 작성해 검토할 수 있습니다.",
-        primarySubtext: "변경사항을 커밋·푸시하고 GitHub PR을 바로 생성합니다.",
-      };
-    }
-
-    case "code_review":
-      return {
-        code: flow.pr_number ? `STAGE 05 · PR #${flow.pr_number}` : "STAGE 05 · CODE REVIEW",
-        tone: "accent",
-        headline: "코드 리뷰 단계입니다",
-        subtitle: "코드리뷰 워크스페이스에서 리뷰어 지정 및 피드백 라운드를 관리하세요.",
-        primarySubtext: "정리 단계로 이동합니다.",
-      };
-
-    case "cleanup":
-      return {
-        code: flow.pr_number ? `STAGE 06 · PR #${flow.pr_number}` : "STAGE 06 · CLEANUP",
-        tone: "ready",
-        headline: "작업 마무리를 진행하세요",
-        subtitle:
-          "PR 단위 산출물 폴더 저장, 영구 아카이브, Worktree 정리를 선택해 마무리할 수 있습니다.",
-        primarySubtext: "정리 워크스페이스를 진행합니다.",
-      };
-  }
-}
 
 interface SecondaryRowAction {
   key: string;
@@ -304,13 +181,15 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     draftPr,
   ]);
 
-  const copy = resolveHeroCopy(flow, viewingStage, isViewingCurrentStage);
+  const viewingDesc = getFlowStageDescriptor(viewingStage);
+  const copy = resolveDecisionHeroCopy(flow, viewingStage, isViewingCurrentStage);
   const palette = TONE_MAP[copy.tone];
   const docFile = getFlowStageDocFile(viewingStage, flow);
   const showDocCheckBtn =
     Boolean(docFile) &&
-    (viewingStage !== "pr" ||
-      (flow.pr_number == null && flow.stages.pr?.note === "drafting_pr"));
+    (viewingDesc.docRole !== "optional_draft" ||
+      (flow.pr_number == null &&
+        flow.stages[viewingStage]?.note === FLOW_STAGE_NOTE_DRAFTING_PR));
   const showInterruptedResume =
     Boolean(isInterrupted && isViewingCurrentStage && onResumeInterrupted);
   const resumeSpec = showInterruptedResume
@@ -360,7 +239,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
         onClick: onRunLocalVerify,
       });
     }
-    if (viewingStage === "build" && hasApprovedPlanRef) {
+    if (viewingDesc.capabilities.canPeekApprovedPlan && hasApprovedPlanRef) {
       secondaryRows.push({
         key: "peek_plan",
         label: "승인된 계획서 보기 (01-plan.md)",
@@ -430,7 +309,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {viewingStage === "build" && model.isCiOnly && (
+              {viewingDesc.capabilities.supportsLocalVerify && model.isCiOnly && (
                 <span
                   className="font-mono-code text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded-md"
                   style={{

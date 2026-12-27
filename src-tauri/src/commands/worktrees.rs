@@ -195,6 +195,7 @@ pub async fn create_worktree_and_launch(
             preset: crate::flow::FlowPresetId::Full,
             feedback: None,
             is_draft_pr: false,
+            ..Default::default()
         });
         let wt_p_log = wt_path.clone();
         let init_res = tokio::task::spawn_blocking(move || -> Result<bool, String> {

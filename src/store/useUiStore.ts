@@ -157,6 +157,7 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
   standaloneShellModalMode: null,
   dismissedAuthoredReviewIds: readDismissedAuthoredIds(),
   reviewCommentAlerts: [],
+  appVersion: null,
   updateInfo: null,
   updateModalOpen: false,
   updateModalBusy: false,
@@ -648,6 +649,7 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
       return { reviewCommentAlerts: next };
     }),
   clearReviewCommentAlerts: () => set({ reviewCommentAlerts: [] }),
+  setAppVersion: (appVersion) => set({ appVersion }),
   setUpdateInfo: (updateInfo) => set({ updateInfo }),
   setUpdateModalOpen: (updateModalOpen) =>
     set((s) => {

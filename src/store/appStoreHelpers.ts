@@ -42,6 +42,7 @@ import {
   normalizeRadarDensity,
 } from "../utils/themes";
 import { normalizeShellFavorites } from "../utils/shellFavorites";
+import { normalizeUpdateChannel } from "../utils/updatePolicy";
 import { normalizePath } from "../workers/dashboardLogic";
 
 export function capRecordEntries<T>(
@@ -347,6 +348,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bg_overlay_duration_secs: DEFAULT_BG_OVERLAY_DURATION_SECS,
   prompt_presets: DEFAULT_PROMPT_PRESETS,
   skipped_update_version: null,
+  update_channel: "stable",
   terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
   terminal_attach_history_lines: DEFAULT_ATTACH_HISTORY_LINES,
   bg_power_save_enabled: true,
@@ -394,6 +396,7 @@ export function normalizeAppSettings(
       settings?.bg_overlay_duration_secs
     ),
     prompt_presets: normalizePromptPresets(settings?.prompt_presets),
+    update_channel: normalizeUpdateChannel(settings?.update_channel),
     shell_favorites: normalizeShellFavorites(settings?.shell_favorites),
     ...normalizePerformanceSettings(settings),
     team: normalizeTeamSettings(settings?.team),

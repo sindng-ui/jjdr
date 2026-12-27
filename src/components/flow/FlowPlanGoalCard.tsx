@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { ArrowRight, Play, SkipForward } from "lucide-react";
 import type { FlowPresetId } from "../../types/flow";
-import { FLOW_PRESET_META, FLOW_PRESET_ORDER } from "../../utils/flowMachine";
+import {
+  FLOW_PRESET_META,
+  FLOW_PRESET_ORDER,
+  getFlowStageDocFile,
+} from "../../utils/flowMachine";
+import { getStageNumberCode } from "../../utils/flowRegistry";
 
 interface FlowPlanGoalCardProps {
   worktreePath?: string;
@@ -11,6 +16,7 @@ interface FlowPlanGoalCardProps {
   isEditingExisting: boolean;
   isCiOnly: boolean;
   busy: boolean;
+  skipNextLabel?: string;
   onStartPlan: (goal: string, preset: FlowPresetId) => void;
   onSkipToBuild: () => void;
   onCancelEdit?: () => void;
@@ -28,6 +34,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
   isEditingExisting,
   isCiOnly,
   busy,
+  skipNextLabel = "구현",
   onStartPlan,
   onSkipToBuild,
   onCancelEdit,
@@ -98,7 +105,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
                 className="font-mono-code text-[10.5px] font-bold tracking-[0.14em] uppercase"
                 style={{ color: "var(--accent)" }}
               >
-                STAGE 01 · PLAN
+                {getStageNumberCode(null, "plan")}
               </span>
             </div>
 
@@ -141,7 +148,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
                 className="font-mono-code font-semibold"
                 style={{ color: "var(--text-primary)" }}
               >
-                01-plan.md
+                {getFlowStageDocFile("plan") ?? "01-plan.md"}
               </code>{" "}
               계획서를 먼저 작성합니다.
             </p>
@@ -280,10 +287,10 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
                 onClick={onSkipToBuild}
                 className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline disabled:opacity-40"
                 style={{ color: "var(--text-muted)" }}
-                title="계획 단계를 건너뛰고 바로 구현 단계로 이동"
+                title={`계획 단계를 건너뛰고 바로 ${skipNextLabel} 단계로 이동`}
               >
                 <SkipForward className="w-3 h-3" />
-                <span>계획 스킵 → 바로 구현</span>
+                <span>계획 스킵 → 바로 {skipNextLabel}</span>
               </button>
             )}
           </div>

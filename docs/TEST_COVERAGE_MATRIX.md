@@ -2,14 +2,14 @@
 
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
-> **자동 검증 스위트 현황 (기준일 2026-12-25)**:
-> - `npm run test` (Vitest): **97 files / 540 passed** (`flowMachine.test.ts` 5건 · `flowViewState.test.ts` 10건 · `flowWorkspace.test.ts` 9건 · `flowCleanupSummary.test.ts` 3건 · `useFlowStore.test.ts` 3건 · `flowHardening.test.ts` 13건 · `modalGuard.test.ts` 5건 · `liveDigest.test.ts` 13건 · `dashboardIncremental.test.ts` 7건 · `zenHeroBriefing.test.ts` 9건 · `worktreeDisplay.test.ts` 7건 · `reconcileDashboard.test.ts` 3건 · `teamReviews.test.ts` 17건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 14건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
-> - `npm run check:flow` (Flow 회귀 가드레일): **FE 6 files / 43 passed + Rust `flow::` 23 passed**
+> **자동 검증 스위트 현황 (기준일 2026-12-27)**:
+> - `npm run test` (Vitest): **99 files / 552 passed** (`updatePolicy.test.ts` 9건 · `releaseScripts.test.ts` 4건 · `flowRegistry.test.ts` 5건 · `flowMachine.test.ts` 5건 · `flowViewState.test.ts` 10건 · `flowWorkspace.test.ts` 9건 · `flowCleanupSummary.test.ts` 3건 · `useFlowStore.test.ts` 3건 · `flowHardening.test.ts` 13건 · `modalGuard.test.ts` 5건 · `liveDigest.test.ts` 13건 · `dashboardIncremental.test.ts` 7건 · `zenHeroBriefing.test.ts` 9건 · `worktreeDisplay.test.ts` 7건 · `reconcileDashboard.test.ts` 3건 · `teamReviews.test.ts` 17건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 10건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 14건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
+> - `npm run check:flow` (Flow 회귀 가드레일): **FE 7 files / 48 passed + Rust `flow::` 28 passed**
 > - `npm run check:perf` (성능 계약 가드레일): **6 files / 50 passed**
 > - `npm run check:review` (리뷰 회귀 가드레일): **FE 18 files / 107 passed + Rust 178 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (504 entries)
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (516 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **394 passed** (`flow::` 23건 포함 — 6단계 `Plan→Build→Self-Review→PR→Code Review→Cleanup` · `FlowReviewTracker` 라운드/중복방지/50건 FIFO · `cleanup.rs` PR 단위 `docs/pr-archive/` 번들+0-AI `README.md`·symlink-safe `.jjdr-flow/` 삭제 · 32-stripe worktree 락·NTFS 안전 `write_atomic`·UTF-8 `append_pr_log` 유계 tail 절삭·비-UTF-8 `info/exclude` 보존·구 6단계 `pr_fix`/`merge` 및 5단계 `pr` 무손실 정규화, `herdr::protocol::tests` 10건, `git::worktree_recovery::tests` 5건, `store::projects::tests`, `team::*` 178건 포함)
+> - `cargo test` (Rust 백엔드): **407 passed** (`update::` 22건·`store::projects` 7건·`flow::` 28건 포함 — Stable/Beta 병렬 `max(beta, stable)` 조회·비-SemVer 필터·정식 롤백·Capability 기반 `registry.rs`·동적 `pipeline` `machine.rs`·`archive.rs`·6단계 `Plan→Build→Self-Review→PR→Code Review→Cleanup` · `FlowReviewTracker` 라운드/중복방지/50건 FIFO · `cleanup.rs` PR 단위 `docs/pr-archive/` 번들+0-AI `README.md`·symlink-safe `.jjdr-flow/` 삭제 · 32-stripe worktree 락·NTFS 안전 `write_atomic`·UTF-8 `append_pr_log` 유계 tail 절삭·비-UTF-8 `info/exclude` 보존·구 6단계 `pr_fix`/`merge` 및 5단계 `pr` 무손실 정규화, `herdr::protocol::tests` 10건, `git::worktree_recovery::tests` 5건, `team::*` 178건 포함)
 
 ---
 
@@ -19,7 +19,7 @@
 | :---: | :--- | :--- | :--- | :--- | :---: | :--- |
 | `S0-1` | 엔트리 분기 & 부팅 스플래시 | `useAppStore.test.ts`, `useUiStore.test.ts` | `store::*` | `performanceContracts.test.ts` | **Partial** | `?overlay=1` 분기, 첫 모달 lazy 청크 지연 |
 | `S0-2` | `herdr-core` 장애 배너 & 재연결 | `useAppStore.test.ts` | `herdr::*` | — | **Partial** | `hc` 강제 종료 후 `[Reconnect]` 복구 |
-| `S0-3` | 자동/수동 앱 업데이트 | `updatePolicy.test.ts` | `update::{github,web_fallback,installer,win_http,semver}::tests` | — | **Full** | `npm run test:update-mock` 로컬 E2E |
+| `S0-3` | 자동/수동 앱 업데이트 · 베타 채널 & 정식 복귀 | `updatePolicy.test.ts`, `releaseScripts.test.ts` | `update::{github,web_fallback,installer,win_http,semver}::tests`, `store::projects::tests` | — | **Full** | `npm run test:update-mock` (`--prerelease`) 로컬 E2E |
 | `S1-1` | 프레임리스 상단바 & Status Capsule | `themes.test.ts`, `uiZoom.test.ts` | — | `performanceContracts.test.ts` | **Partial** | 멀티모니터 최대화 클램핑 (`F11`) |
 | `S1-2` | 퇴근 자동승인 모드 토글 | — | `herdr::auto_approve` | — | **Partial** | 재실행 후 `auto_approve.json` 복원 |
 | `S1-3` | 좌측 레일 & 전역 단축키 & 성능 HUD | `shortcutActions.test.ts`, `useUiStore.test.ts`, `perfMetrics.test.ts`, `modalGuard.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Alt+W` 중 `Ctrl+1..4`/`Ctrl+Shift+D`/`R`/`Ctrl+M`/레일 클릭 자동 해제 + `Ctrl+Shift+Alt+P` HUD 2초 통계 갱신 |
@@ -91,8 +91,9 @@
 
 ## Development Flow (`S10-1` ~ `S10-4`) 자동 테스트 커버리지 (`npm run check:flow`)
 
-- **마스터 불변식 & 자동 가드레일**: [FLOW_DEVELOPMENT_MODE_SPEC.md](FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](../important/flow_guardrails.md) (`F-INV-01`~`F-INV-16`)
-- **Frontend Vitest (`npm run check:flow` — 6 files / 43 passed + `modalGuard.test.ts`)**:
+- **마스터 불변식 & 자동 가드레일**: [FLOW_DEVELOPMENT_MODE_SPEC.md](FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](../important/flow_guardrails.md) (`F-INV-01`~`F-INV-17`)
+- **Frontend Vitest (`npm run check:flow` — 7 files / 48 passed + `modalGuard.test.ts`)**:
+  - `src/utils/flowRegistry.test.ts` — Rust `flow/registry.rs` ↔ TS `flowRegistry.ts` 1:1 계약(단계 순서·문서명·`docRole`·`supportsWaitingForAnswer`·`passiveMergeEligible`·`hotfix` 스킵 목록), 동적 `pipeline` 순서/번호(`getStageNumberCode`)/전이(`getNextActiveStage`/`getSkipTargetStage`)/번들 후보, `inspectFlowStageDoc`, `stageViewRegistry`(`F-INV-03` Build·Stage 4/5), Capability 기반 `shouldCheckFlowStageDoc` 검증
   - `src/utils/flowMachine.test.ts` — 질문 대기 vs 결재 대기·`PR 생성 중`/`PR 초안 중`/`PR #N · R2`/`정리 대기` 칩 요약 판별, `ci_only`(대소문자/공백 무시) 로컬 검증 버튼 숨김, 6단계 `pr`(PR 생성 전용 + `advance_to_code_review`) · `code_review`(`complete_code_review → cleanup`) · `cleanup`, Self-Review 마지막 `Verdict: CLEAN`/`NEEDS_FIX` 판정 및 부정 문장 비오탐 차단, 목표→브랜치명 안전 폴백
   - `src/utils/flowViewState.test.ts` — 6단계 전환 `dispatchPending` 낙관적 핸드오프(중간 상태 깜빡임 0), `loading_doc`, Build 계획서 잠깐 보기, Stage 5(`code_review`)/Stage 6(`cleanup`) `explicitDocPreview` 워크스페이스 보호
   - `src/utils/flowWorkspace.test.ts` — 신규 `address` 즉시 부착, `Trust Folder` 감지(명시적 보안 경고·산문 비오탐 차단), 빈 경로 가드, `withFlowPaneDispatchGuard` 중첩/예외 해제, Zen Inbox 자동 `Alt+W` 오픈/루프 차단/복귀, `cleanupFlowWorkspaceOnDocSplitExit` 뷰 전환 이탈 시 Zen Inbox 자동 재오픈 억제 및 Flow 정리, 일반 `Alt+W` `activeFlowWorkspace` 자동 시딩
@@ -101,7 +102,8 @@
   - `src/utils/__tests__/flowHardening.test.ts` — 유계 PR URL 마지막 매치·오버플로우 거부, `isEligibleForPassiveFlowMerge` 미커밋·비양수 PR 차단(`pr`/`code_review`/`cleanup`), `Hotfix`/`RefactorDocs` 프리셋 게이트, 중단된 `active` Flow 감지/복구(`code_review`/`cleanup` 장기 체류 오탐 차단), `code_review → cleanup` 구 피드백 스냅백 방지, `peekPlanDuringBuild`+`docSyncResolved` 로딩 루프 방지, `handleDocSplitEscape` 4단 우선순위, Teardown `cleanupUiForRemovedWorktrees` 비활성 Flow 일괄 제거+Zen 복귀, `zenAutoOpenedStamps(200)` 상한, Stage 4 `FlowDecisionHeroCard` `FlowPrReviewPanel` 비포함·Stage 5/6 워크스페이스·`FlowWorkingHero` `finishing_create` 정적 계약 & 문서 상호 링크 계약
   - `src/utils/modalGuard.test.ts` — `useFlowStore` `flowArchiveModalOpen`/`promoteFlowTarget` 모달 차단 계약
   - `src/utils/performanceContracts.test.ts` — `src/components/flow`·`src/hooks`(`useFlowPaneActions.ts` 포함) `strictDirs` O(1) 구독 격리 · Zero-Blur · 900줄 상한 · `.jjdr-flow-beam` 절전 자동 검증
-- **Backend Rust (`cargo test -- flow::` — 23 passed)**:
+- **Backend Rust (`cargo test -- flow::` — 28 passed)**:
+  - `flow::registry_tests` — `FLOW_STAGE_SPECS` ↔ `ALLOWED_FLOW_DOC_FILES` 정합성, 커스텀 `FlowState.pipeline` 전이/스킵 및 `pipeline` 누락 레거시 JSON 호환, `apply_prompt_dispatch`/`apply_manual_doc_save`(`OptionalDraft` 비게이트 가드 포함)/`mark_cleanup_done` 순수 전이, 커스텀 `pipeline` `sync_pr_and_merge`, `PromptContext::resolve_stage_skill`(`stage_skills` 우선 + 레거시 폴백) 검증
   - `flow::regression_tests` — 6단계 초기화·전이·`skip_to_stage` 완료 보존·`sync_pr_and_merge`(`creating_pr` 비게이트 가드·PR 감지 시 `Pr(Done)→CodeReview(Active)`·`all_approved` Stage 5 유지·머지 시 `CodeReview(Done)→Cleanup(AwaitingApproval)`+`Merged` 이벤트)·구 6단계(`pr_fix`/`merge`) 및 5단계(`pr`+`pr_number`) JSON/아카이브 무손실 6단계 정규화·`FlowReviewTracker` 라운드/ID 중복 차단/50건 FIFO 상한·`cleanup.rs` PR 단위 `<repo>/docs/pr-archive/` 번들 내보내기+0-AI `README.md`+경로 탈출/프롬프트 파일 차단+symlink-safe `.jjdr-flow/` 삭제·0-커밋/미커밋 `is_merged` 오탐 차단·`apply_stage_doc_check` 3초 부팅 유예 & 1.5초 NTFS mtime 관용 & 빠른 재수정 stale mtime 차단·`FlowPresetId` 하위 호환 & Hotfix/RefactorDocs 프롬프트·`mark_current_revise` & 후진 스킵 메타 보존·1 MiB/경로 탈출(`escapes archive root`)/`prompt-latest.md` export 차단·한글 멀티바이트 UTF-8 `append_pr_log` 1MiB 안전 절삭·비-UTF-8 `info/exclude` 바이트 보존·`prune_flow_archives` FIFO 상한
   - `flow::storage::tests` — 실제 `git init` + `git worktree add` `.git/info/exclude` `git status --porcelain` 무오염 검증, `docs/` 내보내기, 영구 아카이브 스냅샷·조회·보안 화이트리스트 검증
   - `flow::prompts::tests` — `ci_only` 로컬 전체 빌드 금지 가드레일, `flow_context_docs`, 프로젝트/레포 Plan·Self-Review 스킬 자동 주입 검증

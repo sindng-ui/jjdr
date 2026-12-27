@@ -4,7 +4,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use crate::update::github::{
-    build_http_client, check_latest_release, resolve_current_version, UpdateCheckResult,
+    build_http_client, check_latest_release, check_stable_rollback_release,
+    resolve_current_version, UpdateChannel, UpdateCheckResult,
 };
 use crate::update::installer::{
     download_asset_to_dir, is_dry_run_enabled, launch_installer, DownloadOutcome,
@@ -42,10 +43,21 @@ pub fn get_app_version(app: AppHandle) -> String {
 }
 
 #[tauri::command]
-pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
+pub async fn check_for_update(
+    app: AppHandle,
+    channel: Option<String>,
+) -> Result<UpdateCheckResult, String> {
+    let current = resolve_current_version(&app.package_info().version.to_string());
+    let parsed_channel = UpdateChannel::parse_lossy(channel.as_deref());
+    let client = shared_check_client()?;
+    check_latest_release(client, &current, parsed_channel).await
+}
+
+#[tauri::command]
+pub async fn check_stable_rollback(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let current = resolve_current_version(&app.package_info().version.to_string());
     let client = shared_check_client()?;
-    check_latest_release(client, &current).await
+    check_stable_rollback_release(client, &current).await
 }
 
 #[tauri::command]

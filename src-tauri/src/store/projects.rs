@@ -133,6 +133,8 @@ pub struct AppSettings {
     pub prompt_presets: Vec<PromptPreset>,
     #[serde(default)]
     pub skipped_update_version: Option<String>,
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
     #[serde(default)]
     pub symbol_index_enabled: bool,
     #[serde(default = "default_terminal_scrollback_lines")]
@@ -168,6 +170,9 @@ pub fn normalize_settings_performance(settings: &mut AppSettings) {
     if settings.app_mode != "review_only" {
         settings.app_mode = default_app_mode();
     }
+    if settings.update_channel != "beta" {
+        settings.update_channel = default_update_channel();
+    }
     if settings.terminal_scrollback_lines == 0 {
         settings.terminal_scrollback_lines = DEFAULT_TERMINAL_SCROLLBACK_LINES;
     } else {
@@ -189,6 +194,9 @@ fn default_theme() -> String {
 }
 fn default_app_mode() -> String {
     "full".to_string()
+}
+fn default_update_channel() -> String {
+    "stable".to_string()
 }
 fn default_radar_density() -> String {
     "balanced".to_string()
@@ -249,6 +257,7 @@ impl Default for AppSettings {
             bg_overlay_duration_secs: default_bg_overlay_duration_secs(),
             prompt_presets: default_prompt_presets(),
             skipped_update_version: None,
+            update_channel: default_update_channel(),
             symbol_index_enabled: false,
             terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
             terminal_attach_history_lines: DEFAULT_TERMINAL_ATTACH_HISTORY_LINES,
@@ -710,6 +719,22 @@ mod tests {
             serde_json::from_str(r#"{"app_mode":"unknown_mode"}"#).unwrap();
         normalize_settings_performance(&mut invalid);
         assert_eq!(invalid.app_mode, "full");
+    }
+
+    #[test]
+    fn normalizes_update_channel_with_legacy_fallback() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"theme":"aurora"}"#).unwrap();
+        assert_eq!(legacy.update_channel, "stable");
+
+        let mut beta: AppSettings =
+            serde_json::from_str(r#"{"update_channel":"beta"}"#).unwrap();
+        normalize_settings_performance(&mut beta);
+        assert_eq!(beta.update_channel, "beta");
+
+        let mut invalid: AppSettings =
+            serde_json::from_str(r#"{"update_channel":"nightly"}"#).unwrap();
+        normalize_settings_performance(&mut invalid);
+        assert_eq!(invalid.update_channel, "stable");
     }
 
     #[test]

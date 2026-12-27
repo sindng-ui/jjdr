@@ -72,9 +72,66 @@ npm run tauri:dev
 
 ## 4. 실제 GitHub 릴리즈 대상 실전 테스트
 
-이미 GitHub에 `v0.3.0` 등 릴리즈가 올라가 있다면 Mock 서버 없이 현재 버전만 낮춰서 실제 GitHub API 응답을 검증할 수 있습니다:
+이미 GitHub에 `v0.9.0` 등 릴리즈가 올라가 있다면 Mock 서버 없이 현재 버전만 낮춰서 실제 GitHub API/CDN 응답을 검증할 수 있습니다:
 ```powershell
 $env:JJDR_CURRENT_VERSION_OVERRIDE="0.0.1"
+$env:JJDR_UPDATE_DRY_RUN="1"
+npm run tauri:dev
+```
+
+---
+
+## 5. 베타 테스트 & 정식 버전 승격 운영 가이드 (집 → 회사 → 정식)
+
+### 1) 집 PC에서 베타 배포 (`main` 또는 `beta` 브랜치 모두 지원)
+```bash
+# 패치 베타 범프 (0.9.0 -> 0.9.1-beta.1, 이후 0.9.1-beta.1 -> 0.9.1-beta.2)
+npm run version:beta
+# (마이너 베타가 필요하면: npm run version:beta -- --minor)
+
+git add package.json
+git commit -m "chore(release): v0.9.1-beta.1"
+git push
+```
+- GitHub Actions(`release.yml`)가 `-beta.N`을 자동 감지해 테스트 통과 후 **Prerelease (`prerelease: true`)** + NSIS(`.exe`) 전용 빌드 + `beta-channel/beta.json` CDN 피드를 갱신합니다.
+- 정식 채널 사용자는 `/releases/latest`만 조회하므로 베타 배포의 영향을 전혀 받지 않습니다.
+- 안전장치: `beta` 브랜치에서 정식 버전(하이픈 없는 버전)을 배포하려 하면 CI가 자동 차단합니다.
+
+### 2) 회사 PC에서 베타 수신 & 테스트 (및 비상 복귀)
+1. **Settings → Bridges & Updates → 업데이트 채널**을 **`Beta (베타)`** 로 전환합니다.
+2. 즉시 `beta-channel/beta.json`과 `latest.json`을 병렬 조회해 베타 업데이트 모달(`BETA` 배지)이 뜹니다.
+3. 설치 후 앱 헤더(`jjdr BETA`)와 설정에서 현재 베타 빌드 실행 상태를 한눈에 확인할 수 있습니다.
+4. **비상 탈출(롤백)**: 회사에서 치명적 문제가 발생하면 Settings → **`최신 정식 버전으로 복귀`** 버튼으로 1클릭 정식 재설치가 가능합니다.
+
+### 3) 테스트 완료 후 정식 버전 전환 (2가지 중 선택)
+- **방법 A — 회사에서 GitHub 웹 1클릭 승격 (추천)**:
+  1. GitHub 저장소 → **Actions** → **`Promote Beta to Stable`** → **Run workflow**
+  2. `source_branch`(`main` 또는 `beta`) 선택 후 실행 (`target_version` 비워두면 `-beta.N` 자동 제거)
+  3. 필요 시 `beta → main` 머지 + 버전 승격 커밋/푸시 + `release.yml` 자동 실행(직전 **정식 태그**부터의 누적 릴리즈 노트 자동 합산 + `latest.json` 배포)까지 한 번에 완료!
+- **방법 B — 집 PC 로컬 1명령**:
+  ```bash
+  npm run version:promote
+  git add package.json
+  git commit -m "chore(release): promote to v0.9.1"
+  git push origin main
+  ```
+- 정식 `v0.9.1`이 배포되면 회사 PC가 `Beta` 채널에 있더라도 `0.9.1 > 0.9.1-beta.2`이므로 **자동으로 정식 `v0.9.1` 업데이트가 팝업**됩니다.
+
+### 4) 로컬 Mock 서버로 베타 & 롤백 E2E 사전 검증
+```bash
+# 터미널 1: 베타 + 정식 피드 동시 제공
+node scripts/mock-update-server.mjs --version=9.9.9-beta.1 --prerelease --stable-version=0.9.0
+```
+```powershell
+# 터미널 2 (Beta 채널 업데이트 테스트)
+$env:JJDR_UPDATE_FEED_URL="http://127.0.0.1:18420/latest"
+$env:JJDR_UPDATE_BETA_FEED_URL="http://127.0.0.1:18420/beta"
+$env:JJDR_UPDATE_DRY_RUN="1"
+npm run tauri:dev
+
+# 터미널 2 (Beta 실행 중 정식 롤백 테스트)
+$env:JJDR_CURRENT_VERSION_OVERRIDE="9.9.9-beta.1"
+$env:JJDR_UPDATE_FEED_URL="http://127.0.0.1:18420/latest"
 $env:JJDR_UPDATE_DRY_RUN="1"
 npm run tauri:dev
 ```

@@ -363,6 +363,8 @@ export interface AutoApproveStatus {
   scope?: AutoApproveScope;
 }
 
+export type UpdateChannel = "stable" | "beta";
+
 export interface AppSettings {
   theme: ThemeId;
   app_mode?: AppMode;
@@ -377,6 +379,7 @@ export interface AppSettings {
   bg_overlay_duration_secs?: number;
   prompt_presets?: PromptPreset[];
   skipped_update_version?: string | null;
+  update_channel?: UpdateChannel;
   symbol_index_enabled?: boolean;
   terminal_scrollback_lines?: number;
   terminal_attach_history_lines?: number;
@@ -397,6 +400,9 @@ export interface UpdateCheckResult {
   asset_name?: string | null;
   asset_download_url?: string | null;
   asset_size_bytes?: number | null;
+  is_prerelease?: boolean;
+  channel?: UpdateChannel;
+  is_rollback?: boolean;
 }
 
 export interface UpdateProgressEvent {

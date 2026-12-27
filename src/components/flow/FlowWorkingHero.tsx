@@ -4,51 +4,19 @@ import { useAppStore } from "../../store/useAppStore";
 import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
 import { formatElapsed } from "../../utils/format";
 import { normalizePath } from "../../workers/dashboardLogic";
-import type { FlowStageId, FlowState } from "../../types/flow";
+import {
+  FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowStageId,
+  type FlowState,
+} from "../../types/flow";
 import { getFlowStageDocFile, getFlowStageRecord } from "../../utils/flowMachine";
+import { getFlowStageDescriptor } from "../../utils/flowRegistry";
+import {
+  resolveWorkingHeroCopy,
+  type FlowPrWorkingMode,
+} from "./stageViewRegistry";
 
-export type FlowPrWorkingMode =
-  | "creating"
-  | "drafting"
-  | "finishing_create"
-  | "feedback"
-  | "general";
-
-const STAGE_WORKING_COPY: Record<
-  FlowStageId,
-  { code: string; headline: string; subtitle: string }
-> = {
-  plan: {
-    code: "STAGE 01 · PLAN",
-    headline: "계획서를 작성하고 있습니다",
-    subtitle: "완료되면 결재 화면이 자동으로 열립니다.",
-  },
-  build: {
-    code: "STAGE 02 · BUILD",
-    headline: "구현을 진행하고 있습니다",
-    subtitle: "작업이 완료되면 다음 선택지가 자동으로 열립니다.",
-  },
-  self_review: {
-    code: "STAGE 03 · SELF-REVIEW",
-    headline: "자체 리뷰를 진행하고 있습니다",
-    subtitle: "리포트 작성이 끝나면 검토 화면이 자동으로 열립니다.",
-  },
-  pr: {
-    code: "STAGE 04 · CREATING PR",
-    headline: "PR을 생성하고 있습니다",
-    subtitle: "커밋·푸시 및 GitHub PR 생성이 완료되면 코드리뷰 단계로 이어집니다.",
-  },
-  code_review: {
-    code: "STAGE 05 · CODE REVIEW",
-    headline: "코드 리뷰 작업을 진행하고 있습니다",
-    subtitle: "우측 AI 작업이 끝나면 코드리뷰 화면으로 이어집니다.",
-  },
-  cleanup: {
-    code: "STAGE 06 · CLEANUP",
-    headline: "PR 회고 요약을 작성하고 있습니다",
-    subtitle: "05-summary.md 작성이 끝나면 정리 화면에서 확인·저장할 수 있습니다.",
-  },
-};
+export type { FlowPrWorkingMode };
 
 interface FlowWorkingHeroProps {
   flow: FlowState;
@@ -124,59 +92,16 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
     Math.max(termStatusMs, stageRec.started_ms ?? 0) || flow.updated_ms || nowMs;
   const elapsedMs = Math.max(0, nowMs - startedMs);
 
-  const copy =
-    stage === "pr"
-      ? stageRec.note === "drafting_pr" || prWorkingMode === "drafting"
-        ? {
-            code: "STAGE 04 · PR DRAFT",
-            headline: "PR 초안을 작성하고 있습니다",
-            subtitle: "03-pr-draft.md 작성이 끝나면 검토 및 발행 화면이 자동으로 열립니다.",
-          }
-        : flow.pr_number != null
-        ? {
-            code: `STAGE 04 · PR #${flow.pr_number}`,
-            headline: `PR #${flow.pr_number} 생성을 마무리하고 있습니다`,
-            subtitle: "GitHub PR이 생성되었습니다. 곧 코드리뷰 단계로 이어집니다.",
-          }
-        : STAGE_WORKING_COPY.pr
-      : stage === "code_review"
-      ? prWorkingMode === "finishing_create"
-        ? {
-            code: flow.pr_number
-              ? `STAGE 05 · PR #${flow.pr_number}`
-              : "STAGE 05 · CODE REVIEW",
-            headline: flow.pr_number
-              ? `PR #${flow.pr_number} 생성을 마무리하고 있습니다`
-              : "PR 생성을 마무리하고 있습니다",
-            subtitle:
-              "GitHub PR이 생성되었습니다. AI 마무리 응답이 끝나면 코드리뷰 화면이 열립니다.",
-          }
-        : prWorkingMode === "feedback"
-        ? {
-            code: flow.pr_number
-              ? `STAGE 05 · PR #${flow.pr_number} · FEEDBACK`
-              : "STAGE 05 · FEEDBACK",
-            headline: flow.pr_number
-              ? `PR #${flow.pr_number} 피드백을 반영하고 있습니다`
-              : "PR 피드백을 반영하고 있습니다",
-            subtitle: "수정이 끝나면 재리뷰 요청 또는 정리 단계로 진행할 수 있습니다.",
-          }
-        : {
-            code: flow.pr_number
-              ? `STAGE 05 · PR #${flow.pr_number} · REVIEW`
-              : "STAGE 05 · CODE REVIEW",
-            headline: flow.pr_number
-              ? `PR #${flow.pr_number} 작업을 진행하고 있습니다`
-              : "코드 리뷰 작업을 진행하고 있습니다",
-            subtitle: "우측 AI 작업이 끝나면 코드리뷰 화면으로 이어집니다.",
-          }
-      : STAGE_WORKING_COPY[stage];
+  const desc = getFlowStageDescriptor(stage);
+  const copy = resolveWorkingHeroCopy(flow, stage, prWorkingMode);
   const docFile = getFlowStageDocFile(stage, flow);
   const showDocCheckBtn =
     Boolean(docFile) &&
-    stage !== "code_review" &&
-    stage !== "cleanup" &&
-    !(stage === "pr" && stageRec.note !== "drafting_pr");
+    !desc.capabilities.usesDedicatedWorkspace &&
+    !(
+      desc.docRole === "optional_draft" &&
+      stageRec.note !== FLOW_STAGE_NOTE_DRAFTING_PR
+    );
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex items-center justify-center">
@@ -300,7 +225,7 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
                   <span>문서 확인</span>
                 </button>
               )}
-              {stage === "build" && hasApprovedPlanRef && onPeekPlan && (
+              {desc.capabilities.canPeekApprovedPlan && hasApprovedPlanRef && onPeekPlan && (
                 <button
                   type="button"
                   disabled={busy}

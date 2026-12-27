@@ -3,6 +3,8 @@ import {
   buildMockUpdateResult,
   formatBytes,
   formatReleaseDate,
+  isPrereleaseVersion,
+  normalizeUpdateChannel,
   normalizeVersion,
   resolveReleaseNotesMarkdown,
   shouldShowUpdatePopup,
@@ -70,6 +72,72 @@ describe("updatePolicy", () => {
     const mock = buildMockUpdateResult("v0.3.0");
     expect(mock.current_version).toBe("0.3.0");
     expect(mock.has_update).toBe(true);
+    expect(mock.is_prerelease).toBe(false);
+    expect(mock.is_rollback).toBe(false);
     expect(mock.release_notes).toContain("What's New");
+
+    const betaMock = buildMockUpdateResult("v0.9.0", { prerelease: true });
+    expect(betaMock.latest_version).toBe("9.9.9-beta.1");
+    expect(betaMock.is_prerelease).toBe(true);
+    expect(betaMock.channel).toBe("beta");
+
+    const rollbackMock = buildMockUpdateResult("v0.9.1-beta.2", {
+      rollback: true,
+    });
+    expect(rollbackMock.is_rollback).toBe(true);
+    expect(rollbackMock.is_prerelease).toBe(false);
+    expect(rollbackMock.channel).toBe("stable");
+  });
+
+  it("detects prerelease versions and normalizes update channels", () => {
+    expect(isPrereleaseVersion("0.9.1-beta.1")).toBe(true);
+    expect(isPrereleaseVersion("v0.9.1-beta.2+build.3")).toBe(true);
+    expect(isPrereleaseVersion("0.9.1")).toBe(false);
+    expect(isPrereleaseVersion("0.9.1+20261227")).toBe(false);
+    expect(isPrereleaseVersion("0.9.1-")).toBe(false);
+    expect(isPrereleaseVersion(null)).toBe(false);
+
+    expect(normalizeUpdateChannel("beta")).toBe("beta");
+    expect(normalizeUpdateChannel("BETA")).toBe("beta");
+    expect(normalizeUpdateChannel("stable")).toBe("stable");
+    expect(normalizeUpdateChannel("nightly")).toBe("stable");
+    expect(normalizeUpdateChannel(undefined)).toBe("stable");
+  });
+
+  it("handles skipped beta version and resurfaces on promoted stable release", () => {
+    const betaUpdate: UpdateCheckResult = {
+      ...sampleUpdate,
+      current_version: "0.9.0",
+      latest_version: "0.9.1-beta.1",
+      is_prerelease: true,
+      channel: "beta",
+    };
+    expect(shouldShowUpdatePopup(betaUpdate, "0.9.1-beta.1", false)).toBe(false);
+    expect(shouldShowUpdatePopup(betaUpdate, "0.9.1-beta.1", true)).toBe(true);
+
+    const promotedStable: UpdateCheckResult = {
+      ...sampleUpdate,
+      current_version: "0.9.1-beta.1",
+      latest_version: "0.9.1",
+      is_prerelease: false,
+      channel: "beta",
+    };
+    expect(shouldShowUpdatePopup(promotedStable, "0.9.1-beta.1", false)).toBe(
+      true
+    );
+  });
+
+  it("never shows automatic popup or header pill for rollback payloads", () => {
+    const rollbackPayload: UpdateCheckResult = {
+      ...sampleUpdate,
+      current_version: "0.9.1-beta.2",
+      latest_version: "0.9.0",
+      has_update: true,
+      is_prerelease: false,
+      is_rollback: true,
+      channel: "stable",
+    };
+    expect(shouldShowUpdatePopup(rollbackPayload, null, false)).toBe(false);
+    expect(shouldShowUpdatePopup(rollbackPayload, null, true)).toBe(true);
   });
 });

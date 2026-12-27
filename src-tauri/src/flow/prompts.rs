@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::flow::FlowPresetId;
+use crate::flow::{FlowPresetId, FlowStageId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -25,9 +27,39 @@ pub struct PromptContext {
     pub flow_context_docs: Vec<String>,
     pub plan_skill: Option<String>,
     pub review_skill: Option<String>,
+    pub stage_skills: HashMap<String, String>,
     pub preset: FlowPresetId,
     pub feedback: Option<String>,
     pub is_draft_pr: bool,
+}
+
+impl PromptContext {
+    /// Resolves a configured project skill for any stage, prioritizing generic `stage_skills`
+    /// and falling back to legacy `plan_skill` / `review_skill` for 100% backward compatibility.
+    pub fn resolve_stage_skill(&self, stage: FlowStageId) -> Option<&str> {
+        if let Some(skill) = self
+            .stage_skills
+            .get(stage.label())
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(skill);
+        }
+        match stage {
+            FlowStageId::Plan => self
+                .plan_skill
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            FlowStageId::SelfReview => self
+                .review_skill
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            _ => None,
+        }
+    }
 }
 
 pub fn is_ci_only_build_policy(build_policy: Option<&str>) -> bool {
@@ -139,13 +171,13 @@ pub fn build_stage_prompt(kind: FlowPromptKind, ctx: &PromptContext) -> String {
     match kind {
         FlowPromptKind::Plan => {
             let skill_block = format_skill_guidance(
-                ctx.plan_skill.as_deref(),
+                ctx.resolve_stage_skill(FlowStageId::Plan),
                 "planning",
                 ".jjdr-flow/01-plan.md",
             );
             let preset_block = format_preset_guidance(ctx.preset, FlowPromptKind::Plan);
             format!(
-                "# JJDR Flow — Stage 1: Plan\n\n\
+                "# JJDR Flow — Plan\n\n\
 You are in the **Plan** stage for branch `{branch}`.\n\n\
 ## Goal\n{goal}\n\
 {docs_block}{build_block}{skill_block}{preset_block}\n\
@@ -186,7 +218,7 @@ Read `.jjdr-flow/01-plan.md` and revise it based on the user's feedback below.\n
         ),
 
         FlowPromptKind::Build => format!(
-            "# JJDR Flow — Stage 2: Build\n\n\
+            "# JJDR Flow — Build\n\n\
 The plan in `.jjdr-flow/01-plan.md` has been **approved**. Now implement it on branch `{branch}`.\n\
 {docs_block}{build_block}\n\
 ## Instructions\n\
@@ -200,13 +232,13 @@ The plan in `.jjdr-flow/01-plan.md` has been **approved**. Now implement it on b
 
         FlowPromptKind::SelfReview => {
             let skill_block = format_skill_guidance(
-                ctx.review_skill.as_deref(),
+                ctx.resolve_stage_skill(FlowStageId::SelfReview),
                 "self-review",
                 ".jjdr-flow/02-self-review.md",
             );
             let preset_block = format_preset_guidance(ctx.preset, FlowPromptKind::SelfReview);
             format!(
-                "# JJDR Flow — Stage 3: Self-Review\n\n\
+                "# JJDR Flow — Self-Review\n\n\
 Perform a strict, objective self-review of branch `{branch}` against `{base_branch}` before opening a PR.\n\
 {docs_block}{build_block}{skill_block}{preset_block}\n\
 ## Instructions\n\
@@ -248,7 +280,7 @@ Read `.jjdr-flow/02-self-review.md` and fix the reported Critical and Warning fi
         ),
 
         FlowPromptKind::PrDraft => format!(
-            "# JJDR Flow — Stage 4: Prepare PR Draft\n\n\
+            "# JJDR Flow — Prepare PR Draft\n\n\
 Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch}` (base `{base_branch}`).\n\n\
 ## Instructions\n\
 1. Read `.jjdr-flow/01-plan.md` (if present), `.jjdr-flow/02-self-review.md` (if present), and inspect `git diff --stat {base_branch}...HEAD` (plus uncommitted changes if any).\n\
@@ -263,7 +295,7 @@ Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch
         FlowPromptKind::PrCreate => {
             let draft_flag = if ctx.is_draft_pr { " --draft" } else { "" };
             format!(
-                "# JJDR Flow — Stage 4: Create Pull Request\n\n\
+                "# JJDR Flow — Create Pull Request\n\n\
 Create a clean, reviewer-friendly GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\n\
 ## Instructions\n\
 1. Check `git status`. If there are uncommitted implementation changes (ignoring `.jjdr-flow/`), stage and commit them with a clear commit message, then push `{branch}` to origin.\n\
@@ -279,7 +311,7 @@ Create a clean, reviewer-friendly GitHub Pull Request for branch `{branch}` agai
         }
 
         FlowPromptKind::PrSummary => format!(
-            "# JJDR Flow — Stage 6: Generate PR Retrospective Summary\n\n\
+            "# JJDR Flow — Generate PR Retrospective Summary\n\n\
 Write a concise, useful PR retrospective summary for branch `{branch}` (base `{base_branch}`) to `.jjdr-flow/05-summary.md`.\n\n\
 ## Goal\n{goal}\n\n\
 ## Instructions\n\
@@ -314,6 +346,7 @@ mod tests {
             preset: FlowPresetId::Full,
             feedback: None,
             is_draft_pr: false,
+            ..Default::default()
         };
         let prompt = build_stage_prompt(FlowPromptKind::Build, &ctx);
         assert!(prompt.contains("CI for full builds"));
@@ -336,6 +369,7 @@ mod tests {
             preset: FlowPresetId::Full,
             feedback: None,
             is_draft_pr: true,
+            ..Default::default()
         };
         let build_p = build_stage_prompt(FlowPromptKind::Build, &ctx);
         assert!(build_p.contains("npm test"));

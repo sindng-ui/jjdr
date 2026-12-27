@@ -8,8 +8,8 @@ import {
   Send,
   SkipForward,
 } from "lucide-react";
-import type { FlowStageId } from "../../types/flow";
 import type { FlowGateActionModel } from "../../utils/flowMachine";
+import { getFlowStageDescriptor } from "../../utils/flowRegistry";
 import { useUiStore } from "../../store/useUiStore";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import {
@@ -19,15 +19,6 @@ import {
 } from "./FlowSessionPicker";
 
 export { DEFAULT_SESSION_CHOICE, type FlowSessionChoice };
-
-const TOP_BANNER_HEADLINE: Record<FlowStageId, string> = {
-  plan: "📋 계획서가 준비되었습니다 — 검토 후 승인하세요",
-  build: "📘 승인된 계획서 참고 중 — 구현 완료 후 다음 단계를 선택하세요",
-  self_review: "🔍 자체 리뷰 리포트가 준비되었습니다 — 결과를 확인하세요",
-  pr: "🚀 PR 초안이 준비되었습니다 — 확인 후 발행하세요",
-  code_review: "💬 코드 리뷰 상세 로그(04-pr-log.md)를 열람 중입니다",
-  cleanup: "✨ PR 회고 요약(05-summary.md)을 열람 중입니다",
-};
 
 interface FlowGateActionBarProps {
   model: FlowGateActionModel;
@@ -247,6 +238,8 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
     );
   }
 
+  const stageDesc = getFlowStageDescriptor(model.stage);
+
   return (
     <div
       className="shrink-0 relative mx-3.5 mt-3 mb-1 px-4 py-3.5 rounded-2xl flex flex-col gap-2.5"
@@ -261,10 +254,10 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
           className="text-[13px] font-extrabold tracking-tight"
           style={{ color: "var(--text-primary)" }}
         >
-          {TOP_BANNER_HEADLINE[model.stage]}
+          {stageDesc.topBannerHeadline}
         </span>
         <div className="flex items-center gap-1.5">
-          {model.stage === "build" && model.isCiOnly && (
+          {stageDesc.capabilities.supportsLocalVerify && model.isCiOnly && (
             <span
               className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
               style={{
@@ -285,10 +278,8 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
             >
               <ArrowLeft className="w-3 h-3" />
               <span>
-                {model.stage === "code_review"
-                  ? "코드리뷰 화면으로"
-                  : model.stage === "cleanup"
-                  ? "정리 화면으로"
+                {stageDesc.capabilities.usesDedicatedWorkspace
+                  ? `${stageDesc.shortLabel} 화면으로`
                   : "선택 화면으로"}
               </span>
             </button>

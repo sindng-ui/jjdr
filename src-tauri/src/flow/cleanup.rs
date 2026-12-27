@@ -8,7 +8,7 @@ use super::review_tracker::FlowReviewEventKind;
 use super::storage::{
     flow_dir, is_allowed_flow_doc_file, sanitize_slug, write_atomic,
 };
-use super::{FlowStageId, FlowState, FLOW_PROMPT_FILE, MAX_FLOW_DOC_BYTES};
+use super::{FlowState, FLOW_PROMPT_FILE, MAX_FLOW_DOC_BYTES};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowCleanupBundleResult {
@@ -100,7 +100,7 @@ fn build_pr_bundle_readme(
     md.push_str(&format!("| **Archived** | {} |\n\n", format_ts(now_ts_ms)));
 
     md.push_str("## Flow Stages\n\n");
-    for stage in FlowStageId::ALL {
+    for stage in state.effective_pipeline() {
         let status = state
             .stages
             .get(&stage)

@@ -11,10 +11,13 @@ import type { FlowStageId, FlowState } from "../../types/flow";
 import {
   FLOW_PRESET_META,
   FLOW_STAGE_META,
-  FLOW_STAGE_ORDER,
   getFlowStageDocFile,
   getFlowStageRecord,
 } from "../../utils/flowMachine";
+import {
+  formatFlowStepperStageLabel,
+  getEffectiveFlowPipeline,
+} from "../../utils/flowRegistry";
 
 interface FlowStepperHeaderProps {
   flow: FlowState;
@@ -65,7 +68,8 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [pendingJumpStage]);
 
-  const curIdx = FLOW_STAGE_ORDER.indexOf(flow.current_stage);
+  const pipeline = getEffectiveFlowPipeline(flow);
+  const curIdx = pipeline.indexOf(flow.current_stage);
   const presetMeta =
     flow.preset && flow.preset !== "full"
       ? FLOW_PRESET_META[flow.preset]
@@ -176,9 +180,9 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
         </div>
       </div>
 
-      {/* Row 2: Interactive 6-Stage Stepper */}
+      {/* Row 2: Interactive Dynamic Stage Stepper */}
       <div className="flex items-center gap-1 flex-wrap">
-        {FLOW_STAGE_ORDER.map((stage, i) => {
+        {pipeline.map((stage, i) => {
           const meta = FLOW_STAGE_META[stage];
           const rec = getFlowStageRecord(flow, stage);
           const isViewing = viewingStage === stage;
@@ -252,15 +256,9 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
                     }}
                   />
                 )}
-                <span>
-                  {stage === "pr" && flow.pr_number
-                    ? `PR #${flow.pr_number}`
-                    : stage === "code_review" && (flow.review_tracker?.current_round ?? 0) > 0
-                    ? `${meta.shortLabel} R${flow.review_tracker?.current_round}`
-                    : meta.shortLabel}
-                </span>
+                <span>{formatFlowStepperStageLabel(flow, stage)}</span>
               </button>
-              {i < FLOW_STAGE_ORDER.length - 1 && (
+              {i < pipeline.length - 1 && (
                 <span
                   className="text-[10px] opacity-40"
                   style={{ color: "var(--text-faint)" }}
@@ -288,7 +286,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
           <span className="truncate font-semibold">
             {isAiRunning
               ? "우측 AI 작업이 완료된 뒤 단계를 이동할 수 있습니다."
-              : FLOW_STAGE_ORDER.indexOf(pendingJumpStage) < curIdx
+              : pipeline.indexOf(pendingJumpStage) < curIdx
               ? `'${FLOW_STAGE_META[pendingJumpStage].label}' 단계로 되돌아가서 진행할까요?`
               : getFlowStageRecord(flow, pendingJumpStage).status === "skipped"
               ? `건너뛴 '${FLOW_STAGE_META[pendingJumpStage].label}' 단계를 다시 실행할까요?`

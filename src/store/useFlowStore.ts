@@ -23,6 +23,19 @@ function capStringMap(
   return next;
 }
 
+function isSamePipeline(
+  a?: readonly FlowStageId[] | null,
+  b?: readonly FlowStageId[] | null
+): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA !== lenB) return false;
+  for (let i = 0; i < lenA; i += 1) {
+    if (a![i] !== b![i]) return false;
+  }
+  return true;
+}
+
 function isSameFlowState(a: FlowState | undefined, b: FlowState): boolean {
   if (!a) return false;
   if (a === b) return true;
@@ -33,6 +46,7 @@ function isSameFlowState(a: FlowState | undefined, b: FlowState): boolean {
     a.updated_ms !== b.updated_ms ||
     a.current_stage !== b.current_stage ||
     (a.preset ?? "full") !== (b.preset ?? "full") ||
+    !isSamePipeline(a.pipeline, b.pipeline) ||
     a.waiting_for_answer !== b.waiting_for_answer ||
     (a.pr_number ?? null) !== (b.pr_number ?? null) ||
     (a.pr_url ?? null) !== (b.pr_url ?? null) ||

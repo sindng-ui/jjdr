@@ -17,10 +17,8 @@ import {
 } from "../../services/tauriFlowBridge";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { renderMarkdownDocumentAsync } from "../../utils/markdownWorkerClient";
-import {
-  FLOW_STAGE_META,
-  FLOW_STAGE_ORDER,
-} from "../../utils/flowMachine";
+import { FLOW_STAGE_META } from "../../utils/flowMachine";
+import { getEffectiveFlowPipeline } from "../../utils/flowRegistry";
 import type { FlowArchiveSummary } from "../../types/flow";
 import "../../styles/githubMarkdown.css";
 
@@ -409,7 +407,7 @@ export const FlowArchiveModal = React.memo(function FlowArchiveModal() {
                   {/* Stage summary + Doc tabs */}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1 flex-wrap">
-                      {FLOW_STAGE_ORDER.map((s) => {
+                      {getEffectiveFlowPipeline(selectedArchive).map((s) => {
                         const status = selectedArchive.stages?.[s]?.status;
                         return (
                           <span

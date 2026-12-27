@@ -1,0 +1,94 @@
+================================================================================
+JJDR Beta Update Channel & Stable Promotion — Verification Report (2026-12-27)
+================================================================================
+
+[1] APP_MAP Integrity (`npm run check:map`) -> PASS
+  - Mapped entries: 515 (Checked in 30ms)
+  - APP_MAP.md                                 86 lines   11.7 KB (cap: 12.0 KB / 120 lines)
+  - docs/app_map/backend_core.md               97 lines   27.1 KB (cap: 30.0 KB / 150 lines)
+  - docs/app_map/frontend_core.md             131 lines   29.9 KB (cap: 30.0 KB / 150 lines)
+  - docs/app_map/frontend_modals_viewers.md   114 lines   21.9 KB (cap: 30.0 KB / 150 lines)
+  - docs/app_map/frontend_team.md             105 lines   28.5 KB (cap: 30.0 KB / 150 lines)
+
+[2] Performance Contracts (`npm run check:perf`) -> PASS
+  - 6 test files / 50 passed (1.57s)
+  - Zero-Blur static check across all styles, components, hooks, utils: PASS
+  - Strict 900-line ceiling across all frontend and Rust source files: PASS
+  - Atomic Zustand selector guardrail: PASS
+  - Idle animation pause guardrail: PASS
+
+[3] Frontend Unit Tests (`npm run test`) -> PASS
+  - 99 test files / 551 passed (0 failed)
+  - Includes:
+    - src/utils/updatePolicy.test.ts (8 passed: prerelease detection, channel normalization, skip rules, Stable/Beta/Rollback mock builders)
+    - src/utils/releaseScripts.test.ts (4 passed: bump-version beta/promote, SemVer previous tag selection for stable vs beta, prerelease CDN manifest generation)
+    - scripts/generate-release-notes.test.mjs (4 passed)
+    - scripts/generate-latest-manifest.test.mjs (2 passed)
+
+[4] TypeScript & Production Bundle (`npm run build`: `tsc && vite build`) -> PASS
+  - 0 TypeScript errors
+  - Vite production build completed in 24.25s
+
+[5] Full Backend Rust Tests (`cargo test --manifest-path src-tauri/Cargo.toml`) -> PASS
+  - 406 passed; 0 failed; 0 ignored (58.82s)
+  - Includes new update & persistence tests:
+    - store::projects::tests::normalizes_update_channel_with_legacy_fallback
+    - update::semver::tests::detects_prerelease_and_compares_versions
+    - update::github::tests::beta_channel_accepts_prerelease_while_stable_ignores_it
+    - update::github::tests::pick_higher_candidate_upgrades_beta_to_promoted_stable
+    - update::github::tests::pick_higher_candidate_selects_newer_beta_over_older_stable
+    - update::github::tests::mock_http_releases_list_selects_highest_beta
+    - update::github::tests::rollback_enables_downgrade_from_prerelease_and_disables_from_stable
+
+[6] CLI & Smoke Checks -> PASS
+  - `node scripts/bump-version.mjs beta --dry-run` -> `[dry-run] 0.9.0 -> 0.9.1-beta.1`
+  - `node scripts/generate-release-notes.mjs --version=0.9.1 --repo=sindng-ui/jjdr` -> valid Markdown What's New
+
+[7] Source File Line Count & Zero-Blur Audit (all 20 touched/created files) -> PASS (OVERALL_BAD: 0)
+  - src-tauri/src/store/projects.rs               : 816 lines | zero-blur
+  - src-tauri/src/update/semver.rs                : 198 lines | zero-blur
+  - src-tauri/src/update/github.rs                : 872 lines | zero-blur
+  - src-tauri/src/commands/update.rs              : 201 lines | zero-blur
+  - src-tauri/src/lib.rs                          : 484 lines | zero-blur
+  - src/types/domain.ts                           : 864 lines | zero-blur
+  - src/utils/updatePolicy.ts                     : 128 lines | zero-blur
+  - src/store/appStoreHelpers.ts                  : 623 lines | zero-blur
+  - src/store/uiStoreTypes.ts                     : 388 lines | zero-blur
+  - src/store/useUiStore.ts                       : 870 lines | zero-blur
+  - src/services/tauriBridge.ts                   : 737 lines | zero-blur
+  - src/hooks/useUpdateChecker.ts                 : 217 lines | zero-blur
+  - src/components/modals/UpdateSettingsSection.tsx: 295 lines | zero-blur
+  - src/components/modals/UpdateModal.tsx         : 559 lines | zero-blur
+  - src/components/layout/TopStatusBar.tsx        : 717 lines | zero-blur
+  - src/components/reviewOnly/ReviewOnlyTopBar.tsx: 433 lines | zero-blur
+  - scripts/bump-version.mjs                      : 165 lines | zero-blur
+  - scripts/generate-release-notes.mjs            : 392 lines | zero-blur
+  - scripts/generate-latest-manifest.mjs          : 143 lines | zero-blur
+  - scripts/mock-update-server.mjs                : 166 lines | zero-blur
+
+[8] Performance & Regression Notes
+  - `appVersion` is fetched once at startup inside `useUpdateChecker` and cached in `useUiStore` (O(1) granular selectors in TopStatusBar, ReviewOnlyTopBar, and UpdateSettingsSection; zero duplicate IPC calls).
+  - Beta channel update checks run `beta-channel/beta.json` and `latest.json` concurrently via `tokio::join!` so check latency stays identical to a single request with zero GitHub API rate limit impact.
+  - Stable channel behavior is 100% preserved by default (`update_channel = "stable"` with `#[serde(default)]` backwards compatibility).
+
+================================================================================
+Post-Final-Check Audit Fixes & Full Re-Verification (2026-12-27)
+================================================================================
+
+Applied 6 fixes from 4-axis final-check audit:
+  1. `src-tauri/src/update/github.rs`: Filter non-SemVer pointer tags (e.g. `beta-channel`) via `parse_version(&p.tag_name).is_some()` in `parse_releases_list_response`.
+  2. `src-tauri/src/update/github_tests.rs`: Extracted `#[cfg(test)] mod tests` out of `github.rs` (556 lines) + added `mock_http_releases_list_ignores_non_semver_beta_channel_pointer`.
+  3. `src/utils/updatePolicy.ts`: Added `!manual && result.is_rollback => false` guard in `shouldShowUpdatePopup` so closing a rollback modal never leaves an old stable version pill in `TopStatusBar` (+ test in `updatePolicy.test.ts`).
+  4. `src/hooks/useUpdateChecker.ts`: Added monotonic `updateCheckSeq` race guard across startup/manual/channel/rollback checks, avoided clobbering `updateInfo` when rollback is unavailable, and added `persistStableChannelOnRollback`.
+  5. `src/components/modals/UpdateModal.tsx`: Automatically switches `update_channel` to `"stable"` before starting a rollback install so relaunching never re-prompts the broken beta build.
+  6. `.github/workflows/promote-stable.yml`: Passed `TARGET_VERSION` via `env:` instead of raw bash interpolation.
+
+Re-Verification Gates:
+  - `npm run check:map`    -> PASS (516 entries; APP_MAP.md 11.7 KB; backend_core.md 27.3 KB; frontend_core.md 29.9 KB)
+  - `npm run check:perf`   -> PASS (6 files / 50 passed)
+  - `npm run check:review` -> PASS (FE 18 files / 107 passed + Rust 178 passed)
+  - `npm run check:flow`   -> PASS (FE 7 files / 48 passed + Rust 28 passed)
+  - `npm run test`         -> PASS (99 files / 552 passed)
+  - `npm run build`        -> PASS (`tsc && vite build`, 0 errors)
+  - `cargo test`           -> PASS (407 passed; 0 failed)
+  - File lines & Zero-Blur -> PASS (`github.rs` 556 lines, `github_tests.rs` 370 lines, all modified files <= 900 lines, 0 blur)

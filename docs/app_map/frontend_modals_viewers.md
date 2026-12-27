@@ -32,7 +32,7 @@
 | `src/components/modals/TeardownModal.tsx` | 0ms 즉시 모달 닫기·낙관적 카드 제거·백그라운드 비동기 Worktree 정리 요청 모달 (분리 HEAD 시 안전한 폴더명/라벨 표기 및 로컬 브랜치 삭제 체크박스 자동 숨김, 완료/실패 토스트는 `jjdr:worktree-teardown-result` 이벤트로 수신) | `TeardownModal` |
 | `src/components/modals/BatchTeardownModal.tsx` | Radar 다중 정리 모드 일괄 Worktree 삭제 모달 (Dirty 경고/제외, 브랜치 정리 모드, 자동 리뷰 job 취소, `teardownWorktreesBatch` 호출) | `BatchTeardownModal` |
 | `src/components/modals/DiffPreviewModal.tsx` | `React.lazy` 가상 스크롤(`@tanstack/react-virtual`) Git Diff 뷰어 모달 (`cancelled` 가드 및 닫힘 시 상태 해제) | `DiffPreviewModal` |
-| `src/components/modals/UpdateModal.tsx` | `React.lazy` 최상위(`z-[80]`) 업데이트 팝업: 배경 클릭·`Esc` 오닫힘 완전 차단(명시적 버튼 전용 닫기 + 다운로드 중 `updateModalBusy` 잠금), 버전 비교 배지, What's New GFM 마크다운 렌더링(**모든 `a[href]` 기본 WebView2 탐색 차단**), 실시간 다운로드 진행률 바, 업데이트/Skip/나중에 버튼 및 GitHub 웹페이지 폴백 | `UpdateModal` |
+| `src/components/modals/UpdateModal.tsx` | `React.lazy` 최상위(`z-[80]`) 업데이트/베타/정식 복귀 팝업: 배경 클릭·`Esc` 오닫힘 차단(`updateModalBusy` 잠금), Stable/`BETA`/`STABLE` 롤백 배지·안내, What's New GFM 렌더링(`a[href]` 탐색 차단), 진행률 바, 업데이트/Skip(롤백 시 숨김)/나중에·GitHub 폴백 | `UpdateModal` |
 
 ---
 
@@ -110,4 +110,4 @@
 | `src/components/modals/settings/SessionMaintenanceSection.tsx` | Settings `General & HUD` 하단 기본 접힘 전체 AI·Shell 세션 원클릭 일괄 종료 섹션 (2단계 확인, Worktree 유지, `React.memo`) | `SessionMaintenanceSection` |
 | `src/components/modals/settings/IntegrationsSettingsTab.tsx` | Gemini CLI 상태 브릿지 및 앱 업데이트 설정 통합 탭 (`React.memo`) | `IntegrationsSettingsTab` |
 | `src/components/modals/GeminiBridgeSettingsSection.tsx` | 설정 모달 내 분리된 Gemini CLI 상태 브릿지 섹션 (UDP 포트·활성 세션·이벤트 진단·세션별 Hook/Screen 모드·OSC 0 `title_signal` 및 `verifying-quiet`·`ack-lock` 배지 표시·**클릭 확장 최근 12건 상태 전이 타임라인·`Copy Diagnostics`·Hook 무응답 안내 뱃지**, 3-Event 훅 활성화/복구, 0-Hook Screen-Only 모드 전환, 루프백 자가 테스트) | `GeminiBridgeSettingsSection` |
-| `src/components/modals/UpdateSettingsSection.tsx` | 설정 모달 내 분리된 앱 업데이트 섹션 (현재 버전, 수동 확인, Skip 해제, DEV Mock 미리보기) | `UpdateSettingsSection` |
+| `src/components/modals/UpdateSettingsSection.tsx` | 설정 모달 앱 업데이트 섹션 (현재 버전·`BETA` 배지, `Stable`/`Beta` 채널 토글, 베타 실행 시 정식 버전 복귀 버튼, 수동 확인, Skip 해제, DEV Stable/Beta Mock) | `UpdateSettingsSection` |

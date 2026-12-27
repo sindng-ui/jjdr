@@ -23,6 +23,7 @@ import type {
   SymbolMatch,
   TemplateInfo,
   TermClosedEvent,
+  UpdateChannel,
   UpdateCheckResult,
   UpdateProgressEvent,
   WorkspaceTextSearchResult,
@@ -642,8 +643,16 @@ export async function getAppVersion(): Promise<string> {
   return invoke<string>("get_app_version");
 }
 
-export async function checkForUpdate(): Promise<UpdateCheckResult> {
-  return invoke<UpdateCheckResult>("check_for_update");
+export async function checkForUpdate(
+  channel?: UpdateChannel
+): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>("check_for_update", {
+    channel: channel ?? "stable",
+  });
+}
+
+export async function checkStableRollback(): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>("check_stable_rollback");
 }
 
 export async function downloadAndInstallUpdate(

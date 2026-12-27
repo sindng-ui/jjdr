@@ -1,9 +1,11 @@
-import type {
-  FlowPromptKind,
-  FlowStageId,
-  FlowStageStatus,
-  FlowState,
+import {
+  FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowPromptKind,
+  type FlowStageId,
+  type FlowStageStatus,
+  type FlowState,
 } from "../types/flow";
+import { getFlowStageDescriptor } from "./flowRegistry";
 
 /**
  * Optimistic handoff window after dispatching a Flow prompt to the right-pane
@@ -42,13 +44,13 @@ export interface FlowPaneModeInput {
   hasLiveAiSession?: boolean;
   /** Defaults to `false`; when `true`, doc-sync has settled so missing files fall back to `decision_hero` instead of trapping in `loading_doc`. */
   docSyncResolved?: boolean;
-  /** Defaults to `false`; on `code_review` and `cleanup`, only opens `markdown_viewer` when explicitly requested by the user. */
+  /** Defaults to `false`; on dedicated workspace stages (`code_review`, `cleanup`), only opens `markdown_viewer` when explicitly requested by the user. */
   explicitDocPreview?: boolean;
 }
 
 /**
- * Pure, deterministic resolver for the mutually exclusive center workspace
- * view in `FlowLeftPaneShell`.
+ * Pure, capability-driven deterministic resolver for the mutually exclusive center
+ * workspace view in `FlowLeftPaneShell`.
  *
  * Priority order guarantees that:
  * 1. Explicit entry/edit/code modes always win.
@@ -69,14 +71,15 @@ export function resolveFlowPaneMode(input: FlowPaneModeInput): FlowPaneMode {
     return "code_viewer";
   }
 
-  const isBuildStage = input.viewingStage === "build";
+  const desc = getFlowStageDescriptor(input.viewingStage);
+  const isActionGate = desc.kind === "action_gate";
   const hasLiveAi = input.hasLiveAiSession !== false;
   const waitingForDocCreation =
     hasLiveAi &&
     !input.hasMarkdownDoc &&
     input.viewingStatus === "active" &&
     !input.waitingForAnswer &&
-    (input.viewingStage === "plan" || input.viewingStage === "self_review");
+    Boolean(desc.capabilities.awaitsDocCreationWhileActive);
 
   if (
     input.isViewingCurrentStage &&
@@ -86,25 +89,24 @@ export function resolveFlowPaneMode(input: FlowPaneModeInput): FlowPaneMode {
     return "working_hero";
   }
 
-  const isWorkspaceStage =
-    input.viewingStage === "code_review" || input.viewingStage === "cleanup";
+  const isWorkspaceStage = Boolean(desc.capabilities.usesDedicatedWorkspace);
 
   if (
     input.hasMarkdownDoc &&
-    (!isBuildStage || input.peekPlanDuringBuild) &&
+    (!isActionGate || input.peekPlanDuringBuild) &&
     (!isWorkspaceStage || Boolean(input.explicitDocPreview))
   ) {
     return "markdown_viewer";
   }
 
-  if (isBuildStage && input.peekPlanDuringBuild && !input.hasMarkdownDoc) {
+  if (isActionGate && input.peekPlanDuringBuild && !input.hasMarkdownDoc) {
     return "loading_doc";
   }
 
   if (
     !input.docSyncResolved &&
     !input.hasMarkdownDoc &&
-    !isBuildStage &&
+    !isActionGate &&
     !isWorkspaceStage &&
     input.hasDocFilename &&
     (input.viewingStatus === "awaiting_approval" || input.viewingDocUpdatedMs > 0)
@@ -138,13 +140,16 @@ export function isFlowStageInterrupted(input: {
   }
   const rec = input.flow.stages?.[input.viewingStage];
   if (!rec || rec.status !== "active") return false;
-  if (input.viewingStage === "code_review" || input.viewingStage === "cleanup") {
+  const desc = getFlowStageDescriptor(input.viewingStage);
+  if (desc.capabilities.suppressInterruptedWarning) {
     return false;
   }
-  if (input.viewingStage === "pr" && input.flow.pr_number != null) {
+  if (desc.docRole === "optional_draft" && input.flow.pr_number != null) {
     return false;
   }
-  if (input.viewingStage === "plan" && !input.flow.goal.trim()) return false;
+  if (desc.capabilities.supportsGoalEntry && !input.flow.goal.trim()) {
+    return false;
+  }
   return true;
 }
 
@@ -158,26 +163,33 @@ export function resolveInterruptedResumeSpec(
   stage: FlowStageId,
   opts?: { prNumber?: number | null; stageNote?: string | null }
 ): InterruptedResumeSpec {
-  switch (stage) {
-    case "plan":
-      return { label: "계획서 작성 이어서 진행", promptKind: "plan", needsGoalStart: true };
-    case "build":
-      return { label: "구현 이어서 진행", promptKind: "build" };
-    case "self_review":
-      return { label: "자체 리뷰 이어서 진행", promptKind: "self_review" };
-    case "pr":
-      if (opts?.prNumber != null) {
-        return { label: "코드리뷰로 이동", promptKind: null };
-      }
-      if (opts?.stageNote === "drafting_pr") {
-        return { label: "PR 초안 작성 이어서 진행", promptKind: "pr_draft" };
-      }
-      return { label: "PR 생성 이어서 진행", promptKind: "pr_create" };
-    case "code_review":
-      return { label: "AI 세션 재연결 · 코드리뷰 작업", promptKind: null };
-    case "cleanup":
-      return { label: "정리 진행", promptKind: null };
+  const desc = getFlowStageDescriptor(stage);
+  if (stage === "pr") {
+    if (opts?.prNumber != null) {
+      return { label: "코드리뷰로 이동", promptKind: null };
+    }
+    if (opts?.stageNote === FLOW_STAGE_NOTE_DRAFTING_PR) {
+      return { label: "PR 초안 작성 이어서 진행", promptKind: "pr_draft" };
+    }
+    return { label: "PR 생성 이어서 진행", promptKind: "pr_create" };
   }
+  if (stage === "code_review") {
+    return { label: "AI 세션 재연결 · 코드리뷰 작업", promptKind: null };
+  }
+  if (stage === "cleanup") {
+    return { label: "정리 진행", promptKind: null };
+  }
+  if (desc.capabilities.supportsGoalEntry) {
+    return {
+      label: "계획서 작성 이어서 진행",
+      promptKind: desc.capabilities.enterPromptKind ?? "plan",
+      needsGoalStart: true,
+    };
+  }
+  return {
+    label: `${desc.label} 이어서 진행`,
+    promptKind: desc.capabilities.enterPromptKind ?? null,
+  };
 }
 
 /**
@@ -208,7 +220,7 @@ export function extractPrUrlFromPreviewLines(
 /**
  * Frontend counterpart to Rust `sync_pr_and_merge`'s `eligible_for_merge` guard.
  * Prevents brand-new or uncommitted branches (0 commits ahead -> `git branch --merged` true)
- * from ever jumping into `merge` prematurely.
+ * from ever jumping into `cleanup` prematurely.
  */
 export function isEligibleForPassiveFlowMerge(
   flow: Pick<FlowState, "current_stage">,
@@ -218,10 +230,11 @@ export function isEligibleForPassiveFlowMerge(
 ): boolean {
   if (!isMerged || dirtyCount !== 0) return false;
   if (flow.current_stage === "cleanup") return true;
+  const desc = getFlowStageDescriptor(flow.current_stage);
   return (
     prNumber !== null &&
     prNumber > 0 &&
-    (flow.current_stage === "pr" || flow.current_stage === "code_review")
+    Boolean(desc.capabilities.passiveMergeEligible)
   );
 }
 

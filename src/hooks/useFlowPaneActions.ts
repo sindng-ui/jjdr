@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppStore } from "../store/useAppStore";
 import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { readTextFile } from "../services/tauriBridge";
@@ -18,6 +17,11 @@ import {
   FLOW_STAGE_META,
   type FlowGateActionModel,
 } from "../utils/flowMachine";
+import {
+  buildFlowTeardownTarget,
+  buildResumeFallbackPrompt,
+  syncStageDocTargetInUi,
+} from "../utils/flowPaneDispatchHelpers";
 import {
   completeZenFlowAndReturnToInbox,
   dismissTrustFolderPromptIfNeeded,
@@ -94,9 +98,7 @@ export function useFlowPaneActions({
 
   const setBusyGuarded = useCallback((next: boolean) => {
     busyRef.current = next;
-    if (mountedRef.current) {
-      setBusy(next);
-    }
+    if (mountedRef.current) setBusy(next);
   }, []);
 
   const isSameWorktree = useCallback(
@@ -125,37 +127,12 @@ export function useFlowPaneActions({
       ) {
         return;
       }
-      const ui = useUiStore.getState();
-      const ws = useFlowStore.getState().activeFlowWorkspace;
-      if (
-        !ui.docTerminalSplitMode ||
-        ui.companionMode ||
-        ui.codeViewerTarget ||
-        !ws ||
-        ws.browseAllFiles ||
-        ws.editingDoc ||
-        normalizePath(ws.worktreePath) !== normalizePath(worktreePath)
-      ) {
-        return;
-      }
-      useFlowStore.getState().bumpFlowDocVersion(worktreePath);
-      const nextAbs =
-        res.abs_path ?? buildFlowDocAbsPath(worktreePath, currentDocFilename);
-      const nextRel = `.jjdr-flow/${currentDocFilename}`;
-      const curTarget = ui.markdownViewerTarget;
-      if (
-        !curTarget ||
-        curTarget.absolutePath !== nextAbs ||
-        curTarget.relativePath !== nextRel ||
-        curTarget.rootPath !== worktreePath
-      ) {
-        ui.setMarkdownViewerTarget({
-          absolutePath: nextAbs,
-          relativePath: nextRel,
-          projectName,
-          rootPath: worktreePath,
-        });
-      }
+      syncStageDocTargetInUi({
+        worktreePath,
+        projectName,
+        docFilename: currentDocFilename,
+        absPath: res.abs_path,
+      });
     },
     [currentDocFilename, worktreePath, viewingStage, projectName]
   );
@@ -246,14 +223,8 @@ export function useFlowPaneActions({
       try {
         const updated = await flowSkipToStage(worktreePath, target);
         useFlowStore.getState().upsertFlow(worktreePath, updated);
-        if (isSameWorktree()) {
-          setViewingFlowStage(target);
-        }
-        showToast(
-          `'${FLOW_STAGE_META[target].label}' 단계로 이동했습니다.`,
-          "info",
-          2600
-        );
+        if (isSameWorktree()) setViewingFlowStage(target);
+        showToast(`'${FLOW_STAGE_META[target].label}' 단계로 이동했습니다.`, "info", 2600);
       } catch (err) {
         showToast(String(err), "error");
       } finally {
@@ -314,29 +285,13 @@ export function useFlowPaneActions({
       if (!primary || busyRef.current) return;
 
       if (primary.id === "open_teardown") {
-        const normWt = normalizePath(worktreePath);
-        const app = useAppStore.getState();
-        const wts = app.worktreesByProject[projectId] ?? [];
-        const wt = wts.find((w) => normalizePath(w.path) === normWt);
-        const addrs = app.computed.allSessions
-          .filter((s) => normalizePath(s.worktreePath) === normWt)
-          .map((s) => s.address);
-        useUiStore.getState().setTeardownTarget({
-          projectId,
-          worktreePath,
-          branch: wt?.branch || branch,
-          dirtyCount: wt?.dirty_count ?? 0,
-          isMerged: wt?.is_merged ?? false,
-          terminalAddresses: addrs,
-        });
+        useUiStore
+          .getState()
+          .setTeardownTarget(buildFlowTeardownTarget(projectId, worktreePath, branch));
         return;
       }
 
-      if (
-        (primary.id === "advance_to_code_review" ||
-          primary.id === "complete_code_review") &&
-        primary.targetStage
-      ) {
+      if (!primary.promptKind && primary.targetStage) {
         setBusyGuarded(true);
         try {
           const updated = await flowTransitionStage(
@@ -346,10 +301,10 @@ export function useFlowPaneActions({
             null
           );
           useFlowStore.getState().upsertFlow(worktreePath, updated);
-          if (isSameWorktree()) {
-            setViewingFlowStage(primary.targetStage);
+          if (isSameWorktree()) setViewingFlowStage(primary.targetStage);
+          if (primary.playStampSfx !== false) {
+            playZenTicketStampSfx(readStoredZenSfxEnabled());
           }
-          playZenTicketStampSfx(readStoredZenSfxEnabled());
         } catch (err) {
           showToast(String(err), "error");
         } finally {
@@ -510,9 +465,7 @@ export function useFlowPaneActions({
         null
       );
       useFlowStore.getState().upsertFlow(worktreePath, updated);
-      if (isSameWorktree()) {
-        setViewingFlowStage(skip.targetStage);
-      }
+      if (isSameWorktree()) setViewingFlowStage(skip.targetStage);
       showToast(`${skip.label} 완료`, "info", 2400);
     } catch (err) {
       showToast(String(err), "error", 5000);
@@ -616,11 +569,12 @@ export function useFlowPaneActions({
     [projectId, worktreePath, flow.preset, setEditingGoal, executeFlowDispatch]
   );
 
+  const viewingStageNote = flow.stages?.[viewingStage]?.note ?? null;
   const handleResumeInterruptedStage = useCallback(async () => {
     if (busyRef.current) return;
     const spec = resolveInterruptedResumeSpec(viewingStage, {
       prNumber: flow.pr_number,
-      stageNote: flow.stages?.[viewingStage]?.note,
+      stageNote: viewingStageNote,
     });
     if (spec.needsGoalStart && flow.goal.trim()) {
       await handleStartPlanWithGoal(flow.goal, flow.preset);
@@ -642,9 +596,10 @@ export function useFlowPaneActions({
       return;
     }
     await executeFlowDispatch({
-      promptInstruction: flow.pr_number
-        ? `Continue working on PR #${flow.pr_number} (${flow.branch}). Check git status and address any remaining review items.`
-        : `Continue working on branch ${flow.branch}. Check git status and summarize current progress.`,
+      promptInstruction: buildResumeFallbackPrompt({
+        pr_number: flow.pr_number,
+        branch: flow.branch,
+      }),
       zenToast: "AI 세션을 재연결했습니다 · Zen Inbox로 복귀",
       normalToast: "AI 세션을 재연결했습니다.",
       toastDuration: 2400,
@@ -655,7 +610,7 @@ export function useFlowPaneActions({
     flow.preset,
     flow.pr_number,
     flow.branch,
-    flow.stages,
+    viewingStageNote,
     projectId,
     worktreePath,
     handleStartPlanWithGoal,

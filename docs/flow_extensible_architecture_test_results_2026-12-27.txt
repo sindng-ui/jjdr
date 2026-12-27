@@ -1,0 +1,84 @@
+# Flow 개발 모드 확장형 아키텍처 리팩토링 테스트 결과 (2026-12-27)
+
+## 1. 5대 자동 검증 게이트 결과 — ALL PASS
+
+1. `npm run check:flow` — **PASS**
+   - Frontend Vitest: **7 files / 48 passed** (0 failed)
+     - `src/utils/flowRegistry.test.ts` (5 tests — Rust↔TS 1:1 계약, 동적 pipeline, `inspectFlowStageDoc`, `stageViewRegistry`, Capability `shouldCheckFlowStageDoc`)
+     - `src/utils/flowMachine.test.ts` (5 tests)
+     - `src/utils/flowViewState.test.ts` (10 tests)
+     - `src/utils/flowWorkspace.test.ts` (9 tests)
+     - `src/utils/flowCleanupSummary.test.ts` (3 tests)
+     - `src/store/useFlowStore.test.ts` (3 tests)
+     - `src/utils/__tests__/flowHardening.test.ts` (13 tests)
+   - Backend Cargo (`cargo test -- flow::`): **27 passed** (0 failed)
+     - `flow::registry_tests` (4 tests — Spec↔화이트리스트 정합, 커스텀 pipeline 전이/레거시 JSON 호환, 순수 도메인 전이, `stage_skills` 우선/폴백)
+     - `flow::regression_tests` (17 tests)
+     - `flow::prompts::tests` (4 tests)
+     - `flow::storage::tests` (2 tests)
+
+2. `npm run check:perf` — **PASS**
+   - Vitest: **6 files / 50 passed** (Zero-Blur, 전 파일 900줄 이하, `strictDirs` O(1) 구독 격리, 상수 일치 검증 통과)
+
+3. `npm run check:map` — **PASS**
+   - `APP_MAP.md`: 85 lines / 11.8 KB
+   - `docs/app_map/flow.md`: 71 lines / 17.5 KB (상한 150 lines / 30 KB 대비 여유 충분)
+   - Mapped entries: 514 | 누락/중복/유령 링크 0건
+
+4. `npm run build` (`tsc && vite build`) — **PASS**
+   - TypeScript 컴파일 에러 0건, Vite 프로덕션 번들 성공 (3547 modules)
+
+5. `cargo check --manifest-path src-tauri/Cargo.toml` — **PASS**
+   - Rust 백엔드 컴파일 에러·경고 0건
+
+---
+
+## 2. 대형 파일 분할 결과 (전 프로덕션 Flow 파일 <= 682줄 / 900줄 상한 여유 확보)
+
+| 파일 | 변경 전 | 변경 후 | 비고 |
+| :--- | :---: | :---: | :--- |
+| `src-tauri/src/flow/mod.rs` | 744줄 | **260줄** | `registry.rs`(179줄)·`machine.rs`(624줄) 분리 |
+| `src-tauri/src/flow/storage.rs` | 805줄 | **592줄** | `archive.rs`(239줄) 분리 |
+| `src-tauri/src/commands/flow.rs` | 754줄 | **682줄** | `ProjectPromptMeta` 공용화·도메인 전이 `machine.rs` 회수 |
+| `src/utils/flowMachine.ts` | 612줄 | **232줄** | `flowRegistry.ts`(439줄)·`flowGateResolver.ts`(399줄) 분리 |
+| `src/hooks/useFlowSync.ts` | 687줄 | **542줄** | `flowSyncHelpers.ts`(234줄) 분리 |
+| `src/hooks/useFlowPaneActions.ts` | 729줄 | **676줄** | `flowPaneDispatchHelpers.ts`(89줄) 분리 |
+| `src/components/flow/FlowLeftPaneShell.tsx` | 796줄 | **671줄** | `useFlowStageDocSync.ts`(256줄) 분리 |
+| `src/components/flow/FlowCleanupWorkspace.tsx` | 804줄 | **607줄** | `FlowCleanupOptionsCard.tsx`(287줄) 분리 |
+| `src/components/flow/FlowDecisionHeroCard.tsx` | 700줄 | **579줄** | `stageViewRegistry.ts`(273줄) 분리 |
+| `src/components/flow/FlowWorkingHero.tsx` | 348줄 | **273줄** | `stageViewRegistry.ts` 위임 |
+
+---
+
+## 3. 성능 · 회귀 재점검 체크리스트
+- [x] O(1) 구독 격리 유지 (`FlowLeftPaneShell`, `useFlowStageDocSync`, `FlowCleanupOptionsCard` 모두 `strictDirs` 통과)
+- [x] `React.memo` 자식 안정 콜백 유지 (`FlowCleanupOptionsCard` `handleToggleDoc` `useCallback` 적용, `useState` setter 직결)
+- [x] `useFlowStore` `isSamePipeline` 0-allocation 비교로 불필요 리렌더 0
+- [x] Zero-Blur 전면 준수 (`check:perf` 통과)
+- [x] 레거시 `.jjdr-flow/flow.json` · `%APPDATA%/jjdr/flow-archive/` (`pipeline` 부재 포함) 100% 하위 호환 검증 완료
+
+---
+
+## 4. `final-check` 정밀 감사 후속 보강 및 재검증 (2026-12-27)
+
+### 적용된 코드 수정 6건
+1. `src/hooks/useFlowPaneActions.ts`: `handleResumeInterruptedStage` `useCallback` deps를 전체 `flow` → 개별 필드(`goal`, `preset`, `pr_number`, `branch`, `viewingStageNote`)로 축소 (`React.memo` 보호).
+2. `src/components/flow/FlowCleanupWorkspace.tsx`: `availableDocs` `useMemo` deps `[flow.pipeline, flow.stages]` 축소 + `setSelectedDocs` 무변경 시 `return prev`로 불필요 이중 렌더 차단.
+3. `src/components/flow/FlowZenGateBanner.tsx`: `resolveFlowGateActions(flow)`를 Build 퀵 스킵 클릭 시점 지연 계산으로 전환 (비-Build 렌더 0-allocation).
+4. `src/utils/flowRegistry.ts`: `getEffectiveFlowPipeline` 커스텀 `pipeline` `WeakMap` O(1) 참조 캐싱 추가 (+ `flowRegistry.test.ts` 참조 동일성 검증).
+5. `src-tauri/src/flow/machine.rs`: `is_non_gate_doc_stage` 공용 헬퍼 추출로 `apply_stage_doc_check`·`apply_manual_doc_save` 간 `OptionalDraft`(`creating_pr`/`pr_number.is_some()`) 비게이트 가드 일치 (+ `registry_tests.rs` UT).
+6. `src-tauri/src/flow/machine.rs`: `sync_pr_and_merge`가 커스텀 `pipeline`의 `next_stage_in_pipeline` 및 `CodeReview` 포함 여부를 존중하도록 보강 (+ `registry_tests.rs` UT).
+
+### 적용된 영구 문서 보강 5건
+1. `docs/FLOW_DEVELOPMENT_MODE_SPEC.md`: 17대 불변식 카운트 정합화 + **섹션 6 영구 아키텍처 가이드(계층 경계표 · Capability 매트릭스 · 새 중간 단계 추가 4-Step 레시피)** 보강.
+2. `important/flow_guardrails.md`: `FE 7 스위트`, `stageViewRegistry.ts`·`F-INV-17` 트리거 동기화 및 섹션 6 레시피 포인터 추가.
+3. `APP_MAP.md`: `17대 불변식(F-INV-01~F-INV-17)`, `FLOW_STAGE_REGISTRY`/`stageViewRegistry` 키워드 반영 (12KB 상한 준수).
+4. `docs/TEST_COVERAGE_MATRIX.md`: 최신 기준일(2026-12-27) 및 전수 수치(`npm run test` 98 files / 545 passed, `check:flow` FE 7/48 + Rust 28, `check:map` 514 entries, `cargo test` 399 passed) 동기화.
+
+### 재검증 게이트 결과 — ALL PASS
+- `npm run check:flow`: **PASS** (FE 7 files / 48 passed + Rust `flow::` 28 passed)
+- `npm run check:perf`: **PASS** (6 files / 50 passed)
+- `npm run check:map`: **PASS** (514 entries, `APP_MAP.md` < 12KB, `flow.md` 71 lines / 17.5KB)
+- `npm run build`: **PASS** (`tsc && vite build`)
+- `cargo check --manifest-path src-tauri/Cargo.toml`: **PASS**
+- `npm run test`: **PASS** (98 files / 545 passed)

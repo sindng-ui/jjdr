@@ -1,19 +1,53 @@
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::update::semver::{is_newer_version, normalize_version};
+use crate::update::semver::{
+    compare_versions, is_newer_version, is_prerelease_version, normalize_version, parse_version,
+};
 use crate::update::win_http::format_reqwest_error;
 
 pub const DEFAULT_RELEASES_MANIFEST_URL: &str =
     "https://github.com/sindng-ui/jjdr/releases/latest/download/latest.json";
+pub const DEFAULT_BETA_MANIFEST_URL: &str =
+    "https://github.com/sindng-ui/jjdr/releases/download/beta-channel/beta.json";
 pub const DEFAULT_RELEASES_API_URL: &str =
     "https://api.github.com/repos/sindng-ui/jjdr/releases/latest";
+pub const DEFAULT_RELEASES_LIST_API_URL: &str =
+    "https://api.github.com/repos/sindng-ui/jjdr/releases?per_page=10";
 pub const DEFAULT_RELEASES_PAGE_URL: &str =
     "https://github.com/sindng-ui/jjdr/releases/latest";
 
 pub const ENV_UPDATE_FEED_URL: &str = "JJDR_UPDATE_FEED_URL";
+pub const ENV_UPDATE_BETA_FEED_URL: &str = "JJDR_UPDATE_BETA_FEED_URL";
 pub const ENV_CURRENT_VERSION_OVERRIDE: &str = "JJDR_CURRENT_VERSION_OVERRIDE";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateChannel {
+    Stable,
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn parse_lossy(raw: Option<&str>) -> Self {
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("beta") => Self::Beta,
+            _ => Self::Stable,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+}
+
+fn default_result_channel() -> String {
+    "stable".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitHubReleaseAsset {
@@ -54,6 +88,12 @@ pub struct UpdateCheckResult {
     pub asset_name: Option<String>,
     pub asset_download_url: Option<String>,
     pub asset_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub is_prerelease: bool,
+    #[serde(default = "default_result_channel")]
+    pub channel: String,
+    #[serde(default)]
+    pub is_rollback: bool,
 }
 
 pub fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
@@ -65,6 +105,13 @@ pub fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
 
 pub fn resolve_custom_feed_url() -> Option<String> {
     std::env::var(ENV_UPDATE_FEED_URL)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn resolve_custom_beta_feed_url() -> Option<String> {
+    std::env::var(ENV_UPDATE_BETA_FEED_URL)
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -117,9 +164,21 @@ pub fn build_check_result(
     current_version: &str,
     payload: GitHubReleasePayload,
 ) -> UpdateCheckResult {
+    build_check_result_for_channel(current_version, payload, UpdateChannel::Stable)
+}
+
+pub fn build_check_result_for_channel(
+    current_version: &str,
+    payload: GitHubReleasePayload,
+    channel: UpdateChannel,
+) -> UpdateCheckResult {
     let current_norm = normalize_version(current_version);
     let latest_norm = normalize_version(&payload.tag_name);
-    let eligible = !payload.draft && !payload.prerelease;
+    let is_prerelease = payload.prerelease || is_prerelease_version(&latest_norm);
+    let eligible = match channel {
+        UpdateChannel::Beta => !payload.draft,
+        UpdateChannel::Stable => !payload.draft && !is_prerelease,
+    };
     let has_update = eligible && is_newer_version(&current_norm, &latest_norm);
 
     let asset = select_windows_installer_asset(&payload.assets);
@@ -144,14 +203,44 @@ pub fn build_check_result(
         asset_name: asset.map(|a| a.name.clone()),
         asset_download_url: asset.map(|a| a.browser_download_url.clone()),
         asset_size_bytes: asset.and_then(|a| if a.size > 0 { Some(a.size) } else { None }),
+        is_prerelease,
+        channel: channel.as_str().to_string(),
+        is_rollback: false,
     }
 }
 
-fn parse_release_response(
-    status: u16,
-    body: &str,
-    current_version: &str,
-) -> Result<UpdateCheckResult, String> {
+/// Choose the higher SemVer candidate between a Beta feed result and a Stable feed result.
+/// When versions are equal, prefer the non-prerelease (Stable) candidate.
+pub fn pick_higher_candidate(
+    beta: Option<UpdateCheckResult>,
+    stable: Option<UpdateCheckResult>,
+) -> Option<UpdateCheckResult> {
+    match (beta, stable) {
+        (Some(b), Some(s)) => match compare_versions(&b.latest_version, &s.latest_version) {
+            Some(Ordering::Greater) => Some(b),
+            Some(Ordering::Less) => Some(s),
+            Some(Ordering::Equal) => {
+                if !s.is_prerelease {
+                    Some(s)
+                } else {
+                    Some(b)
+                }
+            }
+            None => {
+                if b.has_update && !s.has_update {
+                    Some(b)
+                } else {
+                    Some(s)
+                }
+            }
+        },
+        (Some(b), None) => Some(b),
+        (None, Some(s)) => Some(s),
+        (None, None) => None,
+    }
+}
+
+fn check_http_status(status: u16, body: &str) -> Result<(), String> {
     if status == 404 {
         return Err("No published GitHub release found yet (404).".into());
     }
@@ -160,57 +249,70 @@ fn parse_release_response(
         if lower.contains("rate limit") {
             return Err("GitHub API rate limit exceeded. Please try again shortly.".into());
         }
-        return Err(
-            "Access denied by server or corporate proxy (HTTP 403).".into(),
-        );
+        return Err("Access denied by server or corporate proxy (HTTP 403).".into());
     }
     if !(200..300).contains(&status) {
         return Err(format!("Release server returned HTTP {}", status));
     }
+    Ok(())
+}
+
+fn parse_release_response(
+    status: u16,
+    body: &str,
+    current_version: &str,
+    channel: UpdateChannel,
+) -> Result<UpdateCheckResult, String> {
+    check_http_status(status, body)?;
 
     let payload = serde_json::from_str::<GitHubReleasePayload>(body)
         .map_err(|e| format!("Invalid release JSON payload: {}", e))?;
 
-    Ok(build_check_result(current_version, payload))
+    Ok(build_check_result_for_channel(current_version, payload, channel))
 }
 
-/// Check latest release using a rate-limit-free cascade:
-/// 1) Custom `JJDR_UPDATE_FEED_URL` if configured (local mock / enterprise mirror)
-/// 2) GitHub Release Assets CDN `latest.json` (zero API rate limit, full What's New + exact asset sizes)
-/// 3) `github.com/.../releases/latest` web redirect + `expanded_assets` HTML (zero API rate limit, works for older releases without `latest.json`)
-/// 4) `api.github.com` as last-resort fallback
-pub async fn check_latest_release(
-    client: &reqwest::Client,
+fn parse_releases_list_response(
+    status: u16,
+    body: &str,
     current_version: &str,
+    channel: UpdateChannel,
 ) -> Result<UpdateCheckResult, String> {
-    if let Some(custom_url) = resolve_custom_feed_url() {
-        return check_release_from_url(client, &custom_url, current_version).await;
-    }
+    check_http_status(status, body)?;
 
-    if let Ok(res) =
-        check_release_from_url(client, DEFAULT_RELEASES_MANIFEST_URL, current_version).await
-    {
-        return Ok(res);
-    }
+    let payloads = serde_json::from_str::<Vec<GitHubReleasePayload>>(body)
+        .map_err(|e| format!("Invalid releases list JSON payload: {}", e))?;
 
-    if let Ok(res) = crate::update::web_fallback::check_release_via_web_redirect(
-        client,
-        crate::update::web_fallback::DEFAULT_RELEASES_BASE_URL,
-        current_version,
-    )
-    .await
-    {
-        return Ok(res);
-    }
+    let best = payloads
+        .into_iter()
+        .filter(|p| {
+            if p.draft {
+                return false;
+            }
+            // Ignore non-SemVer pointer releases such as `beta-channel`
+            if parse_version(&p.tag_name).is_none() {
+                return false;
+            }
+            if channel == UpdateChannel::Stable {
+                let norm = normalize_version(&p.tag_name);
+                return !p.prerelease && !is_prerelease_version(&norm);
+            }
+            true
+        })
+        .max_by(|a, b| {
+            let va = normalize_version(&a.tag_name);
+            let vb = normalize_version(&b.tag_name);
+            compare_versions(&va, &vb).unwrap_or(Ordering::Equal)
+        })
+        .ok_or_else(|| "No eligible GitHub release found in list.".to_string())?;
 
-    check_release_from_url(client, DEFAULT_RELEASES_API_URL, current_version).await
+    Ok(build_check_result_for_channel(current_version, best, channel))
 }
 
-pub async fn check_release_from_url(
+async fn fetch_url_text(
     client: &reqwest::Client,
     feed_url: &str,
     current_version: &str,
-) -> Result<UpdateCheckResult, String> {
+) -> Result<(u16, String), String> {
     let ua = format!("jjdr-updater/{}", normalize_version(current_version));
     let accept = "application/vnd.github+json";
 
@@ -223,11 +325,13 @@ pub async fn check_release_from_url(
     {
         Ok(resp) => {
             let status = resp.status().as_u16();
-            let body = resp
-                .text()
-                .await
-                .map_err(|e| format!("Failed to read release response: {}", format_reqwest_error(&e)))?;
-            parse_release_response(status, &body, current_version)
+            let body = resp.text().await.map_err(|e| {
+                format!(
+                    "Failed to read release response: {}",
+                    format_reqwest_error(&e)
+                )
+            })?;
+            Ok((status, body))
         }
         Err(primary_err) => {
             let primary_msg = format_reqwest_error(&primary_err);
@@ -240,11 +344,7 @@ pub async fn check_release_from_url(
                 .await
                 {
                     Ok(win_resp) => {
-                        return parse_release_response(
-                            win_resp.status,
-                            &win_resp.body,
-                            current_version,
-                        );
+                        return Ok((win_resp.status, win_resp.body));
                     }
                     Err(fallback_err) => {
                         return Err(format!(
@@ -260,148 +360,196 @@ pub async fn check_release_from_url(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
-
-    async fn spawn_mock_http_server(
-        status_line: &'static str,
-        content_type: &'static str,
-        body: Vec<u8>,
-    ) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            if let Ok((mut stream, _)) = listener.accept().await {
-                let mut req_buf = [0u8; 2048];
-                let _ = stream.read(&mut req_buf).await;
-                let header = format!(
-                    "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    status_line,
-                    content_type,
-                    body.len()
-                );
-                let _ = stream.write_all(header.as_bytes()).await;
-                let _ = stream.write_all(&body).await;
-                let _ = stream.shutdown().await;
-            }
-        });
-        format!("http://{}/latest", addr)
+async fn check_stable_cascade(
+    client: &reqwest::Client,
+    current_version: &str,
+) -> Result<UpdateCheckResult, String> {
+    if let Some(custom_url) = resolve_custom_feed_url() {
+        return check_release_from_url_for_channel(
+            client,
+            &custom_url,
+            current_version,
+            UpdateChannel::Stable,
+        )
+        .await;
     }
 
-    #[test]
-    fn selects_nsis_exe_before_msi_and_ignores_signatures() {
-        let assets = vec![
-            GitHubReleaseAsset {
-                name: "jjdr_0.4.0_x64-setup.exe.sig".into(),
-                browser_download_url: "https://example.com/sig".into(),
-                size: 128,
-            },
-            GitHubReleaseAsset {
-                name: "jjdr_0.4.0_x64_en-US.msi".into(),
-                browser_download_url: "https://example.com/app.msi".into(),
-                size: 1000,
-            },
-            GitHubReleaseAsset {
-                name: "jjdr_0.4.0_x64-setup.exe".into(),
-                browser_download_url: "https://example.com/setup.exe".into(),
-                size: 2000,
-            },
-        ];
-        let picked = select_windows_installer_asset(&assets).unwrap();
-        assert_eq!(picked.name, "jjdr_0.4.0_x64-setup.exe");
-
-        let msi_only = vec![assets[1].clone()];
-        assert_eq!(
-            select_windows_installer_asset(&msi_only).unwrap().name,
-            "jjdr_0.4.0_x64_en-US.msi"
-        );
+    if let Ok(res) = check_release_from_url_for_channel(
+        client,
+        DEFAULT_RELEASES_MANIFEST_URL,
+        current_version,
+        UpdateChannel::Stable,
+    )
+    .await
+    {
+        return Ok(res);
     }
 
-    #[test]
-    fn ignores_draft_and_prerelease_payloads() {
-        let draft = GitHubReleasePayload {
-            tag_name: "v0.9.0".into(),
-            name: Some("Draft".into()),
-            body: Some("Notes".into()),
-            html_url: None,
-            published_at: None,
-            draft: true,
-            prerelease: false,
-            assets: vec![],
-        };
-        assert!(!build_check_result("0.3.0", draft).has_update);
-
-        let pre = GitHubReleasePayload {
-            tag_name: "v0.9.0-rc.1".into(),
-            name: None,
-            body: None,
-            html_url: None,
-            published_at: None,
-            draft: false,
-            prerelease: true,
-            assets: vec![],
-        };
-        assert!(!build_check_result("0.3.0", pre).has_update);
+    if let Ok(res) = crate::update::web_fallback::check_release_via_web_redirect(
+        client,
+        crate::update::web_fallback::DEFAULT_RELEASES_BASE_URL,
+        current_version,
+    )
+    .await
+    {
+        return Ok(res);
     }
 
-    #[tokio::test]
-    async fn mock_http_check_detects_newer_release_and_notes() {
-        let json_body = serde_json::json!({
-            "tag_name": "v0.4.0",
-            "name": "jjdr v0.4.0",
-            "body": "## What's New\n- Auto update popup\n- Faster radar",
-            "html_url": "https://github.com/sindng-ui/jjdr/releases/tag/v0.4.0",
-            "published_at": "2026-11-26T00:00:00Z",
-            "draft": false,
-            "prerelease": false,
-            "assets": [
-                {
-                    "name": "jjdr_0.4.0_x64-setup.exe",
-                    "browser_download_url": "http://127.0.0.1/jjdr_0.4.0_x64-setup.exe",
-                    "size": 4096
-                }
-            ]
-        })
-        .to_string()
-        .into_bytes();
-
-        let url = spawn_mock_http_server("200 OK", "application/json", json_body).await;
-        let client = build_http_client(5).unwrap();
-        let res = check_release_from_url(&client, &url, "0.3.0").await.unwrap();
-
-        assert!(res.has_update);
-        assert_eq!(res.current_version, "0.3.0");
-        assert_eq!(res.latest_version, "0.4.0");
-        assert!(res.release_notes.contains("Auto update popup"));
-        assert_eq!(res.asset_name.as_deref(), Some("jjdr_0.4.0_x64-setup.exe"));
-        assert_eq!(res.asset_size_bytes, Some(4096));
-    }
-
-    #[tokio::test]
-    async fn mock_http_check_reports_up_to_date_and_handles_http_errors() {
-        let same_ver = serde_json::json!({
-            "tag_name": "v0.3.0",
-            "draft": false,
-            "prerelease": false,
-            "assets": []
-        })
-        .to_string()
-        .into_bytes();
-
-        let ok_url = spawn_mock_http_server("200 OK", "application/json", same_ver).await;
-        let client = build_http_client(5).unwrap();
-        let res = check_release_from_url(&client, &ok_url, "0.3.0")
-            .await
-            .unwrap();
-        assert!(!res.has_update);
-
-        let err_url = spawn_mock_http_server("404 Not Found", "text/plain", b"nope".to_vec()).await;
-        let err = check_release_from_url(&client, &err_url, "0.3.0")
-            .await
-            .unwrap_err();
-        assert!(err.contains("404"));
-    }
+    check_release_from_url_for_channel(
+        client,
+        DEFAULT_RELEASES_API_URL,
+        current_version,
+        UpdateChannel::Stable,
+    )
+    .await
 }
+
+async fn check_beta_cascade(
+    client: &reqwest::Client,
+    current_version: &str,
+) -> Result<UpdateCheckResult, String> {
+    if let Ok(res) = check_release_from_url_for_channel(
+        client,
+        DEFAULT_BETA_MANIFEST_URL,
+        current_version,
+        UpdateChannel::Beta,
+    )
+    .await
+    {
+        return Ok(res);
+    }
+
+    fetch_latest_from_releases_list(
+        client,
+        DEFAULT_RELEASES_LIST_API_URL,
+        current_version,
+        UpdateChannel::Beta,
+    )
+    .await
+}
+
+/// Check latest release using a rate-limit-free cascade:
+/// - Stable: `latest.json` CDN -> `releases/latest` HTML -> `api.github.com/.../releases/latest`
+/// - Beta: concurrently queries `beta-channel/beta.json` CDN (with `/releases?per_page=10` fallback)
+///   and the Stable cascade via `tokio::join!`, picking whichever has the higher SemVer so Beta users
+///   automatically transition to Stable once promoted.
+pub async fn check_latest_release(
+    client: &reqwest::Client,
+    current_version: &str,
+    channel: UpdateChannel,
+) -> Result<UpdateCheckResult, String> {
+    if channel == UpdateChannel::Stable {
+        return check_stable_cascade(client, current_version).await;
+    }
+
+    match (resolve_custom_beta_feed_url(), resolve_custom_feed_url()) {
+        (Some(beta_url), Some(stable_url)) => {
+            let (beta_res, stable_res) = tokio::join!(
+                check_release_from_url_for_channel(
+                    client,
+                    &beta_url,
+                    current_version,
+                    UpdateChannel::Beta,
+                ),
+                check_release_from_url_for_channel(
+                    client,
+                    &stable_url,
+                    current_version,
+                    UpdateChannel::Stable,
+                )
+            );
+            let err = beta_res
+                .as_ref()
+                .err()
+                .cloned()
+                .or_else(|| stable_res.as_ref().err().cloned())
+                .unwrap_or_else(|| "Failed to check custom beta/stable feeds.".into());
+            let mut chosen = pick_higher_candidate(beta_res.ok(), stable_res.ok()).ok_or(err)?;
+            chosen.channel = UpdateChannel::Beta.as_str().to_string();
+            return Ok(chosen);
+        }
+        (Some(beta_url), None) => {
+            return check_release_from_url_for_channel(
+                client,
+                &beta_url,
+                current_version,
+                UpdateChannel::Beta,
+            )
+            .await;
+        }
+        (None, Some(custom_url)) => {
+            return check_release_from_url_for_channel(
+                client,
+                &custom_url,
+                current_version,
+                UpdateChannel::Beta,
+            )
+            .await;
+        }
+        (None, None) => {}
+    }
+
+    let (beta_res, stable_res) = tokio::join!(
+        check_beta_cascade(client, current_version),
+        check_stable_cascade(client, current_version)
+    );
+
+    let fallback_err = stable_res
+        .as_ref()
+        .err()
+        .cloned()
+        .or_else(|| beta_res.as_ref().err().cloned())
+        .unwrap_or_else(|| "Failed to check beta/stable releases.".into());
+
+    let mut chosen = pick_higher_candidate(beta_res.ok(), stable_res.ok()).ok_or(fallback_err)?;
+    chosen.channel = UpdateChannel::Beta.as_str().to_string();
+    Ok(chosen)
+}
+
+/// Fetch the latest Stable release for explicit rollback when currently running a prerelease build.
+pub async fn check_stable_rollback_release(
+    client: &reqwest::Client,
+    current_version: &str,
+) -> Result<UpdateCheckResult, String> {
+    let mut res = check_stable_cascade(client, current_version).await?;
+    res.is_rollback = true;
+    res.is_prerelease = false;
+    res.channel = UpdateChannel::Stable.as_str().to_string();
+    res.has_update = is_prerelease_version(&res.current_version)
+        && !res.latest_version.is_empty()
+        && res.latest_version != res.current_version;
+    Ok(res)
+}
+
+pub async fn check_release_from_url(
+    client: &reqwest::Client,
+    feed_url: &str,
+    current_version: &str,
+) -> Result<UpdateCheckResult, String> {
+    check_release_from_url_for_channel(client, feed_url, current_version, UpdateChannel::Stable)
+        .await
+}
+
+pub async fn check_release_from_url_for_channel(
+    client: &reqwest::Client,
+    feed_url: &str,
+    current_version: &str,
+    channel: UpdateChannel,
+) -> Result<UpdateCheckResult, String> {
+    let (status, body) = fetch_url_text(client, feed_url, current_version).await?;
+    parse_release_response(status, &body, current_version, channel)
+}
+
+pub async fn fetch_latest_from_releases_list(
+    client: &reqwest::Client,
+    list_url: &str,
+    current_version: &str,
+    channel: UpdateChannel,
+) -> Result<UpdateCheckResult, String> {
+    let (status, body) = fetch_url_text(client, list_url, current_version).await?;
+    parse_releases_list_response(status, &body, current_version, channel)
+}
+
+#[cfg(test)]
+#[path = "github_tests.rs"]
+mod tests;

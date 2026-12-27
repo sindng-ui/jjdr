@@ -4,7 +4,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { isPlainShellTerminal, normalizePath } from "../../workers/dashboardLogic";
-import { resolveFlowChipSummary } from "../../utils/flowMachine";
+import { resolveFlowChipSummary, resolveFlowGateActions } from "../../utils/flowMachine";
 import {
   dispatchFlowPromptToSession,
   openFlowWorkspace,
@@ -55,6 +55,15 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
 
   const handleQuickSkipReviewToPr = async () => {
     if (busyRef.current) return;
+    const gate = resolveFlowGateActions(flow);
+    const quickTargetStage =
+      flow.preset === "hotfix"
+        ? gate.primary?.targetStage ?? "pr"
+        : gate.skip?.targetStage ?? "pr";
+    const quickPromptKind =
+      flow.preset === "hotfix"
+        ? gate.primary?.promptKind ?? "pr_create"
+        : gate.skip?.promptKind ?? "pr_create";
     const termState = (
       useAppStore.getState().terminals[sessionAddress]?.status?.state ?? ""
     ).toLowerCase();
@@ -71,8 +80,8 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
         const prepared = await flowPrepareStagePrompt({
           project_id: projectId,
           worktree_path: worktreePath,
-          kind: "pr_create",
-          target_stage: "pr",
+          kind: quickPromptKind,
+          target_stage: quickTargetStage,
           mark_current: "done",
           session_mode: "same_session",
         });

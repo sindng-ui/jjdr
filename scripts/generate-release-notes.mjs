@@ -216,15 +216,89 @@ function runGit(args) {
   }
 }
 
+function parseSemverForSort(raw) {
+  const norm = normalizeVersion(raw);
+  if (!norm) return null;
+  const withoutBuild = norm.split("+")[0] || "";
+  const dashIdx = withoutBuild.indexOf("-");
+  const coreStr = dashIdx === -1 ? withoutBuild : withoutBuild.slice(0, dashIdx);
+  const preStr = dashIdx === -1 ? "" : withoutBuild.slice(dashIdx + 1);
+  const nums = coreStr.split(".");
+  if (nums.length < 2 || nums.length > 3) return null;
+  const major = Number(nums[0]);
+  const minor = Number(nums[1]);
+  const patch = nums.length === 3 ? Number(nums[2]) : 0;
+  if (![major, minor, patch].every((n) => Number.isInteger(n) && n >= 0)) {
+    return null;
+  }
+  const prerelease = preStr
+    ? preStr.split(".").map((part) => (/^\d+$/.test(part) ? Number(part) : part))
+    : [];
+  return { major, minor, patch, prerelease };
+}
+
+export function compareSemverStrings(a, b) {
+  const pa = parseSemverForSort(a);
+  const pb = parseSemverForSort(b);
+  if (!pa && !pb) return 0;
+  if (!pa) return -1;
+  if (!pb) return 1;
+  if (pa.major !== pb.major) return pa.major - pb.major;
+  if (pa.minor !== pb.minor) return pa.minor - pb.minor;
+  if (pa.patch !== pb.patch) return pa.patch - pb.patch;
+  const aPre = pa.prerelease;
+  const bPre = pb.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;
+  if (bPre.length === 0) return -1;
+  const len = Math.max(aPre.length, bPre.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= aPre.length) return -1;
+    if (i >= bPre.length) return 1;
+    const x = aPre[i];
+    const y = bPre[i];
+    if (x === y) continue;
+    if (typeof x === "number" && typeof y === "number") return x - y;
+    if (typeof x === "number") return -1;
+    if (typeof y === "number") return 1;
+    return String(x).localeCompare(String(y));
+  }
+  return 0;
+}
+
+/**
+ * Pick the comparison base tag for release notes:
+ * - Stable releases compare against the latest strictly older *stable* tag so all
+ *   beta iteration commits are included in the final What's New notes.
+ * - Prerelease builds compare against the latest strictly older tag (stable or beta).
+ */
+export function selectPreviousReleaseTag(currentVersion, tags = []) {
+  const currentNorm = normalizeVersion(currentVersion);
+  const currentTag = `v${currentNorm}`;
+  const currentIsPrerelease = currentNorm.includes("-");
+
+  const candidates = tags
+    .map((t) => String(t || "").trim())
+    .filter((t) => {
+      if (!t || t === currentTag) return false;
+      const norm = normalizeVersion(t);
+      if (!parseSemverForSort(norm)) return false;
+      if (!currentIsPrerelease && norm.includes("-")) return false;
+      return compareSemverStrings(norm, currentNorm) < 0;
+    });
+
+  candidates.sort((a, b) => compareSemverStrings(b, a));
+  return candidates[0] ?? "";
+}
+
 export function findPreviousReleaseTag(currentVersion) {
-  const currentTag = `v${normalizeVersion(currentVersion)}`;
-  const rawTags = runGit(["tag", "--list", "v*", "--sort=-v:refname"]);
+  const rawTags = runGit(["tag", "--list", "v*"]);
   if (!rawTags) return "";
   const tags = rawTags
     .split(/\r?\n/)
     .map((t) => t.trim())
     .filter(Boolean);
-  return tags.find((t) => t !== currentTag) ?? "";
+  return selectPreviousReleaseTag(currentVersion, tags);
 }
 
 export function collectCommitsSinceTag(previousTag) {

@@ -19,6 +19,14 @@ import {
   resolvePassiveFlowReviewSignals,
 } from "../utils/flowViewState";
 import {
+  collectPendingReviewEvents,
+  computeWorktreeTopBucket,
+  isEnteringFlowGoal,
+  MAX_TRACKED_BUCKETS,
+  setLruEntry,
+  shouldCheckFlowStageDoc,
+} from "../utils/flowSyncHelpers";
+import {
   cleanupFlowWorkspaceOnDocSplitExit,
   completeZenFlowAndReturnToInbox,
   findLiveAiSessionForWorktree,
@@ -26,50 +34,6 @@ import {
 } from "../utils/flowWorkspace";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import type { EnrichedSession } from "../types/domain";
-import type { FlowStageId } from "../types/flow";
-
-const MAX_TRACKED_BUCKETS = 400;
-
-function setLruEntry<K, V>(
-  map: Map<K, V>,
-  key: K,
-  value: V,
-  limit: number
-): void {
-  if (map.has(key)) {
-    map.delete(key);
-  }
-  map.set(key, value);
-  if (map.size <= limit) return;
-  const drop = map.size - limit;
-  let i = 0;
-  for (const k of map.keys()) {
-    map.delete(k);
-    i += 1;
-    if (i >= drop) break;
-  }
-}
-
-const BUCKET_PRIORITY: Record<string, number> = {
-  needs_you: 3,
-  ready: 2,
-  running: 1,
-  idle: 0,
-};
-
-function computeWorktreeTopBucket(sessions: readonly EnrichedSession[]): string {
-  let best = "idle";
-  let bestRank = 0;
-  for (const sess of sessions) {
-    const rank = BUCKET_PRIORITY[sess.bucket] ?? 0;
-    if (rank > bestRank) {
-      bestRank = rank;
-      best = sess.bucket;
-      if (bestRank === 3) break;
-    }
-  }
-  return best;
-}
 
 /**
  * 0-rerender imperative Flow synchronizer mounted in `AppSyncControllers`.
@@ -116,15 +80,11 @@ export function useFlowSync(): void {
       ) {
         return false;
       }
-      if (hasBlockingModalOpen(ui)) {
-        return false;
-      }
-      return true;
+      return !hasBlockingModalOpen(ui);
     };
 
     const checkZenTerminalReturnTriggers = () => {
-      if (isFlowPaneDispatchActive()) return;
-      if (!canAutoReturnFromZenFlow()) return;
+      if (isFlowPaneDispatchActive() || !canAutoReturnFromZenFlow()) return;
       const ui = useUiStore.getState();
       const app = useAppStore.getState();
       const ws = useFlowStore.getState().activeFlowWorkspace;
@@ -165,14 +125,8 @@ export function useFlowSync(): void {
       }
 
       // Trigger 2: Non-working -> working/running edge on right AI terminal
-      // (catches short replies like "1" / "y" / menu selections filtered by isRealPromptSubmission).
-      // Guard: never auto-return while user is still entering a Plan goal on FlowPlanGoalCard.
       const flow = useFlowStore.getState().flowsByWorktree[normWsWt] ?? null;
-      const isEnteringPlanGoal =
-        flow !== null &&
-        flow.current_stage === "plan" &&
-        (!flow.goal.trim() || flow.stages.plan?.status === "pending");
-      if (isEnteringPlanGoal) return;
+      if (isEnteringFlowGoal(flow)) return;
 
       const aiAddr =
         (ui.attachedAddress && belongsToFlowWorktreeAi(ui.attachedAddress)
@@ -240,7 +194,6 @@ export function useFlowSync(): void {
       if ((app.settings.app_mode ?? "full") === "review_only") return;
 
       // Auto-attach safety net: if Alt+W Flow workspace is open with an empty right pane
-      // and a live AI session for that Flow worktree exists, attach it immediately.
       const uiNow = useUiStore.getState();
       const activeWs = useFlowStore.getState().activeFlowWorkspace;
       if (uiNow.docTerminalSplitMode && !uiNow.attachedAddress && activeWs) {
@@ -259,11 +212,8 @@ export function useFlowSync(): void {
       }
 
       const flows = useFlowStore.getState().flowsByWorktree;
-      const flowKeys = Object.keys(flows);
-      if (flowKeys.length === 0) return;
+      if (Object.keys(flows).length === 0) return;
 
-      // Single-pass session index restricted strictly to active Flow worktrees
-      // (unfiltered by Radar search/project filter so hidden Flow worktrees still sync).
       const sessionsByFlowWt = new Map<string, EnrichedSession[]>();
       for (const sess of app.computed.allSessions) {
         const normSessWt = normalizePath(sess.worktreePath);
@@ -292,42 +242,17 @@ export function useFlowSync(): void {
           );
 
           // 1. Detect `running -> ready/idle` completion edge for active Flow stages
-          //    (strictly AI sessions so plain split shells never mask or fake AI completion).
           const prevBucket = lastBucketByWt.get(normWt);
           const curBucket = computeWorktreeTopBucket(wtAiSessions);
           setLruEntry(lastBucketByWt, normWt, curBucket, MAX_TRACKED_BUCKETS);
 
-          const stage: FlowStageId = flow.current_stage;
-          const finishedRunning =
-            ((prevBucket === "running" || prevBucket === "needs_you") &&
-              (curBucket === "ready" || curBucket === "idle")) ||
-            (prevBucket !== undefined &&
-              prevBucket !== "ready" &&
-              curBucket === "ready") ||
-            (prevBucket === undefined &&
-              stage !== "build" &&
-              curBucket === "ready");
-
-          const stageRec = flow.stages[stage];
-          const hasPlanGoal = stage !== "plan" || flow.goal.trim().length > 0;
-          // For `build`, require at least one live AI session so killing/crashing
-          // an active Build AI terminal triggers `isFlowStageInterrupted` recovery
-          // instead of falsely marking Build as completed.
-          const buildLivenessOk = stage !== "build" || hasLiveAiInWt;
-          const prWantsDocCheck =
-            stage === "pr" &&
-            flow.pr_number == null &&
-            stageRec?.note === "drafting_pr";
-          const shouldCheckDoc =
-            finishedRunning &&
-            hasPlanGoal &&
-            buildLivenessOk &&
-            (stage === "plan" ||
-              stage === "build" ||
-              stage === "self_review" ||
-              prWantsDocCheck) &&
-            (stageRec?.status === "active" ||
-              stageRec?.status === "awaiting_approval");
+          const stage = flow.current_stage;
+          const shouldCheckDoc = shouldCheckFlowStageDoc({
+            flow,
+            prevBucket,
+            curBucket,
+            hasLiveAiInWt,
+          });
 
           if (shouldCheckDoc && !checkInFlight.has(normWt)) {
             checkInFlight.add(normWt);
@@ -427,7 +352,6 @@ export function useFlowSync(): void {
             flow.pr_url ??
             null;
 
-          // Instant 0-API fallback: parse `gh pr create` URL printed in terminal preview
           if (prNumber === null && flow.current_stage === "pr") {
             for (const sess of wtSessions) {
               const liveLines =
@@ -440,108 +364,39 @@ export function useFlowSync(): void {
               }
             }
           }
+
           const assignments = authoredReview?.assignments ?? [];
-          if (
-            (flow.current_stage === "code_review" || flow.pr_number != null) &&
-            assignments.length > 0
-          ) {
-            const tracker = flow.review_tracker;
-            const existingIds = new Set((tracker?.events ?? []).map((e) => e.id));
-            let lastReqTs = 0;
-            for (const ev of tracker?.events ?? []) {
-              if (ev.kind === "requested" && ev.ts_ms > lastReqTs) {
-                lastReqTs = ev.ts_ms;
-              }
-            }
+          const pendingEvents = collectPendingReviewEvents({
+            normWt,
+            flow,
+            assignments,
+            requestUpdatedMs: authoredReview?.request.updated_ms,
+            requestCreatedMs: authoredReview?.request.created_ms,
+            recordedKeys: recordedReviewEventKeys,
+          });
+          for (const ev of pendingEvents) {
+            setLruEntry(
+              recordedReviewEventKeys,
+              ev.cacheKey,
+              true,
+              MAX_TRACKED_BUCKETS
+            );
             const wtPathForEvent = wt.path;
-            for (const a of assignments) {
-              const reviewer = a.reviewer_id;
-              if (a.status === "changes_requested" || a.status === "commented") {
-                const ts = a.updated_ms || authoredReview?.request.updated_ms || 0;
-                const dedupeKey = `fb:${reviewer.toLowerCase()}:${ts}`;
-                const cacheKey = `${normWt}::${dedupeKey}`;
-                if (
-                  ts > 0 &&
-                  !existingIds.has(dedupeKey) &&
-                  !recordedReviewEventKeys.has(cacheKey)
-                ) {
-                  setLruEntry(recordedReviewEventKeys, cacheKey, true, MAX_TRACKED_BUCKETS);
-                  const label =
-                    a.status === "changes_requested"
-                      ? `@${reviewer} 수정 요청`
-                      : `@${reviewer} 코멘트 등록`;
-                  void flowRecordReviewEvent({
-                    worktreePath: wtPathForEvent,
-                    kind: "feedback_received",
-                    reviewers: [reviewer],
-                    summary: label,
-                    dedupeKey,
-                  })
-                    .then((updated) => {
-                      if (!disposed && updated) {
-                        useFlowStore.getState().upsertFlow(wtPathForEvent, updated);
-                      }
-                    })
-                    .catch(() => {});
+            void flowRecordReviewEvent({
+              worktreePath: wtPathForEvent,
+              kind: ev.kind,
+              reviewers: ev.reviewers,
+              summary: ev.summary,
+              dedupeKey: ev.dedupeKey,
+            })
+              .then((updated) => {
+                if (!disposed && updated) {
+                  useFlowStore.getState().upsertFlow(wtPathForEvent, updated);
                 }
-              } else if (a.status === "approved") {
-                const ts = a.updated_ms || authoredReview?.request.updated_ms || 0;
-                const dedupeKey = `app:${reviewer.toLowerCase()}:${ts}`;
-                const cacheKey = `${normWt}::${dedupeKey}`;
-                if (
-                  ts > 0 &&
-                  !existingIds.has(dedupeKey) &&
-                  !recordedReviewEventKeys.has(cacheKey)
-                ) {
-                  setLruEntry(recordedReviewEventKeys, cacheKey, true, MAX_TRACKED_BUCKETS);
-                  void flowRecordReviewEvent({
-                    worktreePath: wtPathForEvent,
-                    kind: "approved",
-                    reviewers: [reviewer],
-                    summary: `@${reviewer} 리뷰 승인`,
-                    dedupeKey,
-                  })
-                    .then((updated) => {
-                      if (!disposed && updated) {
-                        useFlowStore.getState().upsertFlow(wtPathForEvent, updated);
-                      }
-                    })
-                    .catch(() => {});
-                }
-              } else if (a.status === "requested") {
-                const reqTs = a.requested_at_ms || authoredReview?.request.created_ms || 0;
-                const dedupeKey = `req_ext:${Math.floor(reqTs / 10_000)}`;
-                const cacheKey = `${normWt}::${dedupeKey}`;
-                const withinRecentLocalBatch =
-                  lastReqTs > 0 && Math.abs(reqTs - lastReqTs) <= 15_000;
-                if (
-                  reqTs > 0 &&
-                  !withinRecentLocalBatch &&
-                  !existingIds.has(dedupeKey) &&
-                  !recordedReviewEventKeys.has(cacheKey)
-                ) {
-                  setLruEntry(recordedReviewEventKeys, cacheKey, true, MAX_TRACKED_BUCKETS);
-                  const batchReviewers = assignments
-                    .filter((x) => x.status === "requested")
-                    .map((x) => x.reviewer_id);
-                  const text = batchReviewers.map((r) => `@${r}`).join(", ");
-                  void flowRecordReviewEvent({
-                    worktreePath: wtPathForEvent,
-                    kind: "requested",
-                    reviewers: batchReviewers,
-                    summary: `${text} 리뷰 요청`,
-                    dedupeKey,
-                  })
-                    .then((updated) => {
-                      if (!disposed && updated) {
-                        useFlowStore.getState().upsertFlow(wtPathForEvent, updated);
-                      }
-                    })
-                    .catch(() => {});
-                }
-              }
-            }
+              })
+              .catch(() => {});
           }
+
           const { hasChangesRequested, allApproved } =
             resolvePassiveFlowReviewSignals(
               flow,

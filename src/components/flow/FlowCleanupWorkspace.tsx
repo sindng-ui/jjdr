@@ -1,13 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Archive,
   ArrowRight,
   Check,
   Copy,
   ExternalLink,
   FileText,
-  FolderArchive,
   Plus,
   RotateCcw,
   Sparkles,
@@ -31,18 +28,15 @@ import {
   type FlowCleanupActionMode,
 } from "../../utils/flowCleanupSummary";
 import { FLOW_STAGE_META, getFlowStageDocFile } from "../../utils/flowMachine";
+import {
+  getBundleDocCandidates,
+  getStageNumberCode,
+} from "../../utils/flowRegistry";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import { cleanupUiForRemovedWorktrees } from "../../utils/teardownUiCleanup";
 import { normalizePath } from "../../workers/dashboardLogic";
 import type { FlowStageId, FlowState } from "../../types/flow";
-
-const CANDIDATE_BUNDLE_DOCS = [
-  { file: "01-plan.md", stage: "plan" as FlowStageId, label: "01-plan.md (계획서)" },
-  { file: "02-self-review.md", stage: "self_review" as FlowStageId, label: "02-self-review.md (자체리뷰)" },
-  { file: "03-pr-draft.md", stage: "pr" as FlowStageId, label: "03-pr-draft.md (PR 초안)" },
-  { file: "04-pr-log.md", stage: "code_review" as FlowStageId, label: "04-pr-log.md (리뷰 로그)" },
-  { file: "05-summary.md", stage: "cleanup" as FlowStageId, label: "05-summary.md (AI 회고 요약)" },
-] as const;
+import { FlowCleanupOptionsCard } from "./FlowCleanupOptionsCard";
 
 interface FlowCleanupWorkspaceProps {
   flow: FlowState;
@@ -62,7 +56,7 @@ interface FlowCleanupWorkspaceProps {
 }
 
 /**
- * Dedicated Stage 6 (`cleanup`) customizable finishing hub.
+ * Dedicated Cleanup customizable finishing hub.
  * Lets the user export Flow artifacts into a PR-scoped folder inside the main repo's
  * `docs/pr-archive/`, save to JJDR permanent archive, copy a completion summary, generate
  * an optional AI retrospective (`05-summary.md`), and choose between Worktree deletion,
@@ -112,11 +106,11 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
 
   const availableDocs = useMemo(
     () =>
-      CANDIDATE_BUNDLE_DOCS.filter((d) => {
+      getBundleDocCandidates({ pipeline: flow.pipeline }).filter((d) => {
         const rec = flow.stages?.[d.stage];
         return Boolean(rec && (rec.doc_updated_ms || rec.doc_revision > 0));
       }),
-    [flow.stages]
+    [flow.pipeline, flow.stages]
   );
   const [selectedDocs, setSelectedDocs] = useState<Record<string, boolean>>({});
   const mountedRef = useRef(true);
@@ -138,6 +132,14 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
 
   useEffect(() => {
     setSelectedDocs((prev) => {
+      let changed = false;
+      for (const d of availableDocs) {
+        if (!(d.file in prev)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
       const next: Record<string, boolean> = { ...prev };
       for (const d of availableDocs) {
         if (!(d.file in next)) {
@@ -147,6 +149,10 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
       return next;
     });
   }, [availableDocs]);
+
+  const handleToggleDoc = useCallback((file: string, checked: boolean) => {
+    setSelectedDocs((prev) => ({ ...prev, [file]: checked }));
+  }, []);
 
   const actionsDisabled = busy || isAiRunning || submitting;
   const hasSummaryDoc = Boolean(flow.stages?.cleanup?.doc_updated_ms);
@@ -334,6 +340,11 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
       : "영구 아카이브 보관";
 
   const tracker = flow.review_tracker;
+  const stageCode = getStageNumberCode(
+    flow,
+    "cleanup",
+    flow.pr_number ? `CLEANUP · PR #${flow.pr_number}` : "CLEANUP"
+  );
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-5 py-6 flex items-start justify-center">
@@ -366,7 +377,7 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
                 className="font-mono-code text-[10.5px] font-bold tracking-[0.14em] uppercase"
                 style={{ color: "var(--ready-fg)" }}
               >
-                STAGE 06 · CLEANUP{flow.pr_number ? ` · PR #${flow.pr_number}` : ""}
+                {stageCode}
               </span>
             </div>
 
@@ -442,232 +453,29 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
             </div>
           )}
 
-          {/* Cleanup Options Checklist */}
-          <div
-            className="rounded-2xl p-3.5 flex flex-col gap-3"
-            style={{
-              background: "var(--input-bg)",
-              border: "1px solid var(--divider)",
-            }}
-          >
-            {/* Option 1: PR-Scoped Folder Export in Main Repo */}
-            <div className="flex flex-col gap-2">
-              <label className="flex items-start gap-2.5 cursor-pointer text-left">
-                <input
-                  type="checkbox"
-                  checked={exportBundle}
-                  disabled={actionsDisabled}
-                  onChange={(e) => setExportBundle(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <div className="flex-1 min-w-0">
-                  <div
-                    className="text-xs font-bold inline-flex items-center gap-1.5"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <FolderArchive className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
-                    <span>프로젝트에 PR 단위 폴더로 산출물 저장</span>
-                  </div>
-                  <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                    메인 레포 <code>docs/pr-archive/</code>에 저장되어 Worktree 삭제 후에도 남습니다.
-                  </p>
-                </div>
-              </label>
-
-              {exportBundle && (
-                <div
-                  className="ml-6 p-2.5 rounded-xl flex flex-col gap-2"
-                  style={{
-                    background: "var(--card-bg)",
-                    border: "1px solid var(--card-border)",
-                  }}
-                >
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono-code">
-                    <span className="shrink-0" style={{ color: "var(--text-faint)" }}>
-                      docs/pr-archive/
-                    </span>
-                    <input
-                      type="text"
-                      value={bundleFolder}
-                      disabled={actionsDisabled}
-                      onChange={(e) => setBundleFolder(e.target.value)}
-                      className="jjdr-input flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] font-mono-code"
-                      placeholder="PR-42_feature-name"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <label
-                      className="inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={includeReadme}
-                        disabled={actionsDisabled}
-                        onChange={(e) => setIncludeReadme(e.target.checked)}
-                      />
-                      <span>README.md (PR 종합 요약)</span>
-                    </label>
-                    {availableDocs.map((d) => (
-                      <label
-                        key={d.file}
-                        className="inline-flex items-center gap-1 text-[10.5px] font-mono-code cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedDocs[d.file] !== false}
-                          disabled={actionsDisabled}
-                          onChange={(e) =>
-                            setSelectedDocs((prev) => ({
-                              ...prev,
-                              [d.file]: e.target.checked,
-                            }))
-                          }
-                        />
-                        <span>{d.file}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Option 2: JJDR Permanent Archive */}
-            <label
-              className="flex items-start gap-2.5 pt-2.5 cursor-pointer text-left"
-              style={{ borderTop: "1px solid var(--divider)" }}
-            >
-              <input
-                type="checkbox"
-                checked={effectiveSaveArchive}
-                disabled={actionsDisabled || cleanupMode === "delete_worktree"}
-                onChange={(e) => setSaveArchive(e.target.checked)}
-                className="mt-0.5"
-              />
-              <div className="flex-1 min-w-0">
-                <div
-                  className="text-xs font-bold inline-flex items-center gap-1.5"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <Archive className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--ready-fg)" }} />
-                  <span>JJDR 영구 아카이브 보관</span>
-                </div>
-                <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                  {cleanupMode === "delete_worktree"
-                    ? "Worktree 삭제 시 %APPDATA%/jjdr/flow-archive/에 자동 백업됩니다."
-                    : "Ctrl+K → Flow 아카이브에서 언제든 검색·열람할 수 있습니다."}
-                </p>
-              </div>
-            </label>
-
-            {/* Option 3: 3-Way Local Workspace Disposition */}
-            <div
-              className="pt-2.5 flex flex-col gap-2 text-left"
-              style={{ borderTop: "1px solid var(--divider)" }}
-            >
-              <span
-                className="font-mono-code text-[10px] font-bold tracking-[0.12em] uppercase"
-                style={{ color: "var(--text-muted)" }}
-              >
-                작업공간 정리 방식
-              </span>
-              {(
-                [
-                  {
-                    id: "delete_worktree" as const,
-                    label: "Worktree 삭제 (권장)",
-                    desc: "연결된 터미널 종료 후 Worktree 폴더를 깔끔하게 제거합니다.",
-                  },
-                  {
-                    id: "close_flow_only" as const,
-                    label: "Worktree 유지 · Flow만 완료 종료",
-                    desc: ".jjdr-flow/만 정리하고 Worktree는 일반 작업용으로 남겨둡니다.",
-                  },
-                  {
-                    id: "keep_all" as const,
-                    label: "산출물만 보관하고 그대로 유지",
-                    desc: "PR 폴더/아카이브 저장만 수행하고 현재 상태를 유지합니다.",
-                  },
-                ] as const
-              ).map((opt) => (
-                <label
-                  key={opt.id}
-                  className="flex items-start gap-2.5 px-2.5 py-2 rounded-xl cursor-pointer transition-colors"
-                  style={
-                    cleanupMode === opt.id
-                      ? {
-                          background: "var(--accent-soft)",
-                          border: "1px solid var(--accent-border)",
-                        }
-                      : {
-                          background: "transparent",
-                          border: "1px solid transparent",
-                        }
-                  }
-                >
-                  <input
-                    type="radio"
-                    name="flow-cleanup-mode"
-                    checked={cleanupMode === opt.id}
-                    disabled={actionsDisabled}
-                    onChange={() => setCleanupMode(opt.id)}
-                    className="mt-0.5"
-                  />
-                  <div className="min-w-0">
-                    <div
-                      className="text-xs font-bold"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {opt.label}
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {opt.desc}
-                    </div>
-                  </div>
-                </label>
-              ))}
-
-              {cleanupMode === "delete_worktree" && (
-                <div className="ml-6 flex flex-col gap-1.5">
-                  {branch.trim() && (
-                    <label
-                      className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={deleteBranch}
-                        disabled={actionsDisabled}
-                        onChange={(e) => setDeleteBranch(e.target.checked)}
-                      />
-                      <span>
-                        로컬 브랜치 <code className="font-mono-code">{branch}</code> 함께 삭제
-                        {!isMerged ? " (미머지 주의)" : ""}
-                      </span>
-                    </label>
-                  )}
-                  {dirtyCount > 0 && (
-                    <label
-                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer"
-                      style={{ color: "var(--action-fg)" }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={forceDelete}
-                        disabled={actionsDisabled}
-                        onChange={(e) => setForceDelete(e.target.checked)}
-                      />
-                      <AlertTriangle className="w-3 h-3 shrink-0" />
-                      <span>
-                        미커밋 변경 {dirtyCount}건 무시하고 강제 삭제 (force)
-                      </span>
-                    </label>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+          <FlowCleanupOptionsCard
+            branch={branch}
+            isMerged={isMerged}
+            dirtyCount={dirtyCount}
+            actionsDisabled={actionsDisabled}
+            exportBundle={exportBundle}
+            bundleFolder={bundleFolder}
+            includeReadme={includeReadme}
+            availableDocs={availableDocs}
+            selectedDocs={selectedDocs}
+            effectiveSaveArchive={effectiveSaveArchive}
+            cleanupMode={cleanupMode}
+            deleteBranch={deleteBranch}
+            forceDelete={forceDelete}
+            onExportBundleChange={setExportBundle}
+            onBundleFolderChange={setBundleFolder}
+            onIncludeReadmeChange={setIncludeReadme}
+            onToggleDoc={handleToggleDoc}
+            onSaveArchiveChange={setSaveArchive}
+            onCleanupModeChange={setCleanupMode}
+            onDeleteBranchChange={setDeleteBranch}
+            onForceDeleteChange={setForceDelete}
+          />
 
           {/* Quick Utilities Row */}
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -781,7 +589,10 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
                   className="inline-flex items-center gap-1 text-[11px] font-mono-code font-medium cursor-pointer hover:underline"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  <FileText className="w-3 h-3 shrink-0" style={{ color: "var(--accent)" }} />
+                  <FileText
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
                   <span>{getFlowStageDocFile(s, flow)}</span>
                 </button>
               ))}

@@ -58,19 +58,22 @@ export function buildLatestManifest({
   releaseNotes = "",
   assets = [],
   publishedAt = new Date().toISOString(),
+  prerelease,
 }) {
   const cleanVer = String(version || "")
     .trim()
     .replace(/^v/i, "");
   const tagName = `v${cleanVer}`;
+  const isPrerelease =
+    prerelease !== undefined ? Boolean(prerelease) : cleanVer.includes("-");
   return {
     tag_name: tagName,
-    name: `jjdr ${tagName}`,
+    name: isPrerelease ? `jjdr ${tagName} (Beta)` : `jjdr ${tagName}`,
     body: String(releaseNotes || "").trim(),
     html_url: `https://github.com/${repo}/releases/tag/${tagName}`,
     published_at: publishedAt,
     draft: false,
-    prerelease: false,
+    prerelease: isPrerelease,
     assets,
   };
 }
@@ -107,12 +110,21 @@ function main() {
     notes = fs.readFileSync(args["notes-file"], "utf8");
   }
 
+  const prereleaseArg = args.prerelease;
+  const explicitPrerelease =
+    prereleaseArg === "true"
+      ? true
+      : prereleaseArg === "false"
+      ? false
+      : undefined;
+
   const assets = collectInstallerAssets(bundleDir, repo, tagName);
   const manifest = buildLatestManifest({
     version,
     repo,
     releaseNotes: notes,
     assets,
+    prerelease: explicitPrerelease,
   });
 
   fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");

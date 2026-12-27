@@ -1,0 +1,634 @@
+use std::collections::HashMap;
+
+use uuid::Uuid;
+
+use super::prompts::FlowPromptKind;
+use super::registry::{
+    next_stage_in_pipeline, preset_spec, sanitize_pipeline, stage_order_index, stage_spec,
+    FlowDocRole, FlowStageKind, STAGE_NOTE_CREATING_PR, STAGE_NOTE_DRAFTING_PR,
+};
+use super::review_tracker::{FlowReviewEventKind, FlowReviewTracker};
+use super::{
+    normalize_legacy_stage_map, FlowPresetId, FlowSessionMode, FlowStageId, FlowStageRecord,
+    FlowStageStatus, FlowState,
+};
+
+impl FlowState {
+    /// Returns the active stage pipeline for this Flow, falling back to canonical `FlowStageId::ALL`.
+    pub fn effective_pipeline(&self) -> Vec<FlowStageId> {
+        match self.pipeline.as_deref() {
+            Some(custom) if !custom.is_empty() => sanitize_pipeline(custom),
+            _ => FlowStageId::ALL.to_vec(),
+        }
+    }
+
+    /// Returns the markdown document filename for `stage`.
+    pub fn stage_doc_filename(&self, stage: FlowStageId) -> Option<&'static str> {
+        stage.doc_filename()
+    }
+
+    pub fn new(project_id: String, branch: String, goal: String, ts_ms: u64) -> Self {
+        let trimmed_goal = goal.trim().to_string();
+        let has_goal = !trimmed_goal.is_empty();
+        let mut stages = HashMap::new();
+        for stage in FlowStageId::ALL {
+            let is_plan = stage == FlowStageId::Plan;
+            stages.insert(
+                stage,
+                FlowStageRecord {
+                    status: if is_plan && has_goal {
+                        FlowStageStatus::Active
+                    } else {
+                        FlowStageStatus::Pending
+                    },
+                    started_ms: if is_plan && has_goal {
+                        Some(ts_ms)
+                    } else {
+                        None
+                    },
+                    completed_ms: None,
+                    doc_file: stage.doc_filename().map(String::from),
+                    doc_updated_ms: None,
+                    doc_revision: 0,
+                    session_mode: if is_plan {
+                        Some(FlowSessionMode::SameSession)
+                    } else {
+                        None
+                    },
+                    note: None,
+                },
+            );
+        }
+
+        Self {
+            version: 1,
+            id: Uuid::new_v4().to_string(),
+            project_id,
+            branch,
+            goal: trimmed_goal,
+            preset: FlowPresetId::Full,
+            pipeline: None,
+            current_stage: FlowStageId::Plan,
+            stages,
+            waiting_for_answer: false,
+            pr_number: None,
+            pr_url: None,
+            review_tracker: FlowReviewTracker::default(),
+            created_ms: ts_ms,
+            updated_ms: ts_ms,
+        }
+    }
+
+    pub fn apply_preset(&mut self, preset: FlowPresetId, ts_ms: u64) {
+        self.ensure_all_stages();
+        self.preset = preset;
+        let spec = preset_spec(preset);
+        let pipeline = self.effective_pipeline();
+        let initial_stage = pipeline.first().copied().unwrap_or(FlowStageId::Plan);
+
+        for &stage in &pipeline {
+            let should_skip = spec.skipped_stages.contains(&stage);
+            if let Some(rec) = self.stages.get_mut(&stage) {
+                if should_skip {
+                    if rec.status == FlowStageStatus::Pending {
+                        rec.status = FlowStageStatus::Skipped;
+                        rec.completed_ms = Some(ts_ms);
+                    }
+                } else if self.current_stage == initial_stage
+                    && rec.status == FlowStageStatus::Skipped
+                {
+                    rec.status = FlowStageStatus::Pending;
+                    rec.completed_ms = None;
+                }
+            }
+        }
+        self.updated_ms = ts_ms;
+    }
+
+    pub fn start_plan_with_goal(
+        &mut self,
+        goal: String,
+        preset: Option<FlowPresetId>,
+        ts_ms: u64,
+    ) {
+        self.ensure_all_stages();
+        self.goal = goal.trim().to_string();
+        self.current_stage = FlowStageId::Plan;
+        if let Some(p) = preset {
+            self.apply_preset(p, ts_ms);
+        }
+        if let Some(rec) = self.stages.get_mut(&FlowStageId::Plan) {
+            rec.status = FlowStageStatus::Active;
+            rec.started_ms = Some(ts_ms);
+            rec.completed_ms = None;
+        }
+        self.waiting_for_answer = false;
+        self.updated_ms = ts_ms;
+    }
+
+    fn is_non_gate_doc_stage(&self, stage: FlowStageId) -> bool {
+        let spec = stage_spec(stage);
+        let stage_note = self.stages.get(&stage).and_then(|r| r.note.as_deref());
+        !spec.allows_doc_gate_promotion
+            || (spec.doc_role == FlowDocRole::OptionalDraft
+                && (self.pr_number.is_some() || stage_note == Some(STAGE_NOTE_CREATING_PR)))
+    }
+
+    /// Pure deterministic state transition for `flow_check_stage_doc`.
+    /// Returns `true` only when `self` actually mutated and should be persisted.
+    pub fn apply_stage_doc_check(
+        &mut self,
+        stage: FlowStageId,
+        non_empty: bool,
+        mtime: Option<u64>,
+        ts_ms: u64,
+    ) -> bool {
+        self.ensure_all_stages();
+        let stage = stage.canonical();
+        let spec = stage_spec(stage);
+        let cur_status = self.stages.get(&stage).map(|r| r.status);
+
+        // ActionGate stages (e.g., Build) have no mandatory doc; AI completion flips directly to AwaitingApproval.
+        if spec.kind == FlowStageKind::ActionGate {
+            if cur_status == Some(FlowStageStatus::Active) {
+                self.mark_stage_awaiting_approval(stage, None, false, ts_ms);
+                return true;
+            }
+            return false;
+        }
+
+        let stage_started = self
+            .stages
+            .get(&stage)
+            .and_then(|r| r.started_ms)
+            .unwrap_or(0);
+        let prev_doc_mtime = self
+            .stages
+            .get(&stage)
+            .and_then(|r| r.doc_updated_ms)
+            .unwrap_or(0);
+        // Non-gate docs (AppendLog, Summary) and OptionalDraft during 1-click PR creation
+        // must never flip Active into AwaitingApproval.
+        let is_non_gate = self.is_non_gate_doc_stage(stage);
+        if is_non_gate {
+            if non_empty {
+                if let Some(m) = mtime {
+                    if m > prev_doc_mtime {
+                        if let Some(rec) = self.stages.get_mut(&stage) {
+                            rec.doc_updated_ms = Some(m);
+                            rec.doc_revision = rec.doc_revision.saturating_add(1);
+                        }
+                        self.updated_ms = ts_ms;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Allow 1.5s filesystem mtime granularity tolerance on Windows NTFS/FAT,
+        // while requiring strictly newer mtime (`m > prev_doc_mtime`) during revisions
+        // so a fast revise within 1.5s never falsely completes on the old document.
+        let is_fresh_doc = non_empty
+            && mtime
+                .map(|m| {
+                    if prev_doc_mtime > 0 {
+                        m > prev_doc_mtime && m.saturating_add(1500) >= stage_started
+                    } else {
+                        true
+                    }
+                })
+                .unwrap_or(true);
+
+        if cur_status == Some(FlowStageStatus::Active) {
+            if is_fresh_doc {
+                let bumped = mtime.map(|m| m > prev_doc_mtime).unwrap_or(true);
+                self.mark_stage_awaiting_approval(stage, mtime, bumped, ts_ms);
+                return true;
+            }
+            if !non_empty
+                && spec.allows_waiting_for_answer
+                && ts_ms.saturating_sub(stage_started) >= 3_000
+                && !self.waiting_for_answer
+            {
+                self.waiting_for_answer = true;
+                self.updated_ms = ts_ms;
+                return true;
+            }
+        } else if non_empty {
+            if let Some(m) = mtime {
+                if m > prev_doc_mtime {
+                    if let Some(rec) = self.stages.get_mut(&stage) {
+                        rec.doc_updated_ms = Some(m);
+                        rec.doc_revision = rec.doc_revision.saturating_add(1);
+                    }
+                    self.updated_ms = ts_ms;
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn ensure_all_stages(&mut self) {
+        let promoted_from_five_stage = self.pr_number.is_some()
+            && !self.stages.contains_key(&FlowStageId::CodeReview)
+            && self.current_stage == FlowStageId::Pr;
+        normalize_legacy_stage_map(&mut self.stages, Some(self.current_stage), self.pr_number);
+        if promoted_from_five_stage {
+            self.current_stage = FlowStageId::CodeReview;
+        }
+        for stage in FlowStageId::ALL {
+            let doc_file = stage.doc_filename().map(String::from);
+            self.stages.entry(stage).or_insert_with(|| FlowStageRecord {
+                status: FlowStageStatus::Pending,
+                started_ms: None,
+                completed_ms: None,
+                doc_file,
+                doc_updated_ms: None,
+                doc_revision: 0,
+                session_mode: None,
+                note: None,
+            });
+        }
+    }
+
+    pub fn transition_to(
+        &mut self,
+        target: FlowStageId,
+        mark_current: FlowStageStatus,
+        session_mode: Option<FlowSessionMode>,
+        ts_ms: u64,
+    ) {
+        self.ensure_all_stages();
+        let target = target.canonical();
+        let prev = self.current_stage;
+        let pipeline = self.effective_pipeline();
+
+        if prev != target {
+            if let Some(rec) = self.stages.get_mut(&prev) {
+                if mark_current == FlowStageStatus::Done || mark_current == FlowStageStatus::Skipped
+                {
+                    rec.status = mark_current;
+                    rec.completed_ms = Some(ts_ms);
+                    rec.note = None;
+                }
+            }
+
+            if let (Some(prev_idx), Some(target_idx)) = (
+                stage_order_index(&pipeline, prev),
+                stage_order_index(&pipeline, target),
+            ) {
+                if target_idx > prev_idx + 1 {
+                    for &mid in &pipeline[(prev_idx + 1)..target_idx] {
+                        if let Some(rec) = self.stages.get_mut(&mid) {
+                            if matches!(
+                                rec.status,
+                                FlowStageStatus::Pending
+                                    | FlowStageStatus::Active
+                                    | FlowStageStatus::AwaitingApproval
+                            ) {
+                                rec.status = FlowStageStatus::Skipped;
+                                rec.completed_ms = Some(ts_ms);
+                                rec.note = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(rec) = self.stages.get_mut(&target) {
+            rec.status = FlowStageStatus::Active;
+            rec.started_ms = Some(ts_ms);
+            rec.completed_ms = None;
+            rec.note = None;
+            if let Some(mode) = session_mode {
+                rec.session_mode = Some(mode);
+            }
+        }
+
+        self.current_stage = target;
+        self.waiting_for_answer = false;
+        self.updated_ms = ts_ms;
+    }
+
+    pub fn skip_to_stage(&mut self, target: FlowStageId, ts_ms: u64) {
+        self.ensure_all_stages();
+        let target = target.canonical();
+        let prev = self.current_stage;
+        let pipeline = self.effective_pipeline();
+        let prev_idx = stage_order_index(&pipeline, prev);
+        let target_idx = stage_order_index(&pipeline, target);
+
+        if let (Some(p_idx), Some(t_idx)) = (prev_idx, target_idx) {
+            if t_idx > p_idx {
+                for &s in &pipeline[p_idx..t_idx] {
+                    if let Some(rec) = self.stages.get_mut(&s) {
+                        if rec.status != FlowStageStatus::Done {
+                            rec.status = FlowStageStatus::Skipped;
+                            rec.completed_ms = Some(ts_ms);
+                            rec.note = None;
+                        }
+                    }
+                }
+            } else if prev != target {
+                if let Some(rec) = self.stages.get_mut(&prev) {
+                    if rec.status == FlowStageStatus::Active
+                        || rec.status == FlowStageStatus::AwaitingApproval
+                    {
+                        rec.status = FlowStageStatus::Pending;
+                        rec.note = None;
+                    }
+                }
+            }
+        } else if prev != target {
+            if let Some(rec) = self.stages.get_mut(&prev) {
+                if rec.status == FlowStageStatus::Active
+                    || rec.status == FlowStageStatus::AwaitingApproval
+                {
+                    rec.status = FlowStageStatus::Pending;
+                    rec.note = None;
+                }
+            }
+        }
+
+        if let Some(rec) = self.stages.get_mut(&target) {
+            rec.status = FlowStageStatus::Active;
+            rec.started_ms = Some(ts_ms);
+            rec.completed_ms = None;
+            rec.note = None;
+        }
+        self.current_stage = target;
+        self.waiting_for_answer = false;
+        self.updated_ms = ts_ms;
+    }
+
+    pub fn mark_stage_awaiting_approval(
+        &mut self,
+        stage: FlowStageId,
+        doc_updated_ms: Option<u64>,
+        bump_rev: bool,
+        ts_ms: u64,
+    ) {
+        self.ensure_all_stages();
+        if let Some(rec) = self.stages.get_mut(&stage) {
+            rec.status = FlowStageStatus::AwaitingApproval;
+            if let Some(mtime) = doc_updated_ms {
+                rec.doc_updated_ms = Some(mtime);
+            }
+            if bump_rev {
+                rec.doc_revision = rec.doc_revision.saturating_add(1);
+            }
+        }
+        self.waiting_for_answer = false;
+        self.updated_ms = ts_ms;
+    }
+
+    pub fn mark_current_revise(&mut self, ts_ms: u64) {
+        self.ensure_all_stages();
+        if let Some(rec) = self.stages.get_mut(&self.current_stage) {
+            rec.status = FlowStageStatus::Active;
+            rec.started_ms = Some(ts_ms);
+            rec.completed_ms = None;
+        }
+        self.waiting_for_answer = false;
+        self.updated_ms = ts_ms;
+    }
+
+    /// Applies state transitions associated with preparing a stage prompt.
+    /// Returns `true` when `self` was mutated and should be persisted.
+    pub fn apply_prompt_dispatch(
+        &mut self,
+        kind: FlowPromptKind,
+        target_stage: Option<FlowStageId>,
+        mark_current: Option<FlowStageStatus>,
+        session_mode: Option<FlowSessionMode>,
+        ts_ms: u64,
+    ) -> bool {
+        let mut mutated = false;
+
+        if let Some(target) = target_stage {
+            let mark = mark_current.unwrap_or(FlowStageStatus::Done);
+            self.transition_to(target.canonical(), mark, session_mode, ts_ms);
+            mutated = true;
+        } else if matches!(
+            kind,
+            FlowPromptKind::PlanRevise | FlowPromptKind::SelfReviewFix
+        ) {
+            self.mark_current_revise(ts_ms);
+            mutated = true;
+        }
+
+        if matches!(kind, FlowPromptKind::PrCreate | FlowPromptKind::PrDraft) {
+            self.ensure_all_stages();
+            self.current_stage = FlowStageId::Pr;
+            if let Some(pr_rec) = self.stages.get_mut(&FlowStageId::Pr) {
+                pr_rec.status = FlowStageStatus::Active;
+                pr_rec.started_ms = Some(ts_ms);
+                pr_rec.completed_ms = None;
+                pr_rec.note = Some(
+                    if kind == FlowPromptKind::PrCreate {
+                        STAGE_NOTE_CREATING_PR
+                    } else {
+                        STAGE_NOTE_DRAFTING_PR
+                    }
+                    .into(),
+                );
+            }
+            self.waiting_for_answer = false;
+            self.updated_ms = ts_ms;
+            mutated = true;
+        } else if kind == FlowPromptKind::PrSummary {
+            self.ensure_all_stages();
+            self.current_stage = FlowStageId::Cleanup;
+            if let Some(cleanup_rec) = self.stages.get_mut(&FlowStageId::Cleanup) {
+                cleanup_rec.status = FlowStageStatus::Active;
+                cleanup_rec.started_ms.get_or_insert(ts_ms);
+                cleanup_rec.completed_ms = None;
+            }
+            self.waiting_for_answer = false;
+            self.updated_ms = ts_ms;
+            mutated = true;
+        }
+
+        mutated
+    }
+
+    /// Updates stage record metadata after a user manually edits and saves a stage markdown document.
+    pub fn apply_manual_doc_save(
+        &mut self,
+        stage: FlowStageId,
+        filename: &str,
+        updated_ms: u64,
+        is_non_empty: bool,
+        ts_ms: u64,
+    ) {
+        self.ensure_all_stages();
+        let canonical = stage.canonical();
+        let promotes_gate = !self.is_non_gate_doc_stage(canonical);
+        if let Some(rec) = self.stages.get_mut(&canonical) {
+            rec.doc_file = Some(filename.into());
+            rec.doc_updated_ms = Some(updated_ms);
+            rec.doc_revision = rec.doc_revision.saturating_add(1);
+            if promotes_gate && rec.status == FlowStageStatus::Active && is_non_empty {
+                rec.status = FlowStageStatus::AwaitingApproval;
+            }
+        }
+        self.waiting_for_answer = false;
+        self.updated_ms = ts_ms;
+    }
+
+    /// Marks the Cleanup stage done before permanent archiving.
+    pub fn mark_cleanup_done(&mut self, ts_ms: u64) {
+        self.ensure_all_stages();
+        if let Some(rec) = self.stages.get_mut(&FlowStageId::Cleanup) {
+            rec.status = FlowStageStatus::Done;
+            rec.completed_ms = Some(ts_ms);
+        }
+        self.current_stage = FlowStageId::Cleanup;
+        self.updated_ms = ts_ms;
+    }
+
+    /// Passively syncs PR / Review / Merged states observed from existing JJDR trackers.
+    /// Returns `true` only when any field actually changed.
+    pub fn sync_pr_and_merge(
+        &mut self,
+        pr_number: Option<u32>,
+        pr_url: Option<String>,
+        has_changes_requested: bool,
+        all_approved: bool,
+        is_merged: bool,
+        ts_ms: u64,
+    ) -> bool {
+        self.ensure_all_stages();
+        let mut changed = false;
+
+        if pr_number.is_some() && self.pr_number != pr_number {
+            self.pr_number = pr_number;
+            changed = true;
+        }
+        if pr_url.as_ref().is_some_and(|u| !u.is_empty()) && self.pr_url != pr_url {
+            self.pr_url = pr_url;
+            changed = true;
+        }
+
+        let has_pr = self.pr_number.is_some();
+        // Brand-new or uncommitted branches at 0 commits ahead of default_branch report
+        // `is_merged=true` from `git branch --merged`. Only allow passive Cleanup promotion
+        // when a real PR exists at a merge-eligible stage, or the flow is already in Cleanup.
+        let eligible_for_merge =
+            (has_pr && stage_spec(self.current_stage).supports_passive_merge)
+                || self.current_stage == FlowStageId::Cleanup;
+
+        if is_merged && eligible_for_merge {
+            for done_stage in [FlowStageId::Pr, FlowStageId::CodeReview] {
+                if let Some(rec) = self.stages.get_mut(&done_stage) {
+                    if rec.status == FlowStageStatus::Active
+                        || rec.status == FlowStageStatus::AwaitingApproval
+                    {
+                        rec.status = FlowStageStatus::Done;
+                        rec.completed_ms = Some(ts_ms);
+                        rec.note = None;
+                        changed = true;
+                    } else if rec.status == FlowStageStatus::Pending {
+                        rec.status = if has_pr {
+                            FlowStageStatus::Done
+                        } else {
+                            FlowStageStatus::Skipped
+                        };
+                        rec.completed_ms = Some(ts_ms);
+                        rec.note = None;
+                        changed = true;
+                    }
+                }
+            }
+            if let Some(cleanup_rec) = self.stages.get_mut(&FlowStageId::Cleanup) {
+                if cleanup_rec.status != FlowStageStatus::AwaitingApproval
+                    && cleanup_rec.status != FlowStageStatus::Done
+                {
+                    cleanup_rec.status = FlowStageStatus::AwaitingApproval;
+                    cleanup_rec.started_ms.get_or_insert(ts_ms);
+                    changed = true;
+                }
+            }
+            if self.current_stage != FlowStageId::Cleanup {
+                self.current_stage = FlowStageId::Cleanup;
+                changed = true;
+            }
+            if has_pr {
+                let pr_num = self.pr_number.unwrap_or(0);
+                if self.review_tracker.record_event(
+                    format!("merged:{}", pr_num),
+                    FlowReviewEventKind::Merged,
+                    Vec::new(),
+                    format!("PR #{} 머지 확인", pr_num),
+                    ts_ms,
+                ) {
+                    changed = true;
+                }
+            }
+            if self.waiting_for_answer {
+                self.waiting_for_answer = false;
+                changed = true;
+            }
+        } else if has_pr {
+            if self.current_stage == FlowStageId::Pr {
+                let pipeline = self.effective_pipeline();
+                let next_stage = next_stage_in_pipeline(&pipeline, FlowStageId::Pr)
+                    .unwrap_or(FlowStageId::CodeReview);
+                if let Some(pr_rec) = self.stages.get_mut(&FlowStageId::Pr) {
+                    pr_rec.status = FlowStageStatus::Done;
+                    pr_rec.completed_ms = Some(ts_ms);
+                    pr_rec.note = None;
+                }
+                if let Some(next_rec) = self.stages.get_mut(&next_stage) {
+                    next_rec.status = FlowStageStatus::Active;
+                    next_rec.started_ms.get_or_insert(ts_ms);
+                    next_rec.completed_ms = None;
+                    next_rec.note = None;
+                }
+                self.current_stage = next_stage;
+                changed = true;
+            } else if self.current_stage == FlowStageId::Cleanup
+                && has_changes_requested
+                && self.effective_pipeline().contains(&FlowStageId::CodeReview)
+            {
+                if let Some(cleanup_rec) = self.stages.get_mut(&FlowStageId::Cleanup) {
+                    if cleanup_rec.status == FlowStageStatus::Active {
+                        cleanup_rec.status = FlowStageStatus::Pending;
+                        cleanup_rec.completed_ms = None;
+                    }
+                }
+                if let Some(rev_rec) = self.stages.get_mut(&FlowStageId::CodeReview) {
+                    if rev_rec.status != FlowStageStatus::Active {
+                        rev_rec.status = FlowStageStatus::Active;
+                        rev_rec.started_ms.get_or_insert(ts_ms);
+                        rev_rec.completed_ms = None;
+                    }
+                }
+                self.current_stage = FlowStageId::CodeReview;
+                changed = true;
+            } else if self.current_stage == FlowStageId::CodeReview {
+                let _ = all_approved; // Stage 5 shows "Approved" banner; auto-advances on actual GitHub merge.
+                if let Some(rev_rec) = self.stages.get_mut(&FlowStageId::CodeReview) {
+                    if rev_rec.status != FlowStageStatus::Active {
+                        rev_rec.status = FlowStageStatus::Active;
+                        rev_rec.started_ms.get_or_insert(ts_ms);
+                        rev_rec.completed_ms = None;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if !stage_spec(self.current_stage).allows_waiting_for_answer && self.waiting_for_answer {
+            self.waiting_for_answer = false;
+            changed = true;
+        }
+        if changed {
+            self.updated_ms = ts_ms;
+        }
+        changed
+    }
+}

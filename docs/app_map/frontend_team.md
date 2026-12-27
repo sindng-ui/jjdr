@@ -89,7 +89,7 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
 | `src/components/reviewOnly/ReviewOnlyAppShell.tsx` | 리뷰 전용 Partial 모드 최상위 쉘: 마운트 시 Partial 창 경계 적용, `resize` 위치 영속화, Dock-Aware `+580px` 터미널 인스펙터 30초 CSS-hidden 유예 마운트, 단일 축 대시보드(`TopBar`/`StatusHero`(ETag 유지·`Shift+클릭` 강제 동기화)/`Outgoing`/`Incoming`/`Completed`) 및 `⚙` 인라인 설정 뷰 전환 (`React.memo`, Zero-Blur) | `ReviewOnlyAppShell` |
-| `src/components/reviewOnly/ReviewOnlyTopBar.tsx` | `44px` 리뷰 전용 프레임리스 타이틀바 (`jjdr review` 배지, ETag 유지 `[↻ Sync]`(**`Shift+클릭` ETag 우회 강제 동기화**) 및 API 잔여량 `<1000` 경고, **3-Way 역할 드롭다운 필(`TeamReviewRoleControl`)**, `Auto-Approve`, `[+ 요청]`(`receiving_only` 숨김), Pin 항상 위, `[⚙]`, 최소화·닫기, `React.memo`, Zero-Blur) | `ReviewOnlyTopBar` |
+| `src/components/reviewOnly/ReviewOnlyTopBar.tsx` | `44px` 리뷰 전용 프레임리스 타이틀바 (`jjdr review`·베타 실행 시 `BETA` 배지, ETag 유지 `[↻ Sync]`(**`Shift+클릭` ETag 우회 강제 동기화**) 및 API 잔여량 `<1000` 경고, **3-Way 역할 드롭다운 필(`TeamReviewRoleControl`)**, `Auto-Approve`, `[+ 요청]`(`receiving_only` 숨김), Pin 항상 위, `[⚙]`, 최소화·닫기, `React.memo`, Zero-Blur) | `ReviewOnlyTopBar` |
 | `src/components/reviewOnly/ReviewOnlyStatusHero.tsx` | Time to Chill 감성 상태 헤더 (진행/승인대기/요청중 카운트 필, **`receiving_only` 시 순수 수신 문구 + 무인 자동리뷰 상태 1줄 요약 스트립(`수신 전용 · 자동승인 ON/OFF · 완료 10분 자동정리`)**, 그 외 3-Way 필터 칩, `onSyncNow` `Shift+클릭` ETag 우회 전달, `React.memo`, Zero-Blur) | `ReviewOnlyStatusHero` |
 | `src/components/reviewOnly/ReviewOnlyOutgoingSection.tsx` | 내가 리뷰 요청한 Outgoing PR 단일 축 섹션 컨테이너 (`React.memo`) | `ReviewOnlyOutgoingSection` |
 | `src/components/reviewOnly/ReviewOnlyOutgoingRow.tsx` | Outgoing PR 콤팩트 행 (상태 점, PR 번호·제목, 리뷰어별 등급/상태 칩·**1시간+ 미응답 경고**, `[↻]` 전원 재요청, `[📋]` 코멘트 프롬프트 복사, 상세 팝오버 트리거, `React.memo`) | `ReviewOnlyOutgoingRow` |

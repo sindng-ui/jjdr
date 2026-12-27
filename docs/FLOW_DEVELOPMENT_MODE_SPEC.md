@@ -8,15 +8,15 @@
 
 ## 0. 문서 경계 (Anti-Overlap Contract) & 부분 읽기 라우팅
 
-이 문서는 `UI_SCENARIOS.md`나 `docs/app_map/flow.md`와 파일 목록을 중복 나열하지 않고, 오직 **Flow 개발 모드의 철학·End-to-End 시나리오(`F1`~`F9`)·상태 전이 진리표·16대 절대 불변식(`F-INV-01`~`F-INV-16`)·실전 장애 교훈(Pitfalls)·테스트 1:1 매핑·Phase 2+ 확장 호환 규칙**만 관리합니다.
+이 문서는 `UI_SCENARIOS.md`나 `docs/app_map/flow.md`와 파일 목록을 중복 나열하지 않고, 오직 **Flow 개발 모드의 철학·End-to-End 시나리오(`F1`~`F9`)·상태 전이 진리표·17대 절대 불변식(`F-INV-01`~`F-INV-17`)·실전 장애 교훈(Pitfalls)·테스트 1:1 매핑·확장형 아키텍처 & 새 단계 추가 가이드**만 관리합니다.
 
 | 수정 대상 경로 | 먼저 읽을 섹션 |
 | :--- | :---: |
-| `src-tauri/src/flow/{mod,storage,review_tracker,cleanup}.rs`, `commands/flow.rs` | **섹션 2 · 3 (`F-INV-01`, `06`, `07`, `09`, `11`, `12`, `15`)** |
-| `src-tauri/src/flow/prompts.rs`, `ProjectAdvancedSection.tsx` | **섹션 3 (`F-INV-05`, `08`, `15`)** |
-| `src/utils/{flowMachine,flowViewState,flowCleanupSummary}.ts`, `src/hooks/useFlowDispatchHandoff.ts` | **섹션 2 · 3 (`F-INV-03`, `06`, `07`, `15`, `16`)** |
+| `src-tauri/src/flow/{mod,registry,machine,storage,archive,review_tracker,cleanup}.rs`, `commands/flow.rs` | **섹션 2 · 3 (`F-INV-01`, `06`, `07`, `09`, `11`, `12`, `15`, `17`)** |
+| `src-tauri/src/flow/prompts.rs`, `ProjectAdvancedSection.tsx` | **섹션 3 (`F-INV-05`, `08`, `15`, `17`)** |
+| `src/utils/{flowRegistry,flowGateResolver,flowMachine,flowViewState,flowSyncHelpers,flowPaneDispatchHelpers,flowCleanupSummary}.ts`, `src/hooks/{useFlowDispatchHandoff,useFlowStageDocSync}.ts` | **섹션 2 · 3 (`F-INV-03`, `06`, `07`, `15`, `16`, `17`)** |
 | `src/utils/{flowWorkspace,docSplitWorkspace,teardownUiCleanup}.ts`, `src/store/useFlowStore.ts`, `src/hooks/useFlowSync.ts` | **섹션 2 · 3 (`F-INV-02`, `04`, `05`, `06`, `07`, `10`, `12`, `13`)** |
-| `src/components/flow/*.tsx`, `src/hooks/useFlowPaneActions.ts`, `CreateWorktreeModal.tsx`, `ZenModeView.tsx` | **섹션 1 · 2 · 3 (`F-INV-02`, `03`, `04`, `10`, `13`, `14`, `15`, `16`)** |
+| `src/components/flow/*.{ts,tsx}`, `src/hooks/useFlowPaneActions.ts`, `CreateWorktreeModal.tsx`, `ZenModeView.tsx` | **섹션 1 · 2 · 3 · 6 (`F-INV-02`, `03`, `04`, `10`, `13`, `14`, `15`, `16`, `17`)** |
 
 ---
 
@@ -132,6 +132,11 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 - Stage 5 `FlowCodeReviewWorkspace`는 `FlowPrReviewPanel`(O(1) `selectWorktreeAuthoredReview`, 리뷰어 0명 시 `FlowQuickReviewerBanner`, `[리뷰어 지정]`/`[+ 리뷰어]`, `[코멘트 AI 반영 & 로그]`, `[재리뷰 요청 (Re-req)]` + 15초 `[강제 재요청]`), 경과 일수 배지, 4칸 라운드/요청/피드백/반영 스트립, 접이식 최근 3건 타임라인 + `[상세 로그]` 토글을 `Alt+W` 내부에서 완결합니다.
 - 단발성 Worktree 승격 모달(`FlowPromoteModal`)도 프리셋(`Full`/`Hotfix`/`문서·리팩토링`) 선택과 `Ctrl+Enter` 시작을 지원합니다(메인·자동리뷰 전용 워크트리는 승격 차단).
 
+### `F-INV-17` · Capability 기반 Stage Registry · 동적 파이프라인 & Rust↔TS 계약 (`flow/registry.rs`, `flow/machine.rs`, `flowRegistry.ts`, `flowGateResolver.ts`, `stageViewRegistry.ts`)
+- 모든 단계 메타·문서 파일명·문서 역할(`FlowDocRole`)·행동 성질(`FlowStageKind` / `FlowStageCapabilities`)·프리셋 스킵 목록(`skippedStages`)은 Rust `src-tauri/src/flow/registry.rs`와 TS `src/utils/flowRegistry.ts` 단일 진실 공급원에서 선언합니다.
+- `FlowState.pipeline` (`#[serde(default, skip_serializing_if = "Option::is_none")]`)이 미지정이면 기본 6단계 파이프라인을 사용하고, 지정 시 Rust `effective_pipeline()`과 TS `getEffectiveFlowPipeline()`·`getNextActiveStage()`·`getStageNumberCode()`·`getBundleDocCandidates()`가 동적 순서/번호/전이를 일관되게 계산합니다.
+- `PromptContext.stage_skills` (`resolve_stage_skill` → 레거시 `plan_skill`/`review_skill` 폴백)와 `FlowStageDescriptor.inspectDoc` 훅을 통해 새 단계 추가 시 코어 엔진/UI 하드코딩 없이 확장하며, `src/utils/flowRegistry.test.ts`가 Rust↔TS 레지스트리 1:1 정합성을 `npm run check:flow`에서 자동 강제합니다.
+
 ---
 
 ## 섹션 4 · 실전 장애 교훈 (Pitfalls Catalog)
@@ -169,14 +174,52 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 | `F-INV-14` | `flowHardening.test.ts` (`FlowWorkingHero` 정적 비퇴행 · `handleDocSplitEscape` 4단 우선순위) | — |
 | `F-INV-15` | `flowHardening.test.ts` (`hotfix`/`refactor_docs` 게이트 분기) | `regression_tests::preset_backward_compat_hotfix_skip_and_prompt_injection`, `legacy_six_stage_and_five_stage_json_normalize_to_canonical_six_stages` |
 | `F-INV-16` | `flowViewState.test.ts` (`explicitDocPreview`), `flowHardening.test.ts` (`isFlowStageInterrupted`, `FlowCodeReviewWorkspace`/`FlowCleanupWorkspace` 정적 계약) | `regression_tests::storage_enforces_*` (`append_pr_log`), `review_tracker_tracks_rounds_*` |
+| `F-INV-17` | `flowRegistry.test.ts` (Rust↔TS 1:1 계약 · 동적 `pipeline` · `inspectFlowStageDoc` · `stageViewRegistry` · `shouldCheckFlowStageDoc`) | `flow::registry_tests::*` (Spec↔화이트리스트 정합 · 커스텀 `pipeline` 전이/레거시 JSON 호환 · `apply_prompt_dispatch`/`apply_manual_doc_save` · `stage_skills` 폴백) |
 
 ---
 
-## 섹션 6 · Phase 2+ 확장 시 필수 호환성 체크리스트
+## 섹션 6 · 확장형 Flow 아키텍처 & 새 중간 단계 추가 실전 가이드 (`F-INV-17`)
 
-앞으로 Flow 개발 모드를 발전시킬 때 아래 5가지를 반드시 함께 점검합니다:
-1. **스키마 하위 호환**: `FlowState`/`FlowStageRecord`에 필드를 추가할 때는 Rust에 반드시 `#[serde(default)]`를 붙여 기존 Worktree의 `.jjdr-flow/flow.json`과 `%APPDATA%/jjdr/flow-archive/` 역직렬화가 절대 실패하지 않게 합니다.
-2. **단계·문서 추가 동기화**: 새 단계나 `.jjdr-flow/*.md` 문서를 추가하면 `FlowStageId::ALL`, `ALLOWED_FLOW_DOC_FILES`, `FLOW_STAGE_ORDER`, `FLOW_STAGE_META`, `resolveFlowPaneMode`, `resolveFlowGateActions`를 동시에 갱신합니다.
-3. **자동 동기화 4축**: 코드 변경 시 ① `docs/app_map/flow.md` (+ `npm run check:map`), ② `docs/FLOW_DEVELOPMENT_MODE_SPEC.md` + `important/flow_guardrails.md`, ③ `docs/UI_SCENARIOS.md` + `docs/TEST_COVERAGE_MATRIX.md`, ④ `npm run check:flow` + `npm run check:perf`를 함께 갱신·검증합니다.
-4. **파일 크기 분할 우선**: `FlowLeftPaneShell.tsx`의 비동기 액션은 `src/hooks/useFlowPaneActions.ts`로 분리 유지하며, 새 기능은 독립 컴포넌트(`Flow*Panel.tsx`)나 전용 훅(`useFlow*.ts`), 순수 유틸(`flowViewState.ts`/`flowMachine.ts`)로 분리해 900줄 한도를 여유 있게 지킵니다.
-5. **향후 고도화 백로그 후보**: 사용자 정의 커스텀 프리셋(프로젝트별 단계 구성 저장), 다중 AI 교차 리뷰 자동 병합 리포트, 팀 공용 Flow 템플릿 공유(`docs/flow-templates/`).
+Flow는 6단계 하드코딩 분산 구조를 벗어나 **Capability 기반 Stage Registry + 동적 파이프라인(`FlowState.pipeline`) + Rust↔TS 1:1 계약 검증** 구조로 설계되어 있습니다.
+
+### 6.1 계층 경계 (Single Source of Truth)
+| 계층 | Rust (`src-tauri/src/flow/`) | Frontend (`src/`) | 책임 |
+| :--- | :--- | :--- | :--- |
+| **Stage/Preset SSOT** | `registry.rs` (`FLOW_STAGE_SPECS`, `FLOW_PRESET_SPECS`) | `utils/flowRegistry.ts` (`FLOW_STAGE_REGISTRY`, `FLOW_PRESET_REGISTRY`) | 단계 순서·문서명·`kind`/`docRole`·Capabilities·프리셋 스킵·동적 순번(`STAGE 0N`)·`inspectDoc` 훅 |
+| **순수 상태 머신 / 전이** | `machine.rs` (`FlowState` impl, `effective_pipeline`) | `utils/flowGateResolver.ts`, `utils/flowViewState.ts`, `utils/flowSyncHelpers.ts` | 동적 파이프라인 전이·스킵·비게이트 가드·화면 모드·중단 복구·AI Idle 문서 검사 |
+| **저장소 / 아카이브 / IPC** | `storage.rs`, `archive.rs`, `cleanup.rs`, `commands/flow.rs` | `services/tauriFlowBridge.ts`, `store/useFlowStore.ts`, `hooks/useFlow*.ts` | Git 무오염 격리·원자 락·PR 번들·영구 아카이브·O(1) 스토어·0-리렌더 동기화 |
+| **UI 뷰 어댑터** | `prompts.rs` (`stage_skills` + 의미 기반 헤더) | `components/flow/stageViewRegistry.ts`, `FlowLeftPaneShell.tsx`, `FlowCleanupOptionsCard.tsx` | 단계별 Hero 카피·전용 워크스페이스 라우팅·동적 번들 체크리스트 |
+| **자동 계약 테스트** | `registry_tests.rs` | `utils/flowRegistry.test.ts` (`npm run check:flow`) | Rust↔TS 단계 순서·문서명·`docRole`·Capabilities·프리셋 스킵 1:1 드리프트 차단 |
+
+### 6.2 Capability 매트릭스 (선언만으로 자동 활성화되는 동작)
+| 속성 | 값 / 플래그 | 자동 반영되는 엔진·UI (추가 수정 0줄) |
+| :--- | :--- | :--- |
+| `kind` | `doc_gate` / `action_gate` / `external_action` / `workspace` | `apply_stage_doc_check`, `resolveFlowPaneMode`, `flowGateResolver` 범용 폴백 |
+| `docRole` | `gate` / `optional_draft` / `append_log` / `summary` / `none` | `is_non_gate_doc_stage`(`apply_stage_doc_check`·`apply_manual_doc_save` 공용), `FlowWorkingHero`/`FlowDecisionHeroCard` 문서 확인 버튼, `shouldCheckFlowStageDoc` |
+| `awaitsDocCreationWhileActive` | `boolean` | AI가 문서를 쓰기 전 `working_hero` 유지 (`resolveFlowPaneMode`) |
+| `requiresLiveAiForCompletion` | `boolean` | AI 터미널 강제 종료 시 완료 오판 차단 → 중단 복구 트리거 (`shouldCheckFlowStageDoc`) |
+| `supportsDocCheckOnAiIdle` / `autoOpenDocOnComplete` | `boolean` | AI 종료 에지 자동 문서 검사 및 좌측 마크다운 자동 오픈 (`useFlowSync`, `useFlowStageDocSync`) |
+| `usesDedicatedWorkspace` / `suppressInterruptedWarning` | `boolean` | 장기 체류 전용 뷰 보호(`explicitDocPreview`), 오탐 중단 경고 억제, 복귀 버튼 라벨 자동화 |
+| `passiveMergeEligible` | `boolean` | `sync_pr_and_merge` & `isEligibleForPassiveFlowMerge` 머지 자격 이중 가드 |
+| `inspectDoc?(md)` | `(md) => { needsFix, ... }` | `useFlowStageDocSync` 마크다운 자동 판정(예: Self-Review `NEEDS_FIX`, 향후 QA 미체크 감지) |
+| `stage_skills` | `HashMap<stage_label, skill>` | `PromptContext::resolve_stage_skill`로 단계별 프로젝트 스킬 자동 주입(기존 `plan_skill`/`review_skill` 폴백 유지) |
+
+### 6.3 새 중간 단계 추가 4-Step 레시피 (예: `plan` ↔ `build` 사이 `design` 또는 `build` ↔ `self_review` 사이 `qa_verify`)
+1. **Backend SSOT 등록**:
+   - `src-tauri/src/flow/mod.rs`: `FlowStageId` enum에 변형 추가 + `ALL` / `ALLOWED_FLOW_DOC_FILES` 갱신 (신규 단계 문서는 순번 없는 의미 기반 파일명 권장, 예: `design.md`, `qa-check.md`).
+   - `src-tauri/src/flow/registry.rs`: `FLOW_STAGE_SPECS` 원하는 위치에 `FlowStageSpec` 1항목 선언.
+   - `src-tauri/src/flow/prompts.rs`: `FlowPromptKind`와 `build_stage_prompt` 템플릿 추가(필요 시 `ctx.resolve_stage_skill(FlowStageId::NewStage)` 호출).
+2. **Frontend SSOT 등록**:
+   - `src/types/flow.ts`: `FlowStageId` / `FlowPromptKind` 유니온에 추가.
+   - `src/utils/flowRegistry.ts`: `FLOW_STAGE_ORDER`와 `FLOW_STAGE_REGISTRY`에 `FlowStageDescriptor` 1항목 선언 (`docRole`, `kind`, `capabilities`, `workingCopy`, `topBannerHeadline`, 필요 시 `inspectDoc`/`formatStepperLabel`).
+   - *(여기까지만 끝내도 `apply_stage_doc_check`, `flow_save_doc`, `resolveFlowPaneMode`, `isFlowStageInterrupted`, `useFlowSync`, `useFlowStageDocSync`, `FlowStepperHeader`, `FlowGlanceStrip`, `FlowCleanupWorkspace`, `FlowGateActionBar`, `STAGE 0N` 순번은 **0줄 수정으로 자동 연동**됩니다.)*
+3. **특수 UI·액션 어댑터 (필요한 단계만 선택 적용)**:
+   - 기본 `doc_gate`/`action_gate`로 충분하면 `flowGateResolver.ts`와 `stageViewRegistry.ts`의 `default` 폴백이 자동 처리합니다.
+   - 도메인 고유 CTA나 전용 워크스페이스가 필요할 때만 `flowGateResolver.ts`, `stageViewRegistry.ts`, `FlowLeftPaneShell.tsx`에 전용 분기/컴포넌트를 등록합니다.
+4. **계약 검증 & 4축 동기화**:
+   - `npm run check:flow` 실행 → `flowRegistry.test.ts`가 Rust `registry.rs` ↔ TS `flowRegistry.ts` 1:1 정합성을 자동 검증합니다.
+   - 스키마 신규 필드에는 반드시 `#[serde(default)]`를 부여해 기존 `.jjdr-flow/flow.json`·영구 아카이브 하위 호환을 보장하고, `docs/app_map/flow.md`(+ `npm run check:map`), 본 문서, `important/flow_guardrails.md`, `docs/TEST_COVERAGE_MATRIX.md`, `npm run check:perf`를 함께 통과시킵니다.
+
+### 6.4 파일 크기 분할 & 향후 고도화 백로그
+- 모든 Flow 모듈은 900줄 상한 대비 여유(목표 650줄 이하)를 유지하며, 신규 기능은 `flowRegistry`·`flowSyncHelpers`·`flowPaneDispatchHelpers`·`useFlowStageDocSync`·`stageViewRegistry`·독립 UI 카드(`Flow*Card.tsx`) 단위로 분리합니다.
+- **향후 백로그 후보**: 프로젝트별 커스텀 `pipeline` 프리셋 편집 UI, `flow_stage_skills` 프로젝트 설정 UI, 다중 AI 교차 리뷰 자동 병합 리포트, 팀 공용 Flow 템플릿 공유(`docs/flow-templates/`).

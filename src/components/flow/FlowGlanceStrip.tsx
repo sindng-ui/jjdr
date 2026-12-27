@@ -3,11 +3,13 @@ import { Check, Compass, FileText, SkipForward } from "lucide-react";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
-  FLOW_STAGE_META,
-  FLOW_STAGE_ORDER,
   getFlowStageRecord,
   resolveFlowChipSummary,
 } from "../../utils/flowMachine";
+import {
+  formatFlowStepperStageLabel,
+  getEffectiveFlowPipeline,
+} from "../../utils/flowRegistry";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
 
 interface FlowGlanceStripProps {
@@ -87,9 +89,8 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
       </div>
 
       <div className="flex items-center gap-1.5 flex-wrap">
-        {FLOW_STAGE_ORDER.map((stage) => {
+        {getEffectiveFlowPipeline(flow).map((stage) => {
           const rec = getFlowStageRecord(flow, stage);
-          const meta = FLOW_STAGE_META[stage];
           const isCurrent = flow.current_stage === stage;
           const isDone = rec.status === "done";
           const isSkipped = rec.status === "skipped";
@@ -140,13 +141,7 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
               ) : isSkipped ? (
                 <SkipForward className="w-2.5 h-2.5" />
               ) : null}
-              <span>
-                {stage === "pr" && flow.pr_number
-                  ? `PR #${flow.pr_number}`
-                  : stage === "code_review" && (flow.review_tracker?.current_round ?? 0) > 0
-                  ? `${meta.shortLabel} R${flow.review_tracker?.current_round}`
-                  : meta.shortLabel}
-              </span>
+              <span>{formatFlowStepperStageLabel(flow, stage)}</span>
             </button>
           );
         })}

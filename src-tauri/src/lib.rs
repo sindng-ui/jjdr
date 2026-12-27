@@ -358,6 +358,7 @@ pub fn run() {
             commands::overlay::dismiss_living_pill_session,
             commands::update::get_app_version,
             commands::update::check_for_update,
+            commands::update::check_stable_rollback,
             commands::update::download_and_install_update,
             commands::update::open_external_url,
             commands::gemini_bridge::get_gemini_bridge_status,

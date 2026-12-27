@@ -5,11 +5,29 @@ on:
     branches:
       - master
       - main
+      - beta
   workflow_dispatch:
     inputs:
       release_notes:
         description: "Optional highlight notes to prepend to What's New"
         required: false
+        default: ""
+  workflow_call:
+    inputs:
+      release_notes:
+        description: "Optional highlight notes to prepend to What's New"
+        required: false
+        type: string
+        default: ""
+      force_release:
+        description: "Force release even if version matches previous commit"
+        required: false
+        type: boolean
+        default: false
+      checkout_ref:
+        description: "Optional git ref to checkout (used by promote-stable workflow)"
+        required: false
+        type: string
         default: ""
 
 permissions:
@@ -21,24 +39,37 @@ jobs:
     outputs:
       should_release: ${{ steps.compare_version.outputs.should_release }}
       version: ${{ steps.pkg_version.outputs.version }}
+      is_prerelease: ${{ steps.pkg_version.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.checkout_ref }}
           fetch-depth: 2
 
-      - name: Extract Current package.json Version
+      - name: Extract Current package.json Version & Channel
         id: pkg_version
         run: |
           CURRENT_VER=$(node -p "require('./package.json').version")
+          if [[ "$CURRENT_VER" == *-* ]]; then
+            IS_PRE="true"
+          else
+            IS_PRE="false"
+          fi
           echo "version=${CURRENT_VER}" >> "$GITHUB_OUTPUT"
-          echo "Current version in package.json: ${CURRENT_VER}"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+          echo "Current version in package.json: ${CURRENT_VER} (is_prerelease=${IS_PRE})"
+
+          if [ "${{ github.ref_name }}" = "beta" ] && [ "$IS_PRE" = "false" ]; then
+            echo "::error::Stable version (${CURRENT_VER}) cannot be released from the 'beta' branch. Use a -beta.N version or promote via main."
+            exit 1
+          fi
 
       - name: Compare with Previous Commit Version
         id: compare_version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "Manual dispatch triggered. Triggering release!"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ inputs.force_release }}" = "true" ]; then
+            echo "Manual/promoted dispatch triggered. Triggering release!"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -72,6 +103,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.checkout_ref }}
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -125,29 +157,45 @@ jobs:
       - name: Build Frontend
         run: npm run build
 
+      - name: Compute Release Metadata
+        id: release_meta
+        shell: bash
+        run: |
+          VER="${{ needs.check-version.outputs.version }}"
+          IS_PRE="${{ needs.check-version.outputs.is_prerelease }}"
+          if [ "$IS_PRE" = "true" ]; then
+            echo "release_name=jjdr v${VER} (Beta)" >> "$GITHUB_OUTPUT"
+            echo "bundle_args=--bundles nsis" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_name=jjdr v${VER}" >> "$GITHUB_OUTPUT"
+            echo "bundle_args=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Generate Release Notes (What's New)
         id: release_notes
         shell: bash
         env:
-          CUSTOM_NOTES: ${{ github.event.inputs.release_notes }}
+          CUSTOM_NOTES: ${{ inputs.release_notes || github.event.inputs.release_notes }}
         run: |
           node scripts/generate-release-notes.mjs \
             --version="${{ needs.check-version.outputs.version }}" \
             --repo="${{ github.repository }}" \
             --github-output="body"
 
-      - name: Build Tauri Desktop (.exe / .msi)
+      - name: Build Tauri Desktop Installer
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v${{ needs.check-version.outputs.version }}
-          releaseName: 'jjdr v${{ needs.check-version.outputs.version }}'
+          releaseName: ${{ steps.release_meta.outputs.release_name }}
           releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
-          prerelease: false
+          prerelease: ${{ needs.check-version.outputs.is_prerelease == 'true' }}
+          args: ${{ steps.release_meta.outputs.bundle_args }}
 
-      - name: Generate & Upload Rate-Limit-Free latest.json Manifest
+      - name: Generate & Upload Stable latest.json Manifest
+        if: needs.check-version.outputs.is_prerelease != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -157,5 +205,30 @@ jobs:
             --version="${{ needs.check-version.outputs.version }}" \
             --repo="${{ github.repository }}" \
             --bundle-dir="src-tauri/target/release/bundle" \
+            --prerelease=false \
             --out="latest.json"
           gh release upload "v${{ needs.check-version.outputs.version }}" latest.json --clobber
+
+      - name: Generate & Upload Rate-Limit-Free Beta Manifest (beta-channel/beta.json)
+        if: needs.check-version.outputs.is_prerelease == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NOTES_BODY: ${{ steps.release_notes.outputs.body }}
+        run: |
+          VER="${{ needs.check-version.outputs.version }}"
+          node scripts/generate-latest-manifest.mjs \
+            --version="${VER}" \
+            --repo="${{ github.repository }}" \
+            --bundle-dir="src-tauri/target/release/bundle" \
+            --prerelease=true \
+            --out="beta.json"
+          gh release upload "v${VER}" beta.json --clobber
+          if ! gh release view beta-channel >/dev/null 2>&1; then
+            gh release create beta-channel \
+              --prerelease \
+              --title "jjdr Beta Channel Feed" \
+              --notes "Rolling rate-limit-free Beta update manifest pointer. Managed automatically by CI." \
+              --target "${{ github.sha }}"
+          fi
+          gh release upload beta-channel beta.json --clobber

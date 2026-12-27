@@ -120,6 +120,18 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
+/// Returns true iff `raw` parses as a SemVer string with a non-empty prerelease identifier.
+pub fn is_prerelease_version(raw: &str) -> bool {
+    parse_version(raw)
+        .map(|v| !v.prerelease.is_empty())
+        .unwrap_or(false)
+}
+
+/// Compares two SemVer strings according to SemVer 2.0.0 precedence.
+pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+    parse_version(a).zip(parse_version(b)).map(|(x, y)| x.cmp(&y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +169,29 @@ mod tests {
         assert!(parse_version("1.2.3.4").is_none());
         assert!(parse_version("1.2.3-").is_none());
         assert!(!is_newer_version("0.3.0", "invalid"));
+    }
+
+    #[test]
+    fn detects_prerelease_and_compares_versions() {
+        assert!(is_prerelease_version("0.9.1-beta.1"));
+        assert!(is_prerelease_version("v0.9.1-beta.2"));
+        assert!(!is_prerelease_version("0.9.1"));
+        assert!(!is_prerelease_version("v0.9.0"));
+        assert!(!is_prerelease_version("invalid"));
+
+        assert_eq!(
+            compare_versions("0.9.1-beta.1", "0.9.1-beta.2"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions("0.9.1-beta.2", "0.9.1"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_versions("0.9.1", "0.9.1-beta.2"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(compare_versions("v0.9.1", "0.9.1"), Some(Ordering::Equal));
+        assert_eq!(compare_versions("0.9.1", "invalid"), None);
     }
 }

@@ -228,6 +228,7 @@ export interface UiStoreState {
   standaloneShellModalMode: StandaloneShellModalMode;
   dismissedAuthoredReviewIds: Record<string, true>;
   reviewCommentAlerts: ReviewCommentAlert[];
+  appVersion: string | null;
   updateInfo: UpdateCheckResult | null;
   updateModalOpen: boolean;
   updateModalBusy: boolean;
@@ -325,6 +326,7 @@ export interface UiStoreState {
   enqueueReviewCommentAlerts: (alerts: ReviewCommentAlert[]) => void;
   dismissReviewCommentAlert: (id?: string) => void;
   clearReviewCommentAlerts: () => void;
+  setAppVersion: (version: string | null) => void;
   setUpdateInfo: (info: UpdateCheckResult | null) => void;
   setUpdateModalOpen: (open: boolean) => void;
   setUpdateModalBusy: (busy: boolean) => void;

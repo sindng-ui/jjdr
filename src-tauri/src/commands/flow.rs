@@ -17,9 +17,10 @@ use crate::flow::storage::{
     scan_flows_in_worktrees, with_worktree_lock,
 };
 use crate::flow::{
-    now_ms, FlowArchiveSummary, FlowPresetId, FlowReviewEventKind, FlowSessionMode,
-    FlowStageDocCheck, FlowStageId, FlowStageStatus, FlowState, FLOW_PROMPT_FILE,
+    now_ms, stage_spec, FlowArchiveSummary, FlowPresetId, FlowReviewEventKind, FlowSessionMode,
+    FlowStageDocCheck, FlowStageId, FlowStageKind, FlowStageStatus, FlowState, FLOW_PROMPT_FILE,
 };
+use crate::store::projects::ProjectConfig;
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +80,61 @@ pub struct FlowSaveDocOutput {
     pub state: FlowState,
 }
 
+#[derive(Debug, Clone)]
+struct ProjectPromptMeta {
+    default_branch: String,
+    build_policy: Option<String>,
+    verify_command: Option<String>,
+    flow_context_docs: Vec<String>,
+    plan_skill: Option<String>,
+    review_skill: Option<String>,
+}
+
+impl ProjectPromptMeta {
+    fn from_project(proj: Option<&ProjectConfig>) -> Self {
+        Self {
+            default_branch: proj
+                .map(|p| p.default_branch.clone())
+                .unwrap_or_else(|| "main".into()),
+            build_policy: proj.and_then(|p| p.build_policy.clone()),
+            verify_command: proj.and_then(|p| p.verify_command.clone()),
+            flow_context_docs: proj
+                .map(|p| p.flow_context_docs.clone())
+                .unwrap_or_default(),
+            plan_skill: proj.and_then(|p| p.flow_plan_skill.clone()),
+            review_skill: proj.and_then(|p| p.flow_review_skill.clone()),
+        }
+    }
+
+    fn build_context(
+        self,
+        flow: &FlowState,
+        feedback: Option<String>,
+        is_draft_pr: bool,
+    ) -> PromptContext {
+        PromptContext {
+            goal: flow.goal.clone(),
+            branch: flow.branch.clone(),
+            default_branch: self.default_branch,
+            build_policy: self.build_policy,
+            verify_command: self.verify_command,
+            flow_context_docs: self.flow_context_docs,
+            plan_skill: self.plan_skill,
+            review_skill: self.review_skill,
+            stage_skills: HashMap::new(),
+            preset: flow.preset,
+            feedback,
+            is_draft_pr,
+        }
+    }
+}
+
+fn resolve_stage_doc_abs_path(wt_path: &PathBuf, flow: &FlowState) -> Option<String> {
+    flow.stage_doc_filename(flow.current_stage)
+        .map(|f| wt_path.join(crate::flow::FLOW_DIR_NAME).join(f))
+        .map(|p| p.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub async fn flow_init_worktree(
     state: State<'_, AppState>,
@@ -96,12 +152,7 @@ pub async fn flow_init_worktree(
     let branch = input.branch.clone();
     let goal = input.goal.clone();
     let preset_opt = input.preset;
-    let default_branch = proj.default_branch.clone();
-    let build_policy = proj.build_policy.clone();
-    let verify_command = proj.verify_command.clone();
-    let flow_context_docs = proj.flow_context_docs.clone();
-    let plan_skill = proj.flow_plan_skill.clone();
-    let review_skill = proj.flow_review_skill.clone();
+    let prompt_meta = ProjectPromptMeta::from_project(Some(&proj));
 
     tokio::task::spawn_blocking(move || {
         with_worktree_lock(&wt_path, || {
@@ -112,27 +163,11 @@ pub async fn flow_init_worktree(
             }
             let has_goal = !goal.trim().is_empty();
             if has_goal {
-                let prompt_ctx = PromptContext {
-                    goal: flow.goal.clone(),
-                    branch: flow.branch.clone(),
-                    default_branch,
-                    build_policy,
-                    verify_command,
-                    flow_context_docs,
-                    plan_skill,
-                    review_skill,
-                    preset: flow.preset,
-                    feedback: None,
-                    is_draft_pr: false,
-                };
+                let prompt_ctx = prompt_meta.build_context(&flow, None, false);
                 let full_prompt = build_stage_prompt(FlowPromptKind::Plan, &prompt_ctx);
                 let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
             }
-            let doc_path = flow
-                .current_stage
-                .doc_filename()
-                .map(|f| wt_path.join(crate::flow::FLOW_DIR_NAME).join(f))
-                .map(|p| p.to_string_lossy().to_string());
+            let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
             Ok(FlowInitOutput {
                 state: flow,
                 prompt_instruction: if has_goal {
@@ -160,18 +195,7 @@ pub async fn flow_start_plan(
     let projects = state.store.list_projects().await;
     let proj = projects.into_iter().find(|p| p.id == input.project_id);
     let wt_path = PathBuf::from(&input.worktree_path);
-    let default_branch = proj
-        .as_ref()
-        .map(|p| p.default_branch.clone())
-        .unwrap_or_else(|| "main".into());
-    let build_policy = proj.as_ref().and_then(|p| p.build_policy.clone());
-    let verify_command = proj.as_ref().and_then(|p| p.verify_command.clone());
-    let flow_context_docs = proj
-        .as_ref()
-        .map(|p| p.flow_context_docs.clone())
-        .unwrap_or_default();
-    let plan_skill = proj.as_ref().and_then(|p| p.flow_plan_skill.clone());
-    let review_skill = proj.as_ref().and_then(|p| p.flow_review_skill.clone());
+    let prompt_meta = ProjectPromptMeta::from_project(proj.as_ref());
     let preset_opt = input.preset;
 
     tokio::task::spawn_blocking(move || {
@@ -179,31 +203,14 @@ pub async fn flow_start_plan(
             let mut flow =
                 load_flow_state(&wt_path).ok_or_else(|| "Flow state not found".to_string())?;
             let ts = now_ms();
-            flow.start_plan_with_goal(goal.clone(), preset_opt, ts);
+            flow.start_plan_with_goal(goal, preset_opt, ts);
 
-            let prompt_ctx = PromptContext {
-                goal,
-                branch: flow.branch.clone(),
-                default_branch,
-                build_policy,
-                verify_command,
-                flow_context_docs,
-                plan_skill,
-                review_skill,
-                preset: flow.preset,
-                feedback: None,
-                is_draft_pr: false,
-            };
+            let prompt_ctx = prompt_meta.build_context(&flow, None, false);
             let full_prompt = build_stage_prompt(FlowPromptKind::Plan, &prompt_ctx);
             let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
             save_flow_state(&wt_path, &flow)?;
 
-            let doc_path = flow
-                .current_stage
-                .doc_filename()
-                .map(|f| wt_path.join(crate::flow::FLOW_DIR_NAME).join(f))
-                .map(|p| p.to_string_lossy().to_string());
-
+            let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
             Ok(FlowPreparedPrompt {
                 prompt_instruction: build_short_dispatch_instruction("plan"),
                 state: flow,
@@ -242,11 +249,10 @@ pub async fn flow_check_stage_doc(
             let mut flow = load_flow_state(&wt)
                 .ok_or_else(|| "Flow state not found in worktree".to_string())?;
             let ts = now_ms();
-
             let stage = stage.canonical();
 
-            // Build stage has no mandatory doc; AI completion moves Build into awaiting_approval directly.
-            if stage == FlowStageId::Build {
+            // ActionGate stages (e.g., Build) have no mandatory doc; AI completion flips directly to AwaitingApproval.
+            if stage_spec(stage).kind == FlowStageKind::ActionGate {
                 if flow.apply_stage_doc_check(stage, false, None, ts) {
                     save_flow_state(&wt, &flow)?;
                 }
@@ -287,96 +293,31 @@ pub async fn flow_prepare_stage_prompt(
 ) -> Result<FlowPreparedPrompt, String> {
     let projects = state.store.list_projects().await;
     let proj = projects.into_iter().find(|p| p.id == input.project_id);
-
     let wt_path = PathBuf::from(&input.worktree_path);
-    let default_branch = proj
-        .as_ref()
-        .map(|p| p.default_branch.clone())
-        .unwrap_or_else(|| "main".into());
-    let build_policy = proj.as_ref().and_then(|p| p.build_policy.clone());
-    let verify_command = proj.as_ref().and_then(|p| p.verify_command.clone());
-    let flow_context_docs = proj
-        .as_ref()
-        .map(|p| p.flow_context_docs.clone())
-        .unwrap_or_default();
-    let plan_skill = proj.as_ref().and_then(|p| p.flow_plan_skill.clone());
-    let review_skill = proj.as_ref().and_then(|p| p.flow_review_skill.clone());
+    let prompt_meta = ProjectPromptMeta::from_project(proj.as_ref());
 
     tokio::task::spawn_blocking(move || {
         with_worktree_lock(&wt_path, || {
             let mut flow =
                 load_flow_state(&wt_path).ok_or_else(|| "Flow state not found".to_string())?;
             let ts = now_ms();
-            let mut state_mutated = false;
-
-            if let Some(target) = input.target_stage {
-                let mark = input.mark_current.unwrap_or(FlowStageStatus::Done);
-                flow.transition_to(target.canonical(), mark, input.session_mode, ts);
-                state_mutated = true;
-            } else if matches!(
+            let state_mutated = flow.apply_prompt_dispatch(
                 input.kind,
-                FlowPromptKind::PlanRevise | FlowPromptKind::SelfReviewFix
-            ) {
-                flow.mark_current_revise(ts);
-                state_mutated = true;
-            }
+                input.target_stage,
+                input.mark_current,
+                input.session_mode,
+                ts,
+            );
 
-            if matches!(input.kind, FlowPromptKind::PrCreate | FlowPromptKind::PrDraft) {
-                flow.ensure_all_stages();
-                flow.current_stage = FlowStageId::Pr;
-                if let Some(pr_rec) = flow.stages.get_mut(&FlowStageId::Pr) {
-                    pr_rec.status = FlowStageStatus::Active;
-                    pr_rec.started_ms = Some(ts);
-                    pr_rec.completed_ms = None;
-                    pr_rec.note = Some(
-                        if input.kind == FlowPromptKind::PrCreate {
-                            "creating_pr"
-                        } else {
-                            "drafting_pr"
-                        }
-                        .into(),
-                    );
-                }
-                flow.waiting_for_answer = false;
-                flow.updated_ms = ts;
-                state_mutated = true;
-            } else if input.kind == FlowPromptKind::PrSummary {
-                flow.ensure_all_stages();
-                flow.current_stage = FlowStageId::Cleanup;
-                if let Some(cleanup_rec) = flow.stages.get_mut(&FlowStageId::Cleanup) {
-                    cleanup_rec.status = FlowStageStatus::Active;
-                    cleanup_rec.started_ms.get_or_insert(ts);
-                    cleanup_rec.completed_ms = None;
-                }
-                flow.waiting_for_answer = false;
-                flow.updated_ms = ts;
-                state_mutated = true;
-            }
-
-            let prompt_ctx = PromptContext {
-                goal: flow.goal.clone(),
-                branch: flow.branch.clone(),
-                default_branch,
-                build_policy,
-                verify_command,
-                flow_context_docs,
-                plan_skill,
-                review_skill,
-                preset: flow.preset,
-                feedback: input.feedback,
-                is_draft_pr: input.is_draft_pr,
-            };
+            let prompt_ctx =
+                prompt_meta.build_context(&flow, input.feedback, input.is_draft_pr);
             let full_prompt = build_stage_prompt(input.kind, &prompt_ctx);
             let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
             if state_mutated {
                 save_flow_state(&wt_path, &flow)?;
             }
 
-            let doc_path = flow
-                .stage_doc_filename(flow.current_stage)
-                .map(|f| wt_path.join(crate::flow::FLOW_DIR_NAME).join(f))
-                .map(|p| p.to_string_lossy().to_string());
-
+            let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
             Ok(FlowPreparedPrompt {
                 prompt_instruction: build_short_dispatch_instruction(flow.current_stage.label()),
                 state: flow,
@@ -480,21 +421,13 @@ pub async fn flow_save_doc(
                 .ok_or_else(|| format!("Stage {:?} has no markdown document", canonical_stage))?;
             let (abs_path, updated_ms) = save_flow_doc(&wt, filename, &content)?;
             let ts = now_ms();
-            let is_non_gate_doc =
-                matches!(canonical_stage, FlowStageId::CodeReview | FlowStageId::Cleanup);
-            if let Some(rec) = flow.stages.get_mut(&canonical_stage) {
-                rec.doc_file = Some(filename.into());
-                rec.doc_updated_ms = Some(updated_ms);
-                rec.doc_revision = rec.doc_revision.saturating_add(1);
-                if !is_non_gate_doc
-                    && rec.status == FlowStageStatus::Active
-                    && !content.trim().is_empty()
-                {
-                    rec.status = FlowStageStatus::AwaitingApproval;
-                }
-            }
-            flow.waiting_for_answer = false;
-            flow.updated_ms = ts;
+            flow.apply_manual_doc_save(
+                canonical_stage,
+                filename,
+                updated_ms,
+                !content.trim().is_empty(),
+                ts,
+            );
             save_flow_state(&wt, &flow)?;
             Ok(FlowSaveDocOutput {
                 abs_path,
@@ -631,8 +564,8 @@ pub async fn flow_export_pr_bundle(
     tokio::task::spawn_blocking(move || {
         let wt = PathBuf::from(&input.worktree_path);
         with_worktree_lock(&wt, || {
-            let flow =
-                load_flow_state(&wt).ok_or_else(|| "Flow state not found in worktree".to_string())?;
+            let flow = load_flow_state(&wt)
+                .ok_or_else(|| "Flow state not found in worktree".to_string())?;
             export_pr_bundle_to_project(
                 &repo_path,
                 &wt,
@@ -688,12 +621,7 @@ pub async fn flow_complete_cleanup(
         // 2. Mark Cleanup stage done before archiving so snapshot records completion cleanly
         with_worktree_lock(&wt, || {
             if let Some(mut flow) = load_flow_state(&wt) {
-                if let Some(rec) = flow.stages.get_mut(&FlowStageId::Cleanup) {
-                    rec.status = FlowStageStatus::Done;
-                    rec.completed_ms = Some(ts);
-                }
-                flow.current_stage = FlowStageId::Cleanup;
-                flow.updated_ms = ts;
+                flow.mark_cleanup_done(ts);
                 let _ = save_flow_state(&wt, &flow);
             }
         });

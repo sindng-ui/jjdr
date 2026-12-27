@@ -2,29 +2,32 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
-import { readTextFile } from "../../services/tauriBridge";
-import { flowCheckStageDoc } from "../../services/tauriFlowBridge";
 import {
-  buildFlowDocAbsPath,
-  detectSelfReviewNeedsFix,
-  FLOW_STAGE_ORDER,
   getFlowStageDocFile,
   getFlowStageRecord,
   resolveFlowGateActions,
 } from "../../utils/flowMachine";
 import {
-  invalidateFlowDocSync,
-  syncFlowStageDocInLeftPane,
-} from "../../utils/flowWorkspace";
+  getEffectiveFlowPipeline,
+  getFlowStageDescriptor,
+  getNextActiveStage,
+} from "../../utils/flowRegistry";
+import { syncFlowStageDocInLeftPane } from "../../utils/flowWorkspace";
 import {
   isFlowStageInterrupted,
   resolveFlowPaneMode,
 } from "../../utils/flowViewState";
 import { useFlowDispatchHandoff } from "../../hooks/useFlowDispatchHandoff";
 import { useFlowPaneActions } from "../../hooks/useFlowPaneActions";
+import { useFlowStageDocSync } from "../../hooks/useFlowStageDocSync";
 import { isPlainShellTerminal, normalizePath } from "../../workers/dashboardLogic";
 import type { TerminalInfo } from "../../types/domain";
-import type { FlowStageId, FlowState } from "../../types/flow";
+import {
+  FLOW_STAGE_NOTE_CREATING_PR,
+  FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowStageId,
+  type FlowState,
+} from "../../types/flow";
 import { FlowStepperHeader } from "./FlowStepperHeader";
 import { FlowDocEditor } from "./FlowDocEditor";
 import { FlowGateActionBar } from "./FlowGateActionBar";
@@ -110,7 +113,6 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const setFlowEditingDoc = useFlowStore((s) => s.setFlowEditingDoc);
   const hasCodeDoc = useUiStore((s) => s.codeViewerTarget !== null);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const showToast = useUiStore((s) => s.showToast);
 
   const project = useAppStore((s) =>
     s.projects.find((p) => p.id === projectId)
@@ -124,6 +126,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const hasLiveAiSession = aiLivenessMask > 0;
 
   const viewingStage: FlowStageId = activeWs?.viewingStage ?? flow.current_stage;
+  const viewingDesc = getFlowStageDescriptor(viewingStage);
   const editingDoc = Boolean(activeWs?.editingDoc);
   const docVersionTick = activeWs?.docVersionTick ?? 0;
   const isViewingCurrentStage = viewingStage === flow.current_stage;
@@ -164,8 +167,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const [prDraftExists, setPrDraftExists] = useState(false);
 
   const expectedDocFile =
-    viewingStage === "build" && peekPlanDuringBuild
-      ? "01-plan.md"
+    viewingDesc.capabilities.canPeekApprovedPlan && peekPlanDuringBuild
+      ? getFlowStageDocFile("plan")
       : getFlowStageDocFile(viewingStage, flow);
   const expectedRelPath = expectedDocFile
     ? `.jjdr-flow/${expectedDocFile}`
@@ -214,8 +217,10 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   useEffect(() => {
     setPeekPlanDuringBuild(false);
     setExplicitDocPreview(false);
-    if (viewingStage !== "self_review") setSelfReviewNeedsFix(false);
-    if (viewingStage !== "pr") setPrDraftExists(false);
+    if (!getFlowStageDescriptor(viewingStage).inspectDoc) setSelfReviewNeedsFix(false);
+    if (getFlowStageDescriptor(viewingStage).docRole !== "optional_draft") {
+      setPrDraftExists(false);
+    }
   }, [viewingStage, normWt]);
 
   const effectiveAiRunning = isAiRunning || dispatchPending;
@@ -243,94 +248,21 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const planRec = getFlowStageRecord(flow, "plan");
   const viewingRec = getFlowStageRecord(flow, viewingStage);
   const needsGoalEntry =
-    viewingStage === "plan" &&
+    Boolean(viewingDesc.capabilities.supportsGoalEntry) &&
     (!flow.goal.trim() || planRec.status === "pending" || editingGoal);
 
   const hasApprovedPlanRef =
-    viewingStage === "build" &&
+    Boolean(viewingDesc.capabilities.canPeekApprovedPlan) &&
     Boolean(planRec.doc_updated_ms || planRec.status === "done");
 
   const viewingStatus = viewingRec.status;
   const viewingDocUpdatedMs = viewingRec.doc_updated_ms ?? 0;
   const viewingDocRevision = viewingRec.doc_revision ?? 0;
   const isCreatingPr =
-    viewingStage === "pr" &&
+    viewingDesc.docRole === "optional_draft" &&
     flow.pr_number == null &&
-    viewingRec.note === "creating_pr";
-  const isWorkspaceStage =
-    viewingStage === "code_review" || viewingStage === "cleanup";
-
-  // Sync doc viewer & verdict when worktree/stage/version OR backend doc metadata changes
-  useEffect(() => {
-    let cancelled = false;
-    setDocSyncResolved(false);
-    void (async () => {
-      if (
-        needsGoalEntry ||
-        isCreatingPr ||
-        (viewingStage === "build" && !peekPlanDuringBuild) ||
-        (isWorkspaceStage && !explicitDocPreview)
-      ) {
-        invalidateFlowDocSync();
-        if (useUiStore.getState().markdownViewerTarget) {
-          useUiStore.getState().setMarkdownViewerTarget(null);
-        }
-        if (viewingStage === "pr") setPrDraftExists(false);
-        if (!cancelled) setDocSyncResolved(true);
-        return;
-      }
-      const docStageToShow: FlowStageId =
-        viewingStage === "build" && hasApprovedPlanRef ? "plan" : viewingStage;
-      const opened = await syncFlowStageDocInLeftPane(
-        worktreePath,
-        projectName,
-        docStageToShow
-      );
-      if (cancelled) return;
-      if (viewingStage === "build" && peekPlanDuringBuild && !opened) {
-        setPeekPlanDuringBuild(false);
-        showToast("승인된 계획서(01-plan.md) 파일을 찾지 못했습니다.", "info", 2400);
-      }
-      if (isWorkspaceStage && explicitDocPreview && !opened) {
-        setExplicitDocPreview(false);
-        showToast("해당 단계 문서를 찾지 못했습니다.", "info", 2400);
-      }
-      if (viewingStage === "pr") {
-        setPrDraftExists(flow.pr_number == null && opened);
-      }
-      if (viewingStage === "self_review" && opened) {
-        const abs = buildFlowDocAbsPath(worktreePath, "02-self-review.md");
-        const content = await readTextFile(abs)
-          .then((r) => r.content)
-          .catch(() => null);
-        if (!cancelled) {
-          setSelfReviewNeedsFix(detectSelfReviewNeedsFix(content));
-        }
-      } else if (viewingStage === "self_review") {
-        setSelfReviewNeedsFix(false);
-      }
-      if (!cancelled) setDocSyncResolved(true);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    worktreePath,
-    projectName,
-    viewingStage,
-    docVersionTick,
-    viewingStatus,
-    viewingDocUpdatedMs,
-    viewingDocRevision,
-    needsGoalEntry,
-    isCreatingPr,
-    isWorkspaceStage,
-    explicitDocPreview,
-    flow.pr_number,
-    hasApprovedPlanRef,
-    peekPlanDuringBuild,
-    showToast,
-  ]);
+    viewingRec.note === FLOW_STAGE_NOTE_CREATING_PR;
+  const isWorkspaceStage = Boolean(viewingDesc.capabilities.usesDedicatedWorkspace);
 
   const gateModel = useMemo(
     () =>
@@ -394,10 +326,70 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     setEditorInitialContent,
   });
 
+  const paneMode = resolveFlowPaneMode({
+    needsGoalEntry,
+    editingDoc,
+    hasDocFilename: Boolean(currentDocFilename),
+    hasCodeDoc,
+    hasMarkdownDoc,
+    docSyncResolved,
+    explicitDocPreview,
+    viewingStage,
+    viewingStatus,
+    viewingDocUpdatedMs,
+    isViewingCurrentStage,
+    peekPlanDuringBuild,
+    isAiRunning,
+    dispatchPending,
+    waitingForAnswer: flow.waiting_for_answer,
+    hasLiveAiSession,
+  });
+
+  useFlowStageDocSync({
+    worktreePath,
+    projectName,
+    viewingStage,
+    viewingStatus,
+    viewingDocUpdatedMs,
+    viewingDocRevision,
+    docVersionTick,
+    currentDocFilename,
+    prNumber: flow.pr_number,
+    needsGoalEntry,
+    isCreatingPr,
+    isWorkspaceStage,
+    explicitDocPreview,
+    hasApprovedPlanRef,
+    peekPlanDuringBuild,
+    isViewingCurrentStage,
+    isAiRunning,
+    dispatchPending,
+    paneMode,
+    setDocSyncResolved,
+    setPeekPlanDuringBuild,
+    setExplicitDocPreview,
+    setPrDraftExists,
+    setSelfReviewNeedsFix,
+    openStageDocIfReady,
+  });
+
+  const isInterrupted = isFlowStageInterrupted({
+    flow,
+    viewingStage,
+    isViewingCurrentStage,
+    isAiRunning,
+    dispatchPending,
+    hasLiveAiSession,
+    hasMarkdownDoc,
+  });
+
+  const nextStageAfterPlan = getNextActiveStage(flow, "plan") ?? "build";
+  const nextStageAfterPlanLabel = getFlowStageDescriptor(nextStageAfterPlan).shortLabel;
+
   // Stable callbacks for React.memo children (zero inline arrows in JSX)
-  const handleSkipToBuild = useCallback(
-    () => void handleSkipToStage("build"),
-    [handleSkipToStage]
+  const handleSkipPlan = useCallback(
+    () => void handleSkipToStage(nextStageAfterPlan),
+    [handleSkipToStage, nextStageAfterPlan]
   );
   const handleSkipToPlan = useCallback(
     () => void handleSkipToStage("plan"),
@@ -447,7 +439,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
 
   const completedDocStages = useMemo(
     () =>
-      FLOW_STAGE_ORDER.filter((s) => {
+      getEffectiveFlowPipeline(flow).filter((s) => {
         if (s === viewingStage) return false;
         const f = getFlowStageDocFile(s, flow);
         const rec = getFlowStageRecord(flow, s);
@@ -456,127 +448,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     [flow, viewingStage]
   );
 
-  const paneMode = resolveFlowPaneMode({
-    needsGoalEntry,
-    editingDoc,
-    hasDocFilename: Boolean(currentDocFilename),
-    hasCodeDoc,
-    hasMarkdownDoc,
-    docSyncResolved,
-    explicitDocPreview,
-    viewingStage,
-    viewingStatus,
-    viewingDocUpdatedMs,
-    isViewingCurrentStage,
-    peekPlanDuringBuild,
-    isAiRunning,
-    dispatchPending,
-    waitingForAnswer: flow.waiting_for_answer,
-    hasLiveAiSession,
-  });
-
-  const isInterrupted = isFlowStageInterrupted({
-    flow,
-    viewingStage,
-    isViewingCurrentStage,
-    isAiRunning,
-    dispatchPending,
-    hasLiveAiSession,
-    hasMarkdownDoc,
-  });
-
-  const prevIsAiRunningRef = useRef(isAiRunning);
-  useEffect(() => {
-    const wasRunning = prevIsAiRunningRef.current;
-    prevIsAiRunningRef.current = isAiRunning;
-    if (
-      !wasRunning ||
-      isAiRunning ||
-      !isViewingCurrentStage ||
-      isCreatingPr ||
-      (viewingStage !== "plan" &&
-        viewingStage !== "build" &&
-        viewingStage !== "self_review" &&
-        viewingStage !== "pr" &&
-        viewingStage !== "cleanup")
-    ) {
-      return;
-    }
-    let cancelled = false;
-    void flowCheckStageDoc(worktreePath, viewingStage)
-      .then((res) => {
-        if (cancelled) return;
-        useFlowStore.getState().upsertFlow(worktreePath, res.state);
-        if (viewingStage !== "cleanup") {
-          openStageDocIfReady(res);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isAiRunning,
-    isViewingCurrentStage,
-    isCreatingPr,
-    viewingStage,
-    worktreePath,
-    openStageDocIfReady,
-  ]);
-
-  useEffect(() => {
-    if (
-      paneMode !== "working_hero" ||
-      isAiRunning ||
-      dispatchPending ||
-      isCreatingPr ||
-      !currentDocFilename
-    ) {
-      return;
-    }
-    let cancelled = false;
-    let inFlight = false;
-    const timer = setInterval(() => {
-      if (
-        cancelled ||
-        inFlight ||
-        (typeof document !== "undefined" &&
-          (document.hidden ||
-            document.documentElement.dataset.jjdrIdle === "true")) ||
-        useUiStore.getState().mainInBackground
-      ) {
-        return;
-      }
-      inFlight = true;
-      void flowCheckStageDoc(worktreePath, viewingStage)
-        .then((res) => {
-          if (cancelled) return;
-          useFlowStore.getState().upsertFlow(worktreePath, res.state);
-          openStageDocIfReady(res);
-        })
-        .catch(() => {})
-        .finally(() => {
-          inFlight = false;
-        });
-    }, 2_500);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [
-    paneMode,
-    isAiRunning,
-    dispatchPending,
-    isCreatingPr,
-    currentDocFilename,
-    worktreePath,
-    viewingStage,
-    openStageDocIfReady,
-  ]);
-
   const prWorkingMode: FlowPrWorkingMode | undefined =
     viewingStage === "pr"
-      ? viewingRec.note === "drafting_pr"
+      ? viewingRec.note === FLOW_STAGE_NOTE_DRAFTING_PR
         ? "drafting"
         : "creating"
       : viewingStage === "code_review"
@@ -588,8 +462,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
       : undefined;
 
   const loadingDocName =
-    viewingStage === "build" && peekPlanDuringBuild
-      ? "01-plan.md"
+    viewingDesc.capabilities.canPeekApprovedPlan && peekPlanDuringBuild
+      ? getFlowStageDocFile("plan")
       : currentDocFilename;
 
   return (
@@ -627,8 +501,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
               (project?.build_policy ?? "").trim().toLowerCase() === "ci_only"
             }
             busy={busy}
+            skipNextLabel={nextStageAfterPlanLabel}
             onStartPlan={handleStartPlanWithGoal}
-            onSkipToBuild={handleSkipToBuild}
+            onSkipToBuild={handleSkipPlan}
             onCancelEdit={handleCancelEditGoal}
           />
         ) : paneMode === "doc_editor" && currentDocFilename ? (
@@ -683,7 +558,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             onManualDocCheck={handleManualDocCheck}
             onPeekPlan={handlePeekPlan}
             onRetryPrompt={
-              viewingStage === "plan" && flow.goal.trim()
+              viewingDesc.capabilities.supportsGoalEntry && flow.goal.trim()
                 ? handleStartPlanAgain
                 : undefined
             }

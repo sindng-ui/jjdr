@@ -11,7 +11,7 @@
 - **실행/빌드 스크립트 (`package.json`)**: `tauri:dev`, `tauri:build`, `test`, `check:perf`, `check:map`, `check:review`, `check:flow`, `test:update-mock`, `release:notes`, `build`.
 - **성능 아키텍처 지침**: [docs/PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) · [important/performance_guidelines.md](important/performance_guidelines.md) — 구독 격리, 유계 메모리, BG 절전, Zero-Blur, 900줄 상한 (`npm run check:perf`).
 - **리뷰 불변식 지침**: [docs/REVIEW_SYSTEM_INVARIANTS.md](docs/REVIEW_SYSTEM_INVARIANTS.md) · [important/review_guardrails.md](important/review_guardrails.md) — 3-Way 역할, Multi-Host ID, Marker v2, Outgoing 진리표, 5중 완료 게이트, Rate Limit 3-버킷 (`npm run check:review`).
-- **Flow 개발 모드 지침**: [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](docs/FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](important/flow_guardrails.md) — AIDLC 시나리오(`F1`~`F9`), 16대 불변식(`F-INV-01`~`F-INV-16`), 프리셋·중단복구·Zen 왕복·PR 루프 (`npm run check:flow`).
+- **Flow 개발 모드 지침**: [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](docs/FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](important/flow_guardrails.md) — AIDLC 시나리오(`F1`~`F9`), 17대 불변식(`F-INV-01`~`F-INV-17`), Stage Registry·동적 파이프라인 (`npm run check:flow`).
 - **UI 시나리오 & 규격**: [docs/UI_SCENARIOS.md](docs/UI_SCENARIOS.md) · [important/ui_scenarios_guidelines.md](important/ui_scenarios_guidelines.md) — 연계: [TEST_COVERAGE_MATRIX.md](docs/TEST_COVERAGE_MATRIX.md), [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md), [FAILURE_MODES_AND_RECOVERY.md](docs/FAILURE_MODES_AND_RECOVERY.md), [STATE_AND_PERSISTENCE_SCHEMA.md](docs/STATE_AND_PERSISTENCE_SCHEMA.md).
 - **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json` 단일 버전 소스. `master`/`main` 버전 변경 시 테스트/빌드 → `generate-release-notes.mjs` → Windows 인스톨러(`.exe`/`.msi`) 자동 배포.
 - **외부 `herdr-core` / `hc` 연동**: `hc connect` `stdin/stdout` 바이너리 Framed 프로토콜(`[channel u32 LE][kind u8][len u32 LE][payload]`).
@@ -59,7 +59,7 @@
 | [frontend_zen.md](docs/app_map/frontend_zen.md) | Zen(놈팽이) 모드(`Ctrl+3`) Inbox/Dispatch, 몬스터 페르소나, 2D 픽셀/사진 배경 & Chill 사운드, Recap | `ZenModeView`, `ZenHeroCard`, `ZenDispatchView`, `ZenChillBackdropCanvas`, `ChillSoundscapeEngine`, `ZenRecapModal` |
 | [frontend_modals_viewers.md](docs/app_map/frontend_modals_viewers.md) | 검색/팔레트/프로젝트/Worktree/Diff/업데이트 모달, 내장 Markdown·Code 뷰어, 일반/외관/브릿지 설정 | `QuickFileModal`, `WorkspaceSearchModal`, `MarkdownViewerModal`, `CodeViewerModal`, `SettingsModal`, `UpdateModal` |
 | [frontend_team.md](docs/app_map/frontend_team.md) | GitHub 자동 리뷰 프론트엔드 훅/유틸, 리뷰어별 3-Tier 피커, Zen `Reviews` 대시보드·풀-폭 세부 설정 워크스페이스, **리뷰 전용 Partial 모드(`ReviewOnlyAppShell`, Dock-Aware 터미널 인스펙터, Zero-Project 설정)**, Settings 연결 탭 | `ZenReviewsView`, `ZenReviewSettingsWorkspace`, `ReviewOnlyAppShell`, `ReviewTerminalInspector`, `ReviewerPickerModal`, `ManualPrReviewModal`, `TeamOrchestrationSettingsTab`, `useTrackBPrDetector` |
-| [flow.md](docs/app_map/flow.md) | Worktree 경량 AIDLC 개발 플로우 6단계(`Plan→Build→Self-Review→PR→Code Review→Cleanup`), `.jjdr-flow/` Git 격리·PR 단위 폴더 아카이브·영구 아카이브, `ci_only` 빌드 정책, `Alt+W` 좌문서 결재·장기 코드리뷰 트래킹·3-Way 정리 워크스페이스 및 전 뷰 1클릭 진입점 | `FlowState`, `FlowReviewTracker`, `useFlowStore`, `useFlowSync`, `FlowLeftPaneShell`, `FlowCodeReviewWorkspace`, `FlowCleanupWorkspace`, `FlowGateActionBar`, `FlowArchiveModal`, `openFlowWorkspace` |
+| [flow.md](docs/app_map/flow.md) | Worktree AIDLC 6단계(`Plan→Build→Self-Review→PR→Code Review→Cleanup`), Capability Stage Registry·동적 `pipeline`, `.jjdr-flow/` 격리·PR 번들·영구 아카이브, `ci_only`, `Alt+W` 좌문서 결재·코드리뷰·정리 워크스페이스 | `FlowState`, `FLOW_STAGE_REGISTRY`, `getEffectiveFlowPipeline`, `stageViewRegistry`, `useFlowStore`, `useFlowSync`, `FlowLeftPaneShell`, `FlowCodeReviewWorkspace`, `FlowCleanupWorkspace`, `openFlowWorkspace` |
 
 ---
 
@@ -67,11 +67,12 @@
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
-| `scripts/check-app-map.mjs` | `APP_MAP.md` 및 `docs/app_map/*.md`의 링크·중복·유령 경로·누락 소스 파일·용량/줄 수 상한을 0-dependency로 즉시 검증 (`npm run check:map`) | `extractTableFilePaths`, `extractRelativeLinks`, `isIgnoredSourceFile`, `validateAppMap` |
-| `scripts/mock-update-server.mjs` | 로컬 E2E 업데이트 테스트용 Mock GitHub Releases API + 청크 스트리밍 인스톨러 서버 (`npm run test:update-mock`) | CLI (`--port`, `--version`, `--size-mb`, `--fail-download`, `--status`) |
-| `scripts/generate-release-notes.mjs` | 직전 `v*` 태그~`HEAD` 커밋 자동 분류(`feat`/`fix`/`perf`/일반) + 커밋 본문 불릿 + `CHANGELOG.md` 우선 반영 + `GITHUB_OUTPUT` 멀티라인 안전 기록 릴리즈 노트 생성기 (`npm run release:notes`) | `extractChangelogSection`, `parseGitLogOutput`, `classifyCommit`, `buildReleaseNotesMarkdown`, `findPreviousReleaseTag`, `collectCommitsSinceTag` |
-| `scripts/generate-latest-manifest.mjs` | CI 릴리즈 빌드 산출물(`.exe`/`.msi`)과 What's New로 Rate-Limit-Free CDN 피드(`latest.json`)를 생성해 GitHub Release Asset으로 첨부하는 스크립트 | `collectInstallerAssets`, `buildLatestManifest` |
-| `scripts/archive-old-plans.mjs` | `docs/` 루트에서 7일 경과한 `*plan*.md` 문서를 `docs/history/`로 자동 이관하는 정리 스크립트 (`npm run docs:archive`, `--dry-run` 지원) | `isPlanMarkdownFile`, `parsePlanDateMs`, `findArchivablePlanFiles`, `archiveOldPlans` |
+| `scripts/check-app-map.mjs` | `APP_MAP.md`·`docs/app_map/*.md` 무결성·누락·용량 검증 (`npm run check:map`) | `extractTableFilePaths`, `extractRelativeLinks`, `isIgnoredSourceFile`, `validateAppMap` |
+| `scripts/bump-version.mjs` | Beta(`-beta.N`)·정식 승격(`promote`) SemVer 자동 범프 CLI (`npm run version:beta`/`version:promote`) | `parseSemverParts`, `computeNextBetaVersion`, `computePromotedStableVersion` |
+| `scripts/mock-update-server.mjs` | 로컬 E2E 업데이트 테스트용 Mock Stable/Beta 피드·스트리밍 서버 (`npm run test:update-mock`) | CLI (`--port`, `--version`, `--prerelease`, `--stable-version`, `--fail-download`, `--status`) |
+| `scripts/generate-release-notes.mjs` | SemVer 직전 태그~`HEAD` 커밋 분류(정식은 직전 정식 태그 합산)·`CHANGELOG.md`·`GITHUB_OUTPUT` 생성기 (`npm run release:notes`) | `extractChangelogSection`, `parseGitLogOutput`, `classifyCommit`, `buildReleaseNotesMarkdown`, `compareSemverStrings`, `selectPreviousReleaseTag`, `findPreviousReleaseTag`, `collectCommitsSinceTag` |
+| `scripts/generate-latest-manifest.mjs` | CI 인스톨러·What's New로 Rate-Limit-Free CDN 피드(`latest.json`/`beta.json`, `--prerelease`) 생성기 | `collectInstallerAssets`, `buildLatestManifest` |
+| `scripts/archive-old-plans.mjs` | `docs/` 루트 7일 경과 `*plan*.md`를 `docs/history/`로 자동 이관 (`npm run docs:archive`) | `isPlanMarkdownFile`, `parsePlanDateMs`, `findArchivablePlanFiles`, `archiveOldPlans` |
 | `.antigravityignore` | 에이전트 컨텍스트 절감용 무시 규칙 (`dist/`, `target/`, `node_modules/`, `.git/`, `*.log`, `*.db`, 대용량 락파일 제외) | ignore rules |
 | `.agents/skills/final-check/SKILL.md` | `"최종 점검 해줘"` 트리거 성능(Re-render·Memory·CPU)·리그레션 4축 감사 스킬 | `final-check` |
 
