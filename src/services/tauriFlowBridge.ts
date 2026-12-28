@@ -3,6 +3,7 @@ import { normalizePath } from "../workers/dashboardLogic";
 import type { ProjectConfig } from "../types/domain";
 import type {
   FlowArchiveSummary,
+  FlowCandidateDoc,
   FlowCleanupBundleResult,
   FlowCleanupCompleteResult,
   FlowCustomStageSpec,
@@ -54,16 +55,28 @@ export function flowGetState(worktreePath: string): Promise<FlowState | null> {
 
 const inFlightDocChecks = new Map<string, Promise<FlowStageDocCheck>>();
 
+export interface FlowCheckStageDocOptions {
+  markWaitingIfMissing?: boolean;
+  aiRunning?: boolean;
+}
+
 export function flowCheckStageDoc(
   worktreePath: string,
-  stage: FlowStageId
+  stage: FlowStageId,
+  opts?: FlowCheckStageDocOptions
 ): Promise<FlowStageDocCheck> {
-  const key = `${normalizePath(worktreePath)}::${stage}`;
+  const markWaiting = Boolean(opts?.markWaitingIfMissing);
+  const aiRunning = Boolean(opts?.aiRunning);
+  const key = `${normalizePath(worktreePath)}::${stage}::${markWaiting ? 1 : 0}:${
+    aiRunning ? 1 : 0
+  }`;
   const existing = inFlightDocChecks.get(key);
   if (existing) return existing;
   const req = invoke<FlowStageDocCheck>("flow_check_stage_doc", {
     worktreePath,
     stage,
+    markWaitingIfMissing: markWaiting,
+    aiRunning,
   }).finally(() => {
     if (inFlightDocChecks.get(key) === req) {
       inFlightDocChecks.delete(key);
@@ -102,9 +115,38 @@ export function flowTransitionStage(
 
 export function flowSkipToStage(
   worktreePath: string,
-  target: FlowStageId
+  target: FlowStageId,
+  markIntermediate?: FlowStageStatus
 ): Promise<FlowState> {
-  return invoke<FlowState>("flow_skip_to_stage", { worktreePath, target });
+  return invoke<FlowState>("flow_skip_to_stage", {
+    worktreePath,
+    target,
+    markIntermediate: markIntermediate ?? null,
+  });
+}
+
+export function flowFindCandidateDocs(
+  worktreePath: string,
+  stage: FlowStageId,
+  sinceMs?: number
+): Promise<FlowCandidateDoc[]> {
+  return invoke<FlowCandidateDoc[]>("flow_find_candidate_docs", {
+    worktreePath,
+    stage,
+    sinceMs: sinceMs ?? null,
+  });
+}
+
+export function flowImportStageDoc(
+  worktreePath: string,
+  stage: FlowStageId,
+  sourceRelativePath: string
+): Promise<FlowSaveDocOutput> {
+  return invoke<FlowSaveDocOutput>("flow_import_stage_doc", {
+    worktreePath,
+    stage,
+    sourceRelativePath,
+  });
 }
 
 export function flowSyncPrStatus(params: {

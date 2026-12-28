@@ -214,25 +214,35 @@ impl FlowState {
 
     /// Pure deterministic state transition for `flow_check_stage_doc`.
     /// Returns `true` only when `self` actually mutated and should be persisted.
+    /// - `allow_mark_waiting`: only true on confirmed AI idle edge transitions (never on passive reads/polls).
+    /// - `ai_running`: when true, clears stale `waiting_for_answer` and blocks marking waiting.
     pub fn apply_stage_doc_check(
         &mut self,
         stage: FlowStageId,
         non_empty: bool,
         mtime: Option<u64>,
         ts_ms: u64,
+        allow_mark_waiting: bool,
+        ai_running: bool,
     ) -> bool {
         self.ensure_all_stages();
         let stage = stage.canonical();
+        let mut cleared_waiting = false;
+        if ai_running && self.waiting_for_answer {
+            self.waiting_for_answer = false;
+            self.updated_ms = ts_ms;
+            cleared_waiting = true;
+        }
         let meta = resolve_stage_meta(&stage, &self.custom_stages);
         let cur_status = self.stages.get(&stage).map(|r| r.status);
 
         // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc; AI completion flips directly to AwaitingApproval.
         if meta.kind == FlowStageKind::ActionGate {
-            if cur_status == Some(FlowStageStatus::Active) {
+            if !ai_running && cur_status == Some(FlowStageStatus::Active) {
                 self.mark_stage_awaiting_approval(stage, None, false, ts_ms);
                 return true;
             }
-            return false;
+            return cleared_waiting;
         }
 
         let stage_started = self
@@ -261,7 +271,7 @@ impl FlowState {
                     }
                 }
             }
-            return false;
+            return cleared_waiting;
         }
 
         // Allow 1.5s filesystem mtime granularity tolerance on Windows NTFS/FAT,
@@ -285,6 +295,8 @@ impl FlowState {
                 return true;
             }
             if !non_empty
+                && !ai_running
+                && allow_mark_waiting
                 && meta.allows_waiting_for_answer
                 && ts_ms.saturating_sub(stage_started) >= 3_000
                 && !self.waiting_for_answer
@@ -305,7 +317,7 @@ impl FlowState {
                 }
             }
         }
-        false
+        cleared_waiting
     }
 
     pub fn ensure_all_stages(&mut self) {
@@ -411,19 +423,35 @@ impl FlowState {
     }
 
     pub fn skip_to_stage(&mut self, target: FlowStageId, ts_ms: u64) {
+        self.jump_to_stage(target, FlowStageStatus::Skipped, ts_ms);
+    }
+
+    /// Jumps to `target`, marking uncompleted intermediate stages on forward jumps as
+    /// either `Skipped` (default) or `Done` (when syncing left Flow state with right-terminal progress).
+    pub fn jump_to_stage(
+        &mut self,
+        target: FlowStageId,
+        intermediate_status: FlowStageStatus,
+        ts_ms: u64,
+    ) {
         self.ensure_all_stages();
         let target = target.canonical();
         let prev = self.current_stage.clone();
         let pipeline = self.effective_pipeline();
         let prev_idx = stage_order_index(&pipeline, &prev);
         let target_idx = stage_order_index(&pipeline, &target);
+        let mark_mid = if intermediate_status == FlowStageStatus::Done {
+            FlowStageStatus::Done
+        } else {
+            FlowStageStatus::Skipped
+        };
 
         if let (Some(p_idx), Some(t_idx)) = (prev_idx, target_idx) {
             if t_idx > p_idx {
                 for s in &pipeline[p_idx..t_idx] {
                     if let Some(rec) = self.stages.get_mut(s) {
                         if rec.status != FlowStageStatus::Done {
-                            rec.status = FlowStageStatus::Skipped;
+                            rec.status = mark_mid;
                             rec.completed_ms = Some(ts_ms);
                             rec.note = None;
                         }
@@ -508,6 +536,20 @@ impl FlowState {
         if let Some(target) = target_stage {
             let mark = mark_current.unwrap_or(FlowStageStatus::Done);
             self.transition_to(target.canonical(), mark, session_mode, ts_ms);
+            mutated = true;
+        } else if kind == FlowPromptKind::SyncStageDoc {
+            self.ensure_all_stages();
+            if let Some(rec) = self.stages.get_mut(&self.current_stage) {
+                rec.status = FlowStageStatus::Active;
+                if rec.doc_updated_ms.is_some() {
+                    rec.started_ms = Some(ts_ms);
+                } else {
+                    rec.started_ms.get_or_insert(ts_ms);
+                }
+                rec.completed_ms = None;
+            }
+            self.waiting_for_answer = false;
+            self.updated_ms = ts_ms;
             mutated = true;
         } else if matches!(
             kind,

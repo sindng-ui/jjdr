@@ -28,7 +28,10 @@ interface FlowStepperHeaderProps {
   busy?: boolean;
   isAiRunning?: boolean;
   onSelectStage: (stage: FlowStageId) => void;
-  onSkipToStage: (stage: FlowStageId) => void;
+  onSkipToStage: (
+    stage: FlowStageId,
+    markIntermediate?: "skipped" | "done"
+  ) => void;
   onExportDoc: () => void;
   onBrowseFiles: () => void;
   onExitSplit: () => void;
@@ -288,49 +291,88 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
       </div>
 
       {/* Inline instant jump/skip confirm strip */}
-      {pendingJumpStage && (
-        <div
-          data-flow-feedback-open="true"
-          className="px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px]"
-          style={{
-            background: "var(--warn-soft)",
-            border: "1px solid var(--warn-border)",
-            color: "var(--warn-fg)",
-          }}
-        >
-          <span className="truncate font-semibold">
-            {isAiRunning
-              ? "우측 AI 작업이 완료된 뒤 단계를 이동할 수 있습니다."
-              : pipeline.indexOf(pendingJumpStage) < curIdx
-              ? `'${getFlowStageDescriptor(pendingJumpStage, flow).label}' 단계로 되돌아가서 진행할까요?`
-              : getFlowStageRecord(flow, pendingJumpStage).status === "skipped"
-              ? `건너뛴 '${getFlowStageDescriptor(pendingJumpStage, flow).label}' 단계를 다시 실행할까요?`
-              : `중간 단계를 스킵하고 '${getFlowStageDescriptor(pendingJumpStage, flow).label}' 단계로 바로 이동할까요?`}
-          </span>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={busy || isAiRunning}
-              onClick={() => {
-                const target = pendingJumpStage;
-                setPendingJumpStage(null);
-                onSkipToStage(target);
-              }}
-              className="jjdr-primary-btn px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-40"
-            >
-              이동
-            </button>
-            <button
-              type="button"
-              onClick={() => setPendingJumpStage(null)}
-              className="px-2 py-0.5 rounded-full text-[11px] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              취소
-            </button>
+      {pendingJumpStage && (() => {
+        const pendingIdx = pipeline.indexOf(pendingJumpStage);
+        const pendingRec = getFlowStageRecord(flow, pendingJumpStage);
+        const pendingLabel = getFlowStageDescriptor(pendingJumpStage, flow).label;
+        const isForwardSyncJump =
+          pendingIdx > curIdx && pendingRec.status !== "skipped";
+        return (
+          <div
+            data-flow-feedback-open="true"
+            className="px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px] flex-wrap"
+            style={{
+              background: "var(--warn-soft)",
+              border: "1px solid var(--warn-border)",
+              color: "var(--warn-fg)",
+            }}
+          >
+            <span className="truncate font-semibold">
+              {isAiRunning
+                ? "우측 AI 작업이 완료된 뒤 단계를 이동할 수 있습니다."
+                : pendingIdx < curIdx
+                ? `'${pendingLabel}' 단계로 되돌아가서 진행할까요?`
+                : pendingRec.status === "skipped"
+                ? `건너뛴 '${pendingLabel}' 단계를 다시 실행할까요?`
+                : `'${pendingLabel}' 단계로 이동합니다. 이전 단계 상태를 어떻게 맞출까요?`}
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isForwardSyncJump ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy || isAiRunning}
+                    onClick={() => {
+                      const target = pendingJumpStage;
+                      setPendingJumpStage(null);
+                      onSkipToStage(target, "done");
+                    }}
+                    className="jjdr-primary-btn px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                    title="우측 터미널에서 이미 진행한 이전 단계를 완료(Done)로 맞추고 이동합니다"
+                  >
+                    완료로 맞추고 이동
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || isAiRunning}
+                    onClick={() => {
+                      const target = pendingJumpStage;
+                      setPendingJumpStage(null);
+                      onSkipToStage(target, "skipped");
+                    }}
+                    className="jjdr-pill px-2.5 py-0.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                    style={{ color: "var(--text-primary)" }}
+                    title="중간 단계를 스킵(Skipped) 처리하고 이동합니다"
+                  >
+                    스킵으로 이동
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || isAiRunning}
+                  onClick={() => {
+                    const target = pendingJumpStage;
+                    setPendingJumpStage(null);
+                    onSkipToStage(target, "skipped");
+                  }}
+                  className="jjdr-primary-btn px-2.5 py-0.5 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                >
+                  이동
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPendingJumpStage(null)}
+                className="px-2 py-0.5 rounded-full text-[11px] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                취소
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 });

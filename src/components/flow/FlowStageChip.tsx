@@ -1,5 +1,6 @@
 import React from "react";
 import { Compass } from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { resolveFlowChipSummary } from "../../utils/flowMachine";
@@ -11,6 +12,7 @@ interface FlowStageChipProps {
   worktreePath: string;
   branch: string;
   sessionAddress?: string | null;
+  isAiRunning?: boolean;
   showFullLabel?: boolean;
   returnToZenInbox?: boolean;
 }
@@ -48,14 +50,22 @@ export const FlowStageChip = React.memo(function FlowStageChip({
   worktreePath,
   branch,
   sessionAddress = null,
+  isAiRunning,
   showFullLabel = false,
   returnToZenInbox = false,
 }: FlowStageChipProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
+  const termRunning = useAppStore((s) => {
+    if (isAiRunning !== undefined || !sessionAddress) return false;
+    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
+    return st === "working" || st === "running";
+  });
   if (!flow) return null;
 
-  const summary = resolveFlowChipSummary(flow);
+  const summary = resolveFlowChipSummary(flow, {
+    isAiRunning: isAiRunning ?? termRunning,
+  });
   const style = TONE_STYLE[summary.tone] ?? TONE_STYLE.muted;
 
   return (

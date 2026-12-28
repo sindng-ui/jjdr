@@ -228,10 +228,11 @@ pub async fn create_worktree_and_launch(
                     )?;
                     let resolved_skill = ctx.resolve_stage_skill(&crate::flow::FlowStageId::Plan);
                     return Ok(Some(
-                        crate::flow::prompts::build_short_dispatch_instruction_for_stage(
+                        crate::flow::prompts::build_short_dispatch_instruction_with_doc(
                             "plan",
                             resolved_skill,
                             ctx.skill_chain_mode,
+                            Some("01-plan.md"),
                         ),
                     ));
                 }

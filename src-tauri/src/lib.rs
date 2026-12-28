@@ -410,6 +410,8 @@ pub fn run() {
             commands::flow::flow_read_archive_doc,
             commands::flow::flow_discover_repo_skills,
             commands::flow::flow_save_project_config,
+            commands::flow_recovery::flow_find_candidate_docs,
+            commands::flow_recovery::flow_import_stage_doc,
         ])
         .build(tauri::generate_context!())
         .expect("error while building jjdr tauri application");

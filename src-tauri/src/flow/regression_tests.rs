@@ -37,19 +37,40 @@ fn apply_stage_doc_check_respects_3s_boot_grace_and_1500ms_ntfs_mtime_tolerance(
     assert_eq!(state.stages[&FlowStageId::Plan].started_ms, Some(10_000));
 
     // 1. Empty doc 1s after start: MUST NOT falsely flip waiting_for_answer
-    assert!(!state.apply_stage_doc_check(FlowStageId::Plan, false, None, 11_000));
+    assert!(!state.apply_stage_doc_check(FlowStageId::Plan, false, None, 11_000, true, false));
     assert!(!state.waiting_for_answer);
     assert_eq!(
         state.stages[&FlowStageId::Plan].status,
         FlowStageStatus::Active
     );
 
-    // 2. Empty doc 3.5s after start: now allowed to mark waiting_for_answer
-    assert!(state.apply_stage_doc_check(FlowStageId::Plan, false, None, 13_500));
+    // 1b. Passive read-only check (allow_mark_waiting=false) even after >3s MUST NOT flip waiting_for_answer
+    assert!(!state.apply_stage_doc_check(FlowStageId::Plan, false, None, 15_000, false, false));
+    assert!(!state.waiting_for_answer);
+
+    // 1c. Check while AI is actively running (ai_running=true) MUST NOT flip waiting_for_answer
+    assert!(!state.apply_stage_doc_check(FlowStageId::Plan, false, None, 15_500, true, true));
+    assert!(!state.waiting_for_answer);
+
+    // 2. Empty doc 3.5s after start on confirmed AI idle edge: now allowed to mark waiting_for_answer
+    assert!(state.apply_stage_doc_check(FlowStageId::Plan, false, None, 13_500, true, false));
+    assert!(state.waiting_for_answer);
+
+    // 2b. When AI resumes running, stale waiting_for_answer clears immediately
+    assert!(state.apply_stage_doc_check(FlowStageId::Plan, false, None, 13_800, false, true));
+    assert!(!state.waiting_for_answer);
+    assert!(state.apply_stage_doc_check(FlowStageId::Plan, false, None, 13_900, true, false));
     assert!(state.waiting_for_answer);
 
     // 3. Windows NTFS 1.5s mtime granularity: file mtime 1s earlier than started_ms still counts fresh
-    assert!(state.apply_stage_doc_check(FlowStageId::Plan, true, Some(9_000), 14_000));
+    assert!(state.apply_stage_doc_check(
+        FlowStageId::Plan,
+        true,
+        Some(9_000),
+        14_000,
+        false,
+        false
+    ));
     assert!(!state.waiting_for_answer);
     assert_eq!(
         state.stages[&FlowStageId::Plan].status,
@@ -58,18 +79,30 @@ fn apply_stage_doc_check_respects_3s_boot_grace_and_1500ms_ntfs_mtime_tolerance(
     assert_eq!(state.stages[&FlowStageId::Plan].doc_revision, 1);
 
     // 4. Subsequent newer mtime after awaiting_approval increments doc_revision
-    assert!(state.apply_stage_doc_check(FlowStageId::Plan, true, Some(15_000), 15_500));
+    assert!(state.apply_stage_doc_check(
+        FlowStageId::Plan,
+        true,
+        Some(15_000),
+        15_500,
+        false,
+        false
+    ));
     assert_eq!(state.stages[&FlowStageId::Plan].doc_revision, 2);
 
-    // 5. Build stage transitions Active -> AwaitingApproval even without a doc file
+    // 5. Build stage transitions Active -> AwaitingApproval even without a doc file (when AI is not running)
     state.transition_to(FlowStageId::Build, FlowStageStatus::Done, None, 16_000);
-    assert!(state.apply_stage_doc_check(FlowStageId::Build, false, None, 17_000));
+    assert!(!state.apply_stage_doc_check(FlowStageId::Build, false, None, 16_500, false, true));
+    assert_eq!(
+        state.stages[&FlowStageId::Build].status,
+        FlowStageStatus::Active
+    );
+    assert!(state.apply_stage_doc_check(FlowStageId::Build, false, None, 17_000, true, false));
     assert_eq!(
         state.stages[&FlowStageId::Build].status,
         FlowStageStatus::AwaitingApproval
     );
     // Idempotent second call returns false
-    assert!(!state.apply_stage_doc_check(FlowStageId::Build, false, None, 17_500));
+    assert!(!state.apply_stage_doc_check(FlowStageId::Build, false, None, 17_500, true, false));
 }
 
 #[test]
@@ -328,6 +361,29 @@ fn skip_to_stage_preserves_done_and_marks_uncompleted_skipped() {
     );
     assert_eq!(state.current_stage, FlowStageId::Pr);
     assert_eq!(state.stages[&FlowStageId::Pr].status, FlowStageStatus::Active);
+
+    // Idea B: jump_to_stage with Done marks uncompleted intermediate stages Done (syncing with terminal progress)
+    let mut synced = FlowState::new("p1".into(), "feat/sync-done".into(), "Sync test".into(), 1000);
+    synced.waiting_for_answer = true;
+    synced.jump_to_stage(FlowStageId::SelfReview, FlowStageStatus::Done, 3000);
+    assert_eq!(synced.stages[&FlowStageId::Plan].status, FlowStageStatus::Done);
+    assert_eq!(synced.stages[&FlowStageId::Build].status, FlowStageStatus::Done);
+    assert_eq!(synced.current_stage, FlowStageId::SelfReview);
+    assert_eq!(
+        synced.stages[&FlowStageId::SelfReview].status,
+        FlowStageStatus::Active
+    );
+    assert!(!synced.waiting_for_answer);
+
+    // SyncStageDoc prompt dispatch keeps stage Active and clears waiting_for_answer
+    let mut recovering = FlowState::new("p1".into(), "feat/rec".into(), "Recover".into(), 1000);
+    recovering.waiting_for_answer = true;
+    assert!(recovering.apply_prompt_dispatch(FlowPromptKind::SyncStageDoc, None, None, None, 4000));
+    assert!(!recovering.waiting_for_answer);
+    assert_eq!(
+        recovering.stages[&FlowStageId::Plan].status,
+        FlowStageStatus::Active
+    );
 }
 
 #[test]
@@ -338,7 +394,7 @@ fn sync_pr_and_merge_advances_pr_to_code_review_and_merge_to_cleanup() {
     // While 1-click PR creation is running (`note = creating_pr`), saving 03-pr-draft.md
     // must NOT flip Stage 4 back to AwaitingApproval (would loop back to draft gate).
     state.stages.get_mut(&FlowStageId::Pr).unwrap().note = Some("creating_pr".into());
-    assert!(state.apply_stage_doc_check(FlowStageId::Pr, true, Some(2200), 2300));
+    assert!(state.apply_stage_doc_check(FlowStageId::Pr, true, Some(2200), 2300, false, false));
     assert_eq!(
         state.stages[&FlowStageId::Pr].status,
         FlowStageStatus::Active
@@ -377,7 +433,14 @@ fn sync_pr_and_merge_advances_pr_to_code_review_and_merge_to_cleanup() {
     ));
 
     // Appending 04-pr-log.md in CodeReview must NOT flip CodeReview to AwaitingApproval
-    assert!(state.apply_stage_doc_check(FlowStageId::CodeReview, true, Some(3600), 3700));
+    assert!(state.apply_stage_doc_check(
+        FlowStageId::CodeReview,
+        true,
+        Some(3600),
+        3700,
+        false,
+        false
+    ));
     assert_eq!(
         state.stages[&FlowStageId::CodeReview].status,
         FlowStageStatus::Active
@@ -595,11 +658,25 @@ fn fast_revise_within_1500ms_does_not_complete_on_stale_mtime() {
     assert_eq!(state.stages[&FlowStageId::Plan].status, FlowStageStatus::Active);
 
     // Same old mtime (10_000) must NOT falsely flip back to AwaitingApproval
-    assert!(!state.apply_stage_doc_check(FlowStageId::Plan, true, Some(10_000), 11_000));
+    assert!(!state.apply_stage_doc_check(
+        FlowStageId::Plan,
+        true,
+        Some(10_000),
+        11_000,
+        false,
+        false
+    ));
     assert_eq!(state.stages[&FlowStageId::Plan].status, FlowStageStatus::Active);
 
     // Strictly newer mtime (10_001, within 1500ms NTFS tolerance of 10_500) succeeds
-    assert!(state.apply_stage_doc_check(FlowStageId::Plan, true, Some(10_001), 11_200));
+    assert!(state.apply_stage_doc_check(
+        FlowStageId::Plan,
+        true,
+        Some(10_001),
+        11_200,
+        false,
+        false
+    ));
     assert_eq!(
         state.stages[&FlowStageId::Plan].status,
         FlowStageStatus::AwaitingApproval

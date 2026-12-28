@@ -112,6 +112,44 @@ export function shouldCheckFlowStageDoc(input: {
   return finishedRunning;
 }
 
+/**
+ * Strict edge predicate for allowing `flow_check_stage_doc` to mark `waiting_for_answer = true`
+ * (or trigger the 800ms NTFS flush-grace recheck + conservative Auto-Nudge).
+ * Only fires on confirmed live-AI `running -> ready|idle` transitions — never on `needs_you`
+ * permission dismissals, passive reads, or startup scans.
+ */
+export function shouldMarkWaitingForAnswerOnEdge(input: {
+  flow: FlowState;
+  prevBucket: string | undefined;
+  curBucket: string;
+  hasLiveAiInWt: boolean;
+}): boolean {
+  const { flow, prevBucket, curBucket, hasLiveAiInWt } = input;
+  if (!hasLiveAiInWt) return false;
+  if (prevBucket !== "running") return false;
+  if (curBucket !== "ready" && curBucket !== "idle") return false;
+  const stage = flow.current_stage;
+  const rec = flow.stages?.[stage];
+  if (!rec || rec.status !== "active") return false;
+  const desc = getFlowStageDescriptor(stage, flow);
+  if (desc.capabilities.supportsGoalEntry && !flow.goal.trim()) return false;
+  return Boolean(
+    desc.capabilities.supportsWaitingForAnswer ||
+      (desc.kind === "doc_gate" && desc.capabilities.awaitsDocCreationWhileActive)
+  );
+}
+
+/**
+ * Returns true when a Flow carries a stale `waiting_for_answer` flag while its
+ * worktree AI session is actively running again.
+ */
+export function shouldClearStaleWaitingForAnswer(
+  flow: Pick<FlowState, "waiting_for_answer">,
+  curBucket: string
+): boolean {
+  return Boolean(flow.waiting_for_answer && curBucket === "running");
+}
+
 export interface PendingFlowReviewEventSpec {
   kind: FlowReviewEventKind;
   reviewers: string[];

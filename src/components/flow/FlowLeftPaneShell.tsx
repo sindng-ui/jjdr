@@ -20,11 +20,13 @@ import {
 import { useFlowDispatchHandoff } from "../../hooks/useFlowDispatchHandoff";
 import { useFlowPaneActions } from "../../hooks/useFlowPaneActions";
 import { useFlowStageDocSync } from "../../hooks/useFlowStageDocSync";
+import { flowFindCandidateDocs } from "../../services/tauriFlowBridge";
 import { isPlainShellTerminal, normalizePath } from "../../workers/dashboardLogic";
 import type { TerminalInfo } from "../../types/domain";
 import {
   FLOW_STAGE_NOTE_CREATING_PR,
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowCandidateDoc,
   type FlowStageId,
   type FlowState,
 } from "../../types/flow";
@@ -93,6 +95,25 @@ function selectWorktreeAiLivenessMask(
   return mask;
 }
 
+function sameCandidateDocs(
+  a: readonly FlowCandidateDoc[],
+  b: readonly FlowCandidateDoc[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].relative_path !== b[i].relative_path ||
+      a[i].updated_ms !== b[i].updated_ms ||
+      a[i].size_bytes !== b[i].size_bytes ||
+      (a[i].title_preview ?? null) !== (b[i].title_preview ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 interface FlowLeftPaneShellProps {
   flow: FlowState;
   worktreePath: string;
@@ -122,6 +143,14 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const aiLivenessMask = useAppStore((s) =>
     selectWorktreeAiLivenessMask(s.terminals, attachedAddress, normWt)
   );
+  const worktreeDirtyCount = useAppStore((s) => {
+    const wts = s.worktreesByProject[projectId];
+    if (!wts) return 0;
+    for (const wt of wts) {
+      if (normalizePath(wt.path) === normWt) return wt.dirty_count ?? 0;
+    }
+    return 0;
+  });
   const isAiRunning = aiLivenessMask === 2;
   const hasLiveAiSession = aiLivenessMask > 0;
 
@@ -165,6 +194,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const [editorInitialContent, setEditorInitialContent] = useState("");
   const [selfReviewNeedsFix, setSelfReviewNeedsFix] = useState(false);
   const [prDraftExists, setPrDraftExists] = useState(false);
+  const [candidateDocs, setCandidateDocs] = useState<FlowCandidateDoc[]>([]);
 
   const expectedDocFile =
     viewingDesc.capabilities.canPeekApprovedPlan && peekPlanDuringBuild
@@ -212,6 +242,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     setExplicitDocPreview(false);
     setFinishingPrCreate(false);
     setFeedbackDispatchActive(false);
+    setCandidateDocs((prev) => (prev.length === 0 ? prev : []));
   }, [normWt]);
 
   useEffect(() => {
@@ -307,6 +338,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     handleResumeInterruptedStage,
     handleDispatchPrFixPrompt,
     handleGeneratePrSummary,
+    handleRequestSyncStageDoc,
+    handleSyncStageToNextDone,
+    handleImportCandidateDoc,
     handleManualDocCheck,
   } = useFlowPaneActions({
     flow,
@@ -386,6 +420,46 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     hasLiveAiSession,
     hasMarkdownDoc,
   });
+
+  // Idea A: Discover recently modified worktree Markdown files ONLY when an active doc_gate
+  // settles in decision_hero without its expected `.jjdr-flow/<doc>` artifact (0-cost otherwise).
+  const viewingStageStartedMs = viewingRec.started_ms ?? flow.created_ms ?? 0;
+  const shouldProbeCandidateDocs =
+    paneMode === "decision_hero" &&
+    isViewingCurrentStage &&
+    viewingDesc.kind === "doc_gate" &&
+    viewingStatus === "active" &&
+    !hasMarkdownDoc &&
+    !effectiveAiRunning;
+  useEffect(() => {
+    if (!shouldProbeCandidateDocs) {
+      setCandidateDocs((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    let cancelled = false;
+    void flowFindCandidateDocs(worktreePath, viewingStage, viewingStageStartedMs)
+      .then((found) => {
+        if (!cancelled) {
+          setCandidateDocs((prev) => (sameCandidateDocs(prev, found) ? prev : found));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCandidateDocs((prev) => (prev.length === 0 ? prev : []));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    shouldProbeCandidateDocs,
+    worktreePath,
+    viewingStage,
+    viewingStageStartedMs,
+    docVersionTick,
+    flow.waiting_for_answer,
+    worktreeDirtyCount,
+  ]);
 
   const nextStageAfterPlan = getNextActiveStage(flow, "plan") ?? "build";
   const nextStageAfterPlanLabel = getFlowStageDescriptor(
@@ -673,6 +747,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             isViewingCurrentStage={isViewingCurrentStage}
             isInterrupted={isInterrupted}
             isAiRunning={effectiveAiRunning}
+            hasLiveAiSession={hasLiveAiSession}
+            dirtyCount={worktreeDirtyCount}
+            candidateDocs={candidateDocs}
             model={gateModel}
             busy={busy}
             hasApprovedPlanRef={hasApprovedPlanRef}
@@ -684,6 +761,10 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             onStartPlanAgain={handleStartPlanAgain}
             onRunCurrentStagePrompt={handleRunCurrentStagePrompt}
             onResumeInterrupted={handleResumeInterruptedStage}
+            onRequestSyncStageDoc={handleRequestSyncStageDoc}
+            onStartEditDoc={handleStartEditDoc}
+            onSyncToNextDone={handleSyncStageToNextDone}
+            onImportCandidateDoc={handleImportCandidateDoc}
             onEditGoal={handleOpenEditGoal}
             onManualDocCheck={handleManualDocCheck}
             onPeekPlan={handlePeekPlan}

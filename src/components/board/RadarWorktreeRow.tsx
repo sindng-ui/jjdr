@@ -656,6 +656,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               worktreePath={worktree.path}
               branch={worktree.branch}
               sessionAddress={session?.address ?? null}
+              isAiRunning={isRunning}
             />
           )}
 

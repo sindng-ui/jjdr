@@ -1,5 +1,6 @@
 import React from "react";
 import { Check, Compass, FileText, SkipForward } from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
@@ -33,9 +34,14 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
 }: FlowGlanceStripProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
+  const isAiRunning = useAppStore((s) => {
+    if (!sessionAddress) return false;
+    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
+    return st === "working" || st === "running";
+  });
   if (!flow) return null;
 
-  const summary = resolveFlowChipSummary(flow);
+  const summary = resolveFlowChipSummary(flow, { isAiRunning });
 
   return (
     <div

@@ -1,6 +1,7 @@
 pub mod attach;
 pub mod files;
 pub mod flow;
+pub mod flow_recovery;
 pub mod gemini_bridge;
 pub mod overlay;
 pub mod projects;

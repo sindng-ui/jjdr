@@ -167,7 +167,9 @@ export async function syncFlowStageDocInLeftPane(
     return false;
   }
   try {
-    const check = await flowCheckStageDoc(worktreePath, stage);
+    const check = await flowCheckStageDoc(worktreePath, stage, {
+      markWaitingIfMissing: false,
+    });
     useFlowStore.getState().upsertFlow(worktreePath, check.state);
     if (!isPaneEligible()) {
       return Boolean(check.exists && check.non_empty);

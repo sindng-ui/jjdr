@@ -541,5 +541,33 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(shortcuts).toContain("!ui.docTerminalSplitMode && ui.viewMode === \"reviews\"");
     const flowSync = readRepoFile("src/hooks/useFlowSync.ts");
     expect(flowSync).toContain("cleanupFlowWorkspaceOnDocSplitExit(state.viewMode, state.zenModeTab)");
+
+    // 5. Static contracts: F-INV-09 read-only doc checks never pollute waiting_for_answer,
+    //    FlowDecisionHeroCard exposes recovery & desync sync, and FlowStepperHeader offers Done sync
+    const workspaceUtil = readRepoFile("src/utils/flowWorkspace.ts");
+    expect(workspaceUtil).toContain("markWaitingIfMissing: false");
+    expect(docSyncHook).toContain("markWaitingIfMissing: false");
+    const decisionCard = readRepoFile("src/components/flow/FlowDecisionHeroCard.tsx");
+    expect(decisionCard).toContain("onRequestSyncStageDoc");
+    expect(decisionCard).toContain("onImportCandidateDoc");
+    expect(decisionCard).toContain("좌/우 상태 불일치 감지");
+    const stepperHeader = readRepoFile("src/components/flow/FlowStepperHeader.tsx");
+    expect(stepperHeader).toContain("완료로 맞추고 이동");
+    const chipComp = readRepoFile("src/components/flow/FlowStageChip.tsx");
+    expect(chipComp).toContain("isAiRunning");
+    const glanceStrip = readRepoFile("src/components/flow/FlowGlanceStrip.tsx");
+    expect(glanceStrip).toContain("resolveFlowChipSummary(flow, { isAiRunning })");
+    const zenGateBanner = readRepoFile("src/components/flow/FlowZenGateBanner.tsx");
+    expect(zenGateBanner).toContain("resolveFlowChipSummary(flow, { isAiRunning })");
+
+    // 6. Static contracts: Background Auto-Nudge must be zero-focus-steal (no dispatchFlowPromptToSession),
+    //    guarded against editingDoc & Zen return bounces, clean pending timers on empty worktrees,
+    //    and FlowLeftPaneShell must preserve candidateDocs referential equality
+    expect(flowSync).not.toContain("dispatchFlowPromptToSession");
+    expect(flowSync).toContain("withFlowPaneDispatchGuard");
+    expect(flowSync).toContain("dispatchQuickReply(");
+    expect(flowSync).toContain("isEditingThisWtDoc");
+    expect(flowSync).toContain("pendingDocRecheckTimers.clear()");
+    expect(leftShell).toContain("sameCandidateDocs(prev, found)");
   });
 });

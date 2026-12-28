@@ -209,7 +209,7 @@ function classifyFlowUrgency(params: {
       actionKind: "waiting_for_answer",
       sortRank: 1,
       urgencyGroup: "action",
-      actionHint: "질문 대기",
+      actionHint: "확인 필요",
     };
   }
 
@@ -531,7 +531,9 @@ export function buildZenChillFlowsModel(
       branch: effectiveBranch,
       title,
       flow,
-      chipSummary: resolveFlowChipSummary(flow),
+      chipSummary: resolveFlowChipSummary(flow, {
+        isAiRunning: Boolean(runningSession),
+      }),
       pipelineDots,
       prNumber,
       prUrl,

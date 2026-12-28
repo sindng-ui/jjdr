@@ -94,9 +94,11 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 - `build_policy === "ci_only"` 프로젝트는 Build/SelfReview/SelfReviewFix 프롬프트에 로컬 전체 빌드 금지 가드레일을 주입하고 `verify_command` 노출 및 UI `[로컬 검증 실행]` 버튼을 숨깁니다.
 - 프로젝트별 `flow_plan_skill`/`flow_review_skill`이 지정되면 최우선 호출하도록 주입하며, 미지정 시에도 `.agents/skills/`, `.claude/skills/`, `CLAUDE.md`, `AGENTS.md`를 우선 따르면서 `.jjdr-flow/*.md` 산출물 생성을 보장합니다.
 
-### `F-INV-09` · 문서 체크 3초 부팅 유예 & Windows NTFS 1.5초 mtime 관용 (`flow/mod.rs`, `commands/flow.rs`)
-- `FlowState::apply_stage_doc_check`는 Plan 시작 후 `3_000ms` 이내 빈 문서로 `waiting_for_answer = true` 오판을 차단하며, Windows NTFS/FAT mtime 오차를 감안해 `mtime + 1500 >= stage_started || prev_doc_mtime == 0`을 신선한 문서로 인정합니다.
-- `Plan` 이외 단계 전환 시 stale `waiting_for_answer`는 자동 소거됩니다.
+### `F-INV-09` · 문서 체크 3초 부팅 유예 · 실행 중 `waiting_for_answer` 비오염 · 800ms Flush 유예 · 누락 복구·좌/우 동기화 (`flow/machine.rs`, `flow/doc_recovery.rs`, `flowArtifactRecovery.ts`, `useFlowSync.ts`, `useFlowStageDocSync.ts`, `FlowDecisionHeroCard.tsx`, `FlowStepperHeader.tsx`)
+- `FlowState::apply_stage_doc_check`는 **읽기 전용 조회(`allow_mark_waiting=false`)·AI 실행 중(`ai_running=true`)에는 절대 `waiting_for_answer = true`를 설정하지 않으며**, `ai_running=true` 감지 시 stale `waiting_for_answer`를 즉시 소거합니다. 3초 부팅 유예와 Windows NTFS 1.5초 mtime 관용, `Plan` 외 stale `waiting_for_answer` 소거를 유지합니다.
+- `resolveFlowChipSummary(flow, { isAiRunning })`는 AI 실행 중 stale `waiting_for_answer`를 무시하고 `"계획 중"`/`"계획"`(`run`)을 표시하며, 실제 대기 시 모호한 `"계획?"` 대신 `"계획 확인"`/`"계획 확인 필요"`를 표시합니다.
+- `useFlowSync`는 `running → ready/idle` 에지에서 800ms NTFS flush 유예 재확인 후에도 문서가 없으면 보수적 1회 `Auto-Nudge`(`SyncStageDoc`, 질문/권한/dirty 차단)를 발송하며, `useFlowStageDocSync`는 `decision_hero`의 활성 `doc_gate`에서도 포그라운드 4초 안전 폴링(`markWaitingIfMissing: false`)을 유지합니다.
+- 좌측 `FlowDecisionHeroCard`는 1클릭 `[터미널 계획을 01-plan.md로 저장 요청]`(`SyncStageDoc`)·`[직접 작성/붙여넣기]`·0-Git 후보 마크다운 가져오기(`flow_find_candidate_docs`/`flow_import_stage_doc`)·`dirty_count > 0` 좌/우 불일치 감지(`[구현 단계로 동기화]`)를 제공하고, `FlowStepperHeader` 전진 점프는 `[완료로 맞추고 이동]`(`Done`) / `[스킵으로 이동]`(`Skipped`) 2선택지를 제공합니다.
 
 ### `F-INV-10` · Zen Mode ↔ Flow `Alt+W` 무결점 왕복 & 상시 무중복 통합 (`flowWorkspace.ts`, `useFlowSync.ts`, `ZenModeView.tsx`, `useZenChillFlows.ts`, `zenChillFlows.ts`, `useZenInboxShortcuts.ts`, `useZenDispatchDrawerSync.ts`)
 - Zen Inbox 도장 대기 Flow 카드는 `tryAutoOpenZenFlowCard`로 `Alt+W` 자동 오픈하되, `isPermissionApprovalPending` 명령어 승인은 Pebble Slip을 유지합니다.
@@ -158,6 +160,8 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 | 6 | 계획 시작 직후 `계획 질문`으로 오판 | 빈 문서 체크가 AI 부팅 직후 즉시 `waiting_for_answer = true` 설정 | `F-INV-09` 3초 부팅 유예 가드 |
 | 7 | `FlowWorkingHero` 스피너가 비뚤게 회전 | `.jjdr-run-spinner` 14px 고정 크기를 56px 원에 적용 | `F-INV-14` 원형 스피너 전면 제거 + 2px GPU `.jjdr-flow-beam` |
 | 8 | 앱 재실행 후 `active` Flow가 `working_hero`에 영구 멈춤 | 살아있는 AI 세션 없이 `waitingForDocCreation`이 `true` 유지 | `F-INV-16` `hasLiveAiSession` 체크 + `[▶ 이어서 진행]` 복구 스트립 |
+| 9 | 계획 작성 중 Radar 칩에 모호한 `'계획?'` 표시 | `Alt+W` 오픈/폴링 등 읽기 전용 체크가 `waiting_for_answer=true`를 오염 + `FlowStageChip`에 `isAiRunning` 미전달 + `"계획?"` 단축 라벨 | `F-INV-09` `allow_mark_waiting`/`ai_running` 분리 + 실행 중 stale 자동 소거 + `"계획 확인"` 명확화 |
+| 10 | 우측 터미널 AI는 계획을 세웠는데 좌측에 `01-plan.md`가 안 떠서 좌/우 탈동기화 | Read-only 문구/스킬 체인으로 채팅·외부 경로에만 출력, `decision_hero` 진입 시 안전 폴링 중단, 복구·동기화 CTA 부재 | `F-INV-09` 1줄 디스패치 경로 명시 + 800ms flush 유예 + 1회 Auto-Nudge + `SyncStageDoc`/직접편집/0-Git 후보 가져오기 + `dirty_count` 불일치 배너 + 스테퍼 `완료로 맞추고 이동` |
 
 ---
 
@@ -173,7 +177,7 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 | `F-INV-06` | `flowHardening.test.ts` (`isEligibleForPassiveFlowMerge`) | `flow::regression_tests::fresh_worktree_with_is_merged_true_never_jumps_from_plan_to_merge`, `build_done_entering_self_review_with_uncommitted_changes_never_jumps_to_merge` |
 | `F-INV-07` | `flowMachine.test.ts` (`create_pr`·`advance_to_code_review`·`complete_code_review`), `flowHardening.test.ts` (`extractPrUrlFromPreviewLines`) | `flow::regression_tests::sync_pr_and_merge_advances_pr_to_code_review_and_merge_to_cleanup`, `legacy_six_stage_and_five_stage_json_normalize_to_canonical_six_stages`, `review_tracker_tracks_rounds_dedupes_ids_and_caps_fifo_at_50` |
 | `F-INV-08` | `flowMachine.test.ts` (`ci_only` 검증 숨김) | `prompts::tests::ci_only_policy_*`, `plan_and_review_prompts_respect_repo_skills_by_default`, `explicit_plan_and_review_skills_*` |
-| `F-INV-09` | `flowMachine.test.ts` (stale `waiting_for_answer`) | `regression_tests::apply_stage_doc_check_respects_3s_boot_grace_and_1500ms_ntfs_mtime_tolerance` |
+| `F-INV-09` | `flowMachine.test.ts` (`계획 확인`·`isAiRunning` 가드), `flowRegistry.test.ts` (`shouldMarkWaitingForAnswerOnEdge`·`shouldClearStaleWaitingForAnswer`), `flowArtifactRecovery.test.ts` (보수적 Auto-Nudge), `zenChillFlows.test.ts`, `flowHardening.test.ts` | `regression_tests::apply_stage_doc_check_respects_3s_boot_grace_and_1500ms_ntfs_mtime_tolerance`, `prompts_tests::*`, `doc_recovery::tests::*` |
 | `F-INV-10` | `flowWorkspace.test.ts` (`tryAutoOpenZenFlowCard`, `completeZenFlowAndReturnToInbox`), `flowHardening.test.ts` (`zenAutoOpenedStamps` 200 상한), `useFlowStore.test.ts` (`clearZenAutoOpened`), `zenChillFlows.test.ts` (상시 표시·Reviews/Working 무중복·커스텀 도트·Scenic 12-col 레이아웃) | — |
 | `F-INV-11` | `flowMachine.test.ts` | `flow::regression_tests::transition_skips_intermediate_stages_cleanly`, `skip_to_stage_preserves_done_and_marks_uncompleted_skipped`, `regression_tests::revise_and_backward_skip_preserve_existing_doc_metadata` |
 | `F-INV-12` | `flowCleanupSummary.test.ts`, `flowHardening.test.ts` (`cleanupUiForRemovedWorktrees` Flow/Zen 복귀) | `storage::tests::archive_and_export_and_doc_checks_work_end_to_end`, `regression_tests::storage_enforces_*`, `regression_tests::cleanup_pr_bundle_exports_to_main_repo_with_readme_and_removes_flow_dir` |

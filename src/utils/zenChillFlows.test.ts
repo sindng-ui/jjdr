@@ -524,4 +524,44 @@ describe("zenChillFlows engine", () => {
       ["other", 3],
     ]);
   });
+
+  it("suppresses stale waiting_for_answer in chipSummary when Flow AI session is actively running", () => {
+    const proj = makeProject("p1", "jjdr", "K:/repo/jjdr");
+    const wt = makeWorktree("K:/repo/wt-plan-run", "feat/plan-run");
+    const flow = makeFlow("f-plan-run", "p1", "feat/plan-run", {
+      current_stage: "plan",
+      waiting_for_answer: true,
+      stages: {
+        ...makeFlow("f-plan-run", "p1", "feat/plan-run").stages,
+        plan: { status: "active", doc_file: "01-plan.md", doc_revision: 0 },
+      },
+    });
+    const runningSession = makeSession({
+      address: "term-plan-run",
+      projectId: "p1",
+      projectName: "jjdr",
+      worktreePath: wt.path,
+      branch: wt.branch,
+    });
+    const summary = buildZenChillFlowsModel({
+      flowsByWorktree: { [normalizePath(wt.path)]: flow },
+      projects: [proj],
+      worktreesByProject: { p1: [wt] },
+      worktreeMeta: {},
+      runningCards: [runningSession],
+      liveAiAddressByWorktree: new Map([[normalizePath(wt.path), "term-plan-run"]]),
+      outgoingSummary: buildChillOutgoingSummary([], []),
+      authoredReviewsByPr: {},
+      authoredReviewsByBranch: {},
+      myOpenPrs: [],
+      myOpenPrByProjectBranch: {},
+      teamEnabled: true,
+      trackOutgoingPrs: true,
+    });
+    expect(summary.items).toHaveLength(1);
+    expect(summary.items[0].actionKind).toBe("working");
+    expect(summary.items[0].chipSummary.label).toBe("계획 중");
+    expect(summary.items[0].chipSummary.shortLabel).toBe("계획");
+    expect(summary.items[0].chipSummary.tone).toBe("run");
+  });
 });

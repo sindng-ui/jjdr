@@ -1,20 +1,24 @@
 import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
   BookOpen,
   Check,
   ChevronRight,
   ExternalLink,
+  FileDown,
   FileText,
   FlaskConical,
   Pencil,
   Play,
   RefreshCw,
   RotateCcw,
+  Save,
   SkipForward,
 } from "lucide-react";
 import {
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowCandidateDoc,
   type FlowStageId,
   type FlowState,
 } from "../../types/flow";
@@ -22,7 +26,10 @@ import {
   getFlowStageDocFile,
   type FlowGateActionModel,
 } from "../../utils/flowMachine";
-import { getFlowStageDescriptor } from "../../utils/flowRegistry";
+import {
+  getFlowStageDescriptor,
+  getNextActiveStage,
+} from "../../utils/flowRegistry";
 import { resolveDecisionHeroCopy } from "./stageViewRegistry";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { useUiStore } from "../../store/useUiStore";
@@ -43,6 +50,9 @@ interface FlowDecisionHeroCardProps {
   isViewingCurrentStage: boolean;
   isInterrupted?: boolean;
   isAiRunning?: boolean;
+  hasLiveAiSession?: boolean;
+  dirtyCount?: number;
+  candidateDocs?: readonly FlowCandidateDoc[];
   model: FlowGateActionModel;
   busy: boolean;
   hasApprovedPlanRef: boolean;
@@ -54,6 +64,10 @@ interface FlowDecisionHeroCardProps {
   onStartPlanAgain: () => void;
   onRunCurrentStagePrompt?: () => void;
   onResumeInterrupted?: () => void;
+  onRequestSyncStageDoc?: () => void;
+  onStartEditDoc?: () => void;
+  onSyncToNextDone?: () => void;
+  onImportCandidateDoc?: (relativePath: string) => void;
   onEditGoal: () => void;
   onManualDocCheck: () => void;
   onPeekPlan: () => void;
@@ -106,6 +120,9 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   isViewingCurrentStage,
   isInterrupted = false,
   isAiRunning = false,
+  hasLiveAiSession = true,
+  dirtyCount = 0,
+  candidateDocs = [],
   model,
   busy,
   hasApprovedPlanRef,
@@ -117,6 +134,10 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   onStartPlanAgain,
   onRunCurrentStagePrompt,
   onResumeInterrupted,
+  onRequestSyncStageDoc,
+  onStartEditDoc,
+  onSyncToNextDone,
+  onImportCandidateDoc,
   onEditGoal,
   onManualDocCheck,
   onPeekPlan,
@@ -136,6 +157,15 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   }, [viewingStage, worktreePath]);
 
   const isPlanRecovery = viewingStage === "plan" && isViewingCurrentStage;
+  const showInterruptedResume =
+    Boolean(isInterrupted && isViewingCurrentStage && onResumeInterrupted);
+  const preferSyncPlanDoc = Boolean(
+    isPlanRecovery &&
+      !showInterruptedResume &&
+      flow.waiting_for_answer &&
+      hasLiveAiSession &&
+      onRequestSyncStageDoc
+  );
   const canRunGatePrimary =
     isViewingCurrentStage && !isPlanRecovery && Boolean(model.primary);
 
@@ -163,7 +193,11 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
       e.preventDefault();
       if (actionsDisabled) return;
       if (isPlanRecovery) {
-        if (flow.goal.trim()) onStartPlanAgain();
+        if (preferSyncPlanDoc && onRequestSyncStageDoc) {
+          onRequestSyncStageDoc();
+        } else if (flow.goal.trim()) {
+          onStartPlanAgain();
+        }
       } else {
         onRunPrimary(sessionChoice, draftPr);
       }
@@ -173,6 +207,8 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   }, [
     canRunGatePrimary,
     isPlanRecovery,
+    preferSyncPlanDoc,
+    onRequestSyncStageDoc,
     isAiRunning,
     actionsDisabled,
     flow.goal,
@@ -183,6 +219,32 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   ]);
 
   const viewingDesc = getFlowStageDescriptor(viewingStage, flow);
+  const viewingRecStatus = flow.stages?.[viewingStage]?.status ?? "pending";
+  const nextStageId = getNextActiveStage(flow, flow.current_stage);
+  const nextStageLabel = nextStageId
+    ? getFlowStageDescriptor(nextStageId, flow).label
+    : "구현";
+  const customSpec = flow.custom_stages?.find((c) => c.id === viewingStage);
+  const isReadOnlyDocGate =
+    viewingDesc.kind === "doc_gate" &&
+    (viewingStage === "plan" ||
+      viewingStage === "self_review" ||
+      customSpec?.allow_code_edits === false);
+  const showDesyncBanner = Boolean(
+    isViewingCurrentStage &&
+      isReadOnlyDocGate &&
+      viewingRecStatus === "active" &&
+      dirtyCount > 0 &&
+      nextStageId &&
+      onSyncToNextDone
+  );
+  const visibleCandidateDocs =
+    isViewingCurrentStage &&
+    viewingDesc.kind === "doc_gate" &&
+    viewingRecStatus === "active" &&
+    onImportCandidateDoc
+      ? candidateDocs.slice(0, 3)
+      : [];
   const copy = resolveDecisionHeroCopy(flow, viewingStage, isViewingCurrentStage);
   const palette = TONE_MAP[copy.tone];
   const docFile = getFlowStageDocFile(viewingStage, flow);
@@ -191,8 +253,6 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     (viewingDesc.docRole !== "optional_draft" ||
       (flow.pr_number == null &&
         flow.stages[viewingStage]?.note === FLOW_STAGE_NOTE_DRAFTING_PR));
-  const showInterruptedResume =
-    Boolean(isInterrupted && isViewingCurrentStage && onResumeInterrupted);
   const resumeSpec = showInterruptedResume
     ? resolveInterruptedResumeSpec(viewingStage, {
         prNumber: flow.pr_number,
@@ -264,12 +324,67 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
       });
     }
     if (isPlanRecovery) {
+      if (!preferSyncPlanDoc && hasLiveAiSession && onRequestSyncStageDoc && docFile) {
+        secondaryRows.push({
+          key: "sync_plan_doc",
+          label: `터미널 계획을 ${docFile}로 저장 요청`,
+          icon: <Save className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />,
+          onClick: onRequestSyncStageDoc,
+        });
+      }
+      if (onStartEditDoc && docFile) {
+        secondaryRows.push({
+          key: "edit_plan_doc",
+          label: `직접 작성 / 붙여넣기 (${docFile})`,
+          icon: <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />,
+          onClick: onStartEditDoc,
+        });
+      }
+      if (preferSyncPlanDoc && flow.goal.trim()) {
+        secondaryRows.push({
+          key: "restart_plan",
+          label: "계획서 처음부터 다시 요청",
+          icon: <Play className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />,
+          onClick: onStartPlanAgain,
+        });
+      }
+      if (nextStageId && onSyncToNextDone) {
+        secondaryRows.push({
+          key: "sync_next_done",
+          label: `계획 완료 처리 → ${nextStageLabel} 단계로 맞추기`,
+          icon: <Check className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--ready-fg)" }} />,
+          accent: true,
+          onClick: onSyncToNextDone,
+        });
+      }
       secondaryRows.push({
         key: "edit_goal",
         label: "목표 수정",
         icon: <Pencil className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-muted)" }} />,
         onClick: onEditGoal,
       });
+    } else if (
+      viewingDesc.kind === "doc_gate" &&
+      viewingRecStatus === "active" &&
+      !showInterruptedResume &&
+      docFile
+    ) {
+      if (hasLiveAiSession && onRequestSyncStageDoc) {
+        secondaryRows.push({
+          key: "sync_stage_doc",
+          label: `터미널 결과를 ${docFile}로 저장 요청`,
+          icon: <Save className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />,
+          onClick: onRequestSyncStageDoc,
+        });
+      }
+      if (onStartEditDoc) {
+        secondaryRows.push({
+          key: "edit_stage_doc",
+          label: `직접 작성 / 붙여넣기 (${docFile})`,
+          icon: <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />,
+          onClick: onStartEditDoc,
+        });
+      }
     }
     if (viewingStage === "cleanup") {
       secondaryRows.push({
@@ -389,6 +504,105 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             </div>
           )}
 
+          {/* Left/Right Desync Detection Banner when code edits occurred during a read-only doc_gate */}
+          {showDesyncBanner && onSyncToNextDone && (
+            <div
+              className="rounded-2xl p-3.5 flex flex-col gap-2.5"
+              style={{
+                background: "var(--warn-soft)",
+                border: "1px solid var(--warn-border)",
+              }}
+            >
+              <div className="flex flex-col gap-0.5 text-left">
+                <span
+                  className="font-mono-code text-[10px] font-bold tracking-[0.12em] uppercase inline-flex items-center gap-1.5"
+                  style={{ color: "var(--warn-fg)" }}
+                >
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>좌/우 상태 불일치 감지 · 변경 파일 {dirtyCount}개</span>
+                </span>
+                <span
+                  className="text-xs leading-relaxed"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  우측 터미널에서 이미 코드 수정을 진행 중이라면 좌측 Flow를 '{nextStageLabel}' 단계로 맞출 수 있습니다.
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={actionsDisabled}
+                onClick={onSyncToNextDone}
+                className="jjdr-primary-btn w-full px-3.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-40"
+              >
+                <span className="text-xs font-extrabold inline-flex items-center gap-1.5">
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>{busy ? "동기화 중…" : `${nextStageLabel} 단계로 동기화`}</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+          )}
+
+          {/* Idea A: Discovered worktree Markdown candidates for 0-token 1-click import */}
+          {visibleCandidateDocs.length > 0 && onImportCandidateDoc && (
+            <div
+              className="rounded-2xl p-3.5 flex flex-col gap-2"
+              style={{
+                background: "var(--accent-soft)",
+                border: "1px solid var(--accent-border)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="font-mono-code text-[10px] font-bold tracking-[0.12em] uppercase inline-flex items-center gap-1.5"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <FileDown className="w-3 h-3 shrink-0" />
+                  <span>워크트리에서 작성된 마크다운 발견</span>
+                </span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {visibleCandidateDocs.map((cand) => (
+                  <div
+                    key={cand.relative_path}
+                    className="px-2.5 py-2 rounded-xl flex items-center justify-between gap-2"
+                    style={{
+                      background: "var(--card-bg)",
+                      border: "1px solid var(--divider)",
+                    }}
+                  >
+                    <div className="min-w-0 flex flex-col text-left">
+                      <span
+                        className="font-mono-code text-[11px] font-bold truncate"
+                        style={{ color: "var(--text-primary)" }}
+                        title={cand.relative_path}
+                      >
+                        {cand.relative_path}
+                      </span>
+                      {cand.title_preview && (
+                        <span
+                          className="text-[11px] truncate"
+                          style={{ color: "var(--text-muted)" }}
+                          title={cand.title_preview}
+                        >
+                          {cand.title_preview}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={actionsDisabled}
+                      onClick={() => onImportCandidateDoc(cand.relative_path)}
+                      className="jjdr-primary-btn px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-40"
+                    >
+                      가져오기
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Interrupted Active Stage Recovery Strip */}
           {showInterruptedResume && resumeSpec && onResumeInterrupted && (
             <div
@@ -446,14 +660,33 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             !showInterruptedResume && (
               <button
                 type="button"
-                disabled={actionsDisabled || !flow.goal.trim()}
-                onClick={onStartPlanAgain}
+                disabled={
+                  actionsDisabled ||
+                  (!preferSyncPlanDoc && !flow.goal.trim())
+                }
+                onClick={() => {
+                  if (preferSyncPlanDoc && onRequestSyncStageDoc) {
+                    onRequestSyncStageDoc();
+                  } else {
+                    onStartPlanAgain();
+                  }
+                }}
                 className="jjdr-primary-btn w-full px-4 py-3.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-40"
               >
                 <div className="flex flex-col gap-0.5 min-w-0">
                   <span className="text-[13.5px] font-extrabold inline-flex items-center gap-1.5">
-                    <Play className="w-3.5 h-3.5 shrink-0" />
-                    <span>{busy ? "전달 중…" : "계획서 작성 다시 요청"}</span>
+                    {preferSyncPlanDoc ? (
+                      <Save className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {busy
+                        ? "전달 중…"
+                        : preferSyncPlanDoc
+                        ? `터미널 계획을 ${docFile ?? "01-plan.md"}로 저장 요청`
+                        : "계획서 작성 다시 요청"}
+                    </span>
                   </span>
                   <span className="text-[11px] opacity-80">{copy.primarySubtext}</span>
                 </div>

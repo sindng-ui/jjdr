@@ -14,7 +14,11 @@ import {
   getStageNumberCode,
   inspectFlowStageDoc,
 } from "./flowRegistry";
-import { shouldCheckFlowStageDoc } from "./flowSyncHelpers";
+import {
+  shouldCheckFlowStageDoc,
+  shouldClearStaleWaitingForAnswer,
+  shouldMarkWaitingForAnswerOnEdge,
+} from "./flowSyncHelpers";
 import {
   resolveDecisionHeroCopy,
   resolveWorkingHeroCopy,
@@ -269,5 +273,39 @@ describe("Flow Stage Registry, Dynamic Pipeline & Rust↔TS Contract", () => {
         hasLiveAiInWt: true,
       })
     ).toBe(true);
+
+    // Strict waiting_for_answer edge guard: ONLY live running -> ready|idle, never needs_you or undefined
+    const activePlan = mkFlow({ current_stage: "plan" });
+    expect(
+      shouldMarkWaitingForAnswerOnEdge({
+        flow: activePlan,
+        prevBucket: "running",
+        curBucket: "ready",
+        hasLiveAiInWt: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldMarkWaitingForAnswerOnEdge({
+        flow: activePlan,
+        prevBucket: "needs_you",
+        curBucket: "idle",
+        hasLiveAiInWt: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldMarkWaitingForAnswerOnEdge({
+        flow: activePlan,
+        prevBucket: undefined,
+        curBucket: "ready",
+        hasLiveAiInWt: true,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldClearStaleWaitingForAnswer({ waiting_for_answer: true }, "running")
+    ).toBe(true);
+    expect(
+      shouldClearStaleWaitingForAnswer({ waiting_for_answer: true }, "ready")
+    ).toBe(false);
   });
 });

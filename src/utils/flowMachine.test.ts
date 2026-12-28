@@ -45,8 +45,17 @@ describe("flowMachine", () => {
     expect(resolveFlowChipSummary(emptyGoal).needsApproval).toBe(true);
 
     const asking = mkFlow({ waiting_for_answer: true });
-    expect(resolveFlowChipSummary(asking).label).toBe("계획 질문");
+    expect(resolveFlowChipSummary(asking).label).toBe("계획 확인 필요");
+    expect(resolveFlowChipSummary(asking).shortLabel).toBe("계획 확인");
     expect(resolveFlowChipSummary(asking).needsApproval).toBe(false);
+
+    // While AI is actively running, stale waiting_for_answer must NEVER override running status
+    const runningWithStaleWaiting = resolveFlowChipSummary(asking, {
+      isAiRunning: true,
+    });
+    expect(runningWithStaleWaiting.label).toBe("계획 중");
+    expect(runningWithStaleWaiting.shortLabel).toBe("계획");
+    expect(runningWithStaleWaiting.tone).toBe("run");
 
     const cleanupWithStaleWaiting = mkFlow({
       current_stage: "cleanup",

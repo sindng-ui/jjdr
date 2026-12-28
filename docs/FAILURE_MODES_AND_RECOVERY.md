@@ -37,5 +37,6 @@
 ## Development Flow (AIDLC) 장애 복구 & 안전장치 (`S10-1` ~ `S10-4`)
 
 - **긴 프롬프트 CLI 입력 깨짐 방지**: 멀티라인 단계 지시문은 `.jjdr-flow/prompt-latest.md`에 원자 저장한 뒤 짧은 1줄 참조 지시문만 터미널에 전송해 Windows `.cmd` 개행/PasteBurst 오류를 원천 차단.
-- **AI 질문 vs 문서 완료 오판 방지**: `flow_check_stage_doc`에서 단계 문서 존재·비어있지 않음·mtime Freshness(1.5초 FS 오차 허용)를 검증해 AI가 질문하며 멈춘 경우 `waiting_for_answer`로 유지.
+- **AI 질문 vs 문서 완료 오판 방지 & 실행 중 비오염 (`F-INV-09`)**: `flow_check_stage_doc`는 읽기 전용 조회(`mark_waiting_if_missing=false`)나 AI 실행 중(`ai_running=true`)에는 절대 `waiting_for_answer`를 설정하지 않고 `ai_running=true` 복귀 시 stale 플래그를 자동 소거하며, 확인된 `running→ready/idle` 에지에서도 800ms Windows NTFS flush 유예 재확인 후에만 `waiting_for_answer`를 판정.
+- **계획서/단계 문서 미생성 3중 복구 & 좌/우 재동기화**: AI가 터미널에만 계획을 출력하거나 워크트리 외부 `.md`에 저장한 경우 ① 보수적 1회 자동 저장 넛지(`SyncStageDoc`, 질문/권한/dirty 차단), ② 좌측 `FlowDecisionHeroCard`의 1클릭 `[터미널 계획을 01-plan.md로 저장 요청]`·`[직접 작성/붙여넣기]`·0-Git 후보 마크다운 가져오기(`flow_find_candidate_docs`/`flow_import_stage_doc`), ③ `dirty_count > 0` 좌/우 불일치 감지 스트립 및 `FlowStepperHeader` `[완료로 맞추고 이동]`으로 좌/우 상태를 즉시 복구.
 - **Teardown 아카이브 실패 비블로킹**: `archive_flow_if_exists`는 Worktree 삭제 직전 `spawn_blocking` best-effort로 실행되어 아카이브 오류가 Worktree 삭제를 막지 않으며, `read_archive_doc`은 canonicalize 경로 이탈 차단 및 파일명 화이트리스트를 강제.

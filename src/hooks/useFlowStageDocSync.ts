@@ -201,17 +201,41 @@ export function useFlowStageDocSync({
       return;
     }
     let cancelled = false;
-    void flowCheckStageDoc(worktreePath, viewingStage)
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    void flowCheckStageDoc(worktreePath, viewingStage, {
+      markWaitingIfMissing: false,
+    })
       .then((res) => {
         if (cancelled) return;
         useFlowStore.getState().upsertFlow(worktreePath, res.state);
-        if (desc.capabilities.autoOpenDocOnComplete) {
+        if (desc.capabilities.autoOpenDocOnComplete && res.exists && res.non_empty) {
           openStageDocIfReady(res);
+          return;
+        }
+        // Single 800ms read-only recheck catches Windows NTFS flush latency after AI turn end
+        if (desc.kind === "doc_gate" && desc.capabilities.autoOpenDocOnComplete) {
+          flushTimer = setTimeout(() => {
+            flushTimer = null;
+            if (cancelled) return;
+            void flowCheckStageDoc(worktreePath, viewingStage, {
+              markWaitingIfMissing: false,
+            })
+              .then((recheck) => {
+                if (cancelled) return;
+                useFlowStore.getState().upsertFlow(worktreePath, recheck.state);
+                openStageDocIfReady(recheck);
+              })
+              .catch(() => {});
+          }, 800);
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
     };
   }, [
     isAiRunning,
@@ -223,10 +247,22 @@ export function useFlowStageDocSync({
     openStageDocIfReady,
   ]);
 
-  // 3. Foreground-only 2.5s safety poll when waiting for doc creation on working_hero
+  // 3. Foreground-only safety poll when waiting for doc creation on working_hero (2.5s)
+  //    or when an active doc_gate sits in decision_hero without its doc yet (4s).
+  //    Always uses `markWaitingIfMissing: false` so polling never pollutes `waiting_for_answer`.
   useEffect(() => {
+    const desc = getFlowStageDescriptor(
+      viewingStage,
+      customStages ? { custom_stages: customStages } : null
+    );
+    const pollWorkingHero = paneMode === "working_hero";
+    const pollMissingDocDecision =
+      paneMode === "decision_hero" &&
+      isViewingCurrentStage &&
+      viewingStatus === "active" &&
+      desc.kind === "doc_gate";
     if (
-      paneMode !== "working_hero" ||
+      (!pollWorkingHero && !pollMissingDocDecision) ||
       isAiRunning ||
       dispatchPending ||
       isCreatingPr ||
@@ -234,6 +270,7 @@ export function useFlowStageDocSync({
     ) {
       return;
     }
+    const intervalMs = pollWorkingHero ? 2_500 : 4_000;
     let cancelled = false;
     let inFlight = false;
     const timer = setInterval(() => {
@@ -248,7 +285,9 @@ export function useFlowStageDocSync({
         return;
       }
       inFlight = true;
-      void flowCheckStageDoc(worktreePath, viewingStage)
+      void flowCheckStageDoc(worktreePath, viewingStage, {
+        markWaitingIfMissing: false,
+      })
         .then((res) => {
           if (cancelled) return;
           useFlowStore.getState().upsertFlow(worktreePath, res.state);
@@ -258,13 +297,16 @@ export function useFlowStageDocSync({
         .finally(() => {
           inFlight = false;
         });
-    }, 2_500);
+    }, intervalMs);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
   }, [
     paneMode,
+    isViewingCurrentStage,
+    viewingStatus,
+    customStages,
     isAiRunning,
     dispatchPending,
     isCreatingPr,

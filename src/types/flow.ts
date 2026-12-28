@@ -83,7 +83,16 @@ export type FlowPromptKind =
   | "pr_create"
   | "pr_summary"
   | "custom_stage"
-  | "custom_stage_revise";
+  | "custom_stage_revise"
+  | "sync_stage_doc";
+
+export interface FlowCandidateDoc {
+  relative_path: string;
+  abs_path: string;
+  updated_ms: number;
+  size_bytes: number;
+  title_preview?: string | null;
+}
 
 export type FlowReviewEventKind =
   | "requested"

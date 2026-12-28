@@ -4,12 +4,16 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::flow_recovery::{
+    prompt_stage_for_skill, resolve_stage_doc_abs_path, ProjectPromptMeta,
+};
 use crate::flow::cleanup::{
     export_pr_bundle_to_project, remove_flow_dir_if_exists, FlowCleanupBundleResult,
     FlowCleanupCompleteResult,
 };
 use crate::flow::prompts::{
-    build_short_dispatch_instruction_for_stage, build_stage_prompt, FlowPromptKind, PromptContext,
+    build_short_dispatch_instruction_with_doc, build_stage_prompt,
+    build_sync_stage_doc_dispatch_instruction, FlowPromptKind,
 };
 use crate::flow::storage::{
     append_pr_log, archive_flow_if_exists, check_flow_doc_file, export_flow_doc_to_project,
@@ -82,100 +86,6 @@ pub struct FlowSaveDocOutput {
     pub state: FlowState,
 }
 
-#[derive(Debug, Clone)]
-struct ProjectPromptMeta {
-    default_branch: String,
-    build_policy: Option<String>,
-    verify_command: Option<String>,
-    flow_context_docs: Vec<String>,
-    plan_skill: Option<String>,
-    review_skill: Option<String>,
-    stage_skills: HashMap<String, String>,
-    skill_chain_mode: FlowSkillChainMode,
-    custom_stages: Vec<FlowCustomStageSpec>,
-    pipeline: Vec<String>,
-}
-
-impl ProjectPromptMeta {
-    fn from_project(proj: Option<&ProjectConfig>) -> Self {
-        Self {
-            default_branch: proj
-                .map(|p| p.default_branch.clone())
-                .unwrap_or_else(|| "main".into()),
-            build_policy: proj.and_then(|p| p.build_policy.clone()),
-            verify_command: proj.and_then(|p| p.verify_command.clone()),
-            flow_context_docs: proj
-                .map(|p| p.flow_context_docs.clone())
-                .unwrap_or_default(),
-            plan_skill: proj.and_then(|p| p.flow_plan_skill.clone()),
-            review_skill: proj.and_then(|p| p.flow_review_skill.clone()),
-            stage_skills: proj
-                .map(|p| p.flow_stage_skills.clone())
-                .unwrap_or_default(),
-            skill_chain_mode: FlowSkillChainMode::from_opt_str(
-                proj.and_then(|p| p.flow_skill_chain_mode.as_deref()),
-            ),
-            custom_stages: proj
-                .map(|p| p.flow_custom_stages.clone())
-                .unwrap_or_default(),
-            pipeline: proj.map(|p| p.flow_pipeline.clone()).unwrap_or_default(),
-        }
-    }
-
-    fn build_context(
-        &self,
-        flow: &FlowState,
-        active_stage: &FlowStageId,
-        available_prior_docs: Vec<String>,
-        feedback: Option<String>,
-        is_draft_pr: bool,
-    ) -> PromptContext {
-        let custom_stage = flow
-            .custom_stage_spec(active_stage)
-            .cloned()
-            .or_else(|| match active_stage {
-                FlowStageId::Custom(cid) => {
-                    self.custom_stages.iter().find(|c| c.id == *cid).cloned()
-                }
-                _ => None,
-            });
-        PromptContext {
-            goal: flow.goal.clone(),
-            branch: flow.branch.clone(),
-            default_branch: self.default_branch.clone(),
-            build_policy: self.build_policy.clone(),
-            verify_command: self.verify_command.clone(),
-            flow_context_docs: self.flow_context_docs.clone(),
-            plan_skill: self.plan_skill.clone(),
-            review_skill: self.review_skill.clone(),
-            stage_skills: self.stage_skills.clone(),
-            skill_chain_mode: self.skill_chain_mode,
-            custom_stage,
-            available_prior_docs,
-            preset: flow.preset,
-            feedback,
-            is_draft_pr,
-        }
-    }
-}
-
-fn resolve_stage_doc_abs_path(wt_path: &PathBuf, flow: &FlowState) -> Option<String> {
-    flow.stage_doc_filename(&flow.current_stage)
-        .map(|f| wt_path.join(crate::flow::FLOW_DIR_NAME).join(f))
-        .map(|p| p.to_string_lossy().to_string())
-}
-
-fn prompt_stage_for_skill(kind: FlowPromptKind, current_stage: &FlowStageId) -> FlowStageId {
-    match kind {
-        FlowPromptKind::Plan | FlowPromptKind::PlanRevise => FlowStageId::Plan,
-        FlowPromptKind::Build => FlowStageId::Build,
-        FlowPromptKind::SelfReview | FlowPromptKind::SelfReviewFix => FlowStageId::SelfReview,
-        FlowPromptKind::PrDraft | FlowPromptKind::PrCreate => FlowStageId::Pr,
-        FlowPromptKind::PrSummary => FlowStageId::Cleanup,
-        FlowPromptKind::CustomStage | FlowPromptKind::CustomStageRevise => current_stage.clone(),
-    }
-}
-
 #[tauri::command]
 pub async fn flow_init_worktree(
     state: State<'_, AppState>,
@@ -221,10 +131,11 @@ pub async fn flow_init_worktree(
                 );
                 let full_prompt = build_stage_prompt(FlowPromptKind::Plan, &prompt_ctx);
                 let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
-                build_short_dispatch_instruction_for_stage(
+                build_short_dispatch_instruction_with_doc(
                     "plan",
                     prompt_ctx.resolve_stage_skill(&FlowStageId::Plan),
                     prompt_ctx.skill_chain_mode,
+                    Some("01-plan.md"),
                 )
             } else {
                 String::new()
@@ -271,10 +182,11 @@ pub async fn flow_start_plan(
             save_flow_state(&wt_path, &flow)?;
 
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
-            let prompt_instruction = build_short_dispatch_instruction_for_stage(
+            let prompt_instruction = build_short_dispatch_instruction_with_doc(
                 "plan",
                 prompt_ctx.resolve_stage_skill(&FlowStageId::Plan),
                 prompt_ctx.skill_chain_mode,
+                Some("01-plan.md"),
             );
             Ok(FlowPreparedPrompt {
                 prompt_instruction,
@@ -307,9 +219,13 @@ pub async fn flow_get_state(worktree_path: String) -> Result<Option<FlowState>, 
 pub async fn flow_check_stage_doc(
     worktree_path: String,
     stage: FlowStageId,
+    mark_waiting_if_missing: Option<bool>,
+    ai_running: Option<bool>,
 ) -> Result<FlowStageDocCheck, String> {
     tokio::task::spawn_blocking(move || {
         let wt = PathBuf::from(&worktree_path);
+        let allow_mark_waiting = mark_waiting_if_missing.unwrap_or(false);
+        let is_ai_running = ai_running.unwrap_or(false);
         with_worktree_lock(&wt, || {
             let mut flow = load_flow_state(&wt)
                 .ok_or_else(|| "Flow state not found in worktree".to_string())?;
@@ -318,7 +234,7 @@ pub async fn flow_check_stage_doc(
 
             // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc; AI completion flips directly to AwaitingApproval.
             if resolve_stage_meta(&stage, &flow.custom_stages).kind == FlowStageKind::ActionGate {
-                if flow.apply_stage_doc_check(stage, false, None, ts) {
+                if flow.apply_stage_doc_check(stage, false, None, ts, allow_mark_waiting, is_ai_running) {
                     save_flow_state(&wt, &flow)?;
                 }
                 return Ok(FlowStageDocCheck {
@@ -334,7 +250,14 @@ pub async fn flow_check_stage_doc(
                 Some(fname) => check_flow_doc_file(&wt, &fname)?,
                 None => (false, false, None, None),
             };
-            if flow.apply_stage_doc_check(stage, non_empty, mtime, ts) {
+            if flow.apply_stage_doc_check(
+                stage,
+                non_empty,
+                mtime,
+                ts,
+                allow_mark_waiting,
+                is_ai_running,
+            ) {
                 save_flow_state(&wt, &flow)?;
             }
 
@@ -391,11 +314,25 @@ pub async fn flow_prepare_stage_prompt(
 
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
             let resolved_skill = prompt_ctx.resolve_stage_skill(&skill_stage);
-            let prompt_instruction = build_short_dispatch_instruction_for_stage(
-                flow.current_stage.label(),
-                resolved_skill,
-                prompt_ctx.skill_chain_mode,
-            );
+            let dispatch_doc = match input.kind {
+                FlowPromptKind::Build | FlowPromptKind::PrCreate => None,
+                _ => prompt_ctx.target_doc_filename.as_deref(),
+            };
+            let prompt_instruction = if input.kind == FlowPromptKind::SyncStageDoc {
+                build_sync_stage_doc_dispatch_instruction(
+                    prompt_ctx
+                        .target_doc_filename
+                        .as_deref()
+                        .unwrap_or("01-plan.md"),
+                )
+            } else {
+                build_short_dispatch_instruction_with_doc(
+                    flow.current_stage.label(),
+                    resolved_skill,
+                    prompt_ctx.skill_chain_mode,
+                    dispatch_doc,
+                )
+            };
             Ok(FlowPreparedPrompt {
                 prompt_instruction,
                 state: flow,
@@ -432,13 +369,18 @@ pub async fn flow_transition_stage(
 pub async fn flow_skip_to_stage(
     worktree_path: String,
     target: FlowStageId,
+    mark_intermediate: Option<FlowStageStatus>,
 ) -> Result<FlowState, String> {
     tokio::task::spawn_blocking(move || {
         let wt = PathBuf::from(&worktree_path);
         with_worktree_lock(&wt, || {
             let mut flow =
                 load_flow_state(&wt).ok_or_else(|| "Flow state not found".to_string())?;
-            flow.skip_to_stage(target, now_ms());
+            flow.jump_to_stage(
+                target,
+                mark_intermediate.unwrap_or(FlowStageStatus::Skipped),
+                now_ms(),
+            );
             save_flow_state(&wt, &flow)?;
             Ok(flow)
         })

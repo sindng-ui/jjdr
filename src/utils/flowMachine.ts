@@ -70,7 +70,10 @@ export interface FlowChipSummary {
   tooltip: string;
 }
 
-export function resolveFlowChipSummary(flow: FlowState): FlowChipSummary {
+export function resolveFlowChipSummary(
+  flow: FlowState,
+  opts?: { isAiRunning?: boolean }
+): FlowChipSummary {
   const stage = flow.current_stage;
   const desc = getFlowStageDescriptor(stage, flow);
   const rec = getFlowStageRecord(flow, stage);
@@ -88,14 +91,16 @@ export function resolveFlowChipSummary(flow: FlowState): FlowChipSummary {
   if (
     desc.capabilities.supportsWaitingForAnswer &&
     flow.waiting_for_answer &&
-    rec.status === "active"
+    rec.status === "active" &&
+    !opts?.isAiRunning
   ) {
+    const docHint = desc.docFile ? `${desc.docFile}` : "문서";
     return {
-      label: `${desc.shortLabel} 질문`,
-      shortLabel: `${desc.shortLabel}?`,
+      label: `${desc.shortLabel} 확인 필요`,
+      shortLabel: `${desc.shortLabel} 확인`,
       tone: "action",
       needsApproval: false,
-      tooltip: `Flow · ${desc.label}: AI가 질문 답변을 기다리고 있습니다`,
+      tooltip: `Flow · ${desc.label}: AI가 응답을 마쳤으나 ${docHint}가 아직 생성되지 않았습니다 (질문 답변 또는 문서 저장 확인 필요)`,
     };
   }
 

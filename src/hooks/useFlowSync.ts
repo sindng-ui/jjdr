@@ -4,6 +4,7 @@ import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import {
   flowCheckStageDoc,
+  flowPrepareStagePrompt,
   flowRecordReviewEvent,
   flowScanWorktrees,
   flowSyncPrStatus,
@@ -13,11 +14,13 @@ import { selectWorktreeMatchedOpenPr } from "../utils/worktreePrBadge";
 import { selectCanonicalWorktreeAuthoredReview } from "../utils/worktreeReviewStatus";
 import { normalizePrNumber } from "../utils/missionDetector";
 import { buildFlowDocAbsPath, getFlowStageDocFile } from "../utils/flowMachine";
+import { getFlowStageDescriptor } from "../utils/flowRegistry";
 import {
   extractPrUrlFromPreviewLines,
   isEligibleForPassiveFlowMerge,
   resolvePassiveFlowReviewSignals,
 } from "../utils/flowViewState";
+import { shouldAutoNudgeMissingStageDoc } from "../utils/flowArtifactRecovery";
 import {
   collectPendingReviewEvents,
   computeWorktreeTopBucket,
@@ -25,13 +28,18 @@ import {
   MAX_TRACKED_BUCKETS,
   setLruEntry,
   shouldCheckFlowStageDoc,
+  shouldClearStaleWaitingForAnswer,
+  shouldMarkWaitingForAnswerOnEdge,
 } from "../utils/flowSyncHelpers";
 import {
   cleanupFlowWorkspaceOnDocSplitExit,
   completeZenFlowAndReturnToInbox,
+  dismissTrustFolderPromptIfNeeded,
   findLiveAiSessionForWorktree,
   isFlowPaneDispatchActive,
+  withFlowPaneDispatchGuard,
 } from "../utils/flowWorkspace";
+import { dispatchQuickReply } from "../utils/quickReply";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import type { EnrichedSession } from "../types/domain";
 
@@ -52,10 +60,77 @@ export function useFlowSync(): void {
     const lastBucketByWt = new Map<string, string>();
     const lastPrSyncSigByWt = new Map<string, string>();
     const recordedReviewEventKeys = new Map<string, true>();
+    const autoNudgedKeys = new Map<string, true>();
+    const pendingDocRecheckTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const checkInFlight = new Set<string>();
+    const clearingWaitingInFlight = new Set<string>();
     const prSyncInFlight = new Set<string>();
     const prSyncDirty = new Set<string>();
     const pendingPrWts = new Set<string>();
+
+    const cancelPendingDocRecheck = (normWt: string) => {
+      const timer = pendingDocRecheckTimers.get(normWt);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        pendingDocRecheckTimers.delete(normWt);
+      }
+    };
+
+    const syncLeftDocViewerIfMatched = (
+      normWt: string,
+      wtPath: string,
+      projName: string,
+      stage: string,
+      wtSessionAddrs: ReadonlySet<string>,
+      check: {
+        exists: boolean;
+        non_empty: boolean;
+        abs_path?: string | null;
+        state: import("../types/flow").FlowState;
+      }
+    ) => {
+      if (!check.exists || !check.non_empty) return;
+      const latestWs = useFlowStore.getState().activeFlowWorkspace;
+      const latestUi = useUiStore.getState();
+      const uiSplitOpen = latestUi.docTerminalSplitMode;
+      if (
+        latestWs?.editingDoc ||
+        latestWs?.browseAllFiles ||
+        latestUi.codeViewerTarget
+      ) {
+        return;
+      }
+      const matchesActiveWs =
+        latestWs &&
+        normalizePath(latestWs.worktreePath) === normWt &&
+        latestWs.viewingStage === stage;
+      const matchesAttachedInSplit =
+        !latestWs &&
+        uiSplitOpen &&
+        Boolean(latestUi.attachedAddress && wtSessionAddrs.has(latestUi.attachedAddress));
+      if (!matchesActiveWs && !matchesAttachedInSplit) return;
+
+      useFlowStore.getState().bumpFlowDocVersion(wtPath);
+      const fname = getFlowStageDocFile(stage, check.state);
+      if (fname && uiSplitOpen) {
+        const nextAbs = check.abs_path ?? buildFlowDocAbsPath(wtPath, fname);
+        const nextRel = `.jjdr-flow/${fname}`;
+        const curTarget = latestUi.markdownViewerTarget;
+        if (
+          !curTarget ||
+          curTarget.absolutePath !== nextAbs ||
+          curTarget.relativePath !== nextRel ||
+          curTarget.rootPath !== wtPath
+        ) {
+          latestUi.setMarkdownViewerTarget({
+            absolutePath: nextAbs,
+            relativePath: nextRel,
+            projectName: projName,
+            rootPath: wtPath,
+          });
+        }
+      }
+    };
 
     const rebuildPendingPrWts = () => {
       pendingPrWts.clear();
@@ -168,6 +243,10 @@ export function useFlowSync(): void {
         useFlowStore.getState().mergeScannedFlows({}, validNorm);
         lastBucketByWt.clear();
         lastPrSyncSigByWt.clear();
+        for (const timer of pendingDocRecheckTimers.values()) {
+          clearTimeout(timer);
+        }
+        pendingDocRecheckTimers.clear();
         return;
       }
       void flowScanWorktrees(paths)
@@ -179,6 +258,9 @@ export function useFlowSync(): void {
           }
           for (const key of Array.from(lastPrSyncSigByWt.keys())) {
             if (!validNorm.has(key)) lastPrSyncSigByWt.delete(key);
+          }
+          for (const key of Array.from(pendingDocRecheckTimers.keys())) {
+            if (!validNorm.has(key)) cancelPendingDocRecheck(key);
           }
           inspectTransitionsAndPrSync();
         })
@@ -247,7 +329,39 @@ export function useFlowSync(): void {
           setLruEntry(lastBucketByWt, normWt, curBucket, MAX_TRACKED_BUCKETS);
 
           const stage = flow.current_stage;
+
+          // Clear stale `waiting_for_answer` immediately when AI is actively running again
+          if (curBucket === "running") {
+            cancelPendingDocRecheck(normWt);
+            if (
+              shouldClearStaleWaitingForAnswer(flow, curBucket) &&
+              !clearingWaitingInFlight.has(normWt)
+            ) {
+              clearingWaitingInFlight.add(normWt);
+              const wtPath = wt.path;
+              void flowCheckStageDoc(wtPath, stage, {
+                markWaitingIfMissing: false,
+                aiRunning: true,
+              })
+                .then((check) => {
+                  if (!disposed) {
+                    useFlowStore.getState().upsertFlow(wtPath, check.state);
+                  }
+                })
+                .catch(() => {})
+                .finally(() => {
+                  clearingWaitingInFlight.delete(normWt);
+                });
+            }
+          }
+
           const shouldCheckDoc = shouldCheckFlowStageDoc({
+            flow,
+            prevBucket,
+            curBucket,
+            hasLiveAiInWt,
+          });
+          const canMarkWaitingOnEdge = shouldMarkWaitingForAnswerOnEdge({
             flow,
             prevBucket,
             curBucket,
@@ -257,55 +371,212 @@ export function useFlowSync(): void {
           if (shouldCheckDoc && !checkInFlight.has(normWt)) {
             checkInFlight.add(normWt);
             const wtPath = wt.path;
-            void flowCheckStageDoc(wtPath, stage)
+            const projId = proj.id;
+            const projName = proj.name;
+            const wtSessionAddrs = new Set(wtSessions.map((s) => s.address));
+            void flowCheckStageDoc(wtPath, stage, {
+              markWaitingIfMissing: false,
+              aiRunning: false,
+            })
               .then((check) => {
                 checkInFlight.delete(normWt);
                 if (disposed) return;
                 useFlowStore.getState().upsertFlow(wtPath, check.state);
-                const latestWs = useFlowStore.getState().activeFlowWorkspace;
-                const latestUi = useUiStore.getState();
-                const uiSplitOpen = latestUi.docTerminalSplitMode;
-                if (
-                  latestWs?.editingDoc ||
-                  latestWs?.browseAllFiles ||
-                  latestUi.codeViewerTarget
-                ) {
+                if (check.exists && check.non_empty) {
+                  cancelPendingDocRecheck(normWt);
+                  syncLeftDocViewerIfMatched(
+                    normWt,
+                    wtPath,
+                    projName,
+                    stage,
+                    wtSessionAddrs,
+                    check
+                  );
                   return;
                 }
-                const matchesActiveWs =
-                  latestWs &&
-                  normalizePath(latestWs.worktreePath) === normWt &&
-                  latestWs.viewingStage === stage;
-                const matchesAttachedInSplit =
-                  !latestWs &&
-                  uiSplitOpen &&
-                  wtSessions.some((s) => s.address === latestUi.attachedAddress);
+
+                // 800ms NTFS flush-grace recheck on confirmed `running -> ready|idle` doc_gate edge
+                const checkDesc = getFlowStageDescriptor(stage, check.state);
                 if (
-                  (matchesActiveWs || matchesAttachedInSplit) &&
-                  check.exists &&
-                  check.non_empty
+                  canMarkWaitingOnEdge &&
+                  checkDesc.kind === "doc_gate" &&
+                  check.state.stages?.[stage]?.status === "active"
                 ) {
-                  useFlowStore.getState().bumpFlowDocVersion(wtPath);
-                  const fname = getFlowStageDocFile(stage, check.state);
-                  if (fname && uiSplitOpen) {
-                    const nextAbs =
-                      check.abs_path ?? buildFlowDocAbsPath(wtPath, fname);
-                    const nextRel = `.jjdr-flow/${fname}`;
-                    const curTarget = latestUi.markdownViewerTarget;
+                  cancelPendingDocRecheck(normWt);
+                  const expectedFlowId = check.state.id;
+                  const timer = setTimeout(() => {
+                    pendingDocRecheckTimers.delete(normWt);
+                    if (disposed) return;
+                    const liveFlow = useFlowStore.getState().flowsByWorktree[normWt];
                     if (
-                      !curTarget ||
-                      curTarget.absolutePath !== nextAbs ||
-                      curTarget.relativePath !== nextRel ||
-                      curTarget.rootPath !== wtPath
+                      !liveFlow ||
+                      liveFlow.id !== expectedFlowId ||
+                      liveFlow.current_stage !== stage ||
+                      liveFlow.stages?.[stage]?.status !== "active"
                     ) {
-                      latestUi.setMarkdownViewerTarget({
-                        absolutePath: nextAbs,
-                        relativePath: nextRel,
-                        projectName: proj.name,
-                        rootPath: wtPath,
-                      });
+                      return;
                     }
-                  }
+                    const appNow = useAppStore.getState();
+                    const liveSessionsNow = appNow.computed.allSessions.filter(
+                      (s) =>
+                        normalizePath(s.worktreePath) === normWt &&
+                        !isPlainShellTerminal(s.terminal)
+                    );
+                    const liveBucketNow = computeWorktreeTopBucket(liveSessionsNow);
+                    if (liveBucketNow === "running") return;
+
+                    void flowCheckStageDoc(wtPath, stage, {
+                      markWaitingIfMissing: true,
+                      aiRunning: false,
+                    })
+                      .then(async (recheck) => {
+                        if (disposed) return;
+                        useFlowStore.getState().upsertFlow(wtPath, recheck.state);
+                        if (recheck.exists && recheck.non_empty) {
+                          const liveAddrs = new Set(
+                            liveSessionsNow.map((s) => s.address)
+                          );
+                          syncLeftDocViewerIfMatched(
+                            normWt,
+                            wtPath,
+                            projName,
+                            stage,
+                            liveAddrs,
+                            recheck
+                          );
+                          return;
+                        }
+
+                        // Idea C: Conservative 1-shot Auto-Nudge if AI wrote a plan in chat without questions
+                        const liveAi = liveSessionsNow.find(
+                          (s) => s.terminal.state === "live"
+                        );
+                        const startedMs =
+                          recheck.state.stages?.[stage]?.started_ms ?? 0;
+                        const nudgeKey = `${normWt}::${recheck.state.id}::${stage}::${startedMs}`;
+                        const latestApp = useAppStore.getState();
+                        const latestWt = (
+                          latestApp.worktreesByProject[projId] ?? []
+                        ).find((w) => normalizePath(w.path) === normWt);
+                        const previewLines = liveAi
+                          ? latestApp.previews[liveAi.address]?.lines ??
+                            liveAi.previewLines
+                          : [];
+
+                        const activeWs = useFlowStore.getState().activeFlowWorkspace;
+                        const isEditingThisWtDoc = Boolean(
+                          activeWs?.editingDoc &&
+                            normalizePath(activeWs.worktreePath) === normWt
+                        );
+
+                        if (
+                          liveAi &&
+                          !isFlowPaneDispatchActive() &&
+                          !isEditingThisWtDoc &&
+                          shouldAutoNudgeMissingStageDoc({
+                            flow: recheck.state,
+                            stage,
+                            previewLines,
+                            terminalStatus: liveAi.terminal.status ?? null,
+                            hasLiveAiSession: true,
+                            isAiRunning: false,
+                            dirtyCount: latestWt?.dirty_count ?? 0,
+                            nowMs: Date.now(),
+                            alreadyNudgedKey: autoNudgedKeys.has(nudgeKey),
+                          })
+                        ) {
+                          setLruEntry(
+                            autoNudgedKeys,
+                            nudgeKey,
+                            true,
+                            MAX_TRACKED_BUCKETS
+                          );
+                          try {
+                            const prepared = await flowPrepareStagePrompt({
+                              project_id: projId,
+                              worktree_path: wtPath,
+                              kind: "sync_stage_doc",
+                              session_mode: "same_session",
+                            });
+                            if (disposed) return;
+                            useFlowStore
+                              .getState()
+                              .upsertFlow(wtPath, prepared.state);
+
+                            const liveTermAfter =
+                              useAppStore.getState().terminals[liveAi.address];
+                            const termStateAfter = (
+                              liveTermAfter?.status?.state ?? ""
+                            ).toLowerCase();
+                            const latestWsAfter =
+                              useFlowStore.getState().activeFlowWorkspace;
+                            if (
+                              !liveTermAfter ||
+                              liveTermAfter.state !== "live" ||
+                              isPlainShellTerminal(liveTermAfter) ||
+                              termStateAfter === "working" ||
+                              termStateAfter === "running" ||
+                              (latestWsAfter?.editingDoc &&
+                                normalizePath(latestWsAfter.worktreePath) ===
+                                  normWt)
+                            ) {
+                              return;
+                            }
+
+                            let sentSilentNudge = false;
+                            await withFlowPaneDispatchGuard(async () => {
+                              await dismissTrustFolderPromptIfNeeded(
+                                liveAi.address
+                              );
+                              if (disposed) return;
+                              const stillLive =
+                                useAppStore.getState().terminals[liveAi.address];
+                              if (!stillLive || stillLive.state !== "live") {
+                                return;
+                              }
+                              await dispatchQuickReply(
+                                liveAi.address,
+                                prepared.prompt_instruction
+                              );
+                              sentSilentNudge = true;
+                              const latestSub =
+                                useUiStore.getState().lastTerminalSubmit;
+                              if (
+                                latestSub &&
+                                latestSub.address === liveAi.address
+                              ) {
+                                lastHandledSubmitAtMs = latestSub.atMs;
+                              }
+                            });
+                            if (!sentSilentNudge || disposed) return;
+
+                            const wsAfterNudge =
+                              useFlowStore.getState().activeFlowWorkspace;
+                            if (
+                              wsAfterNudge?.returnToZenInbox &&
+                              normalizePath(wsAfterNudge.worktreePath) === normWt
+                            ) {
+                              zenSawNonWorking = false;
+                            }
+
+                            const docName =
+                              getFlowStageDocFile(stage, prepared.state) ??
+                              "01-plan.md";
+                            useUiStore
+                              .getState()
+                              .showToast(
+                                `문서(${docName}) 저장이 누락되어 AI에게 자동 저장을 1회 요청했습니다.`,
+                                "info",
+                                3600
+                              );
+                          } catch {
+                            // Non-fatal: manual 1-click recovery stays available in FlowDecisionHeroCard
+                          }
+                        }
+                      })
+                      .catch(() => {});
+                  }, 800);
+                  pendingDocRecheckTimers.set(normWt, timer);
                 }
               })
               .catch(() => {})
@@ -534,6 +805,10 @@ export function useFlowSync(): void {
 
     return () => {
       disposed = true;
+      for (const timer of pendingDocRecheckTimers.values()) {
+        clearTimeout(timer);
+      }
+      pendingDocRecheckTimers.clear();
       unsubApp();
       unsubFlow();
       unsubUi();

@@ -143,16 +143,18 @@ export function resolveDecisionHeroCopy(
         code: getStageNumberCode(
           flow,
           "plan",
-          flow.waiting_for_answer ? "WAITING" : "PLAN"
+          flow.waiting_for_answer ? "PLAN CHECK" : "PLAN"
         ),
         tone: "action",
         headline: flow.waiting_for_answer
-          ? "AI가 확인을 기다리고 있습니다"
+          ? "계획서(01-plan.md)를 확인해 주세요"
           : "계획서 작성 준비가 되었습니다",
         subtitle: flow.waiting_for_answer
-          ? "우측 터미널에서 답변하거나 계획서 작성을 다시 요청하세요."
+          ? "AI가 질문을 남겼거나 터미널에만 계획을 출력했을 수 있습니다. 우측에서 답변하거나 방금 세운 계획을 문서로 저장 요청하세요."
           : "우측 AI에게 01-plan.md 계획서 작성을 다시 요청할 수 있습니다.",
-        primarySubtext: "01-plan.md 작성 지시를 AI에게 전달합니다.",
+        primarySubtext: flow.waiting_for_answer
+          ? "재분석 없이 우측 터미널의 계획을 01-plan.md로 저장합니다."
+          : "01-plan.md 작성 지시를 AI에게 전달합니다.",
       };
 
     case "build": {

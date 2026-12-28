@@ -5,6 +5,7 @@ import { readTextFile } from "../services/tauriBridge";
 import {
   flowCheckStageDoc,
   flowExportDoc,
+  flowImportStageDoc,
   flowPrepareStagePrompt,
   flowSaveDoc,
   flowSkipToStage,
@@ -16,7 +17,10 @@ import {
   buildFlowDocAbsPath,
   type FlowGateActionModel,
 } from "../utils/flowMachine";
-import { getFlowStageDescriptor } from "../utils/flowRegistry";
+import {
+  getFlowStageDescriptor,
+  getNextActiveStage,
+} from "../utils/flowRegistry";
 import {
   buildFlowTeardownTarget,
   buildResumeFallbackPrompt,
@@ -217,15 +221,25 @@ export function useFlowPaneActions({
   );
 
   const handleSkipToStage = useCallback(
-    async (target: FlowStageId) => {
+    async (
+      target: FlowStageId,
+      markIntermediate: "skipped" | "done" = "skipped"
+    ) => {
       if (busyRef.current) return;
       setBusyGuarded(true);
       try {
-        const updated = await flowSkipToStage(worktreePath, target);
+        const updated = await flowSkipToStage(
+          worktreePath,
+          target,
+          markIntermediate
+        );
         useFlowStore.getState().upsertFlow(worktreePath, updated);
         if (isSameWorktree()) setViewingFlowStage(target);
+        const targetLabel = getFlowStageDescriptor(target, updated).label;
         showToast(
-          `'${getFlowStageDescriptor(target, updated).label}' 단계로 이동했습니다.`,
+          markIntermediate === "done"
+            ? `이전 단계를 완료로 맞추고 '${targetLabel}' 단계로 이동했습니다.`
+            : `'${targetLabel}' 단계로 이동했습니다.`,
           "info",
           2600
         );
@@ -680,9 +694,104 @@ export function useFlowPaneActions({
     });
   }, [projectId, worktreePath, executeFlowDispatch]);
 
+  const handleRequestSyncStageDoc = useCallback(async () => {
+    if (busyRef.current || !currentDocFilename) return;
+    await executeFlowDispatch({
+      prepare: () =>
+        flowPrepareStagePrompt({
+          project_id: projectId,
+          worktree_path: worktreePath,
+          kind: "sync_stage_doc",
+          session_mode: "same_session",
+        }),
+      zenToast: `터미널 결과를 ${currentDocFilename}로 저장 요청했습니다 · Zen Inbox로 복귀`,
+      normalToast: `우측 AI에게 방금 결과를 ${currentDocFilename}로 저장 요청했습니다.`,
+      toastDuration: 2800,
+    });
+  }, [currentDocFilename, projectId, worktreePath, executeFlowDispatch]);
+
+  const handleSyncStageToNextDone = useCallback(async () => {
+    if (busyRef.current) return;
+    const nextStage = getNextActiveStage(flow, flow.current_stage);
+    if (!nextStage) return;
+    setBusyGuarded(true);
+    try {
+      const updated = await flowTransitionStage(
+        worktreePath,
+        nextStage,
+        "done",
+        "same_session"
+      );
+      useFlowStore.getState().upsertFlow(worktreePath, updated);
+      if (isSameWorktree()) setViewingFlowStage(nextStage);
+      playZenTicketStampSfx(readStoredZenSfxEnabled());
+      const nextLabel = getFlowStageDescriptor(nextStage, updated).label;
+      showToast(
+        `현재 단계를 완료로 맞추고 '${nextLabel}' 단계로 동기화했습니다.`,
+        "success",
+        2600
+      );
+    } catch (err) {
+      showToast(String(err), "error");
+    } finally {
+      setBusyGuarded(false);
+    }
+  }, [
+    flow,
+    setBusyGuarded,
+    worktreePath,
+    isSameWorktree,
+    setViewingFlowStage,
+    showToast,
+  ]);
+
+  const handleImportCandidateDoc = useCallback(
+    async (sourceRelativePath: string) => {
+      if (busyRef.current || !currentDocFilename) return;
+      setBusyGuarded(true);
+      try {
+        const imported = await flowImportStageDoc(
+          worktreePath,
+          viewingStage,
+          sourceRelativePath
+        );
+        useFlowStore.getState().upsertFlow(worktreePath, imported.state);
+        if (isSameWorktree()) {
+          useFlowStore.getState().bumpFlowDocVersion(worktreePath);
+          syncStageDocTargetInUi({
+            worktreePath,
+            projectName,
+            docFilename: currentDocFilename,
+            absPath: imported.abs_path,
+          });
+        }
+        showToast(
+          `'${sourceRelativePath}' 내용을 ${currentDocFilename}로 가져왔습니다.`,
+          "success",
+          2800
+        );
+      } catch (err) {
+        showToast(String(err), "error", 4500);
+      } finally {
+        setBusyGuarded(false);
+      }
+    },
+    [
+      currentDocFilename,
+      setBusyGuarded,
+      worktreePath,
+      viewingStage,
+      isSameWorktree,
+      projectName,
+      showToast,
+    ]
+  );
+
   const handleManualDocCheck = useCallback(async () => {
     try {
-      const res = await flowCheckStageDoc(worktreePath, viewingStage);
+      const res = await flowCheckStageDoc(worktreePath, viewingStage, {
+        markWaitingIfMissing: false,
+      });
       useFlowStore.getState().upsertFlow(worktreePath, res.state);
       if (res.exists && res.non_empty) {
         openStageDocIfReady(res);
@@ -715,6 +824,9 @@ export function useFlowPaneActions({
     handleResumeInterruptedStage,
     handleDispatchPrFixPrompt,
     handleGeneratePrSummary,
+    handleRequestSyncStageDoc,
+    handleSyncStageToNextDone,
+    handleImportCandidateDoc,
     handleManualDocCheck,
   };
 }

@@ -176,6 +176,8 @@ fn custom_pipeline_anchors_and_full_lifecycle_transitions_work_smoothly() {
         true,
         Some(2_500),
         3_000,
+        false,
+        false,
     ));
     assert_eq!(
         flow.stages[&FlowStageId::Custom("c_design".into())].status,
@@ -220,6 +222,8 @@ fn custom_pipeline_anchors_and_full_lifecycle_transitions_work_smoothly() {
         false,
         None,
         5_500,
+        true,
+        false,
     ));
     assert_eq!(
         flow.stages[&FlowStageId::Custom("c_qa".into())].status,

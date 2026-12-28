@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod cleanup;
 pub mod custom;
+pub mod doc_recovery;
 pub mod machine;
 pub mod prompts;
 pub mod registry;
@@ -11,11 +12,14 @@ pub mod storage;
 #[cfg(test)]
 mod custom_tests;
 #[cfg(test)]
+mod prompts_tests;
+#[cfg(test)]
 mod registry_tests;
 #[cfg(test)]
 mod regression_tests;
 
 pub use cleanup::{FlowCleanupBundleResult, FlowCleanupCompleteResult};
+pub use doc_recovery::FlowCandidateDoc;
 pub use custom::{
     default_custom_doc_filename, is_canonical_default_pipeline, is_reserved_stage_id,
     is_valid_custom_doc_filename, is_valid_custom_stage_id, sanitize_custom_stage_id,

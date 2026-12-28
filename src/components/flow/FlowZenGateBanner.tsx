@@ -35,6 +35,11 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
 }: FlowZenGateBannerProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
+  const isAiRunning = useAppStore((s) => {
+    if (!sessionAddress) return false;
+    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
+    return st === "working" || st === "running";
+  });
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -48,7 +53,7 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
 
   if (!flow || !projectId) return null;
 
-  const summary = resolveFlowChipSummary(flow);
+  const summary = resolveFlowChipSummary(flow, { isAiRunning });
   const isBuildGate =
     flow.current_stage === "build" &&
     flow.stages.build?.status === "awaiting_approval";

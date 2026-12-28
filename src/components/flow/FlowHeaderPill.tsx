@@ -1,5 +1,6 @@
 import React from "react";
 import { Compass } from "lucide-react";
+import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { normalizePath } from "../../workers/dashboardLogic";
@@ -30,10 +31,15 @@ export const FlowHeaderPill = React.memo(function FlowHeaderPill({
   const flow = useFlowStore((s) =>
     normWt ? s.flowsByWorktree[normWt] ?? null : null
   );
+  const isAiRunning = useAppStore((s) => {
+    if (!sessionAddress) return false;
+    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
+    return st === "working" || st === "running";
+  });
 
   if (!flow || !projectId || !worktreePath) return null;
 
-  const summary = resolveFlowChipSummary(flow);
+  const summary = resolveFlowChipSummary(flow, { isAiRunning });
 
   const handleClick = () => {
     const ui = useUiStore.getState();

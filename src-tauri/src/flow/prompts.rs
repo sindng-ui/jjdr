@@ -20,6 +20,7 @@ pub enum FlowPromptKind {
     PrSummary,
     CustomStage,
     CustomStageRevise,
+    SyncStageDoc,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +40,9 @@ pub struct PromptContext {
     pub preset: FlowPresetId,
     pub feedback: Option<String>,
     pub is_draft_pr: bool,
+    pub target_doc_filename: Option<String>,
+    pub target_stage_label: Option<String>,
+    pub target_allow_code_edits: bool,
 }
 
 impl PromptContext {
@@ -144,6 +148,13 @@ fn format_prior_docs_block(docs: &[String], exclude_doc: Option<&str>) -> String
     )
 }
 
+fn format_mandatory_artifact_block(artifact_path: &str) -> String {
+    format!(
+        "**MANDATORY ARTIFACT RULE**: `.jjdr-flow/` is already created, writable, and git-excluded via `.git/info/exclude` (writing `{path}` does NOT violate the no-source-code-edits rule). Printing the output only in terminal chat or saving only to CLI-internal plan paths (e.g. `~/.claude/plans/`) or `docs/` is NOT sufficient — JJDR's left pane reads ONLY `{path}`. Before ending your turn, you MUST write the complete Markdown document to `{path}` and verify the file exists and is non-empty.",
+        path = artifact_path
+    )
+}
+
 fn format_skill_first_block(
     skill: &str,
     stage_title: &str,
@@ -154,13 +165,14 @@ fn format_skill_first_block(
     let edit_rule = if allow_code_edits {
         "You may modify application source code as required by this stage's skill."
     } else {
-        "**DO NOT edit application source code during this stage.** Perform read-only analysis and artifact generation only."
+        "**DO NOT edit application source code during this stage.** Perform analysis and write only the stage artifact."
     };
     let artifact_rule = match artifact_path {
         Some(path) => format!(
-            "- **JJDR Artifact Mirror**: Follow `{skill}`'s own template, sections, and repository conventions, AND write/mirror the final output to `{path}` so JJDR can display it for human review.",
+            "- **JJDR Artifact Mirror**: Follow `{skill}`'s own template, sections, and repository conventions, AND write/mirror the final output to `{path}` so JJDR can display it for human review.\n- {mandatory}",
             skill = skill,
-            path = path
+            path = path,
+            mandatory = format_mandatory_artifact_block(path),
         ),
         None => "- When finished, summarize the key results clearly in the terminal for human review.".to_string(),
     };
@@ -246,25 +258,58 @@ pub fn build_short_dispatch_instruction(stage_label: &str) -> String {
     )
 }
 
+pub fn build_short_dispatch_instruction_with_doc(
+    stage_label: &str,
+    skill: Option<&str>,
+    mode: FlowSkillChainMode,
+    doc_filename: Option<&str>,
+) -> String {
+    let clean_doc = doc_filename.map(str::trim).filter(|s| !s.is_empty());
+    let Some(clean_skill) = skill.map(str::trim).filter(|s| !s.is_empty()) else {
+        return match clean_doc {
+            Some(doc) => format!(
+                "Read .jjdr-flow/prompt-latest.md ({}), follow the instructions, and MUST write the final output to .jjdr-flow/{}.",
+                stage_label, doc
+            ),
+            None => build_short_dispatch_instruction(stage_label),
+        };
+    };
+    match (mode, clean_doc) {
+        (FlowSkillChainMode::DirectSlash, Some(doc)) => format!(
+            "{} Read .jjdr-flow/prompt-latest.md ({}) and MUST save/mirror the final output to .jjdr-flow/{}.",
+            format_direct_slash_token(clean_skill),
+            stage_label,
+            doc
+        ),
+        (FlowSkillChainMode::Prompt, Some(doc)) => format!(
+            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and MUST save/mirror the final output to .jjdr-flow/{}.",
+            clean_skill, stage_label, doc
+        ),
+        (FlowSkillChainMode::DirectSlash, None) => format!(
+            "{} Read .jjdr-flow/prompt-latest.md ({}) and follow the stage instructions carefully.",
+            format_direct_slash_token(clean_skill),
+            stage_label
+        ),
+        (FlowSkillChainMode::Prompt, None) => format!(
+            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
+            clean_skill, stage_label
+        ),
+    }
+}
+
+pub fn build_sync_stage_doc_dispatch_instruction(doc_filename: &str) -> String {
+    format!(
+        "Read .jjdr-flow/prompt-latest.md and save the plan/document you just produced in this session directly to .jjdr-flow/{} now (no need to re-analyze from scratch).",
+        doc_filename.trim()
+    )
+}
+
 pub fn build_short_dispatch_instruction_for_stage(
     stage_label: &str,
     skill: Option<&str>,
     mode: FlowSkillChainMode,
 ) -> String {
-    let Some(clean_skill) = skill.map(str::trim).filter(|s| !s.is_empty()) else {
-        return build_short_dispatch_instruction(stage_label);
-    };
-    match mode {
-        FlowSkillChainMode::DirectSlash => format!(
-            "{} Read .jjdr-flow/prompt-latest.md ({}) and follow the stage instructions carefully.",
-            format_direct_slash_token(clean_skill),
-            stage_label
-        ),
-        FlowSkillChainMode::Prompt => format!(
-            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
-            clean_skill, stage_label
-        ),
-    }
+    build_short_dispatch_instruction_with_doc(stage_label, skill, mode, None)
 }
 
 pub fn build_stage_prompt(kind: FlowPromptKind, ctx: &PromptContext) -> String {
@@ -306,13 +351,14 @@ You are in the **Plan** stage for branch `{branch}` (base `{base_branch}`).\n\n\
                 );
             }
             let skill_block = format_skill_guidance(None, "planning", ".jjdr-flow/01-plan.md");
+            let artifact_rule = format_mandatory_artifact_block(".jjdr-flow/01-plan.md");
             format!(
                 "# JJDR Flow — Plan\n\n\
 You are in the **Plan** stage for branch `{branch}`.\n\n\
 ## Goal\n{goal}\n\
 {docs_block}{build_block}{skill_block}{preset_block}\n\
 ## Instructions\n\
-1. **DO NOT edit application source code yet.** Analyze the codebase read-only first.\n\
+1. **DO NOT edit application source code yet.** Analyze the codebase first, and write ONLY `.jjdr-flow/01-plan.md`.\n\
 2. If critical requirements are ambiguous and block a sound plan, ask concise clarifying questions BEFORE creating `.jjdr-flow/01-plan.md`.\n\
 3. Otherwise, write a clear, practical implementation plan to `.jjdr-flow/01-plan.md` (match the language of the Goal above) with these sections:\n\
    - `# Plan: <concise title>`\n\
@@ -321,13 +367,15 @@ You are in the **Plan** stage for branch `{branch}`.\n\n\
    - `## Implementation Steps` (numbered checklist)\n\
    - `## Verification Strategy`\n\
    - `## Risks & Edge Cases`\n\
-4. After writing `.jjdr-flow/01-plan.md`, stop and summarize the plan concisely for human approval.\n",
+4. {artifact_rule}\n\
+5. After verifying `.jjdr-flow/01-plan.md` is written and non-empty, stop and summarize the plan concisely for human approval.\n",
                 branch = ctx.branch,
                 goal = ctx.goal.trim(),
                 docs_block = docs_block,
                 build_block = build_block,
                 skill_block = skill_block,
-                preset_block = preset_block
+                preset_block = preset_block,
+                artifact_rule = artifact_rule,
             )
         }
 
@@ -424,6 +472,7 @@ Perform a strict self-review of branch `{branch}` against `{base_branch}`.\n\
             }
             let skill_block =
                 format_skill_guidance(None, "self-review", ".jjdr-flow/02-self-review.md");
+            let artifact_rule = format_mandatory_artifact_block(".jjdr-flow/02-self-review.md");
             format!(
                 "# JJDR Flow — Self-Review\n\n\
 Perform a strict, objective self-review of branch `{branch}` against `{base_branch}` before opening a PR.\n\
@@ -438,13 +487,15 @@ Perform a strict, objective self-review of branch `{branch}` against `{base_bran
    - `## Verdict: CLEAN` (if ready for PR) OR `## Verdict: NEEDS_FIX` (if issues should be fixed first)\n\
    - `## Plan vs Diff Check`\n\
    - `## Findings` (categorized as Critical / Warning / Nit with `file:line` references)\n\
-4. **Do NOT modify application code during this review step.** Stop after writing `.jjdr-flow/02-self-review.md`.\n",
+4. {artifact_rule}\n\
+5. **Do NOT modify application code during this review step.** Stop after verifying `.jjdr-flow/02-self-review.md` is written.\n",
                 branch = ctx.branch,
                 base_branch = base_branch,
                 docs_block = docs_block,
                 build_block = build_block,
                 skill_block = skill_block,
-                preset_block = preset_block
+                preset_block = preset_block,
+                artifact_rule = artifact_rule,
             )
         }
 
@@ -499,6 +550,7 @@ Prepare a Pull Request draft for branch `{branch}` against `{base_branch}`.\n\
                     skill_block = skill_block
                 );
             }
+            let artifact_rule = format_mandatory_artifact_block(".jjdr-flow/03-pr-draft.md");
             format!(
                 "# JJDR Flow — Prepare PR Draft\n\n\
 Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch}` (base `{base_branch}`).\n\n\
@@ -507,9 +559,11 @@ Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch
 2. Write `.jjdr-flow/03-pr-draft.md` using this exact structure:\n\
    - Line 1: `# <concise PR title>`\n\
    - Blank line, followed by PR body sections (`## Summary`, `## Changes`, `## Verification / CI Notes`).\n\
-3. **Do NOT run `gh pr create` yet** — stop after writing `.jjdr-flow/03-pr-draft.md` so the user can review and confirm.\n",
+3. {artifact_rule}\n\
+4. **Do NOT run `gh pr create` yet** — stop after verifying `.jjdr-flow/03-pr-draft.md` is written so the user can review and confirm.\n",
                 branch = ctx.branch,
-                base_branch = base_branch
+                base_branch = base_branch,
+                artifact_rule = artifact_rule,
             )
         }
 
@@ -652,9 +706,10 @@ You are in the **{stage_label}** stage for branch `{branch}` (base `{base_branch
             };
             let completion_step = match artifact_rel {
                 Some(ref rel) => format!(
-                    "Write a clear, structured Markdown report for **{stage_label}** to `{rel}` (match the language of the Goal above), then stop and summarize concisely for human approval.",
+                    "Write a clear, structured Markdown report for **{stage_label}** to `{rel}` (match the language of the Goal above). {mandatory}",
                     stage_label = stage_label,
-                    rel = rel
+                    rel = rel,
+                    mandatory = format_mandatory_artifact_block(rel),
                 ),
                 None => format!(
                     "Complete the **{stage_label}** work cleanly on branch `{branch}`, then stop and summarize the outcome for human review.",
@@ -734,96 +789,38 @@ Read `{artifact_rel}` and revise it based on the user's feedback below.\n\
                 edit_rule = edit_rule
             )
         }
-    }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ci_only_policy_injects_no_local_build_guardrail_and_hides_verify_cmd() {
-        let ctx = PromptContext {
-            goal: "Fix race condition".into(),
-            branch: "fix/race".into(),
-            default_branch: "main".into(),
-            build_policy: Some("ci_only".into()),
-            verify_command: Some("make all".into()),
-            flow_context_docs: vec!["important/performance_guidelines.md".into()],
-            plan_skill: None,
-            review_skill: None,
-            preset: FlowPresetId::Full,
-            feedback: None,
-            is_draft_pr: false,
-            ..Default::default()
-        };
-        let prompt = build_stage_prompt(FlowPromptKind::Build, &ctx);
-        assert!(prompt.contains("CI for full builds"));
-        assert!(prompt.contains("Do NOT run full local build commands"));
-        assert!(!prompt.contains("make all"));
-        assert!(prompt.contains("important/performance_guidelines.md"));
-    }
-
-    #[test]
-    fn local_policy_includes_verify_command_and_draft_pr_flag() {
-        let ctx = PromptContext {
-            goal: "Add search".into(),
-            branch: "feat/search".into(),
-            default_branch: "main".into(),
-            build_policy: Some("local".into()),
-            verify_command: Some("npm test".into()),
-            flow_context_docs: vec![],
-            plan_skill: None,
-            review_skill: None,
-            preset: FlowPresetId::Full,
-            feedback: None,
-            is_draft_pr: true,
-            ..Default::default()
-        };
-        let build_p = build_stage_prompt(FlowPromptKind::Build, &ctx);
-        assert!(build_p.contains("npm test"));
-        assert!(!build_p.contains("Do NOT run full local build"));
-
-        let pr_p = build_stage_prompt(FlowPromptKind::PrCreate, &ctx);
-        assert!(pr_p.contains("--draft"));
-    }
-
-    #[test]
-    fn plan_and_review_prompts_respect_repo_skills_by_default() {
-        let ctx = PromptContext {
-            goal: "Refactor scheduler".into(),
-            branch: "feat/sched".into(),
-            default_branch: "main".into(),
-            ..Default::default()
-        };
-        let plan_p = build_stage_prompt(FlowPromptKind::Plan, &ctx);
-        assert!(plan_p.contains("Project Skills & Conventions"));
-        assert!(plan_p.contains(".agents/skills/"));
-        assert!(plan_p.contains(".jjdr-flow/01-plan.md"));
-
-        let rev_p = build_stage_prompt(FlowPromptKind::SelfReview, &ctx);
-        assert!(rev_p.contains("Project Skills & Conventions"));
-        assert!(rev_p.contains(".jjdr-flow/02-self-review.md"));
-    }
-
-    #[test]
-    fn explicit_plan_and_review_skills_are_injected_with_artifact_path() {
-        let ctx = PromptContext {
-            goal: "Add OAuth".into(),
-            branch: "feat/oauth".into(),
-            default_branch: "main".into(),
-            plan_skill: Some("/company-plan".into()),
-            review_skill: Some("/final-check".into()),
-            ..Default::default()
-        };
-        let plan_p = build_stage_prompt(FlowPromptKind::Plan, &ctx);
-        assert!(plan_p.contains("Project Skill / Workflow (Configured)"));
-        assert!(plan_p.contains("`/company-plan`"));
-        assert!(plan_p.contains(".jjdr-flow/01-plan.md"));
-
-        let rev_p = build_stage_prompt(FlowPromptKind::SelfReview, &ctx);
-        assert!(rev_p.contains("Project Skill / Workflow (Configured)"));
-        assert!(rev_p.contains("`/final-check`"));
-        assert!(rev_p.contains(".jjdr-flow/02-self-review.md"));
+        FlowPromptKind::SyncStageDoc => {
+            let doc_filename = ctx
+                .target_doc_filename
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("01-plan.md");
+            let stage_label = ctx
+                .target_stage_label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Plan");
+            let artifact_rel = format!(".jjdr-flow/{}", doc_filename);
+            let edit_rule = if ctx.target_allow_code_edits {
+                "Focus only on writing the stage document now."
+            } else {
+                "**DO NOT edit application source code.** Write ONLY the stage artifact file below."
+            };
+            format!(
+                "# JJDR Flow — Save Stage Artifact ({stage_label})\n\n\
+You already produced or discussed the **{stage_label}** output in this terminal session, but `{artifact_rel}` has not been written yet.\n\n\
+## Instructions\n\
+1. **Do NOT redo full codebase analysis from scratch.** Use the plan/report you already prepared in this session.\n\
+2. {edit_rule}\n\
+3. Write the complete Markdown output directly to `{artifact_rel}` (`.jjdr-flow/` is already created, writable, and git-excluded via `.git/info/exclude`).\n\
+4. Verify that `{artifact_rel}` exists and is non-empty, then confirm briefly and stop for human approval in JJDR.\n",
+                stage_label = stage_label,
+                artifact_rel = artifact_rel,
+                edit_rule = edit_rule,
+            )
+        }
     }
 }
