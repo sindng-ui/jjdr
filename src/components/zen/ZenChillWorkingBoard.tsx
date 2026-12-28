@@ -1,8 +1,9 @@
-import React, { useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Bot,
   Clock,
+  Compass,
   Cpu,
   ExternalLink,
   GitPullRequest,
@@ -13,26 +14,41 @@ import type {
   WorktreeCardMeta,
 } from "../../types/domain";
 import {
-  computeChillColumnLayout,
   type ChillWorkingBuckets,
-  type ChillWorkingCategory,
   type ClassifiedWorkingItem,
 } from "../../utils/zenChillOverview";
+import {
+  computeScenicDeckLayout,
+  EMPTY_ZEN_CHILL_FLOWS_SUMMARY,
+  SCENIC_DECK_CATEGORY_ORDER,
+  type ChillFlowItem,
+  type ScenicDeckCategory,
+  type ZenChillFlowsSummary,
+} from "../../utils/zenChillFlows";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { assignDistinctWorkerPersonas } from "../../utils/workerPersona";
 import { ZenRunningMissionCard } from "./ZenRunningMissionCard";
+import { ZenScenicFlowCard } from "./ZenScenicFlowCard";
+import {
+  ZenOutgoingPrPopover,
+  type PopoverAnchorRect,
+} from "./ZenOutgoingPrPopover";
 
 interface ZenChillWorkingBoardProps {
   buckets: ChillWorkingBuckets;
+  flowSummary?: ZenChillFlowsSummary;
   worktreeMeta: Record<string, WorktreeCardMeta>;
   autoMissionByWorktree: Record<string, AutoMissionInfo>;
   nowMs: number;
+  reviewMinuteNowMs?: number;
   peekingAddress: string | null;
   variant: "scenic" | "classic";
-  activeFilter: "all" | ChillWorkingCategory;
-  onChangeFilter: (next: "all" | ChillWorkingCategory) => void;
+  activeFilter: "all" | ScenicDeckCategory;
+  onChangeFilter: (next: "all" | ScenicDeckCategory) => void;
   onPeekSession: (session: EnrichedSession) => void;
   onEditSession?: (session: EnrichedSession) => void;
+  onOpenReviews?: () => void;
 }
 
 const MAX_CLASSIC_CARDS_PER_CATEGORY = 18;
@@ -54,9 +70,15 @@ const INNER_GRID_CLASS: Record<1 | 2 | 3, string> = {
 };
 
 const CATEGORY_META: Record<
-  ChillWorkingCategory,
+  ScenicDeckCategory,
   { label: string; shortLabel: string; accentScenic: string; accentClassic: string }
 > = {
+  flows: {
+    label: "Flows",
+    shortLabel: "Flows",
+    accentScenic: "#fde68a",
+    accentClassic: "var(--accent)",
+  },
   my_pr: {
     label: "My PR Reviews",
     shortLabel: "My PR Reviews",
@@ -81,41 +103,111 @@ function CategoryIcon({
   category,
   className,
 }: {
-  category: ChillWorkingCategory;
+  category: ScenicDeckCategory;
   className?: string;
 }) {
+  if (category === "flows") return <Compass className={className} />;
   if (category === "my_pr") return <GitPullRequest className={className} />;
   if (category === "auto_review") return <Bot className={className} />;
   return <Cpu className={className} />;
 }
 
 /**
- * Skew-balanced 3-category Working board for Time to Chill (My PR / Auto-Review / Other).
+ * Skew-balanced 1..4 lane Scenic bottom deck (Flows / My PR / Auto-Review / Other).
  * Automatically hides empty lanes, allocates proportional 12-col widths when counts are skewed,
  * caps height in Scenic mode with "+N more" focus expansion, and surfaces queued auto-review jobs.
  */
 export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
   buckets,
+  flowSummary = EMPTY_ZEN_CHILL_FLOWS_SUMMARY,
   worktreeMeta,
   autoMissionByWorktree,
   nowMs,
+  reviewMinuteNowMs,
   peekingAddress,
   variant,
   activeFilter,
   onChangeFilter,
   onPeekSession,
   onEditSession,
+  onOpenReviews,
 }: ZenChillWorkingBoardProps) {
   const isScenic = variant === "scenic";
+  const effectiveMinuteNowMs = reviewMinuteNowMs ?? nowMs;
+  const [openFlowPopover, setOpenFlowPopover] = useState<{
+    requestId: string;
+    rect: PopoverAnchorRect;
+    flowItem: ChillFlowItem;
+  } | null>(null);
 
-  const countsByCategory = useMemo(
+  const activeFlowPopover = useMemo(() => {
+    if (!openFlowPopover) return null;
+    const matched = flowSummary.items.find(
+      (f) =>
+        f.matchedOutgoing?.review.request.request_id ===
+        openFlowPopover.requestId
+    );
+    if (!matched || !matched.matchedOutgoing) return null;
+    return {
+      rect: openFlowPopover.rect,
+      flowItem: matched,
+      outgoing: matched.matchedOutgoing,
+    };
+  }, [openFlowPopover, flowSummary.items]);
+
+  const handleToggleFlowReviewPopover = useCallback(
+    (requestId: string, rect: PopoverAnchorRect, flowItem: ChillFlowItem) => {
+      setOpenFlowPopover((prev) =>
+        prev?.requestId === requestId ? null : { requestId, rect, flowItem }
+      );
+    },
+    []
+  );
+
+  const handleCloseFlowPopover = useCallback(() => setOpenFlowPopover(null), []);
+
+  const handleOpenFlowFromPopover = useCallback(() => {
+    if (!activeFlowPopover) return;
+    const item = activeFlowPopover.flowItem;
+    openFlowWorkspace({
+      projectId: item.projectId,
+      projectName: item.projectName,
+      worktreePath: item.worktreePath,
+      branch: item.branch,
+      address: item.liveAiAddress,
+      stage: item.flow.current_stage,
+      returnToZenInbox: true,
+    });
+  }, [activeFlowPopover]);
+
+  useEffect(() => {
+    if (!activeFlowPopover) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("[data-jjdr-outgoing-popover='true']")) return;
+      setOpenFlowPopover(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenFlowPopover(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeFlowPopover]);
+
+  const countsByCategory = useMemo<Record<ScenicDeckCategory, number>>(
     () => ({
+      flows: flowSummary.totalCount,
       my_pr: buckets.myPr.length,
       auto_review:
         buckets.autoReview.length + buckets.pendingAutoReviewJobs.length,
       other: buckets.other.length,
     }),
     [
+      flowSummary.totalCount,
       buckets.myPr.length,
       buckets.autoReview.length,
       buckets.pendingAutoReviewJobs.length,
@@ -123,14 +215,20 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
     ]
   );
 
-  const effectiveFilter: "all" | ChillWorkingCategory =
+  const nonEmptyCategories = useMemo<ScenicDeckCategory[]>(
+    () =>
+      SCENIC_DECK_CATEGORY_ORDER.filter((cat) => countsByCategory[cat] > 0),
+    [countsByCategory]
+  );
+
+  const effectiveFilter: "all" | ScenicDeckCategory =
     activeFilter !== "all" && countsByCategory[activeFilter] === 0
       ? "all"
       : activeFilter;
 
   const allocations = useMemo(
-    () => computeChillColumnLayout(countsByCategory, variant),
-    [countsByCategory, variant]
+    () => computeScenicDeckLayout(countsByCategory),
+    [countsByCategory]
   );
 
   const workingPathsSig = useMemo(() => {
@@ -152,15 +250,30 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
     [workingPathsSig]
   );
 
-  if (buckets.nonEmptyCategories.length === 0) return null;
+  if (nonEmptyCategories.length === 0) return null;
+
+  const totalDeckCount =
+    flowSummary.totalCount +
+    buckets.totalRunningCount +
+    buckets.pendingAutoReviewJobs.length;
 
   const getItemsForCategory = (
-    cat: ChillWorkingCategory
+    cat: ScenicDeckCategory
   ): ClassifiedWorkingItem[] => {
     if (cat === "my_pr") return buckets.myPr;
     if (cat === "auto_review") return buckets.autoReview;
-    return buckets.other;
+    if (cat === "other") return buckets.other;
+    return [];
   };
+
+  const renderFlowCard = (item: ChillFlowItem) => (
+    <ZenScenicFlowCard
+      key={item.normWorktreePath}
+      item={item}
+      effectiveNowMs={item.runningSession ? nowMs : effectiveMinuteNowMs}
+      onToggleReviewPopover={handleToggleFlowReviewPopover}
+    />
+  );
 
   const renderCard = (item: ClassifiedWorkingItem) => (
     <ZenRunningMissionCard
@@ -244,7 +357,7 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
       {/* Header + Category Focus Filter Strip */}
       <div className="flex items-center justify-between gap-2 px-1 flex-wrap">
         <div className="flex items-center gap-1.5 flex-wrap">
-          {buckets.nonEmptyCategories.length >= 2 ? (
+          {nonEmptyCategories.length >= 2 ? (
             <>
               <button
                 type="button"
@@ -276,9 +389,9 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
                       }
                 }
               >
-                All · {buckets.totalRunningCount}
+                All · {totalDeckCount}
               </button>
-              {buckets.nonEmptyCategories.map((cat) => {
+              {nonEmptyCategories.map((cat) => {
                 const meta = CATEGORY_META[cat];
                 const selected = effectiveFilter === cat;
                 return (
@@ -333,12 +446,12 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
               }}
             >
               <CategoryIcon
-                category={buckets.nonEmptyCategories[0]}
+                category={nonEmptyCategories[0]}
                 className="w-3 h-3"
               />
               <span>
-                {CATEGORY_META[buckets.nonEmptyCategories[0]].label} ·{" "}
-                {countsByCategory[buckets.nonEmptyCategories[0]]}
+                {CATEGORY_META[nonEmptyCategories[0]].label} ·{" "}
+                {countsByCategory[nonEmptyCategories[0]]}
               </span>
             </span>
           )}
@@ -374,9 +487,19 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
               isScenic ? "max-h-[210px] overflow-y-auto pr-0.5" : ""
             }`}
           >
-            {getItemsForCategory(effectiveFilter)
-              .slice(0, isScenic ? MAX_FOCUSED_CARDS_SCENIC : MAX_FOCUSED_CARDS_CLASSIC)
-              .map(renderCard)}
+            {effectiveFilter === "flows"
+              ? flowSummary.items
+                  .slice(
+                    0,
+                    isScenic ? MAX_FOCUSED_CARDS_SCENIC : MAX_FOCUSED_CARDS_CLASSIC
+                  )
+                  .map(renderFlowCard)
+              : getItemsForCategory(effectiveFilter)
+                  .slice(
+                    0,
+                    isScenic ? MAX_FOCUSED_CARDS_SCENIC : MAX_FOCUSED_CARDS_CLASSIC
+                  )
+                  .map(renderCard)}
             {effectiveFilter === "auto_review" &&
               renderPendingAutoJobs(isScenic ? 4 : 12)}
           </div>
@@ -395,15 +518,18 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
             {allocations.map((alloc) => {
               const meta = CATEGORY_META[alloc.category];
-              const items = getItemsForCategory(alloc.category);
+              const isFlowLane = alloc.category === "flows";
+              const items = isFlowLane ? [] : getItemsForCategory(alloc.category);
+              const flowItems = isFlowLane ? flowSummary.items : [];
               const maxVisible = isScenic
                 ? alloc.maxVisibleCompact
                 : Math.min(alloc.maxVisibleCompact, MAX_CLASSIC_CARDS_PER_CATEGORY);
               const visibleItems = items.slice(0, maxVisible);
-              const remainingSlots = Math.max(
-                0,
-                maxVisible - visibleItems.length
-              );
+              const visibleFlowItems = flowItems.slice(0, maxVisible);
+              const shownPrimaryCount = isFlowLane
+                ? visibleFlowItems.length
+                : visibleItems.length;
+              const remainingSlots = Math.max(0, maxVisible - shownPrimaryCount);
               const pendingShownCount =
                 alloc.category === "auto_review"
                   ? Math.min(
@@ -412,7 +538,7 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
                     )
                   : 0;
               const overflowCount =
-                alloc.count - (visibleItems.length + pendingShownCount);
+                alloc.count - (shownPrimaryCount + pendingShownCount);
 
               return (
                 <div
@@ -466,7 +592,9 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
                   <div
                     className={`grid ${INNER_GRID_CLASS[alloc.innerGridCols]} gap-2`}
                   >
-                    {visibleItems.map(renderCard)}
+                    {isFlowLane
+                      ? visibleFlowItems.map(renderFlowCard)
+                      : visibleItems.map(renderCard)}
                     {alloc.category === "auto_review" &&
                       pendingShownCount > 0 &&
                       renderPendingAutoJobs(pendingShownCount)}
@@ -500,6 +628,20 @@ export const ZenChillWorkingBoard = React.memo(function ZenChillWorkingBoard({
             })}
           </div>
         </div>
+      )}
+
+      {activeFlowPopover && (
+        <ZenOutgoingPrPopover
+          item={activeFlowPopover.outgoing}
+          effectiveNowMs={effectiveMinuteNowMs}
+          direction="up"
+          align="left"
+          anchorRect={activeFlowPopover.rect}
+          onClose={handleCloseFlowPopover}
+          onPeekSession={onPeekSession}
+          onOpenFlow={handleOpenFlowFromPopover}
+          onOpenReviews={onOpenReviews}
+        />
       )}
     </div>
   );

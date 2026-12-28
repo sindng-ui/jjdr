@@ -1,0 +1,32 @@
+JJDR Flow x Zen Harmony Verification Results (2026-12-28)
+=========================================================
+
+Command:
+  npm run build && npm run check:perf && npm run check:map && npm run check:flow && npm run check:review && npm run test
+
+Results:
+  [PASS] npm run build (tsc && vite build)
+         - 3559 modules transformed, 0 TypeScript errors
+  [PASS] npm run check:perf
+         - 6 test files passed, 50 tests passed
+         - Zero-Blur contract: PASS
+         - 900-line ceiling contract: PASS (max touched file: ZenModeView.tsx 801 lines)
+         - strictDirs O(1) store subscription contract: PASS
+  [PASS] npm run check:map
+         - 530 mapped entries, docs/app_map/frontend_zen.md 97 lines / 20.9 KB (< 30 KB)
+  [PASS] npm run check:flow
+         - FE: 9 test files passed, 62 tests passed
+         - Rust (cargo test -- flow::): 35 passed, 0 failed
+  [PASS] npm run check:review
+         - FE + Rust review invariants: ALL PASS
+  [PASS] npm run test (full Vitest suite)
+         - 102 test files passed, 571 tests passed
+         - Including new src/utils/zenChillFlows.test.ts (5 tests: 0-flow 0-cost ref preservation, non-working persistence & urgency sort, multi-repo Outgoing & Working zero-duplication, custom c_* pipelineDots, 1..4 lane 12-col Scenic layout)
+         - Including updated src/utils/zenChillOverview.test.ts (Flow subtitle & header highlight cases) & src/store/useFlowStore.test.ts (clearZenAutoOpened)
+
+Performance & Regression Self-Audit:
+  - Non-Flow 0-cost: useZenChillFlows returns EMPTY_ZEN_CHILL_FLOWS_SUMMARY and preserves original outgoingSummary/workingBuckets refs when 0 flows exist.
+  - O(1) Tick Isolation: computeFlowWorktreesStructureSig WeakMap-cached on computedStructureToken (0 re-renders on 30ms/280ms preview ticks).
+  - 15s vs 60s Clock Isolation: idle/review Flow rows receive reviewMinuteNowMs (60s), while only active working Flow rows receive 15s nowMs.
+  - Zero-Blur & F-INV-14: no blur/drop-shadow, no monster avatars or circular spinners on Flow rows/cards; GPU-only scaleX progress hairline.
+  - Popover Clipping Protection: Scenic Flow cards open ZenOutgoingPrPopover via Viewport-Safe Fixed Portal (anchorRect) with data-jjdr-outgoing-popover outside-click handling.

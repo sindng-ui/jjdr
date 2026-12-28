@@ -10,6 +10,7 @@ import { ZenChillClassicReviewRow } from "./ZenChillClassicReviewRow";
 interface ZenChillClassicReviewsProps {
   summary: ChillOutgoingSummary;
   reviewSummary?: TeamReviewsSummary | null;
+  flowLinkedOutgoingCount?: number;
   nowMs?: number;
   onPeekSession: (session: EnrichedSession) => void;
   onOpenReviews?: () => void;
@@ -25,6 +26,7 @@ interface ZenChillClassicReviewsProps {
 export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews({
   summary,
   reviewSummary = null,
+  flowLinkedOutgoingCount = 0,
   nowMs,
   onPeekSession,
   onOpenReviews,
@@ -109,6 +111,15 @@ export const ZenChillClassicReviews = React.memo(function ZenChillClassicReviews
           >
             {summary.totalCount}
           </span>
+          {flowLinkedOutgoingCount > 0 && (
+            <span
+              className="text-[10.5px] font-normal"
+              style={{ color: "var(--text-faint)" }}
+              title="Flow 워크트리에 연결된 PR 리뷰는 상단 Flows 섹션에 통합 표시됩니다"
+            >
+              · 외 Flow {flowLinkedOutgoingCount}건
+            </span>
+          )}
           {singleStageGroup && (
             <>
               <span style={{ color: "var(--text-faint)", opacity: 0.55 }}>·</span>

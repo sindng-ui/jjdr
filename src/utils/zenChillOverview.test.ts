@@ -735,6 +735,52 @@ describe("zenChillOverview", () => {
       text: "2 working · 1 PR ready to check",
       tone: "run",
     });
+
+    // Flow-aware subtitle & header highlight cases (without double-counting PR feedback)
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 0,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+        flowsTotalCount: 2,
+        flowsActionCount: 1,
+        flowsNonReviewActionCount: 1,
+      })
+    ).toEqual({
+      text: "1 flow needs action",
+      tone: "warn",
+    });
+
+    expect(
+      buildChillQuietSubtitle({
+        runningCount: 0,
+        pendingAutoReviewCount: 0,
+        outgoingTotalCount: 0,
+        outgoingActiveCount: 0,
+        outgoingAttentionCount: 0,
+        flowsTotalCount: 2,
+        flowsActionCount: 0,
+        flowsNonReviewActionCount: 0,
+      })
+    ).toEqual({
+      text: "All clear · 2 flows in progress",
+      tone: "ready",
+    });
+
+    expect(
+      buildChillHeaderHighlights({
+        runningCount: 0,
+        outgoingAttentionCount: 0,
+        outgoingActiveCount: 0,
+        pendingAutoReviewCount: 0,
+        clearedToday: 0,
+        flowsTotalCount: 3,
+        flowsActionCount: 2,
+        flowsNonReviewActionCount: 2,
+      }).map((c) => c.label)
+    ).toEqual(["2 flow action"]);
   });
 
   it("cross-links outgoing items via runningPrWorkers respecting manual PR overrides and repo isolation", () => {

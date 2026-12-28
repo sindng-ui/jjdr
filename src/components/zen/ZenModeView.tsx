@@ -578,6 +578,9 @@ export const ZenModeView = React.memo(function ZenModeView() {
     scheduleTimeout(() => {
       setExitAnimClass("");
       setSkippedKeys(nextSkippedKeys);
+      if (nextKey) {
+        useFlowStore.getState().clearZenAutoOpened(nextKey);
+      }
       setLockedCardKey(nextKey);
       setEnterNonce((n) => n + 1);
       animatingRef.current = false;

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
+import { openFlowWorkspace } from "../utils/flowWorkspace";
+import { getCanonicalWorktreeBranch } from "../utils/worktreePrBadge";
 import { cardKeyForSession } from "../utils/worktreeSessions";
 import { playZenLeverSfx } from "../utils/zenSound";
+import { normalizePath } from "../workers/dashboardLogic";
 import type { EnrichedSession } from "../types/domain";
 
 interface UseZenInboxShortcutsOptions {
@@ -46,6 +50,23 @@ export function useZenInboxShortcuts({
 
   const handlePeekRunning = useCallback(
     (session: EnrichedSession) => {
+      const normWt = normalizePath(session.worktreePath);
+      const flow = normWt
+        ? useFlowStore.getState().flowsByWorktree[normWt] ?? null
+        : null;
+      if (flow && session.projectId) {
+        setPeekingAddr(null);
+        openFlowWorkspace({
+          projectId: session.projectId,
+          projectName: session.projectName,
+          worktreePath: session.worktreePath,
+          branch: getCanonicalWorktreeBranch(session),
+          address: session.address,
+          stage: flow.current_stage,
+          returnToZenInbox: true,
+        });
+        return;
+      }
       setPeekingAddr(session.address);
       setSelectedCardKey(cardKeyForSession(session));
       setSelectedAddress(session.address);

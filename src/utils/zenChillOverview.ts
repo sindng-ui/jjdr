@@ -661,6 +661,9 @@ export interface BuildChillHeaderHighlightsInput {
   outgoingActiveCount: number;
   pendingAutoReviewCount: number;
   clearedToday: number;
+  flowsTotalCount?: number;
+  flowsActionCount?: number;
+  flowsNonReviewActionCount?: number;
 }
 
 /**
@@ -697,6 +700,28 @@ export function buildChillHeaderHighlights(
       tone: "violet",
       tooltip: `리뷰 대기 중인 내 PR ${input.outgoingActiveCount}건 (클릭하여 Reviews 열기)`,
       action: "reviews",
+    });
+  }
+
+  const flowsTotalCount = input.flowsTotalCount ?? 0;
+  const nonReviewFlowActions =
+    input.flowsNonReviewActionCount ?? input.flowsActionCount ?? 0;
+
+  if (nonReviewFlowActions > 0 && chips.length < 3) {
+    chips.push({
+      id: "flow_action",
+      label: `${nonReviewFlowActions} flow action`,
+      tone: "amber",
+      tooltip: `확인이 필요한 Flow ${nonReviewFlowActions}개`,
+      action: null,
+    });
+  } else if (flowsTotalCount > 0 && chips.length < 3) {
+    chips.push({
+      id: "flows_active",
+      label: `${flowsTotalCount} ${flowsTotalCount === 1 ? "flow" : "flows"}`,
+      tone: "sky",
+      tooltip: `활성 Flow 워크트리 ${flowsTotalCount}개`,
+      action: null,
     });
   }
 

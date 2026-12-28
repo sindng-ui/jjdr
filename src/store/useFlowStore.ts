@@ -169,6 +169,7 @@ export interface FlowStoreState {
   setFlowArchiveModalOpen: (open: boolean) => void;
   setPipelineConfigTarget: (target: FlowPipelineConfigTarget | null) => void;
   markZenAutoOpened: (cardKey: string, stampToken: string) => void;
+  clearZenAutoOpened: (cardKey: string) => void;
 }
 
 export const useFlowStore = create<FlowStoreState>((set) => ({
@@ -387,5 +388,12 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
       return {
         zenAutoOpenedStamps: capStringMap(next, MAX_ZEN_AUTO_OPEN_STAMPS),
       };
+    }),
+  clearZenAutoOpened: (cardKey) =>
+    set((state) => {
+      if (!(cardKey in state.zenAutoOpenedStamps)) return state;
+      const next = { ...state.zenAutoOpenedStamps };
+      delete next[cardKey];
+      return { zenAutoOpenedStamps: next };
     }),
 }));

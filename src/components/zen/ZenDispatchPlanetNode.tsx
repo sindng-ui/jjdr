@@ -5,6 +5,7 @@ import type {
   CosmosReviewStatus,
   CosmosWorkerNode,
 } from "../../utils/zenDispatchCosmos";
+import { FlowStageChip } from "../flow/FlowStageChip";
 
 export interface CosmosPrTone {
   fg: string;
@@ -325,11 +326,23 @@ export const ZenDispatchPlanetNode = React.memo(
             </span>
 
             <div className="min-w-0 text-left">
-              <div
-                className="text-xs font-bold truncate max-w-[140px]"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {node.label}
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div
+                  className="text-xs font-bold truncate max-w-[140px]"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {node.label}
+                </div>
+                {node.projectId && (
+                  <FlowStageChip
+                    projectId={node.projectId}
+                    projectName={node.worker.project.name}
+                    worktreePath={node.worker.worktree.path}
+                    branch={node.worker.worktree.branch}
+                    sessionAddress={node.worker.aiSession?.address ?? null}
+                    returnToZenInbox={false}
+                  />
+                )}
               </div>
               <div className="flex items-center gap-1.5 text-[11px]">
                 <span
@@ -449,6 +462,16 @@ export const ZenDispatchPlanetNode = React.memo(
             >
               {node.label}
             </span>
+            {node.projectId && (
+              <FlowStageChip
+                projectId={node.projectId}
+                projectName={node.worker.project.name}
+                worktreePath={node.worker.worktree.path}
+                branch={node.worker.worktree.branch}
+                sessionAddress={node.worker.aiSession?.address ?? null}
+                returnToZenInbox={false}
+              />
+            )}
             <span
               className="px-1.5 py-0.5 rounded-full text-[10px] font-mono-code font-bold"
               style={{
@@ -502,6 +525,16 @@ export const ZenDispatchPlanetNode = React.memo(
             >
               {node.label}
             </span>
+            {node.projectId && (
+              <FlowStageChip
+                projectId={node.projectId}
+                projectName={node.worker.project.name}
+                worktreePath={node.worker.worktree.path}
+                branch={node.worker.worktree.branch}
+                sessionAddress={node.worker.aiSession?.address ?? null}
+                returnToZenInbox={false}
+              />
+            )}
             <span
               className="text-[11px]"
               style={{ color: "var(--text-muted)" }}

@@ -7,6 +7,7 @@ import {
   type FormalWidthTier,
 } from "../../utils/zenDispatchFormal";
 import { getCosmosPrTone } from "./ZenDispatchPlanetNode";
+import { FlowStageChip } from "../flow/FlowStageChip";
 
 const AUX_BTN_STYLE: React.CSSProperties = {
   background: "var(--input-bg)",
@@ -562,6 +563,15 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
               ROOT
             </span>
           )}
+          <FlowStageChip
+            projectId={project.id}
+            projectName={project.name}
+            worktreePath={node.worker.worktree.path}
+            branch={node.worker.worktree.branch}
+            sessionAddress={node.worker.aiSession?.address ?? null}
+            showFullLabel={isWide}
+            returnToZenInbox={false}
+          />
           {stampBadge}
         </div>
         {subtitle && (

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Bot,
+  Compass,
   Cpu,
   GitPullRequest,
   Maximize2,
@@ -23,21 +24,28 @@ import {
   type ChillHudDensity,
   type ChillOutgoingSummary,
   type ChillWorkingBuckets,
-  type ChillWorkingCategory,
 } from "../../utils/zenChillOverview";
+import {
+  EMPTY_ZEN_CHILL_FLOWS_SUMMARY,
+  type ScenicDeckCategory,
+  type ZenChillFlowsSummary,
+} from "../../utils/zenChillFlows";
 import { ZenChillOutgoingStrip } from "./ZenChillOutgoingStrip";
 import { ZenChillWorkingBoard } from "./ZenChillWorkingBoard";
 
 interface ZenScenicEmptyHudProps {
   runningCards: EnrichedSession[];
   workingBuckets: ChillWorkingBuckets;
+  flowSummary?: ZenChillFlowsSummary;
   outgoingSummary: ChillOutgoingSummary;
+  totalOutgoingSummary?: ChillOutgoingSummary;
   worktreeMeta: Record<string, WorktreeCardMeta>;
   autoMissionByWorktree: Record<string, AutoMissionInfo>;
   hudDensity: ChillHudDensity;
   idleCount: number;
   clearedToday: number;
   nowMs: number;
+  reviewMinuteNowMs?: number;
   peekingAddress?: string | null;
   projectSummaries: ZenDispatchProjectSummary[];
   peekSceneryOnly: boolean;
@@ -46,6 +54,7 @@ interface ZenScenicEmptyHudProps {
   onToggleHudDensity: () => void;
   onAmbientWorkingTrayChange?: (open: boolean) => void;
   onAmbientOutgoingTrayChange?: (open: boolean) => void;
+  onAmbientFlowsTrayChange?: (open: boolean) => void;
   onPeekSession: (session: EnrichedSession) => void;
   onEditSession?: (session: EnrichedSession) => void;
   onStartDispatch: (projectId?: string | null) => void;
@@ -55,7 +64,7 @@ interface ZenScenicEmptyHudProps {
   onOpenRadar: () => void;
 }
 
-type AmbientTrayTarget = ChillWorkingCategory | "outgoing" | null;
+type AmbientTrayTarget = ScenicDeckCategory | "outgoing" | null;
 
 /**
  * Open Scenic Floating HUD used in Zen Inbox All Clear / Time to Chill whenever
@@ -66,13 +75,16 @@ type AmbientTrayTarget = ChillWorkingCategory | "outgoing" | null;
 export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
   runningCards,
   workingBuckets,
+  flowSummary = EMPTY_ZEN_CHILL_FLOWS_SUMMARY,
   outgoingSummary,
+  totalOutgoingSummary,
   worktreeMeta,
   autoMissionByWorktree,
   hudDensity,
   idleCount: _idleCount,
   clearedToday,
   nowMs,
+  reviewMinuteNowMs,
   peekingAddress = null,
   projectSummaries,
   peekSceneryOnly,
@@ -81,6 +93,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
   onToggleHudDensity,
   onAmbientWorkingTrayChange,
   onAmbientOutgoingTrayChange,
+  onAmbientFlowsTrayChange,
   onPeekSession,
   onEditSession,
   onStartDispatch,
@@ -89,15 +102,19 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
   onOpenRecap,
   onOpenRadar,
 }: ZenScenicEmptyHudProps) {
-  const [activeFilter, setActiveFilter] = useState<
-    "all" | ChillWorkingCategory
-  >("all");
+  const [activeFilter, setActiveFilter] = useState<"all" | ScenicDeckCategory>(
+    "all"
+  );
   const [ambientTray, setAmbientTray] = useState<AmbientTrayTarget>(null);
 
   const runningCount = runningCards.length;
+  const hasFlows = flowSummary.totalCount > 0;
+  const hasNonFlowWorking = workingBuckets.nonEmptyCategories.length > 0;
   const hasRunning =
     runningCount > 0 || workingBuckets.pendingAutoReviewJobs.length > 0;
+  const hasDeckContent = hasFlows || hasNonFlowWorking;
   const hasOutgoing = teamEnabled && outgoingSummary.totalCount > 0;
+  const headerOutgoing = totalOutgoingSummary ?? outgoingSummary;
   const isAmbient = hudDensity === "ambient";
 
   useEffect(() => {
@@ -108,14 +125,19 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
 
   useEffect(() => {
     onAmbientWorkingTrayChange?.(
-      isAmbient && ambientTray !== null && ambientTray !== "outgoing"
+      isAmbient &&
+        ambientTray !== null &&
+        ambientTray !== "outgoing" &&
+        ambientTray !== "flows"
     );
     onAmbientOutgoingTrayChange?.(isAmbient && ambientTray === "outgoing");
+    onAmbientFlowsTrayChange?.(isAmbient && ambientTray === "flows");
   }, [
     isAmbient,
     ambientTray,
     onAmbientWorkingTrayChange,
     onAmbientOutgoingTrayChange,
+    onAmbientFlowsTrayChange,
   ]);
 
   const handleToggleAmbientTray = useCallback((target: AmbientTrayTarget) => {
@@ -125,7 +147,7 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
   const handleCloseAmbientTray = useCallback(() => setAmbientTray(null), []);
 
   const handleChangeAmbientFilter = useCallback(
-    (next: "all" | ChillWorkingCategory) => {
+    (next: "all" | ScenicDeckCategory) => {
       setAmbientTray(next === "all" ? null : next);
     },
     []
@@ -171,11 +193,14 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
             </span>
             {buildChillHeaderHighlights({
               runningCount,
-              outgoingAttentionCount: outgoingSummary.attentionCount,
-              outgoingActiveCount: outgoingSummary.active.length,
+              outgoingAttentionCount: headerOutgoing.attentionCount,
+              outgoingActiveCount: headerOutgoing.active.length,
               pendingAutoReviewCount:
                 workingBuckets.pendingAutoReviewJobs.length,
               clearedToday,
+              flowsTotalCount: flowSummary.totalCount,
+              flowsActionCount: flowSummary.actionCount,
+              flowsNonReviewActionCount: flowSummary.nonReviewActionCount,
             }).map((chip) => {
               const colorMap: Record<ChillHeaderHighlightTone, string> = {
                 sky: "#bae6fd",
@@ -235,30 +260,35 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
 
       {/* Bottom Floating Zero-Blur Dock */}
       <div className="w-full max-w-[980px] mx-auto space-y-2 shrink-0">
-        {/* Compact Mode: Full Skew-Balanced 3-Category Working Board */}
-        {!isAmbient && hasRunning && (
+        {/* Compact Mode: Full Skew-Balanced 1..4 Lane Deck (Flows + Working) */}
+        {!isAmbient && hasDeckContent && (
           <ZenChillWorkingBoard
             buckets={workingBuckets}
+            flowSummary={flowSummary}
             worktreeMeta={worktreeMeta}
             autoMissionByWorktree={autoMissionByWorktree}
             nowMs={nowMs}
+            reviewMinuteNowMs={reviewMinuteNowMs}
             peekingAddress={peekingAddress}
             variant="scenic"
             activeFilter={activeFilter}
             onChangeFilter={setActiveFilter}
             onPeekSession={onPeekSession}
             onEditSession={onEditSession}
+            onOpenReviews={onOpenReviews}
           />
         )}
 
         {/* Ambient Mode: Expandable Single-Category Tray + Ultra-Slim 1-Line Summary Chips */}
-        {isAmbient && (hasRunning || hasOutgoing) && (
+        {isAmbient && (hasDeckContent || hasOutgoing) && (
           <div className="space-y-1.5">
             {ambientTray !== null && (
               <div className="zen-chill-glass-dock rounded-2xl p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] font-bold text-slate-100">
-                    {ambientTray === "outgoing"
+                    {ambientTray === "flows"
+                      ? "Flows"
+                      : ambientTray === "outgoing"
                       ? "요청한 리뷰 상태"
                       : ambientTray === "my_pr"
                       ? "My PR Reviews"
@@ -288,21 +318,50 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
                 ) : (
                   <ZenChillWorkingBoard
                     buckets={workingBuckets}
+                    flowSummary={flowSummary}
                     worktreeMeta={worktreeMeta}
                     autoMissionByWorktree={autoMissionByWorktree}
                     nowMs={nowMs}
+                    reviewMinuteNowMs={reviewMinuteNowMs}
                     peekingAddress={peekingAddress}
                     variant="scenic"
                     activeFilter={ambientTray}
                     onChangeFilter={handleChangeAmbientFilter}
                     onPeekSession={onPeekSession}
                     onEditSession={onEditSession}
+                    onOpenReviews={onOpenReviews}
                   />
                 )}
               </div>
             )}
 
             <div className="flex items-center justify-center gap-1.5 flex-wrap">
+              {hasFlows && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleAmbientTray("flows")}
+                  className="zen-chill-glass-card inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                  style={{
+                    color:
+                      flowSummary.actionCount > 0 ? "#fde68a" : "#bae6fd",
+                    borderColor:
+                      ambientTray === "flows" || flowSummary.actionCount > 0
+                        ? "rgba(251, 191, 36, 0.65)"
+                        : undefined,
+                  }}
+                >
+                  <Compass className="w-3 h-3" />
+                  <span>Flows</span>
+                  <span className="font-mono-code font-bold">
+                    {flowSummary.totalCount}
+                  </span>
+                  {flowSummary.actionCount > 0 && (
+                    <span className="font-mono-code text-[10px] text-amber-300">
+                      · {flowSummary.actionCount}!
+                    </span>
+                  )}
+                </button>
+              )}
               {workingBuckets.myPr.length > 0 && (
                 <button
                   type="button"

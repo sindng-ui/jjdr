@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore, type ZenHiredSoloState } from "../store/useUiStore";
+import { openFlowWorkspace } from "../utils/flowWorkspace";
 import { stepDispatchIndex, type ZenDispatchWorker } from "../utils/zenDispatch";
 import type { CosmosWorkerNode } from "../utils/zenDispatchCosmos";
 import { playZenLeverSfx } from "../utils/zenSound";
+import { normalizePath } from "../workers/dashboardLogic";
 
 interface UseZenDispatchDrawerSyncParams {
   drawerEngaged: boolean;
@@ -86,6 +89,24 @@ export function useZenDispatchDrawerSync({
     (node: CosmosWorkerNode, opts?: { engageDrawer?: boolean }) => {
       if (animatingRef.current) return;
       const shouldEngage = opts?.engageDrawer ?? true;
+      if (shouldEngage && node.projectId) {
+        const normWt = normalizePath(node.worker.worktree.path);
+        const flow = normWt
+          ? useFlowStore.getState().flowsByWorktree[normWt] ?? null
+          : null;
+        if (flow) {
+          openFlowWorkspace({
+            projectId: node.projectId,
+            projectName: node.worker.project.name,
+            worktreePath: node.worker.worktree.path,
+            branch: node.worker.worktree.branch,
+            address: node.worker.aiSession?.address ?? null,
+            stage: flow.current_stage,
+            returnToZenInbox: false,
+          });
+          return;
+        }
+      }
       setSelectedWhileRunningKey(
         node.state === "running" ? node.cardKey : null
       );

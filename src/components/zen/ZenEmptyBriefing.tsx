@@ -25,6 +25,8 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { useRunningPrWorkers } from "../../hooks/useRunningPrWorkers";
+import { useZenChillFlows } from "../../hooks/useZenChillFlows";
+import { ZenChillClassicFlows } from "./ZenChillClassicFlows";
 import { ZenChillClassicReviews } from "./ZenChillClassicReviews";
 import { ZenChillClassicWorking } from "./ZenChillClassicWorking";
 import { ZenScenicEmptyHud } from "./ZenScenicEmptyHud";
@@ -154,6 +156,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   >("all");
   const [scenicTrayOpen, setScenicTrayOpen] = useState(false);
   const [scenicOutgoingTrayOpen, setScenicOutgoingTrayOpen] = useState(false);
+  const [scenicFlowsTrayOpen, setScenicFlowsTrayOpen] = useState(false);
   // Lightweight 15s tick only while worker cards are visibly mounted so progress bars & color stages advance cleanly
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -216,6 +219,25 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     [teamEnabled, visibleAuthoredReviews, localDayAnchorMs, runningPrWorkers]
   );
 
+  const {
+    flowSummary,
+    nonFlowOutgoingSummary,
+    nonFlowWorkingBuckets,
+    flowMatchedOutgoingCount,
+  } = useZenChillFlows({
+    runningCards,
+    worktreeMeta,
+    outgoingSummary,
+    workingBuckets,
+    authoredReviewsByPr,
+    authoredReviewsByBranch,
+    myOpenPrs,
+    myOpenPrByProjectBranch,
+    teamEnabled,
+    trackOutgoingPrs,
+    localDayAnchorMs,
+  });
+
   const quietSubtitle = useMemo(
     () =>
       buildChillQuietSubtitle({
@@ -228,6 +250,9 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         outgoingOtherWaitingCount: outgoingSummary.nonAttentionWaitingCount,
         outgoingCheckReadyCount: outgoingSummary.checkReadyCount,
         outgoingApprovedCount: outgoingSummary.approvedCount,
+        flowsTotalCount: flowSummary.totalCount,
+        flowsActionCount: flowSummary.actionCount,
+        flowsNonReviewActionCount: flowSummary.nonReviewActionCount,
       }),
     [
       runningCount,
@@ -239,15 +264,25 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
       outgoingSummary.nonAttentionWaitingCount,
       outgoingSummary.checkReadyCount,
       outgoingSummary.approvedCount,
+      flowSummary.totalCount,
+      flowSummary.actionCount,
+      flowSummary.nonReviewActionCount,
     ]
   );
 
   const workingClockNeeded =
-    hasRunning && (!scenicMode || hudDensity === "compact" || scenicTrayOpen);
+    hasRunning &&
+    (!scenicMode ||
+      hudDensity === "compact" ||
+      scenicTrayOpen ||
+      scenicFlowsTrayOpen);
   const outgoingClockNeeded =
-    teamEnabled &&
-    outgoingSummary.totalCount > 0 &&
-    (!scenicMode || hudDensity === "compact" || scenicOutgoingTrayOpen);
+    ((teamEnabled && outgoingSummary.totalCount > 0) ||
+      flowSummary.totalCount > 0) &&
+    (!scenicMode ||
+      hudDensity === "compact" ||
+      scenicOutgoingTrayOpen ||
+      scenicFlowsTrayOpen);
   const clockIntervalMs = workingClockNeeded
     ? 15_000
     : outgoingClockNeeded
@@ -271,18 +306,24 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     return () => clearTimeout(id);
   }, [celebrateNonce]);
 
+  // Bucket review/idle flow clock to 1-minute resolution so 15s Working ticks never re-render idle rows
+  const reviewMinuteNowMs = Math.floor(nowMs / 60_000) * 60_000;
+
   if (scenicMode) {
     return (
       <ZenScenicEmptyHud
         runningCards={runningCards}
-        workingBuckets={workingBuckets}
-        outgoingSummary={outgoingSummary}
+        workingBuckets={nonFlowWorkingBuckets}
+        flowSummary={flowSummary}
+        outgoingSummary={nonFlowOutgoingSummary}
+        totalOutgoingSummary={outgoingSummary}
         worktreeMeta={worktreeMeta}
         autoMissionByWorktree={autoMissionByWorktree}
         hudDensity={hudDensity}
         idleCount={idleCount}
         clearedToday={clearedToday}
         nowMs={nowMs}
+        reviewMinuteNowMs={reviewMinuteNowMs}
         peekingAddress={peekingAddress}
         projectSummaries={projectSummaries}
         peekSceneryOnly={peekSceneryOnly}
@@ -291,6 +332,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
         onToggleHudDensity={handleToggleHudDensity}
         onAmbientWorkingTrayChange={setScenicTrayOpen}
         onAmbientOutgoingTrayChange={setScenicOutgoingTrayOpen}
+        onAmbientFlowsTrayChange={setScenicFlowsTrayOpen}
         onPeekSession={onPeekSession}
         onEditSession={onEditSession}
         onStartDispatch={onStartDispatch}
@@ -302,13 +344,17 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     );
   }
 
-  const hasWorkingSection =
+  const hasAnyWorking =
     hasRunning || workingBuckets.pendingAutoReviewJobs.length > 0;
-  const hasOutgoingSection = teamEnabled && outgoingSummary.totalCount > 0;
-  // Bucket review clock to 1-minute resolution so 15s Working ticks never re-render ZenChillClassicReviews
-  const reviewMinuteNowMs = Math.floor(nowMs / 60_000) * 60_000;
+  const hasFlowsSection = flowSummary.totalCount > 0;
+  const hasWorkingSection =
+    nonFlowWorkingBuckets.nonEmptyCategories.length > 0;
+  const hasOutgoingSection =
+    teamEnabled && nonFlowOutgoingSummary.totalCount > 0;
   const widthClass =
-    (hasWorkingSection && hasOutgoingSection) || runningCount >= 4
+    hasFlowsSection ||
+    (hasWorkingSection && hasOutgoingSection) ||
+    runningCount >= 4
       ? "max-w-[700px]"
       : hasOutgoingSection || hasWorkingSection
       ? "max-w-[580px]"
@@ -365,7 +411,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
               </svg>
             )}
 
-            {hasWorkingSection ? (
+            {hasAnyWorking ? (
               <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
                 <circle
                   cx="26"
@@ -426,7 +472,9 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
             Time to chill
           </h2>
 
-          {quietSubtitle.tone === "warn" && onOpenReviews ? (
+          {quietSubtitle.tone === "warn" &&
+          outgoingSummary.attentionCount > 0 &&
+          onOpenReviews ? (
             <button
               type="button"
               onClick={onOpenReviews}
@@ -454,13 +502,27 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
           )}
         </header>
 
-        {/* Unified Single-Axis Briefing Stack: Outgoing Reviews FIRST, Working SECOND */}
-        {(hasOutgoingSection || hasWorkingSection) && (
+        {/* Unified Single-Axis Briefing Stack: Flows FIRST, Non-Flow Outgoing SECOND, Non-Flow Working THIRD */}
+        {(hasFlowsSection || hasOutgoingSection || hasWorkingSection) && (
           <div className="w-full space-y-5">
+            {hasFlowsSection && (
+              <ZenChillClassicFlows
+                summary={flowSummary}
+                nowMs={nowMs}
+                reviewMinuteNowMs={reviewMinuteNowMs}
+                showReviewsEntry={teamEnabled && !hasOutgoingSection}
+                reviewSummary={reviewSummary}
+                onPeekSession={onPeekSession}
+                onOpenReviews={onOpenReviews}
+                onOpenManualReview={onOpenManualReview}
+              />
+            )}
+
             {hasOutgoingSection && (
               <ZenChillClassicReviews
-                summary={outgoingSummary}
+                summary={nonFlowOutgoingSummary}
                 reviewSummary={reviewSummary}
+                flowLinkedOutgoingCount={flowMatchedOutgoingCount}
                 nowMs={reviewMinuteNowMs}
                 onPeekSession={onPeekSession}
                 onOpenReviews={onOpenReviews}
@@ -470,7 +532,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
 
             {hasWorkingSection && (
               <ZenChillClassicWorking
-                buckets={workingBuckets}
+                buckets={nonFlowWorkingBuckets}
                 worktreeMeta={worktreeMeta}
                 nowMs={nowMs}
                 peekingAddress={peekingAddress}

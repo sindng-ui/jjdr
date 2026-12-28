@@ -315,6 +315,9 @@ export interface BuildChillQuietSubtitleInput {
   outgoingOtherWaitingCount?: number;
   outgoingCheckReadyCount?: number;
   outgoingApprovedCount?: number;
+  flowsTotalCount?: number;
+  flowsActionCount?: number;
+  flowsNonReviewActionCount?: number;
 }
 
 /**
@@ -335,8 +338,12 @@ export function buildChillQuietSubtitle(
     outgoingOtherWaitingCount,
     outgoingCheckReadyCount,
     outgoingApprovedCount,
+    flowsTotalCount = 0,
+    flowsActionCount = 0,
+    flowsNonReviewActionCount,
   } = input;
   const prWord = (n: number) => (n === 1 ? "PR" : "PRs");
+  const flowWord = (n: number) => (n === 1 ? "flow" : "flows");
   const needsVerb = (n: number) => (n === 1 ? "needs" : "need");
   const waitingCount = outgoingWaitingCount ?? outgoingActiveCount;
   const checkReadyCount = outgoingCheckReadyCount ?? 0;
@@ -346,11 +353,26 @@ export function buildChillQuietSubtitle(
   const explicitWaitTail =
     attentionWaitCount > 0 ? ` · ${attentionWaitCount} waiting` : "";
   const waitTail = waitingCount > 0 ? ` · ${waitingCount} waiting` : "";
+  const nonReviewFlowActions = flowsNonReviewActionCount ?? flowsActionCount;
 
   if (runningCount === 0 && pendingAutoReviewCount === 0) {
     if (outgoingAttentionCount > 0) {
+      const flowTail =
+        nonReviewFlowActions > 0
+          ? ` · ${nonReviewFlowActions} ${flowWord(nonReviewFlowActions)} ${needsVerb(nonReviewFlowActions)} action`
+          : "";
       return {
-        text: `All clear · ${outgoingAttentionCount} ${prWord(outgoingAttentionCount)} ${needsVerb(outgoingAttentionCount)} feedback${explicitWaitTail}`,
+        text: `All clear · ${outgoingAttentionCount} ${prWord(outgoingAttentionCount)} ${needsVerb(outgoingAttentionCount)} feedback${flowTail}${explicitWaitTail}`,
+        tone: "warn",
+      };
+    }
+    if (nonReviewFlowActions > 0) {
+      const reviewTail =
+        checkReadyCount > 0
+          ? ` · ${checkReadyCount} ${prWord(checkReadyCount)} ready to check`
+          : "";
+      return {
+        text: `${nonReviewFlowActions} ${flowWord(nonReviewFlowActions)} ${needsVerb(nonReviewFlowActions)} action${reviewTail}${waitTail}`,
         tone: "warn",
       };
     }
@@ -378,6 +400,12 @@ export function buildChillQuietSubtitle(
         tone: "ready",
       };
     }
+    if (flowsTotalCount > 0) {
+      return {
+        text: `All clear · ${flowsTotalCount} ${flowWord(flowsTotalCount)} in progress`,
+        tone: "ready",
+      };
+    }
     return {
       text: "All clear · Everything is settled",
       tone: "ready",
@@ -391,6 +419,12 @@ export function buildChillQuietSubtitle(
     if (outgoingAttentionCount > 0) {
       return {
         text: `${base} · ${outgoingAttentionCount} ${prWord(outgoingAttentionCount)} ${needsVerb(outgoingAttentionCount)} feedback${explicitWaitTail}`,
+        tone: "warn",
+      };
+    }
+    if (nonReviewFlowActions > 0) {
+      return {
+        text: `${base} · ${nonReviewFlowActions} ${flowWord(nonReviewFlowActions)} ${needsVerb(nonReviewFlowActions)} action${waitTail}`,
         tone: "warn",
       };
     }
@@ -422,6 +456,12 @@ export function buildChillQuietSubtitle(
       tone: "warn",
     };
   }
+  if (nonReviewFlowActions > 0) {
+    return {
+      text: `${workPart} · ${nonReviewFlowActions} ${flowWord(nonReviewFlowActions)} ${needsVerb(nonReviewFlowActions)} action${waitTail}`,
+      tone: "warn",
+    };
+  }
   if (checkReadyCount > 0) {
     return {
       text: `${workPart} · ${checkReadyCount} ${prWord(checkReadyCount)} ready to check${waitTail}`,
@@ -443,6 +483,12 @@ export function buildChillQuietSubtitle(
   if (pendingAutoReviewCount > 0) {
     return {
       text: `${workPart} · ${pendingAutoReviewCount} queued`,
+      tone: "run",
+    };
+  }
+  if (flowsTotalCount > 0) {
+    return {
+      text: `${workPart} · ${flowsTotalCount} ${flowWord(flowsTotalCount)} active`,
       tone: "run",
     };
   }

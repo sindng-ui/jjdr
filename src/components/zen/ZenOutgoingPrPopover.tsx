@@ -1,6 +1,8 @@
 import React, { useCallback, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
+  Compass,
   ExternalLink,
   MessageSquare,
   MessageSquareText,
@@ -30,13 +32,22 @@ import { buildReviewFixQuickDispatchTargetFromPr } from "../../utils/prWorktreeA
 import type { RunningPrWorktreeMatch } from "../../utils/prWorkingStatus";
 import { PrWorkingSpinnerBadge } from "../shared/PrWorkingSpinnerBadge";
 
+export interface PopoverAnchorRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
 export interface ZenOutgoingPrPopoverProps {
   item: ChillOutgoingSummaryItem;
   effectiveNowMs: number;
   direction?: "down" | "up";
   align?: "left" | "right";
+  anchorRect?: PopoverAnchorRect | null;
   onClose: () => void;
   onPeekSession: (session: EnrichedSession) => void;
+  onOpenFlow?: () => void;
   onOpenReviews?: () => void;
 }
 
@@ -49,8 +60,10 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
   effectiveNowMs,
   direction = "down",
   align = "left",
+  anchorRect = null,
   onClose,
   onPeekSession,
+  onOpenFlow,
   onOpenReviews,
 }: ZenOutgoingPrPopoverProps) {
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
@@ -193,21 +206,76 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
 
   const handlePeekWorking = useCallback(
     (match: RunningPrWorktreeMatch) => {
+      if (onOpenFlow) {
+        onOpenFlow();
+        onClose();
+        return;
+      }
       onPeekSession(match.session);
       onClose();
     },
-    [onPeekSession, onClose]
+    [onOpenFlow, onPeekSession, onClose]
   );
 
-  return (
-    <div
-      className={`jjdr-modal absolute z-40 w-[330px] max-w-[calc(100vw-3rem)] rounded-2xl p-3 space-y-2.5 text-left ${
-        align === "right" ? "right-0" : "left-3"
-      } ${direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5"}`}
-      style={{
+  const handleOpenFlowClick = useCallback(() => {
+    onOpenFlow?.();
+    onClose();
+  }, [onOpenFlow, onClose]);
+
+  const portalStyle: React.CSSProperties | undefined = (() => {
+    if (!anchorRect || typeof window === "undefined") return undefined;
+    const width = Math.min(330, Math.max(240, window.innerWidth - 24));
+    const rawLeft = align === "right" ? anchorRect.right - width : anchorRect.left;
+    const clampedLeft = Math.max(12, Math.min(rawLeft, window.innerWidth - width - 12));
+    const openUp =
+      direction === "up" || anchorRect.bottom + 260 > window.innerHeight;
+    if (openUp) {
+      const bottomOffset = Math.max(
+        12,
+        Math.min(window.innerHeight - anchorRect.top + 6, window.innerHeight - 120)
+      );
+      return {
+        position: "fixed",
+        left: clampedLeft,
+        bottom: bottomOffset,
+        width,
+        zIndex: 70,
         background: "var(--modal-bg)",
         border: "1px solid var(--modal-border)",
-      }}
+      };
+    }
+    const topOffset = Math.max(
+      12,
+      Math.min(anchorRect.bottom + 6, window.innerHeight - 180)
+    );
+    return {
+      position: "fixed",
+      left: clampedLeft,
+      top: topOffset,
+      width,
+      zIndex: 70,
+      background: "var(--modal-bg)",
+      border: "1px solid var(--modal-border)",
+    };
+  })();
+
+  const popoverNode = (
+    <div
+      data-jjdr-outgoing-popover="true"
+      onClick={(e) => e.stopPropagation()}
+      className={
+        portalStyle
+          ? "jjdr-modal rounded-2xl p-3 space-y-2.5 text-left"
+          : `jjdr-modal absolute z-40 w-[330px] max-w-[calc(100vw-3rem)] rounded-2xl p-3 space-y-2.5 text-left ${
+              align === "right" ? "right-0" : "left-3"
+            } ${direction === "up" ? "bottom-full mb-1.5" : "top-full mt-1.5"}`
+      }
+      style={
+        portalStyle ?? {
+          background: "var(--modal-bg)",
+          border: "1px solid var(--modal-border)",
+        }
+      }
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
@@ -419,19 +487,31 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
             </button>
           );
         })()}
-        {item.linkedWorkingSession && (
+        {onOpenFlow ? (
           <button
             type="button"
-            onClick={() => {
-              onPeekSession(item.linkedWorkingSession!);
-              onClose();
-            }}
+            onClick={handleOpenFlowClick}
             className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
-            style={{ color: "var(--run-fg)" }}
+            style={{ color: "var(--accent)" }}
           >
-            <Terminal className="w-3 h-3" />
-            <span>터미널 Peek</span>
+            <Compass className="w-3 h-3" />
+            <span>Flow 열기</span>
           </button>
+        ) : (
+          item.linkedWorkingSession && (
+            <button
+              type="button"
+              onClick={() => {
+                onPeekSession(item.linkedWorkingSession!);
+                onClose();
+              }}
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-semibold cursor-pointer"
+              style={{ color: "var(--run-fg)" }}
+            >
+              <Terminal className="w-3 h-3" />
+              <span>터미널 Peek</span>
+            </button>
+          )
         )}
         {item.prUrl && (
           <button
@@ -460,4 +540,9 @@ export const ZenOutgoingPrPopover = React.memo(function ZenOutgoingPrPopover({
       </div>
     </div>
   );
+
+  if (portalStyle && typeof document !== "undefined") {
+    return createPortal(popoverNode, document.body);
+  }
+  return popoverNode;
 });

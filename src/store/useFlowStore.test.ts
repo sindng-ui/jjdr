@@ -175,4 +175,15 @@ describe("useFlowStore", () => {
     useFlowStore.getState().setPipelineConfigTarget(null);
     expect(useFlowStore.getState().pipelineConfigTarget).toBeNull();
   });
+
+  it("clears individual zenAutoOpenedStamps entries cleanly on clearZenAutoOpened", () => {
+    useFlowStore.getState().markZenAutoOpened("wt::p1::a", "stamp-1");
+    useFlowStore.getState().markZenAutoOpened("wt::p1::b", "stamp-2");
+    useFlowStore.getState().clearZenAutoOpened("wt::p1::a");
+    expect(useFlowStore.getState().zenAutoOpenedStamps["wt::p1::a"]).toBeUndefined();
+    expect(useFlowStore.getState().zenAutoOpenedStamps["wt::p1::b"]).toBe("stamp-2");
+    const refBefore = useFlowStore.getState().zenAutoOpenedStamps;
+    useFlowStore.getState().clearZenAutoOpened("wt::p1::missing");
+    expect(useFlowStore.getState().zenAutoOpenedStamps).toBe(refBefore);
+  });
 });
