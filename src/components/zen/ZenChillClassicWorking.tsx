@@ -24,8 +24,7 @@ import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { formatElapsed } from "../../utils/format";
 import { normalizePrNumber } from "../../utils/missionDetector";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
-import { extractLiveActivityDetail } from "../../utils/liveDigest";
-import { LiveDigestLine } from "../shared/LiveDigestLine";
+import { ZenSessionLiveDigest } from "../shared/ZenSessionLiveDigest";
 import {
   getCanonicalWorktreeBranch,
   shouldShowWorktreePrPrefix,
@@ -122,19 +121,6 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
         )
       ]
     : null;
-
-  const fallbackActivity =
-    s.liveDigest !== undefined
-      ? null
-      : extractLiveActivityDetail(s.previewLines, s.terminal.status?.msg);
-  const digest =
-    s.liveDigest !== undefined
-      ? s.liveDigest
-      : fallbackActivity?.digest ?? null;
-  const digestStage =
-    s.liveDigest !== undefined
-      ? s.liveDigestStage ?? null
-      : fallbackActivity?.stage ?? null;
 
   const primaryTitle = autoReviewJob
     ? autoReviewJob.pr_title || branchText
@@ -286,6 +272,7 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
               branch={getCanonicalWorktreeBranch(s)}
               sessionAddress={s.address}
               showFullLabel
+              omitPrPrefix={Boolean(showPrPrefix && effectivePrNumber != null)}
               returnToZenInbox
             />
           )}
@@ -396,9 +383,13 @@ const ZenChillClassicWorkingRow = React.memo(function ZenChillClassicWorkingRow(
           <span className="shrink-0">
             {s.projectName} · {s.agentLabel} ·
           </span>
-          <LiveDigestLine
-            digest={digest}
-            stage={digestStage}
+          <ZenSessionLiveDigest
+            address={s.address}
+            bucket="running"
+            initialDigest={s.liveDigest}
+            initialStage={s.liveDigestStage}
+            fallbackPreviewLines={s.previewLines}
+            statusMsg={s.terminal.status?.msg}
             fallbackText="Working..."
             className="min-w-0 flex-1"
           />

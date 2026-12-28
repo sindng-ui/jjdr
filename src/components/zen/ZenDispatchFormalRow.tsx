@@ -570,6 +570,7 @@ export const ZenDispatchFormalRow = React.memo(function ZenDispatchFormalRow({
             branch={node.worker.worktree.branch}
             sessionAddress={node.worker.aiSession?.address ?? null}
             showFullLabel={isWide}
+            omitPrPrefix={node.prNumber !== null}
             returnToZenInbox={false}
           />
           {stampBadge}

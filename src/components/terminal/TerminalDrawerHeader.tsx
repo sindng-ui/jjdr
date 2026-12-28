@@ -140,6 +140,7 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
           worktreePath={flowWorktreePath ?? session?.worktreePath ?? null}
           branch={branchLabel || null}
           sessionAddress={attachedAddress}
+          omitPrPrefix={Boolean(prBadge)}
         />
         {showProjectPrefix && (
           <>

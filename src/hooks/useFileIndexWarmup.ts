@@ -61,7 +61,7 @@ export function useFileIndexWarmup() {
         }
         lastWarmedRef.current.set(dedupeKey, Date.now());
         void warmProjectFileIndex(targetProj, targetWt).catch(() => {});
-      }, 450);
+      }, 1_200);
     };
 
     scheduleWarmup();

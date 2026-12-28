@@ -369,6 +369,7 @@ export interface AutoApproveStatus {
 }
 
 export type UpdateChannel = "stable" | "beta";
+export type CodexYoloMode = "bypass" | "workspace_write";
 
 export interface AppSettings {
   theme: ThemeId;
@@ -385,6 +386,7 @@ export interface AppSettings {
   prompt_presets?: PromptPreset[];
   skipped_update_version?: string | null;
   update_channel?: UpdateChannel;
+  codex_yolo_mode?: CodexYoloMode;
   symbol_index_enabled?: boolean;
   terminal_scrollback_lines?: number;
   terminal_attach_history_lines?: number;

@@ -8,6 +8,7 @@ import { formatCodeReviewAgeLabel } from "../../utils/flowCleanupSummary";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
+import { ZenSessionLiveDigest } from "../shared/ZenSessionLiveDigest";
 import { FlowPipelineMiniDots } from "./FlowPipelineMiniDots";
 import type { PopoverAnchorRect } from "./ZenOutgoingPrPopover";
 
@@ -55,7 +56,7 @@ function resolveScenicBorderColor(item: ChillFlowItem): string | undefined {
 }
 
 function resolveScenicStageBadgeStyle(
-  tone: "action" | "ready" | "run" | "muted"
+  tone: "action" | "ready" | "run" | "warn" | "muted"
 ): React.CSSProperties {
   if (tone === "action") {
     return {
@@ -76,6 +77,13 @@ function resolveScenicStageBadgeStyle(
       background: "rgba(12, 74, 110, 0.68)",
       border: "1px solid rgba(56, 189, 248, 0.52)",
       color: "#bae6fd",
+    };
+  }
+  if (tone === "warn") {
+    return {
+      background: "rgba(120, 53, 15, 0.70)",
+      border: "1px solid rgba(251, 191, 36, 0.55)",
+      color: "#fde68a",
     };
   }
   return {
@@ -191,7 +199,9 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
   const stageBadgeStyle = resolveScenicStageBadgeStyle(item.chipSummary.tone);
 
   const tooltip = [
-    `${item.projectName} · ${item.title}`,
+    `${item.projectName} · ${item.worktreeName}`,
+    item.branch !== item.worktreeName ? item.branch : null,
+    item.goalPreview,
     item.chipSummary.label,
     item.actionHint,
     "클릭하여 Alt+W Flow 열기",
@@ -264,8 +274,20 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
             </span>
           )}
 
-          <span className="text-[11px] font-bold text-slate-100 truncate">
-            {item.title}
+          <span className="flex items-center gap-1 min-w-0 overflow-hidden">
+            <span
+              className={`text-[11px] font-bold text-slate-100 truncate ${
+                item.goalPreview ? "shrink-0 max-w-[65%]" : "min-w-0"
+              }`}
+            >
+              {item.worktreeName}
+            </span>
+
+            {item.goalPreview && (
+              <span className="min-w-0 truncate text-[10px] font-normal text-slate-300/75">
+                {item.goalPreview}
+              </span>
+            )}
           </span>
 
           <span
@@ -326,11 +348,17 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
               }}
             />
           </div>
-          <span className="text-[9.5px] text-slate-200/85 truncate max-w-[54%]">
-            {running.liveDigest ||
-              running.terminal.status?.msg ||
-              running.agentLabel}
-          </span>
+          <ZenSessionLiveDigest
+            address={running.address}
+            bucket="running"
+            surface="scenic"
+            initialDigest={running.liveDigest}
+            initialStage={running.liveDigestStage}
+            fallbackPreviewLines={running.previewLines}
+            statusMsg={running.terminal.status?.msg}
+            fallbackText={running.agentLabel}
+            className="text-[9.5px] text-slate-200/85 truncate max-w-[54%]"
+          />
         </div>
       ) : outgoing && visibleReviewers.length > 0 ? (
         <div className="flex items-center justify-between gap-1.5 min-w-0">
@@ -399,7 +427,10 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
                   : "rgba(226, 232, 240, 0.78)",
             }}
           >
-            {item.actionHint ?? item.chipSummary.label}
+            {item.actionHint ??
+              (item.chipSummary.label !== item.chipSummary.shortLabel
+                ? item.chipSummary.label
+                : item.projectName)}
           </span>
         </div>
       )}

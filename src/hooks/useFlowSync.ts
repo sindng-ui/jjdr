@@ -14,6 +14,7 @@ import { selectWorktreeMatchedOpenPr } from "../utils/worktreePrBadge";
 import { selectCanonicalWorktreeAuthoredReview } from "../utils/worktreeReviewStatus";
 import { normalizePrNumber } from "../utils/missionDetector";
 import { buildFlowDocAbsPath, getFlowStageDocFile } from "../utils/flowMachine";
+import { selectWorktreeAiLivenessMask } from "../utils/flowLiveness";
 import { getFlowStageDescriptor } from "../utils/flowRegistry";
 import {
   extractPrUrlFromPreviewLines,
@@ -23,13 +24,14 @@ import {
 import { shouldAutoNudgeMissingStageDoc } from "../utils/flowArtifactRecovery";
 import {
   collectPendingReviewEvents,
+  computeActionGateConfirmDelayMs,
   computeWorktreeTopBucket,
   isEnteringFlowGoal,
   MAX_TRACKED_BUCKETS,
   setLruEntry,
   shouldCheckFlowStageDoc,
-  shouldClearStaleWaitingForAnswer,
   shouldMarkWaitingForAnswerOnEdge,
+  shouldSyncRunningFlowStage,
 } from "../utils/flowSyncHelpers";
 import {
   cleanupFlowWorkspaceOnDocSplitExit,
@@ -330,11 +332,15 @@ export function useFlowSync(): void {
 
           const stage = flow.current_stage;
 
-          // Clear stale `waiting_for_answer` immediately when AI is actively running again
-          if (curBucket === "running") {
+          // Cancel any armed idle/grace recheck whenever AI is running OR asking for permission/input
+          if (curBucket === "running" || curBucket === "needs_you") {
             cancelPendingDocRecheck(normWt);
+          }
+
+          // Heal stale `waiting_for_answer` or ActionGate `awaiting_approval` immediately when AI is actively running again
+          if (curBucket === "running") {
             if (
-              shouldClearStaleWaitingForAnswer(flow, curBucket) &&
+              shouldSyncRunningFlowStage(flow, curBucket) &&
               !clearingWaitingInFlight.has(normWt)
             ) {
               clearingWaitingInFlight.add(normWt);
@@ -367,8 +373,78 @@ export function useFlowSync(): void {
             curBucket,
             hasLiveAiInWt,
           });
+          const currentStageDesc = shouldCheckDoc
+            ? getFlowStageDescriptor(stage, flow)
+            : null;
 
-          if (shouldCheckDoc && !checkInFlight.has(normWt)) {
+          if (
+            shouldCheckDoc &&
+            currentStageDesc?.kind === "action_gate" &&
+            !checkInFlight.has(normWt) &&
+            !isFlowPaneDispatchActive()
+          ) {
+            const wtPath = wt.path;
+            const expectedFlowId = flow.id;
+            const confirmDelayMs = computeActionGateConfirmDelayMs(
+              curBucket,
+              flow.stages?.[stage]?.started_ms ?? 0,
+              Date.now()
+            );
+            cancelPendingDocRecheck(normWt);
+            const timer = setTimeout(() => {
+              pendingDocRecheckTimers.delete(normWt);
+              if (
+                disposed ||
+                isFlowPaneDispatchActive() ||
+                checkInFlight.has(normWt)
+              ) {
+                return;
+              }
+              const liveFlow = useFlowStore.getState().flowsByWorktree[normWt];
+              if (
+                !liveFlow ||
+                liveFlow.id !== expectedFlowId ||
+                liveFlow.current_stage !== stage ||
+                liveFlow.stages?.[stage]?.status !== "active"
+              ) {
+                return;
+              }
+              const appNow = useAppStore.getState();
+              // Real-time terminals check eliminates the 80ms/1000ms Dashboard Worker lag window
+              if (selectWorktreeAiLivenessMask(appNow.terminals, null, normWt) === 2) {
+                return;
+              }
+              const liveAiSessionsNow = appNow.computed.allSessions.filter(
+                (s) =>
+                  normalizePath(s.worktreePath) === normWt &&
+                  !isPlainShellTerminal(s.terminal) &&
+                  s.terminal.state === "live"
+              );
+              if (liveAiSessionsNow.length === 0) return;
+              const liveBucketNow = computeWorktreeTopBucket(liveAiSessionsNow);
+              if (liveBucketNow !== "ready" && liveBucketNow !== "idle") return;
+
+              checkInFlight.add(normWt);
+              void flowCheckStageDoc(wtPath, stage, {
+                markWaitingIfMissing: true,
+                aiRunning: false,
+              })
+                .then((check) => {
+                  if (disposed) return;
+                  useFlowStore.getState().upsertFlow(wtPath, check.state);
+                  useFlowStore.getState().bumpFlowDocVersion(wtPath);
+                })
+                .catch(() => {})
+                .finally(() => {
+                  checkInFlight.delete(normWt);
+                });
+            }, confirmDelayMs);
+            pendingDocRecheckTimers.set(normWt, timer);
+          } else if (
+            shouldCheckDoc &&
+            !checkInFlight.has(normWt) &&
+            !isFlowPaneDispatchActive()
+          ) {
             checkInFlight.add(normWt);
             const wtPath = wt.path;
             const projId = proj.id;

@@ -64,7 +64,7 @@ function computeFlowWorktreesStructureSig(
           ? 1
           : 0;
       parts.push(
-        `w:${p.id}:${p.name}:${p.color}:${norm}:${wt.branch}:${wt.rebase_branch ?? ""}:${wt.is_merged ? 1 : 0}:${wt.dirty_count}:${removing}`
+        `w:${p.id}:${p.name}:${p.color}:${norm}:${wt.branch}:${wt.rebase_branch ?? ""}:${wt.is_detached ? 1 : 0}:${wt.is_merged ? 1 : 0}:${wt.dirty_count}:${removing}`
       );
     }
   }

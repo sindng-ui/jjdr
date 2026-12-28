@@ -1,0 +1,54 @@
+JJDR Test & Guardrail Verification Results (2026-12-28)
+Scope: Codex YOLO Fix & Policy Mode + Low-Latency Terminal Typing + Slow-PC Backpressure + Zen/Flow Weight Reduction + PerfProfilerHud Metrics
+
+1. Frontend Vitest Full Suite (`npm run test`)
+   - Result: PASS (106 passed / 106 files, 588 passed / 588 tests)
+   - New / Expanded Test Coverage:
+     * src/utils/agents.test.ts (5 tests): parseAgentArgv, normalizeCodexYoloMode, workspace_write preview
+     * src/utils/perfMetrics.test.ts (5 tests): worktreeScanDuration, workerBackpressureCoalesced, xtermImmediateEchoCount
+     * src/utils/xtermImeBridge.test.ts (9 tests): connected .composition-view element & style caching
+     * src/hooks/useXtermWriteQueue.test.ts (2 tests): Leading-Edge immediate echo predicate
+     * src/utils/worktreeRefreshScheduler.test.ts (3 tests): adaptive post-scan cooldown, 45s/90s/120s backoff, O(N) map signature
+     * src/utils/xtermRecovery.test.ts (8 tests): 1800ms/2500ms blankCheck delays, 3-strike WebGL fallback, ok-health atlas skip, stream reset guards + all 7 original recovery tests
+     * src/utils/zenBucketSelectors.test.ts (2 tests): WeakMap structural bucket stability across preview_delta + atomic primitive liveDigest
+
+2. Static Architecture & Performance Guardrails (`npm run check:perf`)
+   - Result: PASS (6 passed / 6 files, 50 passed / 50 tests)
+   - Verified: Zero-Blur, 900-line hard ceiling on EVERY .ts/.tsx/.css/.rs file (max touched: useHerdrSync.ts 897L, useXtermSession.ts 896L, ZenModeView.tsx 872L), strict store subscriptions, `.liveDigest !== undefined`, `WORKTREE_REFRESH_COOLDOWN_MS >= 10_000`, `inspect.rs` timeout + `kill_on_drop(true)`.
+
+3. APP_MAP Integrity Check (`npm run check:map`)
+   - Result: PASS (536 mapped entries, all sub-maps < 30 KB; frontend_core.md 29.9 KB, frontend_zen.md 21.7 KB)
+
+4. Flow Guardrails (`npm run check:flow`)
+   - Result: PASS (FE 10 files / 65 tests + Rust flow:: 37 tests)
+
+5. Review Guardrails (`npm run check:review`)
+   - Result: PASS
+
+6. TypeScript & Vite Production Build (`npm run build`)
+   - Result: PASS (0 errors, built in 25.66s)
+
+7. Rust Backend Test Suite (`cd src-tauri && cargo test`)
+   - Result: PASS (420 passed; 0 failed; 0 ignored)
+   - New / Expanded Rust Unit Tests:
+     * commands::terminals::tests::codex_single_token_with_spaces_is_split_and_receives_yolo_flags
+     * commands::terminals::tests::codex_workspace_write_mode_applies_policy_compatible_flags
+     * herdr::codex_screen::tests::detects_codex_file_edit_and_trust_approval_prompts
+     * herdr::codex_screen::tests::ignores_yes_continue_in_normal_chat_or_above_idle_composer
+     * herdr::smart_approve::tests::codex_file_edit_and_trust_menus_resolve_affirmative_option
+     * herdr::client::tests::interactive_keystrokes_bypass_bulk_data_queue_while_large_pastes_use_it
+     * herdr::preview::tests::preview_cooldown_backs_off_on_consecutive_timeouts
+
+8. Post-`final-check` Audit Fixes Re-Verification (5 Fixes Applied)
+   - Fixes Applied:
+     1) src/hooks/useHerdrSync.ts (899L): Stamp `lastWorktreesRefreshAtRef` on scan completion (`.finally`) & apply `computePostScanCooldownMs` in `scheduleWorktreesRefresh()`.
+     2) src-tauri/src/herdr/codex_screen.rs: Require both explicit interactive menu cue + explicit trust/permission context for `"yes, continue"` detection (removed generic standalone `"edit"` / `"directory"` false-positive vectors + added regression assertion).
+     3) src/components/zen/ZenHeroCard.tsx: Use `liveSession.elapsedMs` instead of structural `session.elapsedMs` so 30s `elapsed_delta` keeps updating Hero card elapsed time.
+     4) src/hooks/useDashboardWorkerSync.ts: Record `lastReqStartMs = performance.now()` before `markWorkerDispatched(id)` inside `dispatchPreviewsPatch()` when PerfHud is active.
+     5) docs/TEST_COVERAGE_MATRIX.md: Synced header test/map counts and added new test files to rows S4-4, S5-4, S7-7, S9-3.
+   - Re-Verification Results:
+     * `npm run test`: PASS (106 passed / 106 files, 588 passed / 588 tests)
+     * `npm run check:perf`: PASS (6 passed / 6 files, 50 passed / 50 tests; `useHerdrSync.ts` 899L <= 900L, `useXtermSession.ts` 896L <= 900L)
+     * `npm run check:map`: PASS (536 mapped entries, all sub-maps < 30 KB)
+     * `npx tsc --noEmit`: PASS (0 errors)
+     * `cargo test --manifest-path src-tauri/Cargo.toml -- herdr::`: PASS (58 passed; 0 failed)

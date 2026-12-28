@@ -540,7 +540,7 @@ impl HerdrClient {
             .await
             .clone()
             .ok_or(HerdrError::NotConnected)?;
-        let is_bulk_data = frame.kind == FrameKind::Data && frame.channel != RPC_CHANNEL;
+        let is_bulk_data = is_bulk_data_frame(&frame);
         let target_tx = if is_bulk_data {
             &active.data_tx
         } else {
@@ -710,6 +710,17 @@ pub fn build_hc_command() -> Command {
     cmd
 }
 
+/// Data frames at or below this size (interactive keystrokes, IME syllables, short
+/// escape sequences) share the high-priority control queue so typing never starves
+/// behind credit/resize/focus traffic or large pastes.
+pub(crate) const BULK_DATA_THRESHOLD_BYTES: usize = 512;
+
+pub(crate) fn is_bulk_data_frame(frame: &Frame) -> bool {
+    frame.kind == FrameKind::Data
+        && frame.channel != RPC_CHANNEL
+        && frame.payload.len() > BULK_DATA_THRESHOLD_BYTES
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,5 +773,23 @@ mod tests {
             guard.disarm();
         }
         assert!(map.lock().unwrap().contains_key(&99));
+    }
+
+    #[test]
+    fn interactive_keystrokes_bypass_bulk_data_queue_while_large_pastes_use_it() {
+        let ascii_key = Frame::data(7, vec![b'a']);
+        assert!(!is_bulk_data_frame(&ascii_key));
+
+        let hangul_syllable = Frame::data(7, "한글입력".as_bytes().to_vec());
+        assert!(!is_bulk_data_frame(&hangul_syllable));
+
+        let boundary_payload = Frame::data(7, vec![b'x'; BULK_DATA_THRESHOLD_BYTES]);
+        assert!(!is_bulk_data_frame(&boundary_payload));
+
+        let bulk_paste = Frame::data(7, vec![b'x'; BULK_DATA_THRESHOLD_BYTES + 1]);
+        assert!(is_bulk_data_frame(&bulk_paste));
+
+        let rpc_frame = Frame::data(RPC_CHANNEL, vec![b'x'; 2048]);
+        assert!(!is_bulk_data_frame(&rpc_frame));
     }
 }

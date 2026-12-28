@@ -65,34 +65,117 @@ export function isFlowGateWaiting(flow: FlowState): boolean {
 export interface FlowChipSummary {
   label: string;
   shortLabel: string;
-  tone: "action" | "ready" | "run" | "muted";
+  tone: "action" | "ready" | "run" | "warn" | "muted";
   needsApproval: boolean;
   tooltip: string;
 }
 
+function appendGoalToTooltip(base: string, goal: string): string {
+  const compact = goal.replace(/\s+/g, " ").trim();
+  if (!compact) return base;
+  const snippet = compact.length > 80 ? `${compact.slice(0, 79)}…` : compact;
+  return `${base} · ${snippet}`;
+}
+
 export function resolveFlowChipSummary(
   flow: FlowState,
-  opts?: { isAiRunning?: boolean }
+  opts?: {
+    isAiRunning?: boolean;
+    hasLiveAiSession?: boolean;
+    omitPrPrefix?: boolean;
+  }
 ): FlowChipSummary {
   const stage = flow.current_stage;
   const desc = getFlowStageDescriptor(stage, flow);
   const rec = getFlowStageRecord(flow, stage);
+  const withGoal = (base: string) => appendGoalToTooltip(base, flow.goal);
 
-  if (desc.capabilities.supportsGoalEntry && (!flow.goal.trim() || rec.status === "pending")) {
+  if (
+    desc.capabilities.supportsGoalEntry &&
+    (!flow.goal.trim() || (rec.status === "pending" && !opts?.isAiRunning))
+  ) {
     return {
       label: "계획 시작",
       shortLabel: "계획 시작",
       tone: "action",
       needsApproval: true,
-      tooltip: "Flow · 개발 목표를 입력하고 계획 수립을 시작하세요",
+      tooltip: withGoal("Flow · 개발 목표를 입력하고 계획 수립을 시작하세요"),
+    };
+  }
+
+  // Active AI work ALWAYS takes precedence over stale `awaiting_approval` or `waiting_for_answer`
+  // so Zen/Radar/Header/Glance never show "구현 완료" while the AI is still implementing.
+  if (opts?.isAiRunning) {
+    if (stage === "code_review") {
+      const round = flow.review_tracker?.current_round ?? 0;
+      const prPrefix =
+        !opts.omitPrPrefix && flow.pr_number != null
+          ? `PR #${flow.pr_number}`
+          : "코드리뷰";
+      const label =
+        flow.pr_number != null
+          ? opts.omitPrPrefix
+            ? round > 0
+              ? `코드리뷰 · R${round}`
+              : "코드리뷰 중"
+            : round > 0
+            ? `${prPrefix} · R${round}`
+            : `${prPrefix} 리뷰`
+          : "코드리뷰 중";
+      const shortLabel =
+        round > 0
+          ? opts.omitPrPrefix
+            ? `리뷰 · R${round}`
+            : `R${round}`
+          : prPrefix;
+      return {
+        label,
+        shortLabel,
+        tone: "run",
+        needsApproval: false,
+        tooltip: withGoal(
+          `Flow · ${prPrefix} 코드 리뷰 진행 중${
+            round > 0 ? ` (Round ${round})` : ""
+          } — 클릭하여 Alt+W Flow 열기`
+        ),
+      };
+    }
+    if (stage === "pr") {
+      if (flow.pr_number != null) {
+        const label = opts.omitPrPrefix
+          ? "PR 마무리 중"
+          : `PR #${flow.pr_number} 마무리 중`;
+        return {
+          label,
+          shortLabel: "PR 마무리",
+          tone: "run",
+          needsApproval: false,
+          tooltip: withGoal(`Flow · ${label} — 클릭하여 Alt+W Flow 열기`),
+        };
+      }
+      const label =
+        rec.note === FLOW_STAGE_NOTE_DRAFTING_PR ? "PR 초안 중" : "PR 생성 중";
+      return {
+        label,
+        shortLabel: desc.shortLabel,
+        tone: "run",
+        needsApproval: false,
+        tooltip: withGoal(`Flow · ${label} — 클릭하여 Alt+W Flow 열기`),
+      };
+    }
+    return {
+      label: `${desc.shortLabel} 중`,
+      shortLabel: desc.shortLabel,
+      tone: "run",
+      needsApproval: false,
+      tooltip: withGoal(`Flow · ${desc.label} 진행 중 — 클릭하여 Alt+W Flow 열기`),
     };
   }
 
   if (
     desc.capabilities.supportsWaitingForAnswer &&
     flow.waiting_for_answer &&
-    rec.status === "active" &&
-    !opts?.isAiRunning
+    rec.status === "active"
   ) {
     const docHint = desc.docFile ? `${desc.docFile}` : "문서";
     return {
@@ -100,41 +183,68 @@ export function resolveFlowChipSummary(
       shortLabel: `${desc.shortLabel} 확인`,
       tone: "action",
       needsApproval: false,
-      tooltip: `Flow · ${desc.label}: AI가 응답을 마쳤으나 ${docHint}가 아직 생성되지 않았습니다 (질문 답변 또는 문서 저장 확인 필요)`,
+      tooltip: withGoal(
+        `Flow · ${desc.label}: AI가 응답을 마쳤으나 ${docHint}가 아직 생성되지 않았습니다 (질문 답변 또는 문서 저장 확인 필요)`
+      ),
     };
   }
 
   if (stage === "code_review") {
     const round = flow.review_tracker?.current_round ?? 0;
-    const prPrefix = flow.pr_number != null ? `PR #${flow.pr_number}` : "코드리뷰";
+    const omitPr = Boolean(opts?.omitPrPrefix);
+    const prPrefix =
+      !omitPr && flow.pr_number != null ? `PR #${flow.pr_number}` : "코드리뷰";
     if (rec.status === "done") {
+      const doneLabel = omitPr ? "리뷰 완료" : `${prPrefix} 완료`;
       return {
-        label: `${prPrefix} 완료`,
-        shortLabel: prPrefix,
+        label: doneLabel,
+        shortLabel: omitPr ? "리뷰 완료" : prPrefix,
         tone: "ready",
         needsApproval: false,
-        tooltip: `Flow · ${prPrefix} 코드 리뷰 완료`,
+        tooltip: withGoal(`Flow · ${prPrefix} 코드 리뷰 완료`),
       };
     }
-    const label = round > 0 ? `${prPrefix} · R${round}` : `${prPrefix} 리뷰`;
+    const label = omitPr
+      ? round > 0
+        ? `코드리뷰 · R${round}`
+        : "코드리뷰"
+      : round > 0
+      ? `${prPrefix} · R${round}`
+      : `${prPrefix} 리뷰`;
     return {
       label,
-      shortLabel: round > 0 ? `R${round}` : prPrefix,
+      shortLabel: round > 0 ? (omitPr ? `리뷰 · R${round}` : `R${round}`) : prPrefix,
       tone: "run",
       needsApproval: false,
-      tooltip: `Flow · ${prPrefix} 코드 리뷰 진행 중${
-        round > 0 ? ` (Round ${round})` : ""
-      } — 클릭하여 Alt+W Flow 열기`,
+      tooltip: withGoal(
+        `Flow · ${prPrefix} 코드 리뷰 진행 중${
+          round > 0 ? ` (Round ${round})` : ""
+        } — 클릭하여 Alt+W Flow 열기`
+      ),
     };
   }
 
   if (stage === "pr" && flow.pr_number != null) {
+    const omitPr = Boolean(opts?.omitPrPrefix);
+    const isDone = rec.status === "done";
+    const label = omitPr
+      ? isDone
+        ? "PR 완료"
+        : "PR 생성됨"
+      : isDone
+      ? `PR #${flow.pr_number} 완료`
+      : `PR #${flow.pr_number}`;
+    const shortLabel = omitPr
+      ? isDone
+        ? "PR 완료"
+        : "PR 생성됨"
+      : `PR #${flow.pr_number}`;
     return {
-      label: `PR #${flow.pr_number}`,
-      shortLabel: `PR #${flow.pr_number}`,
+      label,
+      shortLabel,
       tone: "ready",
       needsApproval: false,
-      tooltip: `Flow · PR #${flow.pr_number} 생성 완료`,
+      tooltip: withGoal(`Flow · PR #${flow.pr_number} 생성 완료`),
     };
   }
 
@@ -145,7 +255,25 @@ export function resolveFlowChipSummary(
       shortLabel: `${desc.shortLabel} ${suffix}`,
       tone: desc.docRole === "summary" ? "ready" : "action",
       needsApproval: true,
-      tooltip: `Flow · ${desc.label} 결재 대기 — 클릭하여 Alt+W 문서·결재 열기`,
+      tooltip: withGoal(
+        `Flow · ${desc.label} 결재 대기 — 클릭하여 Alt+W 문서·결재 열기`
+      ),
+    };
+  }
+
+  if (
+    opts?.hasLiveAiSession === false &&
+    rec.status === "active" &&
+    !desc.capabilities.suppressInterruptedWarning
+  ) {
+    return {
+      label: `${desc.shortLabel} 중단`,
+      shortLabel: `${desc.shortLabel} 중단`,
+      tone: "warn",
+      needsApproval: false,
+      tooltip: withGoal(
+        `Flow · ${desc.label} 세션 중단 — 클릭하여 Alt+W에서 이어서 진행하세요`
+      ),
     };
   }
 
@@ -158,7 +286,7 @@ export function resolveFlowChipSummary(
         shortLabel: desc.shortLabel,
         tone: "run",
         needsApproval: false,
-        tooltip: `Flow · ${label} — 클릭하여 Alt+W Flow 열기`,
+        tooltip: withGoal(`Flow · ${label} — 클릭하여 Alt+W Flow 열기`),
       };
     }
     return {
@@ -166,7 +294,7 @@ export function resolveFlowChipSummary(
       shortLabel: desc.shortLabel,
       tone: "run",
       needsApproval: false,
-      tooltip: `Flow · ${desc.label} 진행 중 — 클릭하여 Alt+W Flow 열기`,
+      tooltip: withGoal(`Flow · ${desc.label} 진행 중 — 클릭하여 Alt+W Flow 열기`),
     };
   }
 
@@ -176,7 +304,7 @@ export function resolveFlowChipSummary(
       shortLabel: desc.shortLabel,
       tone: "ready",
       needsApproval: false,
-      tooltip: `Flow · ${desc.label} 완료`,
+      tooltip: withGoal(`Flow · ${desc.label} 완료`),
     };
   }
 
@@ -185,7 +313,7 @@ export function resolveFlowChipSummary(
     shortLabel: desc.shortLabel,
     tone: "muted",
     needsApproval: false,
-    tooltip: `Flow · ${desc.label}`,
+    tooltip: withGoal(`Flow · ${desc.label}`),
   };
 }
 

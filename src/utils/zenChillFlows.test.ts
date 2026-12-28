@@ -287,15 +287,22 @@ describe("zenChillFlows engine", () => {
     // Original OS path preserved (never lowercased normWt)
     expect(summary.items.find((i) => i.flow.id === "f1")?.worktreePath).toBe("K:/repo/wt-plan");
 
-    // Urgency ordering: awaiting_approval (plan & cleanup awaiting_approval) -> goal_entry -> interrupted -> needs_reviewer -> working
+    // Urgency ordering: awaiting_approval (plan) -> goal_entry -> interrupted -> needs_reviewer -> cleanup_ready -> working
     const kinds = summary.items.map((i) => i.actionKind);
     expect(kinds[0]).toBe("awaiting_approval");
     expect(kinds).toContain("goal_entry");
     expect(kinds).toContain("interrupted");
     expect(kinds).toContain("needs_reviewer");
+    expect(kinds).toContain("cleanup_ready");
     expect(kinds[kinds.length - 1]).toBe("working");
+    expect(summary.items.find((i) => i.flow.id === "f2")?.actionHint).toBeNull();
     expect(summary.items.find((i) => i.flow.id === "f3")?.actionHint).toBe("리뷰어 지정");
-    expect(summary.items.find((i) => i.flow.id === "f5")?.actionHint).toBe("중단됨");
+    expect(summary.items.find((i) => i.flow.id === "f3")?.chipSummary.label).toBe("코드리뷰");
+    expect(summary.items.find((i) => i.flow.id === "f4")?.actionKind).toBe("cleanup_ready");
+    expect(summary.items.find((i) => i.flow.id === "f4")?.actionHint).toBe("머지됨 · 정리");
+    expect(summary.items.find((i) => i.flow.id === "f5")?.actionHint).toBe("이어서 진행");
+    expect(summary.items.find((i) => i.flow.id === "f5")?.chipSummary.tone).toBe("warn");
+    expect(summary.items.find((i) => i.flow.id === "f5")?.chipSummary.label).toBe("구현 중단");
   });
 
   it("deduplicates Flow-owned Outgoing PRs and Flow-owned Working sessions with multi-repo isolation", () => {
@@ -563,5 +570,88 @@ describe("zenChillFlows engine", () => {
     expect(summary.items[0].chipSummary.label).toBe("계획 중");
     expect(summary.items[0].chipSummary.shortLabel).toBe("계획");
     expect(summary.items[0].chipSummary.tone).toBe("run");
+  });
+
+  it("separates worktreeName from goalPreview, masks stale build awaiting_approval while running, and respects teamEnabled=false", () => {
+    const proj = makeProject("p1", "jjdr", "K:/repo/jjdr");
+    const wtBuild = makeWorktree("K:/repo/wt-auth", "feat/oauth-refresh");
+    const wtCustomName = makeWorktree("K:/repo/wt-custom-name", "feat/cache");
+    const wtReviewNoTeam = makeWorktree("K:/repo/wt-noteam", "feat/noteam");
+
+    const fBuildRunning = makeFlow("f-build", "p1", "feat/oauth-refresh", {
+      goal: "Add automatic\nOAuth refresh token rotation",
+      current_stage: "build",
+      stages: {
+        ...makeFlow("f-build", "p1", "feat/oauth-refresh").stages,
+        plan: { status: "done", doc_file: "01-plan.md", doc_revision: 1 },
+        build: { status: "awaiting_approval", doc_file: null, doc_revision: 0 },
+      },
+    });
+    const fCustomName = makeFlow("f-cname", "p1", "feat/cache", {
+      goal: "Redis Cache",
+      current_stage: "plan",
+      stages: {
+        ...makeFlow("f-cname", "p1", "feat/cache").stages,
+        plan: { status: "awaiting_approval", doc_file: "01-plan.md", doc_revision: 1 },
+      },
+    });
+    const fReviewNoTeam = makeFlow("f-noteam", "p1", "feat/noteam", {
+      goal: "Solo PR review tracking",
+      current_stage: "code_review",
+      pr_number: 88,
+      stages: {
+        ...makeFlow("f-noteam", "p1", "feat/noteam").stages,
+        code_review: { status: "active", doc_file: "04-pr-log.md", doc_revision: 0 },
+      },
+    });
+
+    const runningBuildSession = makeSession({
+      address: "term-build",
+      projectId: "p1",
+      projectName: "jjdr",
+      worktreePath: wtBuild.path,
+      branch: wtBuild.branch,
+    });
+
+    const summary = buildZenChillFlowsModel({
+      flowsByWorktree: {
+        [normalizePath(wtBuild.path)]: fBuildRunning,
+        [normalizePath(wtCustomName.path)]: fCustomName,
+        [normalizePath(wtReviewNoTeam.path)]: fReviewNoTeam,
+      },
+      projects: [proj],
+      worktreesByProject: { p1: [wtBuild, wtCustomName, wtReviewNoTeam] },
+      worktreeMeta: {
+        [normalizePath(wtCustomName.path)]: { display_name: "Redis Cache" },
+      },
+      runningCards: [runningBuildSession],
+      liveAiAddressByWorktree: new Map([[normalizePath(wtBuild.path), "term-build"]]),
+      outgoingSummary: buildChillOutgoingSummary([], []),
+      authoredReviewsByPr: {},
+      authoredReviewsByBranch: {},
+      myOpenPrs: [],
+      myOpenPrByProjectBranch: {},
+      teamEnabled: false,
+      trackOutgoingPrs: false,
+    });
+
+    const buildItem = summary.items.find((i) => i.flow.id === "f-build")!;
+    expect(buildItem.worktreeName).toBe("feat/oauth-refresh");
+    expect(buildItem.title).toBe("feat/oauth-refresh");
+    expect(buildItem.goalPreview).toBe("Add automatic OAuth refresh token rotation");
+    expect(buildItem.actionKind).toBe("working");
+    expect(buildItem.chipSummary.label).toBe("구현 중");
+    expect(buildItem.chipSummary.tone).toBe("run");
+    expect(buildItem.pipelineDots.find((d) => d.stage === "build")?.status).toBe("active");
+
+    // Duplicate goal matching worktree display_name collapses goalPreview to null
+    const customNameItem = summary.items.find((i) => i.flow.id === "f-cname")!;
+    expect(customNameItem.worktreeName).toBe("Redis Cache");
+    expect(customNameItem.goalPreview).toBeNull();
+
+    // When teamEnabled is false, code_review without outgoing review must NOT emit needs_reviewer
+    const noTeamItem = summary.items.find((i) => i.flow.id === "f-noteam")!;
+    expect(noTeamItem.actionKind).toBe("idle");
+    expect(noTeamItem.actionHint).toBeNull();
   });
 });

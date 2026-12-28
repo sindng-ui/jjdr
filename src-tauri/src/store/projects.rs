@@ -144,6 +144,8 @@ pub struct AppSettings {
     pub skipped_update_version: Option<String>,
     #[serde(default = "default_update_channel")]
     pub update_channel: String,
+    #[serde(default = "default_codex_yolo_mode")]
+    pub codex_yolo_mode: String,
     #[serde(default)]
     pub symbol_index_enabled: bool,
     #[serde(default = "default_terminal_scrollback_lines")]
@@ -182,6 +184,9 @@ pub fn normalize_settings_performance(settings: &mut AppSettings) {
     if settings.update_channel != "beta" {
         settings.update_channel = default_update_channel();
     }
+    if settings.codex_yolo_mode != "workspace_write" {
+        settings.codex_yolo_mode = default_codex_yolo_mode();
+    }
     if settings.terminal_scrollback_lines == 0 {
         settings.terminal_scrollback_lines = DEFAULT_TERMINAL_SCROLLBACK_LINES;
     } else {
@@ -206,6 +211,9 @@ fn default_app_mode() -> String {
 }
 fn default_update_channel() -> String {
     "stable".to_string()
+}
+fn default_codex_yolo_mode() -> String {
+    "bypass".to_string()
 }
 fn default_radar_density() -> String {
     "balanced".to_string()
@@ -267,6 +275,7 @@ impl Default for AppSettings {
             prompt_presets: default_prompt_presets(),
             skipped_update_version: None,
             update_channel: default_update_channel(),
+            codex_yolo_mode: default_codex_yolo_mode(),
             symbol_index_enabled: false,
             terminal_scrollback_lines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
             terminal_attach_history_lines: DEFAULT_TERMINAL_ATTACH_HISTORY_LINES,

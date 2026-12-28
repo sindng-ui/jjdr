@@ -13,6 +13,7 @@ import {
 import { flowAppendPrLog } from "../../services/tauriFlowBridge";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
+import { parseAgentArgv } from "../../utils/agents";
 import { isPlainShellSession } from "../../utils/worktreeSessions";
 import {
   appendHiddenPushPrompt,
@@ -333,7 +334,7 @@ export const GlobalQuickDispatchPopover = React.memo(
             project_id: project.id,
             cwd: wt.path,
             branch: wt.branch || undefined,
-            argv: [project.default_agent || "claude"],
+            argv: parseAgentArgv(project.default_agent, "claude"),
             initial_prompt: finalPrompt,
             autonomous: true,
           });

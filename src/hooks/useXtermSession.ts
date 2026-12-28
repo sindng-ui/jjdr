@@ -38,9 +38,14 @@ import {
   STAGE1_FAST_HISTORY_LINES,
 } from "../utils/xtermStageSwitch";
 import {
+  BLANK_CHECK_NUDGE_DELAY_MS,
+  BLANK_CHECK_VERIFY_DELAY_MS,
   isXtermViewportBlank,
+  recordWebglFailure,
   recoverXtermSurface,
   shouldAttemptBlankSelfHeal,
+  shouldTriggerBlankStreamReset,
+  WEBGL_MAX_CONSECUTIVE_FAILURES,
 } from "../utils/xtermRecovery";
 import { useXtermWriteQueue } from "./useXtermWriteQueue";
 
@@ -127,7 +132,7 @@ export function useXtermSession(
   const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imeFitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingResetStreamRef = useRef(false);
-  const useSafeDomRendererRef = useRef(false);
+  const webglFailureCountRef = useRef(0);
   const isComposingRef = useRef(false);
   const pendingFitAfterImeRef = useRef(false);
   const fullHistoryRequestedForRef = useRef<string | null>(null);
@@ -156,6 +161,11 @@ export function useXtermSession(
     justAttachedUntilRef,
     revealGateRef,
   });
+
+  const handleWebglFallback = useCallback(() => {
+    webglFailureCountRef.current = recordWebglFailure(webglFailureCountRef.current).nextFailures;
+    setRendererMode("dom");
+  }, []);
 
   const sendFocusIfChanged = useCallback((channel: number, focused: boolean) => {
     const prev = lastSentFocusRef.current;
@@ -250,15 +260,14 @@ export function useXtermSession(
       // ignore mount race if container detached
     }
 
-    if (!useSafeDomRendererRef.current) {
-      attachWebglWithRecovery(
-        term,
-        webglAddonRef,
-        () => termRef.current === term,
-        fitNow,
-        () => setRendererMode("dom")
-      );
-      setRendererMode(webglAddonRef.current ? "webgl" : "dom");
+    if (webglFailureCountRef.current < WEBGL_MAX_CONSECUTIVE_FAILURES) {
+      attachWebglWithRecovery(term, webglAddonRef, () => termRef.current === term, fitNow, handleWebglFallback);
+      if (webglAddonRef.current) {
+        webglFailureCountRef.current = 0;
+        setRendererMode("webgl");
+      } else {
+        setRendererMode("dom");
+      }
     } else {
       setRendererMode("dom");
     }
@@ -345,10 +354,7 @@ export function useXtermSession(
               hostEl: containerRef.current,
               webglAddonRef,
               fitNow,
-              onFallbackDom: () => {
-                useSafeDomRendererRef.current = true;
-                setRendererMode("dom");
-              },
+              onFallbackDom: handleWebglFallback,
             });
           });
         }
@@ -551,10 +557,7 @@ export function useXtermSession(
           hostEl: containerRef.current,
           webglAddonRef,
           fitNow,
-          onFallbackDom: () => {
-            useSafeDomRendererRef.current = true;
-            setRendererMode("dom");
-          },
+          onFallbackDom: handleWebglFallback,
         });
       });
       return () => cancelAnimationFrame(raf);
@@ -779,15 +782,17 @@ export function useXtermSession(
               if (cancelled || gen !== attachGenRef.current) return;
               const curTerm = termRef.current;
               if (
-                !receivedAnyBytes &&
-                curTerm &&
-                isXtermViewportBlank(curTerm)
+                shouldTriggerBlankStreamReset({
+                  receivedBytes: receivedAnyBytes,
+                  isVisible: !document.hidden && !bgPausedRef.current,
+                  isViewportBlank: Boolean(curTerm && isXtermViewportBlank(curTerm)),
+                })
               ) {
                 pendingResetStreamRef.current = true;
                 setReconnectNonce((n) => n + 1);
               }
-            }, 1200);
-          }, 850);
+            }, BLANK_CHECK_VERIFY_DELAY_MS);
+          }, BLANK_CHECK_NUDGE_DELAY_MS);
         } catch (err) {
           if (!cancelled && gen === attachGenRef.current) {
             revealGateRef.current?.showImmediately();
@@ -852,7 +857,6 @@ export function useXtermSession(
       containerRef.current.style.opacity = "1";
     }
     revealGateRef.current?.showImmediately();
-    useSafeDomRendererRef.current = true;
     if (webglAddonRef.current) {
       try {
         webglAddonRef.current.dispose();

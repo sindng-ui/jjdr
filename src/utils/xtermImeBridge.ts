@@ -89,10 +89,38 @@ export function createXtermImeBridge({
     atMs: number;
   } | null = null;
   let pendingEnterTimer: ReturnType<typeof setTimeout> | null = null;
+  let cachedCompEl: HTMLElement | null = null;
+  let lastCompStyles = {
+    left: "",
+    top: "",
+    height: "",
+    lineHeight: "",
+    fontFamily: "",
+    fontSize: "",
+  };
+
+  const resetCompStyleCache = () => {
+    lastCompStyles = {
+      left: "",
+      top: "",
+      height: "",
+      lineHeight: "",
+      fontFamily: "",
+      fontSize: "",
+    };
+  };
 
   const getCompositionView = (): HTMLElement | null => {
+    if (cachedCompEl && cachedCompEl.isConnected) {
+      return cachedCompEl;
+    }
     const root = term.element ?? hostEl;
-    return root.querySelector<HTMLElement>(".composition-view");
+    const found = root.querySelector<HTMLElement>(".composition-view");
+    if (found !== cachedCompEl) {
+      cachedCompEl = found;
+      resetCompStyleCache();
+    }
+    return cachedCompEl;
   };
 
   const hideCompositionView = () => {
@@ -105,7 +133,9 @@ export function createXtermImeBridge({
   const syncCompositionView = (text: string) => {
     const view = getCompositionView();
     if (!view) return;
-    view.textContent = text;
+    if (view.textContent !== text) {
+      view.textContent = text;
+    }
     if (!text) {
       view.classList.remove("active");
       return;
@@ -120,17 +150,36 @@ export function createXtermImeBridge({
         const buf = term.buffer?.active;
         const cx = Math.min(buf?.cursorX ?? 0, Math.max(0, (term.cols || 1) - 1));
         const cy = buf?.cursorY ?? 0;
-        const left = cx * cellW;
-        const top = cy * cellH;
-        view.style.left = `${left}px`;
-        view.style.top = `${top}px`;
-        view.style.height = `${cellH}px`;
-        view.style.lineHeight = `${cellH}px`;
-        if (term.options?.fontFamily) {
-          view.style.fontFamily = term.options.fontFamily;
+        const nextLeft = `${cx * cellW}px`;
+        const nextTop = `${cy * cellH}px`;
+        const nextCellH = `${cellH}px`;
+        if (lastCompStyles.left !== nextLeft) {
+          view.style.left = nextLeft;
+          lastCompStyles.left = nextLeft;
         }
-        if (term.options?.fontSize) {
-          view.style.fontSize = `${term.options.fontSize}px`;
+        if (lastCompStyles.top !== nextTop) {
+          view.style.top = nextTop;
+          lastCompStyles.top = nextTop;
+        }
+        if (lastCompStyles.height !== nextCellH) {
+          view.style.height = nextCellH;
+          lastCompStyles.height = nextCellH;
+        }
+        if (lastCompStyles.lineHeight !== nextCellH) {
+          view.style.lineHeight = nextCellH;
+          lastCompStyles.lineHeight = nextCellH;
+        }
+        const nextFontFamily = term.options?.fontFamily ?? "";
+        if (nextFontFamily && lastCompStyles.fontFamily !== nextFontFamily) {
+          view.style.fontFamily = nextFontFamily;
+          lastCompStyles.fontFamily = nextFontFamily;
+        }
+        const nextFontSize = term.options?.fontSize
+          ? `${term.options.fontSize}px`
+          : "";
+        if (nextFontSize && lastCompStyles.fontSize !== nextFontSize) {
+          view.style.fontSize = nextFontSize;
+          lastCompStyles.fontSize = nextFontSize;
         }
       }
     } catch {
@@ -331,6 +380,8 @@ export function createXtermImeBridge({
       lastCommitted = null;
       cancelPendingImeEnter();
       hideCompositionView();
+      cachedCompEl = null;
+      resetCompStyleCache();
       imeTarget.removeEventListener("compositionstart", onCompositionStart, true);
       imeTarget.removeEventListener("compositionupdate", onCompositionUpdate, true);
       imeTarget.removeEventListener("compositionend", onCompositionEnd, true);

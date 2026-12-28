@@ -22,6 +22,7 @@ import {
 
 interface FlowStepperHeaderProps {
   flow: FlowState;
+  worktreeName?: string;
   viewingStage: FlowStageId;
   canExportCurrentDoc: boolean;
   returnToZenInbox?: boolean;
@@ -40,6 +41,7 @@ interface FlowStepperHeaderProps {
 
 export const FlowStepperHeader = React.memo(function FlowStepperHeader({
   flow,
+  worktreeName,
   viewingStage,
   canExportCurrentDoc,
   returnToZenInbox = false,
@@ -96,6 +98,11 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
     setPendingJumpStage((prev) => (prev === stage ? null : stage));
   };
 
+  const primaryName = worktreeName?.trim() || flow.branch;
+  const compactGoal = flow.goal.replace(/\s+/g, " ").trim();
+  const goalSnippet =
+    compactGoal && compactGoal !== primaryName ? compactGoal : null;
+
   return (
     <div
       className="shrink-0 px-3.5 py-2.5 flex flex-col gap-2 select-none"
@@ -104,45 +111,49 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
         borderBottom: "1px solid var(--divider)",
       }}
     >
-      {/* Row 1: Flow Goal + Utility Controls */}
+      {/* Row 1: Worktree Name + Goal Snippet + Utility Controls */}
       <div className="flex items-center justify-between gap-2 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <Compass
             className="w-4 h-4 shrink-0"
             style={{ color: "var(--accent)" }}
           />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
               <span
-                className="text-xs font-extrabold truncate"
+                className={`text-xs font-extrabold truncate ${
+                  goalSnippet ? "shrink-0 max-w-[65%]" : "min-w-0"
+                }`}
                 style={{ color: "var(--text-primary)" }}
-                title={flow.goal || flow.branch}
+                title={
+                  goalSnippet ? `${primaryName} · ${goalSnippet}` : primaryName
+                }
               >
-                {flow.goal.trim() || flow.branch}
+                {primaryName}
               </span>
-              {flow.goal.trim() && (
+              {goalSnippet && (
                 <span
-                  className="hidden sm:inline text-[10.5px] font-mono-code truncate shrink-0 max-w-[100px]"
-                  style={{ color: "var(--text-faint)" }}
-                  title={flow.branch}
+                  className="min-w-0 truncate text-[11px] font-medium"
+                  style={{ color: "var(--text-muted)" }}
+                  title={goalSnippet}
                 >
-                  {flow.branch}
-                </span>
-              )}
-              {presetMeta && (
-                <span
-                  className="font-mono-code text-[9.5px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded shrink-0"
-                  style={{
-                    background: "var(--accent-soft)",
-                    border: "1px solid var(--accent-border)",
-                    color: "var(--accent)",
-                  }}
-                  title={presetMeta.description}
-                >
-                  {presetMeta.badge}
+                  {goalSnippet}
                 </span>
               )}
             </div>
+            {presetMeta && (
+              <span
+                className="font-mono-code text-[9.5px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded shrink-0"
+                style={{
+                  background: "var(--accent-soft)",
+                  border: "1px solid var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+                title={presetMeta.description}
+              >
+                {presetMeta.badge}
+              </span>
+            )}
           </div>
         </div>
 
@@ -205,9 +216,22 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
           const rec = getFlowStageRecord(flow, stage);
           const isViewing = viewingStage === stage;
           const isCurrent = flow.current_stage === stage;
-          const isAwaiting = rec.status === "awaiting_approval";
+          const isAwaiting =
+            rec.status === "awaiting_approval" && !(isCurrent && isAiRunning);
           const isDone = rec.status === "done";
           const isSkipped = rec.status === "skipped";
+          const statusLabelKo =
+            rec.status === "awaiting_approval"
+              ? isCurrent && isAiRunning
+                ? "진행 중"
+                : "결재 대기"
+              : rec.status === "active"
+              ? "진행 중"
+              : rec.status === "done"
+              ? "완료"
+              : rec.status === "skipped"
+              ? "건너뜀"
+              : "대기";
 
           const pillStyle: React.CSSProperties = isAwaiting
             ? {
@@ -255,7 +279,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
                 type="button"
                 onClick={() => handleStepClick(stage)}
                 style={pillStyle}
-                title={`${meta.label} (${rec.status}) — ${meta.description}`}
+                title={`${meta.label} (${statusLabelKo}) — ${meta.description}`}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer transition-opacity hover:opacity-90"
               >
                 {isDone ? (

@@ -45,6 +45,13 @@ import {
 } from "../workers/dashboardLogic";
 import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
+import { recordWorktreeScanDuration } from "../utils/perfMetrics";
+import {
+  computeNextPeriodicWorktreePollMs,
+  computePostScanCooldownMs,
+  computeWorktreesMapSignature,
+  filterRecentlyRemovedWorktreesMap,
+} from "../utils/worktreeRefreshScheduler";
 import { useDashboardWorkerSync } from "./useDashboardWorkerSync";
 
 const WORKTREE_REFRESH_COOLDOWN_MS = 12_000;
@@ -57,6 +64,7 @@ export function useHerdrSync() {
   const isMainInBackgroundRef = useRef<boolean>(false);
   const lastWorktreesJsonRef = useRef<string>("");
   const lastWorktreesRefreshAtRef = useRef<number>(0);
+  const lastWorktreeScanDurationMsRef = useRef<number>(0);
   const worktreeRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const worktreeRefreshInFlightRef = useRef<boolean>(false);
   const worktreesDirtyWhileBgRef = useRef<boolean>(false);
@@ -72,20 +80,8 @@ export function useHerdrSync() {
   const recentlyRemovedTeamWtRef = useRef<Map<string, number>>(new Map());
 
   const filterRecentlyRemovedWorktrees = useCallback(
-    <T extends { path: string }>(map: Record<string, T[]>): Record<string, T[]> => {
-      const removedMap = recentlyRemovedTeamWtRef.current;
-      if (removedMap.size === 0) return map;
-      const now = Date.now();
-      for (const [k, exp] of removedMap.entries()) {
-        if (exp <= now) removedMap.delete(k);
-      }
-      if (removedMap.size === 0) return map;
-      const filtered: Record<string, T[]> = {};
-      for (const [pid, list] of Object.entries(map)) {
-        filtered[pid] = list.filter((wt) => !removedMap.has(normalizePath(wt.path)));
-      }
-      return filtered;
-    },
+    <T extends { path: string }>(map: Record<string, T[]>): Record<string, T[]> =>
+      filterRecentlyRemovedWorktreesMap(map, recentlyRemovedTeamWtRef.current),
     []
   );
 
@@ -244,11 +240,18 @@ export function useHerdrSync() {
     const drainPendingWorktreeRefresh = () => {
       worktreeRefreshInFlightRef.current = false;
       const pending = pendingWorktreeRefreshRef.current;
-      if (!active || !pending.needed) return;
+      if (!active || !pending.needed || worktreeRefreshTimerRef.current) return;
       const nextPrune = pending.pruneAcking;
       pending.needed = false;
       pending.pruneAcking = false;
-      refreshWorktreesAndMeta(nextPrune);
+      const cooldownMs = computePostScanCooldownMs(
+        lastWorktreeScanDurationMsRef.current,
+        WORKTREE_REFRESH_COOLDOWN_MS
+      );
+      worktreeRefreshTimerRef.current = setTimeout(() => {
+        worktreeRefreshTimerRef.current = null;
+        refreshWorktreesAndMeta(nextPrune);
+      }, cooldownMs);
     };
 
     const refreshWorktreesAndMeta = (pruneAcking: boolean) => {
@@ -268,13 +271,14 @@ export function useHerdrSync() {
       pendingWorktreeRefreshRef.current.pruneAcking = false;
       worktreeRefreshInFlightRef.current = true;
       lastWorktreesRefreshAtRef.current = Date.now();
+      const scanStartedAt = performance.now();
       void Promise.all([listAllWorktrees().catch(() => null), getWorktreeMeta().catch(() => null)])
         .then(([rawMap, meta]) => {
           if (!active) return;
           const app = useAppStore.getState();
           if (rawMap) {
             const map = filterRecentlyRemovedWorktrees(rawMap);
-            const sig = JSON.stringify(map);
+            const sig = computeWorktreesMapSignature(map);
             if (sig !== lastWorktreesJsonRef.current) {
               lastWorktreesJsonRef.current = sig;
               app.setWorktreesByProject(map);
@@ -282,14 +286,18 @@ export function useHerdrSync() {
             if (shouldPruneAcking) {
               const livePaths = new Set<string>();
               for (const list of Object.values(map)) for (const wt of list) livePaths.add(normalizePath(wt.path));
-              for (const ackPath of Object.keys(app.ackingAutoReviewPaths)) {
-                if (!livePaths.has(ackPath)) app.clearAutoReviewAcking(ackPath);
-              }
+              for (const ackPath of Object.keys(app.ackingAutoReviewPaths)) if (!livePaths.has(ackPath)) app.clearAutoReviewAcking(ackPath);
             }
           }
           if (meta) app.mergeWorktreeMeta(meta);
         })
-        .finally(drainPendingWorktreeRefresh);
+        .finally(() => {
+          const durationMs = Math.max(0, performance.now() - scanStartedAt);
+          lastWorktreeScanDurationMsRef.current = durationMs;
+          lastWorktreesRefreshAtRef.current = Date.now();
+          recordWorktreeScanDuration(durationMs);
+          drainPendingWorktreeRefresh();
+        });
     };
 
     const scheduleWorktreesRefresh = () => {
@@ -298,12 +306,9 @@ export function useHerdrSync() {
         return;
       }
       if (worktreeRefreshTimerRef.current) return;
-      const sinceLast = Date.now() - lastWorktreesRefreshAtRef.current;
-      const delay = Math.max(1500, WORKTREE_REFRESH_COOLDOWN_MS - sinceLast);
-      worktreeRefreshTimerRef.current = setTimeout(() => {
-        worktreeRefreshTimerRef.current = null;
-        refreshWorktreesAndMeta(false);
-      }, delay);
+      const cooldownMs = computePostScanCooldownMs(lastWorktreeScanDurationMsRef.current, WORKTREE_REFRESH_COOLDOWN_MS);
+      const delay = Math.max(1500, cooldownMs - (Date.now() - lastWorktreesRefreshAtRef.current));
+      worktreeRefreshTimerRef.current = setTimeout(() => { worktreeRefreshTimerRef.current = null; refreshWorktreesAndMeta(false); }, delay);
     };
     scheduleWorktreesRefreshRef.current = scheduleWorktreesRefresh;
     refreshWorktreesAndMetaRef.current = refreshWorktreesAndMeta;
@@ -429,15 +434,19 @@ export function useHerdrSync() {
           }
         });
 
+        const bootScanStart = performance.now();
         const [wts, templates] = await Promise.all([
           listAllWorktrees().catch(() => ({})),
           listTemplates().catch(() => []),
         ]);
+        const bootScanMs = Math.max(0, performance.now() - bootScanStart);
+        lastWorktreeScanDurationMsRef.current = bootScanMs;
+        recordWorktreeScanDuration(bootScanMs);
         if (!active) return;
         const filteredWts = filterRecentlyRemovedWorktrees(wts);
         worktreesLoadedRef.current = true;
         lastWorktreesRefreshAtRef.current = Date.now();
-        lastWorktreesJsonRef.current = JSON.stringify(filteredWts);
+        lastWorktreesJsonRef.current = computeWorktreesMapSignature(filteredWts);
         useAppStore.getState().setWorktreesByProject(filteredWts);
         useAppStore.getState().setTemplates(templates);
       } catch (err) {
@@ -447,24 +456,25 @@ export function useHerdrSync() {
 
     void bootstrap();
 
-    // Periodic lightweight Git worktree + in-memory meta refresh (45s) in Rust background worker;
-    // skips Zustand state updates when nothing changed to avoid unnecessary re-renders.
-    const gitTimer = setInterval(() => {
-      if (
-        !active ||
-        document.hidden ||
-        isMainInBackgroundRef.current ||
-        worktreeRefreshInFlightRef.current
-      ) {
-        return;
-      }
-      refreshWorktreesAndMeta(false);
-    }, 45_000);
+    // Adaptive periodic Git worktree poll (45s normal -> 90s/120s under slow I/O).
+    let gitTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleNextGitPoll = () => {
+      if (!active) return;
+      const delayMs = computeNextPeriodicWorktreePollMs(lastWorktreeScanDurationMsRef.current);
+      gitTimer = setTimeout(() => {
+        gitTimer = null;
+        if (active && !document.hidden && !isMainInBackgroundRef.current && !worktreeRefreshInFlightRef.current) {
+          refreshWorktreesAndMeta(false);
+        }
+        scheduleNextGitPoll();
+      }, delayMs);
+    };
+    scheduleNextGitPoll();
 
     return () => {
       active = false;
       clearTimeout(splashFallbackTimer);
-      clearInterval(gitTimer);
+      if (gitTimer) clearTimeout(gitTimer);
       if (worktreeRefreshTimerRef.current) {
         clearTimeout(worktreeRefreshTimerRef.current);
         worktreeRefreshTimerRef.current = null;

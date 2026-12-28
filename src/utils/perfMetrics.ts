@@ -27,6 +27,10 @@ export interface PerfMetricsSnapshot {
   maxFrameMs: number;
   jsHeapUsedMb: number | null;
   jsHeapLimitMb: number | null;
+  lastWorktreeScanMs: number;
+  worktreeScanCount: number;
+  workerBackpressureCoalesced: number;
+  xtermImmediateEchoCount: number;
 }
 
 const MAX_SAMPLES = 30;
@@ -53,6 +57,11 @@ let inpLastMs = 0;
 let inpCount = 0;
 let longFrameCount = 0;
 let maxFrameMs = 0;
+
+let lastWorktreeScanMs = 0;
+let worktreeScanCount = 0;
+let workerBackpressureCoalesced = 0;
+let xtermImmediateEchoCount = 0;
 
 export function isPerfHudActive(): boolean {
   return active;
@@ -129,6 +138,22 @@ export function recordLongFrame(frameMs: number): void {
   }
 }
 
+export function recordWorktreeScanDuration(durationMs: number): void {
+  const clamped = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+  lastWorktreeScanMs = Math.round(clamped);
+  worktreeScanCount += 1;
+}
+
+export function recordWorkerBackpressureCoalesced(): void {
+  if (!active) return;
+  workerBackpressureCoalesced += 1;
+}
+
+export function recordXtermImmediateEcho(): void {
+  if (!active) return;
+  xtermImmediateEchoCount += 1;
+}
+
 function avg(arr: number[]): number {
   if (arr.length === 0) return 0;
   let sum = 0;
@@ -185,6 +210,10 @@ export function getPerfMetricsSnapshot(nowMs = Date.now()): PerfMetricsSnapshot 
     maxFrameMs,
     jsHeapUsedMb,
     jsHeapLimitMb,
+    lastWorktreeScanMs,
+    worktreeScanCount,
+    workerBackpressureCoalesced,
+    xtermImmediateEchoCount,
   };
 }
 
@@ -203,4 +232,8 @@ export function resetPerfMetrics(): void {
   inpCount = 0;
   longFrameCount = 0;
   maxFrameMs = 0;
+  lastWorktreeScanMs = 0;
+  worktreeScanCount = 0;
+  workerBackpressureCoalesced = 0;
+  xtermImmediateEchoCount = 0;
 }

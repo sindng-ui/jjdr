@@ -6,7 +6,9 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, State};
 use tokio::task::JoinSet;
 
-use crate::commands::terminals::{call_terminal_run_safe, normalize_agent_argv};
+use crate::commands::terminals::{
+    call_terminal_run_safe, normalize_agent_argv_with_codex_mode,
+};
 use crate::git::bootstrap::{run_bootstrap, BootstrapResult};
 use crate::git::worktree::{
     attach_worktree_branch as attach_branch_impl, create_worktree, get_worktree_diff,
@@ -261,7 +263,13 @@ pub async fn create_worktree_and_launch(
     if let Some(raw_argv) = input.launch_argv.filter(|a| !a.is_empty()) {
         emit_create_progress(&app, req_id, &proj.id, "launching_ai");
         let autonomous = input.autonomous.unwrap_or(true);
-        let argv = normalize_agent_argv(raw_argv, effective_initial_prompt, autonomous);
+        let codex_yolo_mode = state.store.get_settings().await.codex_yolo_mode;
+        let argv = normalize_agent_argv_with_codex_mode(
+            raw_argv,
+            effective_initial_prompt,
+            autonomous,
+            &codex_yolo_mode,
+        );
 
         let agent_name = argv[0].clone();
         let raw_name = input

@@ -5,7 +5,10 @@ import {
   recordApplyBatch,
   recordLongFrame,
   recordShortcutInputToPaint,
+  recordWorkerBackpressureCoalesced,
   recordWorkerRoundTrip,
+  recordWorktreeScanDuration,
+  recordXtermImmediateEcho,
   resetPerfMetrics,
   setPerfHudActive,
 } from "./perfMetrics";
@@ -91,5 +94,34 @@ describe("perfMetrics", () => {
     expect(cleared.inpP95Ms).toBe(0);
     expect(cleared.longFrameCount).toBe(0);
     expect(cleared.maxFrameMs).toBe(0);
+  });
+
+  it("tracks worktree scan duration, worker backpressure coalescing, and immediate echo counts", () => {
+    // Worktree scan duration is scalar-recorded even when PerfHud is closed
+    recordWorktreeScanDuration(1420.7);
+    recordWorkerBackpressureCoalesced();
+    recordXtermImmediateEcho();
+
+    let snap = getPerfMetricsSnapshot();
+    expect(snap.lastWorktreeScanMs).toBe(1421);
+    expect(snap.worktreeScanCount).toBe(1);
+    expect(snap.workerBackpressureCoalesced).toBe(0);
+    expect(snap.xtermImmediateEchoCount).toBe(0);
+
+    setPerfHudActive(true);
+    recordWorkerBackpressureCoalesced();
+    recordWorkerBackpressureCoalesced();
+    recordXtermImmediateEcho();
+
+    snap = getPerfMetricsSnapshot();
+    expect(snap.workerBackpressureCoalesced).toBe(2);
+    expect(snap.xtermImmediateEchoCount).toBe(1);
+
+    resetPerfMetrics();
+    const afterReset = getPerfMetricsSnapshot();
+    expect(afterReset.lastWorktreeScanMs).toBe(0);
+    expect(afterReset.worktreeScanCount).toBe(0);
+    expect(afterReset.workerBackpressureCoalesced).toBe(0);
+    expect(afterReset.xtermImmediateEchoCount).toBe(0);
   });
 });

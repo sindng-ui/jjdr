@@ -3,6 +3,7 @@ import { Compass } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
+import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import { resolveFlowChipSummary } from "../../utils/flowMachine";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
 
@@ -14,10 +15,14 @@ interface FlowStageChipProps {
   sessionAddress?: string | null;
   isAiRunning?: boolean;
   showFullLabel?: boolean;
+  omitPrPrefix?: boolean;
   returnToZenInbox?: boolean;
 }
 
-const TONE_STYLE: Record<"action" | "ready" | "run" | "muted", React.CSSProperties> = {
+const TONE_STYLE: Record<
+  "action" | "ready" | "run" | "warn" | "muted",
+  React.CSSProperties
+> = {
   action: {
     background: "var(--action-soft)",
     border: "1px solid var(--action-border)",
@@ -32,6 +37,11 @@ const TONE_STYLE: Record<"action" | "ready" | "run" | "muted", React.CSSProperti
     background: "var(--accent-soft)",
     border: "1px solid var(--accent-border)",
     color: "var(--accent)",
+  },
+  warn: {
+    background: "var(--warn-soft)",
+    border: "1px solid var(--warn-border)",
+    color: "var(--warn-fg)",
   },
   muted: {
     background: "var(--pill-bg)",
@@ -52,19 +62,23 @@ export const FlowStageChip = React.memo(function FlowStageChip({
   sessionAddress = null,
   isAiRunning,
   showFullLabel = false,
+  omitPrPrefix = false,
   returnToZenInbox = false,
 }: FlowStageChipProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
-  const termRunning = useAppStore((s) => {
-    if (isAiRunning !== undefined || !sessionAddress) return false;
-    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
-    return st === "working" || st === "running";
+  const livenessMask = useAppStore((s) => {
+    if (!flow) return 0 as const;
+    return selectWorktreeAiLivenessMask(s.terminals, sessionAddress, normWt);
   });
   if (!flow) return null;
 
+  const effectiveAiRunning = isAiRunning ?? livenessMask === 2;
+  const hasLiveAiSession = livenessMask >= 1;
   const summary = resolveFlowChipSummary(flow, {
-    isAiRunning: isAiRunning ?? termRunning,
+    isAiRunning: effectiveAiRunning,
+    hasLiveAiSession,
+    omitPrPrefix,
   });
   const style = TONE_STYLE[summary.tone] ?? TONE_STYLE.muted;
 

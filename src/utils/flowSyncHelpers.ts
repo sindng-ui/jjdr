@@ -102,12 +102,20 @@ export function shouldCheckFlowStageDoc(input: {
   }
 
   const finishedRunning =
-    ((prevBucket === "running" || prevBucket === "needs_you") &&
-      (curBucket === "ready" || curBucket === "idle")) ||
-    (prevBucket !== undefined && prevBucket !== "ready" && curBucket === "ready") ||
-    (prevBucket === undefined &&
-      !desc.capabilities.requiresLiveAiForCompletion &&
-      curBucket === "ready");
+    desc.kind === "action_gate"
+      ? (prevBucket === "running" &&
+          (curBucket === "ready" || curBucket === "idle")) ||
+        (prevBucket !== undefined &&
+          prevBucket !== "ready" &&
+          curBucket === "ready")
+      : ((prevBucket === "running" || prevBucket === "needs_you") &&
+          (curBucket === "ready" || curBucket === "idle")) ||
+        (prevBucket !== undefined &&
+          prevBucket !== "ready" &&
+          curBucket === "ready") ||
+        (prevBucket === undefined &&
+          !desc.capabilities.requiresLiveAiForCompletion &&
+          curBucket === "ready");
 
   return finishedRunning;
 }
@@ -148,6 +156,44 @@ export function shouldClearStaleWaitingForAnswer(
   curBucket: string
 ): boolean {
   return Boolean(flow.waiting_for_answer && curBucket === "running");
+}
+
+/**
+ * Returns true when an actively running AI session should heal stale Flow stage state:
+ * - clears stale `waiting_for_answer`
+ * - auto-reverts stale ActionGate `awaiting_approval` back to `active`
+ */
+export function shouldSyncRunningFlowStage(
+  flow: Pick<
+    FlowState,
+    "waiting_for_answer" | "current_stage" | "stages" | "custom_stages" | "pr_number"
+  > | null | undefined,
+  curBucket: string
+): boolean {
+  if (!flow || curBucket !== "running") return false;
+  if (flow.waiting_for_answer) return true;
+  const desc = getFlowStageDescriptor(flow.current_stage, flow);
+  return (
+    desc.kind === "action_gate" &&
+    flow.stages?.[flow.current_stage]?.status === "awaiting_approval"
+  );
+}
+
+/**
+ * Confirmation grace delay before flipping an ActionGate stage (e.g. `build`)
+ * to `awaiting_approval` after a `running -> ready|idle` edge, preventing brief
+ * boot or tool-use flickers from falsely marking implementation complete.
+ */
+export function computeActionGateConfirmDelayMs(
+  curBucket: string,
+  startedMs: number,
+  nowMs: number
+): number {
+  const elapsed = Math.max(0, nowMs - startedMs);
+  if (curBucket === "ready" && elapsed >= 2500) {
+    return 250;
+  }
+  return Math.max(1200, 2500 - elapsed);
 }
 
 export interface PendingFlowReviewEventSpec {

@@ -15,10 +15,12 @@ import { AppModeSettingsSection } from "./AppModeSettingsSection";
 import { SymbolIndexSettingsSection } from "./SymbolIndexSettingsSection";
 import { PerformanceSettingsSection } from "./PerformanceSettingsSection";
 import { SessionMaintenanceSection } from "./SessionMaintenanceSection";
+import { normalizeCodexYoloMode } from "../../../utils/agents";
 import type {
   AppSettings,
   AutoApproveScope,
   BgOverlayPosition,
+  CodexYoloMode,
   PromptPreset,
 } from "../../../types/domain";
 
@@ -537,6 +539,100 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
                 disabled={scopeBusy}
                 onClick={() => void handleSelectAutoApproveScope(opt.id)}
                 className="text-left rounded-2xl p-3 transition-colors cursor-pointer disabled:opacity-60"
+                style={{
+                  background: active ? "var(--accent-soft)" : "var(--input-bg)",
+                  border: `1px solid ${
+                    active ? "var(--accent)" : "var(--input-border)"
+                  }`,
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span
+                    className="text-xs font-bold"
+                    style={{
+                      color: active ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    {opt.title}
+                  </span>
+                  {active && (
+                    <Check
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  )}
+                </div>
+                <p
+                  className="text-[11px] leading-snug"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {opt.desc}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Codex Autonomous (YOLO) Execution Mode */}
+      <div
+        className="space-y-2.5 pt-3 border-t"
+        style={{ borderColor: "var(--pill-border)" }}
+      >
+        <div className="flex items-center gap-1.5">
+          <ShieldCheck
+            className="w-3.5 h-3.5"
+            style={{ color: "var(--accent)" }}
+          />
+          <span
+            className="font-bold text-xs"
+            style={{ color: "var(--text-primary)" }}
+          >
+            Codex 자율 실행 모드 (YOLO)
+          </span>
+        </div>
+        <p
+          className="text-[11px] leading-relaxed"
+          style={{ color: "var(--text-muted)" }}
+        >
+          Codex CLI 실행 시 적용할 자율 승인 플래그를 선택합니다. 회사 조직 정책이
+          danger-full-access를 차단해 파일 수정마다 Yes/No를 묻는다면 워크스페이스 쓰기
+          모드로 전환하세요. (변경 후 하단 Save Settings를 눌러 저장하세요)
+        </p>
+        <div
+          role="radiogroup"
+          aria-label="Codex 자율 실행 모드 (YOLO)"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+        >
+          {(
+            [
+              {
+                id: "bypass" as CodexYoloMode,
+                title: "완전 우회 (Bypass · 기본값)",
+                desc: "--dangerously-bypass-approvals-and-sandbox를 사용합니다. 개인·일반 환경에서 모든 승인 및 샌드박스를 우회합니다.",
+              },
+              {
+                id: "workspace_write" as CodexYoloMode,
+                title: "워크스페이스 쓰기 (회사 정책 호환)",
+                desc: "--sandbox workspace-write --ask-for-approval never를 사용합니다. 회사 Managed Policy가 bypass를 막을 때 권장합니다.",
+              },
+            ] as const
+          ).map((opt) => {
+            const active =
+              normalizeCodexYoloMode(draft.codex_yolo_mode) === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() =>
+                  onChangeDraft((prev) => ({
+                    ...prev,
+                    codex_yolo_mode: opt.id,
+                  }))
+                }
+                className="text-left rounded-2xl p-3 transition-colors cursor-pointer"
                 style={{
                   background: active ? "var(--accent-soft)" : "var(--input-bg)",
                   border: `1px solid ${

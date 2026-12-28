@@ -3,6 +3,7 @@ import { Check, Compass, FileText, SkipForward } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
+import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import {
   getFlowStageRecord,
   resolveFlowChipSummary,
@@ -34,14 +35,18 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
 }: FlowGlanceStripProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
-  const isAiRunning = useAppStore((s) => {
-    if (!sessionAddress) return false;
-    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
-    return st === "working" || st === "running";
+  const livenessMask = useAppStore((s) => {
+    if (!flow) return 0 as const;
+    return selectWorktreeAiLivenessMask(s.terminals, sessionAddress, normWt);
   });
   if (!flow) return null;
 
-  const summary = resolveFlowChipSummary(flow, { isAiRunning });
+  const isAiRunning = livenessMask === 2;
+  const hasLiveAiSession = livenessMask >= 1;
+  const summary = resolveFlowChipSummary(flow, {
+    isAiRunning,
+    hasLiveAiSession,
+  });
 
   return (
     <div
@@ -62,6 +67,8 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
             style={{
               color: summary.needsApproval
                 ? "var(--action-fg)"
+                : summary.tone === "warn"
+                ? "var(--warn-fg)"
                 : "var(--accent)",
             }}
           />
@@ -100,7 +107,8 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
           const isCurrent = flow.current_stage === stage;
           const isDone = rec.status === "done";
           const isSkipped = rec.status === "skipped";
-          const isAwait = rec.status === "awaiting_approval";
+          const isAwait =
+            rec.status === "awaiting_approval" && !(isCurrent && isAiRunning);
           return (
             <button
               key={stage}

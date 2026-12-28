@@ -7,13 +7,12 @@ import { formatCompactElapsed, formatElapsed } from "../../utils/format";
 import { formatCodeReviewAgeLabel } from "../../utils/flowCleanupSummary";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
 import { openExternalUrl } from "../../services/tauriBridge";
-import { extractLiveActivityDetail } from "../../utils/liveDigest";
 import { computeRunningProgressVisual } from "../../utils/zenQueue";
 import {
   getWorktreeReviewTonePalette,
   resolveWorktreeOutgoingReviewStatus,
 } from "../../utils/worktreeReviewStatus";
-import { LiveDigestLine } from "../shared/LiveDigestLine";
+import { ZenSessionLiveDigest } from "../shared/ZenSessionLiveDigest";
 import { FlowPipelineMiniDots } from "./FlowPipelineMiniDots";
 import { ZenOutgoingPrPopover } from "./ZenOutgoingPrPopover";
 
@@ -33,7 +32,7 @@ interface ZenChillClassicFlowRowProps {
 }
 
 const STAGE_TONE_STYLE: Record<
-  "action" | "ready" | "run" | "muted",
+  "action" | "ready" | "run" | "warn" | "muted",
   React.CSSProperties
 > = {
   action: {
@@ -50,6 +49,11 @@ const STAGE_TONE_STYLE: Record<
     background: "var(--accent-soft)",
     border: "1px solid var(--accent-border)",
     color: "var(--accent)",
+  },
+  warn: {
+    background: "var(--warn-soft)",
+    border: "1px solid var(--warn-border)",
+    color: "var(--warn-fg)",
   },
   muted: {
     background: "var(--pill-bg)",
@@ -160,24 +164,6 @@ export const ZenChillClassicFlowRow = React.memo(
       ? Math.max(0, Math.min(1, progressVis.percent / 100))
       : 0;
 
-    const fallbackActivity =
-      running && running.liveDigest === undefined
-        ? extractLiveActivityDetail(
-            running.previewLines,
-            running.terminal.status?.msg
-          )
-        : null;
-    const digest = running
-      ? running.liveDigest !== undefined
-        ? running.liveDigest
-        : fallbackActivity?.digest ?? null
-      : null;
-    const digestStage = running
-      ? running.liveDigest !== undefined
-        ? running.liveDigestStage ?? null
-        : fallbackActivity?.stage ?? null
-      : null;
-
     const stage5StartedMs =
       item.flow.current_stage === "code_review"
         ? item.flow.stages?.code_review?.started_ms ?? null
@@ -206,8 +192,9 @@ export const ZenChillClassicFlowRow = React.memo(
       STAGE_TONE_STYLE[item.chipSummary.tone] ?? STAGE_TONE_STYLE.muted;
 
     const tooltip = [
-      `${item.projectName} · ${item.title}`,
-      item.branch !== item.title ? item.branch : null,
+      `${item.projectName} · ${item.worktreeName}`,
+      item.branch !== item.worktreeName ? item.branch : null,
+      item.goalPreview,
       item.chipSummary.label,
       item.actionHint,
       "클릭하여 Alt+W Flow 열기",
@@ -316,8 +303,23 @@ export const ZenChillClassicFlowRow = React.memo(
                 </span>
               )}
 
-              <span className="text-[13px] font-semibold truncate zen-chill-pr-title">
-                {item.title}
+              <span className="flex items-center gap-1.5 min-w-0 overflow-hidden">
+                <span
+                  className={`text-[13px] font-semibold truncate zen-chill-pr-title ${
+                    item.goalPreview ? "shrink-0 max-w-[65%]" : "min-w-0"
+                  }`}
+                >
+                  {item.worktreeName}
+                </span>
+
+                {item.goalPreview && (
+                  <span
+                    className="min-w-0 truncate text-[11.5px] font-normal"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {item.goalPreview}
+                  </span>
+                )}
               </span>
 
               <span
@@ -548,9 +550,13 @@ export const ZenChillClassicFlowRow = React.memo(
                 <span className="shrink-0">
                   {item.projectName} · {running.agentLabel} ·
                 </span>
-                <LiveDigestLine
-                  digest={digest}
-                  stage={digestStage}
+                <ZenSessionLiveDigest
+                  address={running.address}
+                  bucket="running"
+                  initialDigest={running.liveDigest}
+                  initialStage={running.liveDigestStage}
+                  fallbackPreviewLines={running.previewLines}
+                  statusMsg={running.terminal.status?.msg}
                   fallbackText="Working..."
                   className="min-w-0 flex-1"
                 />

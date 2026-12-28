@@ -1,3 +1,7 @@
+import type { CodexYoloMode } from "../types/domain";
+
+export type { CodexYoloMode };
+
 export interface AgentOption {
   id: string;
   label: string;
@@ -82,7 +86,26 @@ export const RESUME_AGENT_OPTIONS: AgentOption[] = [
   },
 ];
 
-export function formatEffectiveCommand(cmd: string, autonomous: boolean): string {
+export function normalizeCodexYoloMode(
+  raw: string | null | undefined
+): CodexYoloMode {
+  return raw === "workspace_write" ? "workspace_write" : "bypass";
+}
+
+export function parseAgentArgv(
+  raw: string | null | undefined,
+  fallback = "claude"
+): string[] {
+  const tokens = (raw ?? "").trim().split(/\s+/).filter(Boolean);
+  if (tokens.length > 0) return tokens;
+  return fallback.trim().split(/\s+/).filter(Boolean);
+}
+
+export function formatEffectiveCommand(
+  cmd: string,
+  autonomous: boolean,
+  codexYoloMode: CodexYoloMode = "bypass"
+): string {
   const parts = cmd.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "";
   const bin = parts[0].toLowerCase();
@@ -110,12 +133,34 @@ export function formatEffectiveCommand(cmd: string, autonomous: boolean): string
       }
     } else if (bin === "gemini" && !out.includes("-y") && !out.includes("--yolo")) {
       out.push("-y");
-    } else if (
-      bin === "codex" &&
-      !out.includes("--dangerously-bypass-approvals-and-sandbox") &&
-      !out.includes("--yolo")
-    ) {
-      out.push("--dangerously-bypass-approvals-and-sandbox");
+    } else if (bin === "codex") {
+      const hasBypass =
+        out.includes("--dangerously-bypass-approvals-and-sandbox") ||
+        out.includes("--yolo");
+      if (codexYoloMode === "workspace_write") {
+        if (!hasBypass) {
+          const hasSandbox = out.some(
+            (arg) =>
+              arg === "--sandbox" ||
+              arg === "-s" ||
+              arg.startsWith("--sandbox=")
+          );
+          if (!hasSandbox) {
+            out.push("--sandbox", "workspace-write");
+          }
+          const hasApproval = out.some(
+            (arg) =>
+              arg === "--ask-for-approval" ||
+              arg === "-a" ||
+              arg.startsWith("--ask-for-approval=")
+          );
+          if (!hasApproval) {
+            out.push("--ask-for-approval", "never");
+          }
+        }
+      } else if (!hasBypass) {
+        out.push("--dangerously-bypass-approvals-and-sandbox");
+      }
     }
   }
   return out.join(" ");

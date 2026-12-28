@@ -37,6 +37,7 @@ import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
 import { readStoredDispatchViewMode, writeStoredDispatchViewMode, type ZenDispatchViewMode } from "../../utils/zenDispatchCosmos";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
 import { extractLiveActivityDigest } from "../../utils/liveDigest";
+import { selectStructuralBucket } from "../../utils/zenBucketSelectors";
 import {
   assignDistinctWorkerPersonas,
   getWorkerPersona,
@@ -140,8 +141,12 @@ function computeRunningWorktreeSig(
 export const ZenModeView = React.memo(function ZenModeView() {
   const zenModeTab = useUiStore((s) => s.zenModeTab);
   const dismissedStamps = useUiStore((s) => s.zenDismissedStamps);
-  const needsYouSessions = useAppStore((s) => s.computed.byBucket.needs_you);
-  const readySessions = useAppStore((s) => s.computed.byBucket.ready);
+  const needsYouSessions = useAppStore((s) =>
+    selectStructuralBucket(s, "needs_you")
+  );
+  const readySessions = useAppStore((s) =>
+    selectStructuralBucket(s, "ready")
+  );
 
   // Filter out cards the user explicitly stamped "결재 완료" at the exact same turn/status_ms
   const visibleNeedsYou = useMemo(
@@ -168,7 +173,9 @@ export const ZenModeView = React.memo(function ZenModeView() {
     visibleReady.length === 0;
 
   const runningSessions = useAppStore((s) =>
-    needsRunningList ? s.computed.byBucket.running : EMPTY_RUNNING_SESSIONS
+    needsRunningList
+      ? selectStructuralBucket(s, "running")
+      : EMPTY_RUNNING_SESSIONS
   );
   const idleCount = useAppStore((s) => s.computed.byBucket.idle.length);
   const dispatchLanesSig = useAppStore((s) =>
@@ -287,27 +294,29 @@ export const ZenModeView = React.memo(function ZenModeView() {
 
   const logClearedSession = useCallback((s: EnrichedSession | null) => {
     if (!s) return;
-    const meta =
-      useAppStore.getState().worktreeMeta[normalizePath(s.worktreePath)];
+    const appState = useAppStore.getState();
+    const fresh =
+      appState.computed.allSessions.find((x) => x.address === s.address) ?? s;
+    const meta = appState.worktreeMeta[normalizePath(fresh.worktreePath)];
     recordZenRecapEvent({
       kind: "cleared",
-      cardKey: cardKeyForSession(s),
-      worktreePath: s.worktreePath,
-      projectId: s.projectId,
-      projectName: s.projectName,
-      projectColor: s.projectColor,
-      branch: s.branch,
+      cardKey: cardKeyForSession(fresh),
+      worktreePath: fresh.worktreePath,
+      projectId: fresh.projectId,
+      projectName: fresh.projectName,
+      projectColor: fresh.projectColor,
+      branch: fresh.branch,
       displayName: meta?.display_name ?? undefined,
       note: meta?.note ?? undefined,
-      addedLines: s.worktree?.added_lines,
-      deletedLines: s.worktree?.deleted_lines,
-      isMerged: s.worktree?.is_merged,
+      addedLines: fresh.worktree?.added_lines,
+      deletedLines: fresh.worktree?.deleted_lines,
+      isMerged: fresh.worktree?.is_merged,
       summary:
-        (s.liveDigest !== undefined
-          ? s.liveDigest
+        (fresh.liveDigest !== undefined
+          ? fresh.liveDigest
           : extractLiveActivityDigest(
-              s.previewLines,
-              s.terminal.status?.msg
+              fresh.previewLines,
+              fresh.terminal.status?.msg
             )) || "",
     });
   }, []);

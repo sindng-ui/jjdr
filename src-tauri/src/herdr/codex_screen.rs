@@ -79,11 +79,34 @@ pub fn analyze_codex_screen_clean(clean: &str) -> Option<CodexScreenAnalysis> {
         .find(|(_, l)| is_codex_idle_composer_line(l))
         .map(|(i, _)| i);
 
+    let has_trust_or_permission_context = tail_lower.iter().any(|l| {
+        l.contains("trust")
+            || l.contains("permission")
+            || l.contains("approve")
+            || l.contains("sandbox")
+            || l.contains("do you want to")
+            || l.contains("would you like to")
+    });
+    let has_interactive_menu_cue = tail_lower.iter().any(|l| {
+        l.contains("› ")
+            || l.contains("> ")
+            || l.contains("1.")
+            || l.contains("esc to cancel")
+            || l.contains("enter to confirm")
+    });
+
     let is_approval_line = |l: &str| -> bool {
         l.contains("would you like to run")
             || l.contains("would you like to make the following edits")
+            || l.contains("do you want to make this edit")
+            || l.contains("would you like to apply")
+            || l.contains("approve this edit")
             || l.contains("allow command")
             || l.contains("yes, proceed")
+            || l.contains("yes, allow")
+            || (l.contains("yes, continue")
+                && has_trust_or_permission_context
+                && has_interactive_menu_cue)
             || l.contains("approve once")
             || l.contains("approve and don't ask again")
             || l.contains("do you trust the contents of this directory")
@@ -375,5 +398,31 @@ mod tests {
         let keep: std::collections::HashSet<String> = ["live".to_string()].into_iter().collect();
         st.retain_addresses(&keep);
         assert!(st.suppress_until_ms.contains_key("live"));
+    }
+
+    #[test]
+    fn detects_codex_file_edit_and_trust_approval_prompts() {
+        let edit_screen = "Proposed patch to src/app.rs\nDo you want to make this edit?\n› 1. Yes, allow\n  2. No, cancel (esc)";
+        let res = analyze_codex_screen(edit_screen).expect("should detect edit approval");
+        assert_eq!(res.status.state, "blocked");
+        assert_eq!(res.status.kind.as_deref(), Some("permission"));
+
+        let trust_screen = "Trust this directory?\n› 1. Yes, continue\n  2. No, exit";
+        let trust_res = analyze_codex_screen(trust_screen).expect("should detect trust prompt");
+        assert_eq!(trust_res.status.state, "blocked");
+        assert_eq!(trust_res.status.kind.as_deref(), Some("permission"));
+    }
+
+    #[test]
+    fn ignores_yes_continue_in_normal_chat_or_above_idle_composer() {
+        let normal_chat = "User: Yes, continue with the refactor please.\nWorking on tests...";
+        assert!(analyze_codex_screen(normal_chat).is_none());
+
+        let prose_with_edit_and_dir =
+            "I will edit src/main.rs in this directory.\nYes, continue implementing the helper.";
+        assert!(analyze_codex_screen(prose_with_edit_and_dir).is_none());
+
+        let stale_trust = "Trust this directory?\n› 1. Yes, continue\n› Ask Codex anything\n? for shortcuts";
+        assert!(analyze_codex_screen(stale_trust).is_none());
     }
 }

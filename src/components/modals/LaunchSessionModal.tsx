@@ -51,6 +51,9 @@ export const LaunchSessionModal = React.memo(function LaunchSessionModal() {
       : 0
   );
   const templates = useAppStore((s) => s.templates);
+  const codexYoloMode = useAppStore(
+    (s) => s.settings.codex_yolo_mode ?? "bypass"
+  );
 
   const [sessionKind, setSessionKind] = useState<SessionKind>("ai");
   const [selectedShellId, setSelectedShellId] = useState<string>("powershell");
@@ -356,7 +359,7 @@ export const LaunchSessionModal = React.memo(function LaunchSessionModal() {
                     className="mt-0.5 text-[10px] font-mono-code truncate"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    $ {formatEffectiveCommand(cmdText, autonomous)}
+                    $ {formatEffectiveCommand(cmdText, autonomous, codexYoloMode)}
                   </div>
                 </div>
                 <button

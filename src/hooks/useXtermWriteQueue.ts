@@ -2,8 +2,20 @@ import { useCallback, useRef } from "react";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import { ackTerminalBytes } from "../services/tauriBridge";
 import { concatBytes } from "../utils/xtermHelpers";
+import { recordXtermImmediateEcho } from "../utils/perfMetrics";
+import {
+  LEADING_EDGE_IDLE_MS,
+  LEADING_EDGE_MAX_BYTES,
+  shouldFlushLeadingEdgeWrite,
+} from "../utils/xtermRecovery";
 import type { XtermRevealGate } from "../utils/xtermRevealGate";
 import { MAX_XTERM_WRITE_QUEUE_BYTES } from "../utils/xtermStageSwitch";
+
+export {
+  LEADING_EDGE_IDLE_MS,
+  LEADING_EDGE_MAX_BYTES,
+  shouldFlushLeadingEdgeWrite,
+};
 
 export interface UseXtermWriteQueueParams {
   termRef: React.RefObject<XTerm | null>;
@@ -31,6 +43,7 @@ export function useXtermWriteQueue({
   const writeQueueHeadRef = useRef(0);
   const writeQueueBytesRef = useRef(0);
   const hadOutputWhileHiddenRef = useRef(false);
+  const lastImmediateWriteMsRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAckRef = useRef<{ gen: number; bytes: number }>({
@@ -187,6 +200,7 @@ export function useXtermWriteQueue({
       }
       revealGateRef.current?.onBytesQueued(attachGenRef.current);
       const queue = writeQueueRef.current;
+      const wasEmpty = writeQueueHeadRef.current >= queue.length;
       queue.push(bytes);
       writeQueueBytesRef.current += bytes.byteLength;
       while (
@@ -205,7 +219,22 @@ export function useXtermWriteQueue({
         rafIdRef.current === null &&
         flushTimerRef.current === null
       ) {
-        if (document.hidden || bgPausedRef.current) {
+        const nowMs = performance.now();
+        if (
+          shouldFlushLeadingEdgeWrite({
+            hidden: document.hidden,
+            bgPaused: bgPausedRef.current,
+            inFlightWrites: inFlightWritesRef.current,
+            wasEmpty,
+            byteLength: bytes.byteLength,
+            nowMs,
+            lastImmediateWriteMs: lastImmediateWriteMsRef.current,
+          })
+        ) {
+          lastImmediateWriteMsRef.current = nowMs;
+          recordXtermImmediateEcho();
+          flushWriteQueue();
+        } else if (document.hidden || bgPausedRef.current) {
           flushTimerRef.current = setTimeout(flushWriteQueue, 300);
         } else {
           rafIdRef.current = requestAnimationFrame(flushWriteQueue);
@@ -221,6 +250,7 @@ export function useXtermWriteQueue({
     writeQueueHeadRef.current = 0;
     writeQueueBytesRef.current = 0;
     inFlightWritesRef.current = 0;
+    lastImmediateWriteMsRef.current = 0;
     pendingAckRef.current = { gen, bytes: 0 };
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);

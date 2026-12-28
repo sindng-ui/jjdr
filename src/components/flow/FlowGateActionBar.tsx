@@ -5,6 +5,7 @@ import {
   FlaskConical,
   MessageSquare,
   Pencil,
+  RefreshCw,
   Send,
   SkipForward,
 } from "lucide-react";
@@ -28,6 +29,7 @@ interface FlowGateActionBarProps {
   busy: boolean;
   isAiRunning?: boolean;
   waitingForStageDoc?: boolean;
+  isStaleRevisionDoc?: boolean;
   isViewingCurrentStage: boolean;
   canEditViewingDoc?: boolean;
   onRunPrimary: (choice: FlowSessionChoice, isDraftPr: boolean) => void;
@@ -37,6 +39,7 @@ interface FlowGateActionBarProps {
   onSubmitFeedback: (feedback: string) => void;
   onStartEditDoc: () => void;
   onRunLocalVerify: () => void;
+  onManualDocCheck?: () => void;
   onReturnToCurrentStage: () => void;
   onReturnToWorking?: () => void;
 }
@@ -52,6 +55,7 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
   busy,
   isAiRunning = false,
   waitingForStageDoc = false,
+  isStaleRevisionDoc = false,
   isViewingCurrentStage,
   canEditViewingDoc,
   onRunPrimary,
@@ -61,6 +65,7 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
   onSubmitFeedback,
   onStartEditDoc,
   onRunLocalVerify,
+  onManualDocCheck,
   onReturnToCurrentStage,
   onReturnToWorking,
 }: FlowGateActionBarProps) {
@@ -248,18 +253,48 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
       className="shrink-0 relative mx-3.5 mt-3 mb-1 px-4 py-3.5 rounded-2xl flex flex-col gap-2.5"
       style={{
         background: "var(--card-bg)",
-        border: "1px solid var(--accent-border)",
+        border: `1px solid ${
+          isStaleRevisionDoc ? "var(--warn-border)" : "var(--accent-border)"
+        }`,
       }}
     >
       {/* Prominent contextual decision headline */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span
-          className="text-[13px] font-extrabold tracking-tight"
-          style={{ color: "var(--text-primary)" }}
-        >
-          {stageDesc.topBannerHeadline}
-        </span>
+        {isStaleRevisionDoc ? (
+          <span
+            className="inline-flex items-center gap-1.5 text-[13px] font-extrabold tracking-tight"
+            style={{ color: "var(--warn-fg)" }}
+          >
+            <span
+              className="inline-block w-2 h-2 rounded-full shrink-0"
+              style={{ background: "var(--warn-fg)" }}
+            />
+            <span>
+              수정 반영 대기 중 — 이전 {stageDesc.docLabel ?? "문서"} 표시 중
+            </span>
+          </span>
+        ) : (
+          <span
+            className="text-[13px] font-extrabold tracking-tight"
+            style={{ color: "var(--text-primary)" }}
+          >
+            {stageDesc.topBannerHeadline}
+          </span>
+        )}
         <div className="flex items-center gap-1.5">
+          {isStaleRevisionDoc && onManualDocCheck && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onManualDocCheck}
+              title="단계 문서가 갱신되었는지 다시 확인합니다"
+              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+              style={{ color: "var(--warn-fg)", borderColor: "var(--warn-border)" }}
+            >
+              <RefreshCw className="w-3 h-3 shrink-0" />
+              <span>문서 다시 확인</span>
+            </button>
+          )}
           {stageDesc.capabilities.supportsLocalVerify && model.isCiOnly && (
             <span
               className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"

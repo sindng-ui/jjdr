@@ -8,11 +8,16 @@ import type {
   DashboardWorkerResponse,
 } from "../workers/dashboardIncremental";
 import type { DashboardComputeInput } from "../workers/dashboardLogic";
-import { isPerfHudActive, recordWorkerRoundTrip } from "../utils/perfMetrics";
+import {
+  isPerfHudActive,
+  recordWorkerBackpressureCoalesced,
+  recordWorkerRoundTrip,
+} from "../utils/perfMetrics";
 
 const STRUCTURAL_THROTTLE_MS = 80;
 const BG_STRUCTURAL_THROTTLE_MS = 1_000;
 const PREVIEW_ONLY_THROTTLE_MS = 280;
+const WORKER_INFLIGHT_STALE_MS = 5_000;
 const MANUAL_ACK_SAVE_DEBOUNCE_MS = 250;
 const UI_STATE_SAVE_DEBOUNCE_MS = 2_000;
 
@@ -69,6 +74,11 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     let reqId = 0;
     let latestStructuralReqId = 0;
     let appliedStructuralReqId = 0;
+    let inFlightReqId: number | null = null;
+    let inFlightStartedAtMs = 0;
+    let pendingStructural = false;
+    let pendingPreview = false;
+    let disposed = false;
     let lastReqStartMs = 0;
     let lastSent: SentWorkerSnapshot | null = null;
     let lastStructuralDispatchMs = 0;
@@ -106,15 +116,47 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       return { changedPreviews, removedAddresses };
     };
 
+    const isWorkerBusy = () =>
+      inFlightReqId !== null &&
+      performance.now() - inFlightStartedAtMs < WORKER_INFLIGHT_STALE_MS;
+
+    const markWorkerDispatched = (id: number) => {
+      inFlightReqId = id;
+      inFlightStartedAtMs = performance.now();
+    };
+
+    const scheduleCoalescedFollowUp = () => {
+      if (disposed || (!pendingStructural && !pendingPreview)) return;
+      pendingStructural = false;
+      pendingPreview = false;
+      queueMicrotask(() => {
+        if (!disposed) {
+          evaluateDashboardSync();
+        }
+      });
+    };
+
+    worker.onerror = () => {
+      inFlightReqId = null;
+      scheduleCoalescedFollowUp();
+    };
+
     worker.onmessage = (e: MessageEvent<DashboardWorkerResponse>) => {
       const msg = e.data;
-      if (msg.kind === "noop") return;
+      if (inFlightReqId !== null && msg.id >= inFlightReqId) {
+        inFlightReqId = null;
+      }
+      if (msg.kind === "noop") {
+        scheduleCoalescedFollowUp();
+        return;
+      }
       if (msg.kind === "preview_delta" || msg.kind === "elapsed_delta") {
         // Ignore stale incremental deltas superseded by a newer structural request
         if (
           msg.id < latestStructuralReqId ||
           appliedStructuralReqId < latestStructuralReqId
         ) {
+          scheduleCoalescedFollowUp();
           return;
         }
         if (isPerfHudActive() && lastReqStartMs > 0) {
@@ -126,21 +168,31 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           useAppStore.getState().applyComputedElapsedDelta(msg.updates);
         }
         onComputedRef.current?.();
+        scheduleCoalescedFollowUp();
         return;
       }
 
       // Structural full/delta result: accept as long as no newer structural request exists
       // (so a 30s tick_elapsed never silently drops a structural recompute).
-      if (msg.id < latestStructuralReqId) return;
+      if (msg.id < latestStructuralReqId) {
+        scheduleCoalescedFollowUp();
+        return;
+      }
       appliedStructuralReqId = msg.id;
       if (isPerfHudActive() && lastReqStartMs > 0) {
         recordWorkerRoundTrip(msg.kind, performance.now() - lastReqStartMs);
       }
       useAppStore.getState().setComputed(msg.result);
       onComputedRef.current?.();
+      scheduleCoalescedFollowUp();
     };
 
     const dispatchFullOrDelta = (overrideSearchQuery?: string) => {
+      if (isWorkerBusy()) {
+        pendingStructural = true;
+        recordWorkerBackpressureCoalesced();
+        return;
+      }
       const app = useAppStore.getState();
       const ui = useUiStore.getState();
       const effectiveSearch = overrideSearchQuery ?? debouncedSearch;
@@ -186,6 +238,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
           selectedProjectId: ui.selectedProjectId,
         };
         const msg: DashboardWorkerMessage = { id, kind: "full", payload };
+        markWorkerDispatched(id);
         worker.postMessage(msg);
         return;
       }
@@ -250,10 +303,16 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         removedPreviewAddresses,
         nowMs,
       };
+      markWorkerDispatched(id);
       worker.postMessage(msg);
     };
 
     const dispatchPreviewsPatch = () => {
+      if (isWorkerBusy()) {
+        pendingPreview = true;
+        recordWorkerBackpressureCoalesced();
+        return;
+      }
       const prev = lastSent;
       if (!prev) {
         dispatchFullOrDelta(debouncedSearch);
@@ -278,6 +337,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       const nowMs = Date.now();
       lastPreviewDispatchMs = nowMs;
       const id = ++reqId;
+      if (isPerfHudActive()) lastReqStartMs = performance.now();
       const msg: DashboardWorkerMessage = {
         id,
         kind: "patch_previews",
@@ -285,6 +345,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         removedAddresses,
         nowMs,
       };
+      markWorkerDispatched(id);
       worker.postMessage(msg);
     };
 
@@ -590,7 +651,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
       if ((useAppStore.getState().settings.app_mode ?? "full") === "review_only") {
         return;
       }
-      if (appliedStructuralReqId < latestStructuralReqId) return;
+      if (appliedStructuralReqId < latestStructuralReqId || isWorkerBusy()) return;
       if (Object.keys(useAppStore.getState().terminals).length === 0) return;
       if (!lastSent) {
         dispatchFullOrDelta(debouncedSearch);
@@ -602,6 +663,7 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
         kind: "tick_elapsed",
         nowMs: Date.now(),
       };
+      markWorkerDispatched(id);
       worker.postMessage(msg);
     }, 30_000);
 
@@ -621,6 +683,10 @@ export function useDashboardWorkerSync(onComputedResult?: () => void) {
     window.addEventListener("beforeunload", onBeforeUnload);
 
     return () => {
+      disposed = true;
+      inFlightReqId = null;
+      pendingStructural = false;
+      pendingPreview = false;
       window.removeEventListener("beforeunload", onBeforeUnload);
       unsubApp();
       unsubUi();

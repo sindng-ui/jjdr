@@ -21,8 +21,8 @@ import { useFlowDispatchHandoff } from "../../hooks/useFlowDispatchHandoff";
 import { useFlowPaneActions } from "../../hooks/useFlowPaneActions";
 import { useFlowStageDocSync } from "../../hooks/useFlowStageDocSync";
 import { flowFindCandidateDocs } from "../../services/tauriFlowBridge";
-import { isPlainShellTerminal, normalizePath } from "../../workers/dashboardLogic";
-import type { TerminalInfo } from "../../types/domain";
+import { normalizePath } from "../../workers/dashboardLogic";
+import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import {
   FLOW_STAGE_NOTE_CREATING_PR,
   FLOW_STAGE_NOTE_DRAFTING_PR,
@@ -49,51 +49,6 @@ const MarkdownViewerModal = lazy(() =>
 const CodeViewerModal = lazy(() =>
   import("../modals/CodeViewerModal").then((m) => ({ default: m.CodeViewerModal }))
 );
-
-function terminalBelongsToWorktree(term: TerminalInfo, normWt: string): boolean {
-  if (!normWt) return false;
-  const labelWt = term.labels?.["jjdr.worktree"]
-    ? normalizePath(term.labels["jjdr.worktree"])
-    : "";
-  if (labelWt === normWt) return true;
-  const cwdWt = term.cwd ? normalizePath(term.cwd) : "";
-  return cwdWt === normWt;
-}
-
-/**
- * Single zero-allocation primitive liveness bitmask for a specific Flow worktree:
- * 0 = no live AI session, 1 = live idle AI session, 2 = live running AI session.
- * Strictly scopes `attached` fast-path to `normWt` so switching the right drawer
- * to another worktree never contaminates this Flow's running/interrupted state.
- */
-function selectWorktreeAiLivenessMask(
-  terminals: Record<string, TerminalInfo>,
-  attachedAddress: string | null,
-  normWt: string
-): 0 | 1 | 2 {
-  if (!normWt) return 0;
-  let mask: 0 | 1 | 2 = 0;
-  const attached = attachedAddress ? terminals[attachedAddress] : undefined;
-  if (
-    attached &&
-    attached.state === "live" &&
-    !isPlainShellTerminal(attached) &&
-    terminalBelongsToWorktree(attached, normWt)
-  ) {
-    const st = (attached.status?.state ?? "").toLowerCase();
-    if (st === "working" || st === "running") return 2;
-    mask = 1;
-  }
-  for (const addr in terminals) {
-    const term = terminals[addr];
-    if (!term || term.state !== "live" || isPlainShellTerminal(term)) continue;
-    if (!terminalBelongsToWorktree(term, normWt)) continue;
-    const st = (term.status?.state ?? "").toLowerCase();
-    if (st === "working" || st === "running") return 2;
-    mask = 1;
-  }
-  return mask;
-}
 
 function sameCandidateDocs(
   a: readonly FlowCandidateDoc[],
@@ -185,6 +140,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     return "waiting";
   });
 
+  const displayName = useAppStore(
+    (s) => s.worktreeMeta[normWt]?.display_name ?? null
+  );
   const [editingGoal, setEditingGoal] = useState(false);
   const [peekPlanDuringBuild, setPeekPlanDuringBuild] = useState(false);
   const [explicitDocPreview, setExplicitDocPreview] = useState(false);
@@ -559,6 +517,16 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
       ? getFlowStageDocFile("plan")
       : currentDocFilename;
 
+  const isStaleRevisionDoc = Boolean(
+    isViewingCurrentStage &&
+      !effectiveAiRunning &&
+      viewingDesc.kind === "doc_gate" &&
+      viewingStatus === "active" &&
+      viewingRec.started_ms &&
+      viewingDocUpdatedMs > 0 &&
+      viewingDocUpdatedMs < viewingRec.started_ms
+  );
+
   return (
     <div
       className="flex-1 min-h-0 flex flex-col rounded-[18px] overflow-hidden"
@@ -569,6 +537,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     >
       <FlowStepperHeader
         flow={flow}
+        worktreeName={displayName?.trim() || branch || flow.branch}
         viewingStage={viewingStage}
         canExportCurrentDoc={Boolean(currentDocFilename && hasMarkdownDoc)}
         returnToZenInbox={Boolean(activeWs?.returnToZenInbox)}
@@ -671,6 +640,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
               busy={busy}
               isAiRunning={effectiveAiRunning}
               waitingForStageDoc={false}
+              isStaleRevisionDoc={isStaleRevisionDoc}
               isViewingCurrentStage={isViewingCurrentStage}
               canEditViewingDoc={Boolean(currentDocFilename)}
               onRunPrimary={runPrimaryAction}
@@ -680,6 +650,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
               onSubmitFeedback={handleSubmitFeedback}
               onStartEditDoc={handleStartEditDoc}
               onRunLocalVerify={handleRunLocalVerify}
+              onManualDocCheck={handleManualDocCheck}
               onReturnToCurrentStage={handleReturnToCurrentStage}
               onReturnToWorking={
                 peekPlanDuringBuild || explicitDocPreview

@@ -4,6 +4,7 @@ pub mod custom;
 pub mod doc_recovery;
 pub mod machine;
 pub mod prompts;
+pub mod prompts_dispatch;
 pub mod registry;
 pub mod review_tracker;
 pub mod skills;

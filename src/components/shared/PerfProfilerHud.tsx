@@ -212,6 +212,20 @@ export const PerfProfilerHud = React.memo(function PerfProfilerHud() {
             {metrics.longFrameCount} (&gt;50ms · max {metrics.maxFrameMs}ms)
           </span>
         </div>
+        <div className="flex justify-between">
+          <span style={{ color: "var(--text-muted)" }}>Git Scan</span>
+          <span>
+            {metrics.lastWorktreeScanMs > 0
+              ? `${metrics.lastWorktreeScanMs}ms (#${metrics.worktreeScanCount})`
+              : "—"}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span style={{ color: "var(--text-muted)" }}>Echo / Backpr</span>
+          <span>
+            fast #{metrics.xtermImmediateEchoCount} · coal #{metrics.workerBackpressureCoalesced}
+          </span>
+        </div>
         {rustStats && (
           <div className="pt-1.5 mt-1.5 border-t border-white/10 space-y-1">
             <div className="flex justify-between">

@@ -148,7 +148,7 @@ fn classify_option_label(label: &str) -> OptionPolarity {
 
     let is_affirmative = matches!(
         first_word,
-        "yes" | "y" | "allow" | "approve" | "accept" | "confirm" | "ok" | "proceed" | "continue" | "run" | "trust" | "enable" | "load"
+        "yes" | "y" | "allow" | "approve" | "apply" | "accept" | "confirm" | "ok" | "proceed" | "continue" | "run" | "trust" | "enable" | "load"
     ) || low.starts_with("disable loop")
         || low.starts_with("승인")
         || low.starts_with("허용")
@@ -565,5 +565,22 @@ Confirm action?
 │ ○ 2. Disable loop detection for this session           │
 ╰────────────────────────────────────────────────────────╯";
         assert_eq!(resolve_approve_keys(screen), vec!["down", "enter"]);
+    }
+
+    #[test]
+    fn codex_file_edit_and_trust_menus_resolve_affirmative_option() {
+        let edit_screen = "\
+Do you want to make this edit?
+› 1. No, cancel (esc)
+  2. Apply edit
+";
+        assert_eq!(resolve_approve_keys(edit_screen), vec!["down", "enter"]);
+
+        let trust_screen = "\
+Do you trust the contents of this directory?
+› 1. Yes, continue
+  2. No, exit
+";
+        assert_eq!(resolve_approve_keys(trust_screen), vec!["enter"]);
     }
 }

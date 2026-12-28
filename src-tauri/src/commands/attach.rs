@@ -23,6 +23,8 @@ pub const ATTACH_HISTORY_LINES: u32 = DEFAULT_TERMINAL_ATTACH_HISTORY_LINES;
 const INITIAL_BURST_CHUNK_LIMIT: usize = 262_144;
 const STEADY_STREAM_CHUNK_LIMIT: usize = 16_384;
 const INITIAL_BURST_FLUSH_MS: u64 = 12;
+const LEADING_EDGE_MAX_BYTES: usize = 4_096;
+const LEADING_EDGE_IDLE_MS: u64 = 12;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TermClosedEvent {
@@ -178,6 +180,8 @@ pub async fn attach_terminal(
         let mut pending_credit: u32 = 0;
         let mut in_flight_bytes: u32 = 0;
         let started_at = tokio::time::Instant::now();
+        let mut last_sent_at =
+            tokio::time::Instant::now() - Duration::from_millis(LEADING_EDGE_IDLE_MS);
         let mut first_paint_done = false;
         let mut flush_deadline: Option<tokio::time::Instant> = None;
         let mut credit_deadline: Option<tokio::time::Instant> = None;
@@ -196,11 +200,16 @@ pub async fn attach_terminal(
                                 } else {
                                     INITIAL_BURST_CHUNK_LIMIT
                                 };
-                                if buf.len() >= chunk_limit {
+                                let leading_edge_echo = first_paint_done
+                                    && buf.len() <= LEADING_EDGE_MAX_BYTES
+                                    && last_sent_at.elapsed()
+                                        >= Duration::from_millis(LEADING_EDGE_IDLE_MS);
+                                if buf.len() >= chunk_limit || leading_edge_echo {
                                     if !send_binary_chunk(&on_data, &mut buf) {
                                         break;
                                     }
                                     first_paint_done = true;
+                                    last_sent_at = tokio::time::Instant::now();
                                 }
                                 if !buf.is_empty() {
                                     if flush_deadline.is_none() {
@@ -270,6 +279,7 @@ pub async fn attach_terminal(
                                 break;
                             }
                             first_paint_done = true;
+                            last_sent_at = tokio::time::Instant::now();
                         } else {
                             flush_deadline = Some(started_at + Duration::from_millis(INITIAL_BURST_FLUSH_MS));
                         }
@@ -398,20 +408,26 @@ pub async fn write_terminal_input(
         }
     }
 
+    // Decouple post-send status/overlay write locks from the keystroke IPC hot path
+    // so Enter/Esc/Ctrl+C resolves immediately even while hub snapshots hold write locks.
     if has_enter || has_ctrl_c || is_standalone_esc {
-        if let Some(addr) = state.attach.address_for_channel(channel).await {
-            state.hub.notify_codex_user_input(&addr).await;
-            if has_ctrl_c {
-                state.hub.notify_gemini_user_interrupted(&addr, false).await;
-            } else if is_standalone_esc {
-                state.hub.notify_gemini_user_interrupted(&addr, true).await;
-            } else if has_enter {
-                state.hub.notify_gemini_user_approved(&addr).await;
-                if submitted_non_empty_prompt {
-                    state.hub.notify_gemini_user_prompt_submitted(&addr).await;
+        let attach = state.attach.clone();
+        let hub = state.hub.clone();
+        tokio::spawn(async move {
+            if let Some(addr) = attach.address_for_channel(channel).await {
+                hub.notify_codex_user_input(&addr).await;
+                if has_ctrl_c {
+                    hub.notify_gemini_user_interrupted(&addr, false).await;
+                } else if is_standalone_esc {
+                    hub.notify_gemini_user_interrupted(&addr, true).await;
+                } else if has_enter {
+                    hub.notify_gemini_user_approved(&addr).await;
+                    if submitted_non_empty_prompt {
+                        hub.notify_gemini_user_prompt_submitted(&addr).await;
+                    }
                 }
             }
-        }
+        });
     }
     Ok(())
 }

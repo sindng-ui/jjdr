@@ -4,6 +4,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { isPlainShellTerminal, normalizePath } from "../../workers/dashboardLogic";
+import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import { resolveFlowChipSummary, resolveFlowGateActions } from "../../utils/flowMachine";
 import {
   dispatchFlowPromptToSession,
@@ -19,6 +20,7 @@ interface FlowZenGateBannerProps {
   worktreePath: string;
   branch: string;
   sessionAddress: string;
+  omitPrPrefix?: boolean;
 }
 
 /**
@@ -32,13 +34,13 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
   worktreePath,
   branch,
   sessionAddress,
+  omitPrPrefix = false,
 }: FlowZenGateBannerProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
-  const isAiRunning = useAppStore((s) => {
-    if (!sessionAddress) return false;
-    const st = (s.terminals[sessionAddress]?.status?.state ?? "").toLowerCase();
-    return st === "working" || st === "running";
+  const livenessMask = useAppStore((s) => {
+    if (!flow) return 0 as const;
+    return selectWorktreeAiLivenessMask(s.terminals, sessionAddress, normWt);
   });
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -53,10 +55,17 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
 
   if (!flow || !projectId) return null;
 
-  const summary = resolveFlowChipSummary(flow, { isAiRunning });
+  const isAiRunning = livenessMask === 2;
+  const hasLiveAiSession = livenessMask >= 1;
+  const summary = resolveFlowChipSummary(flow, {
+    isAiRunning,
+    hasLiveAiSession,
+    omitPrPrefix,
+  });
   const isBuildGate =
     flow.current_stage === "build" &&
-    flow.stages.build?.status === "awaiting_approval";
+    flow.stages.build?.status === "awaiting_approval" &&
+    !isAiRunning;
 
   const gatePreview = isBuildGate ? resolveFlowGateActions(flow) : null;
   const quickBuildTarget =
@@ -75,10 +84,13 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
     const quickPromptKind = useHotfixPrimary
       ? gate.primary?.promptKind ?? "pr_create"
       : gate.skip?.promptKind ?? "pr_create";
-    const termState = (
-      useAppStore.getState().terminals[sessionAddress]?.status?.state ?? ""
-    ).toLowerCase();
-    if (termState === "working" || termState === "running") {
+    if (
+      selectWorktreeAiLivenessMask(
+        useAppStore.getState().terminals,
+        sessionAddress,
+        normWt
+      ) === 2
+    ) {
       useUiStore
         .getState()
         .showToast("AI가 현재 작업 중입니다. 완료 후 진행해 주세요.", "info", 2400);
@@ -145,29 +157,45 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
     <div
       className="px-3.5 py-2.5 rounded-2xl flex items-center justify-between gap-2 flex-wrap"
       style={{
-        background: summary.needsApproval
-          ? "var(--accent-soft)"
-          : "var(--pill-bg)",
+        background:
+          summary.tone === "warn"
+            ? "var(--warn-soft)"
+            : summary.needsApproval
+            ? "var(--accent-soft)"
+            : "var(--pill-bg)",
         border: `1px solid ${
-          summary.needsApproval ? "var(--accent-border)" : "var(--pill-border)"
+          summary.tone === "warn"
+            ? "var(--warn-border)"
+            : summary.needsApproval
+            ? "var(--accent-border)"
+            : "var(--pill-border)"
         }`,
       }}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <Compass className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+        <Compass
+          className="w-3.5 h-3.5 shrink-0"
+          style={{
+            color: summary.tone === "warn" ? "var(--warn-fg)" : "var(--accent)",
+          }}
+        />
         <span
           className="text-[11px] font-extrabold shrink-0"
-          style={{ color: "var(--accent)" }}
+          style={{
+            color: summary.tone === "warn" ? "var(--warn-fg)" : "var(--accent)",
+          }}
         >
           Flow · {summary.label}
         </span>
-        <span
-          className="text-[11px] truncate"
-          style={{ color: "var(--text-secondary)" }}
-          title={flow.goal}
-        >
-          {flow.goal}
-        </span>
+        {flow.goal.trim().length > 0 && (
+          <span
+            className="text-[11px] truncate"
+            style={{ color: "var(--text-secondary)" }}
+            title={flow.goal}
+          >
+            {flow.goal}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">

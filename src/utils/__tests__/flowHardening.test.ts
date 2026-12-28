@@ -532,8 +532,10 @@ describe("Flow Development Mode hardening & regression suite", () => {
       /e\.key === "Enter" &&\s*ui\.viewMode === "zen" &&\s*!ui\.docTerminalSplitMode &&\s*!hasBlockingModalOpen\(ui\) &&\s*!inInput/
     );
     const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
+    const flowLiveness = readRepoFile("src/utils/flowLiveness.ts");
     const docSyncHook = readRepoFile("src/hooks/useFlowStageDocSync.ts");
-    expect(leftShell).toContain("terminalBelongsToWorktree(attached, normWt)");
+    expect(flowLiveness).toContain("terminalBelongsToWorktree(attached, normWt)");
+    expect(leftShell).toContain("selectWorktreeAiLivenessMask(s.terminals");
     expect(docSyncHook).toContain("invalidateFlowDocSync()");
 
     // 4. Static contracts: Ctrl+Shift+D / Ctrl+Shift+R always exit Alt+W and useFlowSync cleans up Flow workspace on docSplit exit
@@ -554,11 +556,20 @@ describe("Flow Development Mode hardening & regression suite", () => {
     const stepperHeader = readRepoFile("src/components/flow/FlowStepperHeader.tsx");
     expect(stepperHeader).toContain("완료로 맞추고 이동");
     const chipComp = readRepoFile("src/components/flow/FlowStageChip.tsx");
+    expect(chipComp).toContain("selectWorktreeAiLivenessMask");
     expect(chipComp).toContain("isAiRunning");
+    const headerPill = readRepoFile("src/components/flow/FlowHeaderPill.tsx");
+    expect(headerPill).toContain("selectWorktreeAiLivenessMask");
     const glanceStrip = readRepoFile("src/components/flow/FlowGlanceStrip.tsx");
-    expect(glanceStrip).toContain("resolveFlowChipSummary(flow, { isAiRunning })");
+    expect(glanceStrip).toContain("selectWorktreeAiLivenessMask");
+    expect(glanceStrip).toMatch(
+      /resolveFlowChipSummary\(flow,\s*\{[\s\S]*?isAiRunning[\s\S]*?hasLiveAiSession[\s\S]*?\}\)/
+    );
     const zenGateBanner = readRepoFile("src/components/flow/FlowZenGateBanner.tsx");
-    expect(zenGateBanner).toContain("resolveFlowChipSummary(flow, { isAiRunning })");
+    expect(zenGateBanner).toContain("selectWorktreeAiLivenessMask");
+    expect(zenGateBanner).toMatch(
+      /resolveFlowChipSummary\(flow,\s*\{[\s\S]*?isAiRunning[\s\S]*?hasLiveAiSession[\s\S]*?\}\)/
+    );
 
     // 6. Static contracts: Background Auto-Nudge must be zero-focus-steal (no dispatchFlowPromptToSession),
     //    guarded against editingDoc & Zen return bounces, clean pending timers on empty worktrees,

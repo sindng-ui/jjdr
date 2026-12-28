@@ -7,6 +7,86 @@ export type WebglCanvasHealth =
   | "context_lost"
   | "no_canvas";
 
+export const BLANK_CHECK_NUDGE_DELAY_MS = 1_800;
+export const BLANK_CHECK_VERIFY_DELAY_MS = 2_500;
+export const WEBGL_MAX_CONSECUTIVE_FAILURES = 3;
+export const LEADING_EDGE_MAX_BYTES = 4_096;
+export const LEADING_EDGE_IDLE_MS = 12;
+
+export interface LeadingEdgeWriteInput {
+  hidden: boolean;
+  bgPaused: boolean;
+  inFlightWrites: number;
+  wasEmpty: boolean;
+  byteLength: number;
+  nowMs: number;
+  lastImmediateWriteMs: number;
+}
+
+/**
+ * Allows small interactive echo chunks arriving on an idle terminal to write
+ * synchronously into xterm without waiting an extra `requestAnimationFrame`
+ * (8-16ms idle, up to 200ms under load), while keeping rAF batching for bursts.
+ */
+export function shouldFlushLeadingEdgeWrite({
+  hidden,
+  bgPaused,
+  inFlightWrites,
+  wasEmpty,
+  byteLength,
+  nowMs,
+  lastImmediateWriteMs,
+}: LeadingEdgeWriteInput): boolean {
+  if (hidden || bgPaused) return false;
+  if (inFlightWrites !== 0 || !wasEmpty) return false;
+  if (byteLength <= 0 || byteLength > LEADING_EDGE_MAX_BYTES) return false;
+  return nowMs - lastImmediateWriteMs >= LEADING_EDGE_IDLE_MS;
+}
+
+/**
+ * Tracks consecutive WebGL context/canvas failures so a single transient GPU
+ * hiccup falls back for the current surface without permanently latching DOM mode.
+ */
+export function recordWebglFailure(consecutiveFailures: number): {
+  nextFailures: number;
+  useSafeDom: boolean;
+} {
+  const nextFailures = Math.max(0, Math.floor(consecutiveFailures)) + 1;
+  return {
+    nextFailures,
+    useSafeDom: nextFailures >= WEBGL_MAX_CONSECUTIVE_FAILURES,
+  };
+}
+
+/**
+ * Only clear the WebGL glyph texture atlas when zoom changed or WebGL health is
+ * degraded; clearing it on every healthy resume forces costly glyph re-rasterization.
+ */
+export function shouldClearTextureAtlasOnRecover(
+  webglHealth: WebglCanvasHealth,
+  zoomChanged: boolean
+): boolean {
+  return zoomChanged || webglHealth !== "ok";
+}
+
+export interface BlankStreamResetInput {
+  receivedBytes: boolean;
+  isVisible: boolean;
+  isViewportBlank: boolean;
+}
+
+/**
+ * Guards full `resetStream` (`hc connect` respawn) so slow PCs or hidden tabs
+ * never enter reconnect storms when bytes already arrived or the drawer is hidden.
+ */
+export function shouldTriggerBlankStreamReset(
+  input: BlankStreamResetInput
+): boolean {
+  if (!input.isVisible) return false;
+  if (input.receivedBytes) return false;
+  return input.isViewportBlank;
+}
+
 /**
  * Returns true if every currently visible row in the XTerm viewport is blank/whitespace.
  */
@@ -63,6 +143,7 @@ export interface RecoverXtermSurfaceOptions {
   webglAddonRef: { current: WebglAddon | null };
   fitNow: () => void;
   onFallbackDom: () => void;
+  zoomChanged?: boolean;
 }
 
 /**
@@ -76,6 +157,7 @@ export function recoverXtermSurface({
   webglAddonRef,
   fitNow,
   onFallbackDom,
+  zoomChanged = false,
 }: RecoverXtermSurfaceOptions): "dom_fallback" | "repainted" {
   if (hostEl) {
     hostEl.style.opacity = "1";
@@ -85,6 +167,7 @@ export function recoverXtermSurface({
     hostEl && hostEl.clientWidth >= 40 && hostEl.clientHeight >= 40
   );
   let fitted = false;
+  let webglHealth: WebglCanvasHealth = webglAddonRef.current ? "ok" : "no_canvas";
   if (webglAddonRef.current && hostVisible) {
     let health = inspectWebglCanvasHealth(hostEl);
     if (health === "zero_size") {
@@ -94,6 +177,7 @@ export function recoverXtermSurface({
       fitted = true;
       health = inspectWebglCanvasHealth(hostEl);
     }
+    webglHealth = health;
     if (health === "context_lost" || health === "zero_size") {
       try {
         webglAddonRef.current.dispose();
@@ -112,10 +196,12 @@ export function recoverXtermSurface({
     }
   }
 
-  try {
-    term.clearTextureAtlas?.();
-  } catch {
-    // ignore when DOM renderer is active
+  if (shouldClearTextureAtlasOnRecover(webglHealth, zoomChanged)) {
+    try {
+      term.clearTextureAtlas?.();
+    } catch {
+      // ignore when DOM renderer is active
+    }
   }
   try {
     term.refresh(0, Math.max(0, term.rows - 1));

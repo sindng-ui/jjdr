@@ -78,7 +78,18 @@ pub fn normalize_agent_argv(
     initial_prompt: Option<String>,
     autonomous: bool,
 ) -> Vec<String> {
-    normalize_agent_argv_with_claude_mode(argv, initial_prompt, autonomous, false)
+    normalize_agent_argv_with_options(argv, initial_prompt, autonomous, false, "bypass")
+}
+
+/// Normalize CLI flags for interactive execution with an explicit Codex YOLO mode
+/// (`"bypass"` or `"workspace_write"`).
+pub fn normalize_agent_argv_with_codex_mode(
+    argv: Vec<String>,
+    initial_prompt: Option<String>,
+    autonomous: bool,
+    codex_yolo_mode: &str,
+) -> Vec<String> {
+    normalize_agent_argv_with_options(argv, initial_prompt, autonomous, false, codex_yolo_mode)
 }
 
 /// Normalize CLI argv specifically for unattended auto-review workers.
@@ -88,17 +99,31 @@ pub fn normalize_auto_review_agent_argv(
     argv: Vec<String>,
     initial_prompt: Option<String>,
 ) -> Vec<String> {
-    normalize_agent_argv_with_claude_mode(argv, initial_prompt, true, true)
+    normalize_agent_argv_with_options(argv, initial_prompt, true, true, "bypass")
 }
 
-fn normalize_agent_argv_with_claude_mode(
+fn normalize_agent_argv_with_options(
     mut argv: Vec<String>,
     initial_prompt: Option<String>,
     autonomous: bool,
     claude_auto_mode: bool,
+    codex_yolo_mode: &str,
 ) -> Vec<String> {
     if argv.is_empty() {
         return argv;
+    }
+
+    // Double-defense: if a caller passed a combined command string such as
+    // `["codex --no-daemon"]` instead of pre-tokenized argv, split it unless it
+    // points to an existing executable path containing spaces.
+    if argv.len() == 1
+        && argv[0].contains(char::is_whitespace)
+        && !std::path::Path::new(&argv[0]).exists()
+    {
+        let split: Vec<String> = argv[0].split_whitespace().map(String::from).collect();
+        if !split.is_empty() {
+            argv = split;
+        }
     }
 
     let bin = argv[0]
@@ -146,10 +171,29 @@ fn normalize_agent_argv_with_claude_mode(
                 }
             }
             "codex" => {
-                if !argv
+                let has_bypass = argv
                     .iter()
-                    .any(|a| a == "--dangerously-bypass-approvals-and-sandbox" || a == "--yolo")
-                {
+                    .any(|a| a == "--dangerously-bypass-approvals-and-sandbox" || a == "--yolo");
+                if codex_yolo_mode == "workspace_write" {
+                    if !has_bypass {
+                        let has_sandbox = argv.iter().any(|a| {
+                            a == "--sandbox" || a == "-s" || a.starts_with("--sandbox=")
+                        });
+                        if !has_sandbox {
+                            argv.push("--sandbox".into());
+                            argv.push("workspace-write".into());
+                        }
+                        let has_approval = argv.iter().any(|a| {
+                            a == "--ask-for-approval"
+                                || a == "-a"
+                                || a.starts_with("--ask-for-approval=")
+                        });
+                        if !has_approval {
+                            argv.push("--ask-for-approval".into());
+                            argv.push("never".into());
+                        }
+                    }
+                } else if !has_bypass {
                     argv.push("--dangerously-bypass-approvals-and-sandbox".into());
                 }
             }
@@ -248,7 +292,13 @@ pub async fn launch_session(
     } else if is_plain_shell {
         input.argv
     } else {
-        normalize_agent_argv(input.argv, input.initial_prompt, autonomous)
+        let codex_yolo_mode = state.store.get_settings().await.codex_yolo_mode;
+        normalize_agent_argv_with_codex_mode(
+            input.argv,
+            input.initial_prompt,
+            autonomous,
+            &codex_yolo_mode,
+        )
     };
 
     let mut labels = serde_json::Map::new();
@@ -565,7 +615,10 @@ pub async fn popout_external_terminal(address: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_agent_argv, normalize_auto_review_agent_argv};
+    use super::{
+        normalize_agent_argv, normalize_agent_argv_with_codex_mode,
+        normalize_auto_review_agent_argv,
+    };
 
     #[test]
     fn claude_adds_bypass_permission_mode_and_skip_permissions() {
@@ -652,5 +705,56 @@ mod tests {
     fn whitespace_only_multiline_prompt_is_omitted() {
         let out = normalize_agent_argv(vec!["gemini".into()], Some(" \r\n \t \n ".into()), true);
         assert_eq!(out, vec!["gemini", "-y"]);
+    }
+
+    #[test]
+    fn codex_single_token_with_spaces_is_split_and_receives_yolo_flags() {
+        let out = normalize_agent_argv(vec!["codex --no-daemon".into()], None, true);
+        assert_eq!(
+            out,
+            vec![
+                "codex",
+                "--no-daemon",
+                "--dangerously-bypass-approvals-and-sandbox"
+            ]
+        );
+    }
+
+    #[test]
+    fn codex_workspace_write_mode_applies_policy_compatible_flags() {
+        let out = normalize_agent_argv_with_codex_mode(
+            vec!["codex".into()],
+            None,
+            true,
+            "workspace_write",
+        );
+        assert_eq!(
+            out,
+            vec![
+                "codex",
+                "--no-daemon",
+                "--sandbox",
+                "workspace-write",
+                "--ask-for-approval",
+                "never"
+            ]
+        );
+
+        let preserved = normalize_agent_argv_with_codex_mode(
+            vec!["codex".into(), "--sandbox=read-only".into()],
+            None,
+            true,
+            "workspace_write",
+        );
+        assert_eq!(
+            preserved,
+            vec![
+                "codex",
+                "--sandbox=read-only",
+                "--no-daemon",
+                "--ask-for-approval",
+                "never"
+            ]
+        );
     }
 }

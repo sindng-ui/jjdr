@@ -37,8 +37,7 @@ import {
   resolveWorktreeOutgoingReviewStatus,
 } from "../../utils/worktreeReviewStatus";
 import { openExternalUrl } from "../../services/tauriBridge";
-import { extractLiveActivityDetail } from "../../utils/liveDigest";
-import { LiveDigestLine } from "../shared/LiveDigestLine";
+import { ZenSessionLiveDigest } from "../shared/ZenSessionLiveDigest";
 import { MissionBadges } from "../shared/MissionBadges";
 import { FlowStageChip } from "../flow/FlowStageChip";
 import { useAppStore } from "../../store/useAppStore";
@@ -367,6 +366,7 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                     worktreePath={s.worktreePath}
                     branch={canonicalBranch}
                     sessionAddress={s.address}
+                    omitPrPrefix={Boolean(showPrPrefix && effectivePrNumber != null)}
                     returnToZenInbox
                   />
                 )}
@@ -639,6 +639,7 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
                       branch={canonicalBranch}
                       sessionAddress={s.address}
                       showFullLabel
+                      omitPrPrefix={Boolean(showPrPrefix && effectivePrNumber != null)}
                       returnToZenInbox
                     />
                   )}
@@ -797,31 +798,16 @@ export const ZenRunningMissionCard = React.memo(function ZenRunningMissionCard({
       >
         <span className="inline-flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
           <span className="shrink-0">{s.agentLabel} ·</span>
-          {(() => {
-            const fallbackActivity =
-              s.liveDigest !== undefined
-                ? null
-                : extractLiveActivityDetail(
-                    s.previewLines,
-                    s.terminal.status?.msg
-                  );
-            const digest =
-              s.liveDigest !== undefined
-                ? s.liveDigest
-                : fallbackActivity?.digest ?? null;
-            const stage =
-              s.liveDigest !== undefined
-                ? s.liveDigestStage ?? null
-                : fallbackActivity?.stage ?? null;
-            return (
-              <LiveDigestLine
-                digest={digest}
-                stage={stage}
-                fallbackText="Working..."
-                className="min-w-0 flex-1"
-              />
-            );
-          })()}
+          <ZenSessionLiveDigest
+            address={s.address}
+            bucket="running"
+            initialDigest={s.liveDigest}
+            initialStage={s.liveDigestStage}
+            fallbackPreviewLines={s.previewLines}
+            statusMsg={s.terminal.status?.msg}
+            fallbackText="Working..."
+            className="min-w-0 flex-1"
+          />
         </span>
         <Terminal
           className="w-3 h-3 shrink-0 ml-1"

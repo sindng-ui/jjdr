@@ -9,6 +9,7 @@ import type {
   WorktreeInfo,
 } from "../types/domain";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
+import { parseAgentArgv } from "./agents";
 import { isAutoReviewWorktreePath } from "./radarAutoReview";
 
 export type WorkerReadiness = "fresh" | "continuing" | "dormant";
@@ -269,7 +270,7 @@ export function buildFallbackHiredWorker(params: {
     const t: TerminalInfo = terminal ?? {
       address,
       labels: { "jjdr.project": project.id, "jjdr.agent": project.default_agent || "ai" },
-      argv: [project.default_agent || "ai"],
+      argv: parseAgentArgv(project.default_agent, "ai"),
       cwd: worktreePath,
       state: "live",
       created_ms: Date.now(),

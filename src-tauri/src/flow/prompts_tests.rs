@@ -1,7 +1,8 @@
 use super::custom::FlowSkillChainMode;
 use super::prompts::{
-    build_short_dispatch_instruction_for_stage, build_short_dispatch_instruction_with_doc,
-    build_stage_prompt, build_sync_stage_doc_dispatch_instruction, FlowPromptKind, PromptContext,
+    build_dispatch_instruction_for_prompt_kind, build_short_dispatch_instruction_for_stage,
+    build_short_dispatch_instruction_with_doc, build_stage_prompt,
+    build_sync_stage_doc_dispatch_instruction, FlowPromptKind, PromptContext,
 };
 use super::FlowPresetId;
 
@@ -145,4 +146,138 @@ fn short_dispatch_with_doc_and_sync_stage_doc_prompts_are_explicit_and_skill_fre
     assert!(sync_prompt.contains(".jjdr-flow/01-plan.md"));
     assert!(sync_prompt.contains("Do NOT redo full codebase analysis"));
     assert!(sync_prompt.contains("DO NOT edit application source code"));
+}
+
+#[test]
+fn revise_and_fix_dispatch_instructions_are_distinct_from_initial_stage_and_skill_free() {
+    let review_initial = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::SelfReview,
+        "self_review",
+        Some("final-check"),
+        FlowSkillChainMode::DirectSlash,
+        Some("02-self-review.md"),
+        0,
+        false,
+    );
+    let review_fix = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::SelfReviewFix,
+        "self_review",
+        Some("final-check"),
+        FlowSkillChainMode::DirectSlash,
+        Some("02-self-review.md"),
+        1,
+        false,
+    );
+    assert_ne!(review_initial, review_fix);
+    assert!(!review_fix.starts_with('/'));
+    assert!(review_fix.contains("NEW TASK (self_review_fix #rev2)"));
+    assert!(review_fix.contains("Re-read .jjdr-flow/prompt-latest.md"));
+    assert!(review_fix.contains(".jjdr-flow/02-self-review.md"));
+
+    let plan_initial = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::Plan,
+        "plan",
+        Some("company-plan"),
+        FlowSkillChainMode::DirectSlash,
+        Some("01-plan.md"),
+        0,
+        false,
+    );
+    let plan_revise = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::PlanRevise,
+        "plan",
+        Some("company-plan"),
+        FlowSkillChainMode::DirectSlash,
+        Some("01-plan.md"),
+        1,
+        true,
+    );
+    assert_ne!(plan_initial, plan_revise);
+    assert!(!plan_revise.starts_with('/'));
+    assert!(plan_revise.contains("NEW TASK (plan_revise #rev2)"));
+
+    let custom_initial = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::CustomStage,
+        "c_design",
+        Some("company-design"),
+        FlowSkillChainMode::DirectSlash,
+        Some("c-design.md"),
+        0,
+        false,
+    );
+    let custom_revise = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::CustomStageRevise,
+        "c_design",
+        Some("company-design"),
+        FlowSkillChainMode::DirectSlash,
+        Some("c-design.md"),
+        1,
+        true,
+    );
+    assert_ne!(custom_initial, custom_revise);
+    assert!(!custom_revise.starts_with('/'));
+    assert!(custom_revise.contains("NEW TASK (c_design_revise #rev2)"));
+    assert!(custom_revise.contains(".jjdr-flow/c-design.md"));
+
+    let pr_draft = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::PrDraft,
+        "pr",
+        None,
+        FlowSkillChainMode::Prompt,
+        Some("03-pr-draft.md"),
+        0,
+        false,
+    );
+    let pr_create = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::PrCreate,
+        "pr",
+        None,
+        FlowSkillChainMode::Prompt,
+        None,
+        0,
+        false,
+    );
+    assert_ne!(pr_draft, pr_create);
+    assert!(pr_draft.contains("(pr_draft)"));
+    assert!(pr_create.contains("(pr_create)"));
+
+    let fix_body = build_stage_prompt(
+        FlowPromptKind::SelfReviewFix,
+        &PromptContext {
+            branch: "feat/fix".into(),
+            default_branch: "main".into(),
+            ..Default::default()
+        },
+    );
+    assert!(fix_body.contains("Code edits ARE now permitted"));
+    assert!(fix_body.contains("## Fixes Applied"));
+}
+
+#[test]
+fn plan_restart_with_existing_doc_revision_uses_distinct_instruction() {
+    let initial = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::Plan,
+        "plan",
+        Some("company-plan"),
+        FlowSkillChainMode::DirectSlash,
+        Some("01-plan.md"),
+        0,
+        false,
+    );
+    assert!(initial.starts_with("/company-plan "));
+
+    let restart = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::Plan,
+        "plan",
+        Some("company-plan"),
+        FlowSkillChainMode::DirectSlash,
+        Some("01-plan.md"),
+        1,
+        false,
+    );
+    assert_ne!(initial, restart);
+    assert!(!restart.starts_with('/'));
+    assert!(restart.contains("NEW TASK (plan_restart #rev2)"));
+    assert!(restart.contains("Re-read .jjdr-flow/prompt-latest.md"));
+    assert!(restart.contains(".jjdr-flow/01-plan.md"));
 }

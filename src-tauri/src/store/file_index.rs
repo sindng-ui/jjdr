@@ -21,7 +21,7 @@ pub use super::file_matcher::{
 const MAX_CACHED_PROJECTS: usize = 6;
 const MAX_CACHED_WORKTREE_DELTAS: usize = 8;
 const BASE_TTL: Duration = Duration::from_secs(90);
-const DELTA_TTL: Duration = Duration::from_secs(25);
+const DELTA_TTL: Duration = Duration::from_secs(60);
 
 pub struct WorktreeDelta {
     pub added: Arc<Vec<String>>,

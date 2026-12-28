@@ -340,6 +340,7 @@ export const ZenDispatchPlanetNode = React.memo(
                     worktreePath={node.worker.worktree.path}
                     branch={node.worker.worktree.branch}
                     sessionAddress={node.worker.aiSession?.address ?? null}
+                    omitPrPrefix={node.prNumber !== null}
                     returnToZenInbox={false}
                   />
                 )}
@@ -469,6 +470,7 @@ export const ZenDispatchPlanetNode = React.memo(
                 worktreePath={node.worker.worktree.path}
                 branch={node.worker.worktree.branch}
                 sessionAddress={node.worker.aiSession?.address ?? null}
+                omitPrPrefix={node.prNumber !== null}
                 returnToZenInbox={false}
               />
             )}
@@ -532,6 +534,7 @@ export const ZenDispatchPlanetNode = React.memo(
                 worktreePath={node.worker.worktree.path}
                 branch={node.worker.worktree.branch}
                 sessionAddress={node.worker.aiSession?.address ?? null}
+                omitPrPrefix={node.prNumber !== null}
                 returnToZenInbox={false}
               />
             )}

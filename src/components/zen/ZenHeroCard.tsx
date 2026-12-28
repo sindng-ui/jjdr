@@ -26,6 +26,7 @@ import {
 } from "../../utils/worktreePrBadge";
 import { selectCanonicalWorktreeAuthoredReview } from "../../utils/worktreeReviewStatus";
 import { buildZenHeroBriefing, type ZenHeroTone } from "../../utils/zenHeroBriefing";
+import { selectSessionByAddressInBucket } from "../../utils/zenBucketSelectors";
 import { QuickReplyBar } from "../shared/QuickReplyBar";
 import { AuthorReviewStatusBar } from "../team/AuthorReviewStatusBar";
 import { FlowZenGateBanner } from "../flow/FlowZenGateBanner";
@@ -218,15 +219,25 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
     [autoReviewJob, resolvedBadge, authoredReview]
   );
 
+  const liveSession =
+    useAppStore((s) =>
+      selectSessionByAddressInBucket(
+        s.computed.byBucket[
+          session.bucket === "needs_you" ? "needs_you" : "ready"
+        ],
+        session.address
+      )
+    ) ?? session;
+
   const briefing = useMemo(
     () =>
       buildZenHeroBriefing({
-        session,
+        session: liveSession,
         cardMeta,
         autoReviewJob,
         resolvedPr,
       }),
-    [session, cardMeta, autoReviewJob, resolvedPr]
+    [liveSession, cardMeta, autoReviewJob, resolvedPr]
   );
 
   const handleOpenPr = useCallback(() => {
@@ -555,7 +566,7 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
                   >
                     {session.agentLabel}
                     {tabCount > 1 ? `+${tabCount - 1}` : ""} ·{" "}
-                    {formatElapsed(session.elapsedMs)}
+                    {formatElapsed(liveSession.elapsedMs)}
                   </span>
                 </div>
 
@@ -726,10 +737,11 @@ export const ZenHeroCard = React.memo(function ZenHeroCard({
                 worktreePath={session.worktreePath}
                 branch={effectiveBranch}
                 sessionAddress={session.address}
+                omitPrPrefix={briefing.prNumber !== null}
               />
 
-              {session.terminal.state === "live" && (
-                <QuickReplyBar session={session} compact variant="zen_pill" />
+              {liveSession.terminal.state === "live" && (
+                <QuickReplyBar session={liveSession} compact variant="zen_pill" />
               )}
             </div>
           </div>

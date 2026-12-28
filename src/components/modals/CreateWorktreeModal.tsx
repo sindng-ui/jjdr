@@ -30,6 +30,9 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
     projectId ? s.projects.find((p) => p.id === projectId) : undefined
   );
   const templates = useAppStore((s) => s.templates);
+  const codexYoloMode = useAppStore(
+    (s) => s.settings.codex_yolo_mode ?? "bypass"
+  );
 
   const [branchName, setBranchName] = useState("");
   const [currentBranch, setCurrentBranch] = useState<string>("");
@@ -578,7 +581,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
                     className="mt-0.5 text-[10px] font-mono-code truncate"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    $ {formatEffectiveCommand(agentCmd, autonomous)}
+                    $ {formatEffectiveCommand(agentCmd, autonomous, codexYoloMode)}
                   </div>
                 </div>
                 <button

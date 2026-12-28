@@ -267,4 +267,91 @@ describe("flowMachine", () => {
     expect(ciTrimmed.isCiOnly).toBe(true);
     expect(ciTrimmed.showLocalVerify).toBe(false);
   });
+
+  it("prioritizes live AI running over stale awaiting_approval, warns on interrupted sessions, omits duplicate PR prefix, and appends goal to tooltip", () => {
+    const staleBuild = mkFlow({
+      current_stage: "build",
+      goal: "Implement OAuth token refresh",
+      stages: {
+        ...mkFlow().stages,
+        plan: { status: "done", doc_file: "01-plan.md", doc_revision: 1 },
+        build: { status: "awaiting_approval", doc_file: null, doc_revision: 0 },
+      },
+    });
+    const runningBuild = resolveFlowChipSummary(staleBuild, {
+      isAiRunning: true,
+      hasLiveAiSession: true,
+    });
+    expect(runningBuild.label).toBe("구현 중");
+    expect(runningBuild.shortLabel).toBe("구현");
+    expect(runningBuild.tone).toBe("run");
+    expect(runningBuild.needsApproval).toBe(false);
+    expect(runningBuild.tooltip).toContain("Implement OAuth token refresh");
+
+    // Idle stale awaiting_approval still shows "구현 완료"
+    const doneBuild = resolveFlowChipSummary(staleBuild, {
+      isAiRunning: false,
+      hasLiveAiSession: true,
+    });
+    expect(doneBuild.label).toBe("구현 완료");
+    expect(doneBuild.needsApproval).toBe(true);
+
+    // Interrupted active build (dead AI session) shows amber "구현 중단"
+    const interruptedBuild = mkFlow({
+      current_stage: "build",
+      stages: {
+        ...mkFlow().stages,
+        build: { status: "active", doc_file: null, doc_revision: 0 },
+      },
+    });
+    const interruptedChip = resolveFlowChipSummary(interruptedBuild, {
+      isAiRunning: false,
+      hasLiveAiSession: false,
+    });
+    expect(interruptedChip.label).toBe("구현 중단");
+    expect(interruptedChip.shortLabel).toBe("구현 중단");
+    expect(interruptedChip.tone).toBe("warn");
+    expect(interruptedChip.needsApproval).toBe(false);
+
+    // Long-lived stages (code_review, cleanup) must NOT show interrupted warning when no AI session is open
+    const idleCodeReview = mkFlow({
+      current_stage: "code_review",
+      pr_number: 55,
+      review_tracker: {
+        current_round: 2,
+        request_count: 2,
+        feedback_count: 1,
+        fix_count: 1,
+        events: [],
+      },
+      stages: {
+        ...mkFlow().stages,
+        code_review: { status: "active", doc_file: "04-pr-log.md", doc_revision: 0 },
+      },
+    });
+    const omittedPrReview = resolveFlowChipSummary(idleCodeReview, {
+      isAiRunning: false,
+      hasLiveAiSession: false,
+      omitPrPrefix: true,
+    });
+    expect(omittedPrReview.label).toBe("코드리뷰 · R2");
+    expect(omittedPrReview.shortLabel).toBe("리뷰 · R2");
+    expect(omittedPrReview.tone).toBe("run");
+
+    const prCreated = mkFlow({
+      current_stage: "pr",
+      pr_number: 55,
+      stages: {
+        ...mkFlow().stages,
+        pr: { status: "done", doc_file: "03-pr-draft.md", doc_revision: 0 },
+      },
+    });
+    expect(
+      resolveFlowChipSummary(prCreated, { omitPrPrefix: true }).label
+    ).toBe("PR 완료");
+    expect(
+      resolveFlowChipSummary(prCreated, { isAiRunning: true, omitPrPrefix: true })
+        .label
+    ).toBe("PR 마무리 중");
+  });
 });

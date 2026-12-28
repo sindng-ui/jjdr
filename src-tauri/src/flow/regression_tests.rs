@@ -89,20 +89,18 @@ fn apply_stage_doc_check_respects_3s_boot_grace_and_1500ms_ntfs_mtime_tolerance(
     ));
     assert_eq!(state.stages[&FlowStageId::Plan].doc_revision, 2);
 
-    // 5. Build stage transitions Active -> AwaitingApproval even without a doc file (when AI is not running)
+    // 5. Build stage transitions Active -> AwaitingApproval only on confirmed idle edges (`allow_mark_waiting=true`),
+    //    never on passive/read-only checks, and auto-reverts stale AwaitingApproval when AI resumes running.
     state.transition_to(FlowStageId::Build, FlowStageStatus::Done, None, 16_000);
     assert!(!state.apply_stage_doc_check(FlowStageId::Build, false, None, 16_500, false, true));
-    assert_eq!(
-        state.stages[&FlowStageId::Build].status,
-        FlowStageStatus::Active
-    );
+    assert!(!state.apply_stage_doc_check(FlowStageId::Build, false, None, 16_800, false, false));
+    assert_eq!(state.stages[&FlowStageId::Build].status, FlowStageStatus::Active);
     assert!(state.apply_stage_doc_check(FlowStageId::Build, false, None, 17_000, true, false));
-    assert_eq!(
-        state.stages[&FlowStageId::Build].status,
-        FlowStageStatus::AwaitingApproval
-    );
-    // Idempotent second call returns false
+    assert_eq!(state.stages[&FlowStageId::Build].status, FlowStageStatus::AwaitingApproval);
     assert!(!state.apply_stage_doc_check(FlowStageId::Build, false, None, 17_500, true, false));
+    assert!(state.apply_stage_doc_check(FlowStageId::Build, false, None, 18_000, false, true));
+    assert_eq!(state.stages[&FlowStageId::Build].status, FlowStageStatus::Active);
+    assert_eq!(state.stages[&FlowStageId::Build].completed_ms, None);
 }
 
 #[test]

@@ -8,6 +8,7 @@ import type {
 } from "../types/domain";
 import type {
   FlowStageId,
+  FlowStageKind,
   FlowStageStatus,
   FlowState,
 } from "../types/flow";
@@ -22,6 +23,7 @@ import {
   getFlowStageDescriptor,
 } from "./flowRegistry";
 import { isFlowStageInterrupted } from "./flowViewState";
+import { resolveWorktreeDisplay } from "./worktreeDisplay";
 import { selectWorktreeMatchedOpenPr } from "./worktreePrBadge";
 import {
   resolveCanonicalWorktreePr,
@@ -70,6 +72,11 @@ export interface ChillFlowItem {
   projectName: string;
   projectColor: string;
   branch: string;
+  /** Primary display label (custom display_name or resolved worktree/branch name). */
+  worktreeName: string;
+  /** Collapsed single-line Flow goal snippet rendered in remaining space (`null` if empty/duplicate). */
+  goalPreview: string | null;
+  /** Backwards-compatible alias for `worktreeName`. */
   title: string;
   flow: FlowState;
   chipSummary: FlowChipSummary;
@@ -161,9 +168,12 @@ interface WorktreeLookupEntry {
 function classifyFlowUrgency(params: {
   flow: FlowState;
   curStatus: FlowStageStatus;
+  curStageKind: FlowStageKind;
   supportsGoalEntry: boolean;
   isInterrupted: boolean;
   isMerged: boolean;
+  teamEnabled: boolean;
+  trackOutgoingPrs: boolean;
   runningSession: EnrichedSession | null;
   matchedOutgoing: ChillOutgoingSummaryItem | null;
 }): {
@@ -175,9 +185,12 @@ function classifyFlowUrgency(params: {
   const {
     flow,
     curStatus,
+    curStageKind,
     supportsGoalEntry,
     isInterrupted,
     isMerged,
+    teamEnabled,
+    trackOutgoingPrs,
     runningSession,
     matchedOutgoing,
   } = params;
@@ -204,12 +217,23 @@ function classifyFlowUrgency(params: {
     };
   }
 
+  // Cleanup stage uses its dedicated green `cleanup_ready` classification even when
+  // Rust sets `cleanup` status to `awaiting_approval` after PR merge.
+  if (flow.current_stage === "cleanup") {
+    return {
+      actionKind: "cleanup_ready",
+      sortRank: 8,
+      urgencyGroup: "action",
+      actionHint: isMerged ? "머지됨 · 정리" : null,
+    };
+  }
+
   if (flow.waiting_for_answer && curStatus === "active") {
     return {
       actionKind: "waiting_for_answer",
       sortRank: 1,
       urgencyGroup: "action",
-      actionHint: "확인 필요",
+      actionHint: null,
     };
   }
 
@@ -218,7 +242,7 @@ function classifyFlowUrgency(params: {
       actionKind: "awaiting_approval",
       sortRank: 2,
       urgencyGroup: "action",
-      actionHint: "결재 대기",
+      actionHint: curStageKind === "action_gate" ? "다음 단계" : null,
     };
   }
 
@@ -236,7 +260,7 @@ function classifyFlowUrgency(params: {
       actionKind: "interrupted",
       sortRank: 4,
       urgencyGroup: "action",
-      actionHint: "중단됨",
+      actionHint: "이어서 진행",
     };
   }
 
@@ -254,6 +278,8 @@ function classifyFlowUrgency(params: {
   }
 
   if (
+    teamEnabled &&
+    trackOutgoingPrs &&
     flow.current_stage === "code_review" &&
     !matchedOutgoing &&
     curStatus !== "done"
@@ -272,15 +298,6 @@ function classifyFlowUrgency(params: {
       sortRank: 7,
       urgencyGroup: "action",
       actionHint: null,
-    };
-  }
-
-  if (flow.current_stage === "cleanup") {
-    return {
-      actionKind: "cleanup_ready",
-      sortRank: 8,
-      urgencyGroup: "action",
-      actionHint: isMerged ? "머지됨 · 정리" : "정리 대기",
     };
   }
 
@@ -413,10 +430,16 @@ export function buildZenChillFlowsModel(
       worktree.branch?.trim() ||
       flow.branch?.trim() ||
       "(detached)";
-    const title =
-      cardMeta?.display_name?.trim() ||
-      flow.goal.trim() ||
-      effectiveBranch;
+    const display = resolveWorktreeDisplay({
+      worktree,
+      displayName: cardMeta?.display_name,
+      isAutoReview: false,
+    });
+    const worktreeName = display.titleText || effectiveBranch;
+    const compactGoal = flow.goal.replace(/\s+/g, " ").trim();
+    const goalPreview =
+      compactGoal && compactGoal !== worktreeName ? compactGoal : null;
+    const title = worktreeName;
 
     const matchedOpenPr = selectWorktreeMatchedOpenPr(
       worktree.is_main,
@@ -484,11 +507,16 @@ export function buildZenChillFlowsModel(
     const pipelineDots: FlowPipelineDotItem[] = pipeline.map((stage) => {
       const rec = getFlowStageRecord(flow, stage);
       const desc = getFlowStageDescriptor(stage, flow);
+      const isCurrent = flow.current_stage === stage;
+      const dotStatus: FlowStageStatus =
+        runningSession && isCurrent && rec.status === "awaiting_approval"
+          ? "active"
+          : rec.status;
       return {
         stage,
         label: desc.shortLabel,
-        status: rec.status,
-        isCurrent: flow.current_stage === stage,
+        status: dotStatus,
+        isCurrent,
       };
     });
 
@@ -498,9 +526,12 @@ export function buildZenChillFlowsModel(
     const urgency = classifyFlowUrgency({
       flow,
       curStatus: curRec.status,
+      curStageKind: curDesc.kind,
       supportsGoalEntry: Boolean(curDesc.capabilities.supportsGoalEntry),
       isInterrupted,
       isMerged,
+      teamEnabled,
+      trackOutgoingPrs,
       runningSession,
       matchedOutgoing,
     });
@@ -529,10 +560,14 @@ export function buildZenChillFlowsModel(
       projectName: project.name,
       projectColor: project.color,
       branch: effectiveBranch,
+      worktreeName,
+      goalPreview,
       title,
       flow,
       chipSummary: resolveFlowChipSummary(flow, {
         isAiRunning: Boolean(runningSession),
+        hasLiveAiSession,
+        omitPrPrefix: prNumber != null,
       }),
       pipelineDots,
       prNumber,

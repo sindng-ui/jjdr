@@ -236,9 +236,22 @@ impl FlowState {
         let meta = resolve_stage_meta(&stage, &self.custom_stages);
         let cur_status = self.stages.get(&stage).map(|r| r.status);
 
-        // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc; AI completion flips directly to AwaitingApproval.
+        // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc:
+        // - If AI is actively running, auto-revert stale AwaitingApproval back to Active.
+        // - If AI is not running, only transition Active -> AwaitingApproval on confirmed idle edges (`allow_mark_waiting`).
         if meta.kind == FlowStageKind::ActionGate {
-            if !ai_running && cur_status == Some(FlowStageStatus::Active) {
+            if ai_running {
+                if cur_status == Some(FlowStageStatus::AwaitingApproval) {
+                    if let Some(rec) = self.stages.get_mut(&stage) {
+                        rec.status = FlowStageStatus::Active;
+                        rec.completed_ms = None;
+                    }
+                    self.updated_ms = ts_ms;
+                    return true;
+                }
+                return cleared_waiting;
+            }
+            if allow_mark_waiting && cur_status == Some(FlowStageStatus::Active) {
                 self.mark_stage_awaiting_approval(stage, None, false, ts_ms);
                 return true;
             }

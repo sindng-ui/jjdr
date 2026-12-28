@@ -2,10 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { Terminal as XTerm } from "@xterm/xterm";
 import type { WebglAddon } from "@xterm/addon-webgl";
 import {
+  BLANK_CHECK_NUDGE_DELAY_MS,
+  BLANK_CHECK_VERIFY_DELAY_MS,
   inspectWebglCanvasHealth,
   isXtermViewportBlank,
+  recordWebglFailure,
   recoverXtermSurface,
   shouldAttemptBlankSelfHeal,
+  shouldClearTextureAtlasOnRecover,
+  shouldTriggerBlankStreamReset,
+  WEBGL_MAX_CONSECUTIVE_FAILURES,
 } from "./xtermRecovery";
 
 function makeFakeTerm(lines: string[]): XTerm {
@@ -61,7 +67,9 @@ describe("xtermRecovery", () => {
   it("falls back to DOM renderer when WebGL context is silently lost on visible host", () => {
     const term = makeFakeTerm(["hello"]);
     const dispose = vi.fn();
-    const webglAddonRef = { current: { dispose } as unknown as WebglAddon | null };
+    const webglAddonRef = {
+      current: { dispose } as unknown as WebglAddon | null,
+    };
     const fitNow = vi.fn();
     const onFallbackDom = vi.fn();
     const hostEl = {
@@ -91,9 +99,11 @@ describe("xtermRecovery", () => {
     expect(fitNow).toHaveBeenCalledTimes(1);
   });
 
-  it("clears texture atlas and repaints when WebGL canvas is healthy", () => {
+  it("skips clearTextureAtlas on healthy WebGL repaint unless zoomChanged is true", () => {
     const term = makeFakeTerm(["hello"]);
-    const webglAddonRef = { current: { dispose: vi.fn() } as unknown as WebglAddon | null };
+    const webglAddonRef = {
+      current: { dispose: vi.fn() } as unknown as WebglAddon | null,
+    };
     const fitNow = vi.fn();
     const onFallbackDom = vi.fn();
     const hostEl = {
@@ -117,16 +127,28 @@ describe("xtermRecovery", () => {
 
     expect(result).toBe("repainted");
     expect(hostEl.style.opacity).toBe("1");
-    expect(term.clearTextureAtlas).toHaveBeenCalledTimes(1);
+    expect(term.clearTextureAtlas).not.toHaveBeenCalled();
     expect(term.refresh).toHaveBeenCalledWith(0, 0);
     expect(onFallbackDom).not.toHaveBeenCalled();
     expect(fitNow).toHaveBeenCalledTimes(1);
+
+    recoverXtermSurface({
+      term,
+      hostEl,
+      webglAddonRef,
+      fitNow,
+      onFallbackDom,
+      zoomChanged: true,
+    });
+    expect(term.clearTextureAtlas).toHaveBeenCalledTimes(1);
   });
 
   it("recovers zero-size WebGL canvas via fitNow before falling back to DOM", () => {
     const term = makeFakeTerm(["hello"]);
     const dispose = vi.fn();
-    const webglAddonRef = { current: { dispose } as unknown as WebglAddon | null };
+    const webglAddonRef = {
+      current: { dispose } as unknown as WebglAddon | null,
+    };
     const canvas = {
       width: 0,
       height: 0,
@@ -162,7 +184,9 @@ describe("xtermRecovery", () => {
   it("falls back to DOM when WebGL canvas remains zero-size even after fitNow", () => {
     const term = makeFakeTerm(["hello"]);
     const dispose = vi.fn();
-    const webglAddonRef = { current: { dispose } as unknown as WebglAddon | null };
+    const webglAddonRef = {
+      current: { dispose } as unknown as WebglAddon | null,
+    };
     const fitNow = vi.fn();
     const onFallbackDom = vi.fn();
     const hostEl = {
@@ -228,6 +252,44 @@ describe("xtermRecovery", () => {
         isViewportBlank: true,
         hasBackendContent: false,
         alreadyAttempted: false,
+      })
+    ).toBe(false);
+  });
+
+  it("uses relaxed blank-check delays, 3-strike WebGL fallback, and safe stream reset guards", () => {
+    expect(BLANK_CHECK_NUDGE_DELAY_MS).toBeGreaterThanOrEqual(1_800);
+    expect(BLANK_CHECK_VERIFY_DELAY_MS).toBeGreaterThanOrEqual(2_500);
+
+    expect(recordWebglFailure(0)).toEqual({ nextFailures: 1, useSafeDom: false });
+    expect(recordWebglFailure(1)).toEqual({ nextFailures: 2, useSafeDom: false });
+    expect(recordWebglFailure(2)).toEqual({
+      nextFailures: WEBGL_MAX_CONSECUTIVE_FAILURES,
+      useSafeDom: true,
+    });
+
+    expect(shouldClearTextureAtlasOnRecover("ok", false)).toBe(false);
+    expect(shouldClearTextureAtlasOnRecover("ok", true)).toBe(true);
+    expect(shouldClearTextureAtlasOnRecover("no_canvas", false)).toBe(true);
+
+    expect(
+      shouldTriggerBlankStreamReset({
+        receivedBytes: false,
+        isVisible: true,
+        isViewportBlank: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldTriggerBlankStreamReset({
+        receivedBytes: true,
+        isVisible: true,
+        isViewportBlank: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldTriggerBlankStreamReset({
+        receivedBytes: false,
+        isVisible: false,
+        isViewportBlank: true,
       })
     ).toBe(false);
   });

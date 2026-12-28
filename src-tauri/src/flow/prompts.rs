@@ -242,75 +242,11 @@ and documentation / APP_MAP accuracy.\n"
     }
 }
 
-pub fn format_direct_slash_token(skill: &str) -> String {
-    let trimmed = skill.trim();
-    if trimmed.starts_with('/') || trimmed.starts_with('$') {
-        trimmed.to_string()
-    } else {
-        format!("/{}", trimmed)
-    }
-}
-
-pub fn build_short_dispatch_instruction(stage_label: &str) -> String {
-    format!(
-        "Read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
-        stage_label
-    )
-}
-
-pub fn build_short_dispatch_instruction_with_doc(
-    stage_label: &str,
-    skill: Option<&str>,
-    mode: FlowSkillChainMode,
-    doc_filename: Option<&str>,
-) -> String {
-    let clean_doc = doc_filename.map(str::trim).filter(|s| !s.is_empty());
-    let Some(clean_skill) = skill.map(str::trim).filter(|s| !s.is_empty()) else {
-        return match clean_doc {
-            Some(doc) => format!(
-                "Read .jjdr-flow/prompt-latest.md ({}), follow the instructions, and MUST write the final output to .jjdr-flow/{}.",
-                stage_label, doc
-            ),
-            None => build_short_dispatch_instruction(stage_label),
-        };
-    };
-    match (mode, clean_doc) {
-        (FlowSkillChainMode::DirectSlash, Some(doc)) => format!(
-            "{} Read .jjdr-flow/prompt-latest.md ({}) and MUST save/mirror the final output to .jjdr-flow/{}.",
-            format_direct_slash_token(clean_skill),
-            stage_label,
-            doc
-        ),
-        (FlowSkillChainMode::Prompt, Some(doc)) => format!(
-            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and MUST save/mirror the final output to .jjdr-flow/{}.",
-            clean_skill, stage_label, doc
-        ),
-        (FlowSkillChainMode::DirectSlash, None) => format!(
-            "{} Read .jjdr-flow/prompt-latest.md ({}) and follow the stage instructions carefully.",
-            format_direct_slash_token(clean_skill),
-            stage_label
-        ),
-        (FlowSkillChainMode::Prompt, None) => format!(
-            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
-            clean_skill, stage_label
-        ),
-    }
-}
-
-pub fn build_sync_stage_doc_dispatch_instruction(doc_filename: &str) -> String {
-    format!(
-        "Read .jjdr-flow/prompt-latest.md and save the plan/document you just produced in this session directly to .jjdr-flow/{} now (no need to re-analyze from scratch).",
-        doc_filename.trim()
-    )
-}
-
-pub fn build_short_dispatch_instruction_for_stage(
-    stage_label: &str,
-    skill: Option<&str>,
-    mode: FlowSkillChainMode,
-) -> String {
-    build_short_dispatch_instruction_with_doc(stage_label, skill, mode, None)
-}
+pub use crate::flow::prompts_dispatch::{
+    build_dispatch_instruction_for_prompt_kind, build_short_dispatch_instruction,
+    build_short_dispatch_instruction_for_stage, build_short_dispatch_instruction_with_doc,
+    build_sync_stage_doc_dispatch_instruction, format_direct_slash_token,
+};
 
 pub fn build_stage_prompt(kind: FlowPromptKind, ctx: &PromptContext) -> String {
     let base_branch = if ctx.default_branch.trim().is_empty() {
@@ -513,11 +449,13 @@ Perform a strict, objective self-review of branch `{branch}` against `{base_bran
             format!(
                 "# JJDR Flow — Apply Self-Review Fixes\n\n\
 Read `.jjdr-flow/02-self-review.md` and fix the reported Critical and Warning findings.\n\
+**Code edits ARE now permitted** — unlike the read-only self-review step, actively modify application source code to resolve actionable Critical and Warning issues.\n\
 {skill_note}{feedback_block}{build_block}\n\
 ## Instructions\n\
-1. Address each actionable finding carefully without introducing regressions.\n\
-2. Update `.jjdr-flow/02-self-review.md`: add a `## Fixes Applied` section noting what was fixed AND update the top verdict line to `## Verdict: CLEAN` once all Critical/Warning issues are resolved.\n\
-3. Summarize the fixes cleanly when done.\n",
+1. Address each actionable code-level Critical and Warning finding carefully without introducing regressions.\n\
+2. If any warning is blocked purely by local environment constraints (for example missing `node_modules` or `ci_only` build policy), do NOT stall or loop trying to run it — fix all code-level findings and record the environment note clearly under `## Fixes Applied`.\n\
+3. **You MUST update `.jjdr-flow/02-self-review.md`** before ending your turn: add a `## Fixes Applied` section noting what was fixed (and any environment-only notes) AND update the verdict line to `## Verdict: CLEAN` once code-level Critical/Warning issues are resolved (or explain any remaining code blockers).\n\
+4. Summarize the fixes cleanly when done.\n",
                 skill_note = skill_note,
                 feedback_block = ctx
                     .feedback

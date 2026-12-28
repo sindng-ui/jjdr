@@ -430,4 +430,41 @@ describe("xtermImeBridge", () => {
 
     bridge.dispose();
   });
+
+  it("caches connected .composition-view element and skips unchanged style writes per jamo", () => {
+    const { textarea, compositionView, hostEl, term } = makeFakeXtermEnv();
+    Object.defineProperty(compositionView, "isConnected", {
+      configurable: true,
+      value: true,
+    });
+    const querySpy = vi.spyOn(hostEl, "querySelector");
+    let leftWrites = 0;
+    let leftVal = "";
+    Object.defineProperty(compositionView.style, "left", {
+      configurable: true,
+      get: () => leftVal,
+      set: (v: string) => {
+        leftWrites += 1;
+        leftVal = v;
+      },
+    });
+
+    const bridge = createXtermImeBridge({
+      term,
+      hostEl,
+      getActiveChannel: () => 7,
+      sendData: () => {},
+    });
+
+    textarea.dispatchEvent(makeEvent("compositionstart"));
+    textarea.dispatchEvent(makeEvent("compositionupdate", { data: "ㅎ" }));
+    textarea.dispatchEvent(makeEvent("compositionupdate", { data: "하" }));
+    textarea.dispatchEvent(makeEvent("compositionupdate", { data: "한" }));
+
+    expect(querySpy).toHaveBeenCalledTimes(1);
+    expect(leftWrites).toBe(1);
+    expect(compositionView.textContent).toBe("한");
+
+    bridge.dispose();
+  });
 });

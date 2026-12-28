@@ -270,7 +270,7 @@ pub async fn inspect_worktree_changes(
     default_branch: &str,
     is_main: bool,
 ) -> (usize, usize, usize, Vec<String>) {
-    if !wt_path.exists() {
+    if !tokio::fs::try_exists(wt_path).await.unwrap_or(false) {
         return (0, 0, 0, Vec::new());
     }
 

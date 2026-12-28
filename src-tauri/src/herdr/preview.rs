@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,11 +14,23 @@ pub use super::state_gc::{fnv1a_64, should_skip_unchanged_screen, PREVIEW_READ_L
 use super::types::ReadResult;
 
 const URGENT_COOLDOWN_MS: u64 = 500;
-const NORMAL_COOLDOWN_MS: u64 = 3000;
+const NORMAL_COOLDOWN_MS: u64 = 3_000;
+const BACKOFF_COOLDOWN_L1_MS: u64 = 8_000;
+const BACKOFF_COOLDOWN_L2_MS: u64 = 15_000;
 const MAX_HASH_CACHE_ENTRIES: usize = 200;
 const PREVIEW_CONCURRENCY_LIMIT: usize = 3;
-const PREVIEW_FETCH_TIMEOUT_MS: u64 = 1_500;
+const PREVIEW_FETCH_TIMEOUT_MS: u64 = 2_500;
 const LARGE_ANSI_OFFLOAD_BYTES: usize = 8_192;
+
+/// Scales normal preview polling cooldown on consecutive RPC timeouts so a busy
+/// or slow PC does not pile up zombie `terminal.read` responses on the control pipe.
+pub(crate) fn compute_preview_cooldown_ms(consecutive_timeouts: u32) -> u64 {
+    match consecutive_timeouts {
+        0 => NORMAL_COOLDOWN_MS,
+        1 => BACKOFF_COOLDOWN_L1_MS,
+        _ => BACKOFF_COOLDOWN_L2_MS,
+    }
+}
 
 /// Evicts the oldest half of entries instead of wiping the entire cache at cap,
 /// avoiding sudden all-terminal re-parse spikes when crossing `MAX_HASH_CACHE_ENTRIES`.
@@ -51,6 +64,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
             HashMap::<String, (usize, u64)>::new(),
         )));
         let sem = Arc::new(Semaphore::new(PREVIEW_CONCURRENCY_LIMIT));
+        let consecutive_timeouts = Arc::new(AtomicU32::new(0));
 
         loop {
             let (addr, is_urgent) = tokio::select! {
@@ -71,7 +85,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
             let cooldown = if is_urgent {
                 URGENT_COOLDOWN_MS
             } else {
-                NORMAL_COOLDOWN_MS
+                compute_preview_cooldown_ms(consecutive_timeouts.load(Ordering::Relaxed))
             };
             {
                 let Ok(mut guard) = caches.lock() else {
@@ -99,6 +113,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
             let hub_c = hub.clone();
             let client_c = client.clone();
             let caches_c = caches.clone();
+            let timeouts_c = consecutive_timeouts.clone();
             tauri::async_runtime::spawn(async move {
                 let _permit = permit;
                 let read_fut = client_c.call(
@@ -107,6 +122,7 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                 );
                 match tokio::time::timeout(Duration::from_millis(PREVIEW_FETCH_TIMEOUT_MS), read_fut).await {
                     Ok(Ok(val)) => {
+                        timeouts_c.store(0, Ordering::Relaxed);
                         if let Ok(read_res) = serde_json::from_value::<ReadResult>(val) {
                             let sig = (read_res.text.len(), fnv1a_64(read_res.text.as_bytes()));
                             let force_recheck = hub_c.take_preview_force_recheck(&addr);
@@ -153,6 +169,8 @@ pub fn spawn_preview_worker(hub: Arc<TerminalStateHub>, client: Arc<HerdrClient>
                         debug!("preview fetch skipped for {}: {}", addr, e);
                     }
                     Err(_) => {
+                        let prev = timeouts_c.load(Ordering::Relaxed);
+                        timeouts_c.store(prev.saturating_add(1).min(8), Ordering::Relaxed);
                         debug!("preview fetch timed out for {}", addr);
                     }
                 }
@@ -185,5 +203,13 @@ mod tests {
         assert!(!should_skip_unchanged_screen(None, sig));
         assert!(should_skip_unchanged_screen(Some(sig), sig));
         assert!(!should_skip_unchanged_screen(Some((41, sig.1)), sig));
+    }
+
+    #[test]
+    fn preview_cooldown_backs_off_on_consecutive_timeouts() {
+        assert_eq!(compute_preview_cooldown_ms(0), 3_000);
+        assert_eq!(compute_preview_cooldown_ms(1), 8_000);
+        assert_eq!(compute_preview_cooldown_ms(2), 15_000);
+        assert_eq!(compute_preview_cooldown_ms(5), 15_000);
     }
 }

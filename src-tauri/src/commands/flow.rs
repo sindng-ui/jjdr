@@ -12,8 +12,8 @@ use crate::flow::cleanup::{
     FlowCleanupCompleteResult,
 };
 use crate::flow::prompts::{
-    build_short_dispatch_instruction_with_doc, build_stage_prompt,
-    build_sync_stage_doc_dispatch_instruction, FlowPromptKind,
+    build_dispatch_instruction_for_prompt_kind, build_short_dispatch_instruction_with_doc,
+    build_stage_prompt, FlowPromptKind,
 };
 use crate::flow::storage::{
     append_pr_log, archive_flow_if_exists, check_flow_doc_file, export_flow_doc_to_project,
@@ -172,6 +172,11 @@ pub async fn flow_start_plan(
             let mut flow =
                 load_flow_state(&wt_path).ok_or_else(|| "Flow state not found".to_string())?;
             let ts = now_ms();
+            let prev_plan_doc_rev = flow
+                .stages
+                .get(&FlowStageId::Plan)
+                .map(|r| r.doc_revision)
+                .unwrap_or(0);
             flow.apply_project_flow_config(&prompt_meta.custom_stages, &prompt_meta.pipeline, ts);
             flow.start_plan_with_goal(goal, preset_opt, ts);
 
@@ -182,11 +187,14 @@ pub async fn flow_start_plan(
             save_flow_state(&wt_path, &flow)?;
 
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
-            let prompt_instruction = build_short_dispatch_instruction_with_doc(
+            let prompt_instruction = build_dispatch_instruction_for_prompt_kind(
+                FlowPromptKind::Plan,
                 "plan",
                 prompt_ctx.resolve_stage_skill(&FlowStageId::Plan),
                 prompt_ctx.skill_chain_mode,
                 Some("01-plan.md"),
+                prev_plan_doc_rev,
+                false,
             );
             Ok(FlowPreparedPrompt {
                 prompt_instruction,
@@ -318,21 +326,25 @@ pub async fn flow_prepare_stage_prompt(
                 FlowPromptKind::Build | FlowPromptKind::PrCreate => None,
                 _ => prompt_ctx.target_doc_filename.as_deref(),
             };
-            let prompt_instruction = if input.kind == FlowPromptKind::SyncStageDoc {
-                build_sync_stage_doc_dispatch_instruction(
-                    prompt_ctx
-                        .target_doc_filename
-                        .as_deref()
-                        .unwrap_or("01-plan.md"),
-                )
-            } else {
-                build_short_dispatch_instruction_with_doc(
-                    flow.current_stage.label(),
-                    resolved_skill,
-                    prompt_ctx.skill_chain_mode,
-                    dispatch_doc,
-                )
-            };
+            let cur_doc_rev = flow
+                .stages
+                .get(&flow.current_stage)
+                .map(|r| r.doc_revision)
+                .unwrap_or(0);
+            let has_feedback = prompt_ctx
+                .feedback
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            let prompt_instruction = build_dispatch_instruction_for_prompt_kind(
+                input.kind,
+                flow.current_stage.label(),
+                resolved_skill,
+                prompt_ctx.skill_chain_mode,
+                dispatch_doc,
+                cur_doc_rev,
+                has_feedback,
+            );
             Ok(FlowPreparedPrompt {
                 prompt_instruction,
                 state: flow,

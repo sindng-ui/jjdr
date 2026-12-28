@@ -183,10 +183,22 @@ export function useFlowStageDocSync({
   ]);
 
   // 2. Check stage doc immediately when AI transitions from running -> idle
-  const prevIsAiRunningRef = useRef(isAiRunning);
+  //    Scoped by `(worktreePath, viewingStage)` so switching worktrees never fires a bogus edge,
+  //    and skips `action_gate` (handled with grace confirmation by `useFlowSync`).
+  const prevAiRunStateRef = useRef<{
+    wt: string;
+    stage: FlowStageId;
+    running: boolean;
+  }>({ wt: worktreePath, stage: viewingStage, running: isAiRunning });
   useEffect(() => {
-    const wasRunning = prevIsAiRunningRef.current;
-    prevIsAiRunningRef.current = isAiRunning;
+    const prev = prevAiRunStateRef.current;
+    const sameContext = prev.wt === worktreePath && prev.stage === viewingStage;
+    const wasRunning = sameContext && prev.running;
+    prevAiRunStateRef.current = {
+      wt: worktreePath,
+      stage: viewingStage,
+      running: isAiRunning,
+    };
     const desc = getFlowStageDescriptor(
       viewingStage,
       customStages ? { custom_stages: customStages } : null
@@ -196,6 +208,7 @@ export function useFlowStageDocSync({
       isAiRunning ||
       !isViewingCurrentStage ||
       isCreatingPr ||
+      desc.kind === "action_gate" ||
       !desc.capabilities.supportsDocCheckOnAiIdle
     ) {
       return;

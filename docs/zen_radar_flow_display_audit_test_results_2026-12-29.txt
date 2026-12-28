@@ -1,0 +1,72 @@
+JJDR Zen · Radar · Flow 표시 오류 전수 감사 및 수정 테스트 결과 (2026-12-29)
+==========================================================================
+
+1. npm run check:flow
+   - Frontend Vitest: 11 files / 69 passed (1.14s)
+     - src/utils/flowRegistry.test.ts (5)
+     - src/utils/flowCustomPipeline.test.ts (5)
+     - src/utils/flowMachine.test.ts (6)
+     - src/utils/flowSyncHelpers.test.ts (3) [NEW]
+     - src/utils/flowViewState.test.ts (10)
+     - src/utils/flowWorkspace.test.ts (9)
+     - src/utils/flowArtifactRecovery.test.ts (3)
+     - src/utils/flowCleanupSummary.test.ts (3)
+     - src/utils/flowQuickReviewers.test.ts (7)
+     - src/store/useFlowStore.test.ts (5)
+     - src/utils/__tests__/flowHardening.test.ts (13)
+   - Backend Rust (`cargo test -- flow::`): 37 passed; 0 failed (8.24s)
+   - 결과: PASS
+
+2. npm run check:perf
+   - 6 files / 50 passed (1.24s)
+   - Zero-Blur, 900줄 상한, strictDirs O(1) 구독 격리, .liveDigest !== undefined,
+     무한 애니메이션 절전, ADE-Zero-Impact 계약 모두 통과
+   - 결과: PASS
+
+3. npm run check:map
+   - Mapped entries: 538 | Checked in 20ms
+   - 결과: PASS
+
+4. npm run test
+   - Test Files: 108 passed (108)
+   - Tests: 597 passed (597) (6.54s)
+   - 결과: PASS
+
+5. npm run build (`tsc && vite build`)
+   - TypeScript 타입 검사 및 프로덕션 번들 빌드 성공 (17.90s)
+   - 결과: PASS
+
+5b. cargo test (Rust 전체)
+   - 420 passed; 0 failed
+   - 결과: PASS
+
+6. npm run docs:archive
+   - 7일 초과 플랜 문서 없음 확인 (PASS)
+
+7. 수정 파일 줄 수 상한 (<= 900줄) 최종 확인
+   - src-tauri/src/flow/machine.rs: 828 lines
+   - src-tauri/src/flow/regression_tests.rs: 883 lines
+   - src/utils/flowSyncHelpers.ts: 318 lines
+   - src/hooks/useFlowSync.ts: 893 lines
+   - src/hooks/useFlowStageDocSync.ts: 331 lines
+   - src/utils/flowLiveness.ts: 71 lines [NEW]
+   - src/utils/flowMachine.ts: 367 lines
+   - src/utils/zenChillFlows.ts: 810 lines
+   - src/hooks/useZenChillFlows.ts: 218 lines
+   - src/components/zen/ZenChillClassicFlowRow.tsx: 599 lines
+   - src/components/zen/ZenScenicFlowCard.tsx: 439 lines
+   - src/components/shared/LiveDigestLine.tsx: 130 lines
+   - src/components/shared/ZenSessionLiveDigest.tsx: 83 lines
+   - src/components/zen/ZenChillClassicWorking.tsx: 685 lines
+   - src/components/zen/ZenRunningMissionCard.tsx: 822 lines
+   - src/components/flow/FlowLeftPaneShell.tsx: 738 lines (기존 800 -> 738)
+   - src/components/flow/FlowStepperHeader.tsx: 402 lines
+   - src/components/flow/FlowStageChip.tsx: 109 lines
+   - src/components/flow/FlowHeaderPill.tsx: 122 lines
+   - src/components/flow/FlowGlanceStrip.tsx: 165 lines
+   - src/components/flow/FlowZenGateBanner.tsx: 245 lines
+   - src/components/board/RadarWorktreeRow.tsx: 886 lines (순증 0줄)
+   - src/components/terminal/TerminalDrawerHeader.tsx: 245 lines
+   - src/components/zen/ZenDispatchFormalRow.tsx: 601 lines
+   - src/components/zen/ZenDispatchPlanetNode.tsx: 624 lines
+   - src/components/zen/ZenHeroCard.tsx: 766 lines

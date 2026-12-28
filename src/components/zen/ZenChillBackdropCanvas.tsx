@@ -36,6 +36,7 @@ interface ZenChillBackdropCanvasProps {
 }
 
 const FRAME_INTERVAL_MS = 85; // ~12fps crisp pixel motion -> near-0% CPU/GPU
+const TERMINAL_OPEN_FRAME_INTERVAL_MS = 400; // ~2.5fps calm low-speed while terminal drawer is open (~80% less CPU)
 
 /**
  * Lazy-loaded, Zero-Blur backdrop layer for Zen Inbox All Clear / Time to Chill.
@@ -55,6 +56,11 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
   const audioEngineRef = useRef<ChillSoundscapeEngine | null>(null);
   const workingMonstersRef = useRef<WorkingBackdropMonster[]>(workingMonsters);
   workingMonstersRef.current = workingMonsters;
+  const terminalOverlayActive = useUiStore(
+    (s) => s.terminalDrawerOpen || s.attachedAddress !== null
+  );
+  const terminalOverlayActiveRef = useRef(terminalOverlayActive);
+  terminalOverlayActiveRef.current = terminalOverlayActive;
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   const [resolvedMood, setResolvedMood] = useState<ResolvedChillMood>(() =>
@@ -291,11 +297,14 @@ export const ZenChillBackdropCanvas = React.memo(function ZenChillBackdropCanvas
 
     const scheduleNext = () => {
       if (stopped || document.hidden) return;
+      const intervalMs = terminalOverlayActiveRef.current
+        ? TERMINAL_OPEN_FRAME_INTERVAL_MS
+        : FRAME_INTERVAL_MS;
       timerId = setTimeout(() => {
         timerId = null;
         if (stopped || document.hidden) return;
         rafId = requestAnimationFrame(drawFrame);
-      }, FRAME_INTERVAL_MS);
+      }, intervalMs);
     };
 
     const drawFrame = (now: number) => {

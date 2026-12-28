@@ -11,7 +11,7 @@
 - **실행/빌드 스크립트 (`package.json`)**: `tauri:dev`, `tauri:build`, `test`, `check:perf`, `check:map`, `check:review`, `check:flow`, `test:update-mock`, `release:notes`, `build`.
 - **성능 아키텍처 지침**: [docs/PERFORMANCE_GUIDELINES.md](docs/PERFORMANCE_GUIDELINES.md) · [important/performance_guidelines.md](important/performance_guidelines.md) — 구독 격리, 유계 메모리, BG 절전, Zero-Blur, 900줄 상한 (`npm run check:perf`).
 - **리뷰 불변식 지침**: [docs/REVIEW_SYSTEM_INVARIANTS.md](docs/REVIEW_SYSTEM_INVARIANTS.md) · [important/review_guardrails.md](important/review_guardrails.md) — 3-Way 역할, Multi-Host ID, Marker v2, Outgoing 진리표, 5중 완료 게이트, Rate Limit 3-버킷 (`npm run check:review`).
-- **Flow 개발 모드 지침**: [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](docs/FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](important/flow_guardrails.md) — AIDLC 시나리오(`F1`~`F9`), 17대 불변식(`F-INV-01`~`F-INV-17`), Stage Registry·동적 파이프라인 (`npm run check:flow`).
+- **Flow 개발 모드 지침**: [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](docs/FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](important/flow_guardrails.md) — AIDLC 시나리오(`F1`~`F9`), 18대 불변식(`F-INV-01`~`F-INV-18`), Stage Registry·동적 파이프라인 (`npm run check:flow`).
 - **UI 시나리오 & 규격**: [docs/UI_SCENARIOS.md](docs/UI_SCENARIOS.md) · [important/ui_scenarios_guidelines.md](important/ui_scenarios_guidelines.md) — 연계: [TEST_COVERAGE_MATRIX.md](docs/TEST_COVERAGE_MATRIX.md), [INTERACTION_AND_SHORTCUT_SPEC.md](docs/INTERACTION_AND_SHORTCUT_SPEC.md), [FAILURE_MODES_AND_RECOVERY.md](docs/FAILURE_MODES_AND_RECOVERY.md), [STATE_AND_PERSISTENCE_SCHEMA.md](docs/STATE_AND_PERSISTENCE_SCHEMA.md).
 - **자동 릴리즈 CI/CD (`.github/workflows/release.yml`)**: `package.json` 단일 버전 소스. `master`/`main` 버전 변경 시 테스트/빌드 → `generate-release-notes.mjs` → Windows 인스톨러(`.exe`/`.msi`) 자동 배포.
 - **외부 `herdr-core` / `hc` 연동**: `hc connect` `stdin/stdout` 바이너리 Framed 프로토콜(`[channel u32 LE][kind u8][len u32 LE][payload]`).
@@ -73,6 +73,7 @@
 | `scripts/generate-release-notes.mjs` | SemVer 직전 태그~`HEAD` 커밋 분류(정식은 직전 정식 태그 합산)·`CHANGELOG.md`·`GITHUB_OUTPUT` 생성기 (`npm run release:notes`) | `extractChangelogSection`, `parseGitLogOutput`, `classifyCommit`, `buildReleaseNotesMarkdown`, `compareSemverStrings`, `selectPreviousReleaseTag`, `findPreviousReleaseTag`, `collectCommitsSinceTag` |
 | `scripts/generate-latest-manifest.mjs` | CI 인스톨러·What's New로 Rate-Limit-Free CDN 피드(`latest.json`/`beta.json`, `--prerelease`) 생성기 | `collectInstallerAssets`, `buildLatestManifest` |
 | `scripts/archive-old-plans.mjs` | `docs/` 루트 7일 경과 `*plan*.md`를 `docs/history/`로 자동 이관 (`npm run docs:archive`) | `isPlanMarkdownFile`, `parsePlanDateMs`, `findArchivablePlanFiles`, `archiveOldPlans` |
+| `scripts/tauri-build.mjs` | 로컬 `npm run tauri:build` 래퍼 (Windows 베타/비-MSI 프리릴리즈 시 `--bundles nsis` 자동 적용) | `isMsiCompatibleVersion`, `hasExplicitBundleSelection`, `resolveTauriBuildArgs`, `resolveTauriCliBin` |
 | `.antigravityignore` | 에이전트 컨텍스트 절감용 무시 규칙 (`dist/`, `target/`, `node_modules/`, `.git/`, `*.log`, `*.db`, 대용량 락파일 제외) | ignore rules |
 | `.agents/skills/final-check/SKILL.md` | `"최종 점검 해줘"` 트리거 성능(Re-render·Memory·CPU)·리그레션 4축 감사 스킬 | `final-check` |
 
