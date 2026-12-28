@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use tokio::sync::{Mutex, RwLock};
 use tracing::warn;
 
+use crate::flow::FlowCustomStageSpec;
 use crate::git::bootstrap::BootstrapConfig;
 use crate::herdr::client::HerdrClient;
 use crate::herdr::types::{DocGetResult, DocSetResult};
@@ -16,7 +17,7 @@ const DOC_PROJECTS_KEY: &str = "jjdr.projects.v1";
 const DOC_UI_STATE_KEY: &str = "jjdr.ui_state.v1";
 const DOC_SETTINGS_KEY: &str = "jjdr.settings.v1";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProjectConfig {
     pub id: String,
     pub name: String,
@@ -36,6 +37,14 @@ pub struct ProjectConfig {
     pub flow_plan_skill: Option<String>,
     #[serde(default)]
     pub flow_review_skill: Option<String>,
+    #[serde(default)]
+    pub flow_pipeline: Vec<String>,
+    #[serde(default)]
+    pub flow_custom_stages: Vec<FlowCustomStageSpec>,
+    #[serde(default)]
+    pub flow_stage_skills: HashMap<String, String>,
+    #[serde(default)]
+    pub flow_skill_chain_mode: Option<String>,
     #[serde(default)]
     pub bootstrap: BootstrapConfig,
     #[serde(default)]
@@ -653,8 +662,7 @@ mod tests {
             flow_context_docs: Vec::new(),
             flow_plan_skill: None,
             flow_review_skill: None,
-            bootstrap: BootstrapConfig::default(),
-            group: "Default".into(),
+            ..Default::default()
         }
     }
 

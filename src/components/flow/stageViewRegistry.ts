@@ -40,7 +40,7 @@ export function resolveWorkingHeroCopy(
   stage: FlowStageId,
   prWorkingMode?: FlowPrWorkingMode
 ): FlowWorkingCopy {
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   const stageRec = getFlowStageRecord(flow, stage);
 
   if (stage === "pr") {
@@ -126,7 +126,7 @@ export function resolveDecisionHeroCopy(
   stage: FlowStageId,
   isViewingCurrentStage: boolean
 ): FlowDecisionCopy {
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   if (!isViewingCurrentStage) {
     return {
       code: desc.label,
@@ -259,13 +259,34 @@ export function resolveDecisionHeroCopy(
       const stageRec = getFlowStageRecord(flow, stage);
       const isReady =
         stageRec.status === "awaiting_approval" || stageRec.status === "done";
+      if (desc.kind === "doc_gate") {
+        if (stageRec.status === "pending") {
+          return {
+            code: getStageNumberCode(flow, stage),
+            tone: "accent",
+            headline: `${desc.label} 단계를 시작할 준비가 되었습니다`,
+            subtitle: desc.description,
+            primarySubtext: "AI에게 이 단계 지시를 전달합니다.",
+          };
+        }
+        return {
+          code: getStageNumberCode(flow, stage),
+          tone: "accent",
+          headline: `${desc.label} 문서를 찾지 못했습니다`,
+          subtitle:
+            "AI에게 이 단계 문서 작성을 요청하거나, 문서를 다시 확인하거나, 다음 단계로 건너뛸 수 있습니다.",
+          primarySubtext: desc.description,
+        };
+      }
       return {
         code: getStageNumberCode(flow, stage, isReady ? "READY" : undefined),
         tone: isReady ? "ready" : "accent",
         headline: isReady
           ? `${desc.label} 단계가 완료되었습니다`
-          : `${desc.label} 단계를 진행하세요`,
-        subtitle: desc.description,
+          : `${desc.label} 단계를 진행할 준비가 되었습니다`,
+        subtitle: isReady
+          ? "작업이 완료되었습니다. 다음 단계로 진행하거나 필요 시 로컬 검증을 실행하세요."
+          : desc.description,
         primarySubtext: "다음 단계로 진행합니다.",
       };
     }

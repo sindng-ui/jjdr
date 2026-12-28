@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Settings2 } from "lucide-react";
 
 interface ProjectAdvancedSectionProps {
   open: boolean;
@@ -21,6 +21,8 @@ interface ProjectAdvancedSectionProps {
   onChangeFlowPlanSkill: (val: string) => void;
   flowReviewSkill: string;
   onChangeFlowReviewSkill: (val: string) => void;
+  flowPipelineSummary?: string;
+  onOpenFlowPipelineConfig?: () => void;
 }
 
 export const ProjectAdvancedSection = React.memo(
@@ -44,6 +46,8 @@ export const ProjectAdvancedSection = React.memo(
     onChangeFlowPlanSkill,
     flowReviewSkill,
     onChangeFlowReviewSkill,
+    flowPipelineSummary,
+    onOpenFlowPipelineConfig,
   }: ProjectAdvancedSectionProps) {
     return (
       <div
@@ -219,6 +223,52 @@ export const ProjectAdvancedSection = React.memo(
                 placeholder="예: important/*.md, CLAUDE.md, AGENTS.md"
                 className="jjdr-input w-full px-3.5 py-2 rounded-full font-mono-code text-[11px]"
               />
+            </div>
+
+            {/* Per-project Dynamic Flow Stages & Full Skill Chain Configurator */}
+            <div
+              className="p-3 rounded-2xl flex items-center justify-between gap-2 flex-wrap"
+              style={{
+                background: "var(--input-bg)",
+                border: "1px solid var(--divider)",
+              }}
+            >
+              <div className="min-w-0">
+                <div
+                  className="text-[11px] font-bold"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Flow 커스텀 단계 & 전체 스킬 체인
+                </div>
+                <div
+                  className="text-[10.5px] font-mono-code"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {flowPipelineSummary ?? "기본 6단계"}
+                </div>
+              </div>
+              {onOpenFlowPipelineConfig ? (
+                <button
+                  type="button"
+                  onClick={onOpenFlowPipelineConfig}
+                  className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0"
+                  style={{
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>단계 · 스킬 설정</span>
+                </button>
+              ) : (
+                <span
+                  className="text-[10.5px]"
+                  style={{ color: "var(--text-faint)" }}
+                >
+                  프로젝트 추가 후 세부 설정 가능
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

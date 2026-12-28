@@ -183,6 +183,10 @@ pub async fn create_worktree_and_launch(
         let pid = proj.id.clone();
         let br = input.branch_name.clone();
         let goal_opt = trimmed_goal.clone();
+        let custom_stages = proj.flow_custom_stages.clone();
+        let flow_pipeline = proj.flow_pipeline.clone();
+        let skill_chain_mode =
+            crate::flow::FlowSkillChainMode::from_opt_str(proj.flow_skill_chain_mode.as_deref());
         let p_ctx = trimmed_goal.map(|g| crate::flow::prompts::PromptContext {
             goal: g,
             branch: br.clone(),
@@ -192,16 +196,26 @@ pub async fn create_worktree_and_launch(
             flow_context_docs: proj.flow_context_docs.clone(),
             plan_skill: proj.flow_plan_skill.clone(),
             review_skill: proj.flow_review_skill.clone(),
+            stage_skills: proj.flow_stage_skills.clone(),
+            skill_chain_mode,
             preset: crate::flow::FlowPresetId::Full,
             feedback: None,
             is_draft_pr: false,
             ..Default::default()
         });
         let wt_p_log = wt_path.clone();
-        let init_res = tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let init_res = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
             crate::flow::storage::with_worktree_lock(&wt_p, || {
                 let goal_str = goal_opt.as_deref().unwrap_or("");
-                let _ = crate::flow::storage::init_flow(&repo_p, &wt_p, &pid, &br, goal_str)?;
+                let _ = crate::flow::storage::init_flow_with_config(
+                    &repo_p,
+                    &wt_p,
+                    &pid,
+                    &br,
+                    goal_str,
+                    &custom_stages,
+                    &flow_pipeline,
+                )?;
                 if let Some(ctx) = p_ctx {
                     let full_prompt = crate::flow::prompts::build_stage_prompt(
                         crate::flow::prompts::FlowPromptKind::Plan,
@@ -212,18 +226,24 @@ pub async fn create_worktree_and_launch(
                         crate::flow::FLOW_PROMPT_FILE,
                         &full_prompt,
                     )?;
-                    return Ok(true);
+                    let resolved_skill = ctx.resolve_stage_skill(&crate::flow::FlowStageId::Plan);
+                    return Ok(Some(
+                        crate::flow::prompts::build_short_dispatch_instruction_for_stage(
+                            "plan",
+                            resolved_skill,
+                            ctx.skill_chain_mode,
+                        ),
+                    ));
                 }
-                Ok(false)
+                Ok(None)
             })
         })
         .await;
         match init_res {
-            Ok(Ok(true)) => {
-                effective_initial_prompt =
-                    Some(crate::flow::prompts::build_short_dispatch_instruction("plan"));
+            Ok(Ok(Some(instr))) => {
+                effective_initial_prompt = Some(instr);
             }
-            Ok(Ok(false)) => {}
+            Ok(Ok(None)) => {}
             Ok(Err(err)) => {
                 eprintln!("[jjdr][flow] init_flow failed for {}: {}", wt_p_log, err);
             }

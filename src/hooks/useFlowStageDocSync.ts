@@ -13,12 +13,17 @@ import {
   syncFlowStageDocInLeftPane,
 } from "../utils/flowWorkspace";
 import type { FlowPaneMode } from "../utils/flowViewState";
-import type { FlowStageId, FlowStageStatus } from "../types/flow";
+import type {
+  FlowCustomStageSpec,
+  FlowStageId,
+  FlowStageStatus,
+} from "../types/flow";
 
 export interface UseFlowStageDocSyncInput {
   worktreePath: string;
   projectName: string;
   viewingStage: FlowStageId;
+  customStages?: readonly FlowCustomStageSpec[] | null;
   viewingStatus: FlowStageStatus;
   viewingDocUpdatedMs: number;
   viewingDocRevision: number;
@@ -57,6 +62,7 @@ export function useFlowStageDocSync({
   worktreePath,
   projectName,
   viewingStage,
+  customStages,
   viewingStatus,
   viewingDocUpdatedMs,
   viewingDocRevision,
@@ -86,7 +92,10 @@ export function useFlowStageDocSync({
   useEffect(() => {
     let cancelled = false;
     setDocSyncResolved(false);
-    const desc = getFlowStageDescriptor(viewingStage);
+    const desc = getFlowStageDescriptor(
+      viewingStage,
+      customStages ? { custom_stages: customStages } : null
+    );
 
     void (async () => {
       if (
@@ -132,7 +141,13 @@ export function useFlowStageDocSync({
           .then((r) => r.content)
           .catch(() => null);
         if (!cancelled) {
-          setSelfReviewNeedsFix(inspectFlowStageDoc(viewingStage, content).needsFix);
+          setSelfReviewNeedsFix(
+            inspectFlowStageDoc(
+              viewingStage,
+              content,
+              customStages ? { custom_stages: customStages } : null
+            ).needsFix
+          );
         }
       } else if (desc.inspectDoc) {
         setSelfReviewNeedsFix(false);
@@ -147,6 +162,7 @@ export function useFlowStageDocSync({
     worktreePath,
     projectName,
     viewingStage,
+    customStages,
     docVersionTick,
     viewingStatus,
     viewingDocUpdatedMs,
@@ -171,7 +187,10 @@ export function useFlowStageDocSync({
   useEffect(() => {
     const wasRunning = prevIsAiRunningRef.current;
     prevIsAiRunningRef.current = isAiRunning;
-    const desc = getFlowStageDescriptor(viewingStage);
+    const desc = getFlowStageDescriptor(
+      viewingStage,
+      customStages ? { custom_stages: customStages } : null
+    );
     if (
       !wasRunning ||
       isAiRunning ||
@@ -199,6 +218,7 @@ export function useFlowStageDocSync({
     isViewingCurrentStage,
     isCreatingPr,
     viewingStage,
+    customStages,
     worktreePath,
     openStageDocIfReady,
   ]);

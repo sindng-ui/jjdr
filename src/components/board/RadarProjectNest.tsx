@@ -6,10 +6,12 @@ import {
   Home,
   Pencil,
   Plus,
+  Settings2,
   Trash2,
 } from "lucide-react";
 import type { MatrixProjectLane } from "../../types/domain";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   EMPTY_PENDING_CREATIONS,
@@ -409,6 +411,19 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
         {/* Right Header Controls: Hover Edit/Delete + ROOT Chip + Add Worktree */}
         <div className="flex items-center gap-1 shrink-0">
           <div className="inline-flex items-center gap-0.5 opacity-0 pointer-events-none group-hover/hdr:opacity-100 group-hover/hdr:pointer-events-auto transition-opacity">
+            <button
+              type="button"
+              onClick={() =>
+                useFlowStore
+                  .getState()
+                  .setPipelineConfigTarget({ projectId: project.id })
+              }
+              title="Flow 단계·스킬 체인 설정"
+              className="p-1.5 rounded-full hover:bg-black/15 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onClick={() => useUiStore.getState().setProjectModalProject(project)}

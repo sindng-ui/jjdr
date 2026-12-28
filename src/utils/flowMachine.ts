@@ -37,9 +37,11 @@ export {
 
 export function getFlowStageDocFile(
   stage: FlowStageId,
-  _flow?: Pick<FlowState, "pr_number"> | null
+  flow?: Pick<FlowState, "pr_number" | "custom_stages" | "stages"> | null
 ): string | null {
-  return getFlowStageDescriptor(stage).docFile;
+  const fromDesc = getFlowStageDescriptor(stage, flow).docFile;
+  if (fromDesc) return fromDesc;
+  return flow?.stages?.[stage]?.doc_file ?? null;
 }
 
 export function getFlowStageRecord(
@@ -49,7 +51,7 @@ export function getFlowStageRecord(
   return (
     flow.stages?.[stage] ?? {
       status: "pending",
-      doc_file: getFlowStageDocFile(stage),
+      doc_file: getFlowStageDocFile(stage, flow),
       doc_revision: 0,
     }
   );
@@ -70,7 +72,7 @@ export interface FlowChipSummary {
 
 export function resolveFlowChipSummary(flow: FlowState): FlowChipSummary {
   const stage = flow.current_stage;
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   const rec = getFlowStageRecord(flow, stage);
 
   if (desc.capabilities.supportsGoalEntry && (!flow.goal.trim() || rec.status === "pending")) {

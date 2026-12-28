@@ -2,9 +2,13 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
+use super::custom::{
+    is_canonical_default_pipeline, sanitize_custom_stages, sanitize_project_pipeline,
+    FlowCustomStageSpec,
+};
 use super::prompts::FlowPromptKind;
 use super::registry::{
-    next_stage_in_pipeline, preset_spec, sanitize_pipeline, stage_order_index, stage_spec,
+    next_stage_in_pipeline, preset_spec, resolve_stage_meta, sanitize_pipeline, stage_order_index,
     FlowDocRole, FlowStageKind, STAGE_NOTE_CREATING_PR, STAGE_NOTE_DRAFTING_PR,
 };
 use super::review_tracker::{FlowReviewEventKind, FlowReviewTracker};
@@ -22,61 +26,131 @@ impl FlowState {
         }
     }
 
-    /// Returns the markdown document filename for `stage`.
-    pub fn stage_doc_filename(&self, stage: FlowStageId) -> Option<&'static str> {
-        stage.doc_filename()
+    /// Looks up the custom stage specification for `stage`, if it is a custom stage.
+    pub fn custom_stage_spec(&self, stage: &FlowStageId) -> Option<&FlowCustomStageSpec> {
+        match stage {
+            FlowStageId::Custom(cid) => self.custom_stages.iter().find(|c| c.id == *cid),
+            _ => None,
+        }
+    }
+
+    /// Returns the markdown document filename for `stage` (built-in or custom DocGate).
+    pub fn stage_doc_filename(&self, stage: &FlowStageId) -> Option<String> {
+        if let Some(fname) = resolve_stage_meta(stage, &self.custom_stages).doc_filename {
+            return Some(fname);
+        }
+        self.stages
+            .get(stage)
+            .and_then(|rec| rec.doc_file.clone())
+            .filter(|f| super::registry::is_allowed_stage_doc(f))
     }
 
     pub fn new(project_id: String, branch: String, goal: String, ts_ms: u64) -> Self {
+        Self::new_with_config(project_id, branch, goal, &[], &[], ts_ms)
+    }
+
+    pub fn new_with_config(
+        project_id: String,
+        branch: String,
+        goal: String,
+        custom_stages: &[FlowCustomStageSpec],
+        project_pipeline: &[String],
+        ts_ms: u64,
+    ) -> Self {
         let trimmed_goal = goal.trim().to_string();
         let has_goal = !trimmed_goal.is_empty();
-        let mut stages = HashMap::new();
-        for stage in FlowStageId::ALL {
-            let is_plan = stage == FlowStageId::Plan;
-            stages.insert(
-                stage,
-                FlowStageRecord {
-                    status: if is_plan && has_goal {
-                        FlowStageStatus::Active
-                    } else {
-                        FlowStageStatus::Pending
-                    },
-                    started_ms: if is_plan && has_goal {
-                        Some(ts_ms)
-                    } else {
-                        None
-                    },
-                    completed_ms: None,
-                    doc_file: stage.doc_filename().map(String::from),
-                    doc_updated_ms: None,
-                    doc_revision: 0,
-                    session_mode: if is_plan {
-                        Some(FlowSessionMode::SameSession)
-                    } else {
-                        None
-                    },
-                    note: None,
-                },
-            );
-        }
+        let sanitized_custom = sanitize_custom_stages(custom_stages);
+        let resolved_pipeline = sanitize_project_pipeline(project_pipeline, &sanitized_custom);
+        let stored_pipeline = if resolved_pipeline.is_empty()
+            || (sanitized_custom.is_empty() && is_canonical_default_pipeline(&resolved_pipeline))
+        {
+            None
+        } else {
+            Some(resolved_pipeline)
+        };
 
-        Self {
+        let mut state = Self {
             version: 1,
             id: Uuid::new_v4().to_string(),
             project_id,
             branch,
             goal: trimmed_goal,
             preset: FlowPresetId::Full,
-            pipeline: None,
+            pipeline: stored_pipeline,
+            custom_stages: sanitized_custom,
             current_stage: FlowStageId::Plan,
-            stages,
+            stages: HashMap::new(),
             waiting_for_answer: false,
             pr_number: None,
             pr_url: None,
             review_tracker: FlowReviewTracker::default(),
             created_ms: ts_ms,
             updated_ms: ts_ms,
+        };
+        state.ensure_all_stages();
+        if let Some(plan_rec) = state.stages.get_mut(&FlowStageId::Plan) {
+            plan_rec.session_mode = Some(FlowSessionMode::SameSession);
+            if has_goal {
+                plan_rec.status = FlowStageStatus::Active;
+                plan_rec.started_ms = Some(ts_ms);
+            }
         }
+        state
+    }
+
+    /// Applies updated project-level custom stages & pipeline safely onto an existing Flow:
+    /// - Never deletes completed (`Done`) stage records or document metadata
+    /// - Keeps the current active custom stage intact if it was removed from project settings
+    pub fn apply_project_flow_config(
+        &mut self,
+        custom_stages: &[FlowCustomStageSpec],
+        project_pipeline: &[String],
+        ts_ms: u64,
+    ) {
+        let mut next_custom = sanitize_custom_stages(custom_stages);
+        let mut next_pipeline = sanitize_project_pipeline(project_pipeline, &next_custom);
+
+        // Preserve currently active custom stage if user removed it while a worktree is on it
+        if let FlowStageId::Custom(ref cur_id) = self.current_stage {
+            if !next_custom.iter().any(|c| c.id == *cur_id) {
+                if let Some(existing) = self.custom_stages.iter().find(|c| c.id == *cur_id).cloned()
+                {
+                    next_custom.push(existing);
+                }
+            }
+            if !next_pipeline.is_empty() && !next_pipeline.contains(&self.current_stage) {
+                let insert_pos = next_pipeline.len().saturating_sub(1);
+                next_pipeline.insert(insert_pos, self.current_stage.clone());
+            }
+        }
+
+        // Also preserve specs for any custom stage that already has completed/doc history
+        for prev in &self.custom_stages {
+            let sid = FlowStageId::Custom(prev.id.clone());
+            let has_history = self.stages.get(&sid).is_some_and(|rec| {
+                rec.status == FlowStageStatus::Done
+                    || rec.doc_updated_ms.is_some()
+                    || rec.doc_revision > 0
+            });
+            if has_history && !next_custom.iter().any(|c| c.id == prev.id) {
+                next_custom.push(prev.clone());
+            }
+        }
+
+        self.custom_stages = next_custom;
+        self.pipeline = if next_pipeline.is_empty()
+            || (self.custom_stages.is_empty() && is_canonical_default_pipeline(&next_pipeline))
+        {
+            None
+        } else {
+            Some(next_pipeline)
+        };
+        self.ensure_all_stages();
+        if self.preset != FlowPresetId::Full {
+            let cur_preset = self.preset;
+            self.apply_preset(cur_preset, ts_ms);
+        }
+        self.updated_ms = ts_ms;
     }
 
     pub fn apply_preset(&mut self, preset: FlowPresetId, ts_ms: u64) {
@@ -84,11 +158,15 @@ impl FlowState {
         self.preset = preset;
         let spec = preset_spec(preset);
         let pipeline = self.effective_pipeline();
-        let initial_stage = pipeline.first().copied().unwrap_or(FlowStageId::Plan);
+        let initial_stage = pipeline.first().cloned().unwrap_or(FlowStageId::Plan);
 
-        for &stage in &pipeline {
-            let should_skip = spec.skipped_stages.contains(&stage);
-            if let Some(rec) = self.stages.get_mut(&stage) {
+        for stage in &pipeline {
+            let should_skip_custom = preset == FlowPresetId::Hotfix
+                && self
+                    .custom_stage_spec(stage)
+                    .is_some_and(|c| c.skip_in_hotfix);
+            let should_skip = spec.skipped_stages.contains(stage) || should_skip_custom;
+            if let Some(rec) = self.stages.get_mut(stage) {
                 if should_skip {
                     if rec.status == FlowStageStatus::Pending {
                         rec.status = FlowStageStatus::Skipped;
@@ -126,11 +204,11 @@ impl FlowState {
         self.updated_ms = ts_ms;
     }
 
-    fn is_non_gate_doc_stage(&self, stage: FlowStageId) -> bool {
-        let spec = stage_spec(stage);
-        let stage_note = self.stages.get(&stage).and_then(|r| r.note.as_deref());
-        !spec.allows_doc_gate_promotion
-            || (spec.doc_role == FlowDocRole::OptionalDraft
+    fn is_non_gate_doc_stage(&self, stage: &FlowStageId) -> bool {
+        let meta = resolve_stage_meta(stage, &self.custom_stages);
+        let stage_note = self.stages.get(stage).and_then(|r| r.note.as_deref());
+        !meta.allows_doc_gate_promotion
+            || (meta.doc_role == FlowDocRole::OptionalDraft
                 && (self.pr_number.is_some() || stage_note == Some(STAGE_NOTE_CREATING_PR)))
     }
 
@@ -145,11 +223,11 @@ impl FlowState {
     ) -> bool {
         self.ensure_all_stages();
         let stage = stage.canonical();
-        let spec = stage_spec(stage);
+        let meta = resolve_stage_meta(&stage, &self.custom_stages);
         let cur_status = self.stages.get(&stage).map(|r| r.status);
 
-        // ActionGate stages (e.g., Build) have no mandatory doc; AI completion flips directly to AwaitingApproval.
-        if spec.kind == FlowStageKind::ActionGate {
+        // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc; AI completion flips directly to AwaitingApproval.
+        if meta.kind == FlowStageKind::ActionGate {
             if cur_status == Some(FlowStageStatus::Active) {
                 self.mark_stage_awaiting_approval(stage, None, false, ts_ms);
                 return true;
@@ -169,7 +247,7 @@ impl FlowState {
             .unwrap_or(0);
         // Non-gate docs (AppendLog, Summary) and OptionalDraft during 1-click PR creation
         // must never flip Active into AwaitingApproval.
-        let is_non_gate = self.is_non_gate_doc_stage(stage);
+        let is_non_gate = self.is_non_gate_doc_stage(&stage);
         if is_non_gate {
             if non_empty {
                 if let Some(m) = mtime {
@@ -207,7 +285,7 @@ impl FlowState {
                 return true;
             }
             if !non_empty
-                && spec.allows_waiting_for_answer
+                && meta.allows_waiting_for_answer
                 && ts_ms.saturating_sub(stage_started) >= 3_000
                 && !self.waiting_for_answer
             {
@@ -234,22 +312,41 @@ impl FlowState {
         let promoted_from_five_stage = self.pr_number.is_some()
             && !self.stages.contains_key(&FlowStageId::CodeReview)
             && self.current_stage == FlowStageId::Pr;
-        normalize_legacy_stage_map(&mut self.stages, Some(self.current_stage), self.pr_number);
+        normalize_legacy_stage_map(&mut self.stages, Some(&self.current_stage), self.pr_number);
         if promoted_from_five_stage {
             self.current_stage = FlowStageId::CodeReview;
         }
-        for stage in FlowStageId::ALL {
-            let doc_file = stage.doc_filename().map(String::from);
-            self.stages.entry(stage).or_insert_with(|| FlowStageRecord {
-                status: FlowStageStatus::Pending,
-                started_ms: None,
-                completed_ms: None,
-                doc_file,
-                doc_updated_ms: None,
-                doc_revision: 0,
-                session_mode: None,
-                note: None,
-            });
+        let mut required: Vec<FlowStageId> = FlowStageId::ALL.to_vec();
+        for stage in self.effective_pipeline() {
+            if !required.contains(&stage) {
+                required.push(stage);
+            }
+        }
+        for c in &self.custom_stages {
+            let cid = FlowStageId::Custom(c.id.clone());
+            if !required.contains(&cid) {
+                required.push(cid);
+            }
+        }
+        for stage in required {
+            let doc_file = resolve_stage_meta(&stage, &self.custom_stages).doc_filename;
+            self.stages
+                .entry(stage)
+                .and_modify(|rec| {
+                    if rec.doc_file.is_none() && doc_file.is_some() {
+                        rec.doc_file = doc_file.clone();
+                    }
+                })
+                .or_insert_with(|| FlowStageRecord {
+                    status: FlowStageStatus::Pending,
+                    started_ms: None,
+                    completed_ms: None,
+                    doc_file,
+                    doc_updated_ms: None,
+                    doc_revision: 0,
+                    session_mode: None,
+                    note: None,
+                });
         }
     }
 
@@ -262,7 +359,7 @@ impl FlowState {
     ) {
         self.ensure_all_stages();
         let target = target.canonical();
-        let prev = self.current_stage;
+        let prev = self.current_stage.clone();
         let pipeline = self.effective_pipeline();
 
         if prev != target {
@@ -276,12 +373,12 @@ impl FlowState {
             }
 
             if let (Some(prev_idx), Some(target_idx)) = (
-                stage_order_index(&pipeline, prev),
-                stage_order_index(&pipeline, target),
+                stage_order_index(&pipeline, &prev),
+                stage_order_index(&pipeline, &target),
             ) {
                 if target_idx > prev_idx + 1 {
-                    for &mid in &pipeline[(prev_idx + 1)..target_idx] {
-                        if let Some(rec) = self.stages.get_mut(&mid) {
+                    for mid in &pipeline[(prev_idx + 1)..target_idx] {
+                        if let Some(rec) = self.stages.get_mut(mid) {
                             if matches!(
                                 rec.status,
                                 FlowStageStatus::Pending
@@ -316,15 +413,15 @@ impl FlowState {
     pub fn skip_to_stage(&mut self, target: FlowStageId, ts_ms: u64) {
         self.ensure_all_stages();
         let target = target.canonical();
-        let prev = self.current_stage;
+        let prev = self.current_stage.clone();
         let pipeline = self.effective_pipeline();
-        let prev_idx = stage_order_index(&pipeline, prev);
-        let target_idx = stage_order_index(&pipeline, target);
+        let prev_idx = stage_order_index(&pipeline, &prev);
+        let target_idx = stage_order_index(&pipeline, &target);
 
         if let (Some(p_idx), Some(t_idx)) = (prev_idx, target_idx) {
             if t_idx > p_idx {
-                for &s in &pipeline[p_idx..t_idx] {
-                    if let Some(rec) = self.stages.get_mut(&s) {
+                for s in &pipeline[p_idx..t_idx] {
+                    if let Some(rec) = self.stages.get_mut(s) {
                         if rec.status != FlowStageStatus::Done {
                             rec.status = FlowStageStatus::Skipped;
                             rec.completed_ms = Some(ts_ms);
@@ -414,7 +511,10 @@ impl FlowState {
             mutated = true;
         } else if matches!(
             kind,
-            FlowPromptKind::PlanRevise | FlowPromptKind::SelfReviewFix
+            FlowPromptKind::PlanRevise
+                | FlowPromptKind::SelfReviewFix
+                | FlowPromptKind::CustomStageRevise
+                | FlowPromptKind::CustomStage
         ) {
             self.mark_current_revise(ts_ms);
             mutated = true;
@@ -466,7 +566,7 @@ impl FlowState {
     ) {
         self.ensure_all_stages();
         let canonical = stage.canonical();
-        let promotes_gate = !self.is_non_gate_doc_stage(canonical);
+        let promotes_gate = !self.is_non_gate_doc_stage(&canonical);
         if let Some(rec) = self.stages.get_mut(&canonical) {
             rec.doc_file = Some(filename.into());
             rec.doc_updated_ms = Some(updated_ms);
@@ -517,9 +617,9 @@ impl FlowState {
         // Brand-new or uncommitted branches at 0 commits ahead of default_branch report
         // `is_merged=true` from `git branch --merged`. Only allow passive Cleanup promotion
         // when a real PR exists at a merge-eligible stage, or the flow is already in Cleanup.
-        let eligible_for_merge =
-            (has_pr && stage_spec(self.current_stage).supports_passive_merge)
-                || self.current_stage == FlowStageId::Cleanup;
+        let eligible_for_merge = (has_pr
+            && resolve_stage_meta(&self.current_stage, &self.custom_stages).supports_passive_merge)
+            || self.current_stage == FlowStageId::Cleanup;
 
         if is_merged && eligible_for_merge {
             for done_stage in [FlowStageId::Pr, FlowStageId::CodeReview] {
@@ -543,18 +643,51 @@ impl FlowState {
                     }
                 }
             }
-            if let Some(cleanup_rec) = self.stages.get_mut(&FlowStageId::Cleanup) {
-                if cleanup_rec.status != FlowStageStatus::AwaitingApproval
-                    && cleanup_rec.status != FlowStageStatus::Done
-                {
-                    cleanup_rec.status = FlowStageStatus::AwaitingApproval;
-                    cleanup_rec.started_ms.get_or_insert(ts_ms);
+            let pipeline = self.effective_pipeline();
+            let post_review_custom = if self.current_stage != FlowStageId::Cleanup {
+                next_stage_in_pipeline(&pipeline, &FlowStageId::CodeReview)
+                    .or_else(|| {
+                        if !pipeline.contains(&FlowStageId::CodeReview) {
+                            next_stage_in_pipeline(&pipeline, &FlowStageId::Pr)
+                        } else {
+                            None
+                        }
+                    })
+                    .filter(|next| {
+                        next.is_custom()
+                            && self
+                                .stages
+                                .get(next)
+                                .is_some_and(|r| r.status == FlowStageStatus::Pending)
+                    })
+            } else {
+                None
+            };
+            if let Some(next_custom) = post_review_custom {
+                if let Some(rec) = self.stages.get_mut(&next_custom) {
+                    rec.status = FlowStageStatus::Pending;
+                    rec.completed_ms = None;
+                    rec.note = None;
                     changed = true;
                 }
-            }
-            if self.current_stage != FlowStageId::Cleanup {
-                self.current_stage = FlowStageId::Cleanup;
-                changed = true;
+                if self.current_stage != next_custom {
+                    self.current_stage = next_custom;
+                    changed = true;
+                }
+            } else {
+                if let Some(cleanup_rec) = self.stages.get_mut(&FlowStageId::Cleanup) {
+                    if cleanup_rec.status != FlowStageStatus::AwaitingApproval
+                        && cleanup_rec.status != FlowStageStatus::Done
+                    {
+                        cleanup_rec.status = FlowStageStatus::AwaitingApproval;
+                        cleanup_rec.started_ms.get_or_insert(ts_ms);
+                        changed = true;
+                    }
+                }
+                if self.current_stage != FlowStageId::Cleanup {
+                    self.current_stage = FlowStageId::Cleanup;
+                    changed = true;
+                }
             }
             if has_pr {
                 let pr_num = self.pr_number.unwrap_or(0);
@@ -575,7 +708,7 @@ impl FlowState {
         } else if has_pr {
             if self.current_stage == FlowStageId::Pr {
                 let pipeline = self.effective_pipeline();
-                let next_stage = next_stage_in_pipeline(&pipeline, FlowStageId::Pr)
+                let next_stage = next_stage_in_pipeline(&pipeline, &FlowStageId::Pr)
                     .unwrap_or(FlowStageId::CodeReview);
                 if let Some(pr_rec) = self.stages.get_mut(&FlowStageId::Pr) {
                     pr_rec.status = FlowStageStatus::Done;
@@ -583,8 +716,12 @@ impl FlowState {
                     pr_rec.note = None;
                 }
                 if let Some(next_rec) = self.stages.get_mut(&next_stage) {
-                    next_rec.status = FlowStageStatus::Active;
-                    next_rec.started_ms.get_or_insert(ts_ms);
+                    if next_stage.is_custom() {
+                        next_rec.status = FlowStageStatus::Pending;
+                    } else {
+                        next_rec.status = FlowStageStatus::Active;
+                        next_rec.started_ms.get_or_insert(ts_ms);
+                    }
                     next_rec.completed_ms = None;
                     next_rec.note = None;
                 }
@@ -622,7 +759,9 @@ impl FlowState {
             }
         }
 
-        if !stage_spec(self.current_stage).allows_waiting_for_answer && self.waiting_for_answer {
+        if !resolve_stage_meta(&self.current_stage, &self.custom_stages).allows_waiting_for_answer
+            && self.waiting_for_answer
+        {
             self.waiting_for_answer = false;
             changed = true;
         }

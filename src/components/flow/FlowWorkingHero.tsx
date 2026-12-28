@@ -92,7 +92,7 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
     Math.max(termStatusMs, stageRec.started_ms ?? 0) || flow.updated_ms || nowMs;
   const elapsedMs = Math.max(0, nowMs - startedMs);
 
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   const copy = resolveWorkingHeroCopy(flow, stage, prWorkingMode);
   const docFile = getFlowStageDocFile(stage, flow);
   const showDocCheckBtn =

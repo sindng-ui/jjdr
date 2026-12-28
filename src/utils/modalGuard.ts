@@ -31,6 +31,7 @@ export type BlockingModalState = Pick<
   batchTeardownTargets?: UiStoreState["batchTeardownTargets"];
   flowArchiveModalOpen?: boolean;
   promoteFlowTarget?: unknown;
+  pipelineConfigTarget?: unknown;
 };
 
 /**
@@ -66,7 +67,9 @@ export function hasBlockingModalOpen(ui: BlockingModalState): boolean {
       ui.contextMenu ||
       ui.flowArchiveModalOpen ||
       ui.promoteFlowTarget ||
+      ui.pipelineConfigTarget ||
       useFlowStore.getState().flowArchiveModalOpen ||
-      useFlowStore.getState().promoteFlowTarget
+      useFlowStore.getState().promoteFlowTarget ||
+      useFlowStore.getState().pipelineConfigTarget
   );
 }

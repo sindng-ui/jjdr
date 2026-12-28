@@ -1,5 +1,4 @@
 use super::*;
-use crate::git::bootstrap::BootstrapConfig;
 use crate::store::projects::ProjectConfig;
 use uuid::Uuid;
 
@@ -11,13 +10,8 @@ fn make_project(id: &str, repo_path: &Path) -> ProjectConfig {
         color: "#6366f1".to_string(),
         default_branch: "main".to_string(),
         default_agent: "claude".to_string(),
-        verify_command: None,
-        build_policy: None,
-        flow_context_docs: Vec::new(),
-        flow_plan_skill: None,
-        flow_review_skill: None,
-        bootstrap: BootstrapConfig::default(),
         group: "Default".to_string(),
+        ..Default::default()
     }
 }
 

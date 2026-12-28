@@ -1,6 +1,6 @@
 # JJDR 전체 UI 시나리오 마스터 명세서 (`UI_SCENARIOS.md`)
 
-> **단일 진실 원천 (SSOT)**: 이 문서는 JJDR 앱의 처음부터 끝까지 모든 사용자 시나리오(**11개 Phase · 55개 시나리오, `S0-1` ~ `S10-4`**)를 정의합니다.
+> **단일 진실 원천 (SSOT)**: 이 문서는 JJDR 앱의 처음부터 끝까지 모든 사용자 시나리오(**11개 Phase · 56개 시나리오, `S0-1` ~ `S10-5`**)를 정의합니다.
 >
 > **필수 유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md) — UI 흐름·뷰·모달·단축키·오버레이가 추가/삭제/수정될 때마다 반드시 이 문서를 동기화하세요.
 >
@@ -22,7 +22,7 @@
 | **Phase 7** | [팔레트 · 검색 · 내장 뷰어 · 관리 모달 · Settings](#phase-7-팔레트--검색--내장-뷰어--관리-모달--settings) | `S7-1` ~ `S7-12` | 12 |
 | **Phase 8** | [Companion Rail 모핑 & 30초 드로어 유예](#phase-8-companion-rail-모핑--30초-드로어-유예) | `S8-1` ~ `S8-2` | 2 |
 | **Phase 9** | [백그라운드/모니터 OFF 절전 · Living Pill · 감시 훅 · Review-Only](#phase-9-백그라운드모니터-off-절전--living-pill--감시-훅) | `S9-1` ~ `S9-4` | 4 |
-| **Phase 10** | [Development Flow (AIDLC)](#phase-10-development-flow-aidlc-s10-1--s10-4) | `S10-1` ~ `S10-4` | 4 |
+| **Phase 10** | [Development Flow (AIDLC)](#phase-10-development-flow-aidlc-s10-1--s10-5) | `S10-1` ~ `S10-5` | 5 |
 
 ---
 
@@ -368,7 +368,7 @@
 
 ---
 
-### Phase 10: Development Flow (AIDLC) (`S10-1` ~ `S10-4`)
+### Phase 10: Development Flow (AIDLC) (`S10-1` ~ `S10-5`)
 
 - **`S10-1` Worktree Flow 생성 · Step 1 목표 입력 · 중간 승격 · CI 의존 빌드 정책**:
   - `CreateWorktreeModal` 상단 2단 토글(`Quick (단발성)` | `Flow (개발 절차)`)에서 `Flow` 선택 시 브랜치명과 AI만 고르고 즉시 생성(목표 사전 입력 불필요, 0ms 모달 닫힘). Rust가 `.git/info/exclude`에 `.jjdr-flow/`를 멱등 등록하고 `plan(pending)` 상태로 초기화한 뒤, 생성 완료 즉시 `Alt+W` Flow 스플릿 좌측 **Step 1 · 계획 수립(`FlowPlanGoalCard`)** 화면으로 자동 진입.
@@ -388,3 +388,7 @@
 - **`S10-4` Git Clean 격리 · PR 단위 폴더 번들 · Teardown 영구 아카이브 · `FlowArchiveModal` 열람**:
   - `.jjdr-flow/`는 `<common-git-dir>/info/exclude`에만 등록되어 `.gitignore`를 수정하지 않고 `git status`를 100% 깨끗하게 유지하며, 필요시 `[docs/ 내보내기]` 또는 Stage 6 PR 단위 `<repo>/docs/pr-archive/<PR-N_slug>/` 번들 저장으로 메인 레포에 영구 보관 가능.
   - 단건(`teardown_worktree`)·일괄(`teardown_worktrees_batch`) Worktree 삭제 직전 `.jjdr-flow/` 문서와 메타를 `%APPDATA%/jjdr/flow-archive/`(프로젝트당 100건·전체 400건 FIFO 상한)로 자동 영구 보관하며, `Ctrl+K` Command Palette 및 `ZenRecapModal`의 `[Flow 아카이브]`에서 `React.lazy` `<FlowArchiveModal>`로 언제든 검색·열람 가능.
+- **`S10-5` 프로젝트별 Flow 커스텀 단계 동적 추가 & 사내 스킬 체인(Skill Chain) 설정·연계 실행**:
+  - **진입점 3곳**: `ProjectModal` 고급 옵션(`ProjectAdvancedSection`의 `[파이프라인 & 스킬 설정]`), `RadarProjectNest` 프로젝트 헤더의 `[⚙ Flow]` 아이콘 버튼, `FlowStepperHeader`의 `[⚙]` 아이콘 버튼에서 `React.lazy` `z-[60]` Zero-Blur `<FlowPipelineConfigModal>`을 즉시 오픈(`Esc` 닫기 · `modalGuard` 단축키 차단).
+  - **동적 커스텀 단계 & 파이프라인 편집**: 기본 6단계 사이 임의 위치에 커스텀 단계(최대 8개, `c_*` ID / `c-*.md` 화이트리스트)를 4종 원클릭 템플릿(`설계 검토`, `테스트/QA 검증`, `보안·규정 체크`, `직접 추가`) 또는 레포 스킬 1클릭 변환으로 추가하고, `문서 결재(doc_gate)` / `작업 실행(action_gate)` 모드·추가 지시·Hotfix 스킵 여부를 지정. `↑`/`↓` 순서 변경 및 선택적 내장 단계(`self_review`/`code_review`, `pr`은 필수 앵커) ON/OFF 시에도 앵커(`plan` 시작 · `cleanup` 종료 · `pr < code_review`)가 자동 보장됨.
+  - **레포 스킬 자동 탐색 & 전 단계 스킬 체인(제안 A·B·C)**: 모달 오픈 시 `flow_discover_repo_skills`가 Git 호출 없이 레포 내 `.agents/skills`, `.claude/skills`, `.claude/commands`, `.codex/skills`, `.gemini/skills`, `.cursor/skills`의 스킬(최대 64개)을 자동 탐지해 모든 내장 6단계 및 커스텀 단계의 스킬 입력란에 자동완성으로 제공. 호출 방식(`프롬프트 지시(범용)` 기본 vs `직접 슬래시 호출 /skill(옵트인)`)을 선택해 저장(`flow_save_project_config`)하면, 신규 Flow 및 현재 열린 `plan(pending)` Flow에 즉시 반영되고, 스킬이 지정된 단계 실행 시 **Skill-First 슬림 래퍼 + Stage Boundary Guard**(사내 스킬이 JJDR 결재 게이트를 뛰어넘어 자동 진행하지 못하도록 차단)로 기존 기본 단계들과 자연스럽게 맞물려 동작.

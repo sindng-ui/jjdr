@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type {
   ActiveFlowWorkspace,
+  FlowCustomStageSpec,
+  FlowPipelineConfigTarget,
   FlowPromoteTarget,
   FlowStageId,
   FlowState,
@@ -36,6 +38,33 @@ function isSamePipeline(
   return true;
 }
 
+function isSameCustomStages(
+  a?: readonly FlowCustomStageSpec[] | null,
+  b?: readonly FlowCustomStageSpec[] | null
+): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA !== lenB) return false;
+  for (let i = 0; i < lenA; i += 1) {
+    const ca = a![i];
+    const cb = b![i];
+    if (
+      ca.id !== cb.id ||
+      ca.label !== cb.label ||
+      (ca.short_label ?? null) !== (cb.short_label ?? null) ||
+      ca.mode !== cb.mode ||
+      (ca.doc_file ?? null) !== (cb.doc_file ?? null) ||
+      (ca.skill ?? null) !== (cb.skill ?? null) ||
+      (ca.prompt_hint ?? null) !== (cb.prompt_hint ?? null) ||
+      ca.allow_code_edits !== cb.allow_code_edits ||
+      ca.skip_in_hotfix !== cb.skip_in_hotfix
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isSameFlowState(a: FlowState | undefined, b: FlowState): boolean {
   if (!a) return false;
   if (a === b) return true;
@@ -47,6 +76,7 @@ function isSameFlowState(a: FlowState | undefined, b: FlowState): boolean {
     a.current_stage !== b.current_stage ||
     (a.preset ?? "full") !== (b.preset ?? "full") ||
     !isSamePipeline(a.pipeline, b.pipeline) ||
+    !isSameCustomStages(a.custom_stages, b.custom_stages) ||
     a.waiting_for_answer !== b.waiting_for_answer ||
     (a.pr_number ?? null) !== (b.pr_number ?? null) ||
     (a.pr_url ?? null) !== (b.pr_url ?? null) ||
@@ -120,6 +150,7 @@ export interface FlowStoreState {
   activeFlowWorkspace: ActiveFlowWorkspace | null;
   promoteFlowTarget: FlowPromoteTarget | null;
   flowArchiveModalOpen: boolean;
+  pipelineConfigTarget: FlowPipelineConfigTarget | null;
   zenAutoOpenedStamps: Record<string, string>;
 
   mergeScannedFlows: (
@@ -136,6 +167,7 @@ export interface FlowStoreState {
   bumpFlowDocVersion: (worktreePath?: string) => void;
   setPromoteFlowTarget: (target: FlowPromoteTarget | null) => void;
   setFlowArchiveModalOpen: (open: boolean) => void;
+  setPipelineConfigTarget: (target: FlowPipelineConfigTarget | null) => void;
   markZenAutoOpened: (cardKey: string, stampToken: string) => void;
 }
 
@@ -144,6 +176,7 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
   activeFlowWorkspace: null,
   promoteFlowTarget: null,
   flowArchiveModalOpen: false,
+  pipelineConfigTarget: null,
   zenAutoOpenedStamps: {},
 
   mergeScannedFlows: (scanned, validNormWorktreePaths) =>
@@ -338,6 +371,12 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
   setFlowArchiveModalOpen: (open) =>
     set((state) =>
       state.flowArchiveModalOpen === open ? state : { flowArchiveModalOpen: open }
+    ),
+  setPipelineConfigTarget: (target) =>
+    set((state) =>
+      state.pipelineConfigTarget === target
+        ? state
+        : { pipelineConfigTarget: target }
     ),
   markZenAutoOpened: (cardKey, stampToken) =>
     set((state) => {

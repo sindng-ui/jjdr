@@ -1,22 +1,22 @@
 # JJDR Flow 개발 모드(AIDLC) 시나리오 · 요구사항 · 불변식 마스터 지침 (`FLOW_DEVELOPMENT_MODE_SPEC.md`)
 
 > **Tier 1 상시 요약 (자동 숙지)**: [important/flow_guardrails.md](../important/flow_guardrails.md) · **원클릭 회귀 게이트**: `npm run check:flow`
-> **연계 SSOT**: 사용자 UX 시나리오 [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S10-1`~`S10-4`) · 파일/Export 맵 [flow.md](app_map/flow.md) · 테스트 매트릭스 [TEST_COVERAGE_MATRIX.md](TEST_COVERAGE_MATRIX.md) · 성능 규칙 [important/performance_guidelines.md](../important/performance_guidelines.md) · 리뷰 불변식 [REVIEW_SYSTEM_INVARIANTS.md](REVIEW_SYSTEM_INVARIANTS.md)
+> **연계 SSOT**: 사용자 UX 시나리오 [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S10-1`~`S10-5`) · 파일/Export 맵 [flow.md](app_map/flow.md) · 테스트 매트릭스 [TEST_COVERAGE_MATRIX.md](TEST_COVERAGE_MATRIX.md) · 성능 규칙 [important/performance_guidelines.md](../important/performance_guidelines.md) · 리뷰 불변식 [REVIEW_SYSTEM_INVARIANTS.md](REVIEW_SYSTEM_INVARIANTS.md)
 > **영구 문서 원칙**: 파일명에 `plan`을 넣지 않아 7일 경과 아카이브(`scripts/archive-old-plans.mjs`) 대상에서 영구 제외됩니다. Flow 기능을 확장·수정·버그 픽스할 때마다 **반드시 이 문서의 해당 불변식/시나리오, `important/flow_guardrails.md`, 그리고 자동 회귀 테스트(`npm run check:flow`)를 함께 업데이트**하세요.
 
 ---
 
 ## 0. 문서 경계 (Anti-Overlap Contract) & 부분 읽기 라우팅
 
-이 문서는 `UI_SCENARIOS.md`나 `docs/app_map/flow.md`와 파일 목록을 중복 나열하지 않고, 오직 **Flow 개발 모드의 철학·End-to-End 시나리오(`F1`~`F9`)·상태 전이 진리표·17대 절대 불변식(`F-INV-01`~`F-INV-17`)·실전 장애 교훈(Pitfalls)·테스트 1:1 매핑·확장형 아키텍처 & 새 단계 추가 가이드**만 관리합니다.
+이 문서는 `UI_SCENARIOS.md`나 `docs/app_map/flow.md`와 파일 목록을 중복 나열하지 않고, 오직 **Flow 개발 모드의 철학·End-to-End 시나리오(`F1`~`F9`)·상태 전이 진리표·18대 절대 불변식(`F-INV-01`~`F-INV-18`)·실전 장애 교훈(Pitfalls)·테스트 1:1 매핑·확장형 아키텍처 & 새 단계 추가 가이드**만 관리합니다.
 
 | 수정 대상 경로 | 먼저 읽을 섹션 |
 | :--- | :---: |
-| `src-tauri/src/flow/{mod,registry,machine,storage,archive,review_tracker,cleanup}.rs`, `commands/flow.rs` | **섹션 2 · 3 (`F-INV-01`, `06`, `07`, `09`, `11`, `12`, `15`, `17`)** |
-| `src-tauri/src/flow/prompts.rs`, `ProjectAdvancedSection.tsx` | **섹션 3 (`F-INV-05`, `08`, `15`, `17`)** |
-| `src/utils/{flowRegistry,flowGateResolver,flowMachine,flowViewState,flowSyncHelpers,flowPaneDispatchHelpers,flowCleanupSummary}.ts`, `src/hooks/{useFlowDispatchHandoff,useFlowStageDocSync}.ts` | **섹션 2 · 3 (`F-INV-03`, `06`, `07`, `15`, `16`, `17`)** |
-| `src/utils/{flowWorkspace,docSplitWorkspace,teardownUiCleanup}.ts`, `src/store/useFlowStore.ts`, `src/hooks/useFlowSync.ts` | **섹션 2 · 3 (`F-INV-02`, `04`, `05`, `06`, `07`, `10`, `12`, `13`)** |
-| `src/components/flow/*.{ts,tsx}`, `src/hooks/useFlowPaneActions.ts`, `CreateWorktreeModal.tsx`, `ZenModeView.tsx` | **섹션 1 · 2 · 3 · 6 (`F-INV-02`, `03`, `04`, `10`, `13`, `14`, `15`, `16`, `17`)** |
+| `src-tauri/src/flow/{mod,custom,skills,registry,machine,storage,archive,review_tracker,cleanup}.rs`, `commands/flow.rs` | **섹션 2 · 3 (`F-INV-01`, `06`, `07`, `09`, `11`, `12`, `15`, `17`, `18`)** |
+| `src-tauri/src/flow/prompts.rs`, `ProjectAdvancedSection.tsx`, `FlowPipelineConfigModal.tsx` | **섹션 3 (`F-INV-05`, `08`, `15`, `17`, `18`)** |
+| `src/utils/{flowRegistry,flowPipelineConfig,flowGateResolver,flowMachine,flowViewState,flowSyncHelpers,flowPaneDispatchHelpers,flowCleanupSummary}.ts`, `src/hooks/{useFlowDispatchHandoff,useFlowStageDocSync}.ts` | **섹션 2 · 3 (`F-INV-03`, `06`, `07`, `15`, `16`, `17`, `18`)** |
+| `src/utils/{flowWorkspace,docSplitWorkspace,teardownUiCleanup}.ts`, `src/store/useFlowStore.ts`, `src/hooks/useFlowSync.ts` | **섹션 2 · 3 (`F-INV-02`, `04`, `05`, `06`, `07`, `10`, `12`, `13`, `18`)** |
+| `src/components/flow/*.{ts,tsx}`, `src/hooks/useFlowPaneActions.ts`, `CreateWorktreeModal.tsx`, `ZenModeView.tsx` | **섹션 1 · 2 · 3 · 6 (`F-INV-02`, `03`, `04`, `10`, `13`, `14`, `15`, `16`, `17`, `18`)** |
 
 ---
 
@@ -51,7 +51,7 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 
 ---
 
-## 섹션 3 · 절대 깨지면 안 되는 16대 불변식 (`F-INV-01` ~ `F-INV-16`)
+## 섹션 3 · 절대 깨지면 안 되는 18대 불변식 (`F-INV-01` ~ `F-INV-18`)
 
 ### `F-INV-01` · Git 0% 무오염 격리 & 보안 화이트리스트 (`storage.rs`)
 - `.jjdr-flow/`는 순수 파일시스템 `commondir` 파싱과 raw-bytes 읽기로 `<common-git-dir>/info/exclude`에만 멱등 등록합니다(비-UTF-8 기존 항목 무손실 보존).
@@ -137,6 +137,13 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 - `FlowState.pipeline` (`#[serde(default, skip_serializing_if = "Option::is_none")]`)이 미지정이면 기본 6단계 파이프라인을 사용하고, 지정 시 Rust `effective_pipeline()`과 TS `getEffectiveFlowPipeline()`·`getNextActiveStage()`·`getStageNumberCode()`·`getBundleDocCandidates()`가 동적 순서/번호/전이를 일관되게 계산합니다.
 - `PromptContext.stage_skills` (`resolve_stage_skill` → 레거시 `plan_skill`/`review_skill` 폴백)와 `FlowStageDescriptor.inspectDoc` 훅을 통해 새 단계 추가 시 코어 엔진/UI 하드코딩 없이 확장하며, `src/utils/flowRegistry.test.ts`가 Rust↔TS 레지스트리 1:1 정합성을 `npm run check:flow`에서 자동 강제합니다.
 
+### `F-INV-18` · 프로젝트별 동적 커스텀 단계 & 사내 스킬 체인(Skill Chain) 통합 (`flow/custom.rs`, `flow/skills.rs`, `flow/prompts.rs`, `flowPipelineConfig.ts`, `FlowPipelineConfigModal.tsx`)
+- 프로젝트별 커스텀 단계는 `FlowStageId::Custom(String)` (`[a-z0-9][a-z0-9_-]{1,39}`, 2~40자·예약 ID 제외·자동 생성 시 `c_` 접두사, 최대 `MAX_CUSTOM_FLOW_STAGES = 8`) 및 산출물 문서 화이트리스트(`^c-[a-z0-9][a-z0-9_-]{0,40}\.md$`)만 허용하며, 앵커 규칙(`plan` 시작 · `cleanup` 종료 · `pr`은 `code_review` 이전)을 Rust/TS 양쪽에서 강제합니다.
+- `ProjectConfig`의 `flow_pipeline`/`flow_custom_stages`/`flow_stage_skills`/`flow_skill_chain_mode`와 `FlowState`/`FlowArchiveSummary`의 `custom_stages`는 모두 `#[serde(default)]`이며, 기본 6단계 미설정 프로젝트에서는 `pipeline`/`custom_stages`가 `None`/빈 배열로 유지되어 기존 동작에 0% 영향입니다. 또한 `ProjectModal` 부분 편집 시 기존 Flow 파이프라인·스킬 체인 필드를 절대 덮어쓰지 않습니다.
+- **레포 스킬 자동 탐색(제안 A)**: `flow_discover_repo_skills`는 Git 서브프로세스 0회로 `.agents/skills/*/SKILL.md`·`.claude/skills/*/SKILL.md`·`.claude/commands/**/*.md`·`.codex/skills/*/SKILL.md`·`.gemini/skills/*/SKILL.md`·`.cursor/skills/*/SKILL.md`를 최대 64개·파일당 2KB 유계 읽기하여 자동완성 및 1클릭 커스텀 단계 추가를 제공합니다.
+- **Skill-First 슬림 래퍼 & Stage Boundary Guard & 2-Way 호출(제안 B·C)**: 단계에 명시적 스킬이 지정되면 사내 스킬의 자체 템플릿/체크리스트를 존중하는 슬림 래퍼 프롬프트를 생성하되 **Stage Boundary Guard**(현재 단계 종료 후 자동 다음 단계 진행 금지, JJDR 사람 결재 대기 강제)·목표/브랜치/`ci_only`/`.jjdr-flow/<doc>` 미러링은 반드시 유지합니다. `flow_skill_chain_mode`는 기본 `"prompt"`(범용 1줄 참조)와 옵트인 `"direct_slash"`(`/<skill> Read .jjdr-flow/prompt-latest.md ...`)를 지원합니다. 스킬 미지정 내장 단계 프롬프트는 기존과 100% 동일합니다.
+- UI는 `FLOW_STAGE_META[stage]` 직접 인덱싱 대신 `getFlowStageDescriptor(stage, flow)`(`WeakMap` O(1) 캐시 + 안전 폴백)를 사용하며, `FlowPipelineConfigModal`은 `React.lazy`·`z-[60]`·Zero-Blur·`modalGuard`/`escapeCascade` 통합을 준수합니다.
+
 ---
 
 ## 섹션 4 · 실전 장애 교훈 (Pitfalls Catalog)
@@ -175,6 +182,7 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 | `F-INV-15` | `flowHardening.test.ts` (`hotfix`/`refactor_docs` 게이트 분기) | `regression_tests::preset_backward_compat_hotfix_skip_and_prompt_injection`, `legacy_six_stage_and_five_stage_json_normalize_to_canonical_six_stages` |
 | `F-INV-16` | `flowViewState.test.ts` (`explicitDocPreview`), `flowHardening.test.ts` (`isFlowStageInterrupted`, `FlowCodeReviewWorkspace`/`FlowCleanupWorkspace` 정적 계약) | `regression_tests::storage_enforces_*` (`append_pr_log`), `review_tracker_tracks_rounds_*` |
 | `F-INV-17` | `flowRegistry.test.ts` (Rust↔TS 1:1 계약 · 동적 `pipeline` · `inspectFlowStageDoc` · `stageViewRegistry` · `shouldCheckFlowStageDoc`) | `flow::registry_tests::*` (Spec↔화이트리스트 정합 · 커스텀 `pipeline` 전이/레거시 JSON 호환 · `apply_prompt_dispatch`/`apply_manual_doc_save` · `stage_skills` 폴백) |
+| `F-INV-18` | `flowCustomPipeline.test.ts` (커스텀 단계 Descriptor/게이트 전 경계/Hotfix `skip_in_hotfix`/파이프라인 앵커·순서 이동·템플릿·레포 스킬 변환·Direct Slash 토큰), `useFlowStore.test.ts` (`custom_stages` 비교·`pipelineConfigTarget`), `modalGuard.test.ts` (`pipelineConfigTarget`) | `flow::custom_tests::*` (`c_*`/`c-*.md` 화이트리스트·경로 탈출 차단 · 커스텀 파이프라인 앵커/전이/Hotfix 스킵 · Skill-First 슬림 래퍼 + Stage Boundary Guard · `direct_slash` 1줄 지시문 · 레포 스킬 0-Git 탐색 64개 상한 · `FlowStageId::Custom` JSON 왕복) |
 
 ---
 
@@ -222,4 +230,4 @@ Flow는 6단계 하드코딩 분산 구조를 벗어나 **Capability 기반 Stag
 
 ### 6.4 파일 크기 분할 & 향후 고도화 백로그
 - 모든 Flow 모듈은 900줄 상한 대비 여유(목표 650줄 이하)를 유지하며, 신규 기능은 `flowRegistry`·`flowSyncHelpers`·`flowPaneDispatchHelpers`·`useFlowStageDocSync`·`stageViewRegistry`·독립 UI 카드(`Flow*Card.tsx`) 단위로 분리합니다.
-- **향후 백로그 후보**: 프로젝트별 커스텀 `pipeline` 프리셋 편집 UI, `flow_stage_skills` 프로젝트 설정 UI, 다중 AI 교차 리뷰 자동 병합 리포트, 팀 공용 Flow 템플릿 공유(`docs/flow-templates/`).
+- **향후 백로그 후보**: 다중 AI 교차 리뷰 자동 병합 리포트, 팀 공용 Flow 템플릿 공유(`docs/flow-templates/`).

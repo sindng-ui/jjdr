@@ -1,4 +1,5 @@
 import type { LiveActivityStage } from "../utils/liveDigest";
+import type { FlowCustomStageSpec, FlowSkillChainMode } from "./flow";
 
 export interface StatusInfo {
   state: "idle" | "working" | "done" | "blocked" | "error" | string;
@@ -99,6 +100,10 @@ export interface ProjectConfig {
   flow_context_docs?: string[];
   flow_plan_skill?: string | null;
   flow_review_skill?: string | null;
+  flow_pipeline?: string[];
+  flow_custom_stages?: FlowCustomStageSpec[];
+  flow_stage_skills?: Record<string, string>;
+  flow_skill_chain_mode?: FlowSkillChainMode | null;
   bootstrap: BootstrapConfig;
   group: string;
 }

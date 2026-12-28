@@ -19,7 +19,6 @@ import {
   type FlowState,
 } from "../../types/flow";
 import {
-  FLOW_STAGE_META,
   getFlowStageDocFile,
   type FlowGateActionModel,
 } from "../../utils/flowMachine";
@@ -53,6 +52,7 @@ interface FlowDecisionHeroCardProps {
   onRunSkip: () => void;
   onRunLocalVerify: () => void;
   onStartPlanAgain: () => void;
+  onRunCurrentStagePrompt?: () => void;
   onResumeInterrupted?: () => void;
   onEditGoal: () => void;
   onManualDocCheck: () => void;
@@ -115,6 +115,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   onRunSkip,
   onRunLocalVerify,
   onStartPlanAgain,
+  onRunCurrentStagePrompt,
   onResumeInterrupted,
   onEditGoal,
   onManualDocCheck,
@@ -181,7 +182,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     draftPr,
   ]);
 
-  const viewingDesc = getFlowStageDescriptor(viewingStage);
+  const viewingDesc = getFlowStageDescriptor(viewingStage, flow);
   const copy = resolveDecisionHeroCopy(flow, viewingStage, isViewingCurrentStage);
   const palette = TONE_MAP[copy.tone];
   const docFile = getFlowStageDocFile(viewingStage, flow);
@@ -196,6 +197,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     ? resolveInterruptedResumeSpec(viewingStage, {
         prNumber: flow.pr_number,
         stageNote: flow.stages?.[viewingStage]?.note,
+        customStages: flow.custom_stages,
       })
     : null;
 
@@ -212,6 +214,20 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
         onClick: () => {
           if (flow.pr_url) void openExternalUrl(flow.pr_url);
         },
+      });
+    }
+    if (
+      !isPlanRecovery &&
+      !showInterruptedResume &&
+      model.primary?.id !== "start_custom_stage" &&
+      viewingDesc.capabilities.enterPromptKind === "custom_stage" &&
+      onRunCurrentStagePrompt
+    ) {
+      secondaryRows.push({
+        key: "run_custom_stage",
+        label: `${viewingDesc.label} 지시 보내기 / 다시 실행`,
+        icon: <Play className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />,
+        onClick: onRunCurrentStagePrompt,
       });
     }
     if (model.secondaryPrDraft && onRunSecondaryPrDraft) {
@@ -420,7 +436,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             >
               <div className="flex flex-col gap-0.5 min-w-0">
                 <span className="text-[13.5px] font-extrabold">
-                  현재 단계({FLOW_STAGE_META[flow.current_stage].label})로 돌아가기
+                  현재 단계({getFlowStageDescriptor(flow.current_stage, flow).label})로 돌아가기
                 </span>
                 <span className="text-[11px] opacity-80">{copy.primarySubtext}</span>
               </div>
@@ -528,7 +544,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
                     onClick={() => onSelectStage(s)}
                     className="inline-flex items-center gap-1 text-[11px] font-mono-code font-medium cursor-pointer hover:underline"
                     style={{ color: "var(--text-muted)" }}
-                    title={`${FLOW_STAGE_META[s].label} 문서 열기`}
+                    title={`${getFlowStageDescriptor(s, flow).label} 문서 열기`}
                   >
                     <FileText
                       className="w-3 h-3 shrink-0"

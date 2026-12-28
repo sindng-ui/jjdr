@@ -158,6 +158,11 @@ const FlowArchiveModal = lazy(() =>
     default: m.FlowArchiveModal,
   }))
 );
+const FlowPipelineConfigModal = lazy(() =>
+  import("./components/flow/FlowPipelineConfigModal").then((m) => ({
+    default: m.FlowPipelineConfigModal,
+  }))
+);
 
 /** Hosts global synchronization, shortcut, index warmup, update, and PR detection hooks without re-rendering App. */
 const AppSyncControllers = React.memo(function AppSyncControllers() {
@@ -301,6 +306,9 @@ const AppModals = React.memo(function AppModals() {
   const perfHudOpen = useUiStore((s) => s.perfHudOpen);
   const promoteFlowOpen = useFlowStore((s) => s.promoteFlowTarget !== null);
   const flowArchiveModalOpen = useFlowStore((s) => s.flowArchiveModalOpen);
+  const flowPipelineConfigOpen = useFlowStore(
+    (s) => s.pipelineConfigTarget !== null
+  );
   const handleCloseManualReviewModal = React.useCallback(
     () => setManualReviewModalOpen(false),
     [setManualReviewModalOpen]
@@ -412,6 +420,11 @@ const AppModals = React.memo(function AppModals() {
       {flowArchiveModalOpen && (
         <Suspense fallback={null}>
           <FlowArchiveModal />
+        </Suspense>
+      )}
+      {flowPipelineConfigOpen && (
+        <Suspense fallback={null}>
+          <FlowPipelineConfigModal />
         </Suspense>
       )}
     </>

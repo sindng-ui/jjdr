@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FolderOpen, GitBranch, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
   inspectGitRepo,
@@ -11,6 +12,7 @@ import {
 import type { RepoInspectInfo } from "../../types/domain";
 import { PROJECT_COLORS } from "../../utils/format";
 import { AGENT_OPTIONS, DEFAULT_PROJECT_GROUPS } from "../../utils/agents";
+import { formatProjectFlowSummary } from "../../utils/flowPipelineConfig";
 import { ProjectAdvancedSection } from "./ProjectAdvancedSection";
 import { ProjectDefaultsSection } from "./ProjectDefaultsSection";
 
@@ -23,6 +25,20 @@ export const ProjectModal = React.memo(function ProjectModal() {
   const templates = useAppStore((s) => s.templates);
 
   const editing = target && target !== "new" ? target : null;
+  const liveEditingProject = useMemo(
+    () =>
+      editing
+        ? existingProjects.find((p) => p.id === editing.id) ?? editing
+        : null,
+    [editing, existingProjects]
+  );
+  const liveEditingProjectId = liveEditingProject?.id ?? null;
+  const handleOpenFlowPipelineConfig = useCallback(() => {
+    if (!liveEditingProjectId) return;
+    useFlowStore
+      .getState()
+      .setPipelineConfigTarget({ projectId: liveEditingProjectId });
+  }, [liveEditingProjectId]);
 
   const [repoPath, setRepoPath] = useState("");
   const [name, setName] = useState("");
@@ -149,6 +165,25 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setFlowReviewSkill("");
     }
   }, [target, editing, templates, existingProjects.length]);
+
+  // Keep Plan/Review skill inputs in sync if edited via FlowPipelineConfigModal while ProjectModal is open
+  useEffect(() => {
+    if (!liveEditingProject) return;
+    setFlowPlanSkill(
+      liveEditingProject.flow_stage_skills?.plan ??
+        liveEditingProject.flow_plan_skill ??
+        ""
+    );
+    setFlowReviewSkill(
+      liveEditingProject.flow_stage_skills?.self_review ??
+        liveEditingProject.flow_review_skill ??
+        ""
+    );
+  }, [
+    liveEditingProject?.flow_plan_skill,
+    liveEditingProject?.flow_review_skill,
+    liveEditingProject?.flow_stage_skills,
+  ]);
 
   if (!target) return null;
 
@@ -454,6 +489,14 @@ export const ProjectModal = React.memo(function ProjectModal() {
             onChangeFlowPlanSkill={setFlowPlanSkill}
             flowReviewSkill={flowReviewSkill}
             onChangeFlowReviewSkill={setFlowReviewSkill}
+            flowPipelineSummary={
+              liveEditingProject
+                ? formatProjectFlowSummary(liveEditingProject)
+                : undefined
+            }
+            onOpenFlowPipelineConfig={
+              liveEditingProject ? handleOpenFlowPipelineConfig : undefined
+            }
           />
         </div>
 

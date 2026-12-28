@@ -188,6 +188,14 @@ describe("hasBlockingModalOpen", () => {
     useFlowStore.setState({
       flowArchiveModalOpen: false,
       promoteFlowTarget: null,
+      pipelineConfigTarget: { projectId: "p1", worktreePath: "/repo/wt" },
+    });
+    expect(hasBlockingModalOpen(emptyState())).toBe(true);
+
+    useFlowStore.setState({
+      flowArchiveModalOpen: false,
+      promoteFlowTarget: null,
+      pipelineConfigTarget: null,
     });
     expect(hasBlockingModalOpen(emptyState())).toBe(false);
   });

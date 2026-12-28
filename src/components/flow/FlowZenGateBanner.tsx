@@ -53,17 +53,23 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
     flow.current_stage === "build" &&
     flow.stages.build?.status === "awaiting_approval";
 
+  const gatePreview = isBuildGate ? resolveFlowGateActions(flow) : null;
+  const quickBuildTarget =
+    flow.preset === "hotfix" && gatePreview?.primary?.targetStage === "pr"
+      ? gatePreview.primary
+      : gatePreview?.skip ?? null;
+
   const handleQuickSkipReviewToPr = async () => {
     if (busyRef.current) return;
     const gate = resolveFlowGateActions(flow);
-    const quickTargetStage =
-      flow.preset === "hotfix"
-        ? gate.primary?.targetStage ?? "pr"
-        : gate.skip?.targetStage ?? "pr";
-    const quickPromptKind =
-      flow.preset === "hotfix"
-        ? gate.primary?.promptKind ?? "pr_create"
-        : gate.skip?.promptKind ?? "pr_create";
+    const useHotfixPrimary =
+      flow.preset === "hotfix" && gate.primary?.targetStage === "pr";
+    const quickTargetStage = useHotfixPrimary
+      ? gate.primary?.targetStage ?? "pr"
+      : gate.skip?.targetStage ?? "pr";
+    const quickPromptKind = useHotfixPrimary
+      ? gate.primary?.promptKind ?? "pr_create"
+      : gate.skip?.promptKind ?? "pr_create";
     const termState = (
       useAppStore.getState().terminals[sessionAddress]?.status?.state ?? ""
     ).toLowerCase();
@@ -160,22 +166,24 @@ export const FlowZenGateBanner = React.memo(function FlowZenGateBanner({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        {isBuildGate && (
+        {isBuildGate && quickBuildTarget && (
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleQuickSkipReviewToPr()}
             className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
             style={{ color: "var(--text-secondary)" }}
-            title="자체 리뷰 건너뛰고 바로 GitHub PR 생성"
+            title={quickBuildTarget.label}
           >
             <SkipForward className="w-3 h-3 shrink-0" />
             <span>
               {busy
                 ? "전달 중…"
-                : flow.preset === "hotfix"
+                : flow.preset === "hotfix" && quickBuildTarget.targetStage === "pr"
                 ? "PR 생성 (Hotfix)"
-                : "리뷰 스킵 → PR"}
+                : quickBuildTarget.targetStage === "pr"
+                ? "리뷰 스킵 → PR"
+                : quickBuildTarget.label}
             </span>
           </button>
         )}

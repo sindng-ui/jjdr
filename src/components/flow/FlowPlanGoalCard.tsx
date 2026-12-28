@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight, Play, SkipForward } from "lucide-react";
+import { ArrowRight, Play, Settings2, SkipForward } from "lucide-react";
 import type { FlowPresetId } from "../../types/flow";
 import {
   FLOW_PRESET_META,
@@ -17,9 +17,11 @@ interface FlowPlanGoalCardProps {
   isCiOnly: boolean;
   busy: boolean;
   skipNextLabel?: string;
+  pipelinePreviewLabels?: readonly string[];
   onStartPlan: (goal: string, preset: FlowPresetId) => void;
   onSkipToBuild: () => void;
   onCancelEdit?: () => void;
+  onOpenPipelineConfig?: () => void;
 }
 
 /**
@@ -35,9 +37,11 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
   isCiOnly,
   busy,
   skipNextLabel = "구현",
+  pipelinePreviewLabels,
   onStartPlan,
   onSkipToBuild,
   onCancelEdit,
+  onOpenPipelineConfig,
 }: FlowPlanGoalCardProps) {
   const [draft, setDraft] = useState(initialGoal);
   const [preset, setPreset] = useState<FlowPresetId>(initialPreset);
@@ -196,6 +200,29 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
             >
               {FLOW_PRESET_META[preset].description}
             </p>
+            {pipelinePreviewLabels && pipelinePreviewLabels.length > 0 && (
+              <div className="mt-1 flex items-center justify-between gap-2 flex-wrap">
+                <span
+                  className="text-[10.5px] font-mono-code truncate"
+                  style={{ color: "var(--text-muted)" }}
+                  title={pipelinePreviewLabels.join(" › ")}
+                >
+                  {pipelinePreviewLabels.join(" › ")}
+                </span>
+                {onOpenPipelineConfig && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onOpenPipelineConfig}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer hover:underline disabled:opacity-40 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    <span>단계·스킬 설정</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Clean Goal Input */}

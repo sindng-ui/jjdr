@@ -17,8 +17,10 @@ import {
 } from "../../services/tauriFlowBridge";
 import { openExternalUrl } from "../../services/tauriBridge";
 import { renderMarkdownDocumentAsync } from "../../utils/markdownWorkerClient";
-import { FLOW_STAGE_META } from "../../utils/flowMachine";
-import { getEffectiveFlowPipeline } from "../../utils/flowRegistry";
+import {
+  getEffectiveFlowPipeline,
+  getFlowStageDescriptor,
+} from "../../utils/flowRegistry";
 import type { FlowArchiveSummary } from "../../types/flow";
 import "../../styles/githubMarkdown.css";
 
@@ -435,7 +437,7 @@ export const FlowArchiveModal = React.memo(function FlowArchiveModal() {
                             ) : status === "skipped" ? (
                               <SkipForward className="w-2.5 h-2.5" />
                             ) : null}
-                            {FLOW_STAGE_META[s].shortLabel}
+                            {getFlowStageDescriptor(s, selectedArchive).shortLabel}
                           </span>
                         );
                       })}

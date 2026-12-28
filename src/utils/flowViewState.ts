@@ -1,5 +1,6 @@
 import {
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowCustomStageSpec,
   type FlowPromptKind,
   type FlowStageId,
   type FlowStageStatus,
@@ -46,6 +47,8 @@ export interface FlowPaneModeInput {
   docSyncResolved?: boolean;
   /** Defaults to `false`; on dedicated workspace stages (`code_review`, `cleanup`), only opens `markdown_viewer` when explicitly requested by the user. */
   explicitDocPreview?: boolean;
+  /** Optional custom stage definitions snapshot from FlowState for resolving custom stage capabilities. */
+  customStages?: readonly FlowCustomStageSpec[] | null;
 }
 
 /**
@@ -71,7 +74,10 @@ export function resolveFlowPaneMode(input: FlowPaneModeInput): FlowPaneMode {
     return "code_viewer";
   }
 
-  const desc = getFlowStageDescriptor(input.viewingStage);
+  const desc = getFlowStageDescriptor(
+    input.viewingStage,
+    input.customStages ? { custom_stages: input.customStages } : null
+  );
   const isActionGate = desc.kind === "action_gate";
   const hasLiveAi = input.hasLiveAiSession !== false;
   const waitingForDocCreation =
@@ -140,7 +146,7 @@ export function isFlowStageInterrupted(input: {
   }
   const rec = input.flow.stages?.[input.viewingStage];
   if (!rec || rec.status !== "active") return false;
-  const desc = getFlowStageDescriptor(input.viewingStage);
+  const desc = getFlowStageDescriptor(input.viewingStage, input.flow);
   if (desc.capabilities.suppressInterruptedWarning) {
     return false;
   }
@@ -161,9 +167,16 @@ export interface InterruptedResumeSpec {
 
 export function resolveInterruptedResumeSpec(
   stage: FlowStageId,
-  opts?: { prNumber?: number | null; stageNote?: string | null }
+  opts?: {
+    prNumber?: number | null;
+    stageNote?: string | null;
+    customStages?: readonly FlowCustomStageSpec[] | null;
+  }
 ): InterruptedResumeSpec {
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(
+    stage,
+    opts?.customStages ? { custom_stages: opts.customStages } : null
+  );
   if (stage === "pr") {
     if (opts?.prNumber != null) {
       return { label: "코드리뷰로 이동", promptKind: null };
@@ -223,14 +236,14 @@ export function extractPrUrlFromPreviewLines(
  * from ever jumping into `cleanup` prematurely.
  */
 export function isEligibleForPassiveFlowMerge(
-  flow: Pick<FlowState, "current_stage">,
+  flow: Pick<FlowState, "current_stage" | "custom_stages">,
   prNumber: number | null,
   dirtyCount: number,
   isMerged: boolean
 ): boolean {
   if (!isMerged || dirtyCount !== 0) return false;
   if (flow.current_stage === "cleanup") return true;
-  const desc = getFlowStageDescriptor(flow.current_stage);
+  const desc = getFlowStageDescriptor(flow.current_stage, flow);
   return (
     prNumber !== null &&
     prNumber > 0 &&

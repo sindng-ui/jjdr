@@ -56,7 +56,7 @@ export function computeWorktreeTopBucket(
  */
 export function isEnteringFlowGoal(flow: FlowState | null): boolean {
   if (!flow) return false;
-  const desc = getFlowStageDescriptor(flow.current_stage);
+  const desc = getFlowStageDescriptor(flow.current_stage, flow);
   if (!desc.capabilities.supportsGoalEntry) return false;
   return !flow.goal.trim() || flow.stages[flow.current_stage]?.status === "pending";
 }
@@ -73,7 +73,7 @@ export function shouldCheckFlowStageDoc(input: {
 }): boolean {
   const { flow, prevBucket, curBucket, hasLiveAiInWt } = input;
   const stage = flow.current_stage;
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   const stageRec = flow.stages[stage];
 
   if (!stageRec) return false;

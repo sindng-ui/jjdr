@@ -18,11 +18,13 @@ import { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
 import { formatElapsed } from "../../utils/format";
 import { formatCodeReviewAgeLabel } from "../../utils/flowCleanupSummary";
 import {
-  FLOW_STAGE_META,
   getFlowStageDocFile,
   getFlowStageRecord,
 } from "../../utils/flowMachine";
-import { getStageNumberCode } from "../../utils/flowRegistry";
+import {
+  getFlowStageDescriptor,
+  getStageNumberCode,
+} from "../../utils/flowRegistry";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import { selectWorktreeAuthoredReview } from "../../utils/worktreeReviewStatus";
 import type { FlowReviewEventKind, FlowStageId, FlowState } from "../../types/flow";
@@ -39,6 +41,7 @@ interface FlowCodeReviewWorkspaceProps {
   prReviewState: FlowPrReviewState;
   busy: boolean;
   completedDocStages: FlowStageId[];
+  primaryAdvanceLabel?: string;
   onAdvanceToCleanup: () => void;
   onDispatchPrFixPrompt: (prompt: string, label: string) => Promise<void>;
   onOpenPrLog: () => void;
@@ -135,6 +138,7 @@ export const FlowCodeReviewWorkspace = React.memo(
     prReviewState,
     busy,
     completedDocStages,
+    primaryAdvanceLabel,
     onAdvanceToCleanup,
     onDispatchPrFixPrompt,
     onOpenPrLog,
@@ -475,7 +479,7 @@ export const FlowCodeReviewWorkspace = React.memo(
                 className="jjdr-primary-btn w-full px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer"
               >
                 <span className="text-[13px] font-extrabold">
-                  현재 단계({FLOW_STAGE_META[flow.current_stage].label})로 돌아가기
+                  현재 단계({getFlowStageDescriptor(flow.current_stage, flow).label})로 돌아가기
                 </span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
@@ -492,9 +496,10 @@ export const FlowCodeReviewWorkspace = React.memo(
                     <span>
                       {busy
                         ? "이동 중…"
-                        : prReviewState === "feedback"
-                        ? "리뷰 반영 완료 → 정리 단계로"
-                        : "정리 단계로 이동"}
+                        : primaryAdvanceLabel ||
+                          (prReviewState === "feedback"
+                            ? "리뷰 반영 완료 → 정리 단계로"
+                            : "정리 단계로 이동")}
                     </span>
                   </span>
                   <span className="text-[11px] opacity-80">
@@ -523,7 +528,7 @@ export const FlowCodeReviewWorkspace = React.memo(
                     onClick={() => onSelectStage(s)}
                     className="inline-flex items-center gap-1 text-[11px] font-mono-code font-medium cursor-pointer hover:underline"
                     style={{ color: "var(--text-muted)" }}
-                    title={`${FLOW_STAGE_META[s].label} 문서 열기`}
+                    title={`${getFlowStageDescriptor(s, flow).label} 문서 열기`}
                   >
                     <FileText
                       className="w-3 h-3 shrink-0"

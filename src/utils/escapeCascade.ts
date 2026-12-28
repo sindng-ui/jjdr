@@ -43,6 +43,10 @@ export function handleGlobalEscapeKey(
     ui.setRecapModalOpen(false);
     return true;
   }
+  if (useFlowStore.getState().pipelineConfigTarget) {
+    useFlowStore.getState().setPipelineConfigTarget(null);
+    return true;
+  }
   if (useFlowStore.getState().flowArchiveModalOpen) {
     useFlowStore.getState().setFlowArchiveModalOpen(false);
     return true;

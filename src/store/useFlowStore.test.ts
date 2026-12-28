@@ -140,4 +140,39 @@ describe("useFlowStore", () => {
     expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
     expect(useFlowStore.getState().promoteFlowTarget).toBeNull();
   });
+
+  it("tracks custom_stages equality and pipelineConfigTarget cleanly", () => {
+    const base = mkFlow("custom", 100);
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-c", base);
+    const withCustom: FlowState = {
+      ...base,
+      updated_ms: 100,
+      custom_stages: [
+        {
+          id: "c_design",
+          label: "설계",
+          mode: "doc_gate",
+          doc_file: "c-design.md",
+          allow_code_edits: false,
+          skip_in_hotfix: true,
+        },
+      ],
+    };
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-c", withCustom);
+    const refAfter = useFlowStore.getState().flowsByWorktree;
+    expect(
+      useFlowStore.getState().flowsByWorktree["k:/repo/wt-c"].custom_stages?.length
+    ).toBe(1);
+    // Identical custom_stages preserves reference
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-c", {
+      ...withCustom,
+      custom_stages: [{ ...withCustom.custom_stages![0] }],
+    });
+    expect(useFlowStore.getState().flowsByWorktree).toBe(refAfter);
+
+    useFlowStore.getState().setPipelineConfigTarget({ projectId: "p1", worktreePath: "K:\\repo\\wt-c" });
+    expect(useFlowStore.getState().pipelineConfigTarget?.projectId).toBe("p1");
+    useFlowStore.getState().setPipelineConfigTarget(null);
+    expect(useFlowStore.getState().pipelineConfigTarget).toBeNull();
+  });
 });

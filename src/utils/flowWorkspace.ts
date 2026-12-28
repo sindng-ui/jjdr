@@ -24,6 +24,7 @@ import {
 import { dispatchQuickReply } from "./quickReply";
 import { hasBlockingModalOpen } from "./modalGuard";
 import { buildFlowDocAbsPath, getFlowStageDocFile } from "./flowMachine";
+import { getFlowStageDescriptor } from "./flowRegistry";
 import {
   acknowledgeReadySession,
   computeSessionReadyStamp,
@@ -149,7 +150,10 @@ export async function syncFlowStageDocInLeftPane(
     }
     if (
       latestWs.viewingStage !== stage &&
-      !(latestWs.viewingStage === "build" && stage === "plan")
+      !(
+        getFlowStageDescriptor(latestWs.viewingStage, flowBefore).capabilities
+          .canPeekApprovedPlan && stage === "plan"
+      )
     ) {
       return false;
     }

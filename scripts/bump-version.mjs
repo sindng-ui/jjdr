@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * SemVer helper CLI for JJDR beta & stable release workflows.
  *

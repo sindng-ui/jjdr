@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { FlowCustomStageSpec, FlowSkillChainMode } from "../types/flow";
 import type {
   AppSettings,
   AttachResult,
@@ -293,6 +294,10 @@ export interface UpsertProjectPayload {
   flow_context_docs?: string[];
   flow_plan_skill?: string;
   flow_review_skill?: string;
+  flow_pipeline?: string[];
+  flow_custom_stages?: FlowCustomStageSpec[];
+  flow_stage_skills?: Record<string, string>;
+  flow_skill_chain_mode?: FlowSkillChainMode;
   bootstrap?: BootstrapConfig;
   group?: string;
 }

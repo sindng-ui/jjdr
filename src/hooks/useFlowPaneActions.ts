@@ -14,9 +14,9 @@ import {
 import { toggleDocTerminalSplitMode } from "../utils/docSplitWorkspace";
 import {
   buildFlowDocAbsPath,
-  FLOW_STAGE_META,
   type FlowGateActionModel,
 } from "../utils/flowMachine";
+import { getFlowStageDescriptor } from "../utils/flowRegistry";
 import {
   buildFlowTeardownTarget,
   buildResumeFallbackPrompt,
@@ -224,7 +224,11 @@ export function useFlowPaneActions({
         const updated = await flowSkipToStage(worktreePath, target);
         useFlowStore.getState().upsertFlow(worktreePath, updated);
         if (isSameWorktree()) setViewingFlowStage(target);
-        showToast(`'${FLOW_STAGE_META[target].label}' 단계로 이동했습니다.`, "info", 2600);
+        showToast(
+          `'${getFlowStageDescriptor(target, updated).label}' 단계로 이동했습니다.`,
+          "info",
+          2600
+        );
       } catch (err) {
         showToast(String(err), "error");
       } finally {
@@ -261,7 +265,7 @@ export function useFlowPaneActions({
     const abs = buildFlowDocAbsPath(worktreePath, currentDocFilename);
     const existing = await readTextFile(abs)
       .then((r) => r.content)
-      .catch(() => `# ${FLOW_STAGE_META[viewingStage].label}\n\n`);
+      .catch(() => `# ${getFlowStageDescriptor(viewingStage, flow).label}\n\n`);
     if (
       !mountedRef.current ||
       normalizePath(activeWorktreeRef.current) !== reqWt ||
@@ -570,11 +574,41 @@ export function useFlowPaneActions({
   );
 
   const viewingStageNote = flow.stages?.[viewingStage]?.note ?? null;
+  const handleRunCurrentStagePrompt = useCallback(async () => {
+    if (busyRef.current) return;
+    const desc = getFlowStageDescriptor(viewingStage, flow);
+    if (desc.capabilities.supportsGoalEntry && flow.goal.trim()) {
+      await handleStartPlanWithGoal(flow.goal, flow.preset);
+      return;
+    }
+    const kind = desc.capabilities.enterPromptKind;
+    if (!kind) return;
+    await executeFlowDispatch({
+      prepare: () =>
+        flowPrepareStagePrompt({
+          project_id: projectId,
+          worktree_path: worktreePath,
+          kind,
+          session_mode: "same_session",
+        }),
+      zenToast: `${desc.label} 지시를 AI에게 전달했습니다 · Zen Inbox로 복귀`,
+      normalToast: `${desc.label} 지시를 AI에게 전달했습니다.`,
+    });
+  }, [
+    viewingStage,
+    flow,
+    projectId,
+    worktreePath,
+    handleStartPlanWithGoal,
+    executeFlowDispatch,
+  ]);
+
   const handleResumeInterruptedStage = useCallback(async () => {
     if (busyRef.current) return;
     const spec = resolveInterruptedResumeSpec(viewingStage, {
       prNumber: flow.pr_number,
       stageNote: viewingStageNote,
+      customStages: flow.custom_stages,
     });
     if (spec.needsGoalStart && flow.goal.trim()) {
       await handleStartPlanWithGoal(flow.goal, flow.preset);
@@ -610,6 +644,7 @@ export function useFlowPaneActions({
     flow.preset,
     flow.pr_number,
     flow.branch,
+    flow.custom_stages,
     viewingStageNote,
     projectId,
     worktreePath,
@@ -676,6 +711,7 @@ export function useFlowPaneActions({
     handleSubmitFeedback,
     handleRunLocalVerify,
     handleStartPlanWithGoal,
+    handleRunCurrentStagePrompt,
     handleResumeInterruptedStage,
     handleDispatchPrFixPrompt,
     handleGeneratePrSummary,

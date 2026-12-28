@@ -1,7 +1,7 @@
 # Important: JJDR Flow Development Mode Guardrails (필수 숙지 Flow 불변식)
 
 > **마스터 문서 (온디맨드 열람)**: [docs/FLOW_DEVELOPMENT_MODE_SPEC.md](../docs/FLOW_DEVELOPMENT_MODE_SPEC.md)
-> **원클릭 회귀 검증**: Flow 도메인 파일 수정 시 반드시 **`npm run check:flow`** (FE 7 스위트 + Rust `flow::` 전체) ALL PASS를 확인하세요.
+> **원클릭 회귀 검증**: Flow 도메인 파일 수정 시 반드시 **`npm run check:flow`** (FE 8 스위트 + Rust `flow::` 전체) ALL PASS를 확인하세요.
 > **새 중간 단계 추가 레시피**: `docs/FLOW_DEVELOPMENT_MODE_SPEC.md` **섹션 6** (계층 경계 · Capability 매트릭스 · 4-Step 절차) 참조.
 > **비-Flow 작업 원칙**: 아래 트리거 경로를 건드리지 않는 작업에서는 마스터 문서를 읽지 않아도 됩니다(컨텍스트 절감).
 
@@ -11,15 +11,15 @@
 
 | 수정 대상 경로 | 먼저 읽을 섹션 (`FLOW_DEVELOPMENT_MODE_SPEC.md`) |
 | :--- | :---: |
-| `src-tauri/src/flow/{mod,registry,machine,storage,archive,review_tracker,cleanup}.rs`, `commands/flow.rs` | **섹션 2 · 3 (`F-INV-01`, `06`, `07`, `09`, `11`, `12`, `15`, `17`)** |
-| `src-tauri/src/flow/prompts.rs`, `ProjectAdvancedSection.tsx` | **섹션 3 (`F-INV-05`, `08`, `15`, `17`)** |
-| `src/utils/{flowRegistry,flowGateResolver,flowMachine,flowViewState,flowSyncHelpers,flowPaneDispatchHelpers,flowCleanupSummary}.ts`, `hooks/{useFlowDispatchHandoff,useFlowStageDocSync}.ts` | **섹션 2 · 3 (`F-INV-03`, `06`, `07`, `15`, `16`, `17`)** |
-| `src/utils/{flowWorkspace,docSplitWorkspace,teardownUiCleanup}.ts`, `store/useFlowStore.ts`, `hooks/useFlowSync.ts` | **섹션 2 · 3 (`F-INV-02`, `04`, `05`, `06`, `07`, `10`, `12`, `13`)** |
-| `src/components/flow/*.{ts,tsx}`, `src/hooks/useFlowPaneActions.ts`, `CreateWorktreeModal.tsx`, `ZenModeView.tsx` | **섹션 1 · 2 · 3 · 6 (`F-INV-02`, `03`, `04`, `10`, `13`, `14`, `15`, `16`, `17`)** |
+| `src-tauri/src/flow/{mod,custom,skills,registry,machine,storage,archive,review_tracker,cleanup}.rs`, `commands/flow.rs` | **섹션 2 · 3 (`F-INV-01`, `06`, `07`, `09`, `11`, `12`, `15`, `17`, `18`)** |
+| `src-tauri/src/flow/prompts.rs`, `ProjectAdvancedSection.tsx`, `FlowPipelineConfigModal.tsx` | **섹션 3 (`F-INV-05`, `08`, `15`, `17`, `18`)** |
+| `src/utils/{flowRegistry,flowPipelineConfig,flowGateResolver,flowMachine,flowViewState,flowSyncHelpers,flowPaneDispatchHelpers,flowCleanupSummary}.ts`, `hooks/{useFlowDispatchHandoff,useFlowStageDocSync}.ts` | **섹션 2 · 3 (`F-INV-03`, `06`, `07`, `15`, `16`, `17`, `18`)** |
+| `src/utils/{flowWorkspace,docSplitWorkspace,teardownUiCleanup}.ts`, `store/useFlowStore.ts`, `hooks/useFlowSync.ts` | **섹션 2 · 3 (`F-INV-02`, `04`, `05`, `06`, `07`, `10`, `12`, `13`, `18`)** |
+| `src/components/flow/*.{ts,tsx}`, `src/hooks/useFlowPaneActions.ts`, `CreateWorktreeModal.tsx`, `ZenModeView.tsx` | **섹션 1 · 2 · 3 · 6 (`F-INV-02`, `03`, `04`, `10`, `13`, `14`, `15`, `16`, `17`, `18`)** |
 
 ---
 
-## 2. 절대 깨지면 안 되는 Flow 핵심 불변식 Top 17
+## 2. 절대 깨지면 안 되는 Flow 핵심 불변식 Top 18
 
 1. **`F-INV-01` (Git 0% 무오염 & 원자 락)**: `.jjdr-flow/`는 `<common-git-dir>/info/exclude`에만 raw-bytes 멱등 등록(`.gitignore` 무수정, `git status` 클린), worktree 32-stripe 뮤텍스 + NTFS 안전 `write_atomic` + `ALLOWED_FLOW_DOC_FILES` + `1 MiB` + UTF-8 안전 `append_pr_log` 절삭 + `prompt-latest.md` export/아카이브 차단 + 경로 탈출 거부.
 2. **`F-INV-02` (생성/목표 분리 & 즉시 부착)**: `CreateWorktreeModal` Flow 모드는 브랜치/AI만 선택 → `plan(pending)` 생성 후 `Alt+W` `FlowPlanGoalCard` 자동 진입, 신규 `address`/raw `terminals` 폴백으로 우측 터미널 즉시 부착.
@@ -38,6 +38,7 @@
 15. **`F-INV-15` (프리셋·레거시 6/5단계 하위 호환)**: `FlowState.preset` 및 `FlowState.review_tracker` `#[serde(default)]`, 구 6단계(`pr_fix`/`merge`) serde alias 및 5단계(`pr`+`pr_number`) `normalize_legacy_stage_map` 무손실 호환 유지, `hotfix`는 Build 주 CTA를 1클릭 `PR 생성 (Hotfix)`로 승격(+ `PR 초안 먼저 작성` 보조)하되 `Done` 리뷰 보존.
 16. **`F-INV-16` (중단 복구 · Stage 5 장기 코드리뷰 워크스페이스 & Stage 6 마무리)**: `hasLiveAiSession === false` `active` 단계(Stage 1~4)는 `working_hero` 고착 대신 `[▶ 이어서 진행]` 복구 스트립 제공(장기 체류 Stage 5 `code_review`·Stage 6 `cleanup`은 오탐 중단 경고 비노출 및 `explicitDocPreview` 전까지 `markdown_viewer` 자동 탈취 차단); `FlowCodeReviewWorkspace` + `FlowPrReviewPanel`이 Stage 5에서 O(1) 구독으로 `FlowQuickReviewerBanner`·`[리뷰어 지정]`·코멘트 반영→`04-pr-log.md`→`Re-req`·라운드/타임라인 트래킹을 완결.
 17. **`F-INV-17` (Capability 기반 Stage Registry · 동적 파이프라인 · Rust↔TS 계약)**: 모든 단계 메타·문서 역할(`FlowDocRole`)·행동 성질(`FlowStageKind`/Capabilities)·프리셋 스킵 목록은 Rust `flow/registry.rs`와 TS `utils/flowRegistry.ts` 단일 진실 공급원에서 선언하며 `flowRegistry.test.ts`가 1:1 드리프트를 자동 차단; `FlowState.pipeline` (`#[serde(default)]`)·`inspectFlowStageDoc`·`PromptContext.stage_skills` 확장 훅 및 동적 `STAGE 0N` 순번 계산을 유지해 중간 단계 삽입 시 기존 엔진/UI 하드코딩 누적을 차단.
+18. **`F-INV-18` (프로젝트별 동적 커스텀 단계 & 사내 스킬 체인 통합)**: `FlowStageId::Custom` (`c_*`, 최대 8개)·`c-*.md` 화이트리스트·앵커 규칙(`plan` 시작·`cleanup` 종료·`pr < code_review`)을 Rust/TS 양쪽에서 강제하고, `ProjectModal` 부분 편집 시 기존 Flow 설정을 보존; 레포 스킬 자동 탐색(0-Git, 최대 64개·2KB), 명시적 스킬 지정 시 **Skill-First 슬림 래퍼 + Stage Boundary Guard(사람 결재 대기 강제)** + 2-Way 호출(`prompt` 기본 / `direct_slash` 옵트인)을 적용하며, 모든 UI는 `getFlowStageDescriptor(stage, flow)`(`WeakMap` O(1))로 조회하고 `FlowPipelineConfigModal`은 `React.lazy`·`z-[60]`·Zero-Blur를 준수.
 
 ---
 

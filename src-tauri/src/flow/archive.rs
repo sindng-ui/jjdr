@@ -107,6 +107,7 @@ pub fn archive_flow_if_exists(
                 pr_number: state.pr_number,
                 pr_url: state.pr_url.clone(),
                 pipeline: state.pipeline.clone(),
+                custom_stages: state.custom_stages.clone(),
                 created_ms: state.created_ms,
                 archived_ms: ts,
                 archive_dir: target_dir.to_string_lossy().to_string(),

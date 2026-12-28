@@ -35,17 +35,17 @@ fn registry_stage_specs_match_allowed_docs_and_canonical_order() {
     assert!(!is_allowed_stage_doc("../secret.md"));
     assert!(!is_allowed_stage_doc("unknown.md"));
 
-    assert_eq!(stage_spec(FlowStageId::Plan).kind, FlowStageKind::DocGate);
+    assert_eq!(stage_spec(&FlowStageId::Plan).kind, FlowStageKind::DocGate);
     assert_eq!(
-        stage_spec(FlowStageId::Build).kind,
+        stage_spec(&FlowStageId::Build).kind,
         FlowStageKind::ActionGate
     );
     assert_eq!(
-        stage_spec(FlowStageId::Pr).doc_role,
+        stage_spec(&FlowStageId::Pr).doc_role,
         FlowDocRole::OptionalDraft
     );
     assert_eq!(
-        stage_spec(FlowStageId::CodeReview).kind,
+        stage_spec(&FlowStageId::CodeReview).kind,
         FlowStageKind::Workspace
     );
     assert_eq!(
@@ -81,7 +81,7 @@ fn custom_pipeline_controls_transitions_skips_and_preserves_legacy_default() {
         FlowStageId::Cleanup,
     ]);
     assert_eq!(
-        next_stage_in_pipeline(&custom.effective_pipeline(), FlowStageId::Build),
+        next_stage_in_pipeline(&custom.effective_pipeline(), &FlowStageId::Build),
         Some(FlowStageId::Pr)
     );
 
@@ -185,14 +185,14 @@ fn prompt_context_stage_skills_overrides_legacy_fields_and_falls_back_cleanly() 
     };
 
     assert_eq!(
-        ctx.resolve_stage_skill(FlowStageId::Plan),
+        ctx.resolve_stage_skill(&FlowStageId::Plan),
         Some("/custom-stage-plan")
     );
     assert_eq!(
-        ctx.resolve_stage_skill(FlowStageId::SelfReview),
+        ctx.resolve_stage_skill(&FlowStageId::SelfReview),
         Some("/legacy-review")
     );
-    assert_eq!(ctx.resolve_stage_skill(FlowStageId::Build), None);
+    assert_eq!(ctx.resolve_stage_skill(&FlowStageId::Build), None);
 
     let plan_prompt = build_stage_prompt(FlowPromptKind::Plan, &ctx);
     assert!(plan_prompt.contains("`/custom-stage-plan`"));

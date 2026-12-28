@@ -408,6 +408,8 @@ pub fn run() {
             commands::flow::flow_complete_cleanup,
             commands::flow::flow_list_archives,
             commands::flow::flow_read_archive_doc,
+            commands::flow::flow_discover_repo_skills,
+            commands::flow::flow_save_project_config,
         ])
         .build(tauri::generate_context!())
         .expect("error while building jjdr tauri application");

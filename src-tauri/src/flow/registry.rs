@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use super::custom::{
+    default_custom_doc_filename, is_valid_custom_doc_filename, CustomStageMode, FlowCustomStageSpec,
+};
 use super::{FlowPresetId, FlowStageId, FLOW_PROMPT_FILE};
 
 pub const STAGE_NOTE_CREATING_PR: &str = "creating_pr";
@@ -24,7 +27,7 @@ pub enum FlowDocRole {
     None,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowStageSpec {
     pub id: FlowStageId,
     pub label: &'static str,
@@ -36,10 +39,20 @@ pub struct FlowStageSpec {
     pub supports_passive_merge: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowPresetSpec {
     pub id: FlowPresetId,
     pub skipped_stages: &'static [FlowStageId],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedStageMeta {
+    pub kind: FlowStageKind,
+    pub doc_role: FlowDocRole,
+    pub doc_filename: Option<String>,
+    pub allows_waiting_for_answer: bool,
+    pub allows_doc_gate_promotion: bool,
+    pub supports_passive_merge: bool,
 }
 
 pub const FLOW_STAGE_SPECS: &[FlowStageSpec] = &[
@@ -120,13 +133,70 @@ pub const FLOW_PRESET_SPECS: &[FlowPresetSpec] = &[
     },
 ];
 
-pub fn stage_spec(id: FlowStageId) -> &'static FlowStageSpec {
-    for spec in FLOW_STAGE_SPECS {
-        if spec.id == id {
-            return spec;
+pub fn builtin_stage_spec(id: &FlowStageId) -> Option<&'static FlowStageSpec> {
+    FLOW_STAGE_SPECS.iter().find(|spec| &spec.id == id)
+}
+
+pub fn stage_spec(id: &FlowStageId) -> &'static FlowStageSpec {
+    builtin_stage_spec(id).unwrap_or(&FLOW_STAGE_SPECS[0])
+}
+
+/// Resolves runtime capabilities/metadata for both built-in and user-defined custom stages.
+pub fn resolve_stage_meta(
+    id: &FlowStageId,
+    custom_stages: &[FlowCustomStageSpec],
+) -> ResolvedStageMeta {
+    if let Some(spec) = builtin_stage_spec(id) {
+        return ResolvedStageMeta {
+            kind: spec.kind,
+            doc_role: spec.doc_role,
+            doc_filename: spec.doc_filename.map(String::from),
+            allows_waiting_for_answer: spec.allows_waiting_for_answer,
+            allows_doc_gate_promotion: spec.allows_doc_gate_promotion,
+            supports_passive_merge: spec.supports_passive_merge,
+        };
+    }
+
+    if let FlowStageId::Custom(cid) = id {
+        if let Some(custom) = custom_stages.iter().find(|c| c.id == *cid) {
+            return match custom.mode {
+                CustomStageMode::DocGate => {
+                    let doc_file = custom
+                        .doc_file
+                        .as_deref()
+                        .filter(|f| is_valid_custom_doc_filename(f))
+                        .map(String::from)
+                        .unwrap_or_else(|| default_custom_doc_filename(&custom.id));
+                    ResolvedStageMeta {
+                        kind: FlowStageKind::DocGate,
+                        doc_role: FlowDocRole::Gate,
+                        doc_filename: Some(doc_file),
+                        allows_waiting_for_answer: false,
+                        allows_doc_gate_promotion: true,
+                        supports_passive_merge: false,
+                    }
+                }
+                CustomStageMode::ActionGate => ResolvedStageMeta {
+                    kind: FlowStageKind::ActionGate,
+                    doc_role: FlowDocRole::None,
+                    doc_filename: None,
+                    allows_waiting_for_answer: false,
+                    allows_doc_gate_promotion: false,
+                    supports_passive_merge: false,
+                },
+            };
         }
     }
-    &FLOW_STAGE_SPECS[0]
+
+    // Safe fallback for unknown custom IDs
+    ResolvedStageMeta {
+        kind: FlowStageKind::ActionGate,
+        doc_role: FlowDocRole::None,
+        doc_filename: None,
+        allows_waiting_for_answer: false,
+        allows_doc_gate_promotion: false,
+        supports_passive_merge: false,
+    }
 }
 
 pub fn preset_spec(id: FlowPresetId) -> &'static FlowPresetSpec {
@@ -142,9 +212,13 @@ pub fn is_allowed_stage_doc(filename: &str) -> bool {
     if filename == FLOW_PROMPT_FILE {
         return true;
     }
-    FLOW_STAGE_SPECS
+    if FLOW_STAGE_SPECS
         .iter()
         .any(|spec| spec.doc_filename == Some(filename))
+    {
+        return true;
+    }
+    is_valid_custom_doc_filename(filename)
 }
 
 pub fn is_exportable_stage_doc(filename: &str) -> bool {
@@ -155,25 +229,28 @@ pub fn is_exportable_stage_doc(filename: &str) -> bool {
 /// Falls back to the canonical default pipeline if the input is empty.
 pub fn sanitize_pipeline(raw: &[FlowStageId]) -> Vec<FlowStageId> {
     let mut out = Vec::with_capacity(raw.len().max(FLOW_STAGE_SPECS.len()));
-    for &stage in raw {
+    for stage in raw {
         let canonical = stage.canonical();
         if !out.contains(&canonical) {
             out.push(canonical);
         }
     }
     if out.is_empty() {
-        FLOW_STAGE_SPECS.iter().map(|s| s.id).collect()
+        FLOW_STAGE_SPECS.iter().map(|s| s.id.clone()).collect()
     } else {
         out
     }
 }
 
-pub fn stage_order_index(pipeline: &[FlowStageId], stage: FlowStageId) -> Option<usize> {
+pub fn stage_order_index(pipeline: &[FlowStageId], stage: &FlowStageId) -> Option<usize> {
     let canonical = stage.canonical();
-    pipeline.iter().position(|&s| s == canonical)
+    pipeline.iter().position(|s| *s == canonical)
 }
 
-pub fn next_stage_in_pipeline(pipeline: &[FlowStageId], stage: FlowStageId) -> Option<FlowStageId> {
+pub fn next_stage_in_pipeline(
+    pipeline: &[FlowStageId],
+    stage: &FlowStageId,
+) -> Option<FlowStageId> {
     let idx = stage_order_index(pipeline, stage)?;
-    pipeline.get(idx + 1).copied()
+    pipeline.get(idx + 1).cloned()
 }

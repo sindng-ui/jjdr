@@ -1,6 +1,6 @@
 # JJDR 영속 데이터 스키마 · 상한 · 핵심 상태 머신 (`STATE_AND_PERSISTENCE_SCHEMA.md`)
 
-> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-4`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
+> **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-5`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
 > **목적**: 버전 업그레이드 시 사용자 설정·이력 호환성을 보장하고, FE↔Rust 간 상태 전이 불일치를 예방하기 위한 영속 스키마 및 상태 머신 사전입니다.
 
@@ -106,10 +106,10 @@ stateDiagram-v2
 
 ---
 
-## Development Flow (AIDLC) 영속화 & 유계 상한 (`S10-1` ~ `S10-4`)
+## Development Flow (AIDLC) 영속화 & 유계 상한 (`S10-1` ~ `S10-5`)
 
-- **Worktree 로컬 격리 저장소**: `<worktree>/.jjdr-flow/{flow.json, prompt-latest.md, 01-plan.md, 02-self-review.md, 03-pr-draft.md, 04-pr-log.md, 05-summary.md}` (6단계 정규 스키마 `plan | build | self_review | pr | code_review | cleanup` · 구 6단계 `pr_fix`/`merge` serde alias 및 5단계 `pr(pr_number!=null)`는 `normalize_legacy_stage_map`으로 무손실 정규화 · `FlowState.pipeline?: FlowStageId[]` `#[serde(default, skip_serializing_if = "Option::is_none")]` 선택적 동적 파이프라인 · `FlowState.review_tracker`: `current_round`/`request_count`/`feedback_count`/`fix_count`/`events`(최대 `50`건 FIFO) `#[serde(default)]` · worktree별 32-stripe 뮤텍스 직렬화, NTFS 안전 `tmp + rename` 백오프 쓰기, 문서당 1MiB 상한, `04-pr-log.md` UTF-8 문자 경계 안전 절삭, `<common-git-dir>/info/exclude` raw-bytes 멱등 등록으로 비-UTF-8 보존 및 Git Clean 유지, `FlowState.preset`: `"full" | "hotfix" | "refactor_docs"` `#[serde(default)]`).
-- **PR 단위 프로젝트 산출물 폴더 (Stage 6 선택 옵션)**: `<repo_path>/docs/pr-archive/<PR-N_slug>/` — Worktree 삭제 후에도 메인 레포에 보존되도록 선택한 `.jjdr-flow/*.md` 문서 + 0-AI 자동 생성 `README.md`를 `canonicalize` 경로 탈출 차단·화이트리스트·1MiB 상한 아래 원자 저장.
-- **영구 아카이브**: `%APPDATA%/jjdr/flow-archive/<project_id>/<YYYY-MM-DD>_<branch>_<ts>_<uuid6>/` — Worktree 단건/일괄 Teardown 직전 또는 Stage 6 마무리 시 자동 스냅샷 저장 (`MAX_FLOW_ARCHIVES_PER_PROJECT = 100`, `MAX_TOTAL_FLOW_ARCHIVES = 400` FIFO 정리, `ARCHIVE_LOCK` 직렬화).
-- **프론트엔드 격리 스토어 (`useFlowStore`) & UI 기본값**: `flowsByWorktree` 최대 `300`건 상한(단조 `updated_ms` 보호 · `review_tracker` 동등성 비교 · `removeFlows` 일괄 프루닝), `zenAutoOpenedStamps` 최대 `200`건 LRU 상한, `useFlowSync` `lastBucketByWt`/`lastPrSyncSigByWt`/`lastReviewTrackSigByWt` 각 `400`건 LRU 상한, Stage 6 마무리 선택지 사용자 기본값 `localStorage["jjdr.flow_cleanup_prefs.v1"]`.
-- **`ProjectConfig` 확장 (`projects.json`)**: `build_policy?: "local" | "ci_only"` (기본 `"local"`), `flow_context_docs?: string[]` (최대 16개 경로), `flow_plan_skill?: string | null`, `flow_review_skill?: string | null`.
+- **Worktree 로컬 격리 저장소**: `<worktree>/.jjdr-flow/{flow.json, prompt-latest.md, 01-plan.md, 02-self-review.md, 03-pr-draft.md, 04-pr-log.md, 05-summary.md, c-*.md}` (내장 6단계 `plan | build | self_review | pr | code_review | cleanup` + 동적 커스텀 단계 `c_*` 최대 8개 · 구 6단계 `pr_fix`/`merge` serde alias 및 5단계 `pr(pr_number!=null)`는 `normalize_legacy_stage_map`으로 무손실 정규화 · `FlowState.pipeline?: FlowStageId[]` & `FlowState.custom_stages?: FlowCustomStageSpec[]` `#[serde(default)]` · `FlowState.review_tracker`: `current_round`/`request_count`/`feedback_count`/`fix_count`/`events`(최대 `50`건 FIFO) `#[serde(default)]` · worktree별 32-stripe 뮤텍스 직렬화, NTFS 안전 `tmp + rename` 백오프 쓰기, 문서당 1MiB 상한, `c-*.md` 정규식 화이트리스트, `04-pr-log.md` UTF-8 문자 경계 안전 절삭, `<common-git-dir>/info/exclude` raw-bytes 멱등 등록으로 비-UTF-8 보존 및 Git Clean 유지, `FlowState.preset`: `"full" | "hotfix" | "refactor_docs"` `#[serde(default)]`).
+- **PR 단위 프로젝트 산출물 폴더 (Stage 6 선택 옵션)**: `<repo_path>/docs/pr-archive/<PR-N_slug>/` — Worktree 삭제 후에도 메인 레포에 보존되도록 선택한 `.jjdr-flow/*.md` 문서(커스텀 `c-*.md` 포함) + 0-AI 자동 생성 `README.md`를 `canonicalize` 경로 탈출 차단·화이트리스트·1MiB 상한 아래 원자 저장.
+- **영구 아카이브**: `%APPDATA%/jjdr/flow-archive/<project_id>/<YYYY-MM-DD>_<branch>_<ts>_<uuid6>/` — Worktree 단건/일괄 Teardown 직전 또는 Stage 6 마무리 시 `custom_stages` 메타 포함 자동 스냅샷 저장 (`MAX_FLOW_ARCHIVES_PER_PROJECT = 100`, `MAX_TOTAL_FLOW_ARCHIVES = 400` FIFO 정리, `ARCHIVE_LOCK` 직렬화).
+- **프론트엔드 격리 스토어 (`useFlowStore`) & UI 기본값**: `flowsByWorktree` 최대 `300`건 상한(단조 `updated_ms` 보호 · `review_tracker`/`pipeline`/`custom_stages` 동등성 비교 · `removeFlows` 일괄 프루닝), `pipelineConfigTarget` 모달 상태, `zenAutoOpenedStamps` 최대 `200`건 LRU 상한, `useFlowSync` `lastBucketByWt`/`lastPrSyncSigByWt`/`lastReviewTrackSigByWt` 각 `400`건 LRU 상한, Stage 6 마무리 선택지 사용자 기본값 `localStorage["jjdr.flow_cleanup_prefs.v1"]`.
+- **`ProjectConfig` 확장 (`projects.json`)**: `build_policy?: "local" | "ci_only"` (기본 `"local"`), `flow_context_docs?: string[]` (최대 16개 경로), `flow_plan_skill?: string | null`, `flow_review_skill?: string | null`, `flow_pipeline?: FlowStageId[]` (`#[serde(default)]`, 기본 6단계와 동일 시 생략), `flow_custom_stages?: FlowCustomStageSpec[]` (`#[serde(default)]`, 최대 8개), `flow_stage_skills?: Record<string, string>` (`#[serde(default)]`, 내장 6단계+커스텀 전 단계 스킬 매핑 · 레거시 `flow_plan_skill`/`flow_review_skill` 양방향 미러링), `flow_skill_chain_mode?: "prompt" | "direct_slash"` (`#[serde(default)]`, 기본 `"prompt"`).

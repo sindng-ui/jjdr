@@ -106,7 +106,16 @@ fn build_pr_bundle_readme(
             .get(&stage)
             .map(|r| format!("{:?}", r.status))
             .unwrap_or_else(|| "Pending".to_string());
-        md.push_str(&format!("- `{}`: **{}**\n", stage.label(), status));
+        if let Some(custom) = state.custom_stage_spec(&stage) {
+            md.push_str(&format!(
+                "- {} (`{}`): **{}**\n",
+                custom.label,
+                stage.as_str(),
+                status
+            ));
+        } else {
+            md.push_str(&format!("- `{}`: **{}**\n", stage.label(), status));
+        }
     }
     md.push('\n');
 

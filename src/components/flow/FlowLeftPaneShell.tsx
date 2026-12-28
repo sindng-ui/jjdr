@@ -126,7 +126,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const hasLiveAiSession = aiLivenessMask > 0;
 
   const viewingStage: FlowStageId = activeWs?.viewingStage ?? flow.current_stage;
-  const viewingDesc = getFlowStageDescriptor(viewingStage);
+  const viewingDesc = getFlowStageDescriptor(viewingStage, flow);
   const editingDoc = Boolean(activeWs?.editingDoc);
   const docVersionTick = activeWs?.docVersionTick ?? 0;
   const isViewingCurrentStage = viewingStage === flow.current_stage;
@@ -217,23 +217,24 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   useEffect(() => {
     setPeekPlanDuringBuild(false);
     setExplicitDocPreview(false);
-    if (!getFlowStageDescriptor(viewingStage).inspectDoc) setSelfReviewNeedsFix(false);
-    if (getFlowStageDescriptor(viewingStage).docRole !== "optional_draft") {
+    const desc = getFlowStageDescriptor(viewingStage, flow);
+    if (!desc.inspectDoc) setSelfReviewNeedsFix(false);
+    if (desc.docRole !== "optional_draft") {
       setPrDraftExists(false);
     }
-  }, [viewingStage, normWt]);
+  }, [viewingStage, normWt, flow.custom_stages]);
 
   const effectiveAiRunning = isAiRunning || dispatchPending;
   const prevCurrentStageRef = useRef(flow.current_stage);
   useEffect(() => {
     const prevStage = prevCurrentStageRef.current;
     prevCurrentStageRef.current = flow.current_stage;
-    if (prevStage === "pr" && flow.current_stage === "code_review") {
-      if (effectiveAiRunning) {
+    if (prevStage === "pr" && flow.current_stage !== "pr") {
+      if (effectiveAiRunning && flow.current_stage === "code_review") {
         setFinishingPrCreate(true);
       }
       if (useFlowStore.getState().activeFlowWorkspace?.viewingStage === "pr") {
-        setViewingFlowStage("code_review");
+        setViewingFlowStage(flow.current_stage);
       }
     }
   }, [flow.current_stage, effectiveAiRunning, setViewingFlowStage]);
@@ -302,6 +303,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     handleSubmitFeedback,
     handleRunLocalVerify,
     handleStartPlanWithGoal,
+    handleRunCurrentStagePrompt,
     handleResumeInterruptedStage,
     handleDispatchPrFixPrompt,
     handleGeneratePrSummary,
@@ -343,12 +345,14 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     dispatchPending,
     waitingForAnswer: flow.waiting_for_answer,
     hasLiveAiSession,
+    customStages: flow.custom_stages,
   });
 
   useFlowStageDocSync({
     worktreePath,
     projectName,
     viewingStage,
+    customStages: flow.custom_stages,
     viewingStatus,
     viewingDocUpdatedMs,
     viewingDocRevision,
@@ -384,9 +388,24 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   });
 
   const nextStageAfterPlan = getNextActiveStage(flow, "plan") ?? "build";
-  const nextStageAfterPlanLabel = getFlowStageDescriptor(nextStageAfterPlan).shortLabel;
+  const nextStageAfterPlanLabel = getFlowStageDescriptor(
+    nextStageAfterPlan,
+    flow
+  ).shortLabel;
+  const pipelinePreviewLabels = useMemo(
+    () =>
+      getEffectiveFlowPipeline(flow).map(
+        (s) => getFlowStageDescriptor(s, flow).shortLabel
+      ),
+    [flow]
+  );
 
   // Stable callbacks for React.memo children (zero inline arrows in JSX)
+  const handleOpenPipelineConfig = useCallback(() => {
+    useFlowStore
+      .getState()
+      .setPipelineConfigTarget({ projectId, worktreePath });
+  }, [projectId, worktreePath]);
   const handleSkipPlan = useCallback(
     () => void handleSkipToStage(nextStageAfterPlan),
     [handleSkipToStage, nextStageAfterPlan]
@@ -486,6 +505,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
         onExportDoc={handleExportDoc}
         onBrowseFiles={handleBrowseFiles}
         onExitSplit={handleExitSplit}
+        onOpenPipelineConfig={handleOpenPipelineConfig}
       />
 
       {/* Mutually exclusive center workspace view */}
@@ -502,9 +522,11 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             }
             busy={busy}
             skipNextLabel={nextStageAfterPlanLabel}
+            pipelinePreviewLabels={pipelinePreviewLabels}
             onStartPlan={handleStartPlanWithGoal}
             onSkipToBuild={handleSkipPlan}
             onCancelEdit={handleCancelEditGoal}
+            onOpenPipelineConfig={handleOpenPipelineConfig}
           />
         ) : paneMode === "doc_editor" && currentDocFilename ? (
           <FlowDocEditor
@@ -560,6 +582,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             onRetryPrompt={
               viewingDesc.capabilities.supportsGoalEntry && flow.goal.trim()
                 ? handleStartPlanAgain
+                : viewingDesc.capabilities.enterPromptKind
+                ? handleRunCurrentStagePrompt
                 : undefined
             }
             onForceSkip={handleRunSkip}
@@ -568,6 +592,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <FlowGateActionBar
               model={gateModel}
+              flow={flow}
               worktreePath={worktreePath}
               busy={busy}
               isAiRunning={effectiveAiRunning}
@@ -616,6 +641,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             prReviewState={prReviewState}
             busy={busy}
             completedDocStages={completedDocStages}
+            primaryAdvanceLabel={gateModel.primary?.label}
             onAdvanceToCleanup={handleAdvanceToCleanup}
             onDispatchPrFixPrompt={handleDispatchPrFixTracked}
             onOpenPrLog={handleOpenExplicitDoc}
@@ -656,6 +682,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             onRunSkip={handleRunSkip}
             onRunLocalVerify={handleRunLocalVerify}
             onStartPlanAgain={handleStartPlanAgain}
+            onRunCurrentStagePrompt={handleRunCurrentStagePrompt}
             onResumeInterrupted={handleResumeInterruptedStage}
             onEditGoal={handleOpenEditGoal}
             onManualDocCheck={handleManualDocCheck}

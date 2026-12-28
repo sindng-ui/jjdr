@@ -17,6 +17,7 @@ import {
   buildReviewCommentFixPrompt,
   findActionableCommentReviewers,
 } from "../../utils/prWorktreeActions";
+import { formatSkillDirectSlashToken } from "../../utils/flowPipelineConfig";
 import { formatReviewRequestOutcomeToast } from "../../utils/teamReviews";
 import {
   getWorktreeReviewTonePalette,
@@ -164,7 +165,7 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
         actionable.length > 0
           ? actionable.map((a) => a.reviewer_id)
           : assignments.map((a) => a.reviewer_id);
-      const prompt = buildReviewCommentFixPrompt(
+      const basePrompt = buildReviewCommentFixPrompt(
         prNumber,
         prUrl,
         reviewerIds.length > 0 ? reviewerIds : "reviewer",
@@ -176,6 +177,12 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
           repoName: project?.name,
         }
       );
+      const codeReviewSkill = project?.flow_stage_skills?.code_review?.trim() ?? "";
+      const prompt = codeReviewSkill
+        ? project?.flow_skill_chain_mode === "direct_slash"
+          ? `${formatSkillDirectSlashToken(codeReviewSkill)} ${basePrompt}`
+          : `Use project skill \`${codeReviewSkill}\` while addressing the review comments below. ${basePrompt}`
+        : basePrompt;
       const reviewerSummary =
         reviewerIds.length > 0
           ? reviewerIds.map((r) => `@${r}`).join(", ")

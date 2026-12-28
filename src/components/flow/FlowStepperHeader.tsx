@@ -4,19 +4,20 @@ import {
   Compass,
   FolderOpen,
   LogOut,
+  Settings2,
   Share,
   SkipForward,
 } from "lucide-react";
 import type { FlowStageId, FlowState } from "../../types/flow";
 import {
   FLOW_PRESET_META,
-  FLOW_STAGE_META,
   getFlowStageDocFile,
   getFlowStageRecord,
 } from "../../utils/flowMachine";
 import {
   formatFlowStepperStageLabel,
   getEffectiveFlowPipeline,
+  getFlowStageDescriptor,
 } from "../../utils/flowRegistry";
 
 interface FlowStepperHeaderProps {
@@ -31,6 +32,7 @@ interface FlowStepperHeaderProps {
   onExportDoc: () => void;
   onBrowseFiles: () => void;
   onExitSplit: () => void;
+  onOpenPipelineConfig?: () => void;
 }
 
 export const FlowStepperHeader = React.memo(function FlowStepperHeader({
@@ -45,6 +47,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
   onExportDoc,
   onBrowseFiles,
   onExitSplit,
+  onOpenPipelineConfig,
 }: FlowStepperHeaderProps) {
   const [pendingJumpStage, setPendingJumpStage] = useState<FlowStageId | null>(
     null
@@ -141,6 +144,18 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenPipelineConfig && (
+            <button
+              type="button"
+              onClick={onOpenPipelineConfig}
+              title="프로젝트별 Flow 단계 및 스킬 체인 설정"
+              className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Settings2 className="w-3 h-3" />
+              <span className="hidden xl:inline">단계·스킬</span>
+            </button>
+          )}
           {canExportCurrentDoc && (
             <button
               type="button"
@@ -183,7 +198,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
       {/* Row 2: Interactive Dynamic Stage Stepper */}
       <div className="flex items-center gap-1 flex-wrap">
         {pipeline.map((stage, i) => {
-          const meta = FLOW_STAGE_META[stage];
+          const meta = getFlowStageDescriptor(stage, flow);
           const rec = getFlowStageRecord(flow, stage);
           const isViewing = viewingStage === stage;
           const isCurrent = flow.current_stage === stage;
@@ -287,10 +302,10 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
             {isAiRunning
               ? "우측 AI 작업이 완료된 뒤 단계를 이동할 수 있습니다."
               : pipeline.indexOf(pendingJumpStage) < curIdx
-              ? `'${FLOW_STAGE_META[pendingJumpStage].label}' 단계로 되돌아가서 진행할까요?`
+              ? `'${getFlowStageDescriptor(pendingJumpStage, flow).label}' 단계로 되돌아가서 진행할까요?`
               : getFlowStageRecord(flow, pendingJumpStage).status === "skipped"
-              ? `건너뛴 '${FLOW_STAGE_META[pendingJumpStage].label}' 단계를 다시 실행할까요?`
-              : `중간 단계를 스킵하고 '${FLOW_STAGE_META[pendingJumpStage].label}' 단계로 바로 이동할까요?`}
+              ? `건너뛴 '${getFlowStageDescriptor(pendingJumpStage, flow).label}' 단계를 다시 실행할까요?`
+              : `중간 단계를 스킵하고 '${getFlowStageDescriptor(pendingJumpStage, flow).label}' 단계로 바로 이동할까요?`}
           </span>
           <div className="flex items-center gap-1.5 shrink-0">
             <button

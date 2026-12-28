@@ -1,4 +1,6 @@
 import type {
+  BuiltinFlowStageId,
+  FlowCustomStageSpec,
   FlowDocRole,
   FlowPresetId,
   FlowPromptKind,
@@ -83,7 +85,7 @@ export interface FlowPresetDescriptor {
 
 export type FlowPresetMeta = FlowPresetDescriptor;
 
-export const FLOW_STAGE_ORDER: readonly FlowStageId[] = [
+export const FLOW_STAGE_ORDER: readonly BuiltinFlowStageId[] = [
   "plan",
   "build",
   "self_review",
@@ -122,7 +124,7 @@ export const FLOW_PRESET_REGISTRY: Record<FlowPresetId, FlowPresetDescriptor> = 
   },
 };
 
-export const FLOW_STAGE_REGISTRY: Record<FlowStageId, FlowStageDescriptor> = {
+export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor> = {
   plan: {
     id: "plan",
     label: "계획 수립",
@@ -279,8 +281,165 @@ export const FLOW_STAGE_REGISTRY: Record<FlowStageId, FlowStageDescriptor> = {
   },
 };
 
-export function getFlowStageDescriptor(stage: FlowStageId): FlowStageDescriptor {
-  return FLOW_STAGE_REGISTRY[stage];
+export function isBuiltinFlowStage(
+  stage: FlowStageId
+): stage is BuiltinFlowStageId {
+  return stage in FLOW_STAGE_REGISTRY;
+}
+
+function defaultCustomDocFile(stageId: string): string {
+  const stripped = stageId.replace(/^c[_-]/i, "");
+  const slug = stripped
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36)
+    .replace(/-+$/g, "");
+  return `c-${slug || "stage"}.md`;
+}
+
+function clampShortLabel(label: string, maxLen = 12): string {
+  const trimmed = label.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+  return `${trimmed.slice(0, maxLen - 1)}…`;
+}
+
+function buildCustomStageDescriptor(spec: FlowCustomStageSpec): FlowStageDescriptor {
+  const label = spec.label.trim() || spec.id;
+  const shortLabel = spec.short_label?.trim() || clampShortLabel(label, 12);
+  const codeTag =
+    spec.id
+      .replace(/^c[_-]/i, "")
+      .replace(/[_-]+/g, " ")
+      .toUpperCase()
+      .slice(0, 18) || label.toUpperCase();
+  const isDocGate = spec.mode === "doc_gate";
+  const docFile = isDocGate
+    ? spec.doc_file?.trim() || defaultCustomDocFile(spec.id)
+    : null;
+  const description =
+    spec.prompt_hint?.trim() ||
+    (spec.skill?.trim() ? `스킬 ${spec.skill.trim()} 실행` : `${label} 단계`);
+
+  if (isDocGate) {
+    return {
+      id: spec.id,
+      label,
+      shortLabel,
+      codeTag,
+      docFile,
+      docLabel: label,
+      docRole: "gate",
+      kind: "doc_gate",
+      description,
+      awaitingSuffix: "결재",
+      topBannerHeadline: `📄 ${label} 문서가 준비되었습니다 — 검토 후 승인하세요`,
+      workingCopy: {
+        headline: `${label} 단계를 진행하고 있습니다`,
+        subtitle: "완료되면 문서 검토 및 결재 화면이 자동으로 열립니다.",
+      },
+      capabilities: {
+        awaitsDocCreationWhileActive: true,
+        supportsDocCheckOnAiIdle: true,
+        autoOpenDocOnComplete: true,
+        supportsRevise: true,
+        revisePromptKind: "custom_stage_revise",
+        enterPromptKind: "custom_stage",
+        supportsSessionPickerOnAdvance: true,
+      },
+    };
+  }
+
+  return {
+    id: spec.id,
+    label,
+    shortLabel,
+    codeTag,
+    docFile: null,
+    docRole: "none",
+    kind: "action_gate",
+    description,
+    awaitingSuffix: "완료",
+    topBannerHeadline: `📘 승인된 계획서 참고 중 — ${label} 완료 후 다음 단계를 선택하세요`,
+    workingCopy: {
+      headline: `${label} 단계를 진행하고 있습니다`,
+      subtitle: "작업이 완료되면 다음 단계 선택지가 자동으로 열립니다.",
+    },
+    capabilities: {
+      requiresLiveAiForCompletion: true,
+      supportsDocCheckOnAiIdle: true,
+      supportsLocalVerify: true,
+      enterPromptKind: "custom_stage",
+      supportsSessionPickerOnAdvance: true,
+      canPeekApprovedPlan: true,
+    },
+  };
+}
+
+function buildFallbackDescriptor(stage: FlowStageId): FlowStageDescriptor {
+  const cleanLabel = String(stage || "custom").replace(/^c[_-]/i, "");
+  return {
+    id: stage,
+    label: cleanLabel,
+    shortLabel: clampShortLabel(cleanLabel, 12),
+    codeTag: cleanLabel.toUpperCase().slice(0, 18),
+    docFile: null,
+    docRole: "none",
+    kind: "action_gate",
+    description: `${cleanLabel} 단계`,
+    awaitingSuffix: "완료",
+    topBannerHeadline: `${cleanLabel} 단계를 검토하고 진행하세요`,
+    workingCopy: {
+      headline: `${cleanLabel} 단계를 진행하고 있습니다`,
+      subtitle: "작업이 완료되면 다음 단계 선택지가 자동으로 열립니다.",
+    },
+    capabilities: {
+      requiresLiveAiForCompletion: true,
+      supportsDocCheckOnAiIdle: true,
+      enterPromptKind: "custom_stage",
+      supportsSessionPickerOnAdvance: true,
+      canPeekApprovedPlan: true,
+    },
+  };
+}
+
+const customDescriptorCache = new WeakMap<
+  readonly FlowCustomStageSpec[],
+  Map<string, FlowStageDescriptor>
+>();
+
+function getCustomDescriptorMap(
+  customStages?: readonly FlowCustomStageSpec[] | null
+): Map<string, FlowStageDescriptor> | null {
+  if (!customStages || customStages.length === 0) return null;
+  let map = customDescriptorCache.get(customStages);
+  if (!map) {
+    map = new Map<string, FlowStageDescriptor>();
+    for (const spec of customStages) {
+      if (spec?.id && !isBuiltinFlowStage(spec.id)) {
+        map.set(spec.id, buildCustomStageDescriptor(spec));
+      }
+    }
+    customDescriptorCache.set(customStages, map);
+  }
+  return map;
+}
+
+export type FlowCustomStagesRef = {
+  custom_stages?: readonly FlowCustomStageSpec[] | null;
+};
+
+export function getFlowStageDescriptor(
+  stage: FlowStageId,
+  flow?: FlowCustomStagesRef | null
+): FlowStageDescriptor {
+  if (isBuiltinFlowStage(stage)) {
+    return FLOW_STAGE_REGISTRY[stage];
+  }
+  const customMap = getCustomDescriptorMap(flow?.custom_stages);
+  const found = customMap?.get(stage);
+  if (found) return found;
+  return buildFallbackDescriptor(stage);
 }
 
 export function getFlowPresetDescriptor(
@@ -291,30 +450,34 @@ export function getFlowPresetDescriptor(
 
 const effectivePipelineCache = new WeakMap<
   readonly FlowStageId[],
-  readonly FlowStageId[]
+  { customRef: readonly FlowCustomStageSpec[] | null | undefined; resolved: readonly FlowStageId[] }
 >();
 
 /**
  * Returns the deduplicated effective stage pipeline for a Flow (or canonical default order).
- * Caches sanitized custom pipelines in a WeakMap keyed by array reference for O(1) reuse.
+ * Supports both built-in stages and project-defined custom stages; caches O(1) via WeakMap.
  */
 export function getEffectiveFlowPipeline(
-  flow?: Pick<FlowState, "pipeline"> | null
+  flow?: Pick<FlowState, "pipeline" | "custom_stages"> | null
 ): readonly FlowStageId[] {
   const raw = flow?.pipeline;
   if (!raw || raw.length === 0) return FLOW_STAGE_ORDER;
+  const customRef = flow?.custom_stages;
   const cached = effectivePipelineCache.get(raw);
-  if (cached) return cached;
+  if (cached && cached.customRef === customRef) return cached.resolved;
+
+  const customMap = getCustomDescriptorMap(customRef);
   const seen = new Set<FlowStageId>();
   const out: FlowStageId[] = [];
   for (const s of raw) {
-    if (s in FLOW_STAGE_REGISTRY && !seen.has(s)) {
+    const valid = isBuiltinFlowStage(s) || Boolean(customMap?.has(s));
+    if (valid && !seen.has(s)) {
       seen.add(s);
       out.push(s);
     }
   }
   const resolved = out.length > 0 ? out : FLOW_STAGE_ORDER;
-  effectivePipelineCache.set(raw, resolved);
+  effectivePipelineCache.set(raw, { customRef, resolved });
   return resolved;
 }
 
@@ -323,36 +486,43 @@ export function getEffectiveFlowPipeline(
  * removing hardcoded stage sequence numbers when middle stages are inserted.
  */
 export function getStageNumberCode(
-  flow: Pick<FlowState, "pipeline"> | null | undefined,
+  flow: Pick<FlowState, "pipeline" | "custom_stages"> | null | undefined,
   stage: FlowStageId,
   overrideTag?: string
 ): string {
   const pipeline = getEffectiveFlowPipeline(flow);
   const idx = pipeline.indexOf(stage);
-  const num = String(idx >= 0 ? idx + 1 : FLOW_STAGE_ORDER.indexOf(stage) + 1).padStart(
-    2,
-    "0"
-  );
-  const tag = overrideTag ?? FLOW_STAGE_REGISTRY[stage].codeTag;
+  const fallbackIdx = isBuiltinFlowStage(stage)
+    ? FLOW_STAGE_ORDER.indexOf(stage)
+    : pipeline.length;
+  const num = String((idx >= 0 ? idx : fallbackIdx) + 1).padStart(2, "0");
+  const desc = getFlowStageDescriptor(stage, flow);
+  const tag = overrideTag ?? desc.codeTag;
   return `STAGE ${num} · ${tag}`;
 }
 
 /**
  * Returns the next active stage after `fromStage` in the effective pipeline,
- * automatically bypassing stages skipped by the active preset (unless already `done`).
+ * automatically bypassing stages skipped by the active preset (including custom
+ * stages with `skip_in_hotfix: true`, unless already `done`).
  */
 export function getNextActiveStage(
-  flow: Pick<FlowState, "pipeline" | "preset" | "stages">,
+  flow: Pick<FlowState, "pipeline" | "custom_stages" | "preset" | "stages">,
   fromStage: FlowStageId
 ): FlowStageId | null {
   const pipeline = getEffectiveFlowPipeline(flow);
   const idx = pipeline.indexOf(fromStage);
   if (idx < 0) return null;
   const skippedByPreset = getFlowPresetDescriptor(flow.preset).skippedStages;
+  const isHotfix = flow.preset === "hotfix";
   for (let i = idx + 1; i < pipeline.length; i += 1) {
     const candidate = pipeline[i];
     const rec = flow.stages?.[candidate];
-    if (skippedByPreset.includes(candidate) && rec?.status !== "done") {
+    const customSpec = isHotfix
+      ? flow.custom_stages?.find((c) => c.id === candidate)
+      : undefined;
+    const skippedCustom = Boolean(customSpec && customSpec.skip_in_hotfix !== false);
+    if ((skippedByPreset.includes(candidate) || skippedCustom) && rec?.status !== "done") {
       continue;
     }
     return candidate;
@@ -364,7 +534,7 @@ export function getNextActiveStage(
  * Returns the immediate next stage in the effective pipeline (ignoring preset skips).
  */
 export function getImmediateNextStage(
-  flow: Pick<FlowState, "pipeline">,
+  flow: Pick<FlowState, "pipeline" | "custom_stages">,
   fromStage: FlowStageId
 ): FlowStageId | null {
   const pipeline = getEffectiveFlowPipeline(flow);
@@ -377,7 +547,7 @@ export function getImmediateNextStage(
  * Returns the stage to jump to when skipping past the immediate next stage.
  */
 export function getSkipTargetStage(
-  flow: Pick<FlowState, "pipeline" | "preset" | "stages">,
+  flow: Pick<FlowState, "pipeline" | "custom_stages" | "preset" | "stages">,
   fromStage: FlowStageId
 ): FlowStageId | null {
   const pipeline = getEffectiveFlowPipeline(flow);
@@ -401,15 +571,16 @@ export interface FlowBundleDocCandidate {
 }
 
 /**
- * Dynamically derives PR bundle export candidates in pipeline order from the Stage Registry.
+ * Dynamically derives PR bundle export candidates in pipeline order from the Stage Registry
+ * (including user-defined custom DocGate stages).
  */
 export function getBundleDocCandidates(
-  flow?: Pick<FlowState, "pipeline"> | null
+  flow?: Pick<FlowState, "pipeline" | "custom_stages"> | null
 ): FlowBundleDocCandidate[] {
   const pipeline = getEffectiveFlowPipeline(flow);
   const out: FlowBundleDocCandidate[] = [];
   for (const stage of pipeline) {
-    const desc = FLOW_STAGE_REGISTRY[stage];
+    const desc = getFlowStageDescriptor(stage, flow);
     if (!desc.docFile) continue;
     out.push({
       file: desc.docFile,
@@ -425,9 +596,10 @@ export function getBundleDocCandidates(
  */
 export function inspectFlowStageDoc(
   stage: FlowStageId,
-  markdown: string | null
+  markdown: string | null,
+  flow?: FlowCustomStagesRef | null
 ): FlowStageDocInspection {
-  const desc = FLOW_STAGE_REGISTRY[stage];
+  const desc = getFlowStageDescriptor(stage, flow);
   if (desc.inspectDoc) {
     return desc.inspectDoc(markdown);
   }
@@ -441,7 +613,7 @@ export function formatFlowStepperStageLabel(
   flow: FlowState,
   stage: FlowStageId
 ): string {
-  const desc = FLOW_STAGE_REGISTRY[stage];
+  const desc = getFlowStageDescriptor(stage, flow);
   if (desc.formatStepperLabel) {
     return desc.formatStepperLabel(flow);
   }

@@ -9,16 +9,18 @@ use crate::flow::cleanup::{
     FlowCleanupCompleteResult,
 };
 use crate::flow::prompts::{
-    build_short_dispatch_instruction, build_stage_prompt, FlowPromptKind, PromptContext,
+    build_short_dispatch_instruction_for_stage, build_stage_prompt, FlowPromptKind, PromptContext,
 };
 use crate::flow::storage::{
     append_pr_log, archive_flow_if_exists, check_flow_doc_file, export_flow_doc_to_project,
-    init_flow, list_archives, load_flow_state, read_archive_doc, save_flow_doc, save_flow_state,
-    scan_flows_in_worktrees, with_worktree_lock,
+    init_flow_with_config, list_archives, list_existing_flow_docs, load_flow_state,
+    read_archive_doc, save_flow_doc, save_flow_state, scan_flows_in_worktrees, with_worktree_lock,
 };
 use crate::flow::{
-    now_ms, stage_spec, FlowArchiveSummary, FlowPresetId, FlowReviewEventKind, FlowSessionMode,
-    FlowStageDocCheck, FlowStageId, FlowStageKind, FlowStageStatus, FlowState, FLOW_PROMPT_FILE,
+    discover_repo_skills, now_ms, resolve_stage_meta, sanitize_custom_stages,
+    sanitize_project_pipeline, sanitize_stage_skills, FlowArchiveSummary, FlowCustomStageSpec,
+    FlowPresetId, FlowReviewEventKind, FlowSessionMode, FlowSkillChainMode, FlowStageDocCheck,
+    FlowStageId, FlowStageKind, FlowStageStatus, FlowState, RepoSkillInfo, FLOW_PROMPT_FILE,
 };
 use crate::store::projects::ProjectConfig;
 use crate::AppState;
@@ -88,6 +90,10 @@ struct ProjectPromptMeta {
     flow_context_docs: Vec<String>,
     plan_skill: Option<String>,
     review_skill: Option<String>,
+    stage_skills: HashMap<String, String>,
+    skill_chain_mode: FlowSkillChainMode,
+    custom_stages: Vec<FlowCustomStageSpec>,
+    pipeline: Vec<String>,
 }
 
 impl ProjectPromptMeta {
@@ -103,25 +109,49 @@ impl ProjectPromptMeta {
                 .unwrap_or_default(),
             plan_skill: proj.and_then(|p| p.flow_plan_skill.clone()),
             review_skill: proj.and_then(|p| p.flow_review_skill.clone()),
+            stage_skills: proj
+                .map(|p| p.flow_stage_skills.clone())
+                .unwrap_or_default(),
+            skill_chain_mode: FlowSkillChainMode::from_opt_str(
+                proj.and_then(|p| p.flow_skill_chain_mode.as_deref()),
+            ),
+            custom_stages: proj
+                .map(|p| p.flow_custom_stages.clone())
+                .unwrap_or_default(),
+            pipeline: proj.map(|p| p.flow_pipeline.clone()).unwrap_or_default(),
         }
     }
 
     fn build_context(
-        self,
+        &self,
         flow: &FlowState,
+        active_stage: &FlowStageId,
+        available_prior_docs: Vec<String>,
         feedback: Option<String>,
         is_draft_pr: bool,
     ) -> PromptContext {
+        let custom_stage = flow
+            .custom_stage_spec(active_stage)
+            .cloned()
+            .or_else(|| match active_stage {
+                FlowStageId::Custom(cid) => {
+                    self.custom_stages.iter().find(|c| c.id == *cid).cloned()
+                }
+                _ => None,
+            });
         PromptContext {
             goal: flow.goal.clone(),
             branch: flow.branch.clone(),
-            default_branch: self.default_branch,
-            build_policy: self.build_policy,
-            verify_command: self.verify_command,
-            flow_context_docs: self.flow_context_docs,
-            plan_skill: self.plan_skill,
-            review_skill: self.review_skill,
-            stage_skills: HashMap::new(),
+            default_branch: self.default_branch.clone(),
+            build_policy: self.build_policy.clone(),
+            verify_command: self.verify_command.clone(),
+            flow_context_docs: self.flow_context_docs.clone(),
+            plan_skill: self.plan_skill.clone(),
+            review_skill: self.review_skill.clone(),
+            stage_skills: self.stage_skills.clone(),
+            skill_chain_mode: self.skill_chain_mode,
+            custom_stage,
+            available_prior_docs,
             preset: flow.preset,
             feedback,
             is_draft_pr,
@@ -130,9 +160,20 @@ impl ProjectPromptMeta {
 }
 
 fn resolve_stage_doc_abs_path(wt_path: &PathBuf, flow: &FlowState) -> Option<String> {
-    flow.stage_doc_filename(flow.current_stage)
+    flow.stage_doc_filename(&flow.current_stage)
         .map(|f| wt_path.join(crate::flow::FLOW_DIR_NAME).join(f))
         .map(|p| p.to_string_lossy().to_string())
+}
+
+fn prompt_stage_for_skill(kind: FlowPromptKind, current_stage: &FlowStageId) -> FlowStageId {
+    match kind {
+        FlowPromptKind::Plan | FlowPromptKind::PlanRevise => FlowStageId::Plan,
+        FlowPromptKind::Build => FlowStageId::Build,
+        FlowPromptKind::SelfReview | FlowPromptKind::SelfReviewFix => FlowStageId::SelfReview,
+        FlowPromptKind::PrDraft | FlowPromptKind::PrCreate => FlowStageId::Pr,
+        FlowPromptKind::PrSummary => FlowStageId::Cleanup,
+        FlowPromptKind::CustomStage | FlowPromptKind::CustomStageRevise => current_stage.clone(),
+    }
 }
 
 #[tauri::command]
@@ -156,25 +197,42 @@ pub async fn flow_init_worktree(
 
     tokio::task::spawn_blocking(move || {
         with_worktree_lock(&wt_path, || {
-            let mut flow = init_flow(&repo_path, &wt_path, &project_id, &branch, &goal)?;
+            let mut flow = init_flow_with_config(
+                &repo_path,
+                &wt_path,
+                &project_id,
+                &branch,
+                &goal,
+                &prompt_meta.custom_stages,
+                &prompt_meta.pipeline,
+            )?;
             if let Some(p) = preset_opt {
                 flow.apply_preset(p, now_ms());
                 save_flow_state(&wt_path, &flow)?;
             }
             let has_goal = !goal.trim().is_empty();
-            if has_goal {
-                let prompt_ctx = prompt_meta.build_context(&flow, None, false);
+            let prompt_instruction = if has_goal {
+                let prompt_ctx = prompt_meta.build_context(
+                    &flow,
+                    &FlowStageId::Plan,
+                    Vec::new(),
+                    None,
+                    false,
+                );
                 let full_prompt = build_stage_prompt(FlowPromptKind::Plan, &prompt_ctx);
                 let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
-            }
+                build_short_dispatch_instruction_for_stage(
+                    "plan",
+                    prompt_ctx.resolve_stage_skill(&FlowStageId::Plan),
+                    prompt_ctx.skill_chain_mode,
+                )
+            } else {
+                String::new()
+            };
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
             Ok(FlowInitOutput {
                 state: flow,
-                prompt_instruction: if has_goal {
-                    build_short_dispatch_instruction("plan")
-                } else {
-                    String::new()
-                },
+                prompt_instruction,
                 doc_path,
             })
         })
@@ -203,16 +261,23 @@ pub async fn flow_start_plan(
             let mut flow =
                 load_flow_state(&wt_path).ok_or_else(|| "Flow state not found".to_string())?;
             let ts = now_ms();
+            flow.apply_project_flow_config(&prompt_meta.custom_stages, &prompt_meta.pipeline, ts);
             flow.start_plan_with_goal(goal, preset_opt, ts);
 
-            let prompt_ctx = prompt_meta.build_context(&flow, None, false);
+            let prompt_ctx =
+                prompt_meta.build_context(&flow, &FlowStageId::Plan, Vec::new(), None, false);
             let full_prompt = build_stage_prompt(FlowPromptKind::Plan, &prompt_ctx);
             let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
             save_flow_state(&wt_path, &flow)?;
 
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
+            let prompt_instruction = build_short_dispatch_instruction_for_stage(
+                "plan",
+                prompt_ctx.resolve_stage_skill(&FlowStageId::Plan),
+                prompt_ctx.skill_chain_mode,
+            );
             Ok(FlowPreparedPrompt {
-                prompt_instruction: build_short_dispatch_instruction("plan"),
+                prompt_instruction,
                 state: flow,
                 doc_path,
             })
@@ -251,8 +316,8 @@ pub async fn flow_check_stage_doc(
             let ts = now_ms();
             let stage = stage.canonical();
 
-            // ActionGate stages (e.g., Build) have no mandatory doc; AI completion flips directly to AwaitingApproval.
-            if stage_spec(stage).kind == FlowStageKind::ActionGate {
+            // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc; AI completion flips directly to AwaitingApproval.
+            if resolve_stage_meta(&stage, &flow.custom_stages).kind == FlowStageKind::ActionGate {
                 if flow.apply_stage_doc_check(stage, false, None, ts) {
                     save_flow_state(&wt, &flow)?;
                 }
@@ -265,8 +330,8 @@ pub async fn flow_check_stage_doc(
                 });
             }
 
-            let (exists, non_empty, mtime, abs_path) = match flow.stage_doc_filename(stage) {
-                Some(fname) => check_flow_doc_file(&wt, fname)?,
+            let (exists, non_empty, mtime, abs_path) = match flow.stage_doc_filename(&stage) {
+                Some(fname) => check_flow_doc_file(&wt, &fname)?,
                 None => (false, false, None, None),
             };
             if flow.apply_stage_doc_check(stage, non_empty, mtime, ts) {
@@ -309,8 +374,15 @@ pub async fn flow_prepare_stage_prompt(
                 ts,
             );
 
-            let prompt_ctx =
-                prompt_meta.build_context(&flow, input.feedback, input.is_draft_pr);
+            let skill_stage = prompt_stage_for_skill(input.kind, &flow.current_stage);
+            let prior_docs = list_existing_flow_docs(&wt_path);
+            let prompt_ctx = prompt_meta.build_context(
+                &flow,
+                &skill_stage,
+                prior_docs,
+                input.feedback,
+                input.is_draft_pr,
+            );
             let full_prompt = build_stage_prompt(input.kind, &prompt_ctx);
             let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
             if state_mutated {
@@ -318,8 +390,14 @@ pub async fn flow_prepare_stage_prompt(
             }
 
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
+            let resolved_skill = prompt_ctx.resolve_stage_skill(&skill_stage);
+            let prompt_instruction = build_short_dispatch_instruction_for_stage(
+                flow.current_stage.label(),
+                resolved_skill,
+                prompt_ctx.skill_chain_mode,
+            );
             Ok(FlowPreparedPrompt {
-                prompt_instruction: build_short_dispatch_instruction(flow.current_stage.label()),
+                prompt_instruction,
                 state: flow,
                 doc_path,
             })
@@ -417,13 +495,13 @@ pub async fn flow_save_doc(
                 load_flow_state(&wt).ok_or_else(|| "Flow state not found".to_string())?;
             let canonical_stage = stage.canonical();
             let filename = flow
-                .stage_doc_filename(canonical_stage)
+                .stage_doc_filename(&canonical_stage)
                 .ok_or_else(|| format!("Stage {:?} has no markdown document", canonical_stage))?;
-            let (abs_path, updated_ms) = save_flow_doc(&wt, filename, &content)?;
+            let (abs_path, updated_ms) = save_flow_doc(&wt, &filename, &content)?;
             let ts = now_ms();
             flow.apply_manual_doc_save(
                 canonical_stage,
-                filename,
+                &filename,
                 updated_ms,
                 !content.trim().is_empty(),
                 ts,
@@ -447,9 +525,9 @@ pub async fn flow_export_doc(worktree_path: String, stage: FlowStageId) -> Resul
         with_worktree_lock(&wt, || {
             let flow = load_flow_state(&wt).ok_or_else(|| "Flow state not found".to_string())?;
             let filename = flow
-                .stage_doc_filename(stage.canonical())
+                .stage_doc_filename(&stage.canonical())
                 .ok_or_else(|| format!("Stage {:?} has no exportable document", stage))?;
-            export_flow_doc_to_project(&wt, filename, &flow.branch)
+            export_flow_doc_to_project(&wt, &filename, &flow.branch)
         })
     })
     .await
@@ -679,4 +757,106 @@ pub async fn flow_read_archive_doc(
     tokio::task::spawn_blocking(move || read_archive_doc(&local_dir, &archive_dir, &filename))
         .await
         .map_err(|e| format!("Read archive doc failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn flow_discover_repo_skills(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Vec<RepoSkillInfo>, String> {
+    let projects = state.store.list_projects().await;
+    let proj = projects
+        .into_iter()
+        .find(|p| p.id == project_id)
+        .ok_or_else(|| "Project not found".to_string())?;
+    let repo_path = PathBuf::from(proj.repo_path);
+    tokio::task::spawn_blocking(move || discover_repo_skills(&repo_path))
+        .await
+        .map_err(|e| format!("Discover repo skills failed: {}", e))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FlowSaveProjectConfigInput {
+    pub project_id: String,
+    #[serde(default)]
+    pub flow_pipeline: Vec<String>,
+    #[serde(default)]
+    pub flow_custom_stages: Vec<FlowCustomStageSpec>,
+    #[serde(default)]
+    pub flow_stage_skills: HashMap<String, String>,
+    #[serde(default)]
+    pub flow_skill_chain_mode: Option<String>,
+    #[serde(default)]
+    pub apply_to_worktree_path: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FlowSaveProjectConfigOutput {
+    pub projects: Vec<ProjectConfig>,
+    pub updated_flow: Option<FlowState>,
+}
+
+#[tauri::command]
+pub async fn flow_save_project_config(
+    state: State<'_, AppState>,
+    input: FlowSaveProjectConfigInput,
+) -> Result<FlowSaveProjectConfigOutput, String> {
+    let projects = state.store.list_projects().await;
+    let mut proj = projects
+        .into_iter()
+        .find(|p| p.id == input.project_id)
+        .ok_or_else(|| "Project not found".to_string())?;
+
+    let sanitized_custom = sanitize_custom_stages(&input.flow_custom_stages);
+    let sanitized_pipeline: Vec<String> =
+        sanitize_project_pipeline(&input.flow_pipeline, &sanitized_custom)
+            .into_iter()
+            .map(|s| s.as_str().to_string())
+            .collect();
+    let mut sanitized_skills = sanitize_stage_skills(&input.flow_stage_skills);
+    // Keep custom stage `skill` mirrored with `flow_stage_skills`
+    for custom in &sanitized_custom {
+        if let Some(ref s) = custom.skill {
+            sanitized_skills
+                .entry(custom.id.clone())
+                .or_insert_with(|| s.clone());
+        }
+    }
+    let mode = FlowSkillChainMode::from_opt_str(input.flow_skill_chain_mode.as_deref());
+
+    proj.flow_custom_stages = sanitized_custom.clone();
+    proj.flow_pipeline = sanitized_pipeline.clone();
+    proj.flow_plan_skill = sanitized_skills.get("plan").cloned();
+    proj.flow_review_skill = sanitized_skills.get("self_review").cloned();
+    proj.flow_stage_skills = sanitized_skills;
+    proj.flow_skill_chain_mode = Some(mode.as_str().to_string());
+
+    let updated_projects = state.store.upsert_project(&state.herdr, proj).await;
+
+    let updated_flow = if let Some(wt_raw) = input
+        .apply_to_worktree_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        let wt = PathBuf::from(wt_raw);
+        tokio::task::spawn_blocking(move || -> Result<Option<FlowState>, String> {
+            with_worktree_lock(&wt, || {
+                let Some(mut flow) = load_flow_state(&wt) else {
+                    return Ok(None);
+                };
+                flow.apply_project_flow_config(&sanitized_custom, &sanitized_pipeline, now_ms());
+                save_flow_state(&wt, &flow)?;
+                Ok(Some(flow))
+            })
+        })
+        .await
+        .map_err(|e| format!("Apply flow config to worktree failed: {}", e))??
+    } else {
+        None
+    };
+
+    Ok(FlowSaveProjectConfigOutput {
+        projects: updated_projects,
+        updated_flow,
+    })
 }

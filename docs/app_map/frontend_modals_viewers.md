@@ -23,8 +23,8 @@
 | `src/components/modals/workspaceSearch/WorkspaceSearchResultsList.tsx` | `WorkspaceSearchModal` 분리 가상 스크롤(`@tanstack/react-virtual`) 결과 리스트 컨테이너 (`React.memo`, 키보드 전용 스크롤) | `WorkspaceSearchResultsList` |
 | `src/components/modals/WorkspaceSearchModal.tsx` | `Ctrl+Shift+F` 최상위 워크스페이스 전체 단어/정규식(`.*`/`Aa`/`ab`) 고속 검색 모달 (`h-[min(76vh,680px)]` 확정 뷰포트 높이, `Ctrl+P`와 동일 레벨 스코프 드랍다운, 원시 `activeRootPath` 의존성 격리, `@tanstack/react-virtual` 결과 가상 스크롤, `workspace_search.rs` 연동, 결과 클릭 시 `recordRecentFile` 기록 및 `CodeViewerModal` 해당 줄 즉시 점프 / `Shift+Enter` 기본 앱 / `VS Code -g path:line`, Zero-Blur) | `WorkspaceSearchModal` |
 | `src/components/modals/ProjectDefaultsSection.tsx` | 프로젝트 모달 기본 AI CLI·그룹 선택 섹션 | `ProjectDefaultsSection` |
-| `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드) 섹션 | `ProjectAdvancedSection` |
-| `src/components/modals/ProjectModal.tsx` | Git 프로젝트 등록/수정 모달 (폴더 자동 분석 + **Git 브랜치 드랍다운 선택** + 기본 AI + 그룹) | `ProjectModal` |
+| `src/components/modals/ProjectAdvancedSection.tsx` | 프로젝트 모달 고급 옵션(부트스트랩 파일 복사·Setup/Verify 커맨드·Flow 빌드 정책·필독 문서·스킬 및 **Flow 파이프라인 & 스킬 체인 설정** 진입 카드) 섹션 | `ProjectAdvancedSection` |
+| `src/components/modals/ProjectModal.tsx` | Git 프로젝트 등록/수정 모달 (폴더 자동 분석 + **Git 브랜치 드랍다운 선택** + 기본 AI + 그룹 + `FlowPipelineConfigModal` 연계 및 미편집 Flow 설정 보존) | `ProjectModal` |
 | `src/components/modals/CreateWorktreeModal.tsx` | 현재 브랜치 자동 베이스 Worktree 생성 + 객관식 AI CLI 기동 모달 (0ms 즉시 모달 닫기·백그라운드 비동기 생성/부트스트랩/실행, Zen 일 시키기 고용 흐름 연계 — First Task 유무에 따라 결재함 복귀 또는 새 일꾼 자동 착지) | `CreateWorktreeModal` |
 | `src/components/modals/EditWorktreeModal.tsx` | Worktree 카드 편집 모달 (표시 이름/별칭, 작업 태그 & 수동 PR 번호/`#PR` 뱃지 숨김 토글, 간단 메모, 일반 Worktree 로컬 Git 브랜치 개명 `git branch -m`, 분리 HEAD 전용 2모드 브랜치 복구 `새 브랜치 생성(checkout -b)` / `기존 브랜치 전환(checkout)` 및 리베이스 중 개명 보호) | `EditWorktreeModal` |
 | `src/components/modals/LaunchSessionModal.tsx` | **새 세션 추가 모달**: **AI CLI** 그룹과 **터미널(PowerShell / cmd)** 그룹을 명확히 구분하여 실행 (0ms 즉시 모달 닫기·백그라운드 비동기 실행 및 타 카드 작업 비방해 자동 연결) | `LaunchSessionModal` |

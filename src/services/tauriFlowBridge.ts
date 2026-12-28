@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { normalizePath } from "../workers/dashboardLogic";
+import type { ProjectConfig } from "../types/domain";
 import type {
   FlowArchiveSummary,
   FlowCleanupBundleResult,
   FlowCleanupCompleteResult,
+  FlowCustomStageSpec,
   FlowInitOutput,
   FlowPreparedPrompt,
   FlowPresetId,
@@ -11,10 +13,12 @@ import type {
   FlowReviewEventKind,
   FlowSaveDocOutput,
   FlowSessionMode,
+  FlowSkillChainMode,
   FlowStageDocCheck,
   FlowStageId,
   FlowStageStatus,
   FlowState,
+  RepoSkillInfo,
 } from "../types/flow";
 
 export function flowInitWorktree(input: {
@@ -203,4 +207,28 @@ export function flowReadArchiveDoc(
   filename: string
 ): Promise<string> {
   return invoke<string>("flow_read_archive_doc", { archiveDir, filename });
+}
+
+export function flowDiscoverRepoSkills(
+  projectId: string
+): Promise<RepoSkillInfo[]> {
+  return invoke<RepoSkillInfo[]>("flow_discover_repo_skills", { projectId });
+}
+
+export interface FlowSaveProjectConfigOutput {
+  projects: ProjectConfig[];
+  updated_flow?: FlowState | null;
+}
+
+export function flowSaveProjectConfig(input: {
+  project_id: string;
+  flow_pipeline: string[];
+  flow_custom_stages: FlowCustomStageSpec[];
+  flow_stage_skills: Record<string, string>;
+  flow_skill_chain_mode?: FlowSkillChainMode | null;
+  apply_to_worktree_path?: string | null;
+}): Promise<FlowSaveProjectConfigOutput> {
+  return invoke<FlowSaveProjectConfigOutput>("flow_save_project_config", {
+    input,
+  });
 }

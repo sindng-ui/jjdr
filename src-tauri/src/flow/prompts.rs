@@ -2,6 +2,9 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::flow::custom::{
+    default_custom_doc_filename, CustomStageMode, FlowCustomStageSpec, FlowSkillChainMode,
+};
 use crate::flow::{FlowPresetId, FlowStageId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +18,8 @@ pub enum FlowPromptKind {
     PrDraft,
     PrCreate,
     PrSummary,
+    CustomStage,
+    CustomStageRevise,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -28,23 +33,39 @@ pub struct PromptContext {
     pub plan_skill: Option<String>,
     pub review_skill: Option<String>,
     pub stage_skills: HashMap<String, String>,
+    pub skill_chain_mode: FlowSkillChainMode,
+    pub custom_stage: Option<FlowCustomStageSpec>,
+    pub available_prior_docs: Vec<String>,
     pub preset: FlowPresetId,
     pub feedback: Option<String>,
     pub is_draft_pr: bool,
 }
 
 impl PromptContext {
-    /// Resolves a configured project skill for any stage, prioritizing generic `stage_skills`
-    /// and falling back to legacy `plan_skill` / `review_skill` for 100% backward compatibility.
-    pub fn resolve_stage_skill(&self, stage: FlowStageId) -> Option<&str> {
+    /// Resolves a configured project skill for any stage (built-in or custom),
+    /// prioritizing generic `stage_skills`, then custom stage spec `skill`,
+    /// and falling back to legacy `plan_skill` / `review_skill` for 100% compatibility.
+    pub fn resolve_stage_skill(&self, stage: &FlowStageId) -> Option<&str> {
         if let Some(skill) = self
             .stage_skills
-            .get(stage.label())
+            .get(stage.as_str())
             .map(String::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
             return Some(skill);
+        }
+        if let FlowStageId::Custom(ref cid) = stage {
+            if let Some(spec) = self.custom_stage.as_ref().filter(|s| s.id == *cid) {
+                if let Some(skill) = spec
+                    .skill
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(skill);
+                }
+            }
         }
         match stage {
             FlowStageId::Plan => self
@@ -103,6 +124,66 @@ Focus on careful code implementation, static inspection, and lightweight targete
     String::new()
 }
 
+fn format_prior_docs_block(docs: &[String], exclude_doc: Option<&str>) -> String {
+    let cleaned: Vec<&str> = docs
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && Some(*s) != exclude_doc)
+        .collect();
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    let bullets = cleaned
+        .iter()
+        .map(|d| format!("- `.jjdr-flow/{}`", d))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "\n## Prior Flow Artifacts\nRead any relevant completed stage documents before starting:\n{}\n",
+        bullets
+    )
+}
+
+fn format_skill_first_block(
+    skill: &str,
+    stage_title: &str,
+    artifact_path: Option<&str>,
+    allow_code_edits: bool,
+    extra_requirements: &str,
+) -> String {
+    let edit_rule = if allow_code_edits {
+        "You may modify application source code as required by this stage's skill."
+    } else {
+        "**DO NOT edit application source code during this stage.** Perform read-only analysis and artifact generation only."
+    };
+    let artifact_rule = match artifact_path {
+        Some(path) => format!(
+            "- **JJDR Artifact Mirror**: Follow `{skill}`'s own template, sections, and repository conventions, AND write/mirror the final output to `{path}` so JJDR can display it for human review.",
+            skill = skill,
+            path = path
+        ),
+        None => "- When finished, summarize the key results clearly in the terminal for human review.".to_string(),
+    };
+    let extra = if extra_requirements.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", extra_requirements.trim())
+    };
+    format!(
+        "\n## Project Skill / Workflow (Configured)\n\
+IMPORTANT: This project has a configured skill/workflow for **{stage_title}**: `{skill}`.\n\
+1. **Skill-First Execution**: Load and follow `{skill}` first (check `.agents/skills/`, `.claude/skills/`, `.claude/commands/`, `.codex/skills/`, `.gemini/skills/`, `.cursor/skills/`, or invoke the CLI's native skill tool/command) and follow its rules, templates, and checks faithfully.\n\
+2. **Stage Boundary Guard**: Execute **ONLY** this stage (`{stage_title}` / `{skill}`) and **STOP here for human review & approval in JJDR**. Do NOT auto-chain or proceed into subsequent stages/skills until JJDR explicitly triggers the next stage.\n\
+3. **Scope & Code Rule**: {edit_rule}\n\
+4. {artifact_rule}{extra}\n",
+        stage_title = stage_title,
+        skill = skill,
+        edit_rule = edit_rule,
+        artifact_rule = artifact_rule,
+        extra = extra
+    )
+}
+
 fn format_skill_guidance(
     explicit_skill: Option<&str>,
     stage_kind: &str,
@@ -149,11 +230,41 @@ and documentation / APP_MAP accuracy.\n"
     }
 }
 
+pub fn format_direct_slash_token(skill: &str) -> String {
+    let trimmed = skill.trim();
+    if trimmed.starts_with('/') || trimmed.starts_with('$') {
+        trimmed.to_string()
+    } else {
+        format!("/{}", trimmed)
+    }
+}
+
 pub fn build_short_dispatch_instruction(stage_label: &str) -> String {
     format!(
         "Read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
         stage_label
     )
+}
+
+pub fn build_short_dispatch_instruction_for_stage(
+    stage_label: &str,
+    skill: Option<&str>,
+    mode: FlowSkillChainMode,
+) -> String {
+    let Some(clean_skill) = skill.map(str::trim).filter(|s| !s.is_empty()) else {
+        return build_short_dispatch_instruction(stage_label);
+    };
+    match mode {
+        FlowSkillChainMode::DirectSlash => format!(
+            "{} Read .jjdr-flow/prompt-latest.md ({}) and follow the stage instructions carefully.",
+            format_direct_slash_token(clean_skill),
+            stage_label
+        ),
+        FlowSkillChainMode::Prompt => format!(
+            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
+            clean_skill, stage_label
+        ),
+    }
 }
 
 pub fn build_stage_prompt(kind: FlowPromptKind, ctx: &PromptContext) -> String {
@@ -170,12 +281,31 @@ pub fn build_stage_prompt(kind: FlowPromptKind, ctx: &PromptContext) -> String {
 
     match kind {
         FlowPromptKind::Plan => {
-            let skill_block = format_skill_guidance(
-                ctx.resolve_stage_skill(FlowStageId::Plan),
-                "planning",
-                ".jjdr-flow/01-plan.md",
-            );
             let preset_block = format_preset_guidance(ctx.preset, FlowPromptKind::Plan);
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::Plan) {
+                let skill_block = format_skill_first_block(
+                    skill,
+                    "Plan",
+                    Some(".jjdr-flow/01-plan.md"),
+                    false,
+                    "- If critical requirements are ambiguous, ask concise clarifying questions BEFORE creating `.jjdr-flow/01-plan.md`.\n\
+- Match the language of the Goal above when writing `.jjdr-flow/01-plan.md`.",
+                );
+                return format!(
+                    "# JJDR Flow — Plan\n\n\
+You are in the **Plan** stage for branch `{branch}` (base `{base_branch}`).\n\n\
+## Goal\n{goal}\n\
+{docs_block}{build_block}{skill_block}{preset_block}",
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    goal = ctx.goal.trim(),
+                    docs_block = docs_block,
+                    build_block = build_block,
+                    skill_block = skill_block,
+                    preset_block = preset_block
+                );
+            }
+            let skill_block = format_skill_guidance(None, "planning", ".jjdr-flow/01-plan.md");
             format!(
                 "# JJDR Flow — Plan\n\n\
 You are in the **Plan** stage for branch `{branch}`.\n\n\
@@ -201,42 +331,99 @@ You are in the **Plan** stage for branch `{branch}`.\n\n\
             )
         }
 
-        FlowPromptKind::PlanRevise => format!(
-            "# JJDR Flow — Revise Plan\n\n\
-Read `.jjdr-flow/01-plan.md` and revise it based on the user's feedback below.\n\n\
+        FlowPromptKind::PlanRevise => {
+            let skill_note = ctx
+                .resolve_stage_skill(&FlowStageId::Plan)
+                .map(|s| {
+                    format!(
+                        "\n## Project Skill / Workflow (Configured)\nStay consistent with configured Plan skill `{}` and stop after updating `.jjdr-flow/01-plan.md`.\n",
+                        s
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "# JJDR Flow — Revise Plan\n\n\
+Read `.jjdr-flow/01-plan.md` and revise it based on the user's feedback below.\n\
+{skill_note}\n\
 ## User Feedback\n{feedback}\n\n\
 ## Instructions\n\
 1. **DO NOT edit application source code yet.**\n\
 2. Update `.jjdr-flow/01-plan.md` cleanly to address the feedback.\n\
 3. Summarize what changed in the revised plan and stop for approval.\n",
-            feedback = ctx
-                .feedback
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Refine and tighten the plan.")
-        ),
+                skill_note = skill_note,
+                feedback = ctx
+                    .feedback
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Refine and tighten the plan.")
+            )
+        }
 
-        FlowPromptKind::Build => format!(
-            "# JJDR Flow — Build\n\n\
+        FlowPromptKind::Build => {
+            let prior_block = format_prior_docs_block(&ctx.available_prior_docs, Some("01-plan.md"));
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::Build) {
+                let skill_block = format_skill_first_block(
+                    skill,
+                    "Build",
+                    None,
+                    true,
+                    "- Read `.jjdr-flow/01-plan.md` (and any approved prior stage documents) and follow the approved scope.",
+                );
+                return format!(
+                    "# JJDR Flow — Build\n\n\
+The plan in `.jjdr-flow/01-plan.md` has been **approved**. Implement it on branch `{branch}` (base `{base_branch}`).\n\
+{prior_block}{docs_block}{build_block}{skill_block}",
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    prior_block = prior_block,
+                    docs_block = docs_block,
+                    build_block = build_block,
+                    skill_block = skill_block
+                );
+            }
+            format!(
+                "# JJDR Flow — Build\n\n\
 The plan in `.jjdr-flow/01-plan.md` has been **approved**. Now implement it on branch `{branch}`.\n\
-{docs_block}{build_block}\n\
+{prior_block}{docs_block}{build_block}\n\
 ## Instructions\n\
 1. Read `.jjdr-flow/01-plan.md` thoroughly and follow the approved scope and steps.\n\
 2. Keep changes clean, well-structured, and free of regressions.\n\
 3. When implementation is complete, summarize modified files, key behavior, and any remaining checks.\n",
-            branch = ctx.branch,
-            docs_block = docs_block,
-            build_block = build_block
-        ),
+                branch = ctx.branch,
+                prior_block = prior_block,
+                docs_block = docs_block,
+                build_block = build_block
+            )
+        }
 
         FlowPromptKind::SelfReview => {
-            let skill_block = format_skill_guidance(
-                ctx.resolve_stage_skill(FlowStageId::SelfReview),
-                "self-review",
-                ".jjdr-flow/02-self-review.md",
-            );
             let preset_block = format_preset_guidance(ctx.preset, FlowPromptKind::SelfReview);
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::SelfReview) {
+                let skill_block = format_skill_first_block(
+                    skill,
+                    "Self-Review",
+                    Some(".jjdr-flow/02-self-review.md"),
+                    false,
+                    "- Inspect `git diff {base}...HEAD` plus any uncommitted changes (`git diff` / `git status`) and `.jjdr-flow/01-plan.md` (if present).\n\
+- Start `.jjdr-flow/02-self-review.md` with `## Verdict: CLEAN` (if ready) or `## Verdict: NEEDS_FIX` (if actionable issues remain) so JJDR can detect the review verdict."
+                        .replace("{base}", base_branch)
+                        .as_str(),
+                );
+                return format!(
+                    "# JJDR Flow — Self-Review\n\n\
+Perform a strict self-review of branch `{branch}` against `{base_branch}`.\n\
+{docs_block}{build_block}{skill_block}{preset_block}",
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    docs_block = docs_block,
+                    build_block = build_block,
+                    skill_block = skill_block,
+                    preset_block = preset_block
+                );
+            }
+            let skill_block =
+                format_skill_guidance(None, "self-review", ".jjdr-flow/02-self-review.md");
             format!(
                 "# JJDR Flow — Self-Review\n\n\
 Perform a strict, objective self-review of branch `{branch}` against `{base_branch}` before opening a PR.\n\
@@ -261,26 +448,59 @@ Perform a strict, objective self-review of branch `{branch}` against `{base_bran
             )
         }
 
-        FlowPromptKind::SelfReviewFix => format!(
-            "# JJDR Flow — Apply Self-Review Fixes\n\n\
+        FlowPromptKind::SelfReviewFix => {
+            let skill_note = ctx
+                .resolve_stage_skill(&FlowStageId::SelfReview)
+                .or_else(|| ctx.resolve_stage_skill(&FlowStageId::Build))
+                .map(|s| {
+                    format!(
+                        "\n## Project Skill / Workflow (Configured)\nRespect project skill `{}` conventions while applying fixes, and stop after updating `.jjdr-flow/02-self-review.md`.\n",
+                        s
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "# JJDR Flow — Apply Self-Review Fixes\n\n\
 Read `.jjdr-flow/02-self-review.md` and fix the reported Critical and Warning findings.\n\
-{feedback_block}{build_block}\n\
+{skill_note}{feedback_block}{build_block}\n\
 ## Instructions\n\
 1. Address each actionable finding carefully without introducing regressions.\n\
 2. Update `.jjdr-flow/02-self-review.md`: add a `## Fixes Applied` section noting what was fixed AND update the top verdict line to `## Verdict: CLEAN` once all Critical/Warning issues are resolved.\n\
 3. Summarize the fixes cleanly when done.\n",
-            feedback_block = ctx
-                .feedback
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|f| format!("\n## Additional User Notes\n{}\n", f))
-                .unwrap_or_default(),
-            build_block = build_block
-        ),
+                skill_note = skill_note,
+                feedback_block = ctx
+                    .feedback
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|f| format!("\n## Additional User Notes\n{}\n", f))
+                    .unwrap_or_default(),
+                build_block = build_block
+            )
+        }
 
-        FlowPromptKind::PrDraft => format!(
-            "# JJDR Flow — Prepare PR Draft\n\n\
+        FlowPromptKind::PrDraft => {
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::Pr) {
+                let skill_block = format_skill_first_block(
+                    skill,
+                    "PR Draft",
+                    Some(".jjdr-flow/03-pr-draft.md"),
+                    false,
+                    "- Format line 1 of `.jjdr-flow/03-pr-draft.md` as `# <concise PR title>` followed by the PR body.\n\
+- **Do NOT run `gh pr create` yet** — stop after writing `.jjdr-flow/03-pr-draft.md`.",
+                );
+                return format!(
+                    "# JJDR Flow — Prepare PR Draft\n\n\
+Prepare a Pull Request draft for branch `{branch}` against `{base_branch}`.\n\
+{docs_block}{skill_block}",
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    docs_block = docs_block,
+                    skill_block = skill_block
+                );
+            }
+            format!(
+                "# JJDR Flow — Prepare PR Draft\n\n\
 Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch}` (base `{base_branch}`).\n\n\
 ## Instructions\n\
 1. Read `.jjdr-flow/01-plan.md` (if present), `.jjdr-flow/02-self-review.md` (if present), and inspect `git diff --stat {base_branch}...HEAD` (plus uncommitted changes if any).\n\
@@ -288,12 +508,33 @@ Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch
    - Line 1: `# <concise PR title>`\n\
    - Blank line, followed by PR body sections (`## Summary`, `## Changes`, `## Verification / CI Notes`).\n\
 3. **Do NOT run `gh pr create` yet** — stop after writing `.jjdr-flow/03-pr-draft.md` so the user can review and confirm.\n",
-            branch = ctx.branch,
-            base_branch = base_branch
-        ),
+                branch = ctx.branch,
+                base_branch = base_branch
+            )
+        }
 
         FlowPromptKind::PrCreate => {
             let draft_flag = if ctx.is_draft_pr { " --draft" } else { "" };
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::Pr) {
+                let extra = format!(
+                    "- Ensure branch `{branch}` changes (excluding `.jjdr-flow/`) are committed and pushed, then create the PR against `{base_branch}`{draft_note} (use `.jjdr-flow/03-pr-draft.md` if it already exists).\n\
+- Print the created PR URL clearly when done so JJDR can detect and advance to Code Review.",
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    draft_note = if ctx.is_draft_pr { " with `--draft`" } else { "" }
+                );
+                let skill_block =
+                    format_skill_first_block(skill, "Create Pull Request", None, true, &extra);
+                return format!(
+                    "# JJDR Flow — Create Pull Request\n\n\
+Create a GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\
+{docs_block}{skill_block}",
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    docs_block = docs_block,
+                    skill_block = skill_block
+                );
+            }
             format!(
                 "# JJDR Flow — Create Pull Request\n\n\
 Create a clean, reviewer-friendly GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\n\
@@ -310,8 +551,29 @@ Create a clean, reviewer-friendly GitHub Pull Request for branch `{branch}` agai
             )
         }
 
-        FlowPromptKind::PrSummary => format!(
-            "# JJDR Flow — Generate PR Retrospective Summary\n\n\
+        FlowPromptKind::PrSummary => {
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::Cleanup) {
+                let skill_block = format_skill_first_block(
+                    skill,
+                    "PR Retrospective Summary",
+                    Some(".jjdr-flow/05-summary.md"),
+                    false,
+                    "- Summarize the shipped work on branch `{branch}` against `{base_branch}` into `.jjdr-flow/05-summary.md`."
+                        .replace("{branch}", &ctx.branch)
+                        .replace("{base_branch}", base_branch)
+                        .as_str(),
+                );
+                return format!(
+                    "# JJDR Flow — Generate PR Retrospective Summary\n\n\
+## Goal\n{goal}\n\
+{docs_block}{skill_block}",
+                    goal = ctx.goal.trim(),
+                    docs_block = docs_block,
+                    skill_block = skill_block
+                );
+            }
+            format!(
+                "# JJDR Flow — Generate PR Retrospective Summary\n\n\
 Write a concise, useful PR retrospective summary for branch `{branch}` (base `{base_branch}`) to `.jjdr-flow/05-summary.md`.\n\n\
 ## Goal\n{goal}\n\n\
 ## Instructions\n\
@@ -321,10 +583,157 @@ Write a concise, useful PR retrospective summary for branch `{branch}` (base `{b
    - `## Review Improvements` (key feedback addressed during self-review and code review)\n\
    - `## Follow-ups & Notes` (known trade-offs, operational notes, or future work)\n\
 3. Do NOT modify source code files — only write `.jjdr-flow/05-summary.md`.\n",
-            branch = ctx.branch,
-            base_branch = base_branch,
-            goal = ctx.goal
-        ),
+                branch = ctx.branch,
+                base_branch = base_branch,
+                goal = ctx.goal
+            )
+        }
+
+        FlowPromptKind::CustomStage => {
+            let spec = ctx.custom_stage.as_ref();
+            let stage_id = spec
+                .map(|s| FlowStageId::Custom(s.id.clone()))
+                .unwrap_or_else(|| FlowStageId::Custom("c_stage".into()));
+            let stage_label = spec
+                .map(|s| s.label.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Custom Stage");
+            let mode = spec.map(|s| s.mode).unwrap_or(CustomStageMode::DocGate);
+            let allow_edits = spec
+                .map(|s| s.allow_code_edits)
+                .unwrap_or(mode == CustomStageMode::ActionGate);
+            let doc_filename = if mode == CustomStageMode::DocGate {
+                Some(
+                    spec.and_then(|s| s.doc_file.clone())
+                        .unwrap_or_else(|| default_custom_doc_filename(stage_id.as_str())),
+                )
+            } else {
+                None
+            };
+            let artifact_rel = doc_filename.as_deref().map(|f| format!(".jjdr-flow/{}", f));
+            let prior_block =
+                format_prior_docs_block(&ctx.available_prior_docs, doc_filename.as_deref());
+            let hint_block = spec
+                .and_then(|s| s.prompt_hint.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|h| format!("\n## Stage Guidance\n{}\n", h))
+                .unwrap_or_default();
+
+            if let Some(skill) = ctx.resolve_stage_skill(&stage_id) {
+                let skill_block = format_skill_first_block(
+                    skill,
+                    stage_label,
+                    artifact_rel.as_deref(),
+                    allow_edits,
+                    "",
+                );
+                return format!(
+                    "# JJDR Flow — {stage_label}\n\n\
+You are in the **{stage_label}** stage for branch `{branch}` (base `{base_branch}`).\n\n\
+## Goal\n{goal}\n\
+{hint_block}{prior_block}{docs_block}{build_block}{skill_block}",
+                    stage_label = stage_label,
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    goal = ctx.goal.trim(),
+                    hint_block = hint_block,
+                    prior_block = prior_block,
+                    docs_block = docs_block,
+                    build_block = build_block,
+                    skill_block = skill_block
+                );
+            }
+
+            let edit_rule = if allow_edits {
+                "You may edit application source code and tests as needed for this stage."
+            } else {
+                "**DO NOT edit application source code during this stage.** Analyze read-only and produce the stage artifact only."
+            };
+            let completion_step = match artifact_rel {
+                Some(ref rel) => format!(
+                    "Write a clear, structured Markdown report for **{stage_label}** to `{rel}` (match the language of the Goal above), then stop and summarize concisely for human approval.",
+                    stage_label = stage_label,
+                    rel = rel
+                ),
+                None => format!(
+                    "Complete the **{stage_label}** work cleanly on branch `{branch}`, then stop and summarize the outcome for human review.",
+                    stage_label = stage_label,
+                    branch = ctx.branch
+                ),
+            };
+            format!(
+                "# JJDR Flow — {stage_label}\n\n\
+You are in the **{stage_label}** stage for branch `{branch}` (base `{base_branch}`).\n\n\
+## Goal\n{goal}\n\
+{hint_block}{prior_block}{docs_block}{build_block}\n\
+## Instructions\n\
+1. {edit_rule}\n\
+2. {completion_step}\n\
+3. Stop at this stage boundary for human review in JJDR before proceeding further.\n",
+                stage_label = stage_label,
+                branch = ctx.branch,
+                base_branch = base_branch,
+                goal = ctx.goal.trim(),
+                hint_block = hint_block,
+                prior_block = prior_block,
+                docs_block = docs_block,
+                build_block = build_block,
+                edit_rule = edit_rule,
+                completion_step = completion_step
+            )
+        }
+
+        FlowPromptKind::CustomStageRevise => {
+            let spec = ctx.custom_stage.as_ref();
+            let stage_id = spec
+                .map(|s| FlowStageId::Custom(s.id.clone()))
+                .unwrap_or_else(|| FlowStageId::Custom("c_stage".into()));
+            let stage_label = spec
+                .map(|s| s.label.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Custom Stage");
+            let doc_filename = spec
+                .and_then(|s| s.doc_file.clone())
+                .unwrap_or_else(|| default_custom_doc_filename(stage_id.as_str()));
+            let artifact_rel = format!(".jjdr-flow/{}", doc_filename);
+            let allow_edits = spec.map(|s| s.allow_code_edits).unwrap_or(false);
+            let edit_rule = if allow_edits {
+                "Apply any needed code/artifact updates cleanly without introducing regressions."
+            } else {
+                "**DO NOT edit application source code during this revision.**"
+            };
+            let skill_note = ctx
+                .resolve_stage_skill(&stage_id)
+                .map(|s| {
+                    format!(
+                        "\n## Project Skill / Workflow (Configured)\nStay consistent with configured skill `{}` and stop after updating `{}`.\n",
+                        s, artifact_rel
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "# JJDR Flow — Revise {stage_label}\n\n\
+Read `{artifact_rel}` and revise it based on the user's feedback below.\n\
+{skill_note}{build_block}\n\
+## User Feedback\n{feedback}\n\n\
+## Instructions\n\
+1. {edit_rule}\n\
+2. Update `{artifact_rel}` cleanly to address the feedback.\n\
+3. Summarize what changed and stop for human approval.\n",
+                stage_label = stage_label,
+                artifact_rel = artifact_rel,
+                skill_note = skill_note,
+                build_block = build_block,
+                feedback = ctx
+                    .feedback
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Refine and tighten the stage output."),
+                edit_rule = edit_rule
+            )
+        }
     }
 }
 

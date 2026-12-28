@@ -13,6 +13,7 @@ use chrono::Local;
 pub use super::archive::{
     archive_flow_if_exists, flow_archive_root, list_archives, prune_flow_archives, read_archive_doc,
 };
+use crate::flow::custom::FlowCustomStageSpec;
 use crate::flow::registry::{is_allowed_stage_doc, is_exportable_stage_doc};
 use crate::flow::{
     now_ms, FlowStageId, FlowStageStatus, FlowState, FLOW_DIR_NAME, FLOW_STATE_FILE,
@@ -193,6 +194,18 @@ pub fn init_flow(
     branch: &str,
     goal: &str,
 ) -> Result<FlowState, String> {
+    init_flow_with_config(repo_path, worktree_path, project_id, branch, goal, &[], &[])
+}
+
+pub fn init_flow_with_config(
+    repo_path: &Path,
+    worktree_path: &Path,
+    project_id: &str,
+    branch: &str,
+    goal: &str,
+    custom_stages: &[FlowCustomStageSpec],
+    project_pipeline: &[String],
+) -> Result<FlowState, String> {
     if !worktree_path.is_dir() {
         return Err(format!(
             "Worktree directory does not exist: {}",
@@ -206,6 +219,11 @@ pub fn init_flow(
     let ts = now_ms();
     if let Some(mut existing) = load_flow_state(worktree_path) {
         let trimmed = goal.trim();
+        let mut changed = false;
+        if !custom_stages.is_empty() || !project_pipeline.is_empty() {
+            existing.apply_project_flow_config(custom_stages, project_pipeline, ts);
+            changed = true;
+        }
         if !trimmed.is_empty() {
             existing.goal = trimmed.to_string();
             if let Some(plan_rec) = existing.stages.get_mut(&FlowStageId::Plan) {
@@ -215,19 +233,49 @@ pub fn init_flow(
                 }
             }
             existing.updated_ms = ts;
+            changed = true;
+        }
+        if changed {
             save_flow_state(worktree_path, &existing)?;
         }
         return Ok(existing);
     }
 
-    let state = FlowState::new(
+    let state = FlowState::new_with_config(
         project_id.to_string(),
         branch.to_string(),
         goal.to_string(),
+        custom_stages,
+        project_pipeline,
         ts,
     );
     save_flow_state(worktree_path, &state)?;
     Ok(state)
+}
+
+/// Lists existing non-empty exportable stage docs in `<worktree>/.jjdr-flow/` (sorted).
+pub fn list_existing_flow_docs(worktree_path: &Path) -> Vec<String> {
+    let dir = flow_dir(worktree_path);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut docs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FLOW_DOC_BYTES as u64 {
+            continue;
+        }
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if is_exportable_stage_doc(name) {
+                docs.push(name.to_string());
+            }
+        }
+    }
+    docs.sort();
+    docs
 }
 
 pub fn scan_flows_in_worktrees(worktree_paths: &[String]) -> HashMap<String, FlowState> {
@@ -317,7 +365,7 @@ pub fn check_flow_doc_file(
 
 pub fn check_stage_doc(
     worktree_path: &Path,
-    stage: FlowStageId,
+    stage: &FlowStageId,
 ) -> Result<(bool, bool, Option<u64>, Option<String>), String> {
     let Some(filename) = stage.doc_filename() else {
         return Ok((false, false, None, None));
@@ -554,12 +602,12 @@ mod tests {
         fs::create_dir_all(&local_dir).unwrap();
 
         init_flow(&wt, &wt, "proj-1", "feat/oauth-refresh", "Refresh tokens").unwrap();
-        let (exists0, non_empty0, _, _) = check_stage_doc(&wt, FlowStageId::Plan).unwrap();
+        let (exists0, non_empty0, _, _) = check_stage_doc(&wt, &FlowStageId::Plan).unwrap();
         assert!(!exists0 && !non_empty0);
 
         save_flow_doc(&wt, "01-plan.md", "# Plan\nImplement refresh\n").unwrap();
         save_flow_doc(&wt, FLOW_PROMPT_FILE, "internal prompt").unwrap();
-        let (exists1, non_empty1, mtime1, abs1) = check_stage_doc(&wt, FlowStageId::Plan).unwrap();
+        let (exists1, non_empty1, mtime1, abs1) = check_stage_doc(&wt, &FlowStageId::Plan).unwrap();
         assert!(exists1 && non_empty1 && mtime1.is_some() && abs1.is_some());
 
         let exported = export_flow_doc_to_project(&wt, "01-plan.md", "feat/oauth-refresh").unwrap();

@@ -1,31 +1,42 @@
 pub mod archive;
 pub mod cleanup;
+pub mod custom;
 pub mod machine;
 pub mod prompts;
 pub mod registry;
 pub mod review_tracker;
+pub mod skills;
 pub mod storage;
 
+#[cfg(test)]
+mod custom_tests;
 #[cfg(test)]
 mod registry_tests;
 #[cfg(test)]
 mod regression_tests;
 
 pub use cleanup::{FlowCleanupBundleResult, FlowCleanupCompleteResult};
+pub use custom::{
+    default_custom_doc_filename, is_canonical_default_pipeline, is_reserved_stage_id,
+    is_valid_custom_doc_filename, is_valid_custom_stage_id, sanitize_custom_stage_id,
+    sanitize_custom_stages, sanitize_project_pipeline, sanitize_stage_skills, CustomStageMode,
+    FlowCustomStageSpec, FlowSkillChainMode, MAX_CUSTOM_FLOW_STAGES,
+};
 pub use registry::{
-    is_allowed_stage_doc, is_exportable_stage_doc, next_stage_in_pipeline, preset_spec,
-    sanitize_pipeline, stage_order_index, stage_spec, FlowDocRole, FlowPresetSpec, FlowStageKind,
-    FlowStageSpec, FLOW_PRESET_SPECS, FLOW_STAGE_SPECS, STAGE_NOTE_CREATING_PR,
-    STAGE_NOTE_DRAFTING_PR,
+    builtin_stage_spec, is_allowed_stage_doc, is_exportable_stage_doc, next_stage_in_pipeline,
+    preset_spec, resolve_stage_meta, sanitize_pipeline, stage_order_index, stage_spec,
+    FlowDocRole, FlowPresetSpec, FlowStageKind, FlowStageSpec, ResolvedStageMeta,
+    FLOW_PRESET_SPECS, FLOW_STAGE_SPECS, STAGE_NOTE_CREATING_PR, STAGE_NOTE_DRAFTING_PR,
 };
 pub use review_tracker::{
     FlowReviewEvent, FlowReviewEventKind, FlowReviewTracker, MAX_FLOW_REVIEW_EVENTS,
 };
+pub use skills::{discover_repo_skills, RepoSkillInfo, MAX_DISCOVERED_REPO_SKILLS};
 
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const FLOW_DIR_NAME: &str = ".jjdr-flow";
 pub const FLOW_STATE_FILE: &str = "flow.json";
@@ -46,17 +57,30 @@ pub const ALLOWED_FLOW_DOC_FILES: &[&str] = &[
     FLOW_PROMPT_FILE,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FlowStageId {
     Plan,
     Build,
     SelfReview,
     Pr,
-    #[serde(alias = "pr_fix")]
     CodeReview,
-    #[serde(alias = "merge")]
     Cleanup,
+    Custom(String),
+}
+
+impl Serialize for FlowStageId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for FlowStageId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        FlowStageId::parse_id(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!("invalid flow stage id: {}", raw))
+        })
+    }
 }
 
 impl FlowStageId {
@@ -69,28 +93,61 @@ impl FlowStageId {
         FlowStageId::Cleanup,
     ];
 
-    pub fn canonical(self) -> FlowStageId {
-        self
+    pub fn parse_id(raw: &str) -> Option<Self> {
+        let norm = raw.trim().to_ascii_lowercase();
+        match norm.as_str() {
+            "plan" => Some(Self::Plan),
+            "build" => Some(Self::Build),
+            "self_review" => Some(Self::SelfReview),
+            "pr" => Some(Self::Pr),
+            "code_review" | "pr_fix" => Some(Self::CodeReview),
+            "cleanup" | "merge" => Some(Self::Cleanup),
+            other if is_valid_custom_stage_id(other) => Some(Self::Custom(other.to_string())),
+            _ => None,
+        }
     }
 
-    pub fn index(self) -> usize {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Plan => "plan",
+            Self::Build => "build",
+            Self::SelfReview => "self_review",
+            Self::Pr => "pr",
+            Self::CodeReview => "code_review",
+            Self::Cleanup => "cleanup",
+            Self::Custom(id) => id.as_str(),
+        }
+    }
+
+    pub fn is_custom(&self) -> bool {
+        matches!(self, Self::Custom(_))
+    }
+
+    pub fn canonical(&self) -> FlowStageId {
+        self.clone()
+    }
+
+    pub fn index(&self) -> usize {
         FLOW_STAGE_SPECS
             .iter()
-            .position(|spec| spec.id == self)
-            .unwrap_or(0)
+            .position(|spec| &spec.id == self)
+            .unwrap_or(FLOW_STAGE_SPECS.len())
     }
 
-    pub fn next(self) -> Option<FlowStageId> {
-        let idx = self.index() + 1;
-        FLOW_STAGE_SPECS.get(idx).map(|spec| spec.id)
+    pub fn next(&self) -> Option<FlowStageId> {
+        let idx = FLOW_STAGE_SPECS.iter().position(|spec| &spec.id == self)?;
+        FLOW_STAGE_SPECS.get(idx + 1).map(|spec| spec.id.clone())
     }
 
-    pub fn doc_filename(self) -> Option<&'static str> {
-        stage_spec(self).doc_filename
+    pub fn doc_filename(&self) -> Option<&'static str> {
+        builtin_stage_spec(self).and_then(|s| s.doc_filename)
     }
 
-    pub fn label(self) -> &'static str {
-        stage_spec(self).label
+    pub fn label(&self) -> &str {
+        match builtin_stage_spec(self) {
+            Some(spec) => spec.label,
+            None => self.as_str(),
+        }
     }
 }
 
@@ -151,6 +208,8 @@ pub struct FlowState {
     pub preset: FlowPresetId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipeline: Option<Vec<FlowStageId>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_stages: Vec<FlowCustomStageSpec>,
     pub current_stage: FlowStageId,
     pub stages: HashMap<FlowStageId, FlowStageRecord>,
     #[serde(default)]
@@ -191,6 +250,8 @@ pub struct FlowArchiveSummary {
     pub pr_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pipeline: Option<Vec<FlowStageId>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_stages: Vec<FlowCustomStageSpec>,
     pub created_ms: u64,
     pub archived_ms: u64,
     pub archive_dir: String,
@@ -210,7 +271,7 @@ pub fn now_ms() -> u64 {
 /// cleanly into the canonical 6-stage map while preserving legacy `pr_fix` / `merge` serde aliases.
 pub fn normalize_legacy_stage_map(
     stages: &mut HashMap<FlowStageId, FlowStageRecord>,
-    current_stage: Option<FlowStageId>,
+    current_stage: Option<&FlowStageId>,
     pr_number: Option<u32>,
 ) {
     if pr_number.is_none() || stages.contains_key(&FlowStageId::CodeReview) {

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { FlowGateActionModel } from "../../utils/flowMachine";
 import { getFlowStageDescriptor } from "../../utils/flowRegistry";
+import type { FlowState } from "../../types/flow";
 import { useUiStore } from "../../store/useUiStore";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import {
@@ -22,6 +23,7 @@ export { DEFAULT_SESSION_CHOICE, type FlowSessionChoice };
 
 interface FlowGateActionBarProps {
   model: FlowGateActionModel;
+  flow?: FlowState;
   worktreePath?: string;
   busy: boolean;
   isAiRunning?: boolean;
@@ -45,6 +47,7 @@ interface FlowGateActionBarProps {
  */
 export const FlowGateActionBar = React.memo(function FlowGateActionBar({
   model,
+  flow,
   worktreePath,
   busy,
   isAiRunning = false,
@@ -238,7 +241,7 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
     );
   }
 
-  const stageDesc = getFlowStageDescriptor(model.stage);
+  const stageDesc = getFlowStageDescriptor(model.stage, flow);
 
   return (
     <div

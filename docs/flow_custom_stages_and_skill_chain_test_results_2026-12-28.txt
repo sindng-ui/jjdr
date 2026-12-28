@@ -1,0 +1,107 @@
+JJDR Flow Custom Stages & Skill Chain Integration - Test & Verification Report
+Date: 2026-12-28
+Plan: docs/flow_custom_stages_and_skill_chain_plan_2026-12-28.md
+Scope: Core 1 (Per-Project Dynamic Custom Stages) + Core 2 (Full Per-Stage Skill Chain) + Accepted Proposals A, B, C (D & E excluded as requested)
+
+========================================================================
+1. AUTOMATED VERIFICATION GATES (6/6 + FULL CARGO TEST ALL PASS)
+========================================================================
+[PASS] npm run check:flow
+       - Frontend Vitest: 8 files / 54 passed (0 failed)
+         * src/utils/flowRegistry.test.ts (5)
+         * src/utils/flowCustomPipeline.test.ts (5)  [NEW]
+         * src/utils/flowMachine.test.ts (5)
+         * src/utils/flowViewState.test.ts (10)
+         * src/utils/flowWorkspace.test.ts (9)
+         * src/utils/flowCleanupSummary.test.ts (3)
+         * src/store/useFlowStore.test.ts (4)        [+1 custom_stages & pipelineConfigTarget]
+         * src/utils/__tests__/flowHardening.test.ts (13)
+       - Rust Cargo (flow::): 35 passed (0 failed)
+         * flow::custom_tests (7)                    [NEW + Final Check regressions]
+         * flow::registry_tests (5)
+         * flow::regression_tests (17)
+         * flow::prompts::tests (4)
+         * flow::storage::tests (2)
+
+[PASS] npm run check:perf
+       - 6 files / 50 passed (0 failed)
+       - Verified: Zero-Blur across all new/modified UI, strictDirs O(1) store selectors,
+         <= 900-line ceiling across all source files, idle CSS animation pause.
+
+[PASS] npm run check:map
+       - PASS (522 mapped entries, 20ms)
+       - docs/app_map/flow.md: 77 lines / 21.5 KB (<= 150 lines / 30 KB)
+       - docs/app_map/frontend_modals_viewers.md: 114 lines / 22.0 KB
+       - docs/app_map/backend_core.md: 98 lines / 27.6 KB
+
+[PASS] npm run test
+       - 100 files / 558 passed (0 failed)
+
+[PASS] npm run build (tsc && vite build)
+       - PASS (0 TypeScript errors, built in 17.63s)
+       - Lazy code-splitting confirmed:
+         * dist/assets/FlowPipelineConfigModal-*.js (22.7 KB)
+         * dist/assets/flowPipelineConfig-*.js (4.8 KB)
+
+[PASS] cargo check --manifest-path src-tauri/Cargo.toml
+       - PASS (0 errors, 0 warnings)
+
+[PASS] cargo test --manifest-path src-tauri/Cargo.toml
+       - 414 passed (0 failed)
+
+========================================================================
+1.5 FINAL CHECK AUDIT FIXES VERIFIED (8/8 FIXED)
+========================================================================
+- Fix #1: Stabilized FlowPipelineConfigModal onCancel callback & split FlowCustomStageEditorCard useEffect
+- Fix #2: Stabilized handleSubmitCustomEditor / handleQuickAddStageFromSkill via customStagesRef
+- Fix #3: Reset discoveredSkills immediately on project switch in FlowPipelineConfigModal
+- Fix #4: Preserved readonly custom_stages ref across flowViewState/useFlowStageDocSync/FlowPipelineStageRow for O(1) WeakMap cache hits
+- Fix #5: Passive PR/merge transitions into custom stages now enter Pending (not Active) with code_review-OFF fallback, start_custom_stage primary CTA, and ready headline copy
+- Fix #6: SKILL.md frontmatter name with whitespace falls back to dir_name for direct_slash invoke_token
+- Fix #7: Deleting the currently edited custom stage cleanly closes FlowCustomStageEditorCard
+- Fix #8: Synced F-INV-18 ID regex & S10-5 optional built-in stages wording in docs
+
+========================================================================
+2. PERFORMANCE, MEMORY & CODE HEALTH AUDIT
+========================================================================
+- 900-line ceiling check:
+  Max touched file line counts (all <= 900):
+    889  src-tauri/src/team/orchestrator.rs
+    868  src/types/domain.ts
+    862  src-tauri/src/commands/flow.rs
+    829  src-tauri/src/flow/prompts.rs
+    823  src-tauri/src/store/projects.rs
+    761  src-tauri/src/flow/machine.rs
+    714  src/components/flow/FlowPipelineConfigModal.tsx
+    698  src/components/flow/FlowLeftPaneShell.tsx
+    421  src-tauri/src/flow/custom.rs
+    384  src/components/flow/FlowCustomStageEditorCard.tsx
+    376  src/utils/flowPipelineConfig.ts
+    265  src/components/flow/FlowPipelineStageRow.tsx
+    256  src-tauri/src/flow/skills.rs
+
+- Bounded caps enforced:
+  * MAX_CUSTOM_FLOW_STAGES = 8 (Rust + TS)
+  * MAX_DISCOVERED_REPO_SKILLS = 64, 2KB bounded frontmatter read, 0 git subprocesses
+  * WeakMap O(1) custom stage descriptor cache per FlowState instance
+  * React.lazy + independent <Suspense> for FlowPipelineConfigModal
+  * React.memo + stable callbacks across FlowPipelineConfigModal / FlowPipelineStageRow / FlowCustomStageEditorCard
+  * Zero-Blur verified across all new UI components
+  * Backward compatibility: #[serde(default)] on all new ProjectConfig / FlowState / FlowArchiveSummary fields;
+    ProjectModal partial edit preserves existing flow_pipeline/flow_custom_stages/flow_stage_skills/flow_skill_chain_mode;
+    default 6-stage projects without skills behave 100% identically to before.
+
+========================================================================
+3. DOCUMENTATION & ARCHIVE SYNC
+========================================================================
+- Archived >7-day plan docs (npm run docs:archive): 4 files moved to docs/history/
+- Updated APP_MAP domain files:
+  * docs/app_map/flow.md
+  * docs/app_map/frontend_modals_viewers.md
+  * docs/app_map/backend_core.md
+- Updated Master Specs & Guardrails:
+  * docs/FLOW_DEVELOPMENT_MODE_SPEC.md (added F-INV-18)
+  * important/flow_guardrails.md (added #18 F-INV-18, FE 8 suites)
+  * docs/UI_SCENARIOS.md (added S10-5)
+  * docs/STATE_AND_PERSISTENCE_SCHEMA.md
+  * docs/TEST_COVERAGE_MATRIX.md

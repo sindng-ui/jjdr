@@ -1,10 +1,40 @@
-export type FlowStageId =
+export type BuiltinFlowStageId =
   | "plan"
   | "build"
   | "self_review"
   | "pr"
   | "code_review"
   | "cleanup";
+
+export type FlowStageId = BuiltinFlowStageId | (string & {});
+
+export type CustomStageMode = "doc_gate" | "action_gate";
+
+export type FlowSkillChainMode = "prompt" | "direct_slash";
+
+export interface FlowCustomStageSpec {
+  id: string;
+  label: string;
+  short_label?: string | null;
+  mode: CustomStageMode;
+  doc_file?: string | null;
+  skill?: string | null;
+  prompt_hint?: string | null;
+  allow_code_edits: boolean;
+  skip_in_hotfix: boolean;
+}
+
+export interface RepoSkillInfo {
+  name: string;
+  invoke_token: string;
+  source: string;
+  description: string;
+}
+
+export interface FlowPipelineConfigTarget {
+  projectId: string;
+  worktreePath?: string | null;
+}
 
 export type FlowStageStatus =
   | "pending"
@@ -51,7 +81,9 @@ export type FlowPromptKind =
   | "self_review_fix"
   | "pr_draft"
   | "pr_create"
-  | "pr_summary";
+  | "pr_summary"
+  | "custom_stage"
+  | "custom_stage_revise";
 
 export type FlowReviewEventKind =
   | "requested"
@@ -108,8 +140,9 @@ export interface FlowState {
   goal: string;
   preset?: FlowPresetId;
   pipeline?: FlowStageId[] | null;
+  custom_stages?: FlowCustomStageSpec[] | null;
   current_stage: FlowStageId;
-  stages: Record<FlowStageId, FlowStageRecord>;
+  stages: Record<string, FlowStageRecord>;
   waiting_for_answer: boolean;
   pr_number?: number | null;
   pr_url?: string | null;
@@ -153,11 +186,12 @@ export interface FlowArchiveSummary {
   pr_number?: number | null;
   pr_url?: string | null;
   pipeline?: FlowStageId[] | null;
+  custom_stages?: FlowCustomStageSpec[] | null;
   created_ms: number;
   archived_ms: number;
   archive_dir: string;
   doc_files: string[];
-  stages: Record<FlowStageId, FlowStageRecord>;
+  stages: Record<string, FlowStageRecord>;
 }
 
 export interface ActiveFlowWorkspace {

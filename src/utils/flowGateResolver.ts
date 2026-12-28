@@ -23,7 +23,8 @@ export interface FlowPrimaryActionSpec {
     | "advance_to_code_review"
     | "complete_code_review"
     | "open_teardown"
-    | "advance_stage";
+    | "advance_stage"
+    | "start_custom_stage";
   label: string;
   targetStage?: FlowStageId;
   promptKind?: FlowPromptKind;
@@ -66,24 +67,78 @@ function buildGenericGateActions(
   isCiOnly: boolean,
   hasVerifyCmd: boolean
 ): FlowGateActionModel {
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   const nextActive = getNextActiveStage(flow, stage);
-  const nextDesc = nextActive ? getFlowStageDescriptor(nextActive) : null;
+  const nextDesc = nextActive ? getFlowStageDescriptor(nextActive, flow) : null;
   const skipTarget = getSkipTargetStage(flow, stage);
-  const skipDesc = skipTarget ? getFlowStageDescriptor(skipTarget) : null;
+  const skipDesc = skipTarget ? getFlowStageDescriptor(skipTarget, flow) : null;
+  const nextIsPr = nextActive === "pr";
+
+  if (status === "pending" && desc.capabilities.enterPromptKind) {
+    return {
+      stage,
+      status,
+      primary: {
+        id: "start_custom_stage",
+        label: `${desc.label} 시작`,
+        targetStage: stage,
+        promptKind: desc.capabilities.enterPromptKind,
+        supportsSessionPicker: Boolean(desc.capabilities.supportsSessionPickerOnAdvance),
+        playStampSfx: true,
+      },
+      secondaryPrDraft: null,
+      skip:
+        nextActive && nextDesc
+          ? {
+              label: `${desc.shortLabel} 스킵 → ${nextDesc.shortLabel}`,
+              targetStage: nextActive,
+              markCurrent: "skipped",
+            }
+          : null,
+      canRevise: false,
+      revisePromptKind: null,
+      canEditDoc: Boolean(desc.docFile),
+      showLocalVerify: false,
+      isCiOnly,
+    };
+  }
 
   return {
     stage,
     status,
     primary: nextActive && nextDesc
+      ? nextIsPr
+        ? {
+            id: "create_pr",
+            label: "PR 생성 (gh pr create)",
+            targetStage: "pr",
+            promptKind: "pr_create",
+            markCurrent: "done",
+            supportsSessionPicker: false,
+            supportsDraftToggle: true,
+            playStampSfx: true,
+          }
+        : {
+            id: "advance_stage",
+            label:
+              desc.kind === "doc_gate"
+                ? `승인 → ${nextDesc.label} 시작`
+                : `${nextDesc.label} 시작`,
+            targetStage: nextActive,
+            promptKind: nextDesc.capabilities.enterPromptKind ?? undefined,
+            markCurrent: "done",
+            supportsSessionPicker: Boolean(desc.capabilities.supportsSessionPickerOnAdvance),
+            playStampSfx: true,
+          }
+      : null,
+    secondaryPrDraft: nextIsPr
       ? {
-          id: "advance_stage",
-          label: `승인 → ${nextDesc.label} 시작`,
-          targetStage: nextActive,
-          promptKind: nextDesc.capabilities.enterPromptKind ?? undefined,
+          id: "prepare_pr_draft",
+          label: "PR 초안 먼저 작성",
+          targetStage: "pr",
+          promptKind: "pr_draft",
           markCurrent: "done",
-          supportsSessionPicker: Boolean(desc.capabilities.supportsSessionPickerOnAdvance),
-          playStampSfx: true,
+          supportsSessionPicker: false,
         }
       : null,
     skip:
@@ -120,7 +175,7 @@ export function resolveFlowGateActions(
   } = {}
 ): FlowGateActionModel {
   const stage = flow.current_stage;
-  const desc = getFlowStageDescriptor(stage);
+  const desc = getFlowStageDescriptor(stage, flow);
   const rec = flow.stages?.[stage] ?? {
     status: "pending" as FlowStageStatus,
     doc_file: desc.docFile,
@@ -133,7 +188,7 @@ export function resolveFlowGateActions(
   switch (stage) {
     case "plan": {
       const nextStage = getNextActiveStage(flow, "plan") ?? "build";
-      const nextDesc = getFlowStageDescriptor(nextStage);
+      const nextDesc = getFlowStageDescriptor(nextStage, flow);
       return {
         stage,
         status: rec.status,
@@ -169,14 +224,15 @@ export function resolveFlowGateActions(
       const isHotfix = flow.preset === "hotfix";
       const immediateNext = getImmediateNextStage(flow, "build");
       const nextActive = getNextActiveStage(flow, "build") ?? "self_review";
-      const nextActiveDesc = getFlowStageDescriptor(nextActive);
+      const nextActiveDesc = getFlowStageDescriptor(nextActive, flow);
       const skipTarget = getSkipTargetStage(flow, "build") ?? "pr";
-      const skipDesc = getFlowStageDescriptor(skipTarget);
+      const skipDesc = getFlowStageDescriptor(skipTarget, flow);
+      const promoteHotfixPr = isHotfix && nextActive === "pr";
 
       return {
         stage,
         status: rec.status,
-        primary: isHotfix
+        primary: promoteHotfixPr
           ? {
               id: "create_pr",
               label: "PR 생성 (Hotfix)",
@@ -184,7 +240,7 @@ export function resolveFlowGateActions(
               promptKind: nextActiveDesc.capabilities.enterPromptKind ?? "pr_create",
               markCurrent: "done",
               supportsSessionPicker: true,
-              supportsDraftToggle: nextActive === "pr",
+              supportsDraftToggle: true,
               playStampSfx: true,
             }
           : {
@@ -199,27 +255,26 @@ export function resolveFlowGateActions(
               supportsSessionPicker: true,
               playStampSfx: true,
             },
-        secondaryPrDraft:
-          isHotfix && nextActive === "pr"
-            ? {
-                id: "prepare_pr_draft",
-                label: "PR 초안 먼저 작성 (03-pr-draft.md)",
-                targetStage: "pr",
-                promptKind: "pr_draft",
-                markCurrent: "done",
-                supportsSessionPicker: false,
-              }
-            : null,
-        skip: isHotfix
+        secondaryPrDraft: promoteHotfixPr
+          ? {
+              id: "prepare_pr_draft",
+              label: "PR 초안 먼저 작성 (03-pr-draft.md)",
+              targetStage: "pr",
+              promptKind: "pr_draft",
+              markCurrent: "done",
+              supportsSessionPicker: false,
+            }
+          : null,
+        skip: promoteHotfixPr
           ? immediateNext && immediateNext !== nextActive
             ? {
                 label:
                   immediateNext === "self_review"
                     ? "자체 리뷰 진행하기"
-                    : `${getFlowStageDescriptor(immediateNext).label} 진행하기`,
+                    : `${getFlowStageDescriptor(immediateNext, flow).label} 진행하기`,
                 targetStage: immediateNext,
                 promptKind:
-                  getFlowStageDescriptor(immediateNext).capabilities.enterPromptKind ??
+                  getFlowStageDescriptor(immediateNext, flow).capabilities.enterPromptKind ??
                   undefined,
                 markCurrent: "done",
               }
@@ -227,7 +282,9 @@ export function resolveFlowGateActions(
           : {
               label:
                 skipTarget === "pr"
-                  ? "리뷰 스킵 → 바로 PR 생성"
+                  ? nextActive === "self_review"
+                    ? "리뷰 스킵 → 바로 PR 생성"
+                    : `${nextActiveDesc.shortLabel} 스킵 → 바로 PR 생성`
                   : `${nextActiveDesc.shortLabel} 스킵 → ${skipDesc.shortLabel}`,
               targetStage: skipTarget,
               promptKind: skipDesc.capabilities.enterPromptKind ?? "pr_create",
@@ -244,7 +301,9 @@ export function resolveFlowGateActions(
     case "self_review": {
       const needsFix = Boolean(opts.selfReviewNeedsFix);
       const nextActive = getNextActiveStage(flow, "self_review") ?? "pr";
+      const nextDesc = getFlowStageDescriptor(nextActive, flow);
       const terminal = getTerminalPipelineStage(flow);
+      const nextIsPr = nextActive === "pr";
       const directPrAction: FlowPrimaryActionSpec = {
         id: "create_pr",
         label: "PR 생성 (gh pr create)",
@@ -263,6 +322,20 @@ export function resolveFlowGateActions(
         markCurrent: "done",
         supportsSessionPicker: false,
       };
+      const nextCustomAction: FlowPrimaryActionSpec = {
+        id: "advance_stage",
+        label: `승인 → ${nextDesc.label} 시작`,
+        targetStage: nextActive,
+        promptKind: nextDesc.capabilities.enterPromptKind ?? "custom_stage",
+        markCurrent: "done",
+        supportsSessionPicker: true,
+        playStampSfx: true,
+      };
+      const skipTarget = nextIsPr
+        ? terminal
+        : getSkipTargetStage(flow, "self_review") ?? terminal;
+      const skipDesc = getFlowStageDescriptor(skipTarget, flow);
+
       return {
         stage,
         status: rec.status,
@@ -273,16 +346,27 @@ export function resolveFlowGateActions(
               promptKind: "self_review_fix",
               supportsSessionPicker: true,
             }
-          : directPrAction,
+          : nextIsPr
+          ? directPrAction
+          : nextCustomAction,
         secondaryDirectPr: needsFix
-          ? { ...directPrAction, label: "무시하고 바로 PR 생성" }
+          ? nextIsPr
+            ? { ...directPrAction, label: "무시하고 바로 PR 생성" }
+            : { ...nextCustomAction, label: `무시하고 ${nextDesc.label} 시작` }
           : null,
-        secondaryPrDraft: needsFix ? null : draftPrAction,
-        skip: {
-          label: "PR 스킵 · 정리 단계로",
-          targetStage: terminal,
-          markCurrent: "done",
-        },
+        secondaryPrDraft: needsFix || !nextIsPr ? null : draftPrAction,
+        skip: nextIsPr
+          ? {
+              label: "PR 스킵 · 정리 단계로",
+              targetStage: terminal,
+              markCurrent: "done",
+            }
+          : {
+              label: `${nextDesc.shortLabel} 스킵 → ${skipDesc.shortLabel}`,
+              targetStage: skipTarget,
+              promptKind: skipDesc.capabilities.enterPromptKind ?? undefined,
+              markCurrent: "done",
+            },
         canRevise: true,
         revisePromptKind: "self_review_fix",
         canEditDoc: Boolean(docFile),
@@ -293,7 +377,7 @@ export function resolveFlowGateActions(
 
     case "pr": {
       const nextActive = getNextActiveStage(flow, "pr") ?? "code_review";
-      const nextDesc = getFlowStageDescriptor(nextActive);
+      const nextDesc = getFlowStageDescriptor(nextActive, flow);
       const terminal = getTerminalPipelineStage(flow);
       if (flow.pr_number != null) {
         return {
@@ -306,6 +390,7 @@ export function resolveFlowGateActions(
                 ? "코드리뷰 단계로 이동"
                 : `${nextDesc.label} 단계로 이동`,
             targetStage: nextActive,
+            promptKind: nextDesc.capabilities.enterPromptKind ?? undefined,
             markCurrent: "done",
             supportsSessionPicker: false,
             playStampSfx: true,
@@ -352,7 +437,7 @@ export function resolveFlowGateActions(
 
     case "code_review": {
       const nextActive = getNextActiveStage(flow, "code_review") ?? "cleanup";
-      const nextDesc = getFlowStageDescriptor(nextActive);
+      const nextDesc = getFlowStageDescriptor(nextActive, flow);
       return {
         stage,
         status: rec.status,
@@ -362,6 +447,7 @@ export function resolveFlowGateActions(
             ? `리뷰 반영 완료 → ${nextDesc.shortLabel} 단계로`
             : `${nextDesc.shortLabel} 단계로 이동`,
           targetStage: nextActive,
+          promptKind: nextDesc.capabilities.enterPromptKind ?? undefined,
           markCurrent: "done",
           supportsSessionPicker: false,
           playStampSfx: true,

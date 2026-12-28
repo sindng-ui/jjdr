@@ -27,9 +27,10 @@ import {
   writeFlowCleanupPrefs,
   type FlowCleanupActionMode,
 } from "../../utils/flowCleanupSummary";
-import { FLOW_STAGE_META, getFlowStageDocFile } from "../../utils/flowMachine";
+import { getFlowStageDocFile } from "../../utils/flowMachine";
 import {
   getBundleDocCandidates,
+  getFlowStageDescriptor,
   getStageNumberCode,
 } from "../../utils/flowRegistry";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
@@ -106,11 +107,14 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
 
   const availableDocs = useMemo(
     () =>
-      getBundleDocCandidates({ pipeline: flow.pipeline }).filter((d) => {
+      getBundleDocCandidates({
+        pipeline: flow.pipeline,
+        custom_stages: flow.custom_stages,
+      }).filter((d) => {
         const rec = flow.stages?.[d.stage];
         return Boolean(rec && (rec.doc_updated_ms || rec.doc_revision > 0));
       }),
-    [flow.pipeline, flow.stages]
+    [flow.pipeline, flow.custom_stages, flow.stages]
   );
   const [selectedDocs, setSelectedDocs] = useState<Record<string, boolean>>({});
   const mountedRef = useRef(true);
@@ -542,7 +546,7 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
               className="jjdr-primary-btn w-full px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer"
             >
               <span className="text-[13px] font-extrabold">
-                현재 단계({FLOW_STAGE_META[flow.current_stage].label})로 돌아가기
+                현재 단계({getFlowStageDescriptor(flow.current_stage, flow).label})로 돌아가기
               </span>
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>

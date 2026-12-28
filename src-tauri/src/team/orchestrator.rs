@@ -682,13 +682,8 @@ impl AutoReviewOrchestrator {
                         color: "#38bdf8".to_string(),
                         default_branch: request.base_branch.clone(),
                         default_agent: fallback_agent,
-                        verify_command: None,
-                        build_policy: None,
-                        flow_context_docs: Vec::new(),
-                        flow_plan_skill: None,
-                        flow_review_skill: None,
-                        bootstrap: Default::default(),
                         group: "Review".to_string(),
+                        ..Default::default()
                     };
                     (synthetic, request.repo_url.clone())
                 } else {
