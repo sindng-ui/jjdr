@@ -98,7 +98,7 @@ function resolveReviewHeroCopy(
         badge: `${numTag} · CODE REVIEW`,
         headline: `${numTag} 코드 리뷰를 시작하세요`,
         subtitle:
-          "추천 리뷰어 1클릭 요청 또는 리뷰어 지정으로 리뷰를 시작하고, 반복 라운드를 한눈에 추적합니다.",
+          "추천 리뷰어 선택 요청 또는 리뷰어 지정으로 리뷰를 시작하고, 반복 라운드를 한눈에 추적합니다.",
       };
   }
 }

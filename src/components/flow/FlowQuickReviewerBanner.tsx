@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Send, Sparkles, Star } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, Send, Sparkles, Star } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -10,7 +10,16 @@ import {
   submitTeamReviewRequest,
 } from "../../services/tauriTeamBridge";
 import type { ReviewModelTier } from "../../types/domain";
-import { DEFAULT_REVIEW_MODEL_TIER } from "../../utils/teamSettings";
+import {
+  MAX_QUICK_SELECT_REVIEWERS,
+  pruneSubmittedQuickReviewers,
+  readLastFlowReviewTier,
+  reconcileQuickSelectedReviewers,
+  resolveQuickSuggestLimit,
+  toggleAllQuickSelectedReviewers,
+  toggleQuickSelectedReviewer,
+  writeLastFlowReviewTier,
+} from "../../utils/flowQuickReviewers";
 import {
   collectQuickSuggestReviewers,
   collectRepoHistoryReviewerHandlesKey,
@@ -35,10 +44,10 @@ interface FlowQuickReviewerBannerProps {
 }
 
 /**
- * 1-click post-PR reviewer quick-suggestion banner rendered inside `FlowPrReviewPanel`
+ * Compact multi-select post-PR reviewer quick-request banner rendered inside `FlowPrReviewPanel`
  * when a PR has just been created and has 0 assigned reviewers yet.
  * Surfaces per-repo Favorites (★) -> Recent picks -> Past PR history with zero network calls,
- * and lets the user pick a model tier and request review in a single click.
+ * lets the user toggle multiple reviewers + pick a remembered model tier, and submit in one batch.
  * Zero-Blur, O(1) primitive Zustand selectors, `React.memo`.
  */
 export const FlowQuickReviewerBanner = React.memo(
@@ -71,10 +80,11 @@ export const FlowQuickReviewerBanner = React.memo(
         : ""
     );
 
-    const [selectedTier, setSelectedTier] = useState<ReviewModelTier>(
-      DEFAULT_REVIEW_MODEL_TIER
+    const [selectedTier, setSelectedTier] = useState<ReviewModelTier>(() =>
+      readLastFlowReviewTier()
     );
-    const [sendingKey, setSendingKey] = useState<string | null>(null);
+    const [selectedHandles, setSelectedHandles] = useState<string[]>([]);
+    const [isSubmitting, setIsSubmitting] = useState(false);
     const busyRef = useRef(false);
     const mountedRef = useRef(true);
     const contextKeyRef = useRef("");
@@ -89,8 +99,9 @@ export const FlowQuickReviewerBanner = React.memo(
     }, []);
 
     useEffect(() => {
-      setSelectedTier(DEFAULT_REVIEW_MODEL_TIER);
-      setSendingKey(null);
+      setSelectedTier(readLastFlowReviewTier());
+      setSelectedHandles([]);
+      setIsSubmitting(false);
     }, [worktreePath, prNumber]);
 
     const suggestions = useMemo(() => {
@@ -105,23 +116,89 @@ export const FlowQuickReviewerBanner = React.memo(
         recentHandles,
         historyHandles,
         myGithubId,
-        maxCount: 4,
+        maxCount: resolveQuickSuggestLimit(favoriteHandles.length),
       });
     }, [repoUrl, myGithubId, historyHandlesKey, reviewPickerOpen]);
+
+    const suggestionHandles = useMemo(
+      () => suggestions.map((item) => item.handle),
+      [suggestions]
+    );
+
+    const effectiveSelected = useMemo(
+      () =>
+        reconcileQuickSelectedReviewers(
+          selectedHandles,
+          suggestionHandles,
+          MAX_QUICK_SELECT_REVIEWERS
+        ),
+      [selectedHandles, suggestionHandles]
+    );
+
+    const selectedSet = useMemo(
+      () => new Set(effectiveSelected),
+      [effectiveSelected]
+    );
+
+    const handleSelectTier = useCallback((tier: ReviewModelTier) => {
+      setSelectedTier(tier);
+      writeLastFlowReviewTier(tier);
+    }, []);
+
+    const handleToggleHandle = useCallback(
+      (handle: string) => {
+        setSelectedHandles((prev) =>
+          toggleQuickSelectedReviewer(
+            reconcileQuickSelectedReviewers(
+              prev,
+              suggestionHandles,
+              MAX_QUICK_SELECT_REVIEWERS
+            ),
+            handle,
+            MAX_QUICK_SELECT_REVIEWERS
+          )
+        );
+      },
+      [suggestionHandles]
+    );
+
+    const handleToggleAll = useCallback(() => {
+      setSelectedHandles((prev) =>
+        toggleAllQuickSelectedReviewers(
+          reconcileQuickSelectedReviewers(
+            prev,
+            suggestionHandles,
+            MAX_QUICK_SELECT_REVIEWERS
+          ),
+          suggestionHandles,
+          MAX_QUICK_SELECT_REVIEWERS
+        )
+      );
+    }, [suggestionHandles]);
 
     if (suggestions.length === 0) {
       return null;
     }
 
-    const isSubmitting = sendingKey !== null;
     const controlsDisabled = busy || isSubmitting;
+    const targetCapCount = Math.min(
+      suggestionHandles.length,
+      MAX_QUICK_SELECT_REVIEWERS
+    );
+    const allTargetSelected =
+      targetCapCount > 0 &&
+      suggestionHandles.slice(0, targetCapCount).every((h) => selectedSet.has(h));
+    const activeTierLabel = REVIEW_MODEL_TIER_META[selectedTier].label;
 
-    const handleQuickRequest = async (handles: string[], key: string) => {
-      if (busy || busyRef.current || handles.length === 0) return;
+    const handleBatchRequest = async () => {
+      const requestedHandles = [...effectiveSelected];
+      if (busy || busyRef.current || requestedHandles.length === 0) return;
       const reqContextKey = currentContextKey;
+      const tierToUse = selectedTier;
+      writeLastFlowReviewTier(tierToUse);
       busyRef.current = true;
       onBusyChange?.(true);
-      if (mountedRef.current) setSendingKey(key);
+      if (mountedRef.current) setIsSubmitting(true);
       try {
         const candidate = await inspectPrForReviewRequest({
           projectId,
@@ -157,7 +234,7 @@ export const FlowQuickReviewerBanner = React.memo(
         const alreadySet = new Set(
           (candidate.already_requested_reviewers ?? []).map(normalizeGithubHandle)
         );
-        const targetHandles = handles.filter((h) => {
+        const targetHandles = requestedHandles.filter((h) => {
           const norm = normalizeGithubHandle(h);
           return Boolean(norm) && norm !== prAuthor && !alreadySet.has(norm);
         });
@@ -167,6 +244,15 @@ export const FlowQuickReviewerBanner = React.memo(
             "info",
             3600
           );
+          const removable = [
+            ...alreadySet,
+            ...(prAuthor ? [prAuthor] : []),
+          ];
+          if (mountedRef.current && contextKeyRef.current === reqContextKey) {
+            setSelectedHandles((prev) =>
+              pruneSubmittedQuickReviewers(prev, removable)
+            );
+          }
           void listAuthoredTeamReviews()
             .then((rows) => useAppStore.getState().setAuthoredReviews(rows))
             .catch(() => {});
@@ -176,7 +262,7 @@ export const FlowQuickReviewerBanner = React.memo(
         const reviewerTiersPayload = resolveReviewerTiersPayload(
           targetHandles,
           {},
-          selectedTier
+          tierToUse
         );
         const res = await submitTeamReviewRequest({
           project_id: candidate.project_id,
@@ -200,8 +286,16 @@ export const FlowQuickReviewerBanner = React.memo(
               candidate.repo_url,
               candidate.pr_number
             );
+          if (mountedRef.current && contextKeyRef.current === reqContextKey) {
+            setSelectedHandles((prev) =>
+              pruneSubmittedQuickReviewers(prev, [
+                ...res.reviewers_sent,
+                ...alreadySet,
+              ])
+            );
+          }
           const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
-          const tierLabel = REVIEW_MODEL_TIER_META[selectedTier].label;
+          const tierLabel = REVIEW_MODEL_TIER_META[tierToUse].label;
           void flowRecordReviewEvent({
             worktreePath,
             kind: "requested",
@@ -229,7 +323,7 @@ export const FlowQuickReviewerBanner = React.memo(
             headShaShort: candidate.head_sha.slice(0, 7),
             isRerequest: false,
             tierByReviewer: reviewerTiersPayload,
-            fallbackTier: selectedTier,
+            fallbackTier: tierToUse,
             failedIds: failed,
             warning: res.gh_error,
           }
@@ -249,12 +343,12 @@ export const FlowQuickReviewerBanner = React.memo(
         busyRef.current = false;
         onBusyChange?.(false);
         if (mountedRef.current && contextKeyRef.current === reqContextKey) {
-          setSendingKey(null);
+          setIsSubmitting(false);
         }
       }
     };
 
-    const activeTierLabel = REVIEW_MODEL_TIER_META[selectedTier].label;
+    const hasSelection = effectiveSelected.length > 0;
 
     return (
       <div
@@ -264,6 +358,7 @@ export const FlowQuickReviewerBanner = React.memo(
           border: "1px solid var(--card-border)",
         }}
       >
+        {/* Row 1: Header + Select All/Clear + Remembered 3-Tier Control */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 min-w-0">
             <Sparkles
@@ -274,8 +369,19 @@ export const FlowQuickReviewerBanner = React.memo(
               className="text-[10.5px] font-bold tracking-tight truncate"
               style={{ color: "var(--text-secondary)" }}
             >
-              추천 리뷰어 바로 요청
+              추천 리뷰어 빠른 요청
             </span>
+            {suggestions.length >= 2 && (
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                onClick={handleToggleAll}
+                className="text-[10px] font-semibold cursor-pointer hover:underline disabled:opacity-40 shrink-0 ml-0.5"
+                style={{ color: "var(--accent)" }}
+              >
+                {allTargetSelected ? "선택 해제" : "전체 선택"}
+              </button>
+            )}
           </div>
 
           <div
@@ -295,7 +401,7 @@ export const FlowQuickReviewerBanner = React.memo(
                   key={tier}
                   type="button"
                   disabled={controlsDisabled}
-                  onClick={() => setSelectedTier(tier)}
+                  onClick={() => handleSelectTier(tier)}
                   title={`${meta.label} (${meta.enLabel}): ${meta.desc}`}
                   className="px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-40"
                   style={
@@ -318,20 +424,37 @@ export const FlowQuickReviewerBanner = React.memo(
           </div>
         </div>
 
+        {/* Row 2: Multi-Select Toggle Chips */}
         <div className="flex items-center gap-1.5 flex-wrap">
           {suggestions.map((item) => {
-            const isThisSending = sendingKey === item.handle;
+            const isSelected = selectedSet.has(item.handle);
             const isFav = item.source === "favorite";
+            const atCap =
+              !isSelected &&
+              effectiveSelected.length >= MAX_QUICK_SELECT_REVIEWERS;
             return (
               <button
                 key={item.handle}
                 type="button"
-                disabled={controlsDisabled}
-                onClick={() => void handleQuickRequest([item.handle], item.handle)}
-                title={`클릭 시 PR #${prNumber}에 @${item.handle} 리뷰를 즉시 요청합니다 (모델 등급: ${activeTierLabel})`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45"
+                aria-pressed={isSelected}
+                disabled={controlsDisabled || atCap}
+                onClick={() => handleToggleHandle(item.handle)}
+                title={
+                  atCap
+                    ? `최대 ${MAX_QUICK_SELECT_REVIEWERS}명까지 선택할 수 있습니다`
+                    : isSelected
+                    ? `@${item.handle} 선택 해제`
+                    : `@${item.handle} 선택 (선택 후 아래 요청 버튼으로 한 번에 전송)`
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                 style={
-                  isFav
+                  isSelected
+                    ? {
+                        background: "var(--accent)",
+                        border: "1px solid var(--accent-border)",
+                        color: "#ffffff",
+                      }
+                    : isFav
                     ? {
                         background: "var(--warn-soft)",
                         border: "1px solid var(--warn-border)",
@@ -344,59 +467,67 @@ export const FlowQuickReviewerBanner = React.memo(
                       }
                 }
               >
-                {isThisSending ? (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse shrink-0"
-                    style={{ background: "var(--accent)" }}
-                  />
+                {isSelected ? (
+                  <Check className="w-2.5 h-2.5 shrink-0" />
                 ) : isFav ? (
                   <Star className="w-2.5 h-2.5 shrink-0 fill-current" />
                 ) : null}
                 <span>@{item.handle}</span>
-                {isThisSending ? (
-                  <span className="text-[10px] opacity-80">요청 중…</span>
-                ) : (
-                  <Send className="w-2.5 h-2.5 shrink-0 opacity-60" />
-                )}
               </button>
             );
           })}
-
-          {suggestions.length >= 2 && (
-            <button
-              type="button"
-              disabled={controlsDisabled}
-              onClick={() =>
-                void handleQuickRequest(
-                  suggestions.map((s) => s.handle),
-                  "__all__"
-                )
-              }
-              title={`추천 리뷰어 ${suggestions.length}명 전원에게 PR #${prNumber} 리뷰를 한 번에 요청합니다 (${activeTierLabel})`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-bold cursor-pointer transition-colors disabled:opacity-45"
-              style={{
-                background: "var(--accent-soft)",
-                border: "1px solid var(--accent-border)",
-                color: "var(--accent)",
-              }}
-            >
-              {sendingKey === "__all__" ? (
-                <>
-                  <span
-                    className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse shrink-0"
-                    style={{ background: "var(--accent)" }}
-                  />
-                  <span>전체 요청 중…</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-2.5 h-2.5 shrink-0" />
-                  <span>전체 요청 ({suggestions.length}명)</span>
-                </>
-              )}
-            </button>
-          )}
         </div>
+
+        {/* Row 3: Single Compact Batch Request CTA */}
+        <button
+          type="button"
+          disabled={controlsDisabled || !hasSelection}
+          onClick={() => void handleBatchRequest()}
+          className="w-full px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+          style={
+            hasSelection
+              ? {
+                  background: "var(--accent)",
+                  border: "1px solid var(--accent-border)",
+                  color: "#ffffff",
+                }
+              : {
+                  background: "var(--input-bg)",
+                  border: "1px solid var(--divider)",
+                  color: "var(--text-muted)",
+                }
+          }
+        >
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            {isSubmitting ? (
+              <span
+                className="w-1.5 h-1.5 rounded-full jjdr-dot-pulse shrink-0"
+                style={{ background: "#ffffff" }}
+              />
+            ) : (
+              <Send className="w-3 h-3 shrink-0" />
+            )}
+            <span className="truncate">
+              {isSubmitting
+                ? `${effectiveSelected.length}명에게 리뷰 요청 중…`
+                : hasSelection
+                ? `리뷰 요청하기 (${effectiveSelected.length}명 · ${activeTierLabel})`
+                : "리뷰어를 선택하세요"}
+            </span>
+          </span>
+          <span
+            className="font-mono-code text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0"
+            style={
+              hasSelection
+                ? { background: "rgba(0, 0, 0, 0.2)", color: "#ffffff" }
+                : { color: "var(--text-faint)" }
+            }
+          >
+            {hasSelection
+              ? `${effectiveSelected.length}/${MAX_QUICK_SELECT_REVIEWERS}`
+              : `0/${MAX_QUICK_SELECT_REVIEWERS} · ${activeTierLabel}`}
+          </span>
+        </button>
       </div>
     );
   }

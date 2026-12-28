@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquareCode, RefreshCw, Users, Zap } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
@@ -9,22 +9,35 @@ import {
 } from "../../services/tauriFlowBridge";
 import {
   inspectPrForReviewRequest,
+  listAuthoredTeamReviews,
   rerequestAuthoredTeamReviews,
 } from "../../services/tauriTeamBridge";
-import type { ReviewAssignmentStatus, ReviewModelTier } from "../../types/domain";
+import type {
+  ReviewAssignmentStatus,
+  ReviewAssignmentView,
+  ReviewModelTier,
+} from "../../types/domain";
 import type { FlowState } from "../../types/flow";
 import {
   buildReviewCommentFixPrompt,
   findActionableCommentReviewers,
 } from "../../utils/prWorktreeActions";
 import { formatSkillDirectSlashToken } from "../../utils/flowPipelineConfig";
-import { formatReviewRequestOutcomeToast } from "../../utils/teamReviews";
+import {
+  formatReviewRequestOutcomeToast,
+  recordRecentReviewers,
+  resolveReviewerTiersPayload,
+  REVIEW_MODEL_TIER_META,
+} from "../../utils/teamReviews";
 import {
   getWorktreeReviewTonePalette,
   selectWorktreeAuthoredReview,
   type WorktreeReviewTone,
 } from "../../utils/worktreeReviewStatus";
 import { FlowQuickReviewerBanner } from "./FlowQuickReviewerBanner";
+import { FlowRerequestPanel } from "./FlowRerequestPanel";
+
+const EMPTY_ASSIGNMENTS: ReviewAssignmentView[] = [];
 
 interface FlowPrReviewPanelProps {
   flow: FlowState;
@@ -79,9 +92,13 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
 
   const [applyBusy, setApplyBusy] = useState(false);
   const [rereqBusy, setRereqBusy] = useState(false);
+  const [rereqOpen, setRereqOpen] = useState(false);
   const [pickerBusy, setPickerBusy] = useState(false);
   const [quickBusy, setQuickBusy] = useState(false);
-  const [forceReviewerIds, setForceReviewerIds] = useState<string[] | null>(null);
+  const [forceOffer, setForceOffer] = useState<{
+    ids: string[];
+    tier: ReviewModelTier;
+  } | null>(null);
   const forceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const applyBusyRef = useRef(false);
@@ -89,8 +106,15 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
   const pickerBusyRef = useRef(false);
   const contextKeyRef = useRef("");
 
-  const assignments = authoredReview?.assignments ?? [];
-  const actionable = findActionableCommentReviewers(assignments);
+  const assignments = authoredReview?.assignments ?? EMPTY_ASSIGNMENTS;
+  const actionable = useMemo(
+    () => findActionableCommentReviewers(assignments),
+    [assignments]
+  );
+  const actionableIds = useMemo(
+    () => actionable.map((a) => a.reviewer_id),
+    [actionable]
+  );
   const prNumber = authoredReview?.request.pr_number ?? flow.pr_number ?? null;
   const prUrl = authoredReview?.request.pr_url ?? flow.pr_url ?? null;
   const currentContextKey = `${worktreePath}::${prNumber ?? ""}`;
@@ -112,19 +136,25 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
       clearTimeout(forceTimerRef.current);
       forceTimerRef.current = null;
     }
-    setForceReviewerIds(null);
+    setForceOffer(null);
+    setRereqOpen(false);
     setQuickBusy(false);
   }, [worktreePath, prNumber]);
+
+  useEffect(() => {
+    if (assignments.length === 0) {
+      setRereqOpen(false);
+      setForceOffer(null);
+    }
+  }, [assignments.length]);
 
   const handleQuickBusyChange = useCallback((nextBusy: boolean) => {
     if (mountedRef.current) setQuickBusy(nextBusy);
   }, []);
 
-  if (!authoredReview && !(prNumber && prUrl)) {
-    return null;
-  }
-
-  const canPickReviewers = Boolean(prNumber && prUrl && teamEnabled && trackOutgoing);
+  const handleCloseRereq = useCallback(() => {
+    setRereqOpen(false);
+  }, []);
 
   const handleOpenReviewerPicker = async () => {
     if (!prNumber || !prUrl || busy || pickerBusyRef.current) return;
@@ -217,96 +247,128 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
     }
   };
 
-  const handleRerequest = async (force: boolean, explicitIds?: string[]) => {
-    if (!authoredReview || rereqBusyRef.current || busy || applyBusyRef.current) {
-      return;
-    }
-    const targetIds =
-      explicitIds && explicitIds.length > 0
-        ? explicitIds
-        : actionable.length > 0
-        ? actionable.map((a) => a.reviewer_id)
-        : authoredReview.assignments.map((a) => a.reviewer_id);
-    if (targetIds.length === 0) return;
+  const currentRound = flow.review_tracker?.current_round ?? 0;
 
-    const reqContextKey = currentContextKey;
-    const tierMap: Record<string, ReviewModelTier> = {};
-    for (const a of authoredReview.assignments) {
-      if (a.requested_tier) {
-        tierMap[a.reviewer_id] = a.requested_tier;
+  const handleRerequest = useCallback(
+    async (
+      force: boolean,
+      explicitIds: string[],
+      tierOverride: ReviewModelTier
+    ) => {
+      if (
+        !authoredReview ||
+        rereqBusyRef.current ||
+        busy ||
+        applyBusyRef.current
+      ) {
+        return;
       }
-    }
+      if (explicitIds.length === 0) return;
 
-    rereqBusyRef.current = true;
-    if (mountedRef.current) setRereqBusy(true);
-    try {
-      const res = await rerequestAuthoredTeamReviews(
-        authoredReview.request.repo_url,
-        authoredReview.request.pr_number,
-        targetIds,
-        Object.keys(tierMap).length > 0 ? tierMap : null,
-        force
-      );
-      const canForceHint =
-        !force && res.reviewers_sent.length === 0 && res.skipped_reviewers.length > 0;
-      const toast = formatReviewRequestOutcomeToast(
-        authoredReview.request.pr_number,
-        res.reviewers_sent,
-        res.skipped_reviewers,
-        {
-          headShaShort: res.head_sha_short,
-          isRerequest: true,
-          tierByReviewer: Object.keys(tierMap).length > 0 ? tierMap : undefined,
-          failedIds: res.failed_reviewers,
-          warning: res.warning,
-          canForceHint,
-        }
-      );
-      showToast(toast.message, toast.tone, toast.durationMs);
+      const reqContextKey = `${worktreePath}::${authoredReview.request.pr_number}`;
+      const tierMap = resolveReviewerTiersPayload(explicitIds, {}, tierOverride);
+      const tierLabel = REVIEW_MODEL_TIER_META[tierOverride].label;
 
-      const isSameContext =
-        mountedRef.current && contextKeyRef.current === reqContextKey;
-      if (res.reviewers_sent.length > 0) {
-        if (isSameContext) setForceReviewerIds(null);
-        const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
-        const nextRound = (flow.review_tracker?.current_round ?? 0) + 1;
-        const tracked = await flowRecordReviewEvent({
-          worktreePath,
-          kind: "requested",
-          reviewers: res.reviewers_sent,
-          summary: `${sentText} 재리뷰 요청${force ? " (강제)" : ""}`,
-          dedupeKey: `rereq:${authoredReview.request.pr_number}:${Date.now()}`,
-        }).catch(() => null);
-        if (tracked) {
-          useFlowStore.getState().upsertFlow(worktreePath, tracked);
-        }
-        const updated = await flowAppendPrLog(
-          worktreePath,
-          `[Round ${nextRound}] PR #${authoredReview.request.pr_number} 재리뷰 요청${
-            force ? " (강제)" : ""
-          }: ${sentText}`
-        ).catch(() => null);
-        if (updated) {
-          useFlowStore.getState().upsertFlow(worktreePath, updated);
-          useFlowStore.getState().bumpFlowDocVersion(worktreePath);
-        }
-      } else if (canForceHint && isSameContext) {
-        if (forceTimerRef.current !== null) clearTimeout(forceTimerRef.current);
-        setForceReviewerIds(res.skipped_reviewers);
-        forceTimerRef.current = setTimeout(() => {
-          forceTimerRef.current = null;
-          if (mountedRef.current && contextKeyRef.current === reqContextKey) {
-            setForceReviewerIds(null);
+      rereqBusyRef.current = true;
+      if (mountedRef.current) setRereqBusy(true);
+      try {
+        const res = await rerequestAuthoredTeamReviews(
+          authoredReview.request.repo_url,
+          authoredReview.request.pr_number,
+          explicitIds,
+          tierMap,
+          force
+        );
+        const canForceHint =
+          !force &&
+          res.reviewers_sent.length === 0 &&
+          res.skipped_reviewers.length > 0;
+        const toast = formatReviewRequestOutcomeToast(
+          authoredReview.request.pr_number,
+          res.reviewers_sent,
+          res.skipped_reviewers,
+          {
+            headShaShort: res.head_sha_short,
+            isRerequest: true,
+            tierByReviewer: tierMap,
+            fallbackTier: tierOverride,
+            failedIds: res.failed_reviewers,
+            warning: res.warning,
+            canForceHint,
           }
-        }, 15_000);
+        );
+        showToast(toast.message, toast.tone, toast.durationMs);
+
+        const isSameContext =
+          mountedRef.current && contextKeyRef.current === reqContextKey;
+        if (res.reviewers_sent.length > 0) {
+          recordRecentReviewers(
+            authoredReview.request.repo_url,
+            res.reviewers_sent
+          );
+          if (isSameContext) {
+            setForceOffer(null);
+            setRereqOpen(false);
+          }
+          const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
+          const nextRound = currentRound + 1;
+          const tracked = await flowRecordReviewEvent({
+            worktreePath,
+            kind: "requested",
+            reviewers: res.reviewers_sent,
+            summary: `${sentText} 재리뷰 요청 (${tierLabel})${
+              force ? " (강제)" : ""
+            }`,
+            dedupeKey: `rereq:${authoredReview.request.pr_number}:${Date.now()}`,
+          }).catch(() => null);
+          if (tracked) {
+            useFlowStore.getState().upsertFlow(worktreePath, tracked);
+          }
+          const updated = await flowAppendPrLog(
+            worktreePath,
+            `[Round ${nextRound}] PR #${authoredReview.request.pr_number} 재리뷰 요청 (${tierLabel})${
+              force ? " (강제)" : ""
+            }: ${sentText}`
+          ).catch(() => null);
+          if (updated) {
+            useFlowStore.getState().upsertFlow(worktreePath, updated);
+            useFlowStore.getState().bumpFlowDocVersion(worktreePath);
+          }
+          void listAuthoredTeamReviews()
+            .then((rows) => useAppStore.getState().setAuthoredReviews(rows))
+            .catch(() => {});
+        } else if (canForceHint && isSameContext) {
+          if (forceTimerRef.current !== null) clearTimeout(forceTimerRef.current);
+          setForceOffer({ ids: res.skipped_reviewers, tier: tierOverride });
+          forceTimerRef.current = setTimeout(() => {
+            forceTimerRef.current = null;
+            if (mountedRef.current && contextKeyRef.current === reqContextKey) {
+              setForceOffer(null);
+            }
+          }, 15_000);
+        }
+      } catch (err) {
+        showToast(String(err), "error", 4800);
+      } finally {
+        rereqBusyRef.current = false;
+        if (mountedRef.current) setRereqBusy(false);
       }
-    } catch (err) {
-      showToast(String(err), "error", 4800);
-    } finally {
-      rereqBusyRef.current = false;
-      if (mountedRef.current) setRereqBusy(false);
-    }
-  };
+    },
+    [authoredReview, busy, currentRound, showToast, worktreePath]
+  );
+
+  const handleRerequestSubmit = useCallback(
+    async (reviewerIds: string[], tier: ReviewModelTier) => {
+      await handleRerequest(false, reviewerIds, tier);
+    },
+    [handleRerequest]
+  );
+
+  if (!authoredReview && !(prNumber && prUrl)) {
+    return null;
+  }
+
+  const canPickReviewers = Boolean(prNumber && prUrl && teamEnabled && trackOutgoing);
 
   return (
     <div
@@ -355,9 +417,17 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
               tone: "warn" as WorktreeReviewTone,
             };
             const palette = getWorktreeReviewTonePalette(meta.tone);
+            const tierLabel = a.requested_tier
+              ? REVIEW_MODEL_TIER_META[a.requested_tier]?.label
+              : null;
             return (
               <span
                 key={a.reviewer_id}
+                title={
+                  tierLabel
+                    ? `@${a.reviewer_id} · ${meta.label} (요청 등급: ${tierLabel})`
+                    : `@${a.reviewer_id} · ${meta.label}`
+                }
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
                 style={{
                   background: palette.bg,
@@ -371,6 +441,19 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
             );
           })}
         </div>
+      )}
+
+      {authoredReview && assignments.length > 0 && rereqOpen && (
+        <FlowRerequestPanel
+          repoUrl={authoredReview.request.repo_url}
+          prNumber={authoredReview.request.pr_number}
+          assignments={assignments}
+          actionableIds={actionableIds}
+          busy={busy || pickerBusy || applyBusy}
+          submitting={rereqBusy}
+          onSubmit={handleRerequestSubmit}
+          onCancel={handleCloseRereq}
+        />
       )}
 
       {canPickReviewers && assignments.length === 0 && prNumber && prUrl && (
@@ -426,23 +509,38 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
           <button
             type="button"
             disabled={busy || applyBusy || rereqBusy || pickerBusy}
-            onClick={() => void handleRerequest(false)}
+            onClick={() => setRereqOpen((v) => !v)}
+            aria-expanded={rereqOpen}
             className="jjdr-pill flex-1 min-w-[140px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
-            style={{ color: "var(--ready-fg)" }}
+            style={
+              rereqOpen
+                ? {
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }
+                : { color: "var(--ready-fg)" }
+            }
           >
             <RefreshCw className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">
-              {rereqBusy ? "요청 중…" : "재리뷰 요청 (Re-req)"}
+              {rereqBusy
+                ? "요청 중…"
+                : rereqOpen
+                ? "재리뷰 선택 닫기"
+                : "재리뷰 요청 (Re-req)"}
             </span>
           </button>
         )}
       </div>
 
-      {forceReviewerIds && forceReviewerIds.length > 0 && (
+      {forceOffer && forceOffer.ids.length > 0 && (
         <button
           type="button"
           disabled={busy || applyBusy || rereqBusy}
-          onClick={() => void handleRerequest(true, forceReviewerIds)}
+          onClick={() =>
+            void handleRerequest(true, forceOffer.ids, forceOffer.tier)
+          }
           className="w-full px-3 py-1.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-40"
           style={{
             background: "var(--action-soft)",
@@ -452,7 +550,8 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
         >
           <Zap className="w-3 h-3 shrink-0" />
           <span className="truncate">
-            동일 커밋 강제 재요청 ({forceReviewerIds.map((r) => `@${r}`).join(", ")})
+            동일 커밋 강제 재요청 ({forceOffer.ids.map((r) => `@${r}`).join(", ")} ·{" "}
+            {REVIEW_MODEL_TIER_META[forceOffer.tier].label})
           </span>
         </button>
       )}
