@@ -1,8 +1,5 @@
 import type { TerminalInfo } from "../types/domain";
-import {
-  requestPreviewRefresh,
-  sendTerminalKeys,
-} from "../services/tauriBridge";
+import * as tauriBridge from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import {
   isExplicitSecurityWarning,
@@ -12,9 +9,9 @@ import {
 import { isCodexTerminalInfo } from "./xtermImeBridge";
 import { isTrustFolderPromptVisible } from "./flowWorkspace";
 
-export const CODEX_SUBMIT_SETTLE_MS = 380;
+export const CODEX_SUBMIT_SETTLE_MS = 480;
 export const DEFAULT_AI_SUBMIT_SETTLE_MS = 280;
-export const SECOND_SUBMIT_CHECK_DELAY_MS = 550;
+export const SECOND_SUBMIT_CHECK_DELAY_MS = 650;
 const MAX_SUBMIT_GUARD_ADDRS = 128;
 
 const latestGuardGenByAddr = new Map<string, number>();
@@ -46,14 +43,19 @@ const BLOCKED_OR_ACTIVE_STATES = new Set([
 const ACTIVE_WORKING_PREVIEW_RE =
   /(?:esc\s+to\s+(?:interrupt|cancel)|ctrl\+c\s+to\s+cancel|\(\s*esc\s+to\s+(?:interrupt|cancel)|(?:working|thinking|analyzing|planning|generating)\s*(?:\.\.\.|…|\(\d+s))/i;
 
+const STRICT_LIVE_WORKING_RE =
+  /(?:esc\s+to\s+(?:interrupt|cancel)|ctrl\+c\s+to\s+cancel|\(\s*esc\s+to\s+(?:interrupt|cancel)|(?:working|thinking|analyzing|planning|generating)\s*\(\d+s)/i;
+
 const LEADING_SPINNER_RE =
   /^[\s│┃║]*[\u2800-\u28ff◐◓◑◒◴◷◶◵\u22b6\u22b7]\s*\S/;
 
 const FOOTER_STATUS_LINE_RE =
-  /(?:\?\s*for\s+shortcuts|press\s+'i'\s+for\s+insert|\b\d+%\s*(?:left|context|ctx)\b)/i;
+  /(?:\?\s*for\s+shortcuts|press\s+'i'\s+for\s+insert|\b\d+%\s*(?:left|context|ctx)\b|tab\s+to\s+queue|ctrl\+o\s+to\s+expand|shift\+tab|no\s+sandbox|bypass\s+permissions)/i;
 
-const COMPOSER_PLACEHOLDER_RE =
-  /(?:ask\s+codex|type\s+your\s+message|write\s+tests|explain\s+this)/i;
+const UNCONDITIONAL_PLACEHOLDER_RE = /(?:ask\s+codex|type\s+your\s+message)/i;
+
+const PREFIXED_PLACEHOLDER_RE =
+  /^[\s│┃║]*[›>❯]\s*(?:ask\s+codex|type\s+your\s+message|write\s+tests\b|explain\s+this\b|improve\s+documentation\b|find\s+and\s+fix\b|summarize\s+recent\b|try\s+")/i;
 
 const COMPOSER_PREFIX_RE = /^[\s│┃║]*[›>❯]\s+(.+?)\s*[│┃║]*$/;
 
@@ -61,6 +63,12 @@ const BOX_BORDER_ONLY_RE = /^[\s─━═╭╮╰╯┌┐└┘├┤┬┴┼
 
 const PERMISSION_PREVIEW_RE =
   /(?:allow\s+(?:once|always|this|edit|command|tool)|do\s+you\s+want\s+to\s+(?:proceed|allow|run|continue|make\s+this\s+edit)|approve\s+(?:this|command|tool)|\[\s*[Yy]\/[Nn]\s*\]|\([Yy]\/[Nn]\)|press\s+enter\s+to\s+(?:confirm|allow|approve))/i;
+
+function isComposerPlaceholderLine(line: string, low: string): boolean {
+  return (
+    UNCONDITIONAL_PLACEHOLDER_RE.test(low) || PREFIXED_PLACEHOLDER_RE.test(line)
+  );
+}
 
 /**
  * Returns true when the tail of the preview explicitly shows an empty or placeholder
@@ -81,13 +89,16 @@ export function hasExplicitlyEmptyComposer(
     if (FOOTER_STATUS_LINE_RE.test(low) || BOX_BORDER_ONLY_RE.test(line)) {
       continue;
     }
-    if (EMPTY_COMPOSER_LINE_RE.test(line) || COMPOSER_PLACEHOLDER_RE.test(low)) {
+    if (
+      EMPTY_COMPOSER_LINE_RE.test(line) ||
+      isComposerPlaceholderLine(line, low)
+    ) {
       return true;
     }
     const match = COMPOSER_PREFIX_RE.exec(line);
     if (match) {
       const inner = match[1].trim();
-      if (inner.length > 0 && !COMPOSER_PLACEHOLDER_RE.test(inner)) {
+      if (inner.length > 0 && !isComposerPlaceholderLine(line, low)) {
         return false;
       }
     }
@@ -97,6 +108,20 @@ export function hasExplicitlyEmptyComposer(
 
 function delay(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+function hasStrictLiveWorkingIndicator(
+  previewLines: readonly string[]
+): boolean {
+  let checked = 0;
+  for (let i = previewLines.length - 1; i >= 0 && checked < 10; i -= 1) {
+    const line = previewLines[i]?.trim();
+    if (!line) continue;
+    checked += 1;
+    if (STRICT_LIVE_WORKING_RE.test(line)) return true;
+    if (LEADING_SPINNER_RE.test(line)) return true;
+  }
+  return false;
 }
 
 /**
@@ -118,14 +143,15 @@ export function hasActiveAiWorkingPreview(
 
 /**
  * Returns true when the tail of the preview still shows the dispatched prompt
- * (or non-placeholder text) sitting unsubmitted inside the CLI composer box.
+ * (or non-placeholder text) sitting unsubmitted inside the CLI composer box,
+ * including prompts wrapped across multiple rows in narrow 50% split panes.
  */
 export function isPromptLikelyStillInComposer(
   previewLines: readonly string[],
   sentText: string
 ): boolean {
   const nonEmpty: string[] = [];
-  for (let i = previewLines.length - 1; i >= 0 && nonEmpty.length < 10; i -= 1) {
+  for (let i = previewLines.length - 1; i >= 0 && nonEmpty.length < 14; i -= 1) {
     const trimmed = previewLines[i]?.trim();
     if (trimmed) nonEmpty.push(trimmed);
   }
@@ -134,30 +160,71 @@ export function isPromptLikelyStillInComposer(
   const cleanSent = sentText.replace(/\s+/g, " ").trim().toLowerCase();
   const hasFlowMarker = cleanSent.includes(".jjdr-flow/prompt-latest.md");
   const headToken = cleanSent.slice(0, Math.min(24, cleanSent.length));
+  const headTokenNoSpace = headToken.replace(/\s+/g, "");
 
-  for (const line of nonEmpty.slice(0, 8)) {
+  const candidateReversed: string[] = [];
+  let openerHasContent = false;
+
+  for (const line of nonEmpty) {
     const low = line.toLowerCase();
-    // Skip bottom status footers (`? for shortcuts`, context %) and continue scanning into the composer box.
-    if (FOOTER_STATUS_LINE_RE.test(low)) continue;
-    // If an empty composer or placeholder appears BELOW any transcript echo, the prompt was already submitted.
-    if (EMPTY_COMPOSER_LINE_RE.test(line) || COMPOSER_PLACEHOLDER_RE.test(low)) {
+    // Skip bottom status footers and decorative box dividers to reach the composer box.
+    if (FOOTER_STATUS_LINE_RE.test(low) || BOX_BORDER_ONLY_RE.test(line)) {
+      continue;
+    }
+    // If an empty composer or placeholder appears BELOW any prompt/transcript echo,
+    // the prompt was already submitted.
+    if (
+      EMPTY_COMPOSER_LINE_RE.test(line) ||
+      isComposerPlaceholderLine(line, low)
+    ) {
       return false;
     }
-    if (hasFlowMarker && low.includes(".jjdr-flow/prompt-latest.md")) {
-      return true;
-    }
-    if (headToken.length >= 10 && low.includes(headToken)) {
-      return true;
-    }
+
+    candidateReversed.push(line);
+
     const match = COMPOSER_PREFIX_RE.exec(line);
     if (match) {
       const inner = match[1].trim();
-      if (inner.length >= 3 && !COMPOSER_PLACEHOLDER_RE.test(inner)) {
-        return true;
+      if (inner.length >= 3 && !isComposerPlaceholderLine(line, low)) {
+        openerHasContent = true;
       }
+      // Stop scanning upward once we hit the composer's opening prompt line.
+      break;
+    }
+    if (candidateReversed.length >= 8) {
+      break;
     }
   }
-  return false;
+
+  if (candidateReversed.length === 0) return false;
+
+  const composerLines = candidateReversed.slice().reverse();
+  const joinedWithSpace = composerLines
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  const joinedNoSpace = composerLines
+    .map((l) => l.replace(/^[│┃║\s›>❯]+|[│┃║\s]+$/g, ""))
+    .join("")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+
+  if (
+    hasFlowMarker &&
+    (joinedWithSpace.includes(".jjdr-flow/prompt-latest.md") ||
+      joinedNoSpace.includes(".jjdr-flow/prompt-latest.md"))
+  ) {
+    return true;
+  }
+  if (
+    headToken.length >= 10 &&
+    (joinedWithSpace.includes(headToken) ||
+      (headTokenNoSpace.length >= 10 &&
+        joinedNoSpace.includes(headTokenNoSpace)))
+  ) {
+    return true;
+  }
+  return openerHasContent;
 }
 
 export interface AiSubmitFollowupInput {
@@ -166,6 +233,8 @@ export interface AiSubmitFollowupInput {
   prevTurn: number;
   sentText: string;
   requirePreviewEvidence: boolean;
+  /** False when `previewLines` is known to be a stale pre-dispatch cache snapshot. */
+  previewIsFresh?: boolean;
 }
 
 /**
@@ -176,8 +245,14 @@ export interface AiSubmitFollowupInput {
 export function shouldSendAiSubmitFollowup(
   input: AiSubmitFollowupInput
 ): boolean {
-  const { term, previewLines, prevTurn, sentText, requirePreviewEvidence } =
-    input;
+  const {
+    term,
+    previewLines,
+    prevTurn,
+    sentText,
+    requirePreviewEvidence,
+    previewIsFresh = true,
+  } = input;
   if (!term || term.state !== "live" || isPlainShellTerminal(term)) {
     return false;
   }
@@ -203,11 +278,22 @@ export function shouldSendAiSubmitFollowup(
       return false;
     }
   }
-  if (hasActiveAiWorkingPreview(previewLines)) {
+
+  // Never trust a stale pre-dispatch preview snapshot (which typically shows the
+  // pre-send `› Ask Codex anything` empty prompt) to abort the 1st follow-up check.
+  if (!previewIsFresh) {
+    return !requirePreviewEvidence;
+  }
+
+  if (hasStrictLiveWorkingIndicator(previewLines)) {
+    return false;
+  }
+  const stillInComposer = isPromptLikelyStillInComposer(previewLines, sentText);
+  if (!stillInComposer && hasActiveAiWorkingPreview(previewLines)) {
     return false;
   }
   if (requirePreviewEvidence) {
-    return isPromptLikelyStillInComposer(previewLines, sentText);
+    return stillInComposer;
   }
   if (previewLines.length > 0 && hasExplicitlyEmptyComposer(previewLines)) {
     return false;
@@ -220,6 +306,8 @@ export function shouldSendAiSubmitFollowup(
  * after `sendTerminalText(address, clean, true)`.
  * - Plain shells or missing/dead terminals return immediately with 0 extra keys.
  * - Already running / incremented-turn / blocked terminals receive 0 extra keys.
+ * - Reads live raw screen tail on demand (bypassing preview cooldowns & chrome stripping)
+ *   and guards against stale pre-dispatch previews so `› Ask Codex anything` never aborts rescue.
  * - Sends at most 2 bounded follow-up Enter keys if the TUI swallowed Enter as newline.
  */
 export async function ensureAiPromptSubmitted(
@@ -228,9 +316,13 @@ export async function ensureAiPromptSubmitted(
   prevTurn: number,
   opts?: {
     sleep?: (ms: number) => Promise<void>;
+    preDispatchPreviewUpdatedMs?: number;
+    preDispatchPreviewLines?: readonly string[] | null;
+    readScreenTail?: (address: string, lines?: number) => Promise<string[]>;
   }
 ): Promise<void> {
-  const initialTerm = useAppStore.getState().terminals[address];
+  const appStart = useAppStore.getState();
+  const initialTerm = appStart.terminals[address];
   if (
     !initialTerm ||
     initialTerm.state !== "live" ||
@@ -238,6 +330,44 @@ export async function ensureAiPromptSubmitted(
   ) {
     return;
   }
+
+  const baseUpdatedMs = opts?.preDispatchPreviewUpdatedMs ?? 0;
+  const baseLines = opts?.preDispatchPreviewLines ?? null;
+
+  const defaultRawReader = (() => {
+    try {
+      const fn = tauriBridge.readTerminalScreenTail;
+      return typeof fn === "function" ? fn : null;
+    } catch {
+      return null;
+    }
+  })();
+  const rawReader = opts?.readScreenTail ?? defaultRawReader;
+
+  const resolveFreshPreview = async (): Promise<{
+    lines: readonly string[];
+    isFresh: boolean;
+  }> => {
+    if (rawReader) {
+      try {
+        const rawLines = await rawReader(address, 28);
+        if (Array.isArray(rawLines) && rawLines.length > 0) {
+          return { lines: rawLines, isFresh: true };
+        }
+      } catch {
+        // Fall back to cached preview with freshness verification.
+      }
+    }
+    const p = useAppStore.getState().previews[address];
+    if (!p || p.lines.length === 0) {
+      return { lines: [], isFresh: true };
+    }
+    const isFresh =
+      baseUpdatedMs === 0 ||
+      p.updated_ms > baseUpdatedMs ||
+      (baseLines !== null && p.lines !== baseLines);
+    return { lines: p.lines, isFresh };
+  };
 
   const myGen = nextSubmitGuardGen(address);
   const sleep = opts?.sleep ?? delay;
@@ -248,27 +378,28 @@ export async function ensureAiPromptSubmitted(
   const firstHalf = Math.floor(settleMs / 2);
   await sleep(firstHalf);
   if (latestGuardGenByAddr.get(address) !== myGen) return;
-  void requestPreviewRefresh(address).catch(() => {});
+  void tauriBridge.requestPreviewRefresh(address).catch(() => {});
   await sleep(settleMs - firstHalf);
   if (latestGuardGenByAddr.get(address) !== myGen) return;
 
-  const app1 = useAppStore.getState();
-  const term1 = app1.terminals[address];
-  const lines1 = app1.previews[address]?.lines ?? [];
+  const check1 = await resolveFreshPreview();
+  if (latestGuardGenByAddr.get(address) !== myGen) return;
+  const term1 = useAppStore.getState().terminals[address];
   if (
     !shouldSendAiSubmitFollowup({
       term: term1,
-      previewLines: lines1,
+      previewLines: check1.lines,
       prevTurn,
       sentText,
       requirePreviewEvidence: false,
+      previewIsFresh: check1.isFresh,
     })
   ) {
     return;
   }
 
   try {
-    await sendTerminalKeys(address, ["enter"]);
+    await tauriBridge.sendTerminalKeys(address, ["enter"]);
   } catch {
     return;
   }
@@ -276,24 +407,25 @@ export async function ensureAiPromptSubmitted(
   const secondPre = Math.max(100, SECOND_SUBMIT_CHECK_DELAY_MS - 200);
   await sleep(secondPre);
   if (latestGuardGenByAddr.get(address) !== myGen) return;
-  void requestPreviewRefresh(address).catch(() => {});
+  void tauriBridge.requestPreviewRefresh(address).catch(() => {});
   await sleep(SECOND_SUBMIT_CHECK_DELAY_MS - secondPre);
   if (latestGuardGenByAddr.get(address) !== myGen) return;
 
-  const app2 = useAppStore.getState();
-  const term2 = app2.terminals[address];
-  const lines2 = app2.previews[address]?.lines ?? [];
+  const check2 = await resolveFreshPreview();
+  if (latestGuardGenByAddr.get(address) !== myGen) return;
+  const term2 = useAppStore.getState().terminals[address];
   if (
     shouldSendAiSubmitFollowup({
       term: term2,
-      previewLines: lines2,
+      previewLines: check2.lines,
       prevTurn,
       sentText,
       requirePreviewEvidence: true,
+      previewIsFresh: check2.isFresh,
     })
   ) {
     try {
-      await sendTerminalKeys(address, ["enter"]);
+      await tauriBridge.sendTerminalKeys(address, ["enter"]);
     } catch {
       // Terminal closed or detached mid-wait; original send already succeeded.
     }

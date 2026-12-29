@@ -34,9 +34,9 @@ const TONE_STYLE: Record<
     color: "var(--ready-fg)",
   },
   run: {
-    background: "var(--accent-soft)",
-    border: "1px solid var(--accent-border)",
-    color: "var(--accent)",
+    background: "var(--run-soft)",
+    border: "1px solid var(--run-border)",
+    color: "var(--run-fg)",
   },
   warn: {
     background: "var(--warn-soft)",
@@ -102,7 +102,14 @@ export const FlowStageChip = React.memo(function FlowStageChip({
       style={style}
       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
     >
-      <Compass className="w-3 h-3 shrink-0" />
+      {effectiveAiRunning ? (
+        <span
+          className="jjdr-run-spinner jjdr-run-spinner-xs"
+          aria-hidden="true"
+        />
+      ) : (
+        <Compass className="w-3 h-3 shrink-0" />
+      )}
       <span>{showFullLabel ? summary.label : summary.shortLabel}</span>
     </button>
   );

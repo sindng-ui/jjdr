@@ -16,6 +16,7 @@ import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 import {
   getFlowStageRecord,
   resolveFlowChipSummary,
+  resolveFlowWorkingFallbackText,
   type FlowChipSummary,
 } from "./flowMachine";
 import {
@@ -93,6 +94,7 @@ export interface ChillFlowItem {
   actionKind: ChillFlowActionKind;
   sortRank: number;
   actionHint: string | null;
+  workingFallbackText: string | null;
   displayActivityMs: number;
 }
 
@@ -553,6 +555,19 @@ export function buildZenChillFlowsModel(
         ? matchedOutgoing.displayActivityMs
         : flow.updated_ms || flow.created_ms || 0;
 
+    const hasReviewFeedback = Boolean(
+      matchedOutgoing &&
+        matchedOutgoing.reviewers.some(
+          (r) => r.status === "changes_requested" || r.status === "commented"
+        )
+    );
+    const workingFallbackText = runningSession
+      ? resolveFlowWorkingFallbackText(flow, {
+          hasReviewFeedback,
+          prNumber,
+        })
+      : null;
+
     items.push({
       normWorktreePath: normWt,
       worktreePath: worktree.path,
@@ -568,6 +583,7 @@ export function buildZenChillFlowsModel(
         isAiRunning: Boolean(runningSession),
         hasLiveAiSession,
         omitPrPrefix: prNumber != null,
+        hasReviewFeedback,
       }),
       pipelineDots,
       prNumber,
@@ -582,6 +598,7 @@ export function buildZenChillFlowsModel(
       actionKind: urgency.actionKind,
       sortRank: urgency.sortRank,
       actionHint: urgency.actionHint,
+      workingFallbackText,
       displayActivityMs,
     });
   }

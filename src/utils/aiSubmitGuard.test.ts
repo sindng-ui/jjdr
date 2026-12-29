@@ -343,4 +343,111 @@ describe("aiSubmitGuard", () => {
       ensureAiPromptSubmitted("t-codex", prompt, 0, { sleep: async () => {} })
     ).resolves.toBeUndefined();
   });
+
+  it("does NOT abort on stale pre-dispatch empty Codex preview and rescues Enter cleanly", async () => {
+    const preLines = ["형님, 계획서 작성 완료했습니다!", "› Ask Codex anything"];
+    useAppStore.setState({
+      terminals: { "t-codex": mkTerm("codex") },
+      previews: {
+        "t-codex": {
+          address: "t-codex",
+          updated_ms: 5000,
+          lines: preLines,
+        },
+      },
+    });
+
+    await ensureAiPromptSubmitted(
+      "t-codex",
+      "NEW TASK (code_review_fix #rev1): Re-read .jjdr-flow/prompt-latest.md now and address the PR review comments.",
+      0,
+      {
+        sleep: async () => {},
+        preDispatchPreviewUpdatedMs: 5000,
+        preDispatchPreviewLines: preLines,
+      }
+    );
+
+    // Must send 1st rescue Enter despite stale pre-dispatch `› Ask Codex anything` preview,
+    // and must NOT fire a blind 2nd Enter while preview remains stale.
+    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+    expect(sendTerminalKeysMock).toHaveBeenCalledWith("t-codex", ["enter"]);
+  });
+
+  it("detects wrapped 50%-split multi-line Codex prompts with swallowed-Enter blank line and avoids false placeholder matches", () => {
+    const prompt =
+      "NEW TASK (self_review_fix #rev1): Re-read .jjdr-flow/prompt-latest.md now and write tests for all edge cases.";
+    const wrappedCodexScreen = [
+      "Previous turn output mentioning working... done.",
+      "────────────────────────────────────────────────",
+      "› NEW TASK (self_review_fix #rev1): Re-read .jjdr-flow/prompt-la",
+      "  test.md now and write tests for all edge cases.",
+      "  ",
+      "────────────────────────────────────────────────",
+      "  ? for shortcuts · 84% context left",
+    ];
+    expect(isPromptLikelyStillInComposer(wrappedCodexScreen, prompt)).toBe(true);
+    expect(hasExplicitlyEmptyComposer(wrappedCodexScreen)).toBe(false);
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("codex"),
+        previewLines: wrappedCodexScreen,
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: true,
+        previewIsFresh: true,
+      })
+    ).toBe(true);
+
+    // Prefixed rotating Codex placeholder below echoed prompt IS detected as empty composer
+    expect(
+      hasExplicitlyEmptyComposer([
+        "› Read .jjdr-flow/prompt-latest.md (build) and follow it.",
+        "› Improve documentation in @filename",
+        "  ? for shortcuts · 84% context left",
+      ])
+    ).toBe(true);
+  });
+
+  it("sends 0 follow-up Enters when raw screen tail shows live Working indicator or empty › composer", async () => {
+    useAppStore.setState({
+      terminals: { "t-codex": mkTerm("codex") },
+      previews: {},
+    });
+
+    await ensureAiPromptSubmitted(
+      "t-codex",
+      "Read .jjdr-flow/prompt-latest.md (build) and follow it.",
+      0,
+      {
+        sleep: async () => {},
+        readScreenTail: async () => [
+          "› Read .jjdr-flow/prompt-latest.md (build) and follow it.",
+          "",
+          "• Working (1s • esc to interrupt)",
+          "────────────────────────────────",
+          "› ",
+          "  ? for shortcuts · 84% context left",
+        ],
+      }
+    );
+    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+
+    await ensureAiPromptSubmitted(
+      "t-codex",
+      "Read .jjdr-flow/prompt-latest.md (build) and follow it.",
+      0,
+      {
+        sleep: async () => {},
+        readScreenTail: async () => [
+          "› Read .jjdr-flow/prompt-latest.md (build) and follow it.",
+          "────────────────────────────────",
+          "› ",
+          "────────────────────────────────",
+          "  ? for shortcuts · 84% context left",
+        ],
+      }
+    );
+    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+  });
 });

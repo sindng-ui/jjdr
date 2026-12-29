@@ -7,9 +7,8 @@ import {
   createWorktreeAndLaunch,
   launchSession,
   listProjectWorktrees,
-  sendTerminalKeys,
-  sendTerminalText,
 } from "../../services/tauriBridge";
+import { dispatchQuickReply } from "../../utils/quickReply";
 import { flowAppendPrLog } from "../../services/tauriFlowBridge";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
@@ -64,7 +63,6 @@ export const GlobalQuickDispatchPopover = React.memo(
     const target = useUiStore((s) => s.quickDispatchTarget);
     const closeQuickDispatch = useUiStore((s) => s.closeQuickDispatch);
     const showToast = useUiStore((s) => s.showToast);
-    const recordTerminalSubmit = useUiStore((s) => s.recordTerminalSubmit);
 
     const projects = useAppStore((s) => s.projects);
 
@@ -308,14 +306,7 @@ export const GlobalQuickDispatchPopover = React.memo(
         let dispatchedTerminalAddress: string | null = null;
 
         if (liveAiSessionInTarget) {
-          await sendTerminalText(
-            liveAiSessionInTarget.address,
-            finalPrompt,
-            true
-          );
-          await new Promise<void>((resolve) => setTimeout(resolve, 90));
-          await sendTerminalKeys(liveAiSessionInTarget.address, ["enter"]);
-          recordTerminalSubmit(liveAiSessionInTarget.address);
+          await dispatchQuickReply(liveAiSessionInTarget.address, finalPrompt);
           dispatchedWorktreePath = effectiveWorktreeTarget;
           dispatchedTerminalAddress = liveAiSessionInTarget.address;
           showToast(

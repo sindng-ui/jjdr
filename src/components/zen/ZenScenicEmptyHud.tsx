@@ -33,6 +33,11 @@ import {
 import { ZenChillOutgoingStrip } from "./ZenChillOutgoingStrip";
 import { ZenChillWorkingBoard } from "./ZenChillWorkingBoard";
 
+const SCENIC_SPINNER_STYLE: React.CSSProperties = {
+  borderColor: "rgba(186, 230, 253, 0.28)",
+  borderTopColor: "#38bdf8",
+};
+
 interface ZenScenicEmptyHudProps {
   runningCards: EnrichedSession[];
   workingBuckets: ChillWorkingBuckets;
@@ -355,6 +360,17 @@ export const ZenScenicEmptyHud = React.memo(function ZenScenicEmptyHud({
                   <span className="font-mono-code font-bold">
                     {flowSummary.totalCount}
                   </span>
+                  {flowSummary.workingFlowCount > 0 && (
+                    <span className="inline-flex items-center gap-1 font-mono-code text-[10px] text-sky-300">
+                      <span>·</span>
+                      <span
+                        className="jjdr-run-spinner jjdr-run-spinner-xs"
+                        style={SCENIC_SPINNER_STYLE}
+                        aria-hidden="true"
+                      />
+                      <span>{flowSummary.workingFlowCount}</span>
+                    </span>
+                  )}
                   {flowSummary.actionCount > 0 && (
                     <span className="font-mono-code text-[10px] text-amber-300">
                       · {flowSummary.actionCount}!

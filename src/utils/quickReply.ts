@@ -31,8 +31,14 @@ export async function dispatchQuickReply(
   const clean = text?.replace(/\r\n/g, "\n").trim() ?? "";
 
   let submittedPrevTurn: number | null = null;
+  let preDispatchPreviewUpdatedMs = 0;
+  let preDispatchPreviewLines: readonly string[] | null = null;
   if (clean.length > 0) {
-    submittedPrevTurn = useAppStore.getState().terminals[address]?.turn ?? 0;
+    const appBefore = useAppStore.getState();
+    submittedPrevTurn = appBefore.terminals[address]?.turn ?? 0;
+    const prePreview = appBefore.previews[address];
+    preDispatchPreviewUpdatedMs = prePreview?.updated_ms ?? 0;
+    preDispatchPreviewLines = prePreview?.lines ?? null;
     await sendTerminalText(address, clean, true);
   } else if (keys && keys.length > 0) {
     await sendTerminalKeys(address, keys);
@@ -49,8 +55,9 @@ export async function dispatchQuickReply(
     useAppStore.getState().acknowledgeTurn(address, term.turn);
   }
   if (submittedPrevTurn !== null) {
-    void ensureAiPromptSubmitted(address, clean, submittedPrevTurn).catch(
-      () => {}
-    );
+    void ensureAiPromptSubmitted(address, clean, submittedPrevTurn, {
+      preDispatchPreviewUpdatedMs,
+      preDispatchPreviewLines,
+    }).catch(() => {});
   }
 }

@@ -178,13 +178,13 @@ export interface RunningProgressVisual {
 /**
  * Computes a gently growing progress bar percentage and elapsed-duration color stage
  * for Running AI cards in Zen "Time to chill" briefing (zero heavy polling needed).
- * Reaches the 92% cap around ~30 minutes of real elapsed time.
+ * Reaches the 92% cap around ~50 minutes of real elapsed time.
  *
  * Color stages communicate duration at a glance:
- * - < 5m:    sky blue (#38bdf8)
- * - 5-12m:   teal mint (#2dd4bf)
- * - 12-22m:  amber gold (#f59e0b)
- * - 22m+:    coral rose (#fb7185)
+ * - < 8m:    sky blue (#38bdf8)
+ * - 8-20m:   teal mint (#2dd4bf)
+ * - 20-36m:  amber gold (#f59e0b)
+ * - 36m+:    coral rose (#fb7185)
  */
 export function computeRunningProgressVisual(
   elapsedMs: number,
@@ -195,13 +195,13 @@ export function computeRunningProgressVisual(
 
   let color = "#38bdf8";
   let stage: RunningProgressVisual["stage"] = "fresh";
-  if (mins >= 22) {
+  if (mins >= 36) {
     color = "#fb7185";
     stage = "long";
-  } else if (mins >= 12) {
+  } else if (mins >= 20) {
     color = "#f59e0b";
     stage = "deep";
-  } else if (mins >= 5) {
+  } else if (mins >= 8) {
     color = "#2dd4bf";
     stage = "steady";
   }
@@ -214,9 +214,9 @@ export function computeRunningProgressVisual(
     };
   }
 
-  // Smooth concave growth over 30 minutes: 16% at 0m -> ~34% at 5m -> ~50% at 10m -> ~64% at 15m -> 92% at 30m
-  const ratio = Math.min(1, mins / 30);
-  const eased = 1 - Math.pow(1 - ratio, 1.45);
+  // Smooth growth over 50 minutes: 16% at 0m -> ~35% at 10m -> ~60% at 25m -> ~77% at 36m -> 92% at 50m
+  const ratio = Math.min(1, mins / 50);
+  const eased = 1 - Math.pow(1 - ratio, 1.25);
   const percent = Math.max(16, Math.min(92, Math.round(16 + 76 * eased)));
   return { percent, color, stage };
 }

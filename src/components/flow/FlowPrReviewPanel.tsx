@@ -35,6 +35,7 @@ import type {
 import { formatElapsed } from "../../utils/format";
 import { findActionableCommentReviewers } from "../../utils/prWorktreeActions";
 import type { CodeReviewLoopPhase } from "../../utils/flowCodeReviewLoop";
+import { formatRerequestTargetsWithTiers } from "../../utils/flowQuickReviewers";
 import { getFlowStageDescriptor } from "../../utils/flowRegistry";
 import {
   formatReviewRequestOutcomeToast,
@@ -152,7 +153,8 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [forceOffer, setForceOffer] = useState<{
     ids: string[];
-    tier: ReviewModelTier;
+    tierByReviewer: Record<string, ReviewModelTier>;
+    fallbackTier: ReviewModelTier;
   } | null>(null);
   const forceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -310,7 +312,8 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
     async (
       force: boolean,
       explicitIds: string[],
-      tierOverride: ReviewModelTier
+      tierByReviewer: Record<string, ReviewModelTier>,
+      fallbackTier: ReviewModelTier
     ) => {
       if (
         !authoredReview ||
@@ -323,8 +326,11 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
       if (explicitIds.length === 0) return;
 
       const reqContextKey = `${worktreePath}::${authoredReview.request.pr_number}`;
-      const tierMap = resolveReviewerTiersPayload(explicitIds, {}, tierOverride);
-      const tierLabel = REVIEW_MODEL_TIER_META[tierOverride].label;
+      const tierMap = resolveReviewerTiersPayload(
+        explicitIds,
+        tierByReviewer,
+        fallbackTier
+      );
 
       rereqBusyRef.current = true;
       if (mountedRef.current) setRereqBusy(true);
@@ -348,7 +354,7 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
             headShaShort: res.head_sha_short,
             isRerequest: true,
             tierByReviewer: tierMap,
-            fallbackTier: tierOverride,
+            fallbackTier,
             failedIds: res.failed_reviewers,
             warning: res.warning,
             canForceHint,
@@ -367,13 +373,17 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
             setForceOffer(null);
             setRereqOpen(false);
           }
-          const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
+          const formatted = formatRerequestTargetsWithTiers(
+            res.reviewers_sent,
+            tierMap,
+            fallbackTier
+          );
           const nextRound = currentRound + 1;
           const tracked = await flowRecordReviewEvent({
             worktreePath,
             kind: "requested",
             reviewers: res.reviewers_sent,
-            summary: `${sentText} 재리뷰 요청 (${tierLabel})${
+            summary: `${formatted.targets} 재리뷰 요청${formatted.tierSuffix}${
               force ? " (강제)" : ""
             }`,
             dedupeKey: `rereq:${authoredReview.request.pr_number}:${Date.now()}`,
@@ -383,9 +393,9 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
           }
           const updated = await flowAppendPrLog(
             worktreePath,
-            `[Round ${nextRound}] PR #${authoredReview.request.pr_number} 재리뷰 요청 (${tierLabel})${
+            `[Round ${nextRound}] PR #${authoredReview.request.pr_number} 재리뷰 요청${formatted.tierSuffix}${
               force ? " (강제)" : ""
-            }: ${sentText}`
+            }: ${formatted.targets}`
           ).catch(() => null);
           if (updated) {
             useFlowStore.getState().upsertFlow(worktreePath, updated);
@@ -396,7 +406,16 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
             .catch(() => {});
         } else if (canForceHint && isSameContext) {
           if (forceTimerRef.current !== null) clearTimeout(forceTimerRef.current);
-          setForceOffer({ ids: res.skipped_reviewers, tier: tierOverride });
+          const skippedTierMap = resolveReviewerTiersPayload(
+            res.skipped_reviewers,
+            tierMap,
+            fallbackTier
+          );
+          setForceOffer({
+            ids: res.skipped_reviewers,
+            tierByReviewer: skippedTierMap,
+            fallbackTier,
+          });
           forceTimerRef.current = setTimeout(() => {
             forceTimerRef.current = null;
             if (mountedRef.current && contextKeyRef.current === reqContextKey) {
@@ -415,8 +434,12 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
   );
 
   const handleRerequestSubmit = useCallback(
-    async (reviewerIds: string[], tier: ReviewModelTier) => {
-      await handleRerequest(false, reviewerIds, tier);
+    async (
+      reviewerIds: string[],
+      tierByReviewer: Record<string, ReviewModelTier>,
+      fallbackTier: ReviewModelTier
+    ) => {
+      await handleRerequest(false, reviewerIds, tierByReviewer, fallbackTier);
     },
     [handleRerequest]
   );
@@ -502,7 +525,10 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
                 }}
               >
                 <span>@{a.reviewer_id}</span>
-                <span className="opacity-75">· {meta.label}</span>
+                <span className="opacity-75">
+                  · {meta.label}
+                  {tierLabel ? ` · ${tierLabel}` : ""}
+                </span>
               </span>
             );
           })}
@@ -712,7 +738,12 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
           type="button"
           disabled={busy || applyBusy || rereqBusy}
           onClick={() =>
-            void handleRerequest(true, forceOffer.ids, forceOffer.tier)
+            void handleRerequest(
+              true,
+              forceOffer.ids,
+              forceOffer.tierByReviewer,
+              forceOffer.fallbackTier
+            )
           }
           className="w-full px-3 py-1.5 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-40"
           style={{
@@ -723,8 +754,15 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
         >
           <Zap className="w-3 h-3 shrink-0" />
           <span className="truncate">
-            동일 커밋 강제 재요청 ({forceOffer.ids.map((r) => `@${r}`).join(", ")} ·{" "}
-            {REVIEW_MODEL_TIER_META[forceOffer.tier].label})
+            동일 커밋 강제 재요청 (
+            {
+              formatRerequestTargetsWithTiers(
+                forceOffer.ids,
+                forceOffer.tierByReviewer,
+                forceOffer.fallbackTier
+              ).compactLabel
+            }
+            )
           </span>
         </button>
       )}

@@ -62,3 +62,42 @@ export function selectSessionLiveDigestStage(
   const s = selectSessionByAddressInBucket(list, address);
   return s ? s.liveDigestStage : undefined;
 }
+
+/**
+ * Resolves a session's Worker-precomputed `liveDigest` from the target bucket first,
+ * falling back to `allSessions` so secondary/filtered Flow workers still receive 280ms
+ * live activity digests without breaking O(1) primitive selector isolation.
+ */
+export function selectSessionLiveDigestFromState(
+  computed: DashboardWorkerResult,
+  bucket: ZenStructuralBucketKey,
+  address: string
+): string | null | undefined {
+  const primary = selectSessionByAddressInBucket(
+    computed.byBucket[bucket],
+    address
+  );
+  if (primary) return primary.liveDigest;
+  const fallback = selectSessionByAddressInBucket(
+    computed.allSessions,
+    address
+  );
+  return fallback ? fallback.liveDigest : undefined;
+}
+
+export function selectSessionLiveDigestStageFromState(
+  computed: DashboardWorkerResult,
+  bucket: ZenStructuralBucketKey,
+  address: string
+): LiveActivityStage | null | undefined {
+  const primary = selectSessionByAddressInBucket(
+    computed.byBucket[bucket],
+    address
+  );
+  if (primary) return primary.liveDigestStage;
+  const fallback = selectSessionByAddressInBucket(
+    computed.allSessions,
+    address
+  );
+  return fallback ? fallback.liveDigestStage : undefined;
+}

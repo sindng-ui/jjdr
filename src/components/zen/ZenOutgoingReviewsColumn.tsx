@@ -19,9 +19,8 @@ import {
   inspectPrForReviewRequest,
   listAuthoredTeamReviews,
   rerequestAuthoredTeamReview,
-  sendTerminalKeys,
-  sendTerminalText,
 } from "../../services/tauriBridge";
+import { dispatchQuickReply } from "../../utils/quickReply";
 import { rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -449,10 +448,7 @@ export const ZenOutgoingReviewsColumn = React.memo(
         );
         if (match?.session) {
           try {
-            await sendTerminalText(match.session.address, followupPrompt, true);
-            await new Promise<void>((resolve) => setTimeout(resolve, 90));
-            await sendTerminalKeys(match.session.address, ["enter"]);
-            useUiStore.getState().recordTerminalSubmit(match.session.address);
+            await dispatchQuickReply(match.session.address, followupPrompt);
             updatePendingAutoRerequest(pending.id, {
               state: "waiting",
               terminalAddress: match.session.address,

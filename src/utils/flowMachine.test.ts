@@ -5,6 +5,7 @@ import {
   detectSelfReviewNeedsFix,
   resolveFlowChipSummary,
   resolveFlowGateActions,
+  resolveFlowWorkingFallbackText,
   suggestBranchNameFromGoal,
 } from "./flowMachine";
 
@@ -54,7 +55,7 @@ describe("flowMachine", () => {
       isAiRunning: true,
     });
     expect(runningWithStaleWaiting.label).toBe("계획 중");
-    expect(runningWithStaleWaiting.shortLabel).toBe("계획");
+    expect(runningWithStaleWaiting.shortLabel).toBe("계획 중");
     expect(runningWithStaleWaiting.tone).toBe("run");
 
     const cleanupWithStaleWaiting = mkFlow({
@@ -283,7 +284,7 @@ describe("flowMachine", () => {
       hasLiveAiSession: true,
     });
     expect(runningBuild.label).toBe("구현 중");
-    expect(runningBuild.shortLabel).toBe("구현");
+    expect(runningBuild.shortLabel).toBe("구현 중");
     expect(runningBuild.tone).toBe("run");
     expect(runningBuild.needsApproval).toBe(false);
     expect(runningBuild.tooltip).toContain("Implement OAuth token refresh");
@@ -336,7 +337,7 @@ describe("flowMachine", () => {
     });
     expect(omittedPrReview.label).toBe("코드리뷰 · R2");
     expect(omittedPrReview.shortLabel).toBe("리뷰 · R2");
-    expect(omittedPrReview.tone).toBe("run");
+    expect(omittedPrReview.tone).toBe("muted");
 
     const prCreated = mkFlow({
       current_stage: "pr",
@@ -353,5 +354,166 @@ describe("flowMachine", () => {
       resolveFlowChipSummary(prCreated, { isAiRunning: true, omitPrPrefix: true })
         .label
     ).toBe("PR 마무리 중");
+    expect(
+      resolveFlowChipSummary(prCreated, { isAiRunning: true, omitPrPrefix: true })
+        .shortLabel
+    ).toBe("PR 마무리 중");
+  });
+
+  it("exposes clear live working labels, shortLabels, and stage fallback text across all 6 stages and custom stages", () => {
+    const planInit = mkFlow({ current_stage: "plan" });
+    expect(resolveFlowChipSummary(planInit, { isAiRunning: true })).toMatchObject({
+      label: "계획 중",
+      shortLabel: "계획 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(planInit)).toBe(
+      "01-plan.md 계획서 작성 중..."
+    );
+
+    const planRevise = mkFlow({
+      current_stage: "plan",
+      stages: {
+        ...mkFlow().stages,
+        plan: { status: "active", doc_file: "01-plan.md", doc_revision: 2 },
+      },
+    });
+    expect(resolveFlowChipSummary(planRevise, { isAiRunning: true })).toMatchObject({
+      label: "계획 수정 중",
+      shortLabel: "계획 수정 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(planRevise)).toBe(
+      "01-plan.md 계획서 수정 반영 중..."
+    );
+
+    const buildFlow = mkFlow({ current_stage: "build" });
+    expect(resolveFlowChipSummary(buildFlow, { isAiRunning: true })).toMatchObject({
+      label: "구현 중",
+      shortLabel: "구현 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(buildFlow)).toBe(
+      "승인된 계획에 따라 코드 구현 중..."
+    );
+
+    const selfRev = mkFlow({ current_stage: "self_review" });
+    expect(resolveFlowChipSummary(selfRev, { isAiRunning: true })).toMatchObject({
+      label: "자체리뷰 중",
+      shortLabel: "자체리뷰 중",
+      tone: "run",
+    });
+    const selfRevFix = mkFlow({
+      current_stage: "self_review",
+      stages: {
+        ...mkFlow().stages,
+        self_review: { status: "active", doc_file: "02-self-review.md", doc_revision: 1 },
+      },
+    });
+    expect(resolveFlowChipSummary(selfRevFix, { isAiRunning: true })).toMatchObject({
+      label: "자체리뷰 수정 중",
+      shortLabel: "리뷰 수정 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(selfRevFix)).toBe(
+      "자체 리뷰 지적사항 반영 중..."
+    );
+
+    const prDraft = mkFlow({
+      current_stage: "pr",
+      stages: {
+        ...mkFlow().stages,
+        pr: {
+          status: "active",
+          doc_file: "03-pr-draft.md",
+          doc_revision: 0,
+          note: "drafting_pr",
+        },
+      },
+    });
+    expect(resolveFlowChipSummary(prDraft, { isAiRunning: true })).toMatchObject({
+      label: "PR 초안 중",
+      shortLabel: "PR 초안 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(prDraft)).toBe(
+      "03-pr-draft.md PR 본문 작성 중..."
+    );
+
+    const crBase = mkFlow({
+      current_stage: "code_review",
+      pr_number: 77,
+      review_tracker: {
+        current_round: 1,
+        request_count: 1,
+        feedback_count: 0,
+        fix_count: 0,
+        events: [],
+      },
+      stages: {
+        ...mkFlow().stages,
+        code_review: { status: "active", doc_file: "04-pr-log.md", doc_revision: 0 },
+      },
+    });
+    expect(
+      resolveFlowChipSummary(crBase, { isAiRunning: true, omitPrPrefix: true })
+    ).toMatchObject({
+      label: "리뷰 작업 중 · R1",
+      shortLabel: "작업 중 · R1",
+      tone: "run",
+    });
+    expect(
+      resolveFlowChipSummary(crBase, {
+        isAiRunning: true,
+        omitPrPrefix: true,
+        hasReviewFeedback: true,
+      })
+    ).toMatchObject({
+      label: "리뷰 수정 중 · R1",
+      shortLabel: "수정 중 · R1",
+      tone: "run",
+    });
+    expect(
+      resolveFlowWorkingFallbackText(crBase, { hasReviewFeedback: true })
+    ).toBe("PR #77 리뷰 지적사항 수정 중...");
+
+    const cleanupFlow = mkFlow({ current_stage: "cleanup" });
+    expect(resolveFlowChipSummary(cleanupFlow, { isAiRunning: true })).toMatchObject({
+      label: "정리 작업 중",
+      shortLabel: "정리 작업 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(cleanupFlow)).toBe(
+      "05-summary.md 회고 요약 · 정리 작업 중..."
+    );
+
+    const customStageFlow = mkFlow({
+      current_stage: "c_qa",
+      custom_stages: [
+        {
+          id: "c_qa",
+          label: "QA 검증",
+          short_label: "QA",
+          mode: "doc_gate",
+          doc_file: "c-qa.md",
+          allow_code_edits: false,
+          skip_in_hotfix: false,
+        },
+      ],
+      stages: {
+        ...mkFlow().stages,
+        c_qa: { status: "active", doc_file: "c-qa.md", doc_revision: 1 },
+      },
+    });
+    expect(
+      resolveFlowChipSummary(customStageFlow, { isAiRunning: true })
+    ).toMatchObject({
+      label: "QA 수정 중",
+      shortLabel: "QA 수정 중",
+      tone: "run",
+    });
+    expect(resolveFlowWorkingFallbackText(customStageFlow)).toBe(
+      "QA 검증 단계 진행 중..."
+    );
   });
 });

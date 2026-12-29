@@ -76,6 +76,13 @@ export async function requestPreviewRefresh(address: string): Promise<void> {
   return invoke<void>("request_preview_refresh", { address });
 }
 
+export async function readTerminalScreenTail(
+  address: string,
+  lines = 28
+): Promise<string[]> {
+  return invoke<string[]>("read_terminal_screen_tail", { address, lines });
+}
+
 export async function windowMinimize(): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke<void>("window_minimize");

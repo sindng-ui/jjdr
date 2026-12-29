@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Code2,
+  Columns2,
   Copy,
   ExternalLink,
   FileCode2,
@@ -10,13 +11,13 @@ import {
   HelpCircle,
   ListTree,
   LogOut,
-  PanelLeft,
   PanelRight,
   RefreshCw,
   Search,
   WrapText,
   X,
 } from "lucide-react";
+import { useAppStore } from "../../../store/useAppStore";
 import type { CodeViewerTarget } from "../../../store/useUiStore";
 import type { OutlineSymbol, SymbolIndexStatus } from "../../../types/domain";
 import type { TextFileContent } from "../../../services/tauriBridge";
@@ -99,6 +100,9 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
   onOpenVsCode,
   onClose,
 }: CodeViewerHeaderProps) {
+  const isReviewOnly = useAppStore(
+    (s) => s.settings.app_mode === "review_only"
+  );
   return (
     <div
       className="px-5 py-3 flex items-center justify-between gap-3 shrink-0"
@@ -205,30 +209,45 @@ export const CodeViewerHeader = React.memo(function CodeViewerHeader({
         >
           <PanelRight className="w-3.5 h-3.5" />
         </button>
-        <button
-          type="button"
-          onClick={onToggleDocked}
-          title={
-            docked
-              ? "좌문서|우터미널 모드 나가기 (Alt+W)"
-              : "좌문서|우터미널 모드로 전환 (Alt+W / Alt+D)"
-          }
-          className={`jjdr-pill inline-flex items-center gap-1 ${
-            inlineMode ? "px-2 py-1" : "p-1.5"
-          } rounded-full text-[11px] cursor-pointer ${
-            docked ? "jjdr-pill-active" : ""
-          }`}
-          style={docked ? undefined : { color: "var(--text-secondary)" }}
-        >
-          {inlineMode ? (
-            <>
-              <LogOut className="w-3 h-3" />
-              <span>Alt+W</span>
-            </>
-          ) : (
-            <PanelLeft className="w-3.5 h-3.5" />
-          )}
-        </button>
+        {(!isReviewOnly || inlineMode) && (
+          <button
+            type="button"
+            onClick={onToggleDocked}
+            title={
+              inlineMode || docked
+                ? "좌문서|우터미널 모드 나가기 (Alt+W)"
+                : "현재 문서를 왼쪽에 두고 오른쪽에 터미널 붙이기 (Alt+W)"
+            }
+            className={`jjdr-pill inline-flex items-center gap-1 ${
+              inlineMode ? "px-2 py-1" : "px-2.5 py-1 font-semibold"
+            } rounded-full text-[11px] cursor-pointer ${
+              docked ? "jjdr-pill-active" : ""
+            }`}
+            style={
+              docked
+                ? undefined
+                : inlineMode
+                ? { color: "var(--text-secondary)" }
+                : {
+                    background: "var(--accent-soft)",
+                    border: "1px solid var(--accent-border)",
+                    color: "var(--accent)",
+                  }
+            }
+          >
+            {inlineMode ? (
+              <>
+                <LogOut className="w-3 h-3" />
+                <span>Alt+W</span>
+              </>
+            ) : (
+              <>
+                <Columns2 className="w-3 h-3" />
+                <span>우측 터미널</span>
+              </>
+            )}
+          </button>
+        )}
         {fileData && !fileData.is_binary && (
           <SendToAiContextButton
             relativePath={target.relativePath}

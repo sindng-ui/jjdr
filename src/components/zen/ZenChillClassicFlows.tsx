@@ -165,6 +165,21 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
               </span>
             </>
           )}
+          {summary.workingFlowCount > 0 && (
+            <>
+              <span style={{ color: "var(--text-faint)", opacity: 0.55 }}>·</span>
+              <span
+                className="inline-flex items-center gap-1 text-[10.5px] font-semibold"
+                style={{ color: "var(--run-fg)" }}
+              >
+                <span
+                  className="jjdr-run-spinner jjdr-run-spinner-xs"
+                  aria-hidden="true"
+                />
+                <span>작업 중 {summary.workingFlowCount}</span>
+              </span>
+            </>
+          )}
         </div>
 
         {showReviewsEntry && (onOpenManualReview || onOpenReviews) && (
@@ -260,7 +275,8 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
                   itemIdx === group.items.length - 1 &&
                   summary.totalCount <= CHILL_CLASSIC_FLOW_VISIBLE_LIMIT;
                 const isQuietWaiting =
-                  visibleModel.hasBothVisibleGroups &&
+                  (visibleModel.hasBothVisibleGroups ||
+                    summary.workingFlowCount > 0) &&
                   group.key === "active_waiting" &&
                   !item.runningSession;
                 return (

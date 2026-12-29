@@ -191,6 +191,38 @@ pub async fn request_preview_refresh(
     Ok(())
 }
 
+/// On-demand raw ANSI-stripped screen tail read used by the post-dispatch AI submit guard
+/// so live indicators (`Working (... esc to interrupt)`, empty `›` composer, box dividers,
+/// and `? for shortcuts` footers) are preserved without smart-preview chrome stripping or
+/// urgent preview cooldown delays (0% CPU when idle).
+#[tauri::command]
+pub async fn read_terminal_screen_tail(
+    state: State<'_, AppState>,
+    address: String,
+    lines: Option<usize>,
+) -> Result<Vec<String>, String> {
+    let line_count = lines.unwrap_or(28).clamp(8, 60);
+    let read_fut = state.herdr.call(
+        "terminal.read",
+        serde_json::json!({
+            "terminal": address,
+            "lines": line_count
+        }),
+    );
+    match tokio::time::timeout(std::time::Duration::from_millis(1_200), read_fut).await {
+        Ok(Ok(val)) => {
+            if let Ok(read_res) = serde_json::from_value::<crate::herdr::types::ReadResult>(val) {
+                let clean = crate::herdr::protocol::strip_ansi(&read_res.text);
+                let all_lines: Vec<String> = clean.lines().map(|l| l.to_string()).collect();
+                let start = all_lines.len().saturating_sub(line_count);
+                return Ok(all_lines[start..].to_vec());
+            }
+            Ok(Vec::new())
+        }
+        Ok(Err(_)) | Err(_) => Ok(Vec::new()),
+    }
+}
+
 #[tauri::command]
 pub async fn window_minimize(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {

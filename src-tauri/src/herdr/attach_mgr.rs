@@ -200,6 +200,17 @@ impl AttachManager {
     pub async fn address_for_channel(&self, channel: u32) -> Option<String> {
         self.active_channels.lock().await.get(&channel).cloned()
     }
+
+    /// Returns the newest (highest ID) active stream channel currently bound to `addr`.
+    pub async fn channel_for_address(&self, addr: &str) -> Option<u32> {
+        self.active_channels
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, a)| a.as_str() == addr)
+            .map(|(&ch, _)| ch)
+            .max()
+    }
 }
 
 #[cfg(test)]
@@ -294,5 +305,24 @@ mod tests {
         assert!(mgr.cleanup_channel_maps_if_token(1, 11).await);
         assert!(mgr.address_for_channel(1).await.is_none());
         assert!(!mgr.credit_txs.lock().await.contains_key(&1));
+    }
+
+    #[tokio::test]
+    async fn channel_for_address_returns_newest_matching_channel() {
+        let mgr = AttachManager::new();
+        let (tx1, _rx1) = mpsc::unbounded_channel::<u32>();
+        let (tx2, _rx2) = mpsc::unbounded_channel::<u32>();
+        let (tx3, _rx3) = mpsc::unbounded_channel::<u32>();
+
+        mgr.register_channel_maps(2, 1, "codex-1".into(), tx1, (120, 40))
+            .await;
+        mgr.register_channel_maps(5, 2, "codex-1".into(), tx2, (120, 40))
+            .await;
+        mgr.register_channel_maps(7, 3, "other-1".into(), tx3, (120, 40))
+            .await;
+
+        assert_eq!(mgr.channel_for_address("codex-1").await, Some(5));
+        assert_eq!(mgr.channel_for_address("other-1").await, Some(7));
+        assert_eq!(mgr.channel_for_address("missing").await, None);
     }
 }

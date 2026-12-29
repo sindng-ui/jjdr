@@ -1,0 +1,37 @@
+JJDR Verification Results — 2026-12-29
+Scope:
+1. Document Viewer [우측 터미널] (Alt+W) button & open-doc worktree terminal matching
+2. Zen Flow card bottom progress bar rounded corner clipping (overflow-hidden isolate)
+3. Zen card 50-minute progress scale & proportional 4-stage colors
+4. Zen Flow all-stage Working visibility & live AI .jjdr-run-spinner-xs across Flow cards/chips
+5. Codex Flow Enter-as-newline 2-layer root fix (attached Bracketed Paste + 280ms CR & raw screen tail / stale preview guard)
+
+=== Command Results ===
+1. npm run test
+   - Status: PASS (exit code 0)
+   - Result: Test Files 114 passed (114), Tests 637 passed (637)
+
+2. cargo test --manifest-path src-tauri/Cargo.toml
+   - Status: PASS (exit code 0)
+   - Result: 455 passed; 0 failed; 0 ignored
+   - Includes new tests:
+     * herdr::attach_mgr::tests::channel_for_address_returns_newest_matching_channel
+     * herdr::codex_submit::tests::wraps_ascii_flow_prompt_in_bracketed_paste
+     * herdr::codex_submit::tests::strips_embedded_bracketed_paste_sequences_and_normalizes_newlines
+
+3. npm run check:flow
+   - Status: PASS (exit code 0)
+   - Result: FE 14 passed (90 tests) + Rust flow:: 48 passed; 0 failed
+
+4. npm run check:perf
+   - Status: PASS (exit code 0)
+   - Result: Test Files 6 passed (6), Tests 50 passed (50)
+   - Verified: Zero-Blur (0 matches in diff), 900-line ceiling (all modified files <= 859 lines; CodeViewerModal.tsx untouched at 894 lines), infinite animation idle-pause under [data-jjdr-idle="true"], O(1) atomic Zustand selectors, `.liveDigest !== undefined` contract.
+
+5. npm run check:map
+   - Status: PASS (exit code 0)
+   - Result: Mapped entries 557 — all links, paths, coverage, and size limits satisfied.
+
+6. npm run build (tsc && vite build)
+   - Status: PASS (exit code 0)
+   - Result: 0 TypeScript errors, 3567 modules transformed cleanly.

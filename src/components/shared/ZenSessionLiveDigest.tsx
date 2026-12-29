@@ -5,8 +5,8 @@ import {
   type LiveActivityStage,
 } from "../../utils/liveDigest";
 import {
-  selectSessionLiveDigest,
-  selectSessionLiveDigestStage,
+  selectSessionLiveDigestFromState,
+  selectSessionLiveDigestStageFromState,
   type ZenStructuralBucketKey,
 } from "../../utils/zenBucketSelectors";
 import { LiveDigestLine } from "./LiveDigestLine";
@@ -45,10 +45,10 @@ export const ZenSessionLiveDigest = React.memo(function ZenSessionLiveDigest({
   textClassName = "",
 }: ZenSessionLiveDigestProps) {
   const liveDigest = useAppStore((s) =>
-    selectSessionLiveDigest(s.computed.byBucket[bucket], address)
+    selectSessionLiveDigestFromState(s.computed, bucket, address)
   );
   const liveStage = useAppStore((s) =>
-    selectSessionLiveDigestStage(s.computed.byBucket[bucket], address)
+    selectSessionLiveDigestStageFromState(s.computed, bucket, address)
   );
 
   const hasLiveDigest = liveDigest !== undefined;

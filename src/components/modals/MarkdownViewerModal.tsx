@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Code2,
+  Columns2,
   Copy,
   ExternalLink,
   FileText,
@@ -24,7 +25,10 @@ import {
   sendTerminalText,
   type TextFileContent,
 } from "../../services/tauriBridge";
-import { closeDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
+import {
+  closeDocTerminalSplitMode,
+  toggleDocTerminalSplitMode,
+} from "../../utils/docSplitWorkspace";
 import { type MarkdownRenderResult } from "../../utils/markdownRenderer";
 import { renderMarkdownDocumentAsync } from "../../utils/markdownWorkerClient";
 import {
@@ -108,6 +112,9 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
 }: MarkdownViewerModalProps) {
   const target = useUiStore((s) => s.markdownViewerTarget);
   const attachedAddress = useUiStore((s) => s.attachedAddress);
+  const isReviewOnly = useAppStore(
+    (s) => s.settings.app_mode === "review_only"
+  );
 
   const modalCardRef = useRef<HTMLDivElement>(null);
   const { widthPx, resizing, startResize, resetWidth } =
@@ -611,6 +618,22 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
               >
                 <FolderOpen className="w-3 h-3" />
                 <span>Ctrl+P</span>
+              </button>
+            )}
+            {!inlineMode && !embeddedInFlow && !isReviewOnly && (
+              <button
+                type="button"
+                onClick={() => toggleDocTerminalSplitMode()}
+                title="현재 문서를 왼쪽에 두고 오른쪽에 터미널 붙이기 (Alt+W)"
+                className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
+                style={{
+                  background: "var(--accent-soft)",
+                  border: "1px solid var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+              >
+                <Columns2 className="w-3 h-3" />
+                <span>우측 터미널</span>
               </button>
             )}
             <button

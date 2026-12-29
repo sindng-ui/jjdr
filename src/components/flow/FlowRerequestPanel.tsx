@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, RefreshCw, Star } from "lucide-react";
+import { Check, RefreshCw, Star, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import type {
@@ -8,12 +8,18 @@ import type {
   ReviewModelTier,
 } from "../../types/domain";
 import {
+  applyBulkRerequestTier,
   buildRerequestReviewerCandidates,
+  formatRerequestCtaTierSummary,
+  getUniformRerequestTier,
   MAX_QUICK_SELECT_REVIEWERS,
+  pruneRerequestTierOverrides,
   readStoredFlowReviewTier,
   reconcileQuickSelectedReviewers,
   resolveDefaultRerequestSelection,
   resolveInitialRerequestTier,
+  resolveRerequestTierMap,
+  setRerequestReviewerTier,
   toggleAllQuickSelectedReviewers,
   toggleQuickSelectedReviewer,
   writeLastFlowReviewTier,
@@ -25,6 +31,7 @@ import {
   REVIEW_MODEL_TIER_META,
   REVIEW_MODEL_TIER_ORDER,
 } from "../../utils/teamReviews";
+import { ReviewerTierSegmentedControl } from "../team/ReviewerTierSegmentedControl";
 
 interface FlowRerequestPanelProps {
   repoUrl: string;
@@ -33,7 +40,11 @@ interface FlowRerequestPanelProps {
   actionableIds: string[];
   busy: boolean;
   submitting: boolean;
-  onSubmit: (reviewerIds: string[], tier: ReviewModelTier) => Promise<void>;
+  onSubmit: (
+    reviewerIds: string[],
+    tierByReviewer: Record<string, ReviewModelTier>,
+    fallbackTier: ReviewModelTier
+  ) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -87,7 +98,7 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
       MAX_QUICK_SELECT_REVIEWERS
     )
   );
-  const [selectedTier, setSelectedTier] = useState<ReviewModelTier>(() => {
+  const [defaultTier, setDefaultTier] = useState<ReviewModelTier>(() => {
     const initialIds = resolveDefaultRerequestSelection(
       assignments,
       actionableIds,
@@ -99,6 +110,9 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
       initialIds
     );
   });
+  const [tierOverrides, setTierOverrides] = useState<
+    Record<string, ReviewModelTier>
+  >({});
 
   useEffect(() => {
     const defaults = resolveDefaultRerequestSelection(
@@ -107,13 +121,14 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
       MAX_QUICK_SELECT_REVIEWERS
     );
     setSelectedHandles(defaults);
-    setSelectedTier(
+    setDefaultTier(
       resolveInitialRerequestTier(
         readStoredFlowReviewTier(),
         assignments,
         defaults
       )
     );
+    setTierOverrides({});
     // Re-seed only when target PR changes while panel remains mounted
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoUrl, prNumber]);
@@ -153,13 +168,61 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
     [effectiveSelected]
   );
 
-  const handleSelectTier = useCallback((tier: ReviewModelTier) => {
-    setSelectedTier(tier);
-    writeLastFlowReviewTier(tier);
-  }, []);
+  const candidateByHandle = useMemo(() => {
+    const map = new Map<string, (typeof candidates)[number]>();
+    for (const c of candidates) {
+      map.set(c.handle, c);
+    }
+    return map;
+  }, [candidates]);
+
+  const resolvedTierMap = useMemo(
+    () =>
+      resolveRerequestTierMap(
+        effectiveSelected,
+        tierOverrides,
+        assignments,
+        defaultTier
+      ),
+    [effectiveSelected, tierOverrides, assignments, defaultTier]
+  );
+
+  const uniformTier = useMemo(
+    () => getUniformRerequestTier(effectiveSelected, resolvedTierMap, defaultTier),
+    [effectiveSelected, resolvedTierMap, defaultTier]
+  );
+
+  const ctaTierSummary = useMemo(
+    () =>
+      formatRerequestCtaTierSummary(
+        effectiveSelected,
+        resolvedTierMap,
+        defaultTier
+      ),
+    [effectiveSelected, resolvedTierMap, defaultTier]
+  );
+
+  const handleBulkSelectTier = useCallback(
+    (tier: ReviewModelTier) => {
+      setDefaultTier(tier);
+      setTierOverrides((prev) =>
+        applyBulkRerequestTier(prev, effectiveSelected, tier)
+      );
+      writeLastFlowReviewTier(tier);
+    },
+    [effectiveSelected]
+  );
+
+  const handleChangeReviewerTier = useCallback(
+    (handle: string, tier: ReviewModelTier) => {
+      setTierOverrides((prev) => setRerequestReviewerTier(prev, handle, tier));
+    },
+    []
+  );
 
   const handleToggleHandle = useCallback(
     (handle: string) => {
+      const wasSelected = selectedSet.has(handle);
       setSelectedHandles((prev) =>
         toggleQuickSelectedReviewer(
           reconcileQuickSelectedReviewers(
@@ -171,29 +234,39 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
           MAX_QUICK_SELECT_REVIEWERS
         )
       );
+      if (wasSelected) {
+        setTierOverrides((prev) => pruneRerequestTierOverrides(prev, [handle]));
+      }
     },
-    [candidateHandles]
+    [candidateHandles, selectedSet]
   );
 
   const handleToggleAll = useCallback(() => {
-    setSelectedHandles((prev) =>
-      toggleAllQuickSelectedReviewers(
-        reconcileQuickSelectedReviewers(
-          prev,
-          candidateHandles,
-          MAX_QUICK_SELECT_REVIEWERS
-        ),
-        candidateHandles,
-        MAX_QUICK_SELECT_REVIEWERS
-      )
+    const nextSelected = toggleAllQuickSelectedReviewers(
+      effectiveSelected,
+      candidateHandles,
+      MAX_QUICK_SELECT_REVIEWERS
     );
-  }, [candidateHandles]);
+    setSelectedHandles(nextSelected);
+    if (nextSelected.length === 0) {
+      setTierOverrides({});
+    }
+  }, [effectiveSelected, candidateHandles]);
 
   const handleConfirmSubmit = useCallback(() => {
     if (busy || submitting || effectiveSelected.length === 0) return;
-    writeLastFlowReviewTier(selectedTier);
-    void onSubmit(effectiveSelected, selectedTier);
-  }, [busy, submitting, effectiveSelected, selectedTier, onSubmit]);
+    const persistTier = uniformTier ?? defaultTier;
+    writeLastFlowReviewTier(persistTier);
+    void onSubmit(effectiveSelected, resolvedTierMap, persistTier);
+  }, [
+    busy,
+    submitting,
+    effectiveSelected,
+    uniformTier,
+    defaultTier,
+    resolvedTierMap,
+    onSubmit,
+  ]);
 
   const controlsDisabled = busy || submitting;
   const targetCapCount = Math.min(
@@ -203,7 +276,7 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
   const allTargetSelected =
     targetCapCount > 0 &&
     candidateHandles.slice(0, targetCapCount).every((h) => selectedSet.has(h));
-  const activeTierLabel = REVIEW_MODEL_TIER_META[selectedTier].label;
+  const defaultTierLabel = REVIEW_MODEL_TIER_META[defaultTier].label;
   const hasSelection = effectiveSelected.length > 0;
 
   return (
@@ -240,43 +313,53 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
           )}
         </div>
 
-        <div
-          className="inline-flex items-center rounded-lg p-0.5 shrink-0"
-          style={{
-            background: "var(--input-bg)",
-            border: "1px solid var(--divider)",
-          }}
-          role="group"
-          aria-label="재리뷰 AI 모델 등급"
-        >
-          {REVIEW_MODEL_TIER_ORDER.map((tier) => {
-            const meta = REVIEW_MODEL_TIER_META[tier];
-            const active = selectedTier === tier;
-            return (
-              <button
-                key={tier}
-                type="button"
-                disabled={controlsDisabled}
-                onClick={() => handleSelectTier(tier)}
-                title={`${meta.label} (${meta.enLabel}): ${meta.desc}`}
-                className="px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-40"
-                style={
-                  active
-                    ? {
-                        background: meta.bg,
-                        color: meta.fg,
-                        border: `1px solid ${meta.border}`,
-                      }
-                    : {
-                        color: "var(--text-muted)",
-                        border: "1px solid transparent",
-                      }
-                }
-              >
-                {meta.shortLabel}
-              </button>
-            );
-          })}
+        <div className="inline-flex items-center gap-1.5 shrink-0">
+          <span
+            className="text-[10px] font-semibold"
+            style={{ color: "var(--text-muted)" }}
+          >
+            일괄
+          </span>
+          <div
+            className="inline-flex items-center rounded-lg p-0.5 shrink-0"
+            style={{
+              background: "var(--input-bg)",
+              border: "1px solid var(--divider)",
+            }}
+            role="group"
+            aria-label="재리뷰 AI 모델 등급 일괄 적용"
+          >
+            {REVIEW_MODEL_TIER_ORDER.map((tier) => {
+              const meta = REVIEW_MODEL_TIER_META[tier];
+              const active = hasSelection
+                ? uniformTier === tier
+                : defaultTier === tier;
+              return (
+                <button
+                  key={tier}
+                  type="button"
+                  disabled={controlsDisabled}
+                  onClick={() => handleBulkSelectTier(tier)}
+                  title={`전체 선택 리뷰어 일괄 적용 — ${meta.label} (${meta.enLabel}): ${meta.desc}`}
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-40"
+                  style={
+                    active
+                      ? {
+                          background: meta.bg,
+                          color: meta.fg,
+                          border: `1px solid ${meta.border}`,
+                        }
+                      : {
+                          color: "var(--text-muted)",
+                          border: "1px solid transparent",
+                        }
+                  }
+                >
+                  {meta.shortLabel}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -347,7 +430,88 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
         })}
       </div>
 
-      {/* Row 3: Cancel + Batch Re-request CTA */}
+      {/* Row 3: Per-Reviewer Individual Model Tier Controls (0-DOM when none selected) */}
+      {hasSelection && (
+        <div
+          className="rounded-lg p-1.5 flex flex-col gap-1"
+          style={{
+            background: "var(--input-bg)",
+            border: "1px solid var(--divider)",
+          }}
+        >
+          {effectiveSelected.map((handle) => {
+            const cand = candidateByHandle.get(handle);
+            const shortStatus = cand?.status
+              ? SHORT_STATUS_LABEL[cand.status] ?? cand.status
+              : null;
+            const tier = resolvedTierMap[handle] ?? defaultTier;
+            const prevTierLabel = cand?.requestedTier
+              ? REVIEW_MODEL_TIER_META[cand.requestedTier]?.label
+              : null;
+            return (
+              <div
+                key={handle}
+                title={
+                  prevTierLabel
+                    ? `@${handle} 개별 등급 지정 (이전 요청: ${prevTierLabel})`
+                    : `@${handle} 개별 등급 지정`
+                }
+                className="rounded-md px-2 py-1 flex items-center justify-between gap-2"
+                style={{
+                  background: "var(--card-bg)",
+                  border: "1px solid var(--card-border)",
+                }}
+              >
+                <span className="inline-flex items-center gap-1 min-w-0">
+                  {cand?.isFavorite && !cand.isAssigned && (
+                    <Star
+                      className="w-2.5 h-2.5 shrink-0 fill-current"
+                      style={{ color: "var(--warn-fg)" }}
+                    />
+                  )}
+                  <span
+                    className="text-[11px] font-bold font-mono-code truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    @{handle}
+                  </span>
+                  {shortStatus && (
+                    <span
+                      className="text-[10px] shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      · {shortStatus}
+                    </span>
+                  )}
+                </span>
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <ReviewerTierSegmentedControl
+                    value={tier}
+                    onChange={(nextTier) =>
+                      handleChangeReviewerTier(handle, nextTier)
+                    }
+                    size="xs"
+                    disabled={controlsDisabled}
+                  />
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    onClick={() => handleToggleHandle(handle)}
+                    title={`@${handle} 선택 해제`}
+                    aria-label={`@${handle} 선택 해제`}
+                    className="p-0.5 rounded-full hover:bg-black/15 cursor-pointer disabled:opacity-40"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Row 4: Cancel + Batch Re-request CTA */}
       <div className="flex items-center gap-1.5">
         <button
           type="button"
@@ -395,7 +559,7 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
               {submitting
                 ? `${effectiveSelected.length}명에게 재리뷰 요청 중…`
                 : hasSelection
-                ? `재리뷰 요청 (${effectiveSelected.length}명 · ${activeTierLabel})`
+                ? `재리뷰 요청 (${effectiveSelected.length}명 · ${ctaTierSummary})`
                 : "재리뷰 대상을 선택하세요"}
             </span>
           </span>
@@ -409,7 +573,7 @@ export const FlowRerequestPanel = React.memo(function FlowRerequestPanel({
           >
             {hasSelection
               ? `${effectiveSelected.length}/${MAX_QUICK_SELECT_REVIEWERS}`
-              : `0/${MAX_QUICK_SELECT_REVIEWERS} · ${activeTierLabel}`}
+              : `0/${MAX_QUICK_SELECT_REVIEWERS} · ${defaultTierLabel}`}
           </span>
         </button>
       </div>

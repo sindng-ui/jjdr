@@ -294,6 +294,7 @@ pub fn run() {
             commands::system::save_settings,
             commands::system::update_tray_summary,
             commands::system::request_preview_refresh,
+            commands::system::read_terminal_screen_tail,
             commands::system::window_minimize,
             commands::system::window_toggle_maximize,
             commands::system::window_close,

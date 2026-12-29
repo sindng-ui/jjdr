@@ -34,11 +34,17 @@ async function dispatchPresetToTerminal(
   const clean = prompt.replace(/\r\n/g, "\n").trim();
   if (!clean) return;
 
-  const term = useAppStore.getState().terminals[address];
+  const appBefore = useAppStore.getState();
+  const term = appBefore.terminals[address];
+  const prePreview = appBefore.previews[address];
+  const guardOpts = {
+    preDispatchPreviewUpdatedMs: prePreview?.updated_ms ?? 0,
+    preDispatchPreviewLines: prePreview?.lines ?? null,
+  };
   const isAi = isAiCliTerminal(term);
   const submitDelayMs = isAi
     ? isCodexTerminalInfo(term)
-      ? 220
+      ? 280
       : 160
     : 90;
 
@@ -54,14 +60,18 @@ async function dispatchPresetToTerminal(
     await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
     await writeTerminalInput(channel, "\r");
     if (isAi) {
-      void ensureAiPromptSubmitted(address, clean, prevTurn).catch(() => {});
+      void ensureAiPromptSubmitted(address, clean, prevTurn, guardOpts).catch(
+        () => {}
+      );
     }
     return;
   }
 
   // Fallback when stream channel is still attaching: send via `terminal.send` + background AI submit guard
   await sendTerminalText(address, clean, true);
-  void ensureAiPromptSubmitted(address, clean, prevTurn).catch(() => {});
+  void ensureAiPromptSubmitted(address, clean, prevTurn, guardOpts).catch(
+    () => {}
+  );
 }
 
 export const TerminalPresetBar = React.memo(function TerminalPresetBar({

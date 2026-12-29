@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo } from "react";
-import { Check, ExternalLink, MessageSquare } from "lucide-react";
+import { Check, ExternalLink, MessageSquare, Terminal } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import type { ChillFlowItem } from "../../utils/zenChillFlows";
 import type { ChillOutgoingReviewerChip } from "../../utils/zenChillOverview";
@@ -46,9 +46,9 @@ const STAGE_TONE_STYLE: Record<
     color: "var(--ready-fg)",
   },
   run: {
-    background: "var(--accent-soft)",
-    border: "1px solid var(--accent-border)",
-    color: "var(--accent)",
+    background: "var(--run-soft)",
+    border: "1px solid var(--run-border)",
+    color: "var(--run-fg)",
   },
   warn: {
     background: "var(--warn-soft)",
@@ -60,6 +60,14 @@ const STAGE_TONE_STYLE: Record<
     border: "1px solid var(--pill-border)",
     color: "var(--text-secondary)",
   },
+};
+
+const ROW_POPOVER_OPEN_STYLE: React.CSSProperties = {
+  background: "var(--card-hover-bg)",
+};
+
+const ROW_RUNNING_BG_STYLE: React.CSSProperties = {
+  background: "linear-gradient(90deg, var(--run-soft) 0%, transparent 42%)",
 };
 
 function reviewerPriority(r: ChillOutgoingReviewerChip): number {
@@ -222,22 +230,32 @@ export const ZenChillClassicFlowRow = React.memo(
             }
           }}
           title={tooltip}
-          className={`relative group w-full text-left px-4 py-2.5 cursor-pointer outline-none zen-chill-row ${
+          className={`relative overflow-hidden isolate group w-full text-left px-4 py-2.5 cursor-pointer outline-none zen-chill-row ${
             isQuietWaiting ? "zen-chill-row-waiting" : ""
           } ${isVeryFirstRow ? "rounded-t-2xl" : ""} ${
             isVeryLastRow ? "rounded-b-2xl" : ""
           }`}
-          style={{
-            background: isPopoverOpen ? "var(--card-hover-bg)" : undefined,
-          }}
+          style={
+            isPopoverOpen
+              ? ROW_POPOVER_OPEN_STYLE
+              : running
+              ? ROW_RUNNING_BG_STYLE
+              : undefined
+          }
         >
-          {hasLeftUrgentBar && (
+          {hasLeftUrgentBar ? (
             <span
               aria-hidden="true"
               className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full"
               style={{ background: "var(--action-fg)" }}
             />
-          )}
+          ) : running ? (
+            <span
+              aria-hidden="true"
+              className="absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full"
+              style={{ background: "var(--run-fg)" }}
+            />
+          ) : null}
 
           {/* Line 1: Identity + Stage + Mini Dots + Contextual Review / Action + Elapsed */}
           <div className="flex items-center justify-between gap-3">
@@ -323,10 +341,16 @@ export const ZenChillClassicFlowRow = React.memo(
               </span>
 
               <span
-                className="shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-bold whitespace-nowrap"
+                className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-bold whitespace-nowrap"
                 style={stagePillStyle}
               >
-                {item.chipSummary.label}
+                {running && (
+                  <span
+                    className="jjdr-run-spinner jjdr-run-spinner-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{item.chipSummary.label}</span>
               </span>
 
               <FlowPipelineMiniDots
@@ -557,10 +581,14 @@ export const ZenChillClassicFlowRow = React.memo(
                   initialStage={running.liveDigestStage}
                   fallbackPreviewLines={running.previewLines}
                   statusMsg={running.terminal.status?.msg}
-                  fallbackText="Working..."
+                  fallbackText={item.workingFallbackText ?? "Working..."}
                   className="min-w-0 flex-1"
                 />
               </span>
+              <Terminal
+                className="w-3 h-3 shrink-0 opacity-65"
+                aria-hidden="true"
+              />
             </div>
           )}
 

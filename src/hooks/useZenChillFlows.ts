@@ -87,6 +87,35 @@ function computeFlowWorktreesStructureSig(
   return sig;
 }
 
+function collectRunningFlowSessions(
+  flowsByWorktree: Record<string, FlowState>,
+  runningCards: readonly EnrichedSession[]
+): EnrichedSession[] {
+  const allSessions = useAppStore.getState().computed.allSessions;
+  const seenAddrs = new Set<string>();
+  const out: EnrichedSession[] = [];
+  for (const s of runningCards) {
+    if (s.terminal.state !== "live" || isPlainShellTerminal(s.terminal)) continue;
+    seenAddrs.add(s.address);
+    out.push(s);
+  }
+  for (const s of allSessions) {
+    if (
+      s.bucket !== "running" ||
+      s.terminal.state !== "live" ||
+      isPlainShellTerminal(s.terminal) ||
+      seenAddrs.has(s.address)
+    ) {
+      continue;
+    }
+    const norm = normalizePath(s.worktreePath);
+    if (!flowsByWorktree[norm]) continue;
+    seenAddrs.add(s.address);
+    out.push(s);
+  }
+  return out;
+}
+
 function collectLiveAiAddressByFlowWorktree(
   flowsByWorktree: Record<string, FlowState>
 ): Map<string, string> {
@@ -159,13 +188,17 @@ export function useZenChillFlows(
     const app = useAppStore.getState();
     const liveAiAddressByWorktree =
       collectLiveAiAddressByFlowWorktree(flowsByWorktree);
+    const effectiveRunningCards = collectRunningFlowSessions(
+      flowsByWorktree,
+      runningCards
+    );
     return buildZenChillFlowsModel({
       flowsByWorktree,
       projects: app.projects,
       worktreesByProject: app.worktreesByProject,
       worktreeMeta,
       removingWorktreePaths: app.removingWorktreePaths,
-      runningCards,
+      runningCards: effectiveRunningCards,
       liveAiAddressByWorktree,
       outgoingSummary,
       authoredReviewsByPr,

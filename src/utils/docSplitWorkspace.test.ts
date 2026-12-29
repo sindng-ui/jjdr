@@ -257,4 +257,105 @@ describe("docSplitWorkspace (Alt+W)", () => {
     closeDocTerminalSplitMode();
     expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
   });
+
+  it("prioritizes a live terminal matching the open document's worktree when attaching from a modal viewer", () => {
+    const mkLiveSession = (address: string, wtPath: string, branch: string) => ({
+      address,
+      projectId: "p1",
+      projectName: "jjdr",
+      projectColor: "#7c8cf8",
+      projectGroup: "All",
+      worktreePath: wtPath,
+      branch,
+      worktree: null,
+      bucket: "idle" as const,
+      priorityScore: 50,
+      isStuck: false,
+      stuckMinutes: 0,
+      unackedDone: false,
+      previewLines: [],
+      queuedCount: 0,
+      agentLabel: "codex",
+      elapsedMs: 1000,
+      terminal: {
+        address,
+        name: address,
+        labels: { "jjdr.worktree": wtPath, "jjdr.agent": "codex" },
+        argv: ["codex"],
+        cwd: wtPath,
+        state: "live" as const,
+        created_ms: 1000,
+        screen: "",
+        cols: 120,
+        rows: 40,
+        turn: 0,
+        title: "codex",
+        keep: true,
+        status: { state: "idle" },
+      },
+    });
+
+    const sessA = mkLiveSession("t-wt-a", "K:\\repo\\wt-a", "feat/a");
+    const sessB = mkLiveSession("t-wt-b", "K:\\repo\\wt-b", "feat/b");
+
+    useAppStore.setState({
+      terminals: {
+        "t-wt-a": sessA.terminal,
+        "t-wt-b": sessB.terminal,
+      },
+      computed: {
+        ...useAppStore.getState().computed,
+        allSessions: [sessA, sessB],
+      },
+    });
+    useUiStore.setState({
+      selectedCardKey: "wt::p1::k:/repo/wt-a",
+      selectedAddress: "t-wt-a",
+      attachedAddress: null,
+      terminalDrawerOpen: false,
+      markdownViewerTarget: {
+        absolutePath: "K:\\repo\\wt-b\\docs\\spec.md",
+        relativePath: "docs/spec.md",
+        projectName: "jjdr / feat/b",
+        rootPath: "K:\\repo\\wt-b",
+      },
+    });
+
+    expect(toggleDocTerminalSplitMode()).toBe(true);
+    const ui = useUiStore.getState();
+    expect(ui.docTerminalSplitMode).toBe(true);
+    expect(ui.attachedAddress).toBe("t-wt-b");
+    expect(ui.markdownViewerTarget?.absolutePath).toBe("K:\\repo\\wt-b\\docs\\spec.md");
+
+    // Even when a live terminal from worktree A was previously attached while the drawer is closed,
+    // clicking [우측 터미널] on a document from worktree B rebinds to worktree B's live terminal.
+    closeDocTerminalSplitMode();
+    useUiStore.setState({
+      attachedAddress: "t-wt-a",
+      terminalDrawerOpen: false,
+      markdownViewerTarget: {
+        absolutePath: "K:\\repo\\wt-b\\docs\\spec.md",
+        relativePath: "docs/spec.md",
+        projectName: "jjdr / feat/b",
+        rootPath: "K:\\repo\\wt-b",
+      },
+    });
+    expect(toggleDocTerminalSplitMode()).toBe(true);
+    expect(useUiStore.getState().attachedAddress).toBe("t-wt-b");
+
+    // When the open document's worktree has NO live terminal, keep the existing live attached terminal.
+    closeDocTerminalSplitMode();
+    useUiStore.setState({
+      attachedAddress: "t-wt-a",
+      terminalDrawerOpen: false,
+      markdownViewerTarget: {
+        absolutePath: "K:\\repo\\wt-c\\docs\\notes.md",
+        relativePath: "docs/notes.md",
+        projectName: "jjdr / feat/c",
+        rootPath: "K:\\repo\\wt-c",
+      },
+    });
+    expect(toggleDocTerminalSplitMode()).toBe(true);
+    expect(useUiStore.getState().attachedAddress).toBe("t-wt-a");
+  });
 });

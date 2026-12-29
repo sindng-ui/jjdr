@@ -568,7 +568,7 @@ describe("zenChillFlows engine", () => {
     expect(summary.items).toHaveLength(1);
     expect(summary.items[0].actionKind).toBe("working");
     expect(summary.items[0].chipSummary.label).toBe("계획 중");
-    expect(summary.items[0].chipSummary.shortLabel).toBe("계획");
+    expect(summary.items[0].chipSummary.shortLabel).toBe("계획 중");
     expect(summary.items[0].chipSummary.tone).toBe("run");
   });
 
@@ -653,5 +653,78 @@ describe("zenChillFlows engine", () => {
     const noTeamItem = summary.items.find((i) => i.flow.id === "f-noteam")!;
     expect(noTeamItem.actionKind).toBe("idle");
     expect(noTeamItem.actionHint).toBeNull();
+    expect(noTeamItem.chipSummary.tone).toBe("muted");
+    expect(noTeamItem.workingFallbackText).toBeNull();
+    expect(buildItem.workingFallbackText).toBe("승인된 계획에 따라 코드 구현 중...");
+  });
+
+  it("shows live code_review feedback-fix status and fallback text when AI is fixing review comments", () => {
+    const proj = makeProject("p1", "jjdr", "K:/repo/jjdr");
+    const wtCr = makeWorktree("K:/repo/wt-cr", "feat/cr-fix");
+    const crFlow = makeFlow("f-cr", "p1", "feat/cr-fix", {
+      current_stage: "code_review",
+      pr_number: 91,
+      pr_url: "https://github.com/org/jjdr/pull/91",
+      review_tracker: {
+        current_round: 1,
+        request_count: 1,
+        feedback_count: 1,
+        fix_count: 1,
+        events: [
+          {
+            id: "e1",
+            kind: "fix_dispatched",
+            ts_ms: 4000,
+            round: 1,
+            reviewers: ["alice"],
+            summary: "Fixing review comments",
+          },
+        ],
+      },
+      stages: {
+        ...makeFlow("f-cr", "p1", "feat/cr-fix").stages,
+        code_review: { status: "active", doc_file: "04-pr-log.md", doc_revision: 0 },
+      },
+    });
+    const review = makeAuthoredReview({
+      requestId: "req-91",
+      repoUrl: "https://github.com/org/jjdr",
+      prNumber: 91,
+      headBranch: "feat/cr-fix",
+      status: "changes_requested",
+      reviewerId: "alice",
+    });
+    const outgoing = buildChillOutgoingSummary([review], []);
+    const runningCrSession = makeSession({
+      address: "term-cr",
+      projectId: "p1",
+      projectName: "jjdr",
+      worktreePath: wtCr.path,
+      branch: wtCr.branch,
+    });
+
+    const summary = buildZenChillFlowsModel({
+      flowsByWorktree: { [normalizePath(wtCr.path)]: crFlow },
+      projects: [proj],
+      worktreesByProject: { p1: [wtCr] },
+      worktreeMeta: {},
+      runningCards: [runningCrSession],
+      liveAiAddressByWorktree: new Map([[normalizePath(wtCr.path), "term-cr"]]),
+      outgoingSummary: outgoing,
+      authoredReviewsByPr: { 91: [review] },
+      authoredReviewsByBranch: {},
+      myOpenPrs: [],
+      myOpenPrByProjectBranch: {},
+      teamEnabled: true,
+      trackOutgoingPrs: true,
+    });
+
+    expect(summary.workingFlowCount).toBe(1);
+    const item = summary.items[0];
+    expect(item.actionKind).toBe("working");
+    expect(item.chipSummary.label).toBe("리뷰 수정 중 · R1");
+    expect(item.chipSummary.shortLabel).toBe("수정 중 · R1");
+    expect(item.chipSummary.tone).toBe("run");
+    expect(item.workingFallbackText).toBe("PR #91 리뷰 지적사항 수정 중...");
   });
 });

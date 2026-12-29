@@ -33,9 +33,9 @@ const PILL_TONE_STYLE: Record<
     color: "var(--ready-fg)",
   },
   run: {
-    background: "var(--accent-soft)",
-    border: "1px solid var(--accent-border)",
-    color: "var(--accent)",
+    background: "var(--run-soft)",
+    border: "1px solid var(--run-border)",
+    color: "var(--run-fg)",
   },
   warn: {
     background: "var(--warn-soft)",
@@ -115,7 +115,14 @@ export const FlowHeaderPill = React.memo(function FlowHeaderPill({
       className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-bold shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
       style={PILL_TONE_STYLE[summary.tone] ?? PILL_TONE_STYLE.run}
     >
-      <Compass className="w-3.5 h-3.5 shrink-0" />
+      {isAiRunning ? (
+        <span
+          className="jjdr-run-spinner jjdr-run-spinner-xs"
+          aria-hidden="true"
+        />
+      ) : (
+        <Compass className="w-3.5 h-3.5 shrink-0" />
+      )}
       <span>{summary.label}</span>
     </button>
   );

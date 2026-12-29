@@ -22,6 +22,11 @@ interface ZenScenicFlowCardProps {
   ) => void;
 }
 
+const SCENIC_SPINNER_STYLE: React.CSSProperties = {
+  borderColor: "rgba(186, 230, 253, 0.28)",
+  borderTopColor: "#38bdf8",
+};
+
 function reviewerPriority(r: ChillOutgoingReviewerChip): number {
   if (r.status === "changes_requested") return 0;
   if (r.status === "requested") return 1;
@@ -291,10 +296,17 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
           </span>
 
           <span
-            className="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-bold whitespace-nowrap"
+            className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.2 rounded-full text-[9px] font-bold whitespace-nowrap"
             style={stageBadgeStyle}
           >
-            {item.chipSummary.shortLabel}
+            {running && (
+              <span
+                className="jjdr-run-spinner jjdr-run-spinner-xs"
+                style={SCENIC_SPINNER_STYLE}
+                aria-hidden="true"
+              />
+            )}
+            <span>{item.chipSummary.shortLabel}</span>
           </span>
         </div>
 
@@ -356,8 +368,8 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
             initialStage={running.liveDigestStage}
             fallbackPreviewLines={running.previewLines}
             statusMsg={running.terminal.status?.msg}
-            fallbackText={running.agentLabel}
-            className="text-[9.5px] text-slate-200/85 truncate max-w-[54%]"
+            fallbackText={item.workingFallbackText ?? running.agentLabel}
+            className="text-[9.5px] text-slate-200/85 truncate max-w-[68%]"
           />
         </div>
       ) : outgoing && visibleReviewers.length > 0 ? (

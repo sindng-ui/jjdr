@@ -360,12 +360,15 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(prPanel).not.toContain("FlowQuickReviewerBanner");
     expect(prPanel).toContain("setReviewPickerTarget");
     expect(prPanel).toContain("FlowRerequestPanel");
+    expect(prPanel).not.toContain("resolveReviewerTiersPayload(explicitIds, {}");
     const pickerModal = readRepoFile("src/components/team/ReviewerPickerModal.tsx");
     expect(pickerModal).toContain("flowRecordReviewEvent");
     const rereqPanel = readRepoFile("src/components/flow/FlowRerequestPanel.tsx");
     expect(rereqPanel).not.toContain("jjdr-run-spinner");
     expect(rereqPanel).toContain("buildRerequestReviewerCandidates");
     expect(rereqPanel).toContain("writeLastFlowReviewTier");
+    expect(rereqPanel).toContain("ReviewerTierSegmentedControl");
+    expect(rereqPanel).toContain("resolveRerequestTierMap");
   });
 
   it("F-INV-06 & F-INV-07 hardening: bounded PR URL last-match, overflow rejection, and positive prNumber merge guard", () => {

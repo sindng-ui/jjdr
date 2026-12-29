@@ -2,6 +2,7 @@ pub mod attach_mgr;
 pub mod auto_approve;
 pub mod client;
 pub mod codex_screen;
+pub mod codex_submit;
 #[cfg(not(test))]
 pub mod events;
 pub mod naming;

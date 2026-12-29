@@ -65,7 +65,9 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
           <Compass
             className="w-4 h-4 shrink-0"
             style={{
-              color: summary.needsApproval
+              color: isAiRunning
+                ? "var(--run-fg)"
+                : summary.needsApproval
                 ? "var(--action-fg)"
                 : summary.tone === "warn"
                 ? "var(--warn-fg)"
@@ -132,11 +134,17 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
                       color: "var(--action-fg)",
                     }
                   : isCurrent
-                  ? {
-                      background: "var(--accent-soft)",
-                      border: "1px solid var(--accent-border)",
-                      color: "var(--accent)",
-                    }
+                  ? isAiRunning
+                    ? {
+                        background: "var(--run-soft)",
+                        border: "1px solid var(--run-border)",
+                        color: "var(--run-fg)",
+                      }
+                    : {
+                        background: "var(--accent-soft)",
+                        border: "1px solid var(--accent-border)",
+                        color: "var(--accent)",
+                      }
                   : isDone
                   ? {
                       background: "var(--ready-soft)",
@@ -154,6 +162,11 @@ export const FlowGlanceStrip = React.memo(function FlowGlanceStrip({
                 <Check className="w-2.5 h-2.5" />
               ) : isSkipped ? (
                 <SkipForward className="w-2.5 h-2.5" />
+              ) : isCurrent && isAiRunning ? (
+                <span
+                  className="jjdr-run-spinner jjdr-run-spinner-xs"
+                  aria-hidden="true"
+                />
               ) : null}
               <span>{formatFlowStepperStageLabel(flow, stage)}</span>
             </button>

@@ -423,6 +423,36 @@ pub async fn send_terminal_text(
     force: Option<bool>,
 ) -> Result<(), String> {
     let non_empty = !text.trim().is_empty();
+    let force_flag = force.unwrap_or(false);
+
+    // For live attached Codex sessions (Alt+W Flow split & terminal drawer), send via
+    // bracketed paste + delayed standalone `\r` so Codex PasteBurst never swallows Enter as newline.
+    if non_empty && force_flag {
+        let is_live_codex = {
+            let map = state.hub.terminals.read().await;
+            map.get(&address)
+                .map(|t| t.state == "live" && crate::herdr::codex_screen::is_codex_terminal(t))
+                .unwrap_or(false)
+        };
+        if is_live_codex {
+            if let Some(ch) = state.attach.channel_for_address(&address).await {
+                if crate::herdr::codex_submit::send_codex_attached_prompt_with_enter(
+                    &state.attach,
+                    &state.stream_herdr,
+                    &state.herdr,
+                    &address,
+                    ch,
+                    &text,
+                )
+                .await?
+                {
+                    state.hub.notify_codex_user_input(&address).await;
+                    return Ok(());
+                }
+            }
+        }
+    }
+
     state
         .herdr
         .call(
@@ -430,7 +460,7 @@ pub async fn send_terminal_text(
             json!({
                 "terminal": address,
                 "text": text,
-                "force": force.unwrap_or(false)
+                "force": force_flag
             }),
         )
         .await

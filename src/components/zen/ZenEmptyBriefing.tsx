@@ -271,7 +271,7 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   );
 
   const workingClockNeeded =
-    hasRunning &&
+    (hasRunning || flowSummary.workingFlowCount > 0) &&
     (!scenicMode ||
       hudDensity === "compact" ||
       scenicTrayOpen ||
@@ -345,7 +345,9 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
   }
 
   const hasAnyWorking =
-    hasRunning || workingBuckets.pendingAutoReviewJobs.length > 0;
+    hasRunning ||
+    flowSummary.workingFlowCount > 0 ||
+    workingBuckets.pendingAutoReviewJobs.length > 0;
   const hasFlowsSection = flowSummary.totalCount > 0;
   const hasWorkingSection =
     nonFlowWorkingBuckets.nonEmptyCategories.length > 0;

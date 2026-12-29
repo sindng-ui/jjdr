@@ -1,6 +1,7 @@
 import { useAppStore } from "../store/useAppStore";
 import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
+import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 import { pickPreferredWorktreeSession } from "./worktreeSessions";
 import { openFlowWorkspace } from "./flowWorkspace";
@@ -104,6 +105,24 @@ function findBestTerminalToAttach(): string | null {
   const liveSessions = allSessions.filter((s) => s.terminal.state === "live");
   if (liveSessions.length === 0) return null;
 
+  const docRoot =
+    ui.markdownViewerTarget?.rootPath ?? ui.codeViewerTarget?.rootPath ?? null;
+  if (docRoot) {
+    const normDocRoot = normalizePath(docRoot);
+    if (normDocRoot) {
+      const docSessions = liveSessions.filter(
+        (s) => normalizePath(s.worktreePath) === normDocRoot
+      );
+      if (docSessions.length > 0) {
+        const picked = pickPreferredWorktreeSession(
+          docSessions,
+          ui.selectedAddress ?? ui.savedBoardFocus?.attachedAddress ?? null
+        );
+        return (picked ?? docSessions[0]).address;
+      }
+    }
+  }
+
   if (ui.selectedAddress) {
     const exact = liveSessions.find((s) => s.address === ui.selectedAddress);
     if (exact) return exact.address;
@@ -191,19 +210,51 @@ export function toggleDocTerminalSplitMode(
   }
 
   if (ui.companionMode) {
-    expandIfCompanion?.();
+    if (expandIfCompanion) {
+      expandIfCompanion();
+    } else {
+      void toggleCompanionWindowMode(false).catch(() => {});
+    }
   }
   if (ui.viewMode === "reviews") {
     ui.setViewMode("radar");
   }
 
   const latest = useUiStore.getState();
-  if (!latest.terminalDrawerOpen && !latest.attachedAddress) {
-    const bestAddr = findBestTerminalToAttach();
-    if (bestAddr) {
-      latest.setAttachedAddress(bestAddr);
-    } else {
-      latest.detachToEmptyDrawer();
+  const appState = useAppStore.getState();
+  const attachedIsLive = Boolean(
+    latest.attachedAddress &&
+      appState.terminals[latest.attachedAddress]?.state === "live"
+  );
+  if (!latest.terminalDrawerOpen) {
+    const docRoot =
+      latest.markdownViewerTarget?.rootPath ??
+      latest.codeViewerTarget?.rootPath ??
+      null;
+    const normDocRoot = docRoot ? normalizePath(docRoot) : "";
+    let shouldRebindForDoc = false;
+    if (normDocRoot && attachedIsLive && latest.attachedAddress) {
+      const attachedSess = appState.computed.allSessions.find(
+        (s) => s.address === latest.attachedAddress
+      );
+      const attachedMatchesDoc = Boolean(
+        attachedSess && normalizePath(attachedSess.worktreePath) === normDocRoot
+      );
+      if (!attachedMatchesDoc) {
+        shouldRebindForDoc = appState.computed.allSessions.some(
+          (s) =>
+            s.terminal.state === "live" &&
+            normalizePath(s.worktreePath) === normDocRoot
+        );
+      }
+    }
+    if (!attachedIsLive || shouldRebindForDoc) {
+      const bestAddr = findBestTerminalToAttach();
+      if (bestAddr) {
+        latest.setAttachedAddress(bestAddr);
+      } else if (!attachedIsLive) {
+        latest.detachToEmptyDrawer();
+      }
     }
   }
 
