@@ -19,6 +19,19 @@ function formatCreatingElapsed(startedAt: number, nowMs: number): string {
   return `${min}m ${rem < 10 ? "0" : ""}${rem}s`;
 }
 
+function getLongCreatingHint(
+  phase: PendingWorktreeCreation["phase"]
+): string {
+  switch (phase) {
+    case "bootstrap":
+      return "환경 초기화(setup command) 실행 중…";
+    case "launching_ai":
+      return "AI 세션 초기화 대기 중…";
+    default:
+      return "대형 레포 체크아웃 중 (HDD/백신 스캔 시 1~2분 소요 가능)";
+  }
+}
+
 /**
  * Optimistic 1-line Radar row displayed immediately while a new worktree is
  * being created in the background. Zero-Blur, O(1) background pause, and
@@ -50,7 +63,10 @@ export const RadarCreatingWorktreeRow = React.memo(
     }, [isCreating, isTimerActive]);
 
     const phaseLabel = WORKTREE_CREATE_PHASE_LABEL[item.phase];
+    const elapsedSec = Math.max(0, Math.floor((nowMs - item.startedAt) / 1000));
     const elapsedText = formatCreatingElapsed(item.startedAt, nowMs);
+    const longHint =
+      isCreating && elapsedSec >= 30 ? getLongCreatingHint(item.phase) : null;
     const tooltip = isFailed
       ? `Worktree 생성 실패 (${item.branchName})${
           item.errorMessage ? `\n${item.errorMessage}` : ""
@@ -185,6 +201,15 @@ export const RadarCreatingWorktreeRow = React.memo(
                 )}
               </div>
             </div>
+
+            {longHint && (
+              <div
+                className="mt-1 pl-6 text-[11px] truncate"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {longHint}
+              </div>
+            )}
           </div>
         </div>
       </div>

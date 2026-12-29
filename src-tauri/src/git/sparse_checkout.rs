@@ -1,18 +1,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
-
 use super::inspect::{build_git_command, run_git_with_timeout};
+use super::process_tree::run_command_with_stdin_and_tree_timeout;
 
 /// Minimum tracked file count inside a single 1st- or 2nd-level directory before auto-excluding
 /// it when untouched by the PR diff (targets massive `git subtree` / vendored SDK mounts).
 pub const AUTO_SPARSE_DIR_FILE_THRESHOLD: usize = 2_500;
 pub const MAX_SPARSE_EXCLUDE_PATHS: usize = 32;
-const TREE_INSPECT_TIMEOUT: Duration = Duration::from_secs(20);
-const SPARSE_CONFIG_TIMEOUT: Duration = Duration::from_secs(20);
+const TREE_INSPECT_TIMEOUT: Duration = Duration::from_secs(120);
+const SPARSE_CONFIG_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Options controlling sparse-checkout exclusions for an ephemeral auto-review worktree.
 #[derive(Debug, Clone, Default)]
@@ -304,29 +302,16 @@ pub async fn apply_worktree_sparse_patterns(
     )
     .await?;
 
-    // Pipe patterns via stdin to avoid Windows argv escaping/length limits.
+    // Pipe patterns via stdin to avoid Windows argv escaping/length limits, bound to a Job Object.
     let mut cmd = build_git_command(worktree_dir);
-    cmd.args(["sparse-checkout", "set", "--no-cone", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn git sparse-checkout: {}", e))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(patterns.as_bytes())
-            .await
-            .map_err(|e| format!("Failed to write sparse-checkout patterns: {}", e))?;
-        let _ = stdin.shutdown().await;
-    }
-
-    let output = tokio::time::timeout(SPARSE_CONFIG_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| "git sparse-checkout set timed out (20s)".to_string())?
-        .map_err(|e| format!("git sparse-checkout failed: {}", e))?;
+    cmd.args(["sparse-checkout", "set", "--no-cone", "--stdin"]);
+    let output = run_command_with_stdin_and_tree_timeout(
+        &mut cmd,
+        patterns.as_bytes(),
+        SPARSE_CONFIG_TIMEOUT,
+        "git sparse-checkout set",
+    )
+    .await?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

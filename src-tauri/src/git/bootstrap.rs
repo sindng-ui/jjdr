@@ -1,7 +1,15 @@
 use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
+
+use super::process_tree::run_command_with_tree_timeout;
+
+/// Generous safety ceiling for project bootstrap `setup_command` (e.g. `npm ci`, `uv sync`)
+/// so hung interactive prompts or stalled installers never block worktree creation forever.
+pub const BOOTSTRAP_COMMAND_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -68,8 +76,12 @@ pub async fn run_bootstrap(
             c
         };
 
-        cmd.current_dir(dst_root);
-        match cmd.output().await {
+        cmd.current_dir(dst_root)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        match run_command_with_tree_timeout(&mut cmd, BOOTSTRAP_COMMAND_TIMEOUT, "setup command")
+            .await
+        {
             Ok(out) => {
                 let text = format!(
                     "{}{}",
@@ -81,7 +93,7 @@ pub async fn run_bootstrap(
                 }
                 command_output = Some(text);
             }
-            Err(e) => warnings.push(format!("Setup command failed to start: {}", e)),
+            Err(e) => warnings.push(format!("Setup command failed: {}", e)),
         }
     }
 

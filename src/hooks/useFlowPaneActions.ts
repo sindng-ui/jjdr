@@ -154,8 +154,8 @@ export function useFlowPaneActions({
       normalToast: string;
       toastKind?: "success" | "info";
       toastDuration?: number;
-    }) => {
-      if (busyRef.current) return;
+    }): Promise<boolean> => {
+      if (busyRef.current) return false;
       setBusyGuarded(true);
       try {
         await withFlowPaneDispatchGuard(async () => {
@@ -199,9 +199,11 @@ export function useFlowPaneActions({
             );
           }
         });
+        return true;
       } catch (err) {
         if (isSameWorktree()) clearDispatchHandoff();
         showToast(String(err), "error", 5000);
+        return false;
       } finally {
         setBusyGuarded(false);
       }
@@ -298,7 +300,7 @@ export function useFlowPaneActions({
   ]);
 
   const runPrimaryAction = useCallback(
-    async (choice: FlowSessionChoice, isDraftPr: boolean) => {
+    async (choice: FlowSessionChoice, _isDraftPr = false) => {
       const primary = gateModel.primary;
       if (!primary || busyRef.current) return;
 
@@ -342,7 +344,7 @@ export function useFlowPaneActions({
             target_stage: primary.targetStage,
             mark_current: primary.markCurrent,
             session_mode: choice.mode,
-            is_draft_pr: isDraftPr,
+            is_draft_pr: false,
           }),
         targetStage: primary.targetStage,
         sessionMode: choice.mode,
@@ -446,8 +448,8 @@ export function useFlowPaneActions({
           session_mode: "same_session",
         }),
       targetStage: "pr",
-      zenToast: "PR 초안(03-pr-draft.md) 작성을 시작했습니다 · Zen Inbox로 복귀",
-      normalToast: "PR 초안(03-pr-draft.md) 작성을 시작했습니다.",
+      zenToast: "PR 본문(03-pr-draft.md) 작성을 시작했습니다 · Zen Inbox로 복귀",
+      normalToast: "PR 본문(03-pr-draft.md) 작성을 시작했습니다.",
     });
   }, [flow.current_stage, projectId, worktreePath, executeFlowDispatch]);
 
@@ -666,16 +668,29 @@ export function useFlowPaneActions({
     executeFlowDispatch,
   ]);
 
-  const handleDispatchPrFixPrompt = useCallback(
-    async (prompt: string, label: string) => {
-      if (busyRef.current) return;
-      await executeFlowDispatch({
-        promptInstruction: prompt,
-        zenToast: `${label} 지시를 전달했습니다 · Zen Inbox로 복귀`,
-        normalToast: `${label} 지시를 AI에게 전달했습니다.`,
+  const handleDispatchCodeReviewFix = useCallback(
+    async (opts: {
+      reviewers: string[];
+      feedback?: string;
+      prNumber?: number | null;
+    }): Promise<boolean> => {
+      if (busyRef.current) return false;
+      const prLabel = opts.prNumber ? `PR #${opts.prNumber}` : "PR";
+      return executeFlowDispatch({
+        prepare: () =>
+          flowPrepareStagePrompt({
+            project_id: projectId,
+            worktree_path: worktreePath,
+            kind: "code_review_fix",
+            reviewers: opts.reviewers,
+            feedback: opts.feedback?.trim() || undefined,
+            session_mode: "same_session",
+          }),
+        zenToast: `${prLabel} 지적사항 AI 수정 지시를 전달했습니다 · Zen Inbox로 복귀`,
+        normalToast: `${prLabel} 지적사항 AI 수정 지시를 전달했습니다.`,
       });
     },
-    [executeFlowDispatch]
+    [projectId, worktreePath, executeFlowDispatch]
   );
 
   const handleGeneratePrSummary = useCallback(async () => {
@@ -822,7 +837,7 @@ export function useFlowPaneActions({
     handleStartPlanWithGoal,
     handleRunCurrentStagePrompt,
     handleResumeInterruptedStage,
-    handleDispatchPrFixPrompt,
+    handleDispatchCodeReviewFix,
     handleGeneratePrSummary,
     handleRequestSyncStageDoc,
     handleSyncStageToNextDone,

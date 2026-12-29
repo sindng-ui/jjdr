@@ -216,6 +216,7 @@ pub fn normalize_settings_performance(settings: &mut AppSettings) {
         .take()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    settings.team.sanitize_all_model_tiers();
 }
 
 fn default_theme() -> String {

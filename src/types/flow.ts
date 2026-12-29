@@ -81,6 +81,7 @@ export type FlowPromptKind =
   | "self_review_fix"
   | "pr_draft"
   | "pr_create"
+  | "code_review_fix"
   | "pr_summary"
   | "custom_stage"
   | "custom_stage_revise"

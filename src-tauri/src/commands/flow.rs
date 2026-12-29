@@ -70,6 +70,8 @@ pub struct FlowPreparePromptInput {
     pub feedback: Option<String>,
     #[serde(default)]
     pub is_draft_pr: bool,
+    #[serde(default)]
+    pub reviewers: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -289,8 +291,21 @@ pub async fn flow_prepare_stage_prompt(
 ) -> Result<FlowPreparedPrompt, String> {
     let projects = state.store.list_projects().await;
     let proj = projects.into_iter().find(|p| p.id == input.project_id);
+    let comment_fix_template = if input.kind == FlowPromptKind::CodeReviewFix {
+        Some(
+            state
+                .store
+                .get_settings()
+                .await
+                .team
+                .comment_fix_prompt_template,
+        )
+    } else {
+        None
+    };
     let wt_path = PathBuf::from(&input.worktree_path);
     let prompt_meta = ProjectPromptMeta::from_project(proj.as_ref());
+    let reviewers = input.reviewers;
 
     tokio::task::spawn_blocking(move || {
         with_worktree_lock(&wt_path, || {
@@ -307,13 +322,17 @@ pub async fn flow_prepare_stage_prompt(
 
             let skill_stage = prompt_stage_for_skill(input.kind, &flow.current_stage);
             let prior_docs = list_existing_flow_docs(&wt_path);
-            let prompt_ctx = prompt_meta.build_context(
+            let mut prompt_ctx = prompt_meta.build_context(
                 &flow,
                 &skill_stage,
                 prior_docs,
                 input.feedback,
                 input.is_draft_pr,
             );
+            if input.kind == FlowPromptKind::CodeReviewFix {
+                prompt_ctx.reviewers = reviewers;
+                prompt_ctx.comment_fix_template = comment_fix_template;
+            }
             let full_prompt = build_stage_prompt(input.kind, &prompt_ctx);
             let _ = save_flow_doc(&wt_path, FLOW_PROMPT_FILE, &full_prompt)?;
             if state_mutated {
@@ -323,14 +342,21 @@ pub async fn flow_prepare_stage_prompt(
             let doc_path = resolve_stage_doc_abs_path(&wt_path, &flow);
             let resolved_skill = prompt_ctx.resolve_stage_skill(&skill_stage);
             let dispatch_doc = match input.kind {
-                FlowPromptKind::Build | FlowPromptKind::PrCreate => None,
+                FlowPromptKind::Build
+                | FlowPromptKind::PrCreate
+                | FlowPromptKind::CodeReviewFix => None,
                 _ => prompt_ctx.target_doc_filename.as_deref(),
             };
-            let cur_doc_rev = flow
+            let raw_doc_rev = flow
                 .stages
                 .get(&flow.current_stage)
                 .map(|r| r.doc_revision)
                 .unwrap_or(0);
+            let cur_doc_rev = if input.kind == FlowPromptKind::CodeReviewFix {
+                raw_doc_rev.saturating_sub(1)
+            } else {
+                raw_doc_rev
+            };
             let has_feedback = prompt_ctx
                 .feedback
                 .as_deref()

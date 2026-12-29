@@ -12,7 +12,7 @@ use crate::commands::terminals::{
 use crate::git::bootstrap::{run_bootstrap, BootstrapResult};
 use crate::git::storage_probe::{inspect_volume_storage_opts, volume_root_exists};
 use crate::git::worktree::{
-    attach_worktree_branch as attach_branch_impl, create_worktree_with_root, get_worktree_diff,
+    attach_worktree_branch as attach_branch_impl, create_worktree_with_options, get_worktree_diff,
     list_worktrees_with_status_opts, normalize_path, remove_worktree,
     rename_worktree_branch as rename_branch_impl, DiffDetail, WorktreeInfo,
 };
@@ -215,12 +215,13 @@ pub async fn create_worktree_and_launch(
     let req_id = input.request_id.as_deref();
     emit_create_progress(&app, req_id, &proj.id, "git_worktree");
 
-    let wt_path = create_worktree_with_root(
+    let wt_path = create_worktree_with_options(
         &proj.repo_path,
         &input.branch_name,
         input.base_branch.as_deref(),
         input.custom_dir.as_deref(),
         effective_root.as_deref(),
+        settings.hdd_low_io_mode,
     )
     .await?;
 

@@ -63,6 +63,7 @@ export const ProjectModal = React.memo(function ProjectModal() {
   const [flowContextDocsText, setFlowContextDocsText] = useState("");
   const [flowPlanSkill, setFlowPlanSkill] = useState("");
   const [flowReviewSkill, setFlowReviewSkill] = useState("");
+  const [flowCodeReviewFixSkill, setFlowCodeReviewFixSkill] = useState("");
   const [worktreeRootMode, setWorktreeRootMode] =
     useState<WorktreeRootMode>("global");
   const [worktreeRootOverride, setWorktreeRootOverride] = useState("");
@@ -152,6 +153,7 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setFlowContextDocsText((editing.flow_context_docs ?? []).join(", "));
       setFlowPlanSkill(editing.flow_plan_skill ?? "");
       setFlowReviewSkill(editing.flow_review_skill ?? "");
+      setFlowCodeReviewFixSkill(editing.flow_stage_skills?.code_review ?? "");
       setWorktreeRootMode(normalizeWorktreeRootMode(editing.worktree_root_mode));
       setWorktreeRootOverride(editing.worktree_root_override ?? "");
       void runInspect(editing.repo_path, false);
@@ -170,6 +172,7 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setFlowContextDocsText("");
       setFlowPlanSkill("");
       setFlowReviewSkill("");
+      setFlowCodeReviewFixSkill("");
       setWorktreeRootMode("global");
       setWorktreeRootOverride("");
     }
@@ -187,6 +190,9 @@ export const ProjectModal = React.memo(function ProjectModal() {
       liveEditingProject.flow_stage_skills?.self_review ??
         liveEditingProject.flow_review_skill ??
         ""
+    );
+    setFlowCodeReviewFixSkill(
+      liveEditingProject.flow_stage_skills?.code_review ?? ""
     );
   }, [
     liveEditingProject?.flow_plan_skill,
@@ -258,6 +264,18 @@ export const ProjectModal = React.memo(function ProjectModal() {
           .filter(Boolean),
         flow_plan_skill: flowPlanSkill.trim() || undefined,
         flow_review_skill: flowReviewSkill.trim() || undefined,
+        flow_stage_skills: (() => {
+          const merged: Record<string, string> = {
+            ...(liveEditingProject?.flow_stage_skills ?? {}),
+          };
+          const crFix = flowCodeReviewFixSkill.trim();
+          if (crFix) {
+            merged.code_review = crFix;
+          } else {
+            delete merged.code_review;
+          }
+          return merged;
+        })(),
         group: group.trim() || "Default",
         worktree_root_mode: worktreeRootMode,
         worktree_root_override:
@@ -506,6 +524,8 @@ export const ProjectModal = React.memo(function ProjectModal() {
             onChangeFlowPlanSkill={setFlowPlanSkill}
             flowReviewSkill={flowReviewSkill}
             onChangeFlowReviewSkill={setFlowReviewSkill}
+            flowCodeReviewFixSkill={flowCodeReviewFixSkill}
+            onChangeFlowCodeReviewFixSkill={setFlowCodeReviewFixSkill}
             flowPipelineSummary={
               liveEditingProject
                 ? formatProjectFlowSummary(liveEditingProject)

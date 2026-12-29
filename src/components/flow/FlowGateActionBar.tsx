@@ -74,14 +74,12 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
   );
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedbackText, setFeedbackText] = useState("");
-  const [draftPr, setDraftPr] = useState(false);
   const feedbackFormRef = useRef<HTMLFormElement | null>(null);
 
   useEffect(() => {
     setSessionChoice(DEFAULT_SESSION_CHOICE);
     setFeedbackOpen(false);
     setFeedbackText("");
-    setDraftPr(false);
   }, [model.stage, worktreePath]);
 
   // Dismiss open feedback bar on Escape or outside pointerdown
@@ -146,7 +144,7 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
         return;
       }
       e.preventDefault();
-      if (!busy) onRunPrimary(sessionChoice, draftPr);
+      if (!busy) onRunPrimary(sessionChoice, false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -158,7 +156,6 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
     busy,
     onRunPrimary,
     sessionChoice,
-    draftPr,
   ]);
 
   const handleSendFeedback = (e: React.FormEvent) => {
@@ -332,7 +329,7 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
             <button
               type="button"
               disabled={busy || waitingForStageDoc}
-              onClick={() => onRunPrimary(sessionChoice, draftPr)}
+              onClick={() => onRunPrimary(sessionChoice, false)}
               title={
                 waitingForStageDoc
                   ? "우측 AI가 단계 문서를 작성 완료하면 활성화됩니다"
@@ -366,24 +363,6 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
             />
           )}
 
-          {model.primary?.supportsDraftToggle && (
-            <label
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] cursor-pointer"
-              style={{
-                background: "var(--pill-bg)",
-                border: "1px solid var(--pill-border)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={draftPr}
-                onChange={(e) => setDraftPr(e.target.checked)}
-              />
-              <span>Draft</span>
-            </label>
-          )}
-
           {model.secondaryDirectPr && (
             <button
               type="button"
@@ -403,7 +382,7 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
               onClick={onRunSecondaryPrDraft}
               className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
               style={{ color: "var(--text-secondary)" }}
-              title="03-pr-draft.md 초안을 먼저 작성해 검토한 뒤 PR을 생성합니다"
+              title="03-pr-draft.md 로컬 본문을 먼저 작성해 검토한 뒤 일반 PR로 발행합니다"
             >
               <span>{model.secondaryPrDraft.label}</span>
             </button>

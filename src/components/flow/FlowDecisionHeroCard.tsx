@@ -148,12 +148,10 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   const [sessionChoice, setSessionChoice] = useState<FlowSessionChoice>(
     DEFAULT_SESSION_CHOICE
   );
-  const [draftPr, setDraftPr] = useState(false);
   const actionsDisabled = busy || isAiRunning;
 
   useEffect(() => {
     setSessionChoice(DEFAULT_SESSION_CHOICE);
-    setDraftPr(false);
   }, [viewingStage, worktreePath]);
 
   const isPlanRecovery = viewingStage === "plan" && isViewingCurrentStage;
@@ -199,7 +197,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
           onStartPlanAgain();
         }
       } else {
-        onRunPrimary(sessionChoice, draftPr);
+        onRunPrimary(sessionChoice, false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -215,7 +213,6 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     onStartPlanAgain,
     onRunPrimary,
     sessionChoice,
-    draftPr,
   ]);
 
   const viewingDesc = getFlowStageDescriptor(viewingStage, flow);
@@ -400,10 +397,6 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     isViewingCurrentStage &&
     !isPlanRecovery &&
     Boolean(model.primary?.supportsSessionPicker);
-  const showDraftToggle =
-    isViewingCurrentStage &&
-    !isPlanRecovery &&
-    Boolean(model.primary?.supportsDraftToggle);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex items-center justify-center">
@@ -700,7 +693,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
               <button
                 type="button"
                 disabled={actionsDisabled}
-                onClick={() => onRunPrimary(sessionChoice, draftPr)}
+                onClick={() => onRunPrimary(sessionChoice, false)}
                 className="jjdr-primary-btn w-full px-4 py-3.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-40"
               >
                 <div className="flex flex-col gap-0.5 min-w-0">
@@ -763,8 +756,8 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             </div>
           )}
 
-          {/* Quiet Footer: Completed Doc Links (left) + Draft PR / Session Picker (right) */}
-          {(completedDocStages.length > 0 || showSessionPicker || showDraftToggle) && (
+          {/* Quiet Footer: Completed Doc Links (left) + Session Picker (right) */}
+          {(completedDocStages.length > 0 || showSessionPicker) && (
             <div
               className="pt-4 flex items-center justify-between gap-3 flex-wrap"
               style={{ borderTop: "1px solid var(--divider)" }}
@@ -789,24 +782,6 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {showDraftToggle && (
-                  <label
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer"
-                    style={{
-                      background: "var(--pill-bg)",
-                      border: "1px solid var(--pill-border)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draftPr}
-                      onChange={(e) => setDraftPr(e.target.checked)}
-                    />
-                    <span>Draft PR</span>
-                  </label>
-                )}
-
                 {showSessionPicker && (
                   <FlowSessionPicker
                     value={sessionChoice}

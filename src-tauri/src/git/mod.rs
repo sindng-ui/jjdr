@@ -1,6 +1,7 @@
 pub mod bootstrap;
 pub mod inspect;
 pub mod pr_worktree;
+pub mod process_tree;
 pub mod repoless_worktree;
 pub mod sparse_checkout;
 pub mod storage_probe;

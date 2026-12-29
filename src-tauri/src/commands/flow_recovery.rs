@@ -96,6 +96,11 @@ impl ProjectPromptMeta {
             target_doc_filename,
             target_stage_label,
             target_allow_code_edits,
+            pr_number: flow.pr_number.map(u64::from),
+            pr_url: flow.pr_url.clone(),
+            review_round: flow.review_tracker.current_round.max(1),
+            reviewers: Vec::new(),
+            comment_fix_template: None,
         }
     }
 }
@@ -115,6 +120,7 @@ pub(crate) fn prompt_stage_for_skill(
         FlowPromptKind::Build => FlowStageId::Build,
         FlowPromptKind::SelfReview | FlowPromptKind::SelfReviewFix => FlowStageId::SelfReview,
         FlowPromptKind::PrDraft | FlowPromptKind::PrCreate => FlowStageId::Pr,
+        FlowPromptKind::CodeReviewFix => FlowStageId::CodeReview,
         FlowPromptKind::PrSummary => FlowStageId::Cleanup,
         FlowPromptKind::CustomStage
         | FlowPromptKind::CustomStageRevise

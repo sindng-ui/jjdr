@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Eye,
@@ -18,6 +19,11 @@ import {
   getFlowStageDescriptor,
   isBuiltinFlowStage,
 } from "../../utils/flowRegistry";
+import {
+  detectPossiblyMisconfiguredCodeReviewSkill,
+  getStageSkillPlaceholder,
+  getStageSkillRoleHint,
+} from "../../utils/flowCodeReviewLoop";
 
 interface FlowPipelineStageRowProps {
   index: number;
@@ -70,15 +76,28 @@ export const FlowPipelineStageRow = React.memo(function FlowPipelineStageRow({
   );
   const numText = String(index + 1).padStart(2, "0");
   const isDocMode = customSpec ? customSpec.mode === "doc_gate" : Boolean(desc.docFile);
+  const roleHint = !customSpec ? getStageSkillRoleHint(stageId) : null;
+  const skillPlaceholder = getStageSkillPlaceholder(stageId);
+  const misconfigWarn =
+    stageId === "code_review"
+      ? detectPossiblyMisconfiguredCodeReviewSkill(skillValue)
+      : null;
 
   return (
     <div
-      className="px-3 py-2.5 rounded-2xl flex items-center gap-2.5 flex-wrap sm:flex-nowrap"
+      className="px-3 py-2.5 rounded-2xl flex flex-col gap-1.5"
       style={{
         background: isBuiltin ? "var(--card-bg)" : "var(--accent-soft)",
-        border: `1px solid ${isBuiltin ? "var(--card-border)" : "var(--accent-border)"}`,
+        border: `1px solid ${
+          misconfigWarn
+            ? "var(--warn-border)"
+            : isBuiltin
+            ? "var(--card-border)"
+            : "var(--accent-border)"
+        }`,
       }}
     >
+      <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
       {/* Order number + stage identity */}
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <span
@@ -144,26 +163,31 @@ export const FlowPipelineStageRow = React.memo(function FlowPipelineStageRow({
               </span>
             )}
           </div>
-          {customSpec?.prompt_hint && (
+          {(customSpec?.prompt_hint || roleHint) && (
             <div
               className="text-[10.5px] truncate"
-              style={{ color: "var(--text-muted)" }}
-              title={customSpec.prompt_hint}
+              style={{
+                color:
+                  stageId === "code_review"
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+              }}
+              title={customSpec?.prompt_hint || roleHint || undefined}
             >
-              {customSpec.prompt_hint}
+              {customSpec?.prompt_hint || roleHint}
             </div>
           )}
         </div>
       </div>
 
       {/* Inline Skill Input (free text + discovered repo skills datalist) */}
-      <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-52">
+      <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-56">
         <input
           type="text"
           list={discoveredSkills.length > 0 ? skillListId : undefined}
           value={skillValue}
           onChange={(e) => onChangeSkill(stageId, e.target.value)}
-          placeholder="스킬명 (예: /company-plan)"
+          placeholder={skillPlaceholder}
           className="jjdr-input w-full px-2.5 py-1 rounded-full font-mono-code text-[11px]"
           aria-label={`${desc.label} 스킬`}
         />
@@ -238,6 +262,21 @@ export const FlowPipelineStageRow = React.memo(function FlowPipelineStageRow({
           </span>
         )}
       </div>
+      </div>
+
+      {misconfigWarn && (
+        <div
+          className="ml-8 px-2.5 py-1.5 rounded-xl flex items-start gap-1.5 text-[10.5px] leading-snug"
+          style={{
+            background: "var(--warn-soft)",
+            border: "1px solid var(--warn-border)",
+            color: "var(--warn-fg)",
+          }}
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>{misconfigWarn}</span>
+        </div>
+      )}
     </div>
   );
 });

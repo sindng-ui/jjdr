@@ -37,7 +37,7 @@ export const AGENT_OPTIONS: AgentOption[] = [
     label: "Codex",
     cmd: "codex --no-daemon",
     safeCmd: "codex --no-daemon",
-    hint: "OpenAI Codex CLI (--dangerously-bypass-approvals-and-sandbox)",
+    hint: "OpenAI Codex CLI (--no-daemon --approve-for-me)",
   },
 ];
 
@@ -109,11 +109,33 @@ export function formatEffectiveCommand(
   const parts = cmd.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "";
   const bin = parts[0].toLowerCase();
-  const out = [...parts];
+  const out =
+    bin === "codex"
+      ? (() => {
+          const next: string[] = [];
+          let seenApprove = false;
+          for (let i = 0; i < parts.length; i += 1) {
+            const tok = parts[i];
+            if (i > 0 && tok.toLowerCase().startsWith("--dangerously-")) {
+              if (autonomous && !seenApprove) {
+                next.push("--approve-for-me");
+                seenApprove = true;
+              }
+              continue;
+            }
+            if (i > 0 && tok === "--approve-for-me") {
+              if (!autonomous || seenApprove) continue;
+              seenApprove = true;
+            }
+            next.push(tok);
+          }
+          if (!next.includes("--no-daemon")) {
+            next.push("--no-daemon");
+          }
+          return next;
+        })()
+      : [...parts];
 
-  if (bin === "codex" && !out.includes("--no-daemon")) {
-    out.push("--no-daemon");
-  }
   if (autonomous) {
     if (bin === "agy") {
       if (!out.includes("--dangerously-skip-permissions")) {
@@ -134,11 +156,10 @@ export function formatEffectiveCommand(
     } else if (bin === "gemini" && !out.includes("-y") && !out.includes("--yolo")) {
       out.push("-y");
     } else if (bin === "codex") {
-      const hasBypass =
-        out.includes("--dangerously-bypass-approvals-and-sandbox") ||
-        out.includes("--yolo");
+      const hasApprove =
+        out.includes("--approve-for-me") || out.includes("--yolo");
       if (codexYoloMode === "workspace_write") {
-        if (!hasBypass) {
+        if (!hasApprove) {
           const hasSandbox = out.some(
             (arg) =>
               arg === "--sandbox" ||
@@ -158,8 +179,8 @@ export function formatEffectiveCommand(
             out.push("--ask-for-approval", "never");
           }
         }
-      } else if (!hasBypass) {
-        out.push("--dangerously-bypass-approvals-and-sandbox");
+      } else if (!hasApprove) {
+        out.push("--approve-for-me");
       }
     }
   }

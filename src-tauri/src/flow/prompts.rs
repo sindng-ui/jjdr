@@ -17,6 +17,7 @@ pub enum FlowPromptKind {
     SelfReviewFix,
     PrDraft,
     PrCreate,
+    CodeReviewFix,
     PrSummary,
     CustomStage,
     CustomStageRevise,
@@ -43,6 +44,11 @@ pub struct PromptContext {
     pub target_doc_filename: Option<String>,
     pub target_stage_label: Option<String>,
     pub target_allow_code_edits: bool,
+    pub pr_number: Option<u64>,
+    pub pr_url: Option<String>,
+    pub review_round: u32,
+    pub reviewers: Vec<String>,
+    pub comment_fix_template: Option<String>,
 }
 
 impl PromptContext {
@@ -506,20 +512,19 @@ Prepare a clean, reviewer-friendly GitHub Pull Request draft for branch `{branch
         }
 
         FlowPromptKind::PrCreate => {
-            let draft_flag = if ctx.is_draft_pr { " --draft" } else { "" };
             if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::Pr) {
                 let extra = format!(
-                    "- Ensure branch `{branch}` changes (excluding `.jjdr-flow/`) are committed and pushed, then create the PR against `{base_branch}`{draft_note} (use `.jjdr-flow/03-pr-draft.md` if it already exists).\n\
+                    "- Ensure branch `{branch}` changes (excluding `.jjdr-flow/`) are committed and pushed, then create a normal (Ready for Review) Pull Request against `{base_branch}` (use `.jjdr-flow/03-pr-draft.md` if it already exists).\n\
+- **CRITICAL**: Create a normal (Ready for Review) Pull Request — do NOT pass `--draft` or `-d` even if a repository skill or template defaults to draft.\n\
 - Print the created PR URL clearly when done so JJDR can detect and advance to Code Review.",
                     branch = ctx.branch,
                     base_branch = base_branch,
-                    draft_note = if ctx.is_draft_pr { " with `--draft`" } else { "" }
                 );
                 let skill_block =
                     format_skill_first_block(skill, "Create Pull Request", None, true, &extra);
                 return format!(
                     "# JJDR Flow — Create Pull Request\n\n\
-Create a GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\
+Create a normal (Ready for Review) GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\
 {docs_block}{skill_block}",
                     branch = ctx.branch,
                     base_branch = base_branch,
@@ -529,17 +534,127 @@ Create a GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\
             }
             format!(
                 "# JJDR Flow — Create Pull Request\n\n\
-Create a clean, reviewer-friendly GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\n\
+Create a clean, reviewer-friendly normal (Ready for Review) GitHub Pull Request for branch `{branch}` against `{base_branch}`.\n\n\
 ## Instructions\n\
 1. Check `git status`. If there are uncommitted implementation changes (ignoring `.jjdr-flow/`), stage and commit them with a clear commit message, then push `{branch}` to origin.\n\
 2. Check if `.jjdr-flow/03-pr-draft.md` already exists and is non-empty:\n\
    - If it exists: use its first `# ...` heading line (stripped of `# `) as `--title` and the remaining content as `--body`.\n\
    - If it does not exist yet: read `.jjdr-flow/01-plan.md` / `.jjdr-flow/02-self-review.md` (if present) and `git diff --stat {base_branch}...HEAD`, write a concise title and summary (`## Summary`, `## Changes`, `## Verification / CI Notes`) to `.jjdr-flow/03-pr-draft.md`, and use them.\n\
-3. Create the PR against `{base_branch}` using `gh pr create --base {base_branch}{draft_flag} --title \"...\" --body \"...\"`.\n\
+3. Create a normal (Ready for Review) PR against `{base_branch}` using `gh pr create --base {base_branch} --title \"...\" --body \"...\"`. **CRITICAL**: Do NOT pass `--draft` or `-d`.\n\
 4. Print the created PR URL clearly when done.\n",
                 branch = ctx.branch,
                 base_branch = base_branch,
-                draft_flag = draft_flag
+            )
+        }
+
+        FlowPromptKind::CodeReviewFix => {
+            let pr_label = match (ctx.pr_number, ctx.pr_url.as_deref()) {
+                (Some(n), Some(u)) if !u.trim().is_empty() => format!("PR #{} ({})", n, u.trim()),
+                (Some(n), _) => format!("PR #{}", n),
+                _ => format!("the Pull Request for branch `{}`", ctx.branch),
+            };
+            let clean_reviewers: Vec<String> = ctx
+                .reviewers
+                .iter()
+                .map(|r| r.trim().trim_start_matches('@').to_string())
+                .filter(|r| !r.is_empty())
+                .collect();
+            let reviewer_line = if clean_reviewers.is_empty() {
+                "PR reviewers".to_string()
+            } else {
+                clean_reviewers
+                    .iter()
+                    .map(|r| format!("@{}", r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let round_num = ctx.review_round.max(1);
+            let feedback_block = ctx
+                .feedback
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|f| format!("\n## Additional User Instructions\n{}\n", f))
+                .unwrap_or_default();
+            let pr_inspect_hint = ctx
+                .pr_number
+                .map(|n| format!("`gh pr view {} --comments` and review threads via `gh api`", n))
+                .unwrap_or_else(|| "`gh pr view --comments`".to_string());
+
+            if let Some(skill) = ctx.resolve_stage_skill(&FlowStageId::CodeReview) {
+                let extra = format!(
+                    "- Target: {pr_label} · Branch `{branch}` (base `{base_branch}`) · Review Round R{round_num} · Reviewers: {reviewer_line}.\n\
+- Fetch and review all unresolved review comments using {pr_inspect_hint}.\n\
+- Apply clean code fixes without regressions, commit, and push to `{branch}` so reviewers can run the next re-review round.\n\
+- **STOP after pushing the fixes** — do NOT merge the PR or advance to Cleanup.",
+                    pr_label = pr_label,
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    round_num = round_num,
+                    reviewer_line = reviewer_line,
+                    pr_inspect_hint = pr_inspect_hint,
+                );
+                let skill_block = format_skill_first_block(
+                    skill,
+                    "Code Review Fix (Address PR Feedback)",
+                    None,
+                    true,
+                    &extra,
+                );
+                return format!(
+                    "# JJDR Flow — Address PR Code Review Feedback (Round R{round_num})\n\n\
+Address the code review comments on {pr_label} for branch `{branch}` (base `{base_branch}`).\n\
+Reviewers: {reviewer_line}\n\
+{feedback_block}{docs_block}{build_block}{skill_block}",
+                    round_num = round_num,
+                    pr_label = pr_label,
+                    branch = ctx.branch,
+                    base_branch = base_branch,
+                    reviewer_line = reviewer_line,
+                    feedback_block = feedback_block,
+                    docs_block = docs_block,
+                    build_block = build_block,
+                    skill_block = skill_block,
+                );
+            }
+
+            let custom_template_block = ctx
+                .comment_fix_template
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|tpl| {
+                    let rendered = tpl
+                        .replace("{{pr_number}}", &ctx.pr_number.map(|n| n.to_string()).unwrap_or_default())
+                        .replace("{{pr_url}}", ctx.pr_url.as_deref().unwrap_or(""))
+                        .replace("@{{reviewer}}", &reviewer_line)
+                        .replace("{{reviewer}}", &clean_reviewers.join(", "))
+                        .replace("{{head_branch}}", &ctx.branch)
+                        .replace("{{base_branch}}", base_branch);
+                    format!("\n## Team Comment-Fix Guidance\n{}\n", rendered)
+                })
+                .unwrap_or_default();
+
+            format!(
+                "# JJDR Flow — Address PR Code Review Feedback (Round R{round_num})\n\n\
+Address the code review comments on {pr_label} for branch `{branch}` (base `{base_branch}`).\n\
+Reviewers: {reviewer_line}\n\
+{custom_template_block}{feedback_block}{docs_block}{build_block}\n\
+## Instructions\n\
+1. Inspect all unresolved GitHub PR review comments and review threads using {pr_inspect_hint}.\n\
+2. Carefully verify each comment against the actual code and apply clean fixes without introducing regressions.\n\
+3. Stage, commit (excluding `.jjdr-flow/`), and push your fixes to `{branch}` so reviewers can run the next re-review round.\n\
+4. Summarize what was fixed (and any comment intentionally declined with rationale), then **STOP** here — do NOT merge the PR.\n",
+                round_num = round_num,
+                pr_label = pr_label,
+                branch = ctx.branch,
+                base_branch = base_branch,
+                reviewer_line = reviewer_line,
+                custom_template_block = custom_template_block,
+                feedback_block = feedback_block,
+                docs_block = docs_block,
+                build_block = build_block,
+                pr_inspect_hint = pr_inspect_hint,
             )
         }
 

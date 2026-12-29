@@ -21,8 +21,14 @@ describe("formatEffectiveCommand", () => {
     );
     expect(formatEffectiveCommand("gemini", true)).toBe("gemini -y");
     expect(formatEffectiveCommand("codex", true)).toBe(
-      "codex --no-daemon --dangerously-bypass-approvals-and-sandbox"
+      "codex --no-daemon --approve-for-me"
     );
+    expect(
+      formatEffectiveCommand(
+        "codex --no-daemon --dangerously-bypass-approvals-and-sandbox",
+        true
+      )
+    ).toBe("codex --no-daemon --approve-for-me");
   });
 
   it("supports codex workspace_write YOLO mode for corporate managed policy compatibility", () => {
@@ -47,6 +53,9 @@ describe("formatEffectiveCommand", () => {
     ).toBe("claude --dangerously-skip-permissions --permission-mode=acceptEdits");
     expect(formatEffectiveCommand("agy", false)).toBe("agy");
     expect(formatEffectiveCommand("codex", false)).toBe("codex --no-daemon");
+    expect(
+      formatEffectiveCommand("codex --dangerously-bypass-approvals-and-sandbox", false)
+    ).toBe("codex --no-daemon");
     expect(formatEffectiveCommand("codex", false, "workspace_write")).toBe(
       "codex --no-daemon"
     );

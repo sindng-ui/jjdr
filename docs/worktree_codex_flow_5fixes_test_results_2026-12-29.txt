@@ -1,0 +1,137 @@
+========================================================================
+JJDR 5대 수정 + 3개 제안 구현 검증 및 성능·회귀 감사 리포트
+========================================================================
+일시: 2026-12-29
+계획서: docs/worktree_codex_flow_5fixes_plan_2026-12-29.md
+실행 커맨드 (순차 실행):
+  cargo test --manifest-path src-tauri/Cargo.toml
+  && npm run check:flow
+  && npm run check:review
+  && npm run check:perf
+  && npm run check:map
+  && npm run test
+  && npm run build
+
+------------------------------------------------------------------------
+1. 자동 검증 스위트 결과 (ALL PASS — Exit Code 0, 총 소요 1m32s)
+------------------------------------------------------------------------
+[1] cargo test --manifest-path src-tauri/Cargo.toml
+    -> PASS: 444 passed; 0 failed; 0 ignored (17.52s)
+    - 신규/강화 테스트 포함:
+      * git::process_tree::tests (3 passed: Win32 Job Object 프로세스 트리 조기 종료, 서브커맨드 요약, 진단형 타임아웃 메시지)
+      * commands::terminals::tests (Codex 자율 --no-daemon --approve-for-me / 안전 모드 --no-daemon, 비-Codex 불변)
+      * store::team_settings::tests (Codex 3-Tier --dangerously-* -> --approve-for-me 자동 마이그레이션, --no-daemon 유지, 비-Codex 보존)
+      * team::reject::tests (assemble_auto_review_argv 최종 방어선 Codex --approve-for-me 강제 교정)
+      * flow::prompts_tests (PrCreate --draft/-d 금지 일반 PR 강제, CodeReviewFix Skill-First/Stage Boundary/ci_only/#revN 순수 ASCII 다회차 디스패치)
+
+[2] npm run check:flow
+    -> PASS: FE 12 files / 71 passed (1.05s) + Rust flow:: 41 passed (2.32s)
+    - 신규 포함: src/utils/flowCodeReviewLoop.test.ts
+
+[3] npm run check:review
+    -> PASS: FE 18 files / 108 passed (1.09s) + Rust 179 passed (6.33s)
+    - 강화 포함: src/utils/teamSettings.test.ts, src/utils/prWorktreeActions.test.ts
+
+[4] npm run check:perf
+    -> PASS: 6 files / 50 passed (0.91s)
+    - O(1) Zustand 구독 격리, Zero-Blur, 900줄 파일 상한, 절전 CSS 계약 모두 통과
+
+[5] npm run check:map
+    -> PASS: 551 mapped entries (APP_MAP.md + docs/app_map/*.md 10개 서브맵 무결성 통과)
+
+[6] npm run test (전체 Vitest)
+    -> PASS: 111 files / 612 passed (5.06s)
+
+[7] npm run build (tsc && vite build)
+    -> PASS: TypeScript 타입 검사 및 프로덕션 번들 빌드 성공 (17.94s)
+
+------------------------------------------------------------------------
+2. 변경/신규 소스 파일 900줄 상한 감사 (ALL <= 880 lines)
+------------------------------------------------------------------------
+최대 줄 수 상위 10개 변경 파일:
+  880 lines  src-tauri/src/team/reject.rs
+  879 lines  src-tauri/src/flow/prompts.rs
+  869 lines  src-tauri/src/store/projects.rs
+  858 lines  src/hooks/useFlowPaneActions.ts
+  854 lines  src-tauri/src/git/worktree.rs
+  842 lines  src-tauri/src/commands/flow.rs
+  840 lines  src-tauri/src/flow/machine.rs
+  835 lines  src-tauri/src/store/team_settings.rs
+  815 lines  src-tauri/src/commands/worktrees.rs
+  810 lines  src-tauri/src/commands/terminals.rs
+신규 분리 파일:
+  317 lines  src-tauri/src/git/process_tree.rs
+  122 lines  src/utils/flowCodeReviewLoop.ts
+  127 lines  src/utils/flowCodeReviewLoop.test.ts
+결론: 900줄 초과 파일 0건.
+
+------------------------------------------------------------------------
+3. 4차원 성능 · 회귀 자체 감사
+------------------------------------------------------------------------
+(1) Re-render (렌더링 성능):
+    - RadarCreatingWorktreeRow.tsx: 기존 1초 경과 타이머를 재사용해 elapsedSec >= 30 안내 조건을 파생 계산(추가 타이머 0).
+    - FlowCodeReviewWorkspace / FlowPrReviewPanel / FlowLeftPaneShell: O(1) primitive/memoized selector 유지, 불필요한 전체 스토어 구독 없음.
+    - Zero-Blur 감사: 변경/신규 전체 파일에서 backdrop-blur / backdrop-filter / filter: blur() / drop-shadow 0건.
+
+(2) Memory (메모리 & 리소스 누수):
+    - git/process_tree.rs: Win32 Job Object 핸들에 RAII Drop 적용(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)으로 타임아웃·에러·패닉 시 하위 프로세스 트리 및 OS 핸들 누수 0.
+    - bootstrap.rs: stdin(null) + kill_on_drop(true) + 300s 상한으로 고아 스크립트 프로세스 차단.
+    - FE 신규 타이머/전역 리스너 추가 0건.
+
+(3) CPU & I/O:
+    - 레포별 공유 repo_git_mutation_lock으로 동시 git 쓰기 경합 및 .git/index.lock 실패 폭주 방지.
+    - HDD 볼륨 감지 시 worktree add에 -c checkout.workers=1 자동 적용해 디스크 헤드 쓰래싱 억제(SSD/Dev Drive ReFS는 checkout.workers=0 유지).
+    - show-ref exit-1(정상 미존재) vs 타임아웃 분리(run_git_status_with_timeout)로 불필요한 재시도 제거.
+
+(4) Regression & Safety:
+    - remove_worktree는 create_worktree_with_options 롤백 경로에서 호출되므로 repo_git_mutation_lock을 중복 획득하지 않아 데드락 위험 0.
+    - 비-Codex(Claude / Agy)의 --dangerously-skip-permissions 플래그는 모든 경로에서 일절 건드리지 않음.
+    - Codex 안전 모드(autonomous=false)는 --no-daemon만 유지(--approve-for-me 미주입).
+    - Flow PrCreate는 --draft/-d 금지로 항상 일반 PR 생성, 선택적 03-pr-draft.md 미리 작성 기능은 "PR 본문 미리 작성"으로 명확화 유지(stageViewRegistry 코드 태그 "PR DRAFT" 호환 유지).
+    - Flow CodeReviewFix는 매 라운드 .jjdr-flow/prompt-latest.md 원자 작성 + 순수 ASCII #revN 1줄 디스패치로 다회차 지적사항 수정 시 등록 스킬 실행을 보장.
+
+------------------------------------------------------------------------
+4. 동기화된 문서 목록
+------------------------------------------------------------------------
+- docs/app_map/backend_core.md
+- docs/app_map/backend_team.md
+- docs/app_map/flow.md
+- docs/app_map/frontend_core.md
+- docs/app_map/frontend_views.md
+- docs/app_map/frontend_team.md
+- docs/app_map/frontend_modals_viewers.md
+- docs/UI_SCENARIOS.md (S7-6, S7-7, S10-1, S10-2, S10-5)
+- docs/FLOW_DEVELOPMENT_MODE_SPEC.md
+- important/flow_guardrails.md
+- docs/REVIEW_SYSTEM_INVARIANTS.md
+- important/review_guardrails.md
+- docs/FAILURE_MODES_AND_RECOVERY.md
+- docs/TEST_COVERAGE_MATRIX.md
+========================================================================
+
+------------------------------------------------------------------------
+5. 최종 점검(Final Check) 후속 8건 수정 & 재검증 결과 (ALL PASS)
+------------------------------------------------------------------------
+반영 항목 (8/8 완료):
+  1. [중] sparse_checkout.rs + repoless_worktree.rs -> Win32 Job Object 프로세스 트리 정리 통합
+         (process_tree::run_command_with_stdin_and_tree_timeout 신설 + UT 추가)
+  2. [중] FlowPrReviewPanel + useFlowPaneActions + FlowLeftPaneShell
+         -> 전송 성공(boolean) 확인 후에만 04-pr-log.md / fix_dispatched 기록 및 extraNote 초기화
+  3. [중] FlowPrReviewPanel Ctrl+Enter 2건 보완 (추가 메모 input Ctrl+Enter 제출, rereqOpen 중 no-op 방지)
+         + 하단 재리뷰 토글 버튼 disabled={anyBusy} 통일
+  4. [하] FlowPrReviewPanel extraNoteRef 도입 (메모 타이핑 중 useCallback/useEffect 재실행 0회)
+  5. [하] FlowCodeReviewWorkspace eventsDesc useMemo 메모이제이션
+  6. [하] repoless_worktree.rs HDD 감지 시 checkout.workers=1 자동 적용
+  7. [하] useFlowPaneActions.ts 미사용 dead code handleDispatchPrFixPrompt 제거 (858 -> 847줄)
+  8. [하] GeneralSettingsTab.tsx 안내 문구 정돈 + important/performance_guidelines.md & docs/app_map/backend_core.md 동기화
+
+재검증 스위트 (순차 실행, Exit Code 0, 총 소요 1m54s):
+  - cargo test --manifest-path src-tauri/Cargo.toml : PASS (445 passed; 0 failed)
+  - npm run check:flow                              : PASS (FE 12 files / 71 passed + Rust 41 passed)
+  - npm run check:review                            : PASS (FE 18 files / 108 passed + Rust 179 passed)
+  - npm run check:perf                              : PASS (6 files / 50 passed)
+  - npm run check:map                               : PASS (551 mapped entries)
+  - npm run test                                    : PASS (111 files / 612 passed)
+  - npm run build                                   : PASS (18.23s)
+  - 900줄 상한: 전 파일 <= 880줄 | Zero-Blur: 0건
+========================================================================

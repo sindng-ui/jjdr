@@ -166,6 +166,26 @@ pub fn build_dispatch_instruction_for_prompt_kind(
         FlowPromptKind::PrCreate => {
             build_short_dispatch_instruction_with_doc("pr_create", skill, mode, None)
         }
+        FlowPromptKind::CodeReviewFix => {
+            let clean_skill = skill
+                .map(sanitize_dispatch_skill_token)
+                .filter(|s| !s.is_empty());
+            match (clean_skill, mode) {
+                (Some(sk), FlowSkillChainMode::DirectSlash) => format!(
+                    "{} NEW TASK (code_review_fix #rev{}): Re-read .jjdr-flow/prompt-latest.md now and address the PR review comments.",
+                    format_direct_slash_token(&sk),
+                    next_rev
+                ),
+                (Some(sk), FlowSkillChainMode::Prompt) => format!(
+                    "NEW TASK (code_review_fix #rev{}): Use skill {} - re-read .jjdr-flow/prompt-latest.md now and address the PR review comments.",
+                    next_rev, sk
+                ),
+                (None, _) => format!(
+                    "NEW TASK (code_review_fix #rev{}): Re-read .jjdr-flow/prompt-latest.md now (do NOT skip as duplicate) and address the PR review comments.",
+                    next_rev
+                ),
+            }
+        }
         FlowPromptKind::PrSummary => {
             build_short_dispatch_instruction_with_doc("cleanup_summary", skill, mode, clean_doc)
         }

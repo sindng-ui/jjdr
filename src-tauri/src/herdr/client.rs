@@ -494,6 +494,16 @@ impl HerdrClient {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, HerdrError> {
+        self.call_with_timeout(method, params, Duration::from_secs(20))
+            .await
+    }
+
+    pub async fn call_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, HerdrError> {
         let active = self
             .conn
             .read()
@@ -520,7 +530,7 @@ impl HerdrClient {
             return Err(HerdrError::NotConnected);
         }
 
-        match tokio::time::timeout(Duration::from_secs(20), resp_rx).await {
+        match tokio::time::timeout(timeout, resp_rx).await {
             Ok(Ok(res)) => {
                 guard.disarm();
                 res

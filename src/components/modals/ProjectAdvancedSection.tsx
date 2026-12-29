@@ -1,6 +1,7 @@
 import React from "react";
-import { Check, ChevronDown, ChevronRight, Settings2 } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Settings2 } from "lucide-react";
 import type { WorktreeRootMode } from "../../types/worktreeStorage";
+import { detectPossiblyMisconfiguredCodeReviewSkill } from "../../utils/flowCodeReviewLoop";
 import { ProjectWorktreeRootField } from "./ProjectWorktreeRootField";
 
 interface ProjectAdvancedSectionProps {
@@ -28,6 +29,8 @@ interface ProjectAdvancedSectionProps {
   onChangeFlowPlanSkill: (val: string) => void;
   flowReviewSkill: string;
   onChangeFlowReviewSkill: (val: string) => void;
+  flowCodeReviewFixSkill: string;
+  onChangeFlowCodeReviewFixSkill: (val: string) => void;
   flowPipelineSummary?: string;
   onOpenFlowPipelineConfig?: () => void;
 }
@@ -58,9 +61,14 @@ export const ProjectAdvancedSection = React.memo(
     onChangeFlowPlanSkill,
     flowReviewSkill,
     onChangeFlowReviewSkill,
+    flowCodeReviewFixSkill,
+    onChangeFlowCodeReviewFixSkill,
     flowPipelineSummary,
     onOpenFlowPipelineConfig,
   }: ProjectAdvancedSectionProps) {
+    const codeReviewSkillWarn = detectPossiblyMisconfiguredCodeReviewSkill(
+      flowCodeReviewFixSkill
+    );
     return (
       <div
         className="pt-3"
@@ -318,10 +326,38 @@ export const ProjectAdvancedSection = React.memo(
                   type="text"
                   value={flowReviewSkill}
                   onChange={(e) => onChangeFlowReviewSkill(e.target.value)}
-                  placeholder="예: /final-check, 회사 리뷰 스킬명"
+                  placeholder="예: /final-check, 자체 점검 스킬명"
                   className="jjdr-input w-full px-3.5 py-2 rounded-full font-mono-code text-[11px]"
                 />
               </div>
+            </div>
+            <div>
+              <label
+                className="block mb-1"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Code Review 지적사항 수정 스킬 (선택 · 내 PR 리뷰 반영 시 실행)
+              </label>
+              <input
+                type="text"
+                value={flowCodeReviewFixSkill}
+                onChange={(e) => onChangeFlowCodeReviewFixSkill(e.target.value)}
+                placeholder="예: /pr-fix · 내 PR에 달린 리뷰 코멘트 수정 시 실행"
+                className="jjdr-input w-full px-3.5 py-2 rounded-full font-mono-code text-[11px]"
+              />
+              {codeReviewSkillWarn && (
+                <div
+                  className="mt-1.5 px-2.5 py-1.5 rounded-xl flex items-start gap-1.5 text-[10.5px] leading-snug"
+                  style={{
+                    background: "var(--warn-soft)",
+                    border: "1px solid var(--warn-border)",
+                    color: "var(--warn-fg)",
+                  }}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{codeReviewSkillWarn}</span>
+                </div>
+              )}
             </div>
             <p
               className="-mt-1.5 text-[10.5px]"

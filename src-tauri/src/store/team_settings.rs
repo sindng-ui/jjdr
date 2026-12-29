@@ -87,6 +87,94 @@ impl ReviewModelTierConfig {
     }
 }
 
+/// Returns true when a configured agent string refers to the `codex` CLI binary.
+pub fn is_codex_agent_bin(raw: &str) -> bool {
+    let first = raw.trim().split_whitespace().next().unwrap_or("");
+    let name = first
+        .replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .unwrap_or(first)
+        .to_ascii_lowercase();
+    let stripped = name
+        .trim_end_matches(".exe")
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".bat");
+    stripped == "codex"
+}
+
+/// Sanitize Codex CLI option entries by replacing any `--dangerously-*` token with
+/// `--approve-for-me` (deduplicated) while preserving `--no-daemon`.
+/// When `strict_codex` is false (e.g. inherited project agent `""`), only the Codex-specific
+/// `--dangerously-bypass-approvals-and-sandbox` token is rewritten so Claude/Agy
+/// `--dangerously-skip-permissions` is never touched.
+pub fn sanitize_codex_cli_option_tokens(
+    options: Vec<String>,
+    strict_codex: bool,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(options.len() + 1);
+    let mut seen_approve = false;
+    let mut seen_no_daemon = false;
+
+    for entry in options {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut rebuilt: Vec<String> = Vec::new();
+        for tok in trimmed.split_whitespace() {
+            let low = tok.to_ascii_lowercase();
+            let should_replace = if strict_codex {
+                low.starts_with("--dangerously-")
+            } else {
+                low == "--dangerously-bypass-approvals-and-sandbox"
+            };
+            if should_replace {
+                if !seen_approve {
+                    rebuilt.push("--approve-for-me".to_string());
+                    seen_approve = true;
+                }
+                continue;
+            }
+            if low == "--approve-for-me" {
+                if seen_approve {
+                    continue;
+                }
+                seen_approve = true;
+            } else if low == "--no-daemon" {
+                if seen_no_daemon {
+                    continue;
+                }
+                seen_no_daemon = true;
+            }
+            rebuilt.push(tok.to_string());
+        }
+        if !rebuilt.is_empty() {
+            out.push(rebuilt.join(" "));
+        }
+    }
+
+    if strict_codex && !seen_no_daemon {
+        out.insert(0, "--no-daemon".to_string());
+    }
+    out
+}
+
+/// Normalize a single 3-tier model config in-place (enforcing Codex `--approve-for-me` + `--no-daemon`).
+pub fn sanitize_tier_config(cfg: &mut ReviewModelTierConfig) {
+    let is_codex = is_codex_agent_bin(&cfg.agent);
+    let is_inherited = cfg.agent.trim().is_empty();
+    if let Some(opts) = cfg.cli_options.take() {
+        if is_codex {
+            cfg.cli_options = Some(sanitize_codex_cli_option_tokens(opts, true));
+        } else if is_inherited {
+            cfg.cli_options = Some(sanitize_codex_cli_option_tokens(opts, false));
+        } else {
+            cfg.cli_options = Some(opts);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(from = "TeamOrchestrationSettingsRaw")]
 pub struct TeamOrchestrationSettings {
@@ -291,7 +379,7 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
             }
         });
 
-        Self {
+        let mut settings = Self {
             enabled: raw.enabled,
             github_host_override: raw.github_host_override,
             github_id_override: raw.github_id_override,
@@ -326,7 +414,9 @@ impl From<TeamOrchestrationSettingsRaw> for TeamOrchestrationSettings {
                 crate::git::sparse_checkout::normalize_sparse_exclude_list(
                     &raw.worktree_sparse_exclude_paths,
                 ),
-        }
+        };
+        settings.sanitize_all_model_tiers();
+        settings
     }
 }
 
@@ -431,6 +521,13 @@ impl TeamOrchestrationSettings {
         self.per_project_max_workers = self
             .per_project_max_workers
             .clamp(1, MAX_PER_PROJECT_AUTO_REVIEW_WORKERS);
+    }
+
+    /// Enforce Codex `--approve-for-me` + `--no-daemon` across all 3 review model tiers.
+    pub fn sanitize_all_model_tiers(&mut self) {
+        sanitize_tier_config(&mut self.model_tier_high);
+        sanitize_tier_config(&mut self.model_tier_medium);
+        sanitize_tier_config(&mut self.model_tier_low);
     }
 
     pub fn tier_config(&self, tier: ReviewModelTier) -> &ReviewModelTierConfig {
@@ -694,5 +791,45 @@ mod tests {
         from_out_to_recv.track_outgoing_prs = false;
         apply_receiving_cutoff_transition(&outgoing_only, &mut from_out_to_recv, 12_000);
         assert_eq!(from_out_to_recv.enabled_since_ms, Some(12_000));
+    }
+
+    #[test]
+    fn migrates_codex_dangerously_flags_across_all_three_tiers_without_touching_claude() {
+        let json = r#"{
+            "enabled": true,
+            "model_tier_high": {
+                "agent": "codex",
+                "model": "gpt-5.4",
+                "cli_options": ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox"]
+            },
+            "model_tier_medium": {
+                "agent": "codex.cmd",
+                "model": "gpt-5.3-codex",
+                "cli_options": ["--dangerously-auto-approve", "--verbose"]
+            },
+            "model_tier_low": {
+                "agent": "claude",
+                "model": "claude-haiku-4-5",
+                "cli_options": ["--dangerously-skip-permissions"]
+            }
+        }"#;
+        let parsed: TeamOrchestrationSettings =
+            serde_json::from_str(json).expect("parse 3-tier codex migration");
+        assert_eq!(
+            parsed.model_tier_high.cli_options,
+            Some(vec!["--no-daemon".into(), "--approve-for-me".into()])
+        );
+        assert_eq!(
+            parsed.model_tier_medium.cli_options,
+            Some(vec![
+                "--no-daemon".into(),
+                "--approve-for-me".into(),
+                "--verbose".into()
+            ])
+        );
+        assert_eq!(
+            parsed.model_tier_low.cli_options,
+            Some(vec!["--dangerously-skip-permissions".into()])
+        );
     }
 }

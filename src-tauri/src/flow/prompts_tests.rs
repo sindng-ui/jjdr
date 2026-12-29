@@ -30,7 +30,8 @@ fn ci_only_policy_injects_no_local_build_guardrail_and_hides_verify_cmd() {
 }
 
 #[test]
-fn local_policy_includes_verify_command_and_draft_pr_flag() {
+fn local_policy_includes_verify_command_and_pr_create_forbids_draft_flag() {
+    let mut stage_skills = std::collections::HashMap::new();
     let ctx = PromptContext {
         goal: "Add search".into(),
         branch: "feat/search".into(),
@@ -50,7 +51,20 @@ fn local_policy_includes_verify_command_and_draft_pr_flag() {
     assert!(!build_p.contains("Do NOT run full local build"));
 
     let pr_p = build_stage_prompt(FlowPromptKind::PrCreate, &ctx);
-    assert!(pr_p.contains("--draft"));
+    assert!(pr_p.contains("Ready for Review"));
+    assert!(pr_p.contains("Do NOT pass `--draft` or `-d`"));
+    assert!(!pr_p.contains("--base main --draft"));
+
+    // Skill-configured PR create path must also forbid `--draft`
+    stage_skills.insert("pr".into(), "/company-pr".into());
+    let skill_ctx = PromptContext {
+        stage_skills,
+        ..ctx
+    };
+    let skill_pr_p = build_stage_prompt(FlowPromptKind::PrCreate, &skill_ctx);
+    assert!(skill_pr_p.contains("`/company-pr`"));
+    assert!(skill_pr_p.contains("Ready for Review"));
+    assert!(skill_pr_p.contains("do NOT pass `--draft` or `-d`"));
 }
 
 #[test]
@@ -331,4 +345,71 @@ fn all_dispatch_instructions_are_pure_ascii_and_free_of_em_dash() {
     }
     assert!(cases[0].contains("Use skill /pr-fix - read .jjdr-flow/prompt-latest.md"));
     assert!(cases[0].len() < 110, "expected concise 1-line dispatch, got {} chars", cases[0].len());
+}
+
+#[test]
+fn code_review_fix_prompt_and_dispatch_honor_skill_ci_policy_and_multi_round_revs() {
+    let mut stage_skills = std::collections::HashMap::new();
+    stage_skills.insert("code_review".into(), "/pr-fix".into());
+    let ctx = PromptContext {
+        goal: "Harden timeout".into(),
+        branch: "fix/timeout".into(),
+        default_branch: "main".into(),
+        build_policy: Some("ci_only".into()),
+        stage_skills,
+        skill_chain_mode: FlowSkillChainMode::DirectSlash,
+        pr_number: Some(42),
+        pr_url: Some("https://github.com/org/repo/pull/42".into()),
+        review_round: 2,
+        reviewers: vec!["alice".into(), "@bob".into()],
+        feedback: Some("Null check edge case only".into()),
+        ..Default::default()
+    };
+
+    let prompt = build_stage_prompt(FlowPromptKind::CodeReviewFix, &ctx);
+    assert!(prompt.contains("Round R2"));
+    assert!(prompt.contains("PR #42"));
+    assert!(prompt.contains("@alice, @bob"));
+    assert!(prompt.contains("`/pr-fix`"));
+    assert!(prompt.contains("Null check edge case only"));
+    assert!(prompt.contains("Do NOT run full local build commands"));
+    assert!(prompt.contains("do NOT merge the PR"));
+
+    let r1_slash = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::CodeReviewFix,
+        "code_review",
+        Some("/pr-fix"),
+        FlowSkillChainMode::DirectSlash,
+        None,
+        0,
+        false,
+    );
+    let r2_slash = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::CodeReviewFix,
+        "code_review",
+        Some("/pr-fix"),
+        FlowSkillChainMode::DirectSlash,
+        None,
+        1,
+        true,
+    );
+    let r2_prompt = build_dispatch_instruction_for_prompt_kind(
+        FlowPromptKind::CodeReviewFix,
+        "code_review",
+        Some("pr-fix"),
+        FlowSkillChainMode::Prompt,
+        None,
+        1,
+        false,
+    );
+    assert_ne!(r1_slash, r2_slash);
+    assert!(r1_slash.starts_with("/pr-fix NEW TASK (code_review_fix #rev1):"));
+    assert!(r2_slash.starts_with("/pr-fix NEW TASK (code_review_fix #rev2):"));
+    assert!(r2_prompt.contains("Use skill pr-fix"));
+    for instr in [&r1_slash, &r2_slash, &r2_prompt] {
+        assert!(instr.is_ascii());
+        assert!(!instr.contains('`'));
+        assert!(!instr.contains('—'));
+        assert!(instr.contains(".jjdr-flow/prompt-latest.md"));
+    }
 }

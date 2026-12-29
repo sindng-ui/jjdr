@@ -30,7 +30,6 @@ export interface FlowPrimaryActionSpec {
   promptKind?: FlowPromptKind;
   markCurrent?: FlowStageStatus;
   supportsSessionPicker: boolean;
-  supportsDraftToggle?: boolean;
   playStampSfx?: boolean;
 }
 
@@ -115,7 +114,6 @@ function buildGenericGateActions(
             promptKind: "pr_create",
             markCurrent: "done",
             supportsSessionPicker: false,
-            supportsDraftToggle: true,
             playStampSfx: true,
           }
         : {
@@ -134,7 +132,7 @@ function buildGenericGateActions(
     secondaryPrDraft: nextIsPr
       ? {
           id: "prepare_pr_draft",
-          label: "PR 초안 먼저 작성",
+          label: "PR 본문 미리 작성",
           targetStage: "pr",
           promptKind: "pr_draft",
           markCurrent: "done",
@@ -240,7 +238,6 @@ export function resolveFlowGateActions(
               promptKind: nextActiveDesc.capabilities.enterPromptKind ?? "pr_create",
               markCurrent: "done",
               supportsSessionPicker: true,
-              supportsDraftToggle: true,
               playStampSfx: true,
             }
           : {
@@ -258,7 +255,7 @@ export function resolveFlowGateActions(
         secondaryPrDraft: promoteHotfixPr
           ? {
               id: "prepare_pr_draft",
-              label: "PR 초안 먼저 작성 (03-pr-draft.md)",
+              label: "PR 본문 미리 작성 (03-pr-draft.md)",
               targetStage: "pr",
               promptKind: "pr_draft",
               markCurrent: "done",
@@ -311,12 +308,11 @@ export function resolveFlowGateActions(
         promptKind: "pr_create",
         markCurrent: "done",
         supportsSessionPicker: false,
-        supportsDraftToggle: true,
         playStampSfx: true,
       };
       const draftPrAction: FlowPrimaryActionSpec = {
         id: "prepare_pr_draft",
-        label: "PR 초안 먼저 작성",
+        label: "PR 본문 미리 작성",
         targetStage: nextActive,
         promptKind: "pr_draft",
         markCurrent: "done",
@@ -411,14 +407,13 @@ export function resolveFlowGateActions(
           label: "PR 생성 (gh pr create)",
           promptKind: "pr_create",
           supportsSessionPicker: false,
-          supportsDraftToggle: true,
           playStampSfx: true,
         },
         secondaryPrDraft: opts.prDraftExists
           ? null
           : {
               id: "prepare_pr_draft",
-              label: "PR 초안 먼저 작성 (03-pr-draft.md)",
+              label: "PR 본문 미리 작성 (03-pr-draft.md)",
               promptKind: "pr_draft",
               supportsSessionPicker: false,
             },

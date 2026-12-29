@@ -61,20 +61,17 @@ pub fn build_git_command(cwd: &Path) -> Command {
     cmd
 }
 
+use super::process_tree::{run_command_with_tree_timeout, summarize_git_subcommand};
+
 pub async fn run_git_with_timeout(
     cwd: &Path,
     args: &[&str],
     timeout: std::time::Duration,
 ) -> Result<String, String> {
     let mut cmd = build_git_command(cwd);
-    cmd.args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(timeout, cmd.output())
-        .await
-        .map_err(|_| format!("git command timed out ({}s)", timeout.as_secs()))?
-        .map_err(|e| format!("Failed to spawn git: {}", e))?;
+    cmd.args(args);
+    let label = summarize_git_subcommand(args);
+    let output = run_command_with_tree_timeout(&mut cmd, timeout, &label).await?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -84,11 +81,41 @@ pub async fn run_git_with_timeout(
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
+/// Run a boolean probe git command (such as `git show-ref --verify --quiet`), distinguishing:
+/// - `Ok(true)`: exit code 0 (ref exists)
+/// - `Ok(false)`: exit code 1 (ref does not exist)
+/// - `Err(msg)`: timeout, spawn failure, or unexpected exit code (>= 2)
+pub async fn run_git_status_with_timeout(
+    cwd: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<bool, String> {
+    let mut cmd = build_git_command(cwd);
+    cmd.args(args);
+    let label = summarize_git_subcommand(args);
+    let output = run_command_with_tree_timeout(&mut cmd, timeout, &label).await?;
+
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        other => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            if detail.is_empty() {
+                Err(format!("{} exited with unexpected status {:?}", label, other))
+            } else {
+                Err(detail)
+            }
+        }
+    }
+}
+
 pub async fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     run_git_with_timeout(cwd, args, std::time::Duration::from_secs(20)).await
 }
 
-/// Run `git` under the shared global `git_inspect_semaphore()` (`Semaphore(4)`) with timeout + kill_on_drop.
+/// Run `git` under the shared global `git_inspect_semaphore()` (`Semaphore(4)`) with timeout + process-tree cleanup.
 pub async fn run_git_with_semaphore(
     cwd: &Path,
     args: &[&str],
@@ -99,22 +126,7 @@ pub async fn run_git_with_semaphore(
         .acquire_owned()
         .await
         .map_err(|_| "git semaphore closed".to_string())?;
-    let mut cmd = build_git_command(cwd);
-    cmd.args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(timeout, cmd.output())
-        .await
-        .map_err(|_| "git command timed out".to_string())?
-        .map_err(|e| format!("Failed to spawn git: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        return Err(if !stderr.is_empty() { stderr } else { stdout });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    run_git_with_timeout(cwd, args, timeout).await
 }
 
 /// Normalize path separators for consistent Windows/Unix comparison.

@@ -106,10 +106,11 @@ pub fn should_try_sha_fallback(fetch_err: &str) -> bool {
     !is_transport_or_lock
 }
 
-/// Per-repository mutex serializing concurrent `git fetch` + `git worktree add` operations
-/// so parallel PR reviews in the same repo never race on `.git/FETCH_HEAD` or `.git/index.lock`.
+/// Shared per-repository mutex serializing concurrent `git fetch` + `git worktree add` operations
+/// across both user worktree creation and automated PR reviews so parallel tasks in the same repo
+/// never race on `.git/FETCH_HEAD`, `.git/index.lock`, or `.git/worktrees/`.
 /// Automatically prunes idle locks (`strong_count == 1`) to keep memory strictly bounded.
-async fn repo_fetch_lock(repo_path: &Path) -> Arc<Mutex<()>> {
+pub(crate) async fn repo_git_mutation_lock(repo_path: &Path) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = normalize_path(&repo_path.to_string_lossy());
@@ -122,6 +123,10 @@ async fn repo_fetch_lock(repo_path: &Path) -> Arc<Mutex<()>> {
             .entry(key)
             .or_insert_with(|| Arc::new(Mutex::new(()))),
     )
+}
+
+async fn repo_fetch_lock(repo_path: &Path) -> Arc<Mutex<()>> {
+    repo_git_mutation_lock(repo_path).await
 }
 
 /// Build a collision-free sibling directory path for an ephemeral auto-review worktree:
@@ -325,6 +330,8 @@ pub async fn create_detached_pr_worktree_with_sparse_and_root(
     }
     let target_str = target_dir.to_string_lossy().to_string();
     let cross_drive = super::storage_probe::is_cross_drive(&root, &target_dir);
+    let target_is_hdd = super::storage_probe::is_path_on_hdd_async(target_dir.clone()).await
+        || super::storage_probe::is_path_on_hdd_async(root.clone()).await;
 
     let sha = head_sha.trim();
     let sha_commit_spec = (!sha.is_empty()).then(|| format!("{}^{{commit}}", sha));
@@ -405,7 +412,14 @@ pub async fn create_detached_pr_worktree_with_sparse_and_root(
 
     let mut applied_excluded: Vec<String> = Vec::new();
     let checkout_res: Result<(), String> = if excluded_dirs.is_empty() {
-        let base_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        let mut base_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        if target_is_hdd {
+            for arg in base_args.iter_mut() {
+                if *arg == "checkout.workers=0" {
+                    *arg = "checkout.workers=1";
+                }
+            }
+        }
         let mut add_args: Vec<&str> = Vec::with_capacity(base_args.len() + 2);
         if cross_drive {
             add_args.push("-c");
@@ -433,7 +447,14 @@ pub async fn create_detached_pr_worktree_with_sparse_and_root(
                 {
                     applied_excluded = excluded_dirs;
                 }
-                let co_args = build_fast_checkout_args(checkout_ref);
+                let mut co_args = build_fast_checkout_args(checkout_ref);
+                if target_is_hdd {
+                    for arg in co_args.iter_mut() {
+                        if *arg == "checkout.workers=0" {
+                            *arg = "checkout.workers=1";
+                        }
+                    }
+                }
                 run_git_with_timeout(&target_dir, &co_args, PR_WORKTREE_ADD_TIMEOUT)
                     .await
                     .map(|_| ())

@@ -161,7 +161,12 @@ export const ReviewOnlyModelsTab = React.memo(function ReviewOnlyModelsTab({
                 </span>
                 <select
                   value={cfg.agent}
-                  onChange={(e) => updateTier(field, { agent: e.target.value })}
+                  onChange={(e) =>
+                    updateTier(field, {
+                      agent: e.target.value,
+                      cli_options: null,
+                    })
+                  }
                   className="jjdr-input w-full px-2.5 py-1.5 rounded-xl text-[11.5px]"
                 >
                   {AGENT_CHOICES.map((opt) => (

@@ -605,8 +605,8 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
           style={{ color: "var(--text-muted)" }}
         >
           Codex CLI 실행 시 적용할 자율 승인 플래그를 선택합니다. 회사 조직 정책이
-          danger-full-access를 차단해 파일 수정마다 Yes/No를 묻는다면 워크스페이스 쓰기
-          모드로 전환하세요. (변경 후 하단 Save Settings를 눌러 저장하세요)
+          기본 자동 승인(--approve-for-me)을 제한해 파일 수정마다 Yes/No를 묻는다면
+          워크스페이스 쓰기 모드로 전환하세요. (변경 후 하단 Save Settings를 눌러 저장하세요)
         </p>
         <div
           role="radiogroup"
@@ -617,8 +617,8 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
             [
               {
                 id: "bypass" as CodexYoloMode,
-                title: "완전 우회 (Bypass · 기본값)",
-                desc: "--dangerously-bypass-approvals-and-sandbox를 사용합니다. 개인·일반 환경에서 모든 승인 및 샌드박스를 우회합니다.",
+                title: "자동 승인 (Approve-for-me · 기본값)",
+                desc: "--no-daemon --approve-for-me를 사용합니다. Codex CLI 세션에서 승인 프롬프트를 자동 승인합니다.",
               },
               {
                 id: "workspace_write" as CodexYoloMode,

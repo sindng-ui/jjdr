@@ -172,12 +172,12 @@ pub async fn attach_worktree_branch(
                 trimmed
             ));
         }
-        run_git_with_semaphore(&wt, &["checkout", "-b", trimmed], Duration::from_secs(20)).await?;
+        run_git_with_semaphore(&wt, &["checkout", "-b", trimmed], Duration::from_secs(120)).await?;
     } else {
         if !exists {
             return Err(format!("Local branch '{}' does not exist.", trimmed));
         }
-        run_git_with_semaphore(&wt, &["checkout", trimmed], Duration::from_secs(20)).await?;
+        run_git_with_semaphore(&wt, &["checkout", trimmed], Duration::from_secs(120)).await?;
     }
 
     Ok(trimmed.to_string())

@@ -30,8 +30,9 @@ async fn semaphore_for_path(path: &Path, hdd_low_io_mode: bool) -> Arc<Semaphore
 
 pub use super::inspect::{
     detect_current_branch, detect_default_branch, get_worktree_diff, inspect_git_repo,
-    inspect_worktree_changes, list_local_branches, normalize_path, run_git, run_git_with_timeout,
-    validate_git_repo, DiffDetail, RepoInspectInfo, WorktreeInfo,
+    inspect_worktree_changes, list_local_branches, normalize_path, run_git,
+    run_git_status_with_timeout, run_git_with_timeout, validate_git_repo, DiffDetail,
+    RepoInspectInfo, WorktreeInfo,
 };
 pub use super::pr_worktree::{
     build_auto_review_worktree_dir, create_detached_pr_worktree, ensure_pr_base_ref_best_effort,
@@ -42,8 +43,34 @@ pub use super::worktree_recovery::{
 };
 
 /// Dedicated timeout for user `git worktree add` on large corporate monorepos so Windows
-/// Defender scanning never aborts checkout midway and leaves `locked initializing` ghosts.
+/// Defender scanning or HDD I/O never aborts checkout midway and leaves `locked initializing` ghosts.
 pub const USER_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Dedicated timeout for auxiliary git steps during worktree creation (`show-ref`, `rev-parse`,
+/// rollback `unlock`/`prune`) so slow HDD/Defender environments never hit the 20s polling limit.
+pub const WORKTREE_AUX_GIT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Build `-c ...` prefix arguments for user `git worktree add`.
+/// Uses `checkout.workers=1` on spinning HDDs to prevent seek-head thrashing, and `checkout.workers=0`
+/// (auto parallel workers) on SSD / Dev Drive volumes.
+pub fn build_user_worktree_add_prefix_args(cross_drive: bool, is_hdd: bool) -> Vec<&'static str> {
+    let mut args = vec![
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=0",
+        "-c",
+        if is_hdd {
+            "checkout.workers=1"
+        } else {
+            "checkout.workers=0"
+        },
+    ];
+    if cross_drive {
+        args.push("-c");
+        args.push("worktree.useRelativePaths=false");
+    }
+    args
+}
 
 /// Parse `git worktree list --porcelain` output into raw worktree entries,
 /// skipping `prunable` ghost entries and optionally skipping transient `locked initializing`
@@ -284,11 +311,36 @@ pub async fn create_worktree_with_root(
     custom_dir: Option<&str>,
     worktree_root_override: Option<&Path>,
 ) -> Result<String, String> {
+    create_worktree_with_options(
+        repo_path,
+        branch_name,
+        base_branch,
+        custom_dir,
+        worktree_root_override,
+        true,
+    )
+    .await
+}
+
+pub async fn create_worktree_with_options(
+    repo_path: &str,
+    branch_name: &str,
+    base_branch: Option<&str>,
+    custom_dir: Option<&str>,
+    worktree_root_override: Option<&Path>,
+    hdd_low_io_mode: bool,
+) -> Result<String, String> {
     let root = PathBuf::from(repo_path);
     let sanitized_branch = branch_name.trim();
     if sanitized_branch.is_empty() {
         return Err("Branch name cannot be empty".into());
     }
+
+    // Serialize per-repository git mutations with automated PR reviews so concurrent checkouts
+    // never race on `.git/index.lock` or `.git/worktrees/`. Note: `remove_worktree` does NOT
+    // acquire this lock so error-path rollback cannot deadlock.
+    let repo_lock = super::pr_worktree::repo_git_mutation_lock(&root).await;
+    let _repo_guard = repo_lock.lock().await;
 
     let target_dir = if let Some(dir) = custom_dir.filter(|s| !s.trim().is_empty()) {
         PathBuf::from(dir)
@@ -311,24 +363,19 @@ pub async fn create_worktree_with_root(
     let target_str = target_dir.to_string_lossy().to_string();
     let existed_before = tokio::fs::try_exists(&target_dir).await.unwrap_or(false);
     let cross_drive = super::storage_probe::is_cross_drive(&root, &target_dir);
+    let is_hdd = hdd_low_io_mode
+        && (super::storage_probe::is_path_on_hdd_async(target_dir.clone()).await
+            || super::storage_probe::is_path_on_hdd_async(root.clone()).await);
 
     let branch_ref = format!("refs/heads/{}", sanitized_branch);
-    let exists = run_git(&root, &["show-ref", "--verify", "--quiet", &branch_ref])
-        .await
-        .is_ok();
+    let exists = run_git_status_with_timeout(
+        &root,
+        &["show-ref", "--verify", "--quiet", &branch_ref],
+        WORKTREE_AUX_GIT_TIMEOUT,
+    )
+    .await?;
 
-    let mut args: Vec<&str> = vec![
-        "-c",
-        "gc.auto=0",
-        "-c",
-        "maintenance.auto=0",
-        "-c",
-        "checkout.workers=0",
-    ];
-    if cross_drive {
-        args.push("-c");
-        args.push("worktree.useRelativePaths=false");
-    }
+    let mut args: Vec<&str> = build_user_worktree_add_prefix_args(cross_drive, is_hdd);
 
     let base_owned;
     let add_res = if exists {
@@ -337,7 +384,16 @@ pub async fn create_worktree_with_root(
     } else {
         base_owned = match base_branch.filter(|b| !b.trim().is_empty()) {
             Some(b) => b.to_string(),
-            None => detect_current_branch(&root).await,
+            None => run_git_with_timeout(
+                &root,
+                &["rev-parse", "--abbrev-ref", "HEAD"],
+                WORKTREE_AUX_GIT_TIMEOUT,
+            )
+            .await
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "HEAD".to_string()),
         };
         args.extend(["worktree", "add", "-b", sanitized_branch, &target_str, &base_owned]);
         run_git_with_timeout(&root, &args, USER_WORKTREE_ADD_TIMEOUT).await
@@ -345,9 +401,19 @@ pub async fn create_worktree_with_root(
 
     if let Err(err) = add_res {
         if !existed_before {
-            let _ = run_git(&root, &["worktree", "unlock", &target_str]).await;
+            let _ = run_git_with_timeout(
+                &root,
+                &["worktree", "unlock", &target_str],
+                WORKTREE_AUX_GIT_TIMEOUT,
+            )
+            .await;
             let _ = remove_worktree(&root.to_string_lossy(), &target_str, None, true, false).await;
-            let _ = run_git(&root, &["worktree", "prune"]).await;
+            let _ = run_git_with_timeout(
+                &root,
+                &["worktree", "prune"],
+                WORKTREE_AUX_GIT_TIMEOUT,
+            )
+            .await;
         }
         return Err(err);
     }
@@ -732,6 +798,19 @@ locked user hold
             normalize_windows_rd_path(Path::new("K:/repo\\.app-rev-pr42.jjdr-trash-1")),
             "K:\\repo\\.app-rev-pr42.jjdr-trash-1"
         );
+    }
+
+    #[test]
+    fn builds_user_worktree_add_prefix_args_for_ssd_hdd_and_cross_drive() {
+        let ssd = build_user_worktree_add_prefix_args(false, false);
+        assert!(ssd.contains(&"checkout.workers=0"));
+        assert!(!ssd.contains(&"worktree.useRelativePaths=false"));
+
+        let hdd = build_user_worktree_add_prefix_args(true, true);
+        assert!(hdd.contains(&"checkout.workers=1"));
+        assert!(hdd.contains(&"worktree.useRelativePaths=false"));
+        assert_eq!(USER_WORKTREE_ADD_TIMEOUT, Duration::from_secs(120));
+        assert_eq!(WORKTREE_AUX_GIT_TIMEOUT, Duration::from_secs(120));
     }
 
     #[tokio::test]

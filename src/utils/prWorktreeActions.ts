@@ -12,6 +12,7 @@ import { cardKeyForSession, isPlainShellSession } from "./worktreeSessions";
 import { normalizePath } from "../workers/dashboardLogic";
 import { DEFAULT_REVIEW_COMMENT_FIX_PROMPT } from "./teamSettings";
 import { normalizeRepoKey } from "./teamReviews";
+import { formatSkillDirectSlashToken } from "./flowPipelineConfig";
 
 export interface PrWorktreeMatch {
   projectId: string | null;
@@ -229,7 +230,7 @@ export function buildReviewFixQuickDispatchTarget(
   const repoName =
     project?.name ?? (input.repoUrl.split("/").pop() || input.repoUrl);
 
-  const prompt = buildReviewCommentFixPrompt(
+  const basePrompt = buildReviewCommentFixPrompt(
     input.prNumber,
     input.prUrl,
     promptReviewerIds.length > 0 ? promptReviewerIds : primaryId,
@@ -241,6 +242,12 @@ export function buildReviewFixQuickDispatchTarget(
       repoName,
     }
   );
+  const codeReviewFixSkill = project?.flow_stage_skills?.code_review?.trim() ?? "";
+  const prompt = codeReviewFixSkill
+    ? project?.flow_skill_chain_mode === "direct_slash"
+      ? `${formatSkillDirectSlashToken(codeReviewFixSkill)} ${basePrompt}`
+      : `Use project skill ${codeReviewFixSkill} while addressing the PR review comments below. ${basePrompt}`
+    : basePrompt;
 
   const sortedCandidates: ReviewFixRerequestCandidate[] = [...input.assignments]
     .sort((a, b) => {

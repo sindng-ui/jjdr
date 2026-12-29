@@ -71,6 +71,57 @@ export function createEmptyTierConfig(): ReviewModelTierConfig {
   return { agent: "", model: "" };
 }
 
+export function sanitizeCodexTierCliOptions(
+  agentRaw: string,
+  options: string[]
+): string[] {
+  const bin = normalizeAgentBinForCompare(agentRaw);
+  const isCodex = bin === "codex";
+  const isInherited = agentRaw.trim() === "";
+  if (!isCodex && !isInherited) {
+    return options;
+  }
+
+  const out: string[] = [];
+  let seenApprove = false;
+  let seenNoDaemon = false;
+
+  for (const entry of options) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const rebuilt: string[] = [];
+    for (const tok of trimmed.split(/\s+/)) {
+      const low = tok.toLowerCase();
+      const shouldReplace = isCodex
+        ? low.startsWith("--dangerously-")
+        : low === "--dangerously-bypass-approvals-and-sandbox";
+      if (shouldReplace) {
+        if (!seenApprove) {
+          rebuilt.push("--approve-for-me");
+          seenApprove = true;
+        }
+        continue;
+      }
+      if (low === "--approve-for-me") {
+        if (seenApprove) continue;
+        seenApprove = true;
+      } else if (low === "--no-daemon") {
+        if (seenNoDaemon) continue;
+        seenNoDaemon = true;
+      }
+      rebuilt.push(tok);
+    }
+    if (rebuilt.length > 0) {
+      out.push(rebuilt.join(" "));
+    }
+  }
+
+  if (isCodex && !seenNoDaemon) {
+    out.unshift("--no-daemon");
+  }
+  return out;
+}
+
 export function normalizeTierConfig(
   raw?: Partial<ReviewModelTierConfig> | null
 ): ReviewModelTierConfig {
@@ -79,9 +130,10 @@ export function normalizeTierConfig(
     model: typeof raw?.model === "string" ? raw.model : "",
   };
   if (Array.isArray(raw?.cli_options)) {
-    base.cli_options = raw.cli_options.filter(
+    const filtered = raw.cli_options.filter(
       (item): item is string => typeof item === "string"
     );
+    base.cli_options = sanitizeCodexTierCliOptions(base.agent, filtered);
   }
   return base;
 }
@@ -411,8 +463,7 @@ export function getDefaultAutoReviewCliOptions(agentRaw: string): string[] {
   const bin = normalizeAgentBinForCompare(agentRaw);
   if (bin === "gemini") return ["-y"];
   if (bin === "claude") return ["--permission-mode auto"];
-  if (bin === "codex")
-    return ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox"];
+  if (bin === "codex") return ["--no-daemon", "--approve-for-me"];
   if (bin === "agy") return ["--dangerously-skip-permissions", "-i"];
   return [];
 }
@@ -451,7 +502,7 @@ export function formatAutoReviewCommandPreview(
   const effectiveOptions =
     cliOptions === undefined || cliOptions === null
       ? getDefaultAutoReviewCliOptions(agent)
-      : cliOptions;
+      : sanitizeCodexTierCliOptions(agent, cliOptions);
   parts.push(...splitCliOptionTokens(effectiveOptions));
   parts.push('"Read .jjdr-review/prompt-<PR>.md ..."');
 

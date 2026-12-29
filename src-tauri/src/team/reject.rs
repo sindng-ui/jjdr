@@ -379,9 +379,9 @@ fn push_default_auto_review_flags(argv: &mut Vec<String>, base_bin: &str) {
         "codex" => {
             if !argv
                 .iter()
-                .any(|a| a == "--dangerously-bypass-approvals-and-sandbox" || a == "--yolo")
+                .any(|a| a == "--approve-for-me" || a == "--yolo")
             {
-                argv.push("--dangerously-bypass-approvals-and-sandbox".into());
+                argv.push("--approve-for-me".into());
             }
         }
         _ => {}
@@ -413,9 +413,38 @@ pub fn assemble_auto_review_argv(
         .map(|v| sanitize_review_argv_prompt(&v))
         .filter(|v| !v.is_empty());
 
+    let enforce_codex_flags = |args: &mut Vec<String>| {
+        if base_bin != "codex" {
+            return;
+        }
+        let mut seen_approve = false;
+        let mut out = Vec::with_capacity(args.len() + 1);
+        for (idx, tok) in args.drain(..).enumerate() {
+            if idx > 0 && tok.to_ascii_lowercase().starts_with("--dangerously-") {
+                if !seen_approve {
+                    out.push("--approve-for-me".into());
+                    seen_approve = true;
+                }
+                continue;
+            }
+            if idx > 0 && tok == "--approve-for-me" {
+                if seen_approve {
+                    continue;
+                }
+                seen_approve = true;
+            }
+            out.push(tok);
+        }
+        if !out.iter().any(|a| a == "--no-daemon") {
+            out.push("--no-daemon".into());
+        }
+        *args = out;
+    };
+
     match cli_options {
         None => {
             push_default_auto_review_flags(&mut argv, &base_bin);
+            enforce_codex_flags(&mut argv);
             if let Some(p) = clean_prompt {
                 if base_bin == "agy" && !argv.iter().any(|a| a == "-i" || a == "--prompt-interactive") {
                     argv.push("-i".into());
@@ -434,6 +463,7 @@ pub fn assemble_auto_review_argv(
                 argv.push("-i".into());
             }
             argv.extend(split_cli_option_tokens(opts));
+            enforce_codex_flags(&mut argv);
             if let Some(p) = clean_prompt {
                 argv.push(p);
             }
@@ -441,10 +471,7 @@ pub fn assemble_auto_review_argv(
         }
         Some(opts) => {
             argv.extend(split_cli_option_tokens(opts));
-            // Preserve critical safety flags even when user customizes cli_options
-            if base_bin == "codex" && !argv.iter().any(|a| a == "--no-daemon") {
-                argv.push("--no-daemon".into());
-            }
+            enforce_codex_flags(&mut argv);
             if let Some(p) = clean_prompt {
                 if base_bin == "agy"
                     && !argv.iter().any(|a| a == "-i" || a == "--prompt-interactive")
@@ -780,6 +807,17 @@ mod tests {
                 "--verbose",
                 "Read .jjdr-review/prompt-1.md",
             ]
+        );
+
+        // 4. Codex default and custom `--dangerously-*` both normalize to `--no-daemon --approve-for-me`
+        assert_eq!(
+            assemble_auto_review_argv("codex", "gpt-5.4", false, false, None, None),
+            vec!["codex", "--model", "gpt-5.4", "--no-daemon", "--approve-for-me"]
+        );
+        let legacy_codex = vec!["--dangerously-bypass-approvals-and-sandbox".to_string()];
+        assert_eq!(
+            assemble_auto_review_argv("codex", "", false, false, Some(&legacy_codex), None),
+            vec!["codex", "--approve-for-me", "--no-daemon"]
         );
     }
 

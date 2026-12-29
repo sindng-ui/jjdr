@@ -179,16 +179,8 @@ async fn run_git_with_ephemeral_auth(
         cmd.env("GIT_CONFIG_VALUE_1", format!("Authorization: Basic {}", basic));
     }
 
-    let output = tokio::time::timeout(timeout, cmd.output())
-        .await
-        .map_err(|_| {
-            format!(
-                "git command timed out ({}s): git {}",
-                timeout.as_secs(),
-                args.join(" ")
-            )
-        })?
-        .map_err(|e| format!("Failed to spawn git: {}", e))?;
+    let label = super::process_tree::summarize_git_subcommand(args);
+    let output = super::process_tree::run_command_with_tree_timeout(&mut cmd, timeout, &label).await?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -392,10 +384,19 @@ pub async fn create_repoless_pr_workspace_with_sparse(
     }
 
     let checkout_ref = if sha_present_locally { sha } else { "FETCH_HEAD" };
+    let target_is_hdd = super::storage_probe::is_path_on_hdd_async(target_dir.clone()).await
+        || super::storage_probe::is_path_on_hdd_async(bare_dir.clone()).await;
     let manual_excludes = normalize_sparse_exclude_list(&sparse_opts.manual_exclude_paths);
     let mut applied_excluded: Vec<String> = Vec::new();
     let checkout_res: Result<(), String> = if manual_excludes.is_empty() {
-        let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        let mut add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        if target_is_hdd {
+            for arg in add_args.iter_mut() {
+                if *arg == "checkout.workers=0" {
+                    *arg = "checkout.workers=1";
+                }
+            }
+        }
         run_git_with_ephemeral_auth(
             &bare_dir,
             &add_args,
@@ -434,7 +435,14 @@ pub async fn create_repoless_pr_workspace_with_sparse(
                 {
                     applied_excluded = manual_excludes;
                 }
-                let co_args = build_fast_checkout_args(checkout_ref);
+                let mut co_args = build_fast_checkout_args(checkout_ref);
+                if target_is_hdd {
+                    for arg in co_args.iter_mut() {
+                        if *arg == "checkout.workers=0" {
+                            *arg = "checkout.workers=1";
+                        }
+                    }
+                }
                 run_git_with_timeout(&target_dir, &co_args, PR_WORKTREE_ADD_TIMEOUT)
                     .await
                     .map(|_| ())

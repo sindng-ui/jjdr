@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   buildReviewCommentFixPrompt,
+  buildReviewFixQuickDispatchTarget,
   findLatestActionableCommentReviewer,
   findWorktreeMatchForPr,
 } from "./prWorktreeActions";
 import type {
   EnrichedSession,
   MatrixProjectLane,
+  ProjectConfig,
   ReviewAssignmentView,
 } from "../types/domain";
 
@@ -106,5 +108,41 @@ describe("prWorktreeActions", () => {
       { template: "PR #{{pr_number}} review by @{{reviewer}} ({{reviewer}})" }
     );
     expect(prompt).toBe("PR #420 review by @alice, @bob (alice, bob)");
+  });
+
+  it("injects configured code_review fix skill in external comment-fix quick dispatch target", () => {
+    const project = {
+      id: "p1",
+      name: "jjdr",
+      repo_path: "k:/repos/jjdr",
+      color: "#fff",
+      default_branch: "main",
+      default_agent: "codex --no-daemon",
+      flow_stage_skills: { code_review: "/pr-fix" },
+      flow_skill_chain_mode: "direct_slash",
+    } as unknown as ProjectConfig;
+
+    const { target } = buildReviewFixQuickDispatchTarget({
+      repoUrl: "https://github.com/org/jjdr",
+      prNumber: 421,
+      prUrl: "https://github.com/org/jjdr/pull/421",
+      prTitle: "fix: review loop",
+      headBranch: "fix/loop",
+      baseBranch: "main",
+      headSha: "abc1234",
+      assignments: [
+        {
+          request_id: "r1",
+          reviewer_id: "alice",
+          status: "changes_requested",
+          updated_ms: 2000,
+        } as ReviewAssignmentView,
+      ],
+      projects: [project],
+      matrixLanes: [],
+      allSessions: [],
+    });
+    expect(target.initialPrompt).toMatch(/^\/pr-fix /);
+    expect(target.initialPrompt).toContain("PR #421");
   });
 });

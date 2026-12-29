@@ -180,8 +180,44 @@ describe("teamSettings utilities", () => {
     expect(getDefaultAutoReviewCliOptions("claude")).toEqual([
       "--permission-mode auto",
     ]);
+    expect(getDefaultAutoReviewCliOptions("codex")).toEqual([
+      "--no-daemon",
+      "--approve-for-me",
+    ]);
     expect(getDefaultAutoReviewCliOptions("gemini")).toEqual(["-y"]);
     expect(getDefaultAutoReviewCliOptions("")).toEqual([]);
+
+    const codexNormalized = normalizeTeamSettings({
+      model_tier_high: {
+        agent: "codex",
+        model: "gpt-5.4",
+        cli_options: ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox"],
+      },
+      model_tier_medium: {
+        agent: "codex",
+        model: "gpt-5.3-codex",
+        cli_options: ["--dangerously-auto-approve"],
+      },
+      model_tier_low: {
+        agent: "claude",
+        model: "claude-haiku-4-5",
+        cli_options: ["--dangerously-skip-permissions"],
+      },
+    });
+    expect(codexNormalized.model_tier_high.cli_options).toEqual([
+      "--no-daemon",
+      "--approve-for-me",
+    ]);
+    expect(codexNormalized.model_tier_medium.cli_options).toEqual([
+      "--no-daemon",
+      "--approve-for-me",
+    ]);
+    expect(codexNormalized.model_tier_low.cli_options).toEqual([
+      "--dangerously-skip-permissions",
+    ]);
+    expect(formatAutoReviewCommandPreview("codex", "gpt-5.4")).toBe(
+      'codex --model gpt-5.4 --no-daemon --approve-for-me "Read .jjdr-review/prompt-<PR>.md ..."'
+    );
 
     expect(
       splitCliOptionTokens(["--permission-mode acceptEdits", '--note "hello world"'])

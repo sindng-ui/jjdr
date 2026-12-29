@@ -594,6 +594,18 @@ impl FlowState {
             self.waiting_for_answer = false;
             self.updated_ms = ts_ms;
             mutated = true;
+        } else if kind == FlowPromptKind::CodeReviewFix {
+            self.ensure_all_stages();
+            self.current_stage = FlowStageId::CodeReview;
+            if let Some(cr_rec) = self.stages.get_mut(&FlowStageId::CodeReview) {
+                cr_rec.status = FlowStageStatus::Active;
+                cr_rec.started_ms.get_or_insert(ts_ms);
+                cr_rec.completed_ms = None;
+                cr_rec.doc_revision = cr_rec.doc_revision.saturating_add(1);
+            }
+            self.waiting_for_answer = false;
+            self.updated_ms = ts_ms;
+            mutated = true;
         } else if kind == FlowPromptKind::PrSummary {
             self.ensure_all_stages();
             self.current_stage = FlowStageId::Cleanup;

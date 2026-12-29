@@ -50,8 +50,8 @@ export function resolveWorkingHeroCopy(
     ) {
       return {
         code: getStageNumberCode(flow, "pr", "PR DRAFT"),
-        headline: "PR 초안을 작성하고 있습니다",
-        subtitle: "03-pr-draft.md 작성이 끝나면 검토 및 발행 화면이 자동으로 열립니다.",
+        headline: "PR 본문을 미리 작성하고 있습니다",
+        subtitle: "03-pr-draft.md 작성이 끝나면 검토 후 일반 PR로 발행할 수 있습니다.",
       };
     }
     if (flow.pr_number != null) {
@@ -183,7 +183,7 @@ export function resolveDecisionHeroCopy(
         headline: "구현이 완료되었습니다",
         subtitle:
           flow.preset === "hotfix"
-            ? "핫픽스 구현이 완료되었습니다. 바로 GitHub PR을 생성하거나 초안을 먼저 작성하세요."
+            ? "핫픽스 구현이 완료되었습니다. 바로 일반 GitHub PR을 생성하거나 본문을 미리 작성하세요."
             : "자체 리뷰로 Diff를 점검하거나, 리뷰를 생략하고 바로 PR을 생성할 수 있습니다.",
         primarySubtext: buildPrimarySubtext,
       };
@@ -216,8 +216,8 @@ export function resolveDecisionHeroCopy(
           tone: "accent",
           headline: "PR 생성 결과를 확인해 주세요",
           subtitle:
-            "우측 터미널에서 PR이 생성되었다면 곧 자동으로 코드리뷰 단계로 이어집니다. 실패했다면 다시 생성하거나 초안을 먼저 작성하세요.",
-          primarySubtext: "변경사항을 커밋·푸시하고 GitHub PR을 생성합니다.",
+            "우측 터미널에서 PR이 생성되었다면 곧 자동으로 코드리뷰 단계로 이어집니다. 실패했다면 다시 생성하거나 본문을 미리 작성하세요.",
+          primarySubtext: "변경사항을 커밋·푸시하고 일반 GitHub PR을 생성합니다.",
         };
       }
       return {
@@ -225,8 +225,8 @@ export function resolveDecisionHeroCopy(
         tone: "accent",
         headline: "PR을 생성할 준비가 되었습니다",
         subtitle:
-          "1클릭으로 커밋·푸시 및 GitHub PR을 바로 생성하거나, 초안(03-pr-draft.md)을 먼저 작성해 검토할 수 있습니다.",
-        primarySubtext: "변경사항을 커밋·푸시하고 GitHub PR을 바로 생성합니다.",
+          "1클릭으로 커밋·푸시 및 일반 GitHub PR을 바로 생성하거나, 본문(03-pr-draft.md)을 미리 작성해 검토할 수 있습니다.",
+        primarySubtext: "변경사항을 커밋·푸시하고 일반 GitHub PR을 바로 생성합니다.",
       };
     }
 

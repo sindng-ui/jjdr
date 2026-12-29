@@ -95,6 +95,7 @@ export function flowPrepareStagePrompt(input: {
   session_mode?: FlowSessionMode;
   feedback?: string;
   is_draft_pr?: boolean;
+  reviewers?: string[];
 }): Promise<FlowPreparedPrompt> {
   return invoke<FlowPreparedPrompt>("flow_prepare_stage_prompt", { input });
 }

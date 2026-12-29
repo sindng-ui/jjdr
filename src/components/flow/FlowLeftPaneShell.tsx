@@ -294,7 +294,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     handleStartPlanWithGoal,
     handleRunCurrentStagePrompt,
     handleResumeInterruptedStage,
-    handleDispatchPrFixPrompt,
+    handleDispatchCodeReviewFix,
     handleGeneratePrSummary,
     handleRequestSyncStageDoc,
     handleSyncStageToNextDone,
@@ -464,12 +464,20 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
       false
     );
   }, [runPrimaryAction]);
-  const handleDispatchPrFixTracked = useCallback(
-    async (prompt: string, label: string) => {
+  const handleDispatchCodeReviewFixTracked = useCallback(
+    async (opts: {
+      reviewers: string[];
+      feedback?: string;
+      prNumber?: number | null;
+    }): Promise<boolean> => {
       setFeedbackDispatchActive(true);
-      await handleDispatchPrFixPrompt(prompt, label);
+      const ok = await handleDispatchCodeReviewFix(opts);
+      if (!ok) {
+        setFeedbackDispatchActive(false);
+      }
+      return ok;
     },
-    [handleDispatchPrFixPrompt]
+    [handleDispatchCodeReviewFix]
   );
   const handleReturnToCurrentStage = useCallback(
     () => setViewingFlowStage(flow.current_stage),
@@ -688,7 +696,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             completedDocStages={completedDocStages}
             primaryAdvanceLabel={gateModel.primary?.label}
             onAdvanceToCleanup={handleAdvanceToCleanup}
-            onDispatchPrFixPrompt={handleDispatchPrFixTracked}
+            onDispatchCodeReviewFix={handleDispatchCodeReviewFixTracked}
+            onOpenPipelineConfig={handleOpenPipelineConfig}
             onOpenPrLog={handleOpenExplicitDoc}
             onSelectStage={handleSelectStage}
             onReturnToCurrentStage={handleReturnToCurrentStage}

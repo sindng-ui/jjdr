@@ -172,6 +172,7 @@
 - **비동기 런치 & 취소 체크포인트**: `handle_incoming_review`는 `launch_job`을 `spawn`으로 격리해 단일 PR fetch 지연이 이벤트 루프를 막지 않게 하며, 워크트리 생성 전/후·터미널 실행 전 3단계에서 `is_job_still_active_for_launch`를 검사해 취소·대체된 잡의 고아 워크트리를 즉시 회수합니다.
 - **절전 방지**: 진행 중인 자동 리뷰가 있으면 `sync_review_keep_awake`로 `SystemSleepGuard`를 자동 유지합니다.
 - **필수 CLI 안전 플래그 보존**:
+  - Codex CLI 기본 자동 리뷰 및 일반 자율 세션은 `codex --no-daemon --approve-for-me`를 사용합니다(안전모드 `autonomous: false`는 `codex --no-daemon` 단독 유지). 3-Tier 설정(`store/team_settings.rs::sanitize_all_model_tiers`, `teamSettings.ts::sanitizeCodexTierCliOptions`)과 실행 최종 방어선(`assemble_auto_review_argv`) 모두에서 `codex`의 `--dangerously-*` 플래그를 `--approve-for-me`로 강제 교체하며 `--no-daemon`을 보존합니다(Claude/Agy의 `--dangerously-skip-permissions`는 절대 변경 금지).
   - 사용자가 `cli_options`를 커스터마이징해도 `assemble_auto_review_argv`가 `codex --no-daemon`과 `agy -i <prompt>`를 강제 보존합니다.
   - Zero-Project `gh_only` 비-Git 워크스페이스에서는 `ensure_non_git_workspace_cli_flags`가 `codex --skip-git-repo-check`를 자동 주입합니다.
   - 프롬프트/넛지 전송(`dispatchQuickReply`)은 반드시 `sendTerminalText` 후 `sendTerminalKeys(..., ["enter"])`를 전송합니다.
@@ -231,17 +232,17 @@
 
 ## 섹션 7 · 임시 Worktree · 대형 레포 · Sparse Checkout · Zero-Project & 복구 (`R-INV-10`, `R-INV-11`)
 
-### 7.1 비대화형 Git & 작업별 타임아웃 분리 (`git/inspect.rs`, `git/pr_worktree.rs`)
-- 모든 git 서브프로세스는 `stdin(null)`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `kill_on_drop(true)`를 강제합니다(자격증명 프롬프트 hang 원천 차단).
-- 같은 레포의 동시 `fetch`/`worktree add`는 `repo_fetch_lock`(유휴 32개 초과 시 prune)으로 직렬화해 `.git/FETCH_HEAD`·`index.lock` 경합을 차단합니다.
-- **작업별 타임아웃**: 로컬 git `20s` / 원격 목록 `10s` / `PR_FETCH_TIMEOUT = 90s` / `PR_WORKTREE_ADD_TIMEOUT = 180s`.
-- **대형 레포 최적화**:
+### 7.1 비대화형 Git & 작업별 타임아웃 분리 (`git/process_tree.rs`, `git/inspect.rs`, `git/worktree.rs`, `git/pr_worktree.rs`)
+- 모든 git 서브프로세스는 `stdin(null)`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `kill_on_drop(true)` + **Windows Job Object(`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `taskkill /F /T /PID` 폴백) 프로세스 트리 정리(`process_tree.rs`)**를 강제합니다(자격증명 프롬프트 hang 및 타임아웃 후 좀비 git/필터 프로세스·`.git/index.lock` 잔존 원천 차단).
+- 같은 레포의 동시 `fetch`/`worktree add`는 사용자 워크트리 생성과 자동 리뷰가 공유하는 **`repo_git_mutation_lock`**(유휴 32개 초과 시 prune, `remove_worktree` 롤백은 미획득으로 데드락 차단)으로 직렬화해 `.git/FETCH_HEAD`·`index.lock` 경합을 차단합니다.
+- **작업별 타임아웃**: 백그라운드 폴링 `run_git = 20s` / 원격 목록 `10s` / `PR_FETCH_TIMEOUT = 90s` / 사용자 워크트리 생성·보조·복구·`terminal.run` RPC = **`120s`** (`USER_WORKTREE_ADD_TIMEOUT`, `WORKTREE_AUX_GIT_TIMEOUT`, `TERMINAL_RUN_RPC_TIMEOUT`) / `PR_WORKTREE_ADD_TIMEOUT = 180s` / `BOOTSTRAP_COMMAND_TIMEOUT = 300s`.
+- **대형 레포·HDD 최적화**:
   - `cat-file -e <sha>^{commit}` 로컬 fast-path로 이미 있는 커밋은 네트워크 fetch 스킵.
   - `should_try_sha_fallback`: timeout/network/auth/lock 실패 시 중복 `<sha>` fallback fetch 금지(90초×2 낭비 차단).
-  - `build_detached_worktree_add_args` / `build_fast_checkout_args`: `gc.auto=0`, `maintenance.auto=0`, `filter.lfs.smudge=`, `filter.lfs.process=`, `filter.lfs.required=false`, `checkout.workers=0`, `submodule.recurse=false`를 항상 유지합니다.
+  - `build_detached_worktree_add_args` / `build_fast_checkout_args`: `gc.auto=0`, `maintenance.auto=0`, `filter.lfs.smudge=`, `filter.lfs.process=`, `filter.lfs.required=false`, SSD `checkout.workers=0` (HDD 감지 시 `checkout.workers=1`), `submodule.recurse=false`를 항상 유지합니다.
 
 ### 7.2 워크트리 격리 Sparse Checkout (`git/sparse_checkout.rs`)
-- **상수**: `AUTO_SPARSE_DIR_FILE_THRESHOLD = 2_500`, `MAX_SPARSE_EXCLUDE_PATHS = 32`, `TREE_INSPECT_TIMEOUT = 20s`, `SPARSE_CONFIG_TIMEOUT = 20s`.
+- **상수**: `AUTO_SPARSE_DIR_FILE_THRESHOLD = 2_500`, `MAX_SPARSE_EXCLUDE_PATHS = 32`, `TREE_INSPECT_TIMEOUT = 120s`, `SPARSE_CONFIG_TIMEOUT = 120s`.
 - **안전 불변식**:
   1. `normalize_sparse_exclude_path`는 `..`, 선행 `-`, 제어문자, 와일드카드(`* ? [ ] ! : " '`), 200자 초과 경로를 거부합니다.
   2. `detect_large_unchanged_dirs`는 **PR diff에서 단 1개 파일이라도 변경된 1·2레벨 디렉터리(및 그 상위 폴더)는 절대 제외하지 않습니다.**

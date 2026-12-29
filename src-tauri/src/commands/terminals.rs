@@ -12,6 +12,9 @@ use crate::AppState;
 pub use super::attach::AttachManager;
 
 pub const MAX_SHELLS_PER_WORKTREE: usize = 2;
+/// Extended RPC timeout for `terminal.run` during worktree creation & AI CLI launch so
+/// slow Defender/HDD cold-starts do not prematurely fail with the default 20s RPC timeout.
+pub const TERMINAL_RUN_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn is_plain_shell_bin(raw_bin: &str) -> bool {
     let bin = raw_bin
@@ -138,8 +141,35 @@ fn normalize_agent_argv_with_options(
         .trim_end_matches(".bat")
         .to_string();
 
-    if bin == "codex" && !argv.iter().any(|a| a == "--no-daemon") {
-        argv.push("--no-daemon".into());
+    if bin == "codex" {
+        // Normalize any legacy `--dangerously-*` flag on Codex:
+        // - In autonomous mode, replace with `--approve-for-me` (deduplicated).
+        // - In Safe Mode (`autonomous == false`), strip it so `codex --no-daemon` stays safe.
+        let mut sanitized = Vec::with_capacity(argv.len() + 2);
+        let mut seen_approve = false;
+        for (idx, tok) in argv.into_iter().enumerate() {
+            if idx > 0 && tok.to_ascii_lowercase().starts_with("--dangerously-") {
+                if autonomous && !seen_approve {
+                    sanitized.push("--approve-for-me".into());
+                    seen_approve = true;
+                }
+                continue;
+            }
+            if idx > 0 && tok == "--approve-for-me" {
+                if !autonomous {
+                    continue;
+                }
+                if seen_approve {
+                    continue;
+                }
+                seen_approve = true;
+            }
+            sanitized.push(tok);
+        }
+        argv = sanitized;
+        if !argv.iter().any(|a| a == "--no-daemon") {
+            argv.push("--no-daemon".into());
+        }
     }
 
     if autonomous {
@@ -171,11 +201,11 @@ fn normalize_agent_argv_with_options(
                 }
             }
             "codex" => {
-                let has_bypass = argv
+                let has_approve = argv
                     .iter()
-                    .any(|a| a == "--dangerously-bypass-approvals-and-sandbox" || a == "--yolo");
+                    .any(|a| a == "--approve-for-me" || a == "--yolo");
                 if codex_yolo_mode == "workspace_write" {
-                    if !has_bypass {
+                    if !has_approve {
                         let has_sandbox = argv.iter().any(|a| {
                             a == "--sandbox" || a == "-s" || a.starts_with("--sandbox=")
                         });
@@ -193,8 +223,8 @@ fn normalize_agent_argv_with_options(
                             argv.push("never".into());
                         }
                     }
-                } else if !has_bypass {
-                    argv.push("--dangerously-bypass-approvals-and-sandbox".into());
+                } else if !has_approve {
+                    argv.push("--approve-for-me".into());
                 }
             }
             _ => {}
@@ -226,7 +256,10 @@ pub async fn call_terminal_run_safe(
         params["name"] = json!(name);
     }
 
-    match client.call("terminal.run", params.clone()).await {
+    match client
+        .call_with_timeout("terminal.run", params.clone(), TERMINAL_RUN_RPC_TIMEOUT)
+        .await
+    {
         Ok(res) => Ok(res),
         Err(err) => {
             let err_str = err.to_string();
@@ -235,7 +268,7 @@ pub async fn call_terminal_run_safe(
                     obj.remove("name");
                 }
                 client
-                    .call("terminal.run", params)
+                    .call_with_timeout("terminal.run", params, TERMINAL_RUN_RPC_TIMEOUT)
                     .await
                     .map_err(|e| e.to_string())
             } else {
@@ -709,16 +742,32 @@ mod tests {
     }
 
     #[test]
-    fn codex_single_token_with_spaces_is_split_and_receives_yolo_flags() {
+    fn codex_single_token_with_spaces_is_split_and_receives_approve_for_me_flags() {
         let out = normalize_agent_argv(vec!["codex --no-daemon".into()], None, true);
-        assert_eq!(
-            out,
+        assert_eq!(out, vec!["codex", "--no-daemon", "--approve-for-me"]);
+
+        // Legacy `--dangerously-*` is forcibly replaced with `--approve-for-me`
+        let replaced = normalize_agent_argv(
             vec![
-                "codex",
-                "--no-daemon",
-                "--dangerously-bypass-approvals-and-sandbox"
-            ]
+                "codex".into(),
+                "--no-daemon".into(),
+                "--dangerously-bypass-approvals-and-sandbox".into(),
+            ],
+            None,
+            true,
         );
+        assert_eq!(replaced, vec!["codex", "--no-daemon", "--approve-for-me"]);
+
+        // Safe Mode (`autonomous: false`) keeps `codex --no-daemon` without `--approve-for-me`
+        let safe = normalize_agent_argv(
+            vec![
+                "codex".into(),
+                "--dangerously-bypass-approvals-and-sandbox".into(),
+            ],
+            None,
+            false,
+        );
+        assert_eq!(safe, vec!["codex", "--no-daemon"]);
     }
 
     #[test]
