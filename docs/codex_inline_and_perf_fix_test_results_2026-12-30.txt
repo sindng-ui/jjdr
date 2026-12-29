@@ -1,0 +1,71 @@
+Codex CLI Inline (--no-alt-screen) Default + Full-Stack Performance Fix + Final-Check Audit Verification Results
+Date: 2026-12-30
+
+================================================================================
+1. Automated Verification Gates — Post Final-Check Remediation (ALL PASS)
+================================================================================
+- npm run test (Vitest):
+    PASS — 115 test files passed (115), 648 tests passed (648)
+    Includes:
+      * src/utils/agents.test.ts (5 tests) — --no-alt-screen default & deduplication
+      * src/utils/teamSettings.test.ts (10 tests) — auto-review 3-tier --no-alt-screen & preview
+      * src/utils/xtermAutoReplyFilter.test.ts (4 tests) — ?1003h SGR/X10 hover drop & click/drag/wheel preservation
+      * src/utils/xtermInteraction.test.ts (4 tests) — createCodexSubmitTracker async queue drain, channel isolation, single-char 0ms, burst/paste 55ms
+      * src/hooks/useXtermWriteQueue.test.ts (5 tests) — 64KB first-paint fast-path, cursor-only control frame, generation-tagged microtask drain, hidden fallback
+
+- npm run check:perf:
+    PASS — 6 test files passed (6), 50 tests passed (50)
+    Verified: Zero-Blur across src/, strict <= 900 lines on every TS/TSX/CSS/RS file,
+              store selector isolation, FE/BE constant parity, idle animation pause.
+
+- npm run check:map:
+    PASS — 558 mapped entries checked, all domain maps <= 30 KB / 150 lines
+
+- cargo check --manifest-path src-tauri/Cargo.toml:
+    PASS — 0 errors, 0 warnings (verifies #[cfg(not(test))] modules including events.rs)
+
+- cargo test --manifest-path src-tauri/Cargo.toml:
+    PASS — 463 passed; 0 failed; 0 ignored
+    Includes:
+      * commands::terminals::tests (Codex --no-daemon --no-alt-screen normalization + deduplication)
+      * commands::attach::tests (DropMouseHover SGR/X10 + click/drag/wheel preservation)
+      * herdr::sync_frame::tests (Codex 3-frame initial attach flush & 48ms deadline clamping)
+      * herdr::event_envelope::tests (4 tests — hc JSON-RPC params+data unwrap, Status equality, redundant status/Braille noop suppression)
+      * team::reject::tests & store::team_settings::tests & team::review_regression_tests (--no-alt-screen auto-review)
+
+- npm run check:review:
+    PASS — 19 FE test files (110 tests) + 179 Rust tests passed
+
+- npm run check:flow:
+    PASS — FE flow suite + 48 Rust flow tests passed
+
+- npm run build (tsc && vite build):
+    PASS — 0 TypeScript errors, production bundle built cleanly
+
+================================================================================
+2. Final-Check 4-Axis Audit Remediations Applied & Verified
+================================================================================
+- [High / Memory & Stall] src/hooks/useXtermWriteQueue.ts:
+    * Replaced boolean microtask flag with generation-tagged `microtaskScheduledGenRef` to prevent stale gen=1 microtasks clearing gen=2 state.
+    * Added 300ms background fallback scheduling when `document.hidden || bgPaused` flips before microtask execution.
+    * Unified post-write/catch/sync fallback via `scheduleBackgroundOrRafFlush()` to prevent duplicate rAF/timer leaks.
+- [High / CPU & Regression] src-tauri/src/herdr/events.rs + event_envelope.rs:
+    * Prevented redundant identical `"status"` events (missing `status_ms`) from overwriting `term.status_ms = Some(now)` and bypassing `suppressed_noop`.
+    * Extracted `extract_event_address`, `is_same_status`, `should_suppress_incremental_noop` into `event_envelope.rs` (+ unit tests), bringing `events.rs` down from 898 to 891 lines.
+- [Medium / Edge-Case] src/utils/xtermInteraction.ts + .test.ts:
+    * Extracted `createCodexSubmitTracker()` with per-channel burst isolation and routed Shift+Enter and image-paste (`\x16`) through `enqueueUserInput`.
+    * Updated tests to exercise the real `createCodexSubmitTracker()` directly.
+- [Medium / Edge-Case & Re-render] AttachedTerminalDrawer.tsx & TerminalPresetBar.tsx:
+    * Guarded 80ms `fitNow()` against `hiddenGrace` (`display: none`) in Radar mode.
+    * Guarded preset bar Codex `Right -> Enter` sleeps against mid-sleep channel detach with `submitAiTerminalEnter` fallback + `useMemo` for `validPresets`.
+- [Low / 3-Axis Docs Sync]
+    * Synchronized `important/review_guardrails.md`, `docs/REVIEW_SYSTEM_INVARIANTS.md`, `docs/UI_SCENARIOS.md` (S7-7), `docs/TEST_COVERAGE_MATRIX.md`, and `docs/app_map/{backend_core,frontend_views}.md`.
+
+================================================================================
+3. Isolated Live codex-cli 0.180.0 + hc 0.1.17 Smoke Verification
+================================================================================
+  - Isolated HC_SESSION=jjdr-verify-<pid> (cleaned up via `hc server stop`)
+  - Command: codex.exe --no-daemon --no-alt-screen --approve-for-me
+  - codex_status: {"app": "codex", "state": "idle"}
+  - Modes verified: 1003l, 1049l (NO ?1003h mouse hover, NO ?1049h alt-screen)
+  - Initial attach flush latency: 0.65 ms (down from 53.3 ms) — LIVE_INLINE_SMOKE_PASS

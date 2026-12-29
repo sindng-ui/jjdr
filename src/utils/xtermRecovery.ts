@@ -12,6 +12,9 @@ export const BLANK_CHECK_VERIFY_DELAY_MS = 2_500;
 export const WEBGL_MAX_CONSECUTIVE_FAILURES = 3;
 export const LEADING_EDGE_MAX_BYTES = 4_096;
 export const LEADING_EDGE_IDLE_MS = 12;
+export const INITIAL_PAINT_FAST_MAX_BYTES = 65_536;
+export const INITIAL_PAINT_FAST_WINDOW_MS = 250;
+export const MAX_CONSECUTIVE_MICROTASK_DRAINS = 2;
 
 export interface LeadingEdgeWriteInput {
   hidden: boolean;
@@ -22,6 +25,7 @@ export interface LeadingEdgeWriteInput {
   nowMs: number;
   lastImmediateWriteMs: number;
   hasUnclosedSync?: boolean;
+  isFirstPaintAfterReset?: boolean;
 }
 
 const SYNC_BEGIN_BYTES = [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x68];
@@ -62,9 +66,63 @@ export function hasUnclosedSyncUpdate(bytes: Uint8Array): boolean {
 }
 
 /**
- * Allows small interactive echo chunks arriving on an idle terminal to write
- * synchronously into xterm without waiting an extra `requestAnimationFrame`
- * (8-16ms idle, up to 200ms under load), while keeping rAF batching for bursts
+ * Zero-allocation check returning true when `chunk` is a tiny (<= 64B) ANSI/control-only
+ * frame with zero printable text outside escape sequences (e.g., Codex's 43-byte cursor
+ * reset frame emitted right before the actual typed glyph frame).
+ */
+export function isCursorOnlyControlChunk(chunk: Uint8Array): boolean {
+  const len = chunk.byteLength;
+  if (len === 0 || len > 64) return false;
+  let i = 0;
+  while (i < len) {
+    const b = chunk[i];
+    if (b === 0x1b) {
+      if (i + 1 >= len) return true;
+      const next = chunk[i + 1];
+      if (next === 0x5b /* '[' CSI */) {
+        i += 2;
+        while (i < len && (chunk[i] < 0x40 || chunk[i] > 0x7e)) {
+          i += 1;
+        }
+        if (i < len) i += 1;
+        continue;
+      }
+      if (next === 0x5d /* ']' OSC */) {
+        i += 2;
+        while (i < len) {
+          if (chunk[i] === 0x07) {
+            i += 1;
+            break;
+          }
+          if (chunk[i] === 0x1b && i + 1 < len && chunk[i + 1] === 0x5c) {
+            i += 2;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      if (next >= 0x40 && next <= 0x5f) {
+        i += 2;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (b < 0x20 || b === 0x7f) {
+      i += 1;
+      continue;
+    }
+    // Found printable non-escape payload byte
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Allows small interactive echo chunks (and the initial attach first-paint snapshot
+ * up to 64KB) arriving on an idle terminal to write synchronously into xterm without
+ * waiting an extra `requestAnimationFrame`, while keeping rAF batching for bursts
  * and incomplete DEC-2026 synchronized frames.
  */
 export function shouldFlushLeadingEdgeWrite({
@@ -76,10 +134,15 @@ export function shouldFlushLeadingEdgeWrite({
   nowMs,
   lastImmediateWriteMs,
   hasUnclosedSync = false,
+  isFirstPaintAfterReset = false,
 }: LeadingEdgeWriteInput): boolean {
   if (hidden || bgPaused || hasUnclosedSync) return false;
   if (inFlightWrites !== 0 || !wasEmpty) return false;
-  if (byteLength <= 0 || byteLength > LEADING_EDGE_MAX_BYTES) return false;
+  if (byteLength <= 0) return false;
+  if (isFirstPaintAfterReset && byteLength <= INITIAL_PAINT_FAST_MAX_BYTES) {
+    return true;
+  }
+  if (byteLength > LEADING_EDGE_MAX_BYTES) return false;
   return nowMs - lastImmediateWriteMs >= LEADING_EDGE_IDLE_MS;
 }
 

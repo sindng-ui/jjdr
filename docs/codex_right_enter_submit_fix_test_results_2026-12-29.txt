@@ -1,0 +1,46 @@
+JJDR Codex CLI Right (\x1b[C) -> Enter (\r) Submit Fix & Universal AI Rescue Verification Results
+Date: 2026-12-29
+
+=== 1. Live Verification against Real codex-cli 0.180.0 (Isolated HC_SESSION, cleaned up) ===
+- Current v0.9.3-beta.3 repro (BP + 280ms + \r):                FAIL (state=idle, stuck in composer with newline)
+- Unattached hc send --force repro (200ms + \r):                FAIL (started=false, state=idle, stuck with newline)
+- Unfocused Flow plan prompt (FocusOut + BP + 220 + Right + 120 + \r): PASS (state=working, 1st-try submit)
+- Tight timing stress (BP + 50 + Right + 50 + \r):              PASS (state=working, 1st-try submit)
+- Long Revise prompt 240 chars (BP + 220 + Right + 120 + \r):   PASS (state=working, 1st-try submit)
+- Skill prompt (BP + 220 + Right + 120 + \r):                   PASS (state=working, 1st-try submit)
+- Unattached rescue (hc send fail -> keys["right"] + 90ms + keys["enter"]): PASS (state=working)
+
+=== 2. Automated Verification Suites ===
+- npm run test:                                  PASS (114/114 test files, 641/641 tests)
+  - src/utils/aiSubmitGuard.test.ts:             13/13 PASS (including real codex-cli 0.180.0 stuck/working screens & Claude flushPasteBurst=false)
+  - src/utils/quickReply.test.ts:                12/12 PASS (partial Vitest mock fallback verified)
+  - src/utils/xtermImeBridge.test.ts:             9/9 PASS (wrapper Codex argv match + no folder/title false positive)
+- cargo test --manifest-path src-tauri/Cargo.toml: PASS (458/458 tests)
+  - herdr::codex_submit::tests (4 tests):        PASS
+  - herdr::codex_screen::tests (9 tests):        PASS
+  - commands::system::tests (including extract_raw_screen_tail_strips_trailing_blank_pty_rows_and_ansi): PASS
+- npm run check:flow:                            PASS (FE 14/14 files, 94/94 tests + Rust flow:: 48/48 tests)
+- npm run check:perf:                            PASS (6/6 files, 50/50 tests — Zero-Blur, 900-line cap, subscription contracts)
+- npm run check:map:                             PASS (all APP_MAP links, paths, coverage, capacity verified)
+- npm run build:                                 PASS (tsc + vite build in 17.83s)
+
+=== 3. Post-Implementation Performance, Line-Count & Regression Audit ===
+- All modified files <= 900 lines:
+  - src-tauri/src/herdr/codex_submit.rs:          281 lines [OK]
+  - src-tauri/src/commands/terminals.rs:          859 lines [OK]
+  - src-tauri/src/herdr/codex_screen.rs:          502 lines [OK]
+  - src-tauri/src/commands/system.rs:             706 lines [OK]
+  - src-tauri/src/lib.rs:                         512 lines [OK]
+  - src/services/tauriBridge.ts:                  762 lines [OK]
+  - src/utils/aiSubmitGuard.ts:                   464 lines [OK]
+  - src/utils/aiSubmitGuard.test.ts:              561 lines [OK]
+  - src/utils/xtermImeBridge.ts:                  430 lines [OK]
+  - src/utils/xtermImeBridge.test.ts:             497 lines [OK]
+  - src/components/terminal/TerminalPresetBar.tsx: 159 lines [OK]
+- Lock-free sleep audit: `attach.input_write_lock` is strictly dropped before every `tokio::time::sleep` (220ms, 120ms, 90ms) in `codex_submit.rs` -> 0 key-input blocking.
+- Zero-Blur audit: 0 blur/backdrop-filter additions; verified by `npm run check:perf`.
+- Regression audit:
+  - `send_terminal_keys` untouched -> `smart_approve`, Trust Folder dismissal, and overlay quick reply have 0 regression.
+  - Non-Codex AI CLIs (`gemini`, `claude`, `agy`) strictly pass `flush_paste_burst = false` (plain `\r` only, never `Right`) so Gemini `suggest.expand` and Claude ghost-suggestion acceptance are never triggered.
+  - `is_codex_terminal` / `isCodexTerminalInfo` intentionally exclude `title`/`cwd` so non-Codex CLIs in `*codex*` folders/branches are never misclassified.
+  - Human manual multiline `Ctrl+V` paste in Codex remains 100% preserved.

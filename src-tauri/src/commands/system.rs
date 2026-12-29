@@ -191,6 +191,22 @@ pub async fn request_preview_refresh(
     Ok(())
 }
 
+/// Strips ANSI escape sequences, drops trailing whitespace-only PTY rows so bottom
+/// composers/footers stay inside the slice, and returns up to the last `line_count` lines.
+pub fn extract_raw_screen_tail_lines(raw_text: &str, line_count: usize) -> Vec<String> {
+    let clean = crate::herdr::protocol::strip_ansi(raw_text);
+    let mut all_lines: Vec<String> = clean.lines().map(|l| l.to_string()).collect();
+    while all_lines
+        .last()
+        .map(|l| l.trim().is_empty())
+        .unwrap_or(false)
+    {
+        all_lines.pop();
+    }
+    let start = all_lines.len().saturating_sub(line_count);
+    all_lines[start..].to_vec()
+}
+
 /// On-demand raw ANSI-stripped screen tail read used by the post-dispatch AI submit guard
 /// so live indicators (`Working (... esc to interrupt)`, empty `›` composer, box dividers,
 /// and `? for shortcuts` footers) are preserved without smart-preview chrome stripping or
@@ -212,10 +228,7 @@ pub async fn read_terminal_screen_tail(
     match tokio::time::timeout(std::time::Duration::from_millis(1_200), read_fut).await {
         Ok(Ok(val)) => {
             if let Ok(read_res) = serde_json::from_value::<crate::herdr::types::ReadResult>(val) {
-                let clean = crate::herdr::protocol::strip_ansi(&read_res.text);
-                let all_lines: Vec<String> = clean.lines().map(|l| l.to_string()).collect();
-                let start = all_lines.len().saturating_sub(line_count);
-                return Ok(all_lines[start..].to_vec());
+                return Ok(extract_raw_screen_tail_lines(&read_res.text, line_count));
             }
             Ok(Vec::new())
         }
@@ -669,5 +682,25 @@ mod tests {
             false,
         );
         assert_eq!((w, h, x, y, max), (420.0, 900.0, 1500, 0, false));
+    }
+
+    #[test]
+    fn extract_raw_screen_tail_strips_trailing_blank_pty_rows_and_ansi() {
+        let mut raw = String::from(
+            "\x1b[32m› Read .jjdr-flow/prompt-latest.md (plan)\x1b[0m\n  plan.md.\n\n  GPT-6.1 Terra medium · ~\\repo\n",
+        );
+        for _ in 0..25 {
+            raw.push_str("   \n");
+        }
+        let tail = extract_raw_screen_tail_lines(&raw, 8);
+        assert_eq!(
+            tail,
+            vec![
+                "› Read .jjdr-flow/prompt-latest.md (plan)",
+                "  plan.md.",
+                "",
+                "  GPT-6.1 Terra medium · ~\\repo",
+            ]
+        );
     }
 }

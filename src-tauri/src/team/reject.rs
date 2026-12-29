@@ -353,8 +353,13 @@ fn sanitize_review_argv_prompt(raw: &str) -> String {
 }
 
 fn push_default_auto_review_flags(argv: &mut Vec<String>, base_bin: &str) {
-    if base_bin == "codex" && !argv.iter().any(|a| a == "--no-daemon") {
-        argv.push("--no-daemon".into());
+    if base_bin == "codex" {
+        if !argv.iter().any(|a| a == "--no-daemon") {
+            argv.push("--no-daemon".into());
+        }
+        if !argv.iter().any(|a| a == "--no-alt-screen") {
+            argv.push("--no-alt-screen".into());
+        }
     }
     match base_bin {
         "agy" => {
@@ -417,8 +422,8 @@ pub fn assemble_auto_review_argv(
         if base_bin != "codex" {
             return;
         }
-        let mut seen_approve = false;
-        let mut out = Vec::with_capacity(args.len() + 1);
+        let (mut seen_approve, mut seen_no_alt) = (false, false);
+        let mut out = Vec::with_capacity(args.len() + 2);
         for (idx, tok) in args.drain(..).enumerate() {
             if idx > 0 && tok.to_ascii_lowercase().starts_with("--dangerously-") {
                 if !seen_approve {
@@ -428,15 +433,20 @@ pub fn assemble_auto_review_argv(
                 continue;
             }
             if idx > 0 && tok == "--approve-for-me" {
-                if seen_approve {
-                    continue;
-                }
+                if seen_approve { continue; }
                 seen_approve = true;
+            } else if idx > 0 && tok == "--no-alt-screen" {
+                if seen_no_alt { continue; }
+                seen_no_alt = true;
             }
             out.push(tok);
         }
         if !out.iter().any(|a| a == "--no-daemon") {
             out.push("--no-daemon".into());
+        }
+        if !seen_no_alt {
+            let pos = out.iter().position(|a| a == "--no-daemon").map(|i| i + 1).unwrap_or(out.len());
+            out.insert(pos, "--no-alt-screen".into());
         }
         *args = out;
     };
@@ -809,15 +819,15 @@ mod tests {
             ]
         );
 
-        // 4. Codex default and custom `--dangerously-*` both normalize to `--no-daemon --approve-for-me`
+        // 4. Codex default and custom `--dangerously-*` both normalize to `--no-daemon --no-alt-screen --approve-for-me`
         assert_eq!(
             assemble_auto_review_argv("codex", "gpt-5.4", false, false, None, None),
-            vec!["codex", "--model", "gpt-5.4", "--no-daemon", "--approve-for-me"]
+            vec!["codex", "--model", "gpt-5.4", "--no-daemon", "--no-alt-screen", "--approve-for-me"]
         );
         let legacy_codex = vec!["--dangerously-bypass-approvals-and-sandbox".to_string()];
         assert_eq!(
             assemble_auto_review_argv("codex", "", false, false, Some(&legacy_codex), None),
-            vec!["codex", "--approve-for-me", "--no-daemon"]
+            vec!["codex", "--approve-for-me", "--no-daemon", "--no-alt-screen"]
         );
     }
 

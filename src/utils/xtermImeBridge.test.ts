@@ -123,11 +123,38 @@ describe("xtermImeBridge", () => {
       labels: { "jjdr.agent": "codex" },
       argv: ["codex.cmd"],
     } as unknown as TerminalInfo;
+    const wrappedNodeCodex = {
+      labels: {},
+      argv: ["pwsh.exe"],
+      foreground: {
+        pid: 12,
+        name: "node.exe",
+        argv: [
+          "node.exe",
+          "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+        ],
+        cwd: "C:\\repo",
+      },
+    } as unknown as TerminalInfo;
+    const wrappedCmdCodex = {
+      labels: {},
+      argv: ["cmd.exe", "/c", "codex.cmd"],
+    } as unknown as TerminalInfo;
     const claude = {
       labels: { "jjdr.agent": "claude" },
       argv: ["claude"],
+      cwd: "C:\\repos\\fix-codex-submit",
+      title: "Fix codex submit bug | fix-codex-submit",
+      foreground: {
+        pid: 34,
+        name: "claude.exe",
+        argv: ["claude.exe", "--permission-mode", "auto"],
+        cwd: "C:\\repos\\fix-codex-submit",
+      },
     } as unknown as TerminalInfo;
     expect(isCodexTerminalInfo(codex)).toBe(true);
+    expect(isCodexTerminalInfo(wrappedNodeCodex)).toBe(true);
+    expect(isCodexTerminalInfo(wrappedCmdCodex)).toBe(true);
     expect(isCodexTerminalInfo(claude)).toBe(false);
   });
 

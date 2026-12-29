@@ -5,8 +5,12 @@ import { concatBytes } from "../utils/xtermHelpers";
 import { recordXtermImmediateEcho } from "../utils/perfMetrics";
 import {
   hasUnclosedSyncUpdate,
+  INITIAL_PAINT_FAST_MAX_BYTES,
+  INITIAL_PAINT_FAST_WINDOW_MS,
+  isCursorOnlyControlChunk,
   LEADING_EDGE_IDLE_MS,
   LEADING_EDGE_MAX_BYTES,
+  MAX_CONSECUTIVE_MICROTASK_DRAINS,
   shouldFlushLeadingEdgeWrite,
 } from "../utils/xtermRecovery";
 import type { XtermRevealGate } from "../utils/xtermRevealGate";
@@ -17,8 +21,12 @@ export const MAX_XTERM_FRAME_BYTES = 262_144;
 
 export {
   hasUnclosedSyncUpdate,
+  INITIAL_PAINT_FAST_MAX_BYTES,
+  INITIAL_PAINT_FAST_WINDOW_MS,
+  isCursorOnlyControlChunk,
   LEADING_EDGE_IDLE_MS,
   LEADING_EDGE_MAX_BYTES,
+  MAX_CONSECUTIVE_MICROTASK_DRAINS,
   shouldFlushLeadingEdgeWrite,
 };
 
@@ -50,6 +58,10 @@ export function useXtermWriteQueue({
   const writeQueueBytesRef = useRef(0);
   const hadOutputWhileHiddenRef = useRef(false);
   const lastImmediateWriteMsRef = useRef(0);
+  const firstPaintDoneRef = useRef(false);
+  const resetAtMsRef = useRef(0);
+  const microtaskChainRef = useRef(0);
+  const microtaskScheduledGenRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAckRef = useRef<{ gen: number; bytes: number }>({
@@ -145,11 +157,32 @@ export function useXtermWriteQueue({
     const writeGen = attachGenRef.current;
     const forceBottom = Date.now() < justAttachedUntilRef.current;
 
+    const scheduleBackgroundOrRafFlush = () => {
+      if (
+        rafIdRef.current !== null ||
+        flushTimerRef.current !== null ||
+        microtaskScheduledGenRef.current === attachGenRef.current
+      ) {
+        return;
+      }
+      microtaskChainRef.current = 0;
+      if (document.hidden || bgPausedRef.current) {
+        flushTimerRef.current = setTimeout(flushWriteQueue, 300);
+      } else {
+        rafIdRef.current = requestAnimationFrame(() => {
+          microtaskChainRef.current = 0;
+          flushWriteQueue();
+        });
+        flushTimerRef.current = setTimeout(flushWriteQueue, 200);
+      }
+    };
+
     inFlightWritesRef.current += 1;
     try {
       term.write(merged, () => {
         if (writeGen === attachGenRef.current) {
           inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+          firstPaintDoneRef.current = true;
         }
         if (forceBottom && writeGen === attachGenRef.current) {
           term.scrollToBottom();
@@ -162,13 +195,36 @@ export function useXtermWriteQueue({
           hasRemaining &&
           inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES &&
           rafIdRef.current === null &&
-          flushTimerRef.current === null
+          flushTimerRef.current === null &&
+          microtaskScheduledGenRef.current !== writeGen
         ) {
           if (document.hidden || bgPausedRef.current) {
-            flushTimerRef.current = setTimeout(flushWriteQueue, 300);
+            scheduleBackgroundOrRafFlush();
           } else {
-            rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-            flushTimerRef.current = setTimeout(flushWriteQueue, 200);
+            const tailChunk = writeQueueRef.current[writeQueueRef.current.length - 1];
+            const canMicrotaskDrain =
+              writeQueueBytesRef.current <= LEADING_EDGE_MAX_BYTES &&
+              microtaskChainRef.current < MAX_CONSECUTIVE_MICROTASK_DRAINS &&
+              (!tailChunk || !hasUnclosedSyncUpdate(tailChunk));
+            if (canMicrotaskDrain) {
+              microtaskChainRef.current += 1;
+              microtaskScheduledGenRef.current = writeGen;
+              queueMicrotask(() => {
+                if (microtaskScheduledGenRef.current === writeGen) {
+                  microtaskScheduledGenRef.current = null;
+                }
+                if (writeGen !== attachGenRef.current) return;
+                if (document.hidden || bgPausedRef.current) {
+                  if (writeQueueHeadRef.current < writeQueueRef.current.length) {
+                    scheduleBackgroundOrRafFlush();
+                  }
+                  return;
+                }
+                flushWriteQueue();
+              });
+            } else {
+              scheduleBackgroundOrRafFlush();
+            }
           }
         }
       });
@@ -177,19 +233,11 @@ export function useXtermWriteQueue({
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       }
       reportConsumedBytes(writeGen, consumedLen);
-      const hasRemaining = writeQueueHeadRef.current < writeQueueRef.current.length;
       if (
-        hasRemaining &&
-        inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES &&
-        rafIdRef.current === null &&
-        flushTimerRef.current === null
+        writeQueueHeadRef.current < writeQueueRef.current.length &&
+        inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES
       ) {
-        if (document.hidden || bgPausedRef.current) {
-          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-        } else {
-          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
-        }
+        scheduleBackgroundOrRafFlush();
       }
     }
 
@@ -197,12 +245,7 @@ export function useXtermWriteQueue({
       writeQueueHeadRef.current < writeQueueRef.current.length &&
       inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES
     ) {
-      if (document.hidden || bgPausedRef.current) {
-        flushTimerRef.current = setTimeout(flushWriteQueue, 300);
-      } else {
-        rafIdRef.current = requestAnimationFrame(flushWriteQueue);
-        flushTimerRef.current = setTimeout(flushWriteQueue, 200);
-      }
+      scheduleBackgroundOrRafFlush();
     }
   }, [
     attachGenRef,
@@ -242,9 +285,13 @@ export function useXtermWriteQueue({
       if (
         inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES &&
         rafIdRef.current === null &&
-        flushTimerRef.current === null
+        flushTimerRef.current === null &&
+        microtaskScheduledGenRef.current !== attachGenRef.current
       ) {
         const nowMs = performance.now();
+        const isFirstPaintAfterReset =
+          !firstPaintDoneRef.current &&
+          nowMs - resetAtMsRef.current <= INITIAL_PAINT_FAST_WINDOW_MS;
         if (
           shouldFlushLeadingEdgeWrite({
             hidden: document.hidden,
@@ -255,15 +302,24 @@ export function useXtermWriteQueue({
             nowMs,
             lastImmediateWriteMs: lastImmediateWriteMsRef.current,
             hasUnclosedSync: hasUnclosedSyncUpdate(bytes),
+            isFirstPaintAfterReset,
           })
         ) {
-          lastImmediateWriteMsRef.current = nowMs;
+          firstPaintDoneRef.current = true;
+          // Do not consume the 12ms leading-edge cooldown on Codex's 43B cursor-reset frame
+          // so the real glyph frame arriving ~10-15ms later also paints at 0ms.
+          if (!isCursorOnlyControlChunk(bytes)) {
+            lastImmediateWriteMsRef.current = nowMs;
+          }
           recordXtermImmediateEcho();
           flushWriteQueue();
         } else if (document.hidden || bgPausedRef.current) {
           flushTimerRef.current = setTimeout(flushWriteQueue, 300);
         } else {
-          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+          rafIdRef.current = requestAnimationFrame(() => {
+            microtaskChainRef.current = 0;
+            flushWriteQueue();
+          });
           flushTimerRef.current = setTimeout(flushWriteQueue, 200);
         }
       }
@@ -277,6 +333,10 @@ export function useXtermWriteQueue({
     writeQueueBytesRef.current = 0;
     inFlightWritesRef.current = 0;
     lastImmediateWriteMsRef.current = 0;
+    firstPaintDoneRef.current = false;
+    resetAtMsRef.current = performance.now();
+    microtaskChainRef.current = 0;
+    microtaskScheduledGenRef.current = null;
     pendingAckRef.current = { gen, bytes: 0 };
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);

@@ -34,6 +34,7 @@ import { fitXtermSafely } from "../utils/xtermFit";
 import {
   computeSwitchDebounceMs,
   resolveStage1HistoryLines,
+  scheduleTerminalConnect,
   shouldAutoUpgradeFullHistory,
   STAGE1_FAST_HISTORY_LINES,
 } from "../utils/xtermStageSwitch";
@@ -423,7 +424,7 @@ export function useXtermSession(
     const revealGate = createXtermRevealGate({
       settleMs: 16,
       maxWaitMs: 110,
-      emptyMs: 50,
+      emptyMs: 90,
       onHide: () => {
         if (containerRef.current) {
           containerRef.current.style.opacity = "0";
@@ -664,7 +665,7 @@ export function useXtermSession(
     const delayMs = computeSwitchDebounceMs(sameWt, lastSwitchAtRef.current, nowMs);
     lastSwitchAtRef.current = nowMs;
 
-    const timer = setTimeout(() => {
+    const cancelConnect = scheduleTerminalConnect(delayMs, !prevAddr, () => {
       const connectStream = async () => {
         if (cancelled || gen !== attachGenRef.current) {
           if (prevCh !== null && !prevChHandedOff) {
@@ -814,11 +815,11 @@ export function useXtermSession(
       };
 
       void connectStream();
-    }, delayMs);
+    });
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      cancelConnect();
       if (prevCh !== null && !prevChHandedOff) {
         prevChHandedOff = true;
         void detachTerminal(prevCh).catch(() => {});

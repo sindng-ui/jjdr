@@ -132,18 +132,19 @@ export const AttachedTerminalDrawer = React.memo(
     });
 
     // Re-fit primary XTerm cleanly after split/drawer visibility transitions
-    // (ResizeObserver inside useXtermSession handles smooth width/ratio drags without timer churn)
+    // (ResizeObserver inside useXtermSession handles smooth width/ratio drags without timer churn,
+    // and live worktree switches already size before attach without an extra 80ms redraw timer)
     useEffect(() => {
-      if (!terminalDrawerOpen && !attachedAddress && !docTerminalSplitMode) return;
+      if (hiddenGrace || (!terminalDrawerOpen && !docTerminalSplitMode)) return;
       const timer = setTimeout(() => fitNow(), 80);
       return () => clearTimeout(timer);
     }, [
+      hiddenGrace,
       isRadarMode,
       docTerminalSplitMode,
       activeSplitOpen,
       activeSplitDirection,
       terminalDrawerOpen,
-      attachedAddress,
       fitNow,
     ]);
 

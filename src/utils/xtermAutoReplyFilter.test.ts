@@ -1,11 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { classifyXtermOnData } from "./xtermAutoReplyFilter";
+import {
+  classifyXtermOnData,
+  isUnpressedMouseHoverSequence,
+} from "./xtermAutoReplyFilter";
 
 describe("classifyXtermOnData", () => {
   it("drops duplicate ?1004h focus reports handled by Frame::focus", () => {
     expect(classifyXtermOnData("\x1b[I")).toBe("drop_duplicate_focus");
     expect(classifyXtermOnData("\x1b[O")).toBe("drop_duplicate_focus");
     expect(classifyXtermOnData("\x1b[I\x1b[O")).toBe("drop_duplicate_focus");
+  });
+
+  it("drops unpressed ?1003h mouse hover motion sequences in SGR and X10 formats", () => {
+    const hoverSequences = [
+      "\x1b[<35;10;20M",
+      "\x1b[<39;10;20M", // Shift + hover
+      "\x1b[<43;10;20M", // Alt + hover
+      "\x1b[<51;10;20M", // Ctrl + hover
+      "\x1b[<63;10;20M", // Shift+Alt+Ctrl + hover
+      "\x1b[<35;10;20M\x1b[<35;11;20M", // concatenated SGR hover moves
+      "\x1b[MC!!", // X10 cb=35 (35+32=67='C')
+      "\x1b[MG!!", // X10 cb=39 (39+32=71='G')
+    ];
+    for (const seq of hoverSequences) {
+      expect(isUnpressedMouseHoverSequence(seq), JSON.stringify(seq)).toBe(true);
+      expect(classifyXtermOnData(seq), JSON.stringify(seq)).toBe("drop_mouse_hover");
+    }
   });
 
   it("identifies xterm.js automatic query replies for Frame::AutomaticInput routing", () => {
@@ -33,7 +53,7 @@ describe("classifyXtermOnData", () => {
     }
   });
 
-  it("preserves all user keystrokes, IME syllables, navigation, mouse, and pastes", () => {
+  it("preserves all user keystrokes, IME syllables, navigation, clicks, drags, wheel, and pastes", () => {
     const userInputs = [
       "",
       "a",
@@ -47,12 +67,21 @@ describe("classifyXtermOnData", () => {
       "\x1b[D",
       "\x1b[13;2u",
       "\x1b[200~Use skill /pr-fix\x1b[201~",
-      "\x1b[<0;12;34M",
-      "\x1b[<64;10;20M",
+      "\x1b[<0;12;34M", // left click press
+      "\x1b[<0;12;34m", // left click release
+      "\x1b[<35;10;20m", // release suffix must not be dropped
+      "\x1b[<32;12;34M", // left-button drag
+      "\x1b[<33;12;34M", // middle-button drag
+      "\x1b[<34;12;34M", // right-button drag
+      "\x1b[<64;10;20M", // wheel up
+      "\x1b[<65;10;20M", // wheel down
+      "\x1b[M@!!", // X10 left-button drag (cb=32)
+      "\x1b[<35;10;20Ma", // mixed hover + keystroke
       "\x1bOP",
       "\x1b[15~",
     ];
     for (const seq of userInputs) {
+      expect(isUnpressedMouseHoverSequence(seq), `not hover ${JSON.stringify(seq)}`).toBe(false);
       expect(classifyXtermOnData(seq), `user ${JSON.stringify(seq)}`).toBe(
         "user"
       );

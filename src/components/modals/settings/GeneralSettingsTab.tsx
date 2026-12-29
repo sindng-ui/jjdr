@@ -618,12 +618,12 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
               {
                 id: "bypass" as CodexYoloMode,
                 title: "자동 승인 (Approve-for-me · 기본값)",
-                desc: "--no-daemon --approve-for-me를 사용합니다. Codex CLI 세션에서 승인 프롬프트를 자동 승인합니다.",
+                desc: "--no-daemon --no-alt-screen --approve-for-me를 사용합니다. Inline 모드로 Codex CLI 세션을 실행하며 승인 프롬프트를 자동 승인합니다.",
               },
               {
                 id: "workspace_write" as CodexYoloMode,
                 title: "워크스페이스 쓰기 (회사 정책 호환)",
-                desc: "--sandbox workspace-write --ask-for-approval never를 사용합니다. 회사 Managed Policy가 bypass를 막을 때 권장합니다.",
+                desc: "--no-daemon --no-alt-screen --sandbox workspace-write --ask-for-approval never를 사용합니다. 회사 Managed Policy가 bypass를 막을 때 권장합니다.",
               },
             ] as const
           ).map((opt) => {

@@ -172,8 +172,8 @@
 - **비동기 런치 & 취소 체크포인트**: `handle_incoming_review`는 `launch_job`을 `spawn`으로 격리해 단일 PR fetch 지연이 이벤트 루프를 막지 않게 하며, 워크트리 생성 전/후·터미널 실행 전 3단계에서 `is_job_still_active_for_launch`를 검사해 취소·대체된 잡의 고아 워크트리를 즉시 회수합니다.
 - **절전 방지**: 진행 중인 자동 리뷰가 있으면 `sync_review_keep_awake`로 `SystemSleepGuard`를 자동 유지합니다.
 - **필수 CLI 안전 플래그 보존**:
-  - Codex CLI 기본 자동 리뷰 및 일반 자율 세션은 `codex --no-daemon --approve-for-me`를 사용합니다(안전모드 `autonomous: false`는 `codex --no-daemon` 단독 유지). 3-Tier 설정(`store/team_settings.rs::sanitize_all_model_tiers`, `teamSettings.ts::sanitizeCodexTierCliOptions`)과 실행 최종 방어선(`assemble_auto_review_argv`) 모두에서 `codex`의 `--dangerously-*` 플래그를 `--approve-for-me`로 강제 교체하며 `--no-daemon`을 보존합니다(Claude/Agy의 `--dangerously-skip-permissions`는 절대 변경 금지).
-  - 사용자가 `cli_options`를 커스터마이징해도 `assemble_auto_review_argv`가 `codex --no-daemon`과 `agy -i <prompt>`를 강제 보존합니다.
+  - Codex CLI 기본 자동 리뷰 및 일반 자율 세션은 Inline 모드 `codex --no-daemon --no-alt-screen --approve-for-me`를 사용합니다(안전모드 `autonomous: false`는 `codex --no-daemon --no-alt-screen` 유지). 3-Tier 설정(`store/team_settings.rs::sanitize_all_model_tiers`, `teamSettings.ts::sanitizeCodexTierCliOptions`)과 실행 최종 방어선(`assemble_auto_review_argv`) 모두에서 `codex`의 `--dangerously-*` 플래그를 `--approve-for-me`로 강제 교체하며 `--no-daemon`과 `--no-alt-screen`을 보존합니다(Claude/Agy의 `--dangerously-skip-permissions`는 절대 변경 금지).
+  - 사용자가 `cli_options`를 커스터마이징해도 `assemble_auto_review_argv`가 `codex --no-daemon --no-alt-screen`과 `agy -i <prompt>`를 강제 보존합니다.
   - Zero-Project `gh_only` 비-Git 워크스페이스에서는 `ensure_non_git_workspace_cli_flags`가 `codex --skip-git-repo-check`를 자동 주입합니다.
   - 프롬프트/넛지 전송(`dispatchQuickReply`)은 반드시 `sendTerminalText` 후 `sendTerminalKeys(..., ["enter"])`를 전송합니다.
 
@@ -310,7 +310,7 @@
 | **`R-INV-11`** | Radar `(detached)` 근본 방어(`save_ui_state` 메타 보존·0ms 메타 이벤트·`locked initializing` 해소·통합 표시) · 동적 워크트리 상한(`10~16`) · Zero-Project `origin` 무토큰 복구 | `projects.rs`, `orchestrator.rs`, `lifecycle.rs`, `jobs.rs`, `recovery.rs`, `git/{repoless_worktree,worktree,worktree_recovery}.rs`, `worktreeDisplay.ts` | `review_regression_tests::p0_1_repoless_bare_repo_*`, `store::projects::tests::save_ui_state_preserves_*`, `git::worktree::tests::*`, `git::worktree_recovery::tests::*`, `team::jobs::tests::*`, `git::repoless_worktree::tests::*`, `radarAutoReview.test.ts`, `worktreeDisplay.test.ts` |
 | **`R-INV-12`** | FE 동등성 비교(`isSame*`), O(1) 구독, `dispatchQuickReply` 텍스트+Enter, Review-Only 클립보드/레이아웃 | `appStoreHelpers.ts`, `worktreeReviewStatus.ts`, `quickReply.ts`, `reviewOnlyLayout.ts` | `reviewHardening.test.ts` (`P0 #5`, `R5`), `worktreeReviewStatus.test.ts`, `reviewOnlyLayout.test.ts`, `commentFixCopy.test.ts` |
 | **`R-INV-13`** | 서버 시계 보정 컷오프(`enabled_since_ms` + `clock_offset`) & `now_server_ms` 180s 유예 오탐 차단 | `poller_classifier.rs`, `github_api.rs` | `review_regression_tests::p0_2_clock_skew_alignment_preserves_post_enable_requests_and_grace_window` |
-| **`R-INV-14`** | 커스텀 `cli_options` 필수 플래그 보존(`codex --no-daemon`, `agy -i`, `gh_only` `--skip-git-repo-check`) | `reject.rs`, `launcher.rs` | `review_regression_tests::p1_10_and_p2_24_preserves_mandatory_cli_flags_for_codex_and_agy` |
+| **`R-INV-14`** | 커스텀 `cli_options` 필수 플래그 보존(`codex --no-daemon --no-alt-screen`, `agy -i`, `gh_only` `--skip-git-repo-check`) | `reject.rs`, `launcher.rs` | `review_regression_tests::p1_10_and_p2_24_preserves_mandatory_cli_flags_for_codex_and_agy` |
 | **`R-INV-15`** | `user_triggered` 수동 재-리뷰는 Receiving OFF에서도 큐 드레인 보장 | `jobs.rs`, `manual_rereview.rs` | `review_regression_tests::p2_25_user_triggered_rereview_is_picked_while_receiving_paused`, `team::manual_rereview::tests` |
 | **`R-INV-16`** | Push 후 자동 재리뷰(2h TTL/30건 캡) & 1시간 미완료 타임아웃 판정 & 완료 이력 필터 | `autoRerequest.ts`, `autoReviewTimeout.ts`, `incomingCompletedFilter.ts` | `autoRerequest.test.ts`, `autoReviewTimeout.test.ts`, `incomingCompletedFilter.test.ts`, `outgoingOpenPrs.test.ts` |
 

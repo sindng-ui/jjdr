@@ -35,9 +35,9 @@ export const AGENT_OPTIONS: AgentOption[] = [
   {
     id: "codex",
     label: "Codex",
-    cmd: "codex --no-daemon",
-    safeCmd: "codex --no-daemon",
-    hint: "OpenAI Codex CLI (--no-daemon --approve-for-me)",
+    cmd: "codex --no-daemon --no-alt-screen",
+    safeCmd: "codex --no-daemon --no-alt-screen",
+    hint: "OpenAI Codex CLI (--no-daemon --no-alt-screen --approve-for-me)",
   },
 ];
 
@@ -80,8 +80,8 @@ export const RESUME_AGENT_OPTIONS: AgentOption[] = [
   {
     id: "codex",
     label: "Codex",
-    cmd: "codex --no-daemon",
-    safeCmd: "codex --no-daemon",
+    cmd: "codex --no-daemon --no-alt-screen",
+    safeCmd: "codex --no-daemon --no-alt-screen",
     hint: "New autonomous session",
   },
 ];
@@ -114,6 +114,7 @@ export function formatEffectiveCommand(
       ? (() => {
           const next: string[] = [];
           let seenApprove = false;
+          let seenNoAltScreen = false;
           for (let i = 0; i < parts.length; i += 1) {
             const tok = parts[i];
             if (i > 0 && tok.toLowerCase().startsWith("--dangerously-")) {
@@ -127,10 +128,22 @@ export function formatEffectiveCommand(
               if (!autonomous || seenApprove) continue;
               seenApprove = true;
             }
+            if (i > 0 && tok === "--no-alt-screen") {
+              if (seenNoAltScreen) continue;
+              seenNoAltScreen = true;
+            }
             next.push(tok);
           }
           if (!next.includes("--no-daemon")) {
             next.push("--no-daemon");
+          }
+          if (!seenNoAltScreen) {
+            const idx = next.indexOf("--no-daemon");
+            if (idx >= 0) {
+              next.splice(idx + 1, 0, "--no-alt-screen");
+            } else {
+              next.push("--no-alt-screen");
+            }
           }
           return next;
         })()

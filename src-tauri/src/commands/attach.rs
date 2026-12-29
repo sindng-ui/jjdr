@@ -10,7 +10,8 @@ pub use crate::herdr::attach_mgr::AttachManager;
 use crate::herdr::client::HerdrError;
 use crate::herdr::protocol::{Frame, FrameKind};
 use crate::herdr::sync_frame::{
-    SyncFrameTracker, SYNC_FRAME_MAX_BYTES, SYNC_FRAME_MAX_WAIT_MS,
+    clamp_non_sync_deadline, should_flush_completed_sync, SyncFrameTracker,
+    SYNC_FRAME_MAX_BYTES, SYNC_FRAME_MAX_WAIT_MS,
 };
 use crate::herdr::types::AttachResult;
 use crate::store::projects::{
@@ -223,8 +224,11 @@ pub async fn attach_terminal(
                                     });
                                     buf.len() >= SYNC_FRAME_MAX_BYTES || sync_timed_out
                                 } else {
-                                    let completed_sync_frame =
-                                        first_paint_done && sync.saw_sync_end;
+                                    let completed_sync_frame = should_flush_completed_sync(
+                                        first_paint_done,
+                                        sync.saw_sync_end,
+                                        buf.len(),
+                                    );
                                     let leading_edge_echo = first_paint_done
                                         && !sync.saw_sync_begin
                                         && buf.len() <= LEADING_EDGE_MAX_BYTES
@@ -249,14 +253,22 @@ pub async fn attach_terminal(
                                         let sync_dl = sync_started_at.unwrap_or(now)
                                             + Duration::from_millis(SYNC_FRAME_MAX_WAIT_MS);
                                         flush_deadline = Some(sync_dl);
-                                    } else if flush_deadline.is_none() {
-                                        let delay = if first_paint_done {
-                                            Duration::from_millis(16)
+                                    } else {
+                                        let normal_deadline = if first_paint_done {
+                                            now + Duration::from_millis(16)
                                         } else {
-                                            let target = started_at + Duration::from_millis(INITIAL_BURST_FLUSH_MS);
-                                            if target > now { target - now } else { Duration::from_millis(8) }
+                                            let target = started_at
+                                                + Duration::from_millis(INITIAL_BURST_FLUSH_MS);
+                                            if target > now {
+                                                target
+                                            } else {
+                                                now + Duration::from_millis(8)
+                                            }
                                         };
-                                        flush_deadline = Some(now + delay);
+                                        flush_deadline = Some(clamp_non_sync_deadline(
+                                            flush_deadline,
+                                            normal_deadline,
+                                        ));
                                     }
                                 } else {
                                     flush_deadline = None;
@@ -372,11 +384,67 @@ pub async fn detach_terminal(state: State<'_, AppState>, channel: u32) -> Result
 pub(crate) enum TerminalInputKind {
     User,
     DropDuplicateFocus,
+    DropMouseHover,
     AutomaticReply,
 }
 
+fn is_unpressed_hover_cb(cb: u32) -> bool {
+    (cb & 96) == 32 && (cb & 3) == 3
+}
+
+/// Zero-allocation detector for unpressed `?1003h` mouse hover motion events
+/// in SGR (`\x1b[<Cb;Cx;CyM`, possibly concatenated) or X10 (`\x1b[M<cb><x><y>`) format.
+fn is_unpressed_mouse_hover_sequence(b: &[u8]) -> bool {
+    if b.len() < 6 || b[0] != 0x1b || b[1] != b'[' {
+        return false;
+    }
+    if b[2] == b'M' {
+        return b.len() == 6 && b[3] >= 32 && is_unpressed_hover_cb((b[3] - 32) as u32);
+    }
+    if b[2] != b'<' {
+        return false;
+    }
+    let mut i = 0usize;
+    let mut matched_any = false;
+    while i < b.len() {
+        if i + 6 > b.len() || b[i] != 0x1b || b[i + 1] != b'[' || b[i + 2] != b'<' {
+            return false;
+        }
+        i += 3;
+        let cb_start = i;
+        let mut cb: u32 = 0;
+        while i < b.len() && b[i].is_ascii_digit() {
+            cb = cb.saturating_mul(10).saturating_add((b[i] - b'0') as u32);
+            i += 1;
+        }
+        if i == cb_start || i >= b.len() || b[i] != b';' || !is_unpressed_hover_cb(cb) {
+            return false;
+        }
+        i += 1;
+        let x_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == x_start || i >= b.len() || b[i] != b';' {
+            return false;
+        }
+        i += 1;
+        let y_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == y_start || i >= b.len() || b[i] != b'M' {
+            return false;
+        }
+        i += 1;
+        matched_any = true;
+    }
+    matched_any
+}
+
 /// Zero-allocation classifier separating real user keystrokes from xterm.js automatic
-/// terminal query replies and duplicate `?1004h` focus sequences (already delivered via `Frame::focus`).
+/// terminal query replies, duplicate `?1004h` focus sequences (already delivered via `Frame::focus`),
+/// and unpressed `?1003h` mouse hover motion storms.
 pub(crate) fn classify_terminal_input_kind(data: &str) -> TerminalInputKind {
     let b = data.as_bytes();
     if b.len() < 3 || b[0] != 0x1b {
@@ -389,6 +457,11 @@ pub(crate) fn classify_terminal_input_kind(data: &str) -> TerminalInputKind {
             .all(|c| c[0] == 0x1b && c[1] == b'[' && (c[2] == b'I' || c[2] == b'O'))
     {
         return TerminalInputKind::DropDuplicateFocus;
+    }
+
+    // 1b. Unpressed `?1003h` mouse hover motion (SGR or X10)
+    if is_unpressed_mouse_hover_sequence(b) {
+        return TerminalInputKind::DropMouseHover;
     }
 
     // 2. CSI automatic query replies
@@ -495,7 +568,9 @@ pub async fn write_terminal_input(
     const INPUT_FRAME_CHUNK_BYTES: usize = 2048;
 
     match classify_terminal_input_kind(&data) {
-        TerminalInputKind::DropDuplicateFocus => return Ok(()),
+        TerminalInputKind::DropDuplicateFocus | TerminalInputKind::DropMouseHover => {
+            return Ok(());
+        }
         TerminalInputKind::AutomaticReply => {
             state
                 .stream_herdr
@@ -709,6 +784,46 @@ mod tests {
                 TerminalInputKind::AutomaticReply,
                 "expected AutomaticReply for {:?}",
                 reply
+            );
+        }
+    }
+
+    #[test]
+    fn drops_unpressed_mouse_hover_sequences_while_preserving_clicks_drags_and_wheel() {
+        for hover in [
+            "\x1b[<35;10;20M",
+            "\x1b[<39;10;20M",
+            "\x1b[<51;10;20M",
+            "\x1b[<63;10;20M",
+            "\x1b[<35;10;20M\x1b[<35;11;20M",
+            "\x1b[MC!!",
+            "\x1b[MG!!",
+        ] {
+            assert_eq!(
+                classify_terminal_input_kind(hover),
+                TerminalInputKind::DropMouseHover,
+                "expected DropMouseHover for {:?}",
+                hover
+            );
+        }
+
+        for preserve in [
+            "\x1b[<0;12;34M",
+            "\x1b[<0;12;34m",
+            "\x1b[<35;10;20m",
+            "\x1b[<32;12;34M",
+            "\x1b[<33;12;34M",
+            "\x1b[<34;12;34M",
+            "\x1b[<64;10;20M",
+            "\x1b[<65;10;20M",
+            "\x1b[M@!!",
+            "\x1b[<35;10;20Ma",
+        ] {
+            assert_eq!(
+                classify_terminal_input_kind(preserve),
+                TerminalInputKind::User,
+                "expected User for {:?}",
+                preserve
             );
         }
     }

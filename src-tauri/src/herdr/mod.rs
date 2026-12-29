@@ -3,6 +3,7 @@ pub mod auto_approve;
 pub mod client;
 pub mod codex_screen;
 pub mod codex_submit;
+pub mod event_envelope;
 #[cfg(not(test))]
 pub mod events;
 pub mod naming;

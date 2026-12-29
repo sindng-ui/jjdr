@@ -9,6 +9,26 @@ pub const SYNC_END_SEQ: &[u8] = b"\x1b[?2026l";
 pub const SYNC_FRAME_MAX_BYTES: usize = 262_144;
 /// Maximum hold duration (ms) waiting for `\x1b[?2026l` before forcing a safe flush.
 pub const SYNC_FRAME_MAX_WAIT_MS: u64 = 48;
+/// Minimum buffered bytes before a completed DEC-2026 frame flushes the initial attach paint
+/// (prevents flushing an 80-byte preamble `\x1b[?2026l` before the main screen frame arrives).
+pub const INITIAL_SYNC_MIN_FLUSH_BYTES: usize = 512;
+
+/// Returns true when a completed DEC-2026 frame (`\x1b[?2026l`) should flush immediately.
+pub fn should_flush_completed_sync(
+    first_paint_done: bool,
+    saw_sync_end: bool,
+    buffered_bytes: usize,
+) -> bool {
+    saw_sync_end && (first_paint_done || buffered_bytes >= INITIAL_SYNC_MIN_FLUSH_BYTES)
+}
+
+/// Clamps any lingering DEC-2026 48ms hold deadline back down to `normal` once `in_sync` closes.
+pub fn clamp_non_sync_deadline<T: Ord>(existing: Option<T>, normal: T) -> T {
+    match existing {
+        Some(prev) => prev.min(normal),
+        None => normal,
+    }
+}
 
 const SEQ_LEN: usize = 8;
 const TAIL_CAP: usize = SEQ_LEN - 1;
@@ -199,5 +219,32 @@ mod tests {
         assert!(!out.in_sync);
         assert!(!out.saw_sync_begin);
         assert!(!out.saw_sync_end);
+    }
+
+    #[test]
+    fn codex_initial_attach_flushes_completed_screen_immediately_and_clamps_deadline() {
+        let mut t = SyncFrameTracker::new();
+        // f[0]: 80-byte preamble ending with ?2026l -> must NOT prematurely flush (< 512B)
+        let o0 = t.feed(b"\x1b[?1004h\x1b[?2004h\x1b[?2026l");
+        assert!(!o0.in_sync && o0.saw_sync_end);
+        assert!(!should_flush_completed_sync(false, o0.saw_sync_end, 80));
+
+        // f[1]: standalone 14-byte ?2026h -> enters sync (deadline extended to +48ms)
+        let o1 = t.feed(b"\x1b[?2026h\x1b[1;1H");
+        assert!(o1.in_sync);
+
+        // f[2]: 12KB initial screen ending with ?2026l -> MUST flush immediately on first paint
+        let o2 = t.feed(b"rendered screen payload...\x1b[?2026l");
+        assert!(!o2.in_sync && o2.saw_sync_end);
+        assert!(should_flush_completed_sync(false, o2.saw_sync_end, 12_288));
+
+        // Small (<512B) closed sync block still clamps stale 48ms deadline back to 12ms normal deadline
+        assert!(!should_flush_completed_sync(false, true, 200));
+        assert_eq!(clamp_non_sync_deadline(Some(49u64), 12u64), 12u64);
+        assert_eq!(clamp_non_sync_deadline(Some(8u64), 16u64), 8u64);
+        assert_eq!(clamp_non_sync_deadline(None, 16u64), 16u64);
+
+        // Steady-state (after first paint): any completed sync frame flushes regardless of size
+        assert!(should_flush_completed_sync(true, true, 43));
     }
 }

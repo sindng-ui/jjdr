@@ -28,6 +28,86 @@ export interface AttachXtermInteractionDeps {
   onCompositionChange?: (composing: boolean) => void;
 }
 
+export interface CodexSubmitGapParams {
+  sinceLastSendMs: number;
+  prevWasPaste: boolean;
+  prevLen: number;
+  burstCount: number;
+}
+
+/**
+ * Computes the pre-Enter safety gap for Codex CLI submissions.
+ * Applies a 55ms settle window only after bracketed pastes, multi-character chunks,
+ * or rapid keystroke bursts (>= 3 consecutive fast inputs) so normal single-char
+ * typing followed by Enter has 0ms artificial delay.
+ */
+export function computeCodexSubmitGapMs({
+  sinceLastSendMs,
+  prevWasPaste,
+  prevLen,
+  burstCount,
+}: CodexSubmitGapParams): number {
+  if (sinceLastSendMs >= 65) return 0;
+  const needsBurstSettle = prevWasPaste || prevLen >= 2 || burstCount >= 3;
+  if (!needsBurstSettle) return 0;
+  const remaining = 55 - sinceLastSendMs;
+  return remaining > 2 ? remaining : 0;
+}
+
+export interface CodexSubmitTracker {
+  recordInput: (ch: number, data: string, nowMs?: number) => void;
+  consumeEnterGapMs: (
+    ch: number,
+    prevChunk: string,
+    nextChunk: string,
+    sinceLastSendMs: number,
+    isCodex: boolean
+  ) => number;
+}
+
+/**
+ * Pure per-channel tracker coordinating burst/paste metadata with `createTerminalInputQueue`'s
+ * `getSubmitGapMs` hook. Isolates burst state across channels and resets cleanly only when
+ * Enter is actually consumed (preserving burst detection across async queued drains).
+ */
+export function createCodexSubmitTracker(): CodexSubmitTracker {
+  let lastCh: number | null = null;
+  let lastAt = 0;
+  let wasPaste = false;
+  let burstCount = 0;
+
+  return {
+    recordInput(ch, data, nowMs = performance.now()) {
+      if (data === "\r") return;
+      const isPaste = data.startsWith("\x1b[200~");
+      if (lastCh !== ch || nowMs - lastAt > 120) {
+        burstCount = 1;
+      } else {
+        burstCount += 1;
+      }
+      lastCh = ch;
+      lastAt = nowMs;
+      wasPaste = isPaste;
+    },
+    consumeEnterGapMs(ch, prevChunk, nextChunk, sinceLastSendMs, isCodex) {
+      if (nextChunk !== "\r") return 0;
+      const sameCh = lastCh === ch;
+      const prevWasPaste =
+        (sameCh && wasPaste) || prevChunk.startsWith("\x1b[200~");
+      const count = sameCh ? burstCount : 0;
+      burstCount = 0;
+      wasPaste = false;
+      if (!isCodex) return 0;
+      return computeCodexSubmitGapMs({
+        sinceLastSendMs,
+        prevWasPaste,
+        prevLen: prevChunk.length,
+        burstCount: count,
+      });
+    },
+  };
+}
+
 /**
  * Wires selection caching, OSC 52 clipboard writes, smart Ctrl+C/V & image paste,
  * right-click copy, and prompt submission tracking onto an XTerm instance.
@@ -48,23 +128,27 @@ export function attachXtermInteractionHandlers({
   let lastOsc52At = 0;
   let typedLineBuf = "";
   let typedLineAddr: string | null = null;
+  const submitTracker = createCodexSubmitTracker();
   const imeShiftEnter = createImeShiftEnterCoordinator();
   const inputQueue = createTerminalInputQueue(writeTerminalInput, {
-    getSubmitGapMs: (_ch, prevChunk, nextChunk, sinceLastSendMs) => {
+    getSubmitGapMs: (ch, prevChunk, nextChunk, sinceLastSendMs) => {
       if (nextChunk !== "\r") return 0;
       const addr = getActiveAddress();
-      if (!addr) return 0;
-      const termInfo = useAppStore.getState().terminals[addr];
-      if (!isCodexTerminalInfo(termInfo)) return 0;
-      const isBurstPrev =
-        prevChunk.startsWith("\x1b[200~") ||
-        prevChunk.length >= 2 ||
-        sinceLastSendMs < 65;
-      if (!isBurstPrev) return 0;
-      const remaining = 55 - sinceLastSendMs;
-      return remaining > 2 ? remaining : 0;
+      const termInfo = addr ? useAppStore.getState().terminals[addr] : undefined;
+      return submitTracker.consumeEnterGapMs(
+        ch,
+        prevChunk,
+        nextChunk,
+        sinceLastSendMs,
+        isCodexTerminalInfo(termInfo)
+      );
     },
   });
+
+  const enqueueUserInput = (ch: number, data: string) => {
+    submitTracker.recordInput(ch, data);
+    inputQueue.enqueue(ch, data);
+  };
 
   const trackPromptInput = (data: string) => {
     const addr = getActiveAddress();
@@ -125,9 +209,9 @@ export function attachXtermInteractionHandlers({
     getActiveChannel,
     sendData: (ch, data) => {
       const appendShiftEnter = imeShiftEnter.consumePendingAfterData(ch);
-      inputQueue.enqueue(ch, data);
+      enqueueUserInput(ch, data);
       if (appendShiftEnter) {
-        inputQueue.enqueue(ch, SHIFT_ENTER_SEQUENCE);
+        enqueueUserInput(ch, SHIFT_ENTER_SEQUENCE);
       }
     },
     onCompositionChange: (composing) => {
@@ -217,7 +301,7 @@ export function attachXtermInteractionHandlers({
         if (ch !== null) {
           ev.preventDefault();
           imeShiftEnter.handleShiftEnter(ch, (targetCh) => {
-            inputQueue.enqueue(targetCh, SHIFT_ENTER_SEQUENCE);
+            enqueueUserInput(targetCh, SHIFT_ENTER_SEQUENCE);
           });
         }
       }
@@ -274,7 +358,7 @@ export function attachXtermInteractionHandlers({
     if (!built.payload) return;
 
     term.scrollToBottom();
-    inputQueue.enqueue(ch, built.payload);
+    enqueueUserInput(ch, built.payload);
 
     if (addr) {
       if (typedLineAddr !== addr) {
@@ -310,7 +394,7 @@ export function attachXtermInteractionHandlers({
     if (hasImage) {
       ev.preventDefault();
       ev.stopPropagation();
-      inputQueue.enqueue(ch, "\x16");
+      enqueueUserInput(ch, "\x16");
     }
   };
   hostEl.addEventListener("paste", onPasteCapture, true);
@@ -358,7 +442,7 @@ export function attachXtermInteractionHandlers({
 
   const dataSub = term.onData((data) => {
     const kind = classifyXtermOnData(data);
-    if (kind === "drop_duplicate_focus") {
+    if (kind === "drop_duplicate_focus" || kind === "drop_mouse_hover") {
       return;
     }
     const channel = getActiveChannel();
@@ -370,9 +454,9 @@ export function attachXtermInteractionHandlers({
     }
     if (channel !== null) {
       const appendShiftEnter = imeShiftEnter.consumePendingAfterData(channel);
-      inputQueue.enqueue(channel, data);
+      enqueueUserInput(channel, data);
       if (appendShiftEnter) {
-        inputQueue.enqueue(channel, SHIFT_ENTER_SEQUENCE);
+        enqueueUserInput(channel, SHIFT_ENTER_SEQUENCE);
       }
     }
     trackPromptInput(data);

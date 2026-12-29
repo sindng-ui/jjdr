@@ -51,3 +51,22 @@ export function shouldAutoUpgradeFullHistory({
   if (baseY < 200) return false;
   return viewportY <= 2;
 }
+
+/**
+ * Schedules terminal stream attachment. When transitioning from Standby (`!prevAddr`) to
+ * a Live stream with 0ms debounce, waits 1 animation frame so newly mounted chrome
+ * (`TerminalPresetBar`, `TerminalSessionTabs`) commits its layout height before measuring
+ * initial `cols`/`rows`, preventing a follow-up resize redraw.
+ */
+export function scheduleTerminalConnect(
+  delayMs: number,
+  waitForLayoutFrame: boolean,
+  run: () => void
+): () => void {
+  if (waitForLayoutFrame && delayMs === 0 && typeof requestAnimationFrame === "function") {
+    const rafId = requestAnimationFrame(() => run());
+    return () => cancelAnimationFrame(rafId);
+  }
+  const timer = setTimeout(run, delayMs);
+  return () => clearTimeout(timer);
+}

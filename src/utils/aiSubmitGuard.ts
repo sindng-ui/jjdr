@@ -9,9 +9,9 @@ import {
 import { isCodexTerminalInfo } from "./xtermImeBridge";
 import { isTrustFolderPromptVisible } from "./flowWorkspace";
 
-export const CODEX_SUBMIT_SETTLE_MS = 480;
+export const CODEX_SUBMIT_SETTLE_MS = 520;
 export const DEFAULT_AI_SUBMIT_SETTLE_MS = 280;
-export const SECOND_SUBMIT_CHECK_DELAY_MS = 650;
+export const SECOND_SUBMIT_CHECK_DELAY_MS = 700;
 const MAX_SUBMIT_GUARD_ADDRS = 128;
 
 const latestGuardGenByAddr = new Map<string, number>();
@@ -50,7 +50,9 @@ const LEADING_SPINNER_RE =
   /^[\s│┃║]*[\u2800-\u28ff◐◓◑◒◴◷◶◵\u22b6\u22b7]\s*\S/;
 
 const FOOTER_STATUS_LINE_RE =
-  /(?:\?\s*for\s+shortcuts|press\s+'i'\s+for\s+insert|\b\d+%\s*(?:left|context|ctx)\b|tab\s+to\s+queue|ctrl\+o\s+to\s+expand|shift\+tab|no\s+sandbox|bypass\s+permissions)/i;
+  /(?:\?\s*for\s+shortcuts|←\s*for\s+agents|press\s+'i'\s+for\s+insert|\b\d+%\s*(?:left|context|ctx)\b|tab\s+to\s+queue|ctrl\+o\s+to\s+expand|shift\+tab|no\s+sandbox|bypass\s+permissions|approve-for-me|workspace-write|full\s+access)/i;
+
+const CODEX_MODEL_FOOTER_RE = /^(?:gpt-\d|o[134](?:-[a-z0-9]+)?\b)/i;
 
 const UNCONDITIONAL_PLACEHOLDER_RE = /(?:ask\s+codex|type\s+your\s+message)/i;
 
@@ -63,6 +65,15 @@ const BOX_BORDER_ONLY_RE = /^[\s─━═╭╮╰╯┌┐└┘├┤┬┴┼
 
 const PERMISSION_PREVIEW_RE =
   /(?:allow\s+(?:once|always|this|edit|command|tool)|do\s+you\s+want\s+to\s+(?:proceed|allow|run|continue|make\s+this\s+edit)|approve\s+(?:this|command|tool)|\[\s*[Yy]\/[Nn]\s*\]|\([Yy]\/[Nn]\)|press\s+enter\s+to\s+(?:confirm|allow|approve))/i;
+
+function isFooterStatusLine(line: string, low: string): boolean {
+  if (FOOTER_STATUS_LINE_RE.test(low)) return true;
+  return (
+    !COMPOSER_PREFIX_RE.test(line) &&
+    CODEX_MODEL_FOOTER_RE.test(line) &&
+    line.includes("·")
+  );
+}
 
 function isComposerPlaceholderLine(line: string, low: string): boolean {
   return (
@@ -86,7 +97,7 @@ export function hasExplicitlyEmptyComposer(
 
   for (const line of nonEmpty.slice(0, 8)) {
     const low = line.toLowerCase();
-    if (FOOTER_STATUS_LINE_RE.test(low) || BOX_BORDER_ONLY_RE.test(line)) {
+    if (isFooterStatusLine(line, low) || BOX_BORDER_ONLY_RE.test(line)) {
       continue;
     }
     if (
@@ -168,7 +179,7 @@ export function isPromptLikelyStillInComposer(
   for (const line of nonEmpty) {
     const low = line.toLowerCase();
     // Skip bottom status footers and decorative box dividers to reach the composer box.
-    if (FOOTER_STATUS_LINE_RE.test(low) || BOX_BORDER_ONLY_RE.test(line)) {
+    if (isFooterStatusLine(line, low) || BOX_BORDER_ONLY_RE.test(line)) {
       continue;
     }
     // If an empty composer or placeholder appears BELOW any prompt/transcript echo,
@@ -301,6 +312,26 @@ export function shouldSendAiSubmitFollowup(
   return true;
 }
 
+async function sendRescueEnter(
+  address: string,
+  flushPasteBurst: boolean
+): Promise<void> {
+  let submitFn: typeof tauriBridge.submitAiTerminalEnter | null = null;
+  try {
+    const candidate = tauriBridge.submitAiTerminalEnter;
+    if (typeof candidate === "function") {
+      submitFn = candidate;
+    }
+  } catch {
+    submitFn = null;
+  }
+  if (submitFn) {
+    await submitFn(address, flushPasteBurst);
+    return;
+  }
+  await tauriBridge.sendTerminalKeys(address, ["enter"]);
+}
+
 /**
  * Verifies prompt submission for non-shell AI CLIs (Codex, Gemini, Claude, Agy, etc.)
  * after `sendTerminalText(address, clean, true)`.
@@ -399,7 +430,7 @@ export async function ensureAiPromptSubmitted(
   }
 
   try {
-    await tauriBridge.sendTerminalKeys(address, ["enter"]);
+    await sendRescueEnter(address, isCodexTerminalInfo(term1 ?? initialTerm));
   } catch {
     return;
   }
@@ -425,7 +456,7 @@ export async function ensureAiPromptSubmitted(
     })
   ) {
     try {
-      await tauriBridge.sendTerminalKeys(address, ["enter"]);
+      await sendRescueEnter(address, isCodexTerminalInfo(term2 ?? initialTerm));
     } catch {
       // Terminal closed or detached mid-wait; original send already succeeded.
     }

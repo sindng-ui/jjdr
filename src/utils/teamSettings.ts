@@ -85,6 +85,7 @@ export function sanitizeCodexTierCliOptions(
   const out: string[] = [];
   let seenApprove = false;
   let seenNoDaemon = false;
+  let seenNoAltScreen = false;
 
   for (const entry of options) {
     const trimmed = entry.trim();
@@ -108,6 +109,9 @@ export function sanitizeCodexTierCliOptions(
       } else if (low === "--no-daemon") {
         if (seenNoDaemon) continue;
         seenNoDaemon = true;
+      } else if (low === "--no-alt-screen") {
+        if (seenNoAltScreen) continue;
+        seenNoAltScreen = true;
       }
       rebuilt.push(tok);
     }
@@ -116,8 +120,15 @@ export function sanitizeCodexTierCliOptions(
     }
   }
 
-  if (isCodex && !seenNoDaemon) {
-    out.unshift("--no-daemon");
+  if (isCodex) {
+    if (!seenNoDaemon) {
+      out.unshift("--no-daemon");
+    }
+    if (!seenNoAltScreen) {
+      const idx = out.indexOf("--no-daemon");
+      const insertIdx = idx >= 0 ? idx + 1 : Math.min(1, out.length);
+      out.splice(insertIdx, 0, "--no-alt-screen");
+    }
   }
   return out;
 }
@@ -463,7 +474,7 @@ export function getDefaultAutoReviewCliOptions(agentRaw: string): string[] {
   const bin = normalizeAgentBinForCompare(agentRaw);
   if (bin === "gemini") return ["-y"];
   if (bin === "claude") return ["--permission-mode auto"];
-  if (bin === "codex") return ["--no-daemon", "--approve-for-me"];
+  if (bin === "codex") return ["--no-daemon", "--no-alt-screen", "--approve-for-me"];
   if (bin === "agy") return ["--dangerously-skip-permissions", "-i"];
   return [];
 }

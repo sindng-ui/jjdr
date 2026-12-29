@@ -13,7 +13,32 @@ pub struct CodexScreenAnalysis {
     pub summary: String,
 }
 
+fn is_codex_command_token(raw: &str) -> bool {
+    let trimmed = raw.trim().trim_matches(|c| c == '"' || c == '\'');
+    if trimmed.is_empty() {
+        return false;
+    }
+    let norm = trimmed.replace('\\', "/").to_ascii_lowercase();
+    if norm.contains("@openai/codex") || norm.contains("/openai/codex/") {
+        return true;
+    }
+    let base = norm.rsplit('/').next().unwrap_or("");
+    matches!(
+        base,
+        "codex"
+            | "codex.exe"
+            | "codex.cmd"
+            | "codex.bat"
+            | "codex.ps1"
+            | "codex.js"
+            | "codex.mjs"
+            | "codex.cjs"
+    )
+}
+
 /// True when the terminal is running OpenAI Codex CLI.
+/// Intentionally does not match `title` or `cwd` so non-Codex CLIs working inside a
+/// repo/branch named `*codex*` are never misclassified.
 pub fn is_codex_terminal(t: &Terminal) -> bool {
     if let Some(agent) = t.labels.get("jjdr.agent") {
         if agent.to_ascii_lowercase().contains("codex") {
@@ -29,11 +54,17 @@ pub fn is_codex_terminal(t: &Terminal) -> bool {
         if fg.name.to_ascii_lowercase().contains("codex") {
             return true;
         }
+        if fg.argv.iter().take(4).any(|a| is_codex_command_token(a)) {
+            return true;
+        }
     }
     if let Some(first) = t.argv.first() {
         if first.to_ascii_lowercase().contains("codex") {
             return true;
         }
+    }
+    if t.argv.iter().skip(1).take(3).any(|a| is_codex_command_token(a)) {
+        return true;
     }
     false
 }
@@ -424,5 +455,48 @@ mod tests {
 
         let stale_trust = "Trust this directory?\n› 1. Yes, continue\n› Ask Codex anything\n? for shortcuts";
         assert!(analyze_codex_screen(stale_trust).is_none());
+    }
+
+    #[test]
+    fn detects_wrapper_launched_codex_without_false_positive_on_folder_or_title() {
+        use crate::herdr::types::Foreground;
+
+        let wrapped_node = Terminal {
+            address: "t1".into(),
+            argv: vec!["pwsh.exe".into()],
+            foreground: Some(Foreground {
+                pid: 42,
+                name: "node.exe".into(),
+                argv: vec![
+                    "node.exe".into(),
+                    "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js".into(),
+                ],
+                cwd: "C:\\repo".into(),
+            }),
+            ..Default::default()
+        };
+        assert!(is_codex_terminal(&wrapped_node));
+
+        let wrapped_cmd = Terminal {
+            address: "t2".into(),
+            argv: vec!["cmd.exe".into(), "/c".into(), "codex.cmd".into()],
+            ..Default::default()
+        };
+        assert!(is_codex_terminal(&wrapped_cmd));
+
+        let claude_in_codex_repo = Terminal {
+            address: "t3".into(),
+            argv: vec!["claude".into()],
+            cwd: "C:\\repos\\fix-codex-submit".into(),
+            title: "Fix codex submit bug | fix-codex-submit".into(),
+            foreground: Some(Foreground {
+                pid: 99,
+                name: "claude.exe".into(),
+                argv: vec!["claude.exe".into(), "--permission-mode".into(), "auto".into()],
+                cwd: "C:\\repos\\fix-codex-submit".into(),
+            }),
+            ..Default::default()
+        };
+        assert!(!is_codex_terminal(&claude_in_codex_repo));
     }
 }

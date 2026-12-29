@@ -1,8 +1,9 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Settings2, Sparkles } from "lucide-react";
 import type { PromptPreset } from "../../types/domain";
 import {
   sendTerminalText,
+  submitAiTerminalEnter,
   writeTerminalInput,
 } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
@@ -29,6 +30,7 @@ interface TerminalPresetBarProps {
 async function dispatchPresetToTerminal(
   address: string,
   channel: number | null,
+  getActiveChannel: () => number | null,
   prompt: string
 ): Promise<void> {
   const clean = prompt.replace(/\r\n/g, "\n").trim();
@@ -42,11 +44,8 @@ async function dispatchPresetToTerminal(
     preDispatchPreviewLines: prePreview?.lines ?? null,
   };
   const isAi = isAiCliTerminal(term);
-  const submitDelayMs = isAi
-    ? isCodexTerminalInfo(term)
-      ? 280
-      : 160
-    : 90;
+  const isCodex = isCodexTerminalInfo(term);
+  const submitDelayMs = isAi ? 160 : 90;
 
   const prevTurn = term?.turn ?? 0;
   if (channel !== null) {
@@ -57,8 +56,33 @@ async function dispatchPresetToTerminal(
     });
     if (!built.payload) return;
     await writeTerminalInput(channel, built.payload);
-    await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
-    await writeTerminalInput(channel, "\r");
+    let submittedViaChannel = false;
+    try {
+      if (isCodex) {
+        // Flush Codex Windows ConPTY PasteBurst via Right (\x1b[C) before Enter (\r)
+        await new Promise<void>((resolve) => setTimeout(resolve, 220));
+        if (getActiveChannel() === channel) {
+          await writeTerminalInput(channel, "\x1b[C");
+          await new Promise<void>((resolve) => setTimeout(resolve, 120));
+          if (getActiveChannel() === channel) {
+            await writeTerminalInput(channel, "\r");
+            submittedViaChannel = true;
+          }
+        }
+      } else {
+        await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
+        if (getActiveChannel() === channel) {
+          await writeTerminalInput(channel, "\r");
+          submittedViaChannel = true;
+        }
+      }
+    } catch {
+      submittedViaChannel = false;
+    }
+    if (!submittedViaChannel) {
+      // User switched worktrees or channel detached mid-sleep: submit via backend fallback
+      await submitAiTerminalEnter(address, isCodex).catch(() => {});
+    }
     if (isAi) {
       void ensureAiPromptSubmitted(address, clean, prevTurn, guardOpts).catch(
         () => {}
@@ -84,7 +108,10 @@ export const TerminalPresetBar = React.memo(function TerminalPresetBar({
   const [sendingId, setSendingId] = useState<string | null>(null);
   const showToast = useUiStore((s) => s.showToast);
 
-  const validPresets = presets.filter((p) => p.label.trim() && p.prompt.trim());
+  const validPresets = useMemo(
+    () => presets.filter((p) => p.label.trim() && p.prompt.trim()),
+    [presets]
+  );
 
   const handleSend = useCallback(
     async (preset: PromptPreset) => {
@@ -94,7 +121,7 @@ export const TerminalPresetBar = React.memo(function TerminalPresetBar({
       setSendingId(preset.id);
       try {
         const ch = getActiveChannel();
-        await dispatchPresetToTerminal(targetAddress, ch, text);
+        await dispatchPresetToTerminal(targetAddress, ch, getActiveChannel, text);
         useUiStore.getState().recordTerminalSubmit(targetAddress);
         useAppStore.getState().recordTerminalPromptMission(targetAddress, text);
         const term = useAppStore.getState().terminals[targetAddress];

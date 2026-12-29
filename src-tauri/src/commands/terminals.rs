@@ -144,9 +144,10 @@ fn normalize_agent_argv_with_options(
     if bin == "codex" {
         // Normalize any legacy `--dangerously-*` flag on Codex:
         // - In autonomous mode, replace with `--approve-for-me` (deduplicated).
-        // - In Safe Mode (`autonomous == false`), strip it so `codex --no-daemon` stays safe.
-        let mut sanitized = Vec::with_capacity(argv.len() + 2);
+        // - In Safe Mode (`autonomous == false`), strip it so `codex --no-daemon --no-alt-screen` stays safe.
+        let mut sanitized = Vec::with_capacity(argv.len() + 3);
         let mut seen_approve = false;
+        let mut seen_no_alt_screen = false;
         for (idx, tok) in argv.into_iter().enumerate() {
             if idx > 0 && tok.to_ascii_lowercase().starts_with("--dangerously-") {
                 if autonomous && !seen_approve {
@@ -164,11 +165,21 @@ fn normalize_agent_argv_with_options(
                 }
                 seen_approve = true;
             }
+            if idx > 0 && tok == "--no-alt-screen" {
+                if seen_no_alt_screen {
+                    continue;
+                }
+                seen_no_alt_screen = true;
+            }
             sanitized.push(tok);
         }
         argv = sanitized;
         if !argv.iter().any(|a| a == "--no-daemon") {
             argv.push("--no-daemon".into());
+        }
+        if !seen_no_alt_screen {
+            let insert_idx = argv.iter().position(|a| a == "--no-daemon").map(|i| i + 1).unwrap_or(argv.len());
+            argv.insert(insert_idx, "--no-alt-screen".into());
         }
     }
 
@@ -426,7 +437,7 @@ pub async fn send_terminal_text(
     let force_flag = force.unwrap_or(false);
 
     // For live attached Codex sessions (Alt+W Flow split & terminal drawer), send via
-    // bracketed paste + delayed standalone `\r` so Codex PasteBurst never swallows Enter as newline.
+    // bracketed paste + Right (\x1b[C) + standalone `\r` so Codex PasteBurst never swallows Enter.
     if non_empty && force_flag {
         let is_live_codex = {
             let map = state.hub.terminals.read().await;
@@ -496,6 +507,25 @@ pub async fn send_terminal_keys(
     if sent_enter {
         state.hub.notify_gemini_user_approved(&address).await;
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn submit_ai_terminal_enter(
+    state: State<'_, AppState>,
+    address: String,
+    flush_paste_burst: Option<bool>,
+) -> Result<(), String> {
+    crate::herdr::codex_submit::submit_ai_terminal_enter(
+        &state.attach,
+        &state.stream_herdr,
+        &state.herdr,
+        &address,
+        flush_paste_burst.unwrap_or(false),
+    )
+    .await?;
+    state.hub.notify_gemini_user_approved(&address).await;
+    state.hub.notify_codex_user_input(&address).await;
     Ok(())
 }
 
@@ -774,21 +804,23 @@ mod tests {
     #[test]
     fn codex_single_token_with_spaces_is_split_and_receives_approve_for_me_flags() {
         let out = normalize_agent_argv(vec!["codex --no-daemon".into()], None, true);
-        assert_eq!(out, vec!["codex", "--no-daemon", "--approve-for-me"]);
+        assert_eq!(out, vec!["codex", "--no-daemon", "--no-alt-screen", "--approve-for-me"]);
 
-        // Legacy `--dangerously-*` is forcibly replaced with `--approve-for-me`
+        // Legacy `--dangerously-*` is forcibly replaced with `--approve-for-me` and keeps inline `--no-alt-screen`
         let replaced = normalize_agent_argv(
             vec![
                 "codex".into(),
                 "--no-daemon".into(),
+                "--no-alt-screen".into(),
+                "--no-alt-screen".into(),
                 "--dangerously-bypass-approvals-and-sandbox".into(),
             ],
             None,
             true,
         );
-        assert_eq!(replaced, vec!["codex", "--no-daemon", "--approve-for-me"]);
+        assert_eq!(replaced, vec!["codex", "--no-daemon", "--no-alt-screen", "--approve-for-me"]);
 
-        // Safe Mode (`autonomous: false`) keeps `codex --no-daemon` without `--approve-for-me`
+        // Safe Mode (`autonomous: false`) keeps `codex --no-daemon --no-alt-screen` without `--approve-for-me`
         let safe = normalize_agent_argv(
             vec![
                 "codex".into(),
@@ -797,7 +829,7 @@ mod tests {
             None,
             false,
         );
-        assert_eq!(safe, vec!["codex", "--no-daemon"]);
+        assert_eq!(safe, vec!["codex", "--no-daemon", "--no-alt-screen"]);
     }
 
     #[test]
@@ -813,6 +845,7 @@ mod tests {
             vec![
                 "codex",
                 "--no-daemon",
+                "--no-alt-screen",
                 "--sandbox",
                 "workspace-write",
                 "--ask-for-approval",
@@ -832,6 +865,7 @@ mod tests {
                 "codex",
                 "--sandbox=read-only",
                 "--no-daemon",
+                "--no-alt-screen",
                 "--ask-for-approval",
                 "never"
             ]

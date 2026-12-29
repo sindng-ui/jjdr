@@ -295,7 +295,7 @@
 
 ### `S7-7` 4-탭 Settings 모달
 - **진입 트리거**: 좌측 레일/상단바 설정 아이콘
-- **핵심 흐름**: 외관(7-Theme, UI 줌), 일반/성능(Scrollback, Attach History, **Worktree 저장 경로 Dev Drive ReFS/SSD 지정·실시간 안전 검증·O(1) 용량 바·자동 리뷰 루트 연동·HDD 자동 감지 안내 및 저부하 Git 직렬화 토글·잔여 `.jjdr-trash-*` 정리·C++/C# Dev Drive 팁**, Codex 자율 실행 모드 YOLO `bypass` 기본값(`--no-daemon --approve-for-me` · 안전모드 `autonomous: false` 시 `--no-daemon` 단독 유지) vs `workspace_write` 회사 정책 호환, 자동승인 범위, Daybreak 자동 계속, 성능 HUD `Git Scan`/`Echo/Backpressure` 지표 포함), Gemini 브릿지, 팀 자동 리뷰 연결 설정(3-Tier `codex` `--dangerously-*` → `--approve-for-me` 강제 정규화 + `--no-daemon` 유지).
+- **핵심 흐름**: 외관(7-Theme, UI 줌), 일반/성능(Scrollback, Attach History, **Worktree 저장 경로 Dev Drive ReFS/SSD 지정·실시간 안전 검증·O(1) 용량 바·자동 리뷰 루트 연동·HDD 자동 감지 안내 및 저부하 Git 직렬화 토글·잔여 `.jjdr-trash-*` 정리·C++/C# Dev Drive 팁**, Codex 자율 실행 모드 YOLO `bypass` 기본값(Inline `--no-daemon --no-alt-screen --approve-for-me` · 안전모드 `autonomous: false` 시 `--no-daemon --no-alt-screen` 유지) vs `workspace_write` 회사 정책 호환, 자동승인 범위, Daybreak 자동 계속, 성능 HUD `Git Scan`/`Echo/Backpressure` 지표 포함), Gemini 브릿지, 팀 자동 리뷰 연결 설정(3-Tier `codex` `--dangerously-*` → `--approve-for-me` 강제 정규화 + `--no-daemon --no-alt-screen` 유지).
 - **연관 핵심 파일**: `src/components/modals/SettingsModal.tsx`, `src/components/modals/settings/{GeneralSettingsTab,PerformanceSettingsSection,WorktreeStorageSettingsSection}.tsx`, `src/components/shared/PerfProfilerHud.tsx`, `src-tauri/src/git/{storage_probe,worktree_paths}.rs`
 - **성능·UX 불변식**: `React.lazy`, 원시 `teamState` 구독, FE↔BE 성능 상수 1:1 일치, Zero-Blur.
 

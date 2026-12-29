@@ -14,8 +14,33 @@ export function containsHangul(text: string): boolean {
   return HANGUL_RE.test(text);
 }
 
+const CODEX_COMMAND_BASENAMES = new Set([
+  "codex",
+  "codex.exe",
+  "codex.cmd",
+  "codex.bat",
+  "codex.ps1",
+  "codex.js",
+  "codex.mjs",
+  "codex.cjs",
+]);
+
+function isCodexCommandToken(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim().replace(/^["']+|["']+$/g, "");
+  if (!trimmed) return false;
+  const norm = trimmed.replace(/\\/g, "/").toLowerCase();
+  if (norm.includes("@openai/codex") || norm.includes("/openai/codex/")) {
+    return true;
+  }
+  const base = norm.split("/").pop() ?? "";
+  return CODEX_COMMAND_BASENAMES.has(base);
+}
+
 /**
  * True when the terminal is running OpenAI Codex CLI (Rust crossterm / ConPTY).
+ * Intentionally excludes `title`/`cwd` so non-Codex CLIs working inside a
+ * `*codex*` worktree are never misclassified.
  */
 export function isCodexTerminalInfo(
   t: TerminalInfo | null | undefined
@@ -27,8 +52,21 @@ export function isCodexTerminalInfo(
   if (app.includes("codex")) return true;
   const fg = t.foreground?.name?.toLowerCase() ?? "";
   if (fg.includes("codex")) return true;
+  const fgArgv = t.foreground?.argv;
+  if (Array.isArray(fgArgv)) {
+    const limit = Math.min(4, fgArgv.length);
+    for (let i = 0; i < limit; i += 1) {
+      if (isCodexCommandToken(fgArgv[i])) return true;
+    }
+  }
   const firstArg = t.argv?.[0]?.toLowerCase() ?? "";
   if (firstArg.includes("codex")) return true;
+  if (Array.isArray(t.argv)) {
+    const limit = Math.min(4, t.argv.length);
+    for (let i = 1; i < limit; i += 1) {
+      if (isCodexCommandToken(t.argv[i])) return true;
+    }
+  }
   return false;
 }
 

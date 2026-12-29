@@ -104,7 +104,7 @@ pub fn is_codex_agent_bin(raw: &str) -> bool {
 }
 
 /// Sanitize Codex CLI option entries by replacing any `--dangerously-*` token with
-/// `--approve-for-me` (deduplicated) while preserving `--no-daemon`.
+/// `--approve-for-me` (deduplicated) while preserving `--no-daemon` and `--no-alt-screen`.
 /// When `strict_codex` is false (e.g. inherited project agent `""`), only the Codex-specific
 /// `--dangerously-bypass-approvals-and-sandbox` token is rewritten so Claude/Agy
 /// `--dangerously-skip-permissions` is never touched.
@@ -112,9 +112,10 @@ pub fn sanitize_codex_cli_option_tokens(
     options: Vec<String>,
     strict_codex: bool,
 ) -> Vec<String> {
-    let mut out = Vec::with_capacity(options.len() + 1);
+    let mut out = Vec::with_capacity(options.len() + 2);
     let mut seen_approve = false;
     let mut seen_no_daemon = false;
+    let mut seen_no_alt_screen = false;
 
     for entry in options {
         let trimmed = entry.trim();
@@ -146,6 +147,11 @@ pub fn sanitize_codex_cli_option_tokens(
                     continue;
                 }
                 seen_no_daemon = true;
+            } else if low == "--no-alt-screen" {
+                if seen_no_alt_screen {
+                    continue;
+                }
+                seen_no_alt_screen = true;
             }
             rebuilt.push(tok.to_string());
         }
@@ -154,13 +160,23 @@ pub fn sanitize_codex_cli_option_tokens(
         }
     }
 
-    if strict_codex && !seen_no_daemon {
-        out.insert(0, "--no-daemon".to_string());
+    if strict_codex {
+        if !seen_no_daemon {
+            out.insert(0, "--no-daemon".to_string());
+        }
+        if !seen_no_alt_screen {
+            let insert_idx = out
+                .iter()
+                .position(|e| e == "--no-daemon")
+                .map(|i| i + 1)
+                .unwrap_or_else(|| 1.min(out.len()));
+            out.insert(insert_idx, "--no-alt-screen".to_string());
+        }
     }
     out
 }
 
-/// Normalize a single 3-tier model config in-place (enforcing Codex `--approve-for-me` + `--no-daemon`).
+/// Normalize a single 3-tier model config in-place (enforcing Codex `--approve-for-me` + `--no-daemon` + `--no-alt-screen`).
 pub fn sanitize_tier_config(cfg: &mut ReviewModelTierConfig) {
     let is_codex = is_codex_agent_bin(&cfg.agent);
     let is_inherited = cfg.agent.trim().is_empty();
@@ -523,7 +539,7 @@ impl TeamOrchestrationSettings {
             .clamp(1, MAX_PER_PROJECT_AUTO_REVIEW_WORKERS);
     }
 
-    /// Enforce Codex `--approve-for-me` + `--no-daemon` across all 3 review model tiers.
+    /// Enforce Codex `--approve-for-me` + `--no-daemon` + `--no-alt-screen` across all 3 review model tiers.
     pub fn sanitize_all_model_tiers(&mut self) {
         sanitize_tier_config(&mut self.model_tier_high);
         sanitize_tier_config(&mut self.model_tier_medium);
@@ -817,12 +833,17 @@ mod tests {
             serde_json::from_str(json).expect("parse 3-tier codex migration");
         assert_eq!(
             parsed.model_tier_high.cli_options,
-            Some(vec!["--no-daemon".into(), "--approve-for-me".into()])
+            Some(vec![
+                "--no-daemon".into(),
+                "--no-alt-screen".into(),
+                "--approve-for-me".into()
+            ])
         );
         assert_eq!(
             parsed.model_tier_medium.cli_options,
             Some(vec![
                 "--no-daemon".into(),
+                "--no-alt-screen".into(),
                 "--approve-for-me".into(),
                 "--verbose".into()
             ])

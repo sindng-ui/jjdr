@@ -182,6 +182,7 @@ describe("teamSettings utilities", () => {
     ]);
     expect(getDefaultAutoReviewCliOptions("codex")).toEqual([
       "--no-daemon",
+      "--no-alt-screen",
       "--approve-for-me",
     ]);
     expect(getDefaultAutoReviewCliOptions("gemini")).toEqual(["-y"]);
@@ -206,17 +207,19 @@ describe("teamSettings utilities", () => {
     });
     expect(codexNormalized.model_tier_high.cli_options).toEqual([
       "--no-daemon",
+      "--no-alt-screen",
       "--approve-for-me",
     ]);
     expect(codexNormalized.model_tier_medium.cli_options).toEqual([
       "--no-daemon",
+      "--no-alt-screen",
       "--approve-for-me",
     ]);
     expect(codexNormalized.model_tier_low.cli_options).toEqual([
       "--dangerously-skip-permissions",
     ]);
     expect(formatAutoReviewCommandPreview("codex", "gpt-5.4")).toBe(
-      'codex --model gpt-5.4 --no-daemon --approve-for-me "Read .jjdr-review/prompt-<PR>.md ..."'
+      'codex --model gpt-5.4 --no-daemon --no-alt-screen --approve-for-me "Read .jjdr-review/prompt-<PR>.md ..."'
     );
 
     expect(

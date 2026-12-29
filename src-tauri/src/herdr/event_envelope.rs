@@ -1,0 +1,286 @@
+//! Pure normalization helpers for `herdr-core` `events.subscribe` notifications
+//! and Codex 12 Hz Braille spinner title suppression.
+
+use serde_json::{Map, Value};
+
+use super::types::Status;
+
+/// Extracts the terminal address from an unwrapped `herdr-core` event object.
+pub fn extract_event_address(val: &Value) -> Option<String> {
+    val.get("address")
+        .or_else(|| val.get("terminal"))
+        .and_then(|v| v.as_str())
+        .map(String::from)
+}
+
+/// Returns true when two optional `Status` snapshots carry identical observable fields.
+pub fn is_same_status(a: Option<&Status>, b: Option<&Status>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.state == y.state && x.app == y.app && x.kind == y.kind && x.msg == y.msg
+        }
+        _ => false,
+    }
+}
+
+/// Returns true when an incremental `events.subscribe` update produces no observable state change
+/// (or is a Codex-style Braille spinner-only title tick on a non-Gemini terminal) and should not
+/// mark `dirty_terminals` or emit `jjdr:state-batch`.
+pub fn should_suppress_incremental_noop(
+    kind: &str,
+    core_unchanged: bool,
+    title_unchanged: bool,
+    braille_spinner_only: bool,
+) -> bool {
+    if !core_unchanged {
+        return false;
+    }
+    if title_unchanged && matches!(kind, "status" | "turn" | "title") {
+        return true;
+    }
+    braille_spinner_only && kind == "title"
+}
+
+/// Unwraps `hc` JSON-RPC 2.0 event notifications (`{"jsonrpc":"2.0","method":"event","params":{...,"data":{...}}}`)
+/// into a flat event object compatible with `TerminalStateHub::apply_event`, while remaining
+/// 100% backward-compatible with legacy flat event objects.
+pub fn unwrap_herdr_event(raw: &Value) -> Value {
+    let inner = raw
+        .get("params")
+        .and_then(|v| v.as_object())
+        .or_else(|| raw.as_object());
+
+    let Some(inner_obj) = inner else {
+        return raw.clone();
+    };
+
+    let Some(data_obj) = inner_obj.get("data").and_then(|v| v.as_object()) else {
+        return Value::Object(inner_obj.clone());
+    };
+
+    let mut merged = Map::with_capacity(inner_obj.len() + data_obj.len());
+    for (k, v) in inner_obj {
+        if k == "data" {
+            continue;
+        }
+        merged.insert(k.clone(), v.clone());
+    }
+
+    // Preserve string terminal address when `data.terminal` carries a full Terminal object (e.g. `created`).
+    let outer_term_addr = inner_obj
+        .get("terminal")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+
+    for (k, v) in data_obj {
+        if matches!(k.as_str(), "seq" | "type" | "event" | "kind") && merged.contains_key(k) {
+            continue;
+        }
+        if k == "terminal" && v.is_object() {
+            if let Some(ref addr) = outer_term_addr {
+                merged
+                    .entry("address".to_string())
+                    .or_insert_with(|| Value::String(addr.clone()));
+            }
+            merged.insert(k.clone(), v.clone());
+            continue;
+        }
+        merged.insert(k.clone(), v.clone());
+    }
+
+    Value::Object(merged)
+}
+
+#[inline]
+fn is_braille_spinner_char(ch: char) -> bool {
+    ('\u{2800}'..='\u{28FF}').contains(&ch)
+}
+
+/// Strips leading whitespace and Unicode Braille Pattern spinner glyphs (`U+2800..=U+28FF`)
+/// followed by whitespace (e.g., `"⠧ happytext"` -> `"happytext"`).
+pub fn strip_leading_braille_spinner(title: &str) -> &str {
+    let mut s = title.trim_start();
+    let mut stripped_any = false;
+    while let Some(ch) = s.chars().next() {
+        if is_braille_spinner_char(ch) {
+            s = &s[ch.len_utf8()..];
+            stripped_any = true;
+        } else {
+            break;
+        }
+    }
+    if stripped_any {
+        s.trim_start()
+    } else {
+        s
+    }
+}
+
+/// Returns true when `prev` -> `next` only toggles or cycles a leading Braille spinner glyph
+/// without changing the underlying title text. Used on non-Gemini terminals (notably Codex CLI)
+/// to avoid firing 12 Hz `jjdr:state-batch` / Web Worker delta storms while Codex is working.
+pub fn is_braille_spinner_only_title_change(prev: &str, next: &str) -> bool {
+    if prev == next {
+        return false;
+    }
+    let prev_has_braille = prev
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(is_braille_spinner_char);
+    let next_has_braille = next
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(is_braille_spinner_char);
+    if !prev_has_braille && !next_has_braille {
+        return false;
+    }
+    strip_leading_braille_spinner(prev) == strip_leading_braille_spinner(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{
+        extract_event_address, is_braille_spinner_only_title_change, is_same_status,
+        should_suppress_incremental_noop, strip_leading_braille_spinner, unwrap_herdr_event,
+    };
+    use crate::herdr::types::Status;
+
+    #[test]
+    fn unwraps_hc_jsonrpc_status_title_turn_finished_removed_doc_and_missed_events() {
+        let status_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 8,
+                "terminal": "t1",
+                "type": "status",
+                "data": {
+                    "status": { "app": "codex", "msg": "Working", "state": "working" },
+                    "status_ms": 1700000000000u64
+                }
+            }
+        }));
+        assert_eq!(status_ev.get("seq").and_then(|v| v.as_u64()), Some(8));
+        assert_eq!(status_ev.get("type").and_then(|v| v.as_str()), Some("status"));
+        assert_eq!(status_ev.get("terminal").and_then(|v| v.as_str()), Some("t1"));
+        assert_eq!(
+            status_ev.pointer("/status/state").and_then(|v| v.as_str()),
+            Some("working")
+        );
+        assert_eq!(
+            status_ev.get("status_ms").and_then(|v| v.as_u64()),
+            Some(1700000000000)
+        );
+
+        let title_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 9,
+                "terminal": "t1",
+                "type": "title",
+                "data": { "title": "⠧ happytext" }
+            }
+        }));
+        assert_eq!(title_ev.get("title").and_then(|v| v.as_str()), Some("⠧ happytext"));
+        assert_eq!(title_ev.get("type").and_then(|v| v.as_str()), Some("title"));
+
+        let created_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 10,
+                "terminal": "t2",
+                "type": "created",
+                "data": {
+                    "terminal": { "address": "t2", "state": "live", "title": "codex" }
+                }
+            }
+        }));
+        assert!(created_ev.get("terminal").is_some_and(|v| v.is_object()));
+        assert_eq!(created_ev.get("address").and_then(|v| v.as_str()), Some("t2"));
+
+        let doc_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 11,
+                "type": "doc",
+                "data": { "name": "projects", "version": 42 }
+            }
+        }));
+        assert_eq!(doc_ev.get("type").and_then(|v| v.as_str()), Some("doc"));
+        assert_eq!(doc_ev.get("name").and_then(|v| v.as_str()), Some("projects"));
+        assert_eq!(doc_ev.get("version").and_then(|v| v.as_u64()), Some(42));
+    }
+
+    #[test]
+    fn preserves_legacy_flat_events_and_ignores_non_event_rpc_responses() {
+        let flat = json!({ "seq": 3, "type": "turn", "terminal": "t1", "turn": 5 });
+        let out = unwrap_herdr_event(&flat);
+        assert_eq!(out.get("turn").and_then(|v| v.as_u64()), Some(5));
+        assert_eq!(out.get("seq").and_then(|v| v.as_u64()), Some(3));
+
+        let rpc_res = json!({ "jsonrpc": "2.0", "id": 1, "result": { "ok": true } });
+        let out_res = unwrap_herdr_event(&rpc_res);
+        assert!(out_res.get("type").is_none());
+        assert!(out_res.get("event").is_none());
+        assert!(out_res.get("kind").is_none());
+    }
+
+    #[test]
+    fn detects_braille_spinner_only_title_mutations_without_hiding_real_changes() {
+        assert_eq!(strip_leading_braille_spinner("⠧ happytext"), "happytext");
+        assert_eq!(strip_leading_braille_spinner("  ⠏  happytext"), "happytext");
+        assert_eq!(strip_leading_braille_spinner("happytext"), "happytext");
+
+        assert!(is_braille_spinner_only_title_change("⠧ happytext", "⠏ happytext"));
+        assert!(is_braille_spinner_only_title_change("happytext", "⠋ happytext"));
+        assert!(is_braille_spinner_only_title_change("⠋ happytext", "happytext"));
+
+        assert!(!is_braille_spinner_only_title_change("⠧ happytext", "⠧ happytext"));
+        assert!(!is_braille_spinner_only_title_change("⠧ repoA", "⠧ repoB"));
+        assert!(!is_braille_spinner_only_title_change("◇ Ready", "✦ Working"));
+        assert!(!is_braille_spinner_only_title_change("repoA", "repoB"));
+    }
+
+    #[test]
+    fn compares_status_equality_and_suppresses_redundant_status_or_braille_ticks() {
+        let s1 = Status {
+            state: "working".into(),
+            app: Some("codex".into()),
+            kind: None,
+            msg: Some("Thinking".into()),
+            progress: None,
+            title: None,
+        };
+        let s2 = s1.clone();
+        let mut s3 = s1.clone();
+        s3.state = "done".into();
+
+        assert!(is_same_status(None, None));
+        assert!(is_same_status(Some(&s1), Some(&s2)));
+        assert!(!is_same_status(Some(&s1), Some(&s3)));
+        assert!(!is_same_status(Some(&s1), None));
+
+        assert_eq!(
+            extract_event_address(&json!({ "terminal": "t9" })),
+            Some("t9".to_string())
+        );
+        assert_eq!(
+            extract_event_address(&json!({ "address": "t8", "terminal": { "address": "t8" } })),
+            Some("t8".to_string())
+        );
+
+        assert!(should_suppress_incremental_noop("status", true, true, false));
+        assert!(should_suppress_incremental_noop("title", true, false, true));
+        assert!(!should_suppress_incremental_noop("title", true, false, false));
+        assert!(!should_suppress_incremental_noop("status", false, true, false));
+        assert!(!should_suppress_incremental_noop("finished", true, true, false));
+    }
+}

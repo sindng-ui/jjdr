@@ -459,6 +459,16 @@ export async function sendTerminalKeys(
   return invoke<void>("send_terminal_keys", { address, keys });
 }
 
+export async function submitAiTerminalEnter(
+  address: string,
+  flushPasteBurst = false
+): Promise<void> {
+  return invoke<void>("submit_ai_terminal_enter", {
+    address,
+    flushPasteBurst,
+  });
+}
+
 export async function approveTerminal(address: string): Promise<string[]> {
   return invoke<string[]>("approve_terminal", { address });
 }

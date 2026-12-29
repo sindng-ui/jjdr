@@ -2,13 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TerminalInfo } from "../types/domain";
 import { useAppStore } from "../store/useAppStore";
 
-const { sendTerminalKeysMock, requestPreviewRefreshMock } = vi.hoisted(() => ({
+const {
+  sendTerminalKeysMock,
+  submitAiTerminalEnterMock,
+  requestPreviewRefreshMock,
+} = vi.hoisted(() => ({
   sendTerminalKeysMock: vi.fn().mockResolvedValue(undefined),
+  submitAiTerminalEnterMock: vi.fn().mockResolvedValue(undefined),
   requestPreviewRefreshMock: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../services/tauriBridge", () => ({
   sendTerminalKeys: sendTerminalKeysMock,
+  submitAiTerminalEnter: submitAiTerminalEnterMock,
   requestPreviewRefresh: requestPreviewRefreshMock,
 }));
 
@@ -49,6 +55,7 @@ function mkTerm(
 describe("aiSubmitGuard", () => {
   beforeEach(() => {
     sendTerminalKeysMock.mockClear();
+    submitAiTerminalEnterMock.mockClear();
     requestPreviewRefreshMock.mockClear();
     useAppStore.setState({
       terminals: {},
@@ -184,13 +191,14 @@ describe("aiSubmitGuard", () => {
       0,
       { sleep: fakeSleep }
     );
-    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
-    expect(sendTerminalKeysMock).toHaveBeenCalledWith("t-codex", ["enter"]);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(1);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledWith("t-codex", true);
+    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
     expect(delays[0] + delays[1]).toBe(CODEX_SUBMIT_SETTLE_MS);
     expect(delays[2] + delays[3]).toBe(SECOND_SUBMIT_CHECK_DELAY_MS);
 
-    // Gemini idle with composer still visible on 2nd check gets at most 2 Enters
-    sendTerminalKeysMock.mockClear();
+    // Gemini idle with composer still visible on 2nd check gets at most 2 plain Enters (flushPasteBurst=false)
+    submitAiTerminalEnterMock.mockClear();
     const gemDelays: number[] = [];
     useAppStore.setState({
       previews: {
@@ -214,13 +222,17 @@ describe("aiSubmitGuard", () => {
       }
     );
     expect(gemDelays[0] + gemDelays[1]).toBe(DEFAULT_AI_SUBMIT_SETTLE_MS);
-    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(2);
-    expect(sendTerminalKeysMock).toHaveBeenNthCalledWith(1, "t-gemini", [
-      "enter",
-    ]);
-    expect(sendTerminalKeysMock).toHaveBeenNthCalledWith(2, "t-gemini", [
-      "enter",
-    ]);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(2);
+    expect(submitAiTerminalEnterMock).toHaveBeenNthCalledWith(
+      1,
+      "t-gemini",
+      false
+    );
+    expect(submitAiTerminalEnterMock).toHaveBeenNthCalledWith(
+      2,
+      "t-gemini",
+      false
+    );
   });
 
   it("sends 0 follow-up Enters for Claude/Agy when already running or plain shell", async () => {
@@ -237,6 +249,7 @@ describe("aiSubmitGuard", () => {
     });
     await ensureAiPromptSubmitted("t-agy", "hello", 0, { sleep: instantSleep });
     await ensureAiPromptSubmitted("t-pwsh", "dir", 0, { sleep: instantSleep });
+    expect(submitAiTerminalEnterMock).not.toHaveBeenCalled();
     expect(sendTerminalKeysMock).not.toHaveBeenCalled();
   });
 
@@ -285,14 +298,14 @@ describe("aiSubmitGuard", () => {
       sleep: async () => {},
     });
     await second;
-    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(1);
 
     // Unblock the first (now superseded) guard — it must abort with 0 extra keys
     while (resolvers.length > 0) {
       resolvers.shift()?.();
     }
     await first;
-    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(1);
   });
 
   it("blocks 1st follow-up Enter when composer is already empty/placeholder, or permission/trust prompt is visible, and swallows key errors", async () => {
@@ -333,8 +346,8 @@ describe("aiSubmitGuard", () => {
       })
     ).toBe(false);
 
-    // Swallows terminal.keys rejection gracefully when terminal closed mid-wait
-    sendTerminalKeysMock.mockRejectedValueOnce(new Error("terminal closed"));
+    // Swallows submitAiTerminalEnter rejection gracefully when terminal closed mid-wait
+    submitAiTerminalEnterMock.mockRejectedValueOnce(new Error("terminal closed"));
     useAppStore.setState({
       terminals: { "t-codex": mkTerm("codex") },
       previews: {},
@@ -370,8 +383,8 @@ describe("aiSubmitGuard", () => {
 
     // Must send 1st rescue Enter despite stale pre-dispatch `› Ask Codex anything` preview,
     // and must NOT fire a blind 2nd Enter while preview remains stale.
-    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
-    expect(sendTerminalKeysMock).toHaveBeenCalledWith("t-codex", ["enter"]);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(1);
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledWith("t-codex", true);
   });
 
   it("detects wrapped 50%-split multi-line Codex prompts with swallowed-Enter blank line and avoids false placeholder matches", () => {
@@ -431,7 +444,7 @@ describe("aiSubmitGuard", () => {
         ],
       }
     );
-    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+    expect(submitAiTerminalEnterMock).not.toHaveBeenCalled();
 
     await ensureAiPromptSubmitted(
       "t-codex",
@@ -448,6 +461,101 @@ describe("aiSubmitGuard", () => {
         ],
       }
     );
-    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+    expect(submitAiTerminalEnterMock).not.toHaveBeenCalled();
+  });
+
+  it("handles real codex-cli 0.180.0 stuck and working screens with model/agent footers accurately", async () => {
+    const prompt =
+      "Read .jjdr-flow/prompt-latest.md (plan) and save final output to .jjdr-flow/01-plan.md.";
+
+    const stuckScreen = [
+      "  Local  ctrl+x b cycle",
+      "",
+      "",
+      "› Read .jjdr-flow/prompt-latest.md (plan) and save final output to .jjdr-flow/01-",
+      "  plan.md.",
+      "",
+      "",
+      "  GPT-6.1 Terra medium · ~\\AppData\\Local\\Temp\\dir",
+    ];
+    expect(isPromptLikelyStillInComposer(stuckScreen, prompt)).toBe(true);
+    expect(hasExplicitlyEmptyComposer(stuckScreen)).toBe(false);
+
+    useAppStore.setState({
+      terminals: { "t-codex": mkTerm("codex") },
+      previews: {},
+    });
+    await ensureAiPromptSubmitted("t-codex", prompt, 0, {
+      sleep: async () => {},
+      readScreenTail: async () => stuckScreen,
+    });
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(2);
+    expect(submitAiTerminalEnterMock).toHaveBeenNthCalledWith(1, "t-codex", true);
+    expect(submitAiTerminalEnterMock).toHaveBeenNthCalledWith(2, "t-codex", true);
+
+    submitAiTerminalEnterMock.mockClear();
+    const workingScreenWithShortcuts = [
+      "◦ Working (1s • esc to interrupt)",
+      "",
+      "",
+      "› Ask Codex to do anything",
+      "",
+      "  GPT-6.1 Terra medium · ~\\dir · Read .jjdr-",
+      "  flow/prompt-latest.md (plan) and save final outp…",
+      "  ← for agents · ? for shortcuts",
+    ];
+    expect(isPromptLikelyStillInComposer(workingScreenWithShortcuts, prompt)).toBe(
+      false
+    );
+    expect(hasExplicitlyEmptyComposer(workingScreenWithShortcuts)).toBe(true);
+
+    await ensureAiPromptSubmitted("t-codex", prompt, 0, {
+      sleep: async () => {},
+      readScreenTail: async () => workingScreenWithShortcuts,
+    });
+    expect(submitAiTerminalEnterMock).not.toHaveBeenCalled();
+
+    const workingScreenEscFooter = [
+      "› Read .jjdr-flow/prompt-latest.md (plan) and save final output to .jjdr-flow/01-",
+      "  plan.md.",
+      "",
+      "• I'll read the planning prompt and inspect the workspace.",
+      "",
+      "› Ask Codex to do anything",
+      "",
+      "  GPT-6.1 Terra medium · ~\\dir · Read .jjdr-",
+      "  flow/prompt-latest.md (plan) and save final outp…",
+      "  ← for agents · esc to interrupt",
+    ];
+    await ensureAiPromptSubmitted("t-codex", prompt, 0, {
+      sleep: async () => {},
+      readScreenTail: async () => workingScreenEscFooter,
+    });
+    expect(submitAiTerminalEnterMock).not.toHaveBeenCalled();
+  });
+
+  it("uses flushPasteBurst=false for Claude rescue so Right arrow never accepts ghost suggestions", async () => {
+    const prompt = "Read .jjdr-flow/prompt-latest.md (plan) and follow it.";
+    useAppStore.setState({
+      terminals: { "t-claude": mkTerm("claude") },
+      previews: {},
+    });
+    await ensureAiPromptSubmitted("t-claude", prompt, 0, {
+      sleep: async () => {},
+      readScreenTail: async () => [
+        "› Read .jjdr-flow/prompt-latest.md (plan) and follow it.",
+      ],
+    });
+    expect(submitAiTerminalEnterMock).toHaveBeenCalledTimes(2);
+    expect(submitAiTerminalEnterMock).toHaveBeenNthCalledWith(
+      1,
+      "t-claude",
+      false
+    );
+    expect(submitAiTerminalEnterMock).toHaveBeenNthCalledWith(
+      2,
+      "t-claude",
+      false
+    );
   });
 });

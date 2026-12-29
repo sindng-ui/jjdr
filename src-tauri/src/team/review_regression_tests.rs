@@ -411,6 +411,7 @@ fn p1_10_and_p2_24_preserves_mandatory_cli_flags_for_codex_and_agy() {
         Some("Read prompt.md".into()),
     );
     assert!(codex_argv.iter().any(|a| a == "--no-daemon"));
+    assert!(codex_argv.iter().any(|a| a == "--no-alt-screen"));
     ensure_non_git_workspace_cli_flags(&mut codex_argv);
     assert!(codex_argv.iter().any(|a| a == "--skip-git-repo-check"));
     assert_eq!(codex_argv.last().map(String::as_str), Some("Read prompt.md"));

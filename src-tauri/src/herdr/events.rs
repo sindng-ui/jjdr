@@ -13,6 +13,10 @@ use super::auto_approve::{
 };
 use super::client::HerdrClient;
 use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
+use super::event_envelope::{
+    extract_event_address, is_braille_spinner_only_title_change, is_same_status,
+    should_suppress_incremental_noop, unwrap_herdr_event,
+};
 use super::preview::spawn_preview_worker;
 pub use super::state_gc::{
     evict_expired_finished_in_maps, evict_expired_from_sync_maps, is_finished_terminal_expired,
@@ -660,6 +664,8 @@ impl TerminalStateHub {
         app: &tauri::AppHandle,
         store: &PersistenceStore,
     ) {
+        let unwrapped = unwrap_herdr_event(raw);
+        let raw = &unwrapped;
         let seq = raw.get("seq").and_then(|v| v.as_u64());
         if let Some(s) = seq {
             let mut cur = self.seq.write().await;
@@ -697,7 +703,7 @@ impl TerminalStateHub {
                 return;
             }
             "removed" => {
-                if let Some(addr) = extract_address(raw) {
+                if let Some(addr) = extract_event_address(raw) {
                     self.terminals.write().await.remove(&addr);
                     self.previews.write().await.remove(&addr);
                     self.gemini_state.write().await.remove_terminal(&addr);
@@ -722,19 +728,23 @@ impl TerminalStateHub {
                     engine.observe_native_terminal(&mut term, now);
                 }
                 let mut map = self.terminals.write().await;
+                let is_gemini = is_gemini_terminal(&term);
                 let unchanged = map
                     .get(&addr)
                     .map(|prev| {
+                        let title_same = prev.title == term.title
+                            || (!is_gemini
+                                && is_braille_spinner_only_title_change(&prev.title, &term.title));
                         prev.state == term.state
                             && prev.turn == term.turn
                             && prev.status_ms == term.status_ms
-                            && prev.title == term.title
+                            && title_same
                             && prev.status.as_ref().map(|s| (&s.state, &s.msg, &s.kind))
                                 == term.status.as_ref().map(|s| (&s.state, &s.msg, &s.kind))
                     })
                     .unwrap_or(false);
                 let next_title_sig = parse_gemini_title(&term.title);
-                let title_recheck = is_gemini_terminal(&term)
+                let title_recheck = is_gemini
                     && next_title_sig.is_known()
                     && map.get(&addr).is_some_and(|p| parse_gemini_title(&p.title) != next_title_sig);
                 let trigger_preview = title_recheck
@@ -759,34 +769,40 @@ impl TerminalStateHub {
             }
         }
 
-        if let Some(addr) = extract_address(raw) {
+        if let Some(addr) = extract_event_address(raw) {
             let mut map = self.terminals.write().await;
             if let Some(term) = map.get_mut(&addr) {
-                let before_sig = (
+                let before_core = (
                     term.state.clone(),
                     term.turn,
                     term.status_ms,
-                    term.title.clone(),
-                    term.status
-                        .as_ref()
-                        .map(|s| (s.state.clone(), s.msg.clone(), s.kind.clone())),
+                    term.status.clone(),
                 );
+                let before_title = term.title.clone();
                 let now = now_ms();
                 let mut trigger_preview = false;
                 let mut title_recheck = false;
                 let mut got_status = false;
+                let mut status_changed = false;
+                let mut braille_spinner_only = false;
                 if let Some(status_val) = raw.get("status") {
                     if status_val.is_null() {
+                        status_changed = term.status.is_some();
                         term.status = None;
-                    } else if let Ok(st) = serde_json::from_value(status_val.clone()) {
+                    } else if let Ok(st) = serde_json::from_value::<Status>(status_val.clone()) {
+                        status_changed = !is_same_status(term.status.as_ref(), Some(&st));
                         term.status = Some(st);
                         got_status = true;
-                        trigger_preview = true;
+                        if status_changed {
+                            trigger_preview = true;
+                        }
                     }
                 }
                 if let Some(ms) = raw.get("status_ms").and_then(|v| v.as_u64()) {
-                    term.status_ms = Some(ms);
-                } else if got_status {
+                    if status_changed || term.status_ms.is_none() {
+                        term.status_ms = Some(ms);
+                    }
+                } else if got_status && status_changed {
                     term.status_ms = Some(now);
                 }
                 if let Some(turn) = raw.get("turn").and_then(|v| v.as_u64()) {
@@ -794,10 +810,14 @@ impl TerminalStateHub {
                     trigger_preview = true;
                 }
                 if let Some(title) = raw.get("title").and_then(|v| v.as_str()) {
+                    let is_gemini = is_gemini_terminal(term);
                     let prev_sig = parse_gemini_title(&term.title);
                     let next_sig = parse_gemini_title(title);
+                    if !is_gemini && is_braille_spinner_only_title_change(&term.title, title) {
+                        braille_spinner_only = true;
+                    }
                     term.title = title.to_string();
-                    if next_sig != prev_sig && next_sig.is_known() && is_gemini_terminal(term) {
+                    if next_sig != prev_sig && next_sig.is_known() && is_gemini {
                         trigger_preview = true;
                         title_recheck = true;
                     }
@@ -836,16 +856,16 @@ impl TerminalStateHub {
                     let mut engine = self.gemini_state.write().await;
                     engine.observe_native_terminal(term, now);
                 }
-                let after_sig = (
-                    term.state.clone(),
-                    term.turn,
-                    term.status_ms,
-                    term.title.clone(),
-                    term.status
-                        .as_ref()
-                        .map(|s| (s.state.clone(), s.msg.clone(), s.kind.clone())),
+                let core_unchanged = before_core.0 == term.state
+                    && before_core.1 == term.turn
+                    && before_core.2 == term.status_ms
+                    && is_same_status(before_core.3.as_ref(), term.status.as_ref());
+                let suppressed_noop = should_suppress_incremental_noop(
+                    kind,
+                    core_unchanged,
+                    before_title == term.title,
+                    braille_spinner_only,
                 );
-                let suppressed_noop = before_sig == after_sig && matches!(kind, "status" | "turn");
                 drop(map);
                 if !suppressed_noop {
                     self.dirty_terminals.write().await.insert(addr.clone());
@@ -861,14 +881,6 @@ impl TerminalStateHub {
             }
         }
     }
-}
-
-#[cfg(not(test))]
-fn extract_address(val: &Value) -> Option<String> {
-    val.get("address")
-        .or_else(|| val.get("terminal"))
-        .and_then(|v| v.as_str())
-        .map(String::from)
 }
 
 pub fn now_ms() -> u64 {
