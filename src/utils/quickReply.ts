@@ -1,7 +1,6 @@
 import { sendTerminalKeys, sendTerminalText } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
-import { isCodexTerminalInfo } from "./xtermImeBridge";
 export {
   detectLiveActivityStage,
   extractLiveActivityDetail,
@@ -21,6 +20,9 @@ export {
 /**
  * Dispatches a zero-terminal quick reply directly to herdr-core without mounting
  * xterm.js, then updates local turn acknowledgement & mission metadata.
+ * `herdr-core`'s `terminal.send` (`sendTerminalText`) already pastes text and submits
+ * Enter using the target program's current keyboard modes (including `win32-input-mode`),
+ * so we must NOT follow up with a duplicate `terminal.keys(["enter"])` call.
  */
 export async function dispatchQuickReply(
   address: string,
@@ -30,12 +32,7 @@ export async function dispatchQuickReply(
   const clean = text?.replace(/\r\n/g, "\n").trim() ?? "";
 
   if (clean.length > 0) {
-    const liveTerm = useAppStore.getState().terminals[address];
-    const submitDelayMs =
-      isCodexTerminalInfo(liveTerm) || clean.length > 200 ? 140 : 90;
     await sendTerminalText(address, clean, true);
-    await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
-    await sendTerminalKeys(address, ["enter"]);
   } else if (keys && keys.length > 0) {
     await sendTerminalKeys(address, keys);
   } else {

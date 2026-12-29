@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Terminal as XTerm } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
 import {
   computeSafeTerminalDimensions,
+  fitXtermSafely,
   MIN_SCROLLBAR_RESERVE_PX,
   RIGHT_SAFETY_MARGIN_PX,
+  XTERM_V6_DEFAULT_SCROLLBAR_PX,
 } from "./xtermFit";
 
 describe("computeSafeTerminalDimensions", () => {
@@ -89,5 +93,32 @@ describe("computeSafeTerminalDimensions", () => {
       hasScrollback: true,
     });
     expect(tiny).toEqual({ cols: 2, rows: 1 });
+  });
+
+  it("reserves xterm v6 default 14px scrollbar when _core.viewport.scrollBarWidth is absent", () => {
+    const resize = vi.fn();
+    const clear = vi.fn();
+    const fakeTerm = {
+      cols: 80,
+      rows: 24,
+      element: null,
+      options: { scrollback: 20000 },
+      resize,
+      _core: {
+        _renderService: {
+          dimensions: { css: { cell: { width: 8, height: 16 } } },
+          clear,
+        },
+      },
+    } as unknown as XTerm;
+    const fakeFitAddon = { proposeDimensions: vi.fn() } as unknown as FitAddon;
+    const fakeHost = { clientWidth: 800, clientHeight: 400 } as HTMLElement;
+
+    const dims = fitXtermSafely(fakeTerm, fakeFitAddon, fakeHost);
+    // 800 - 14 (v6 scrollbar) - 6 (safety) = 780 -> floor(780 / 8) = 97
+    expect(XTERM_V6_DEFAULT_SCROLLBAR_PX).toBe(14);
+    expect(dims).toEqual({ cols: 97, rows: 25 });
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(resize).toHaveBeenCalledWith(97, 25);
   });
 });

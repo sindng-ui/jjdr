@@ -281,3 +281,54 @@ fn plan_restart_with_existing_doc_revision_uses_distinct_instruction() {
     assert!(restart.contains("Re-read .jjdr-flow/prompt-latest.md"));
     assert!(restart.contains(".jjdr-flow/01-plan.md"));
 }
+
+#[test]
+fn all_dispatch_instructions_are_pure_ascii_and_free_of_em_dash() {
+    let cases = [
+        build_short_dispatch_instruction_with_doc(
+            "pr 리뷰 반영",
+            Some("/pr-fix"),
+            FlowSkillChainMode::Prompt,
+            Some("c-pr-fix.md"),
+        ),
+        build_short_dispatch_instruction_with_doc(
+            "pr 리뷰 반영",
+            Some("/pr-fix"),
+            FlowSkillChainMode::Prompt,
+            None,
+        ),
+        build_short_dispatch_instruction_with_doc(
+            "pr 리뷰 반영",
+            Some("/pr-fix"),
+            FlowSkillChainMode::DirectSlash,
+            Some("c-pr-fix.md"),
+        ),
+        build_dispatch_instruction_for_prompt_kind(
+            FlowPromptKind::CustomStage,
+            "코드리뷰 반영",
+            Some("/pr-fix"),
+            FlowSkillChainMode::Prompt,
+            Some("c-pr-fix.md"),
+            0,
+            false,
+        ),
+        build_dispatch_instruction_for_prompt_kind(
+            FlowPromptKind::CustomStageRevise,
+            "코드리뷰 반영",
+            Some("/pr-fix"),
+            FlowSkillChainMode::Prompt,
+            Some("c-pr-fix.md"),
+            1,
+            true,
+        ),
+    ];
+
+    for instr in &cases {
+        assert!(instr.is_ascii(), "expected pure ASCII dispatch: {:?}", instr);
+        assert!(!instr.contains('—'), "must not contain em-dash: {:?}", instr);
+        assert!(!instr.contains('`'), "must not contain backticks: {:?}", instr);
+        assert!(instr.contains(".jjdr-flow/prompt-latest.md"));
+    }
+    assert!(cases[0].contains("Use skill /pr-fix - read .jjdr-flow/prompt-latest.md"));
+    assert!(cases[0].len() < 110, "expected concise 1-line dispatch, got {} chars", cases[0].len());
+}

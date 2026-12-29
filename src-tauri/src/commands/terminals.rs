@@ -404,6 +404,7 @@ pub async fn send_terminal_text(
         .map_err(|e| e.to_string())?;
     if non_empty {
         state.hub.notify_gemini_user_prompt_submitted(&address).await;
+        state.hub.notify_codex_user_input(&address).await;
     }
     Ok(())
 }

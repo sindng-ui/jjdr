@@ -332,14 +332,14 @@ fn prompts_support_all_stages_skill_first_boundary_guard_and_dispatch_modes() {
     assert!(custom_p.contains(".jjdr-flow/01-plan.md"));
     assert!(custom_p.contains("Stage Boundary Guard"));
 
-    // Dispatch instruction modes
+    // Dispatch instruction modes (concise pure-ASCII 1-line payloads for ConPTY PasteBurst safety)
     assert_eq!(
         build_short_dispatch_instruction_for_stage(
             "c_design",
             Some("/corp-design"),
             FlowSkillChainMode::DirectSlash
         ),
-        "/corp-design Read .jjdr-flow/prompt-latest.md (c_design) and follow the stage instructions carefully."
+        "/corp-design Read .jjdr-flow/prompt-latest.md (c_design) and follow it."
     );
     assert_eq!(
         build_short_dispatch_instruction_for_stage(
@@ -347,17 +347,18 @@ fn prompts_support_all_stages_skill_first_boundary_guard_and_dispatch_modes() {
             Some("corp-design"),
             FlowSkillChainMode::DirectSlash
         ),
-        "/corp-design Read .jjdr-flow/prompt-latest.md (c_design) and follow the stage instructions carefully."
+        "/corp-design Read .jjdr-flow/prompt-latest.md (c_design) and follow it."
     );
-    assert!(build_short_dispatch_instruction_for_stage(
+    let prompt_mode_dispatch = build_short_dispatch_instruction_for_stage(
         "c_design",
         Some("/corp-design"),
-        FlowSkillChainMode::Prompt
-    )
-    .contains("Use skill `/corp-design`"));
+        FlowSkillChainMode::Prompt,
+    );
+    assert!(prompt_mode_dispatch.contains("Use skill /corp-design"));
+    assert!(prompt_mode_dispatch.is_ascii());
     assert_eq!(
         build_short_dispatch_instruction_for_stage("plan", None, FlowSkillChainMode::DirectSlash),
-        "Read .jjdr-flow/prompt-latest.md (plan) and follow the instructions carefully."
+        "Read .jjdr-flow/prompt-latest.md (plan) and follow it."
     );
 }
 

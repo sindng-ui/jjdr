@@ -13,4 +13,5 @@ pub mod smart_approve;
 pub mod state_gc;
 #[cfg(not(test))]
 pub mod supervisor;
+pub mod sync_frame;
 pub mod types;

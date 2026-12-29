@@ -16,6 +16,7 @@ import {
   isCodexTerminalInfo,
 } from "./xtermImeBridge";
 import { createTerminalInputQueue } from "./xtermInputQueue";
+import { classifyXtermOnData } from "./xtermAutoReplyFilter";
 import { buildTerminalPastePayload, isAiCliTerminal } from "./xtermPaste";
 
 export interface AttachXtermInteractionDeps {
@@ -356,7 +357,17 @@ export function attachXtermInteractionHandlers({
   hostEl.addEventListener("contextmenu", onContextMenu, true);
 
   const dataSub = term.onData((data) => {
+    const kind = classifyXtermOnData(data);
+    if (kind === "drop_duplicate_focus") {
+      return;
+    }
     const channel = getActiveChannel();
+    if (kind === "automatic_reply") {
+      if (channel !== null) {
+        void writeTerminalInput(channel, data).catch(() => {});
+      }
+      return;
+    }
     if (channel !== null) {
       const appendShiftEnter = imeShiftEnter.consumePendingAfterData(channel);
       inputQueue.enqueue(channel, data);

@@ -9,6 +9,9 @@ use tokio::sync::mpsc;
 pub use crate::herdr::attach_mgr::AttachManager;
 use crate::herdr::client::HerdrError;
 use crate::herdr::protocol::{Frame, FrameKind};
+use crate::herdr::sync_frame::{
+    SyncFrameTracker, SYNC_FRAME_MAX_BYTES, SYNC_FRAME_MAX_WAIT_MS,
+};
 use crate::herdr::types::AttachResult;
 use crate::store::projects::{
     DEFAULT_TERMINAL_ATTACH_HISTORY_LINES, MAX_TERMINAL_ATTACH_HISTORY_LINES,
@@ -185,6 +188,8 @@ pub async fn attach_terminal(
         let mut first_paint_done = false;
         let mut flush_deadline: Option<tokio::time::Instant> = None;
         let mut credit_deadline: Option<tokio::time::Instant> = None;
+        let mut sync_tracker = SyncFrameTracker::new();
+        let mut sync_started_at: Option<tokio::time::Instant> = None;
 
         loop {
             tokio::select! {
@@ -194,33 +199,64 @@ pub async fn attach_terminal(
                             FrameKind::Data => {
                                 in_flight_bytes = in_flight_bytes.saturating_add(frame.payload.len() as u32);
                                 buf.extend_from_slice(&frame.payload);
-                                // Coalesce initial screen + scrollback dump into minimal chunks so tabs swap without scrolling flash
+                                let sync = sync_tracker.feed(&frame.payload);
+                                let now = tokio::time::Instant::now();
+                                if sync.in_sync {
+                                    if sync_started_at.is_none() {
+                                        sync_started_at = Some(now);
+                                    }
+                                } else {
+                                    sync_started_at = None;
+                                }
+
+                                // Coalesce initial screen + scrollback dump into minimal chunks so tabs swap without scrolling flash,
+                                // and hold open DEC-2026 (?2026h..?2026l) TUI redraw frames intact until ?2026l closes.
                                 let chunk_limit = if first_paint_done {
                                     STEADY_STREAM_CHUNK_LIMIT
                                 } else {
                                     INITIAL_BURST_CHUNK_LIMIT
                                 };
-                                let leading_edge_echo = first_paint_done
-                                    && buf.len() <= LEADING_EDGE_MAX_BYTES
-                                    && last_sent_at.elapsed()
-                                        >= Duration::from_millis(LEADING_EDGE_IDLE_MS);
-                                if buf.len() >= chunk_limit || leading_edge_echo {
+                                let should_flush_now = if sync.in_sync {
+                                    let sync_timed_out = sync_started_at.is_some_and(|s| {
+                                        now.saturating_duration_since(s)
+                                            >= Duration::from_millis(SYNC_FRAME_MAX_WAIT_MS)
+                                    });
+                                    buf.len() >= SYNC_FRAME_MAX_BYTES || sync_timed_out
+                                } else {
+                                    let completed_sync_frame =
+                                        first_paint_done && sync.saw_sync_end;
+                                    let leading_edge_echo = first_paint_done
+                                        && !sync.saw_sync_begin
+                                        && buf.len() <= LEADING_EDGE_MAX_BYTES
+                                        && last_sent_at.elapsed()
+                                            >= Duration::from_millis(LEADING_EDGE_IDLE_MS);
+                                    completed_sync_frame
+                                        || buf.len() >= chunk_limit
+                                        || leading_edge_echo
+                                };
+                                if should_flush_now {
                                     if !send_binary_chunk(&on_data, &mut buf) {
                                         break;
                                     }
                                     first_paint_done = true;
-                                    last_sent_at = tokio::time::Instant::now();
+                                    last_sent_at = now;
+                                    if sync.in_sync {
+                                        sync_started_at = Some(now);
+                                    }
                                 }
                                 if !buf.is_empty() {
-                                    if flush_deadline.is_none() {
+                                    if sync.in_sync {
+                                        let sync_dl = sync_started_at.unwrap_or(now)
+                                            + Duration::from_millis(SYNC_FRAME_MAX_WAIT_MS);
+                                        flush_deadline = Some(sync_dl);
+                                    } else if flush_deadline.is_none() {
                                         let delay = if first_paint_done {
                                             Duration::from_millis(16)
                                         } else {
                                             let target = started_at + Duration::from_millis(INITIAL_BURST_FLUSH_MS);
-                                            let now = tokio::time::Instant::now();
                                             if target > now { target - now } else { Duration::from_millis(8) }
                                         };
-                                        flush_deadline = Some(tokio::time::Instant::now() + delay);
+                                        flush_deadline = Some(now + delay);
                                     }
                                 } else {
                                     flush_deadline = None;
@@ -259,7 +295,7 @@ pub async fn attach_terminal(
                                 pending_credit = 0;
                                 credit_deadline = None;
                             } else if credit_deadline.is_none() {
-                                credit_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(32));
+                                credit_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(16));
                             }
                         }
                         None => break,
@@ -279,7 +315,11 @@ pub async fn attach_terminal(
                                 break;
                             }
                             first_paint_done = true;
-                            last_sent_at = tokio::time::Instant::now();
+                            let now = tokio::time::Instant::now();
+                            last_sent_at = now;
+                            if sync_tracker.is_in_sync() {
+                                sync_started_at = Some(now);
+                            }
                         } else {
                             flush_deadline = Some(started_at + Duration::from_millis(INITIAL_BURST_FLUSH_MS));
                         }
@@ -328,6 +368,124 @@ pub async fn detach_terminal(state: State<'_, AppState>, channel: u32) -> Result
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalInputKind {
+    User,
+    DropDuplicateFocus,
+    AutomaticReply,
+}
+
+/// Zero-allocation classifier separating real user keystrokes from xterm.js automatic
+/// terminal query replies and duplicate `?1004h` focus sequences (already delivered via `Frame::focus`).
+pub(crate) fn classify_terminal_input_kind(data: &str) -> TerminalInputKind {
+    let b = data.as_bytes();
+    if b.len() < 3 || b[0] != 0x1b {
+        return TerminalInputKind::User;
+    }
+
+    // 1. Pure focus in/out sequences (`\x1b[I` / `\x1b[O`, possibly repeated)
+    if b.len() % 3 == 0
+        && b.chunks_exact(3)
+            .all(|c| c[0] == 0x1b && c[1] == b'[' && (c[2] == b'I' || c[2] == b'O'))
+    {
+        return TerminalInputKind::DropDuplicateFocus;
+    }
+
+    // 2. CSI automatic query replies
+    if b[1] == b'[' {
+        let body = &b[2..];
+        let last = *body.last().unwrap_or(&0);
+        // DSR OK: `\x1b[0n`
+        if body == b"0n" {
+            return TerminalInputKind::AutomaticReply;
+        }
+        // CPR / Extended CPR: `\x1b[r;cR` or `\x1b[?r;cR`
+        if last == b'R' {
+            let digits_part = body.strip_prefix(b"?").unwrap_or(body);
+            let inner = &digits_part[..digits_part.len().saturating_sub(1)];
+            if let Some(semi) = inner.iter().position(|&ch| ch == b';') {
+                let left = &inner[..semi];
+                let right = &inner[semi + 1..];
+                if !left.is_empty()
+                    && !right.is_empty()
+                    && left.iter().all(|c| c.is_ascii_digit())
+                    && right.iter().all(|c| c.is_ascii_digit())
+                {
+                    return TerminalInputKind::AutomaticReply;
+                }
+            }
+            return TerminalInputKind::User;
+        }
+        // DA1 / DA2 / DA3: `\x1b[?...c`, `\x1b[>...c`, `\x1b[=...c`
+        if last == b'c' && body.len() >= 2 && matches!(body[0], b'?' | b'>' | b'=') {
+            let inner = &body[1..body.len() - 1];
+            if inner.iter().all(|&c| c.is_ascii_digit() || c == b';') {
+                return TerminalInputKind::AutomaticReply;
+            }
+            return TerminalInputKind::User;
+        }
+        // DECRQM: `\x1b[?...$y` or `\x1b[...$y`
+        if body.len() >= 3 && body.ends_with(b"$y") {
+            let digits_part = body.strip_prefix(b"?").unwrap_or(body);
+            let inner = &digits_part[..digits_part.len() - 2];
+            if !inner.is_empty() && inner.iter().all(|&c| c.is_ascii_digit() || c == b';') {
+                return TerminalInputKind::AutomaticReply;
+            }
+            return TerminalInputKind::User;
+        }
+        // XTWINOPS size reports: `\x1b[4;h;wt`, `\x1b[6;h;wt`, `\x1b[8;r;ct`
+        if last == b't' && body.len() >= 6 && matches!(body[0], b'4' | b'6' | b'8') && body[1] == b';'
+        {
+            let rest = &body[2..body.len() - 1];
+            if let Some(semi) = rest.iter().position(|&ch| ch == b';') {
+                let a = &rest[..semi];
+                let c = &rest[semi + 1..];
+                if !a.is_empty()
+                    && !c.is_empty()
+                    && a.iter().all(|x| x.is_ascii_digit())
+                    && c.iter().all(|x| x.is_ascii_digit())
+                {
+                    return TerminalInputKind::AutomaticReply;
+                }
+            }
+            return TerminalInputKind::User;
+        }
+        return TerminalInputKind::User;
+    }
+
+    // 3. OSC 10/11/12 RGB color replies: `\x1b]10;rgb:...(\x07|\x1b\\)`
+    if b[1] == b']' && (b.starts_with(b"\x1b]10;rgb:") || b.starts_with(b"\x1b]11;rgb:") || b.starts_with(b"\x1b]12;rgb:")) {
+        let content = if let Some(stripped) = b.strip_suffix(b"\x07") {
+            &stripped[9..]
+        } else if let Some(stripped) = b.strip_suffix(b"\x1b\\") {
+            &stripped[9..]
+        } else {
+            return TerminalInputKind::User;
+        };
+        if !content.is_empty()
+            && content
+                .iter()
+                .all(|&c| c.is_ascii_hexdigit() || c == b'/')
+        {
+            return TerminalInputKind::AutomaticReply;
+        }
+        return TerminalInputKind::User;
+    }
+
+    // 4. DCS DECRQSS replies: `\x1bP0$r...\x1b\\` or `\x1bP1$r...\x1b\\`
+    if b.len() >= 7
+        && (b.starts_with(b"\x1bP0$r") || b.starts_with(b"\x1bP1$r"))
+        && b.ends_with(b"\x1b\\")
+    {
+        let inner = &b[5..b.len() - 2];
+        if inner.iter().all(|&c| (0x20..=0x7e).contains(&c)) {
+            return TerminalInputKind::AutomaticReply;
+        }
+    }
+
+    TerminalInputKind::User
+}
+
 #[tauri::command]
 pub async fn write_terminal_input(
     state: State<'_, AppState>,
@@ -335,6 +493,19 @@ pub async fn write_terminal_input(
     data: String,
 ) -> Result<(), String> {
     const INPUT_FRAME_CHUNK_BYTES: usize = 2048;
+
+    match classify_terminal_input_kind(&data) {
+        TerminalInputKind::DropDuplicateFocus => return Ok(()),
+        TerminalInputKind::AutomaticReply => {
+            state
+                .stream_herdr
+                .send_frame(Frame::automatic_input(channel, data.into_bytes()))
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        TerminalInputKind::User => {}
+    }
 
     let is_bracketed_paste = data.starts_with("\x1b[200~");
     // Embedded newlines inside a bracketed paste are NOT Enter submissions!
@@ -498,4 +669,73 @@ pub async fn nudge_terminal_redraw(
             .await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_terminal_input_kind, TerminalInputKind};
+
+    #[test]
+    fn classifies_duplicate_focus_and_automatic_query_replies() {
+        assert_eq!(
+            classify_terminal_input_kind("\x1b[I"),
+            TerminalInputKind::DropDuplicateFocus
+        );
+        assert_eq!(
+            classify_terminal_input_kind("\x1b[O"),
+            TerminalInputKind::DropDuplicateFocus
+        );
+        assert_eq!(
+            classify_terminal_input_kind("\x1b[I\x1b[O"),
+            TerminalInputKind::DropDuplicateFocus
+        );
+
+        for reply in [
+            "\x1b[0n",
+            "\x1b[12;34R",
+            "\x1b[?1;1R",
+            "\x1b[?1;2c",
+            "\x1b[>0;276;0c",
+            "\x1b[?2026;2$y",
+            "\x1b[4;720;1280t",
+            "\x1b[6;16;8t",
+            "\x1b[8;40;120t",
+            "\x1b]10;rgb:eeee/f2f2/ffff\x07",
+            "\x1b]11;rgb:0e0e/1313/2222\x1b\\",
+            "\x1bP1$r0m\x1b\\",
+        ] {
+            assert_eq!(
+                classify_terminal_input_kind(reply),
+                TerminalInputKind::AutomaticReply,
+                "expected AutomaticReply for {:?}",
+                reply
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_all_user_keystrokes_navigation_ime_and_pastes() {
+        for input in [
+            "a",
+            "안녕하세요",
+            "\r",
+            "\x03",
+            "\x1b",
+            "\x1b[A",
+            "\x1b[B",
+            "\x1b[C",
+            "\x1b[D",
+            "\x1b[13;2u",
+            "\x1b[200~hello world\x1b[201~",
+            "\x1b[<0;12;34M",
+            "\x1bOP",
+        ] {
+            assert_eq!(
+                classify_terminal_input_kind(input),
+                TerminalInputKind::User,
+                "expected User for {:?}",
+                input
+            );
+        }
+    }
 }

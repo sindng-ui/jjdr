@@ -91,6 +91,14 @@ impl Frame {
             payload: vec![if focused { 1 } else { 0 }],
         }
     }
+
+    pub fn automatic_input(channel: u32, payload: Vec<u8>) -> Self {
+        Self {
+            channel,
+            kind: FrameKind::AutomaticInput,
+            payload,
+        }
+    }
 }
 
 pub async fn write_frame<W: AsyncWrite + Unpin>(
@@ -230,6 +238,7 @@ mod tests {
             Frame::credit(3, 8192),
             Frame::resize(7, 120, 40),
             Frame::focus(7, true),
+            Frame::automatic_input(7, b"\x1b[1;1R".to_vec()),
             Frame::close(7),
         ];
 

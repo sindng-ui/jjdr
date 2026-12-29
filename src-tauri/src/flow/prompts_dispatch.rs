@@ -10,10 +10,46 @@ pub fn format_direct_slash_token(skill: &str) -> String {
     }
 }
 
+/// Keeps 1-line terminal dispatch stage tags pure printable ASCII so Windows ConPTY
+/// `ReadConsoleInputW` never emits `vk=0` non-ASCII key events that break Codex `PasteBurst`.
+pub fn sanitize_dispatch_stage_tag(stage_label: &str) -> String {
+    let mut out = String::with_capacity(stage_label.len().min(48));
+    let mut prev_space = false;
+    for ch in stage_label.trim().chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.') {
+            out.push(ch);
+            prev_space = false;
+        } else if ch == ' ' && !out.is_empty() && !prev_space {
+            out.push('_');
+            prev_space = true;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let cleaned = out.trim_matches('_');
+    if cleaned.is_empty() {
+        "stage".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+fn sanitize_dispatch_skill_token(skill: &str) -> String {
+    let mut out = String::with_capacity(skill.len());
+    for ch in skill.trim().chars() {
+        if ch.is_ascii_graphic() && ch != '`' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 pub fn build_short_dispatch_instruction(stage_label: &str) -> String {
+    let tag = sanitize_dispatch_stage_tag(stage_label);
     format!(
-        "Read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
-        stage_label
+        "Read .jjdr-flow/prompt-latest.md ({}) and follow it.",
+        tag
     )
 }
 
@@ -23,35 +59,39 @@ pub fn build_short_dispatch_instruction_with_doc(
     mode: FlowSkillChainMode,
     doc_filename: Option<&str>,
 ) -> String {
+    let tag = sanitize_dispatch_stage_tag(stage_label);
     let clean_doc = doc_filename.map(str::trim).filter(|s| !s.is_empty());
-    let Some(clean_skill) = skill.map(str::trim).filter(|s| !s.is_empty()) else {
+    let clean_skill = skill
+        .map(sanitize_dispatch_skill_token)
+        .filter(|s| !s.is_empty());
+    let Some(clean_skill) = clean_skill else {
         return match clean_doc {
             Some(doc) => format!(
-                "Read .jjdr-flow/prompt-latest.md ({}), follow the instructions, and MUST write the final output to .jjdr-flow/{}.",
-                stage_label, doc
+                "Read .jjdr-flow/prompt-latest.md ({}) and save final output to .jjdr-flow/{}.",
+                tag, doc
             ),
-            None => build_short_dispatch_instruction(stage_label),
+            None => build_short_dispatch_instruction(&tag),
         };
     };
     match (mode, clean_doc) {
         (FlowSkillChainMode::DirectSlash, Some(doc)) => format!(
-            "{} Read .jjdr-flow/prompt-latest.md ({}) and MUST save/mirror the final output to .jjdr-flow/{}.",
-            format_direct_slash_token(clean_skill),
-            stage_label,
+            "{} Read .jjdr-flow/prompt-latest.md ({}) and save final output to .jjdr-flow/{}.",
+            format_direct_slash_token(&clean_skill),
+            tag,
             doc
         ),
         (FlowSkillChainMode::Prompt, Some(doc)) => format!(
-            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and MUST save/mirror the final output to .jjdr-flow/{}.",
-            clean_skill, stage_label, doc
+            "Use skill {} - read .jjdr-flow/prompt-latest.md ({}) and save final output to .jjdr-flow/{}.",
+            clean_skill, tag, doc
         ),
         (FlowSkillChainMode::DirectSlash, None) => format!(
-            "{} Read .jjdr-flow/prompt-latest.md ({}) and follow the stage instructions carefully.",
-            format_direct_slash_token(clean_skill),
-            stage_label
+            "{} Read .jjdr-flow/prompt-latest.md ({}) and follow it.",
+            format_direct_slash_token(&clean_skill),
+            tag
         ),
         (FlowSkillChainMode::Prompt, None) => format!(
-            "Use skill `{}` — read .jjdr-flow/prompt-latest.md ({}) and follow the instructions carefully.",
-            clean_skill, stage_label
+            "Use skill {} - read .jjdr-flow/prompt-latest.md ({}) and follow it.",
+            clean_skill, tag
         ),
     }
 }
@@ -88,6 +128,7 @@ pub fn build_dispatch_instruction_for_prompt_kind(
 ) -> String {
     let clean_doc = doc_filename.map(str::trim).filter(|s| !s.is_empty());
     let next_rev = doc_revision.saturating_add(1);
+    let tag = sanitize_dispatch_stage_tag(stage_label);
     match kind {
         FlowPromptKind::SyncStageDoc => {
             build_sync_stage_doc_dispatch_instruction(clean_doc.unwrap_or("01-plan.md"))
@@ -112,11 +153,11 @@ pub fn build_dispatch_instruction_for_prompt_kind(
         FlowPromptKind::CustomStageRevise => match clean_doc {
             Some(doc) => format!(
                 "NEW TASK ({}_revise #rev{}): .jjdr-flow/prompt-latest.md has been UPDATED with new user feedback. Re-read .jjdr-flow/prompt-latest.md now (do NOT skip as duplicate) and update .jjdr-flow/{}.",
-                stage_label, next_rev, doc
+                tag, next_rev, doc
             ),
             None => format!(
                 "NEW TASK ({}_revise #rev{}): .jjdr-flow/prompt-latest.md has been UPDATED with new user feedback. Re-read .jjdr-flow/prompt-latest.md now (do NOT skip as duplicate) and apply the requested updates.",
-                stage_label, next_rev
+                tag, next_rev
             ),
         },
         FlowPromptKind::PrDraft => {
@@ -137,7 +178,7 @@ pub fn build_dispatch_instruction_for_prompt_kind(
         | FlowPromptKind::Build
         | FlowPromptKind::SelfReview
         | FlowPromptKind::CustomStage => {
-            build_short_dispatch_instruction_with_doc(stage_label, skill, mode, clean_doc)
+            build_short_dispatch_instruction_with_doc(&tag, skill, mode, clean_doc)
         }
     }
 }

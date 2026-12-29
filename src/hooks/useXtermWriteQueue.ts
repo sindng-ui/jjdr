@@ -4,6 +4,7 @@ import { ackTerminalBytes } from "../services/tauriBridge";
 import { concatBytes } from "../utils/xtermHelpers";
 import { recordXtermImmediateEcho } from "../utils/perfMetrics";
 import {
+  hasUnclosedSyncUpdate,
   LEADING_EDGE_IDLE_MS,
   LEADING_EDGE_MAX_BYTES,
   shouldFlushLeadingEdgeWrite,
@@ -11,7 +12,11 @@ import {
 import type { XtermRevealGate } from "../utils/xtermRevealGate";
 import { MAX_XTERM_WRITE_QUEUE_BYTES } from "../utils/xtermStageSwitch";
 
+export const MAX_IN_FLIGHT_XTERM_WRITES = 1;
+export const MAX_XTERM_FRAME_BYTES = 262_144;
+
 export {
+  hasUnclosedSyncUpdate,
   LEADING_EDGE_IDLE_MS,
   LEADING_EDGE_MAX_BYTES,
   shouldFlushLeadingEdgeWrite,
@@ -27,8 +32,9 @@ export interface UseXtermWriteQueueParams {
 }
 
 /**
- * Manages chunked XTerm write batching, backpressure (<= 2 in-flight writes),
- * bounded 4MB memory ceiling, and coalesced PTY byte acknowledgements.
+ * Manages chunked XTerm write batching, 1-in-flight coalescing backpressure,
+ * bounded 4MB memory ceiling (with lossless credit return on overflow/error),
+ * and coalesced PTY byte acknowledgements.
  */
 export function useXtermWriteQueue({
   termRef,
@@ -84,10 +90,10 @@ export function useXtermWriteQueue({
       if (activeChannelRef.current === null) {
         return;
       }
-      if (pending.bytes >= 16384) {
+      if (pending.bytes >= 8192) {
         flushPendingAck();
       } else if (ackTimerRef.current === null) {
-        ackTimerRef.current = setTimeout(flushPendingAck, 24);
+        ackTimerRef.current = setTimeout(flushPendingAck, 16);
       }
     },
     [activeChannelRef, attachGenRef, flushPendingAck]
@@ -105,14 +111,13 @@ export function useXtermWriteQueue({
     const term = termRef.current;
     const queue = writeQueueRef.current;
     if (!term || writeQueueHeadRef.current >= queue.length) return;
-    if (inFlightWritesRef.current >= 2) return;
+    if (inFlightWritesRef.current >= MAX_IN_FLIGHT_XTERM_WRITES) return;
 
-    const MAX_FRAME_BYTES = 131_072;
     const batch: Uint8Array[] = [];
     let batchBytes = 0;
     while (writeQueueHeadRef.current < queue.length) {
       const next = queue[writeQueueHeadRef.current];
-      if (batch.length > 0 && batchBytes + next.byteLength > MAX_FRAME_BYTES) {
+      if (batch.length > 0 && batchBytes + next.byteLength > MAX_XTERM_FRAME_BYTES) {
         break;
       }
       writeQueueHeadRef.current += 1;
@@ -155,7 +160,7 @@ export function useXtermWriteQueue({
         revealGateRef.current?.onWriteParsed(writeGen, hasPending);
         if (
           hasRemaining &&
-          inFlightWritesRef.current < 2 &&
+          inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES &&
           rafIdRef.current === null &&
           flushTimerRef.current === null
         ) {
@@ -171,11 +176,26 @@ export function useXtermWriteQueue({
       if (writeGen === attachGenRef.current) {
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
       }
+      reportConsumedBytes(writeGen, consumedLen);
+      const hasRemaining = writeQueueHeadRef.current < writeQueueRef.current.length;
+      if (
+        hasRemaining &&
+        inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES &&
+        rafIdRef.current === null &&
+        flushTimerRef.current === null
+      ) {
+        if (document.hidden || bgPausedRef.current) {
+          flushTimerRef.current = setTimeout(flushWriteQueue, 300);
+        } else {
+          rafIdRef.current = requestAnimationFrame(flushWriteQueue);
+          flushTimerRef.current = setTimeout(flushWriteQueue, 200);
+        }
+      }
     }
 
     if (
       writeQueueHeadRef.current < writeQueueRef.current.length &&
-      inFlightWritesRef.current < 2
+      inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES
     ) {
       if (document.hidden || bgPausedRef.current) {
         flushTimerRef.current = setTimeout(flushWriteQueue, 300);
@@ -203,19 +223,24 @@ export function useXtermWriteQueue({
       const wasEmpty = writeQueueHeadRef.current >= queue.length;
       queue.push(bytes);
       writeQueueBytesRef.current += bytes.byteLength;
+      let droppedBytes = 0;
       while (
         writeQueueBytesRef.current > MAX_XTERM_WRITE_QUEUE_BYTES &&
         writeQueueHeadRef.current < queue.length - 1
       ) {
         const dropped = queue[writeQueueHeadRef.current];
         writeQueueHeadRef.current += 1;
+        droppedBytes += dropped.byteLength;
         writeQueueBytesRef.current = Math.max(
           0,
           writeQueueBytesRef.current - dropped.byteLength
         );
       }
+      if (droppedBytes > 0) {
+        reportConsumedBytes(attachGenRef.current, droppedBytes);
+      }
       if (
-        inFlightWritesRef.current < 2 &&
+        inFlightWritesRef.current < MAX_IN_FLIGHT_XTERM_WRITES &&
         rafIdRef.current === null &&
         flushTimerRef.current === null
       ) {
@@ -229,6 +254,7 @@ export function useXtermWriteQueue({
             byteLength: bytes.byteLength,
             nowMs,
             lastImmediateWriteMs: lastImmediateWriteMsRef.current,
+            hasUnclosedSync: hasUnclosedSyncUpdate(bytes),
           })
         ) {
           lastImmediateWriteMsRef.current = nowMs;
@@ -242,7 +268,7 @@ export function useXtermWriteQueue({
         }
       }
     },
-    [attachGenRef, bgPausedRef, flushWriteQueue, revealGateRef]
+    [attachGenRef, bgPausedRef, flushWriteQueue, reportConsumedBytes, revealGateRef]
   );
 
   const resetQueue = useCallback((gen: number) => {

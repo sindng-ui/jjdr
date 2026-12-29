@@ -3,6 +3,8 @@ import type { FitAddon } from "@xterm/addon-fit";
 
 /** Minimum reserved width for custom WebKit scrollbars so right-edge TUI borders never clip. */
 export const MIN_SCROLLBAR_RESERVE_PX = 8;
+/** Default VS Code custom scrollbar width used by `@xterm/xterm@6.x` / `@xterm/addon-fit@0.11+`. */
+export const XTERM_V6_DEFAULT_SCROLLBAR_PX = 14;
 /** Safety margin absorbing Windows DPI fractional scaling and WebGL glyph rounding. */
 export const RIGHT_SAFETY_MARGIN_PX = 6;
 
@@ -115,7 +117,16 @@ export function fitXtermSafely(
     const padRight = termStyle ? parseFloat(termStyle.paddingRight) || 0 : 0;
     const padTop = termStyle ? parseFloat(termStyle.paddingTop) || 0 : 0;
     const padBottom = termStyle ? parseFloat(termStyle.paddingBottom) || 0 : 0;
-    const scrollBarWidth = core?.viewport?.scrollBarWidth ?? 0;
+    const overviewRulerWidth = (
+      term.options as { overviewRuler?: { width?: number } }
+    ).overviewRuler?.width;
+    const rawScrollBarWidth = core?.viewport?.scrollBarWidth;
+    const scrollBarWidth =
+      typeof rawScrollBarWidth === "number" && Number.isFinite(rawScrollBarWidth)
+        ? rawScrollBarWidth
+        : typeof overviewRulerWidth === "number" && overviewRulerWidth > 0
+          ? overviewRulerWidth
+          : XTERM_V6_DEFAULT_SCROLLBAR_PX;
     const hasScrollback = (term.options.scrollback ?? 0) !== 0;
 
     dims = computeSafeTerminalDimensions({

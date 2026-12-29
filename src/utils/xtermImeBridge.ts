@@ -64,7 +64,7 @@ interface XtermRenderCellCore {
 }
 
 /**
- * Capture-phase IME bridge replacing `@xterm/xterm@5.5.0`'s `CompositionHelper`
+ * Capture-phase IME bridge replacing `@xterm/xterm`'s `CompositionHelper`
  * `_handleAnyTextareaChanges()` diff path (which duplicates accumulated textarea
  * text during Korean Hangul syllable mutations) and completing single-Enter
  * submission when Windows Microsoft Korean IME consumes `keydown(229, Enter)`.

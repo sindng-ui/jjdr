@@ -1,6 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EnrichedSession, PromptPreset } from "../types/domain";
+
+const { sendTerminalTextMock, sendTerminalKeysMock } = vi.hoisted(() => ({
+  sendTerminalTextMock: vi.fn().mockResolvedValue(undefined),
+  sendTerminalKeysMock: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("../services/tauriBridge", () => ({
+  sendTerminalText: sendTerminalTextMock,
+  sendTerminalKeys: sendTerminalKeysMock,
+}));
+
 import {
+  dispatchQuickReply,
   extractLiveActivityDigest,
   extractSmartReplyChips,
 } from "./quickReply";
@@ -129,5 +141,30 @@ describe("extractSmartReplyChips", () => {
     const chips = extractSmartReplyChips(makeSession({ bucket: "ready" }), []);
     expect(chips.length).toBe(2);
     expect(chips[0].kind).toBe("preset");
+  });
+});
+
+describe("dispatchQuickReply", () => {
+  beforeEach(() => {
+    sendTerminalTextMock.mockClear();
+    sendTerminalKeysMock.mockClear();
+  });
+
+  it("uses terminal.send once without sending a duplicate enter key", async () => {
+    await dispatchQuickReply("t-codex", "Use skill /pr-fix - read .jjdr-flow/prompt-latest.md.");
+    expect(sendTerminalTextMock).toHaveBeenCalledTimes(1);
+    expect(sendTerminalTextMock).toHaveBeenCalledWith(
+      "t-codex",
+      "Use skill /pr-fix - read .jjdr-flow/prompt-latest.md.",
+      true
+    );
+    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+  });
+
+  it("sends key sequences when only keys are provided", async () => {
+    await dispatchQuickReply("t-codex", undefined, ["enter"]);
+    expect(sendTerminalTextMock).not.toHaveBeenCalled();
+    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+    expect(sendTerminalKeysMock).toHaveBeenCalledWith("t-codex", ["enter"]);
   });
 });

@@ -4,12 +4,14 @@ import type { WebglAddon } from "@xterm/addon-webgl";
 import {
   BLANK_CHECK_NUDGE_DELAY_MS,
   BLANK_CHECK_VERIFY_DELAY_MS,
+  hasUnclosedSyncUpdate,
   inspectWebglCanvasHealth,
   isXtermViewportBlank,
   recordWebglFailure,
   recoverXtermSurface,
   shouldAttemptBlankSelfHeal,
   shouldClearTextureAtlasOnRecover,
+  shouldFlushLeadingEdgeWrite,
   shouldTriggerBlankStreamReset,
   WEBGL_MAX_CONSECUTIVE_FAILURES,
 } from "./xtermRecovery";
@@ -290,6 +292,35 @@ describe("xtermRecovery", () => {
         receivedBytes: false,
         isVisible: false,
         isViewportBlank: true,
+      })
+    ).toBe(false);
+  });
+
+  it("detects unclosed DEC-2026 sync frames and defers leading-edge writes", () => {
+    const enc = new TextEncoder();
+    expect(hasUnclosedSyncUpdate(enc.encode("plain echo"))).toBe(false);
+    expect(
+      hasUnclosedSyncUpdate(enc.encode("\x1b[?2026hHello frame\x1b[?2026l"))
+    ).toBe(false);
+    expect(
+      hasUnclosedSyncUpdate(enc.encode("\x1b[?2026hPartial top rows"))
+    ).toBe(true);
+    expect(
+      hasUnclosedSyncUpdate(
+        enc.encode("\x1b[?2026hFrame1\x1b[?2026l\x1b[?2026hFrame2")
+      )
+    ).toBe(true);
+
+    expect(
+      shouldFlushLeadingEdgeWrite({
+        hidden: false,
+        bgPaused: false,
+        inFlightWrites: 0,
+        wasEmpty: true,
+        byteLength: 128,
+        nowMs: 200,
+        lastImmediateWriteMs: 0,
+        hasUnclosedSync: true,
       })
     ).toBe(false);
   });

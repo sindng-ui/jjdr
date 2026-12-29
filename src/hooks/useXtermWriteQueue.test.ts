@@ -1,9 +1,14 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  hasUnclosedSyncUpdate,
   LEADING_EDGE_IDLE_MS,
   LEADING_EDGE_MAX_BYTES,
+  MAX_IN_FLIGHT_XTERM_WRITES,
+  MAX_XTERM_FRAME_BYTES,
   shouldFlushLeadingEdgeWrite,
-} from "../utils/xtermRecovery";
+} from "./useXtermWriteQueue";
 
 describe("shouldFlushLeadingEdgeWrite", () => {
   it("allows immediate flush for small idle interactive echo chunks", () => {
@@ -59,5 +64,26 @@ describe("shouldFlushLeadingEdgeWrite", () => {
         lastImmediateWriteMs: 100,
       })
     ).toBe(false);
+    expect(
+      shouldFlushLeadingEdgeWrite({
+        ...base,
+        hasUnclosedSync: true,
+      })
+    ).toBe(false);
+  });
+
+  it("enforces 1-in-flight 256KB frame coalescing and lossless credit accounting on drop/error", () => {
+    expect(MAX_IN_FLIGHT_XTERM_WRITES).toBe(1);
+    expect(MAX_XTERM_FRAME_BYTES).toBe(262_144);
+    expect(
+      hasUnclosedSyncUpdate(new TextEncoder().encode("\x1b[?2026hpartial"))
+    ).toBe(true);
+
+    const src = fs.readFileSync(
+      path.resolve(__dirname, "useXtermWriteQueue.ts"),
+      "utf8"
+    );
+    expect(src).toContain("reportConsumedBytes(attachGenRef.current, droppedBytes)");
+    expect(src).toContain("reportConsumedBytes(writeGen, consumedLen)");
   });
 });

@@ -21,12 +21,51 @@ export interface LeadingEdgeWriteInput {
   byteLength: number;
   nowMs: number;
   lastImmediateWriteMs: number;
+  hasUnclosedSync?: boolean;
+}
+
+const SYNC_BEGIN_BYTES = [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x68];
+const SYNC_END_BYTES = [0x1b, 0x5b, 0x3f, 0x32, 0x30, 0x32, 0x36, 0x6c];
+
+/**
+ * Zero-allocation byte scan returning true when `bytes` opens DEC Mode 2026
+ * (`\x1b[?2026h`) without a subsequent matching close (`\x1b[?2026l`).
+ */
+export function hasUnclosedSyncUpdate(bytes: Uint8Array): boolean {
+  const len = bytes.byteLength;
+  if (len < 8) return false;
+  let lastState = false;
+  let sawAny = false;
+  const limit = len - 8;
+  for (let i = 0; i <= limit; i++) {
+    if (bytes[i] !== 0x1b || bytes[i + 1] !== 0x5b || bytes[i + 2] !== 0x3f) {
+      continue;
+    }
+    if (
+      bytes[i + 3] === SYNC_BEGIN_BYTES[3] &&
+      bytes[i + 4] === SYNC_BEGIN_BYTES[4] &&
+      bytes[i + 5] === SYNC_BEGIN_BYTES[5] &&
+      bytes[i + 6] === SYNC_BEGIN_BYTES[6]
+    ) {
+      if (bytes[i + 7] === SYNC_BEGIN_BYTES[7]) {
+        lastState = true;
+        sawAny = true;
+        i += 7;
+      } else if (bytes[i + 7] === SYNC_END_BYTES[7]) {
+        lastState = false;
+        sawAny = true;
+        i += 7;
+      }
+    }
+  }
+  return sawAny && lastState;
 }
 
 /**
  * Allows small interactive echo chunks arriving on an idle terminal to write
  * synchronously into xterm without waiting an extra `requestAnimationFrame`
- * (8-16ms idle, up to 200ms under load), while keeping rAF batching for bursts.
+ * (8-16ms idle, up to 200ms under load), while keeping rAF batching for bursts
+ * and incomplete DEC-2026 synchronized frames.
  */
 export function shouldFlushLeadingEdgeWrite({
   hidden,
@@ -36,8 +75,9 @@ export function shouldFlushLeadingEdgeWrite({
   byteLength,
   nowMs,
   lastImmediateWriteMs,
+  hasUnclosedSync = false,
 }: LeadingEdgeWriteInput): boolean {
-  if (hidden || bgPaused) return false;
+  if (hidden || bgPaused || hasUnclosedSync) return false;
   if (inFlightWrites !== 0 || !wasEmpty) return false;
   if (byteLength <= 0 || byteLength > LEADING_EDGE_MAX_BYTES) return false;
   return nowMs - lastImmediateWriteMs >= LEADING_EDGE_IDLE_MS;

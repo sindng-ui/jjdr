@@ -1,0 +1,81 @@
+================================================================================
+JJDR 테스트 및 검증 결과 보고서 (2026-12-29)
+대상: Codex Flow 커스텀 단계 초저속 타이핑(5초/글자) 및 TV 스캔파 전체 Redraw 수정 (옵션 B)
+================================================================================
+
+[1] 프론트엔드 전체 단위 테스트 (`npm run test`)
+- 상태: PASS
+- 결과: Test Files 109 passed (109) / Tests 605 passed (605) / Duration 4.73s
+- 신규/갱신 테스트 포함:
+  - src/utils/xtermFit.test.ts (v6 기본 스크롤바 14px 폴백 포함)
+  - src/utils/xtermRecovery.test.ts (DEC-2026 미닫힘 동기화 프레임 가드)
+  - src/hooks/useXtermWriteQueue.test.ts (1-in-flight / 256KB / credit 회수 가드레일)
+  - src/utils/xtermAutoReplyFilter.test.ts (중복 Focus 드랍 & 자동응답 분류)
+  - src/utils/quickReply.test.ts (중복 Enter 제거 & sendTerminalText 단일 제출)
+  - src/utils/__tests__/reviewHardening.test.ts (P0 #5 단일 submit 계약 갱신)
+
+[2] 성능 계약 가드레일 (`npm run check:perf`)
+- 상태: PASS
+- 결과: Test Files 6 passed (6) / Tests 50 passed (50) / Duration 889ms
+- 확인 항목: Zero-Blur 정책, ADE-Zero-Impact, Zustand 셀렉터/워커 증분 계약, 성능 설정 계약 통과
+
+[3] Flow 회귀 게이트 (`npm run check:flow`)
+- 상태: PASS
+- 결과:
+  - FE: Test Files 11 passed (11) / Tests 69 passed (69)
+  - Rust (`flow::`): 40 passed; 0 failed; 0 ignored
+
+[4] APP_MAP 무결성 검증 (`npm run check:map`)
+- 상태: PASS
+- 결과: Mapped entries 541 | 모든 링크·경로·커버리지·용량 기준 충족
+
+[5] TypeScript 타입체크 + 프로덕션 번들 빌드 (`npm run build`)
+- 상태: PASS
+- 결과: `tsc && vite build` 오류 0건, 3559 modules transformed, built in 22.36s
+- 적용 패키지 버전:
+  - @xterm/xterm: ^6.0.0 (6.0.0 설치, 네이티브 DEC-2026 HAS_2026: true 확인)
+  - @xterm/addon-webgl: ^0.19.0 (0.19.0 설치)
+  - @xterm/addon-fit: ^0.11.0 (0.11.0 설치)
+
+[6] Rust 백엔드 전체 단위 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+- 상태: PASS
+- 결과: 428 passed; 0 failed; 0 ignored (32.76s)
+- 신규/갱신 테스트 포함:
+  - herdr::sync_frame::tests (5 tests: DEC-2026 경계 추적, 청크 분할 경계 7B tail, 256KB/48ms 캡)
+  - herdr::protocol::tests (Frame::automatic_input 왕복 검증)
+  - commands::attach::tests (중복 Focus 드랍, 자동응답 분류, 일반 키 입력 보존)
+  - flow::prompts_tests::all_dispatch_instructions_are_pure_ascii_and_free_of_em_dash
+  - flow::custom_tests::prompts_support_all_stages_skill_first_boundary_guard_and_dispatch_modes
+
+[7] 7일 경과 계획서 아카이브 (`npm run docs:archive`)
+- 상태: PASS
+- 이동: 2026-12-22 plan 문서 6건 -> docs/history/
+
+[8] 수정/신규 파일 라인 수 점검 (900줄 상한 준수)
+- src/utils/xtermFit.ts: 163L
+- src/utils/xtermFit.test.ts: 125L
+- src/utils/xtermImeBridge.ts: 393L
+- src/utils/xtermRecovery.ts: 278L
+- src/utils/xtermRecovery.test.ts: 328L
+- src/hooks/useXtermWriteQueue.ts: 329L
+- src/hooks/useXtermWriteQueue.test.ts: 90L
+- src/utils/xtermAutoReplyFilter.ts: 41L
+- src/utils/xtermAutoReplyFilter.test.ts: 62L
+- src/utils/xtermInteraction.ts: 397L
+- src/utils/quickReply.ts: 51L
+- src/utils/quickReply.test.ts: 171L
+- src/utils/__tests__/reviewHardening.test.ts: 132L
+- src/components/terminal/TerminalPresetBar.tsx: 135L
+- src-tauri/src/herdr/sync_frame.rs: 204L
+- src-tauri/src/herdr/mod.rs: 18L
+- src-tauri/src/herdr/protocol.rs: 588L
+- src-tauri/src/commands/attach.rs: 742L
+- src-tauri/src/commands/terminals.rs: 762L
+- src-tauri/src/flow/prompts_dispatch.rs: 185L
+- src-tauri/src/flow/prompts_tests.rs: 335L
+- src-tauri/src/flow/custom_tests.rs: 610L
+=> 전 파일 900줄 이하 충족.
+
+[9] 참고 사항
+- 본 로컬 개발 환경에는 `codex` CLI 바이너리가 설치되어 있지 않아, 실제 Codex 프로세스 대상 UI 동작은 본 수정이 포함된 빌드 설치 후 Codex 설치 PC에서 최종 체감 확인 필요.
+- 로컬 `herdr-core` v0.1.17 + Windows ConPTY(`OpenConsole.exe`) 및 `@xterm/xterm@6.0.0` 실측 프로브와 FE/Rust 전체 테스트(605 + 428)로 전 경로 회귀 없음을 검증 완료함.

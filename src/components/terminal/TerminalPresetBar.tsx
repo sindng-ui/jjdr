@@ -2,13 +2,16 @@ import React, { useCallback, useState } from "react";
 import { Settings2, Sparkles } from "lucide-react";
 import type { PromptPreset } from "../../types/domain";
 import {
-  sendTerminalKeys,
   sendTerminalText,
   writeTerminalInput,
 } from "../../services/tauriBridge";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { isCodexTerminalInfo } from "../../utils/xtermImeBridge";
+import {
+  buildTerminalPastePayload,
+  isAiCliTerminal,
+} from "../../utils/xtermPaste";
 
 interface TerminalPresetBarProps {
   presets: PromptPreset[];
@@ -35,20 +38,20 @@ async function dispatchPresetToTerminal(
     isCodexTerminalInfo(term) || clean.length > 200 ? 140 : 90;
 
   if (channel !== null) {
-    // Use bracketed paste for multiline prompts so TUI apps don't prematurely submit mid-text
-    const payload = clean.includes("\n")
-      ? `\x1b[200~${clean}\x1b[201~`
-      : clean;
-    await writeTerminalInput(channel, payload);
+    // Wrap AI CLI single/multiline presets consistently in bracketed paste so TUI input buffers handle bursts cleanly
+    const built = buildTerminalPastePayload(clean, {
+      bracketedPasteMode: false,
+      isAiCli: isAiCliTerminal(term),
+    });
+    if (!built.payload) return;
+    await writeTerminalInput(channel, built.payload);
     await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
     await writeTerminalInput(channel, "\r");
     return;
   }
 
-  // Fallback when stream channel is still attaching: force=true so herdr-core never silently rejects
+  // Fallback when stream channel is still attaching: `terminal.send` (force=true) already submits with Enter
   await sendTerminalText(address, clean, true);
-  await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
-  await sendTerminalKeys(address, ["enter"]);
 }
 
 export const TerminalPresetBar = React.memo(function TerminalPresetBar({

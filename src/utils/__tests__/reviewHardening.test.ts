@@ -25,14 +25,14 @@ describe("reviewHardening regressions", () => {
     vi.clearAllMocks();
   });
 
-  it("P0 #5: dispatchQuickReply sends text AND follows up with enter key", async () => {
+  it("P0 #5: dispatchQuickReply submits via sendTerminalText(submit=true) without duplicate enter key", async () => {
     await dispatchQuickReply("term-1", "PR #12 코멘트를 지금 등록해 주세요.");
     expect(sendTerminalText).toHaveBeenCalledWith(
       "term-1",
       "PR #12 코멘트를 지금 등록해 주세요.",
       true
     );
-    expect(sendTerminalKeys).toHaveBeenCalledWith("term-1", ["enter"]);
+    expect(sendTerminalKeys).not.toHaveBeenCalled();
   });
 
   it("P0 #6 & P1 #8: reviewer candidate filtering excludes effective github_id_override and PR author", () => {
