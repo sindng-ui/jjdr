@@ -265,6 +265,22 @@ pub fn run() {
                     sym_for_janitor.evict_idle_projects(15 * 60 * 1000).await;
                 }
             });
+            // One-shot startup sweeper for stale `.jjdr-trash-*` leftovers inside configured worktree roots (0-cost when unset)
+            let store_for_trash = store.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                let projects = store_for_trash.list_projects().await;
+                let settings = store_for_trash.get_settings().await;
+                let roots = git::worktree_paths::collect_configured_worktree_roots(&projects, &settings);
+                if !roots.is_empty() {
+                    let _ = git::worktree_paths::sweep_stale_trash_dirs_async(
+                        roots,
+                        git::worktree_paths::STALE_TRASH_MIN_AGE_SECS,
+                        false,
+                    )
+                    .await;
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -327,6 +343,11 @@ pub fn run() {
             commands::worktrees::rename_worktree_branch,
             commands::worktrees::attach_worktree_branch,
             commands::worktrees::fetch_worktree_diff,
+            commands::storage::inspect_path_storage,
+            commands::storage::validate_worktree_root,
+            commands::storage::preview_worktree_target,
+            commands::storage::inspect_projects_storage,
+            commands::storage::cleanup_worktree_trash_dirs,
             commands::terminals::launch_session,
             commands::terminals::send_terminal_text,
             commands::terminals::send_terminal_keys,

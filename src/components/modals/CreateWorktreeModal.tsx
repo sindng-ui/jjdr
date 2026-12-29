@@ -1,16 +1,25 @@
 import React, { useEffect, useState } from "react";
-import { Check, Compass, GitBranch, GitBranchPlus, X, Zap } from "lucide-react";
+import { AlertTriangle, Check, Compass, GitBranch, GitBranchPlus, HardDrive, X, Zap } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { usePendingWorktreeCreateStore } from "../../store/pendingWorktreeCreateStore";
 import type { MissionKind } from "../../types/domain";
+import type { WorktreeTargetPreview } from "../../types/worktreeStorage";
 import {
   createWorktreeAndLaunch,
   inspectGitRepo,
   listProjectWorktrees,
 } from "../../services/tauriBridge";
+import { previewWorktreeTarget } from "../../services/tauriWorktreeStorageBridge";
 import { flowGetState } from "../../services/tauriFlowBridge";
+import {
+  formatStorageBytes,
+  getDriveMediaBadgeMeta,
+  getDriveMediaBadgeStyle,
+  isCriticalDiskSpace,
+  isLowDiskSpace,
+} from "../../utils/worktreeStorage";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
   AGENT_OPTIONS,
@@ -47,6 +56,9 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
   const [initialPrompt, setInitialPrompt] = useState("");
   const [missionKind, setMissionKind] = useState<MissionKind | null>(null);
   const [prNumberText, setPrNumberText] = useState("");
+  const [targetPreview, setTargetPreview] =
+    useState<WorktreeTargetPreview | null>(null);
+  const [allowLowSpace, setAllowLowSpace] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -66,6 +78,8 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
     setInitialPrompt("");
     setMissionKind(null);
     setPrNumberText("");
+    setTargetPreview(null);
+    setAllowLowSpace(false);
     setError(null);
 
     void inspectGitRepo(project.repo_path)
@@ -79,7 +93,39 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
       });
   }, [project, templates]);
 
+  useEffect(() => {
+    if (!projectId || !project) {
+      setTargetPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void previewWorktreeTarget(project.id, branchName.trim() || "new-branch")
+        .then((res) => {
+          if (!cancelled) setTargetPreview(res);
+        })
+        .catch(() => {});
+    }, 180);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [projectId, project, branchName]);
+
   if (!projectId || !project) return null;
+
+  const criticalSpace = isCriticalDiskSpace(targetPreview?.storage);
+  const lowSpace = isLowDiskSpace(targetPreview?.storage);
+  const unmountedDrive =
+    Boolean(targetPreview) &&
+    !targetPreview?.storage &&
+    (targetPreview?.warnings.length ?? 0) > 0;
+  const previewBadge = targetPreview?.storage
+    ? getDriveMediaBadgeMeta(
+        targetPreview.storage.media_kind,
+        targetPreview.storage.filesystem
+      )
+    : null;
 
   const applyPrefix = (prefix: string) => {
     const stripped = branchName.replace(/^(feat|fix|refactor|chore)\//, "");
@@ -145,6 +191,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
       autonomous: snapAutonomous,
       request_id: requestId,
       flow_enabled: isFlowMode,
+      allow_low_space: allowLowSpace,
     })
       .then(async (res) => {
         const pendingStore = usePendingWorktreeCreateStore.getState();
@@ -625,6 +672,96 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
               )}
             </div>
           )}
+          {targetPreview && (
+            <div
+              className="rounded-2xl px-3 py-2 space-y-1.5 text-[11px]"
+              style={{
+                background:
+                  criticalSpace || unmountedDrive
+                    ? "var(--action-soft)"
+                    : lowSpace
+                    ? "var(--warn-soft)"
+                    : "var(--input-bg)",
+                border: `1px solid ${
+                  criticalSpace || unmountedDrive
+                    ? "var(--action-border)"
+                    : lowSpace
+                    ? "var(--warn-border)"
+                    : "var(--input-border)"
+                }`,
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <HardDrive
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span
+                    className="font-mono-code truncate"
+                    title={targetPreview.resolved_dir}
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {targetPreview.resolved_dir}
+                  </span>
+                </div>
+                {previewBadge && targetPreview.storage && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                      style={getDriveMediaBadgeStyle(previewBadge.tone)}
+                    >
+                      {previewBadge.shortLabel}
+                    </span>
+                    <span
+                      className="text-[10.5px] font-mono-code tabular-nums"
+                      style={{
+                        color: lowSpace
+                          ? "var(--warn-fg)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      {formatStorageBytes(targetPreview.storage.free_bytes)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {targetPreview.warnings.length > 0 && (
+                <div className="space-y-1">
+                  {targetPreview.warnings.map((w, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-start gap-1.5 text-[10.5px]"
+                      style={{
+                        color:
+                          criticalSpace || unmountedDrive
+                            ? "var(--action-fg)"
+                            : "var(--warn-fg)",
+                      }}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                      <span>{w}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {criticalSpace && (
+                <label
+                  className="flex items-center gap-2 pt-0.5 cursor-pointer text-[10.5px] font-semibold"
+                  style={{ color: "var(--action-fg)" }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={allowLowSpace}
+                    onChange={(e) => setAllowLowSpace(e.target.checked)}
+                  />
+                  <span>여유 공간 3 GB 미만임을 확인했으며 계속 생성합니다</span>
+                </label>
+              )}
+            </div>
+          )}
         </div>
 
         <div
@@ -644,7 +781,7 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
           </button>
           <button
             type="submit"
-            disabled={!branchName.trim()}
+            disabled={!branchName.trim() || (criticalSpace && !allowLowSpace)}
             className="jjdr-primary-btn px-4 py-1.5 rounded-full text-xs font-semibold disabled:opacity-40 cursor-pointer"
           >
             {worktreeMode === "flow" ? "Flow Worktree 생성" : "Create & Launch"}

@@ -49,6 +49,10 @@ pub struct ProjectConfig {
     pub bootstrap: BootstrapConfig,
     #[serde(default)]
     pub group: String,
+    #[serde(default)]
+    pub worktree_root_mode: Option<String>,
+    #[serde(default)]
+    pub worktree_root_override: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -159,6 +163,12 @@ pub struct AppSettings {
     #[serde(default)]
     pub shell_favorites: Vec<ShellFavoritePath>,
     #[serde(default)]
+    pub worktree_root_dir: Option<String>,
+    #[serde(default = "default_true")]
+    pub worktree_root_apply_to_auto_review: bool,
+    #[serde(default = "default_true")]
+    pub hdd_low_io_mode: bool,
+    #[serde(default)]
     pub team: TeamOrchestrationSettings,
 }
 
@@ -201,6 +211,11 @@ pub fn normalize_settings_performance(settings: &mut AppSettings) {
             .terminal_attach_history_lines
             .clamp(MIN_TERMINAL_ATTACH_HISTORY_LINES, MAX_TERMINAL_ATTACH_HISTORY_LINES);
     }
+    settings.worktree_root_dir = settings
+        .worktree_root_dir
+        .take()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 }
 
 fn default_theme() -> String {
@@ -282,6 +297,9 @@ impl Default for AppSettings {
             bg_power_save_enabled: true,
             low_power_animations: false,
             shell_favorites: Vec::new(),
+            worktree_root_dir: None,
+            worktree_root_apply_to_auto_review: true,
+            hdd_low_io_mode: true,
             team: TeamOrchestrationSettings::default(),
         }
     }
@@ -828,5 +846,23 @@ mod tests {
                 .and_then(|m| m.display_name.as_deref()),
             Some("Custom PR #42")
         );
+    }
+
+    #[test]
+    fn deserializes_worktree_storage_legacy_defaults() {
+        let mut legacy: AppSettings = serde_json::from_str(r#"{"theme":"aurora"}"#).unwrap();
+        assert_eq!(legacy.worktree_root_dir, None);
+        assert!(legacy.worktree_root_apply_to_auto_review);
+        assert!(legacy.hdd_low_io_mode);
+        legacy.worktree_root_dir = Some("   ".to_string());
+        normalize_settings_performance(&mut legacy);
+        assert_eq!(legacy.worktree_root_dir, None);
+
+        let proj: ProjectConfig = serde_json::from_str(
+            r##"{"id":"p1","name":"App","repo_path":"D:/app","color":"#fff"}"##,
+        )
+        .unwrap();
+        assert_eq!(proj.worktree_root_mode, None);
+        assert_eq!(proj.worktree_root_override, None);
     }
 }

@@ -14,6 +14,7 @@ import {
 import { AppModeSettingsSection } from "./AppModeSettingsSection";
 import { SymbolIndexSettingsSection } from "./SymbolIndexSettingsSection";
 import { PerformanceSettingsSection } from "./PerformanceSettingsSection";
+import { WorktreeStorageSettingsSection } from "./WorktreeStorageSettingsSection";
 import { SessionMaintenanceSection } from "./SessionMaintenanceSection";
 import { normalizeCodexYoloMode } from "../../../utils/agents";
 import type {
@@ -395,6 +396,14 @@ export const GeneralSettingsTab = React.memo(function GeneralSettingsTab({
       <PerformanceSettingsSection
         draft={draft}
         onUpdatePerformance={onUpdatePerformance}
+      />
+
+      {/* Worktree Root Storage (Dev Drive / SSD) & HDD Low-IO Optimization */}
+      <WorktreeStorageSettingsSection
+        worktreeRootDir={draft.worktree_root_dir ?? ""}
+        applyAutoReview={draft.worktree_root_apply_to_auto_review ?? true}
+        hddLowIoMode={draft.hdd_low_io_mode ?? true}
+        onChangeDraft={onChangeDraft}
       />
 
       {/* Symbol Jump Indexing (Opt-in, Default OFF) */}

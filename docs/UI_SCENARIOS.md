@@ -92,7 +92,7 @@
 
 ### `S2-3` Project Nest / Solo / ROOT 카드 그룹 & Optimistic 생성 중 카드
 - **진입 트리거**: Radar 좌측 네비게이션 패인, `+ Worktree` 또는 Quick Dispatch 신규 Worktree 생성
-- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시. 새 Worktree 생성 시 접힌 프로젝트를 자동 펼치고 리스트 최상단에 `RadarCreatingWorktreeRow`를 0ms 즉시 표시해 백엔드 3단계 실시간 진행(`Worktree 생성 중` → `환경 초기화 중` → `AI 실행 중` → `목록 반영 중`)과 경과 초를 안내하며, 완료 시 실제 워크트리 행으로 무깜빡임 교체·실패 시 1.8초 빨간 `생성 실패`(+ `×` 즉시 닫기) 후 축소 퇴장. 헤더에도 `생성 N` 스피너 배지 제공. 백엔드 `create_worktree`는 `120s` 타임아웃·`checkout.workers=0`·실패 시 `unlock` 포함 즉시 롤백을 수행하고, `parse_worktree_porcelain`은 초기화 중인 `locked initializing`+null OID 임시 항목을 필터링해 중복 `(detached)` 잔상을 차단.
+- **핵심 흐름**: 프로젝트별 접기/펼치기(`collapsedProjects`), 메인 ROOT 워크트리 및 파생 워크트리 계층 표시. 새 Worktree 생성 시 접힌 프로젝트를 자동 펼치고 리스트 최상단에 `RadarCreatingWorktreeRow`를 0ms 즉시 표시해 백엔드 3단계 실시간 진행(`Worktree 생성 중` → `환경 초기화 중` → `AI 실행 중` → `목록 반영 중`)과 경과 초를 안내하며, 완료 시 실제 워크트리 행으로 무깜빡임 교체·실패 시 1.8초 빨간 `생성 실패`(+ `×` 즉시 닫기) 후 축소 퇴장. 백엔드 `create_worktree_with_root`는 전역/프로젝트별 Worktree 루트(Dev Drive/SSD) 해석·크로스 드라이브 `-c worktree.useRelativePaths=false`·`<3 GiB` 여유 공간 가드·`120s` 타임아웃·`checkout.workers=0`·실패 시 `unlock` 포함 즉시 롤백을 수행하고, `list_worktrees_with_status_opts`는 HDD 감지 볼륨을 `Semaphore(1)`로 직렬화하며 `parse_worktree_porcelain`은 초기화 중인 `locked initializing`+null OID 임시 항목을 필터링해 중복 `(detached)` 잔상을 차단.
 - **연관 핵심 파일**: `src/components/board/RadarProjectNest.tsx`, `src/components/board/RadarCreatingWorktreeRow.tsx`, `src/components/board/RadarBoardView.tsx`, `src/store/pendingWorktreeCreateStore.ts`, `src-tauri/src/commands/worktrees.rs`
 - **성능·UX 불변식**: 프로젝트별 독립 `React.memo` 격리, `pendingWorktreeCreateStore` 프로젝트별 O(1) 구독(유휴 시 0 리렌더·0 리스너), `mainInBackground` 시 1초 타이머 정지, 전역 20건 상한.
 
@@ -289,14 +289,14 @@
 
 ### `S7-6` Diff · Project · Worktree · Session · Shell 관리 모달군
 - **진입 트리거**: 컨텍스트 메뉴 / 버튼 / 단축키
-- **핵심 흐름**: `DiffPreviewModal`, `ProjectModal`, `CreateWorktreeModal`, `EditWorktreeModal`, `LaunchSessionModal`, `TeardownModal`, `StandaloneShellFavoriteModal`을 통한 CRUD 및 세션 기동.
-- **연관 핵심 파일**: `src/components/modals/{DiffPreview,Project,CreateWorktree,EditWorktree,LaunchSession,Teardown,StandaloneShellFavorite}Modal.tsx`
-- **성능·UX 불변식**: 비빈도 모달 `React.lazy`, `LaunchSessionModal` 원시 `liveShellCount` 셀렉터.
+- **핵심 흐름**: `DiffPreviewModal`, `ProjectModal`(고급 섹션 내 프로젝트별 Worktree 생성 위치 3-Way `전역 따름`/`원본 레포 옆 유지`/`전용 경로 지정` 및 원본 레포 HDD/SSD 뱃지 포함), `CreateWorktreeModal`(하단 최종 생성 경로·드라이브 뱃지·O(1) 여유 공간 1줄 미리보기 및 `<3 GiB` 확인 가드 포함), `EditWorktreeModal`, `LaunchSessionModal`, `TeardownModal`, `StandaloneShellFavoriteModal`을 통한 CRUD 및 세션 기동.
+- **연관 핵심 파일**: `src/components/modals/{DiffPreview,Project,CreateWorktree,EditWorktree,LaunchSession,Teardown,StandaloneShellFavorite}Modal.tsx`, `src/components/modals/ProjectWorktreeRootField.tsx`, `src-tauri/src/commands/storage.rs`
+- **성능·UX 불변식**: 비빈도 모달 `React.lazy`, `LaunchSessionModal` 원시 `liveShellCount` 셀렉터, O(1) `GetDiskFreeSpaceExW` 용량 조회(재귀 폴더 순회 0).
 
 ### `S7-7` 4-탭 Settings 모달
 - **진입 트리거**: 좌측 레일/상단바 설정 아이콘
-- **핵심 흐름**: 외관(7-Theme, UI 줌), 일반/성능(Scrollback, Attach History, **Codex 자율 실행 모드 YOLO `bypass` vs `workspace_write` 회사 정책 호환**, 자동승인 범위, Daybreak 자동 계속, 성능 HUD `Git Scan`/`Echo/Backpressure` 지표 포함), Gemini 브릿지, 팀 자동 리뷰 연결 설정.
-- **연관 핵심 파일**: `src/components/modals/SettingsModal.tsx`, `src/components/modals/settings/{GeneralSettingsTab,PerformanceSettingsSection}.tsx`, `src/components/shared/PerfProfilerHud.tsx`
+- **핵심 흐름**: 외관(7-Theme, UI 줌), 일반/성능(Scrollback, Attach History, **Worktree 저장 경로 Dev Drive ReFS/SSD 지정·실시간 안전 검증·O(1) 용량 바·자동 리뷰 루트 연동·HDD 자동 감지 안내 및 저부하 Git 직렬화 토글·잔여 `.jjdr-trash-*` 정리·C++/C# Dev Drive 팁**, Codex 자율 실행 모드 YOLO `bypass` vs `workspace_write` 회사 정책 호환, 자동승인 범위, Daybreak 자동 계속, 성능 HUD `Git Scan`/`Echo/Backpressure` 지표 포함), Gemini 브릿지, 팀 자동 리뷰 연결 설정.
+- **연관 핵심 파일**: `src/components/modals/SettingsModal.tsx`, `src/components/modals/settings/{GeneralSettingsTab,PerformanceSettingsSection,WorktreeStorageSettingsSection}.tsx`, `src/components/shared/PerfProfilerHud.tsx`, `src-tauri/src/git/{storage_probe,worktree_paths}.rs`
 - **성능·UX 불변식**: `React.lazy`, 원시 `teamState` 구독, FE↔BE 성능 상수 1:1 일치, Zero-Blur.
 
 ---

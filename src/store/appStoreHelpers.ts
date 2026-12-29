@@ -356,6 +356,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   bg_power_save_enabled: true,
   low_power_animations: false,
   shell_favorites: [],
+  worktree_root_dir: null,
+  worktree_root_apply_to_auto_review: true,
+  hdd_low_io_mode: true,
   team: createDefaultTeamSettings(),
 };
 
@@ -401,6 +404,10 @@ export function normalizeAppSettings(
     update_channel: normalizeUpdateChannel(settings?.update_channel),
     codex_yolo_mode: normalizeCodexYoloMode(settings?.codex_yolo_mode),
     shell_favorites: normalizeShellFavorites(settings?.shell_favorites),
+    worktree_root_dir: settings?.worktree_root_dir?.trim() || null,
+    worktree_root_apply_to_auto_review:
+      settings?.worktree_root_apply_to_auto_review ?? true,
+    hdd_low_io_mode: settings?.hdd_low_io_mode ?? true,
     ...normalizePerformanceSettings(settings),
     team: normalizeTeamSettings(settings?.team),
   };

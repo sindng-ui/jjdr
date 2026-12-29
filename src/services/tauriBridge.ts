@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { WorktreeRootMode } from "../types/worktreeStorage";
 import type { FlowCustomStageSpec, FlowSkillChainMode } from "../types/flow";
 import type {
   AppSettings,
@@ -300,6 +301,8 @@ export interface UpsertProjectPayload {
   flow_skill_chain_mode?: FlowSkillChainMode;
   bootstrap?: BootstrapConfig;
   group?: string;
+  worktree_root_mode?: WorktreeRootMode;
+  worktree_root_override?: string | null;
 }
 
 export async function inspectGitRepo(
@@ -350,6 +353,7 @@ export interface CreateWorktreePayload {
   request_id?: string;
   flow_enabled?: boolean;
   flow_goal?: string;
+  allow_low_space?: boolean;
 }
 
 export interface CreateWorktreeOutput {

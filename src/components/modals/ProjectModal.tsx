@@ -10,6 +10,8 @@ import {
   upsertProject,
 } from "../../services/tauriBridge";
 import type { RepoInspectInfo } from "../../types/domain";
+import type { WorktreeRootMode } from "../../types/worktreeStorage";
+import { normalizeWorktreeRootMode } from "../../utils/worktreeStorage";
 import { PROJECT_COLORS } from "../../utils/format";
 import { AGENT_OPTIONS, DEFAULT_PROJECT_GROUPS } from "../../utils/agents";
 import { formatProjectFlowSummary } from "../../utils/flowPipelineConfig";
@@ -61,6 +63,9 @@ export const ProjectModal = React.memo(function ProjectModal() {
   const [flowContextDocsText, setFlowContextDocsText] = useState("");
   const [flowPlanSkill, setFlowPlanSkill] = useState("");
   const [flowReviewSkill, setFlowReviewSkill] = useState("");
+  const [worktreeRootMode, setWorktreeRootMode] =
+    useState<WorktreeRootMode>("global");
+  const [worktreeRootOverride, setWorktreeRootOverride] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -147,6 +152,8 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setFlowContextDocsText((editing.flow_context_docs ?? []).join(", "));
       setFlowPlanSkill(editing.flow_plan_skill ?? "");
       setFlowReviewSkill(editing.flow_review_skill ?? "");
+      setWorktreeRootMode(normalizeWorktreeRootMode(editing.worktree_root_mode));
+      setWorktreeRootOverride(editing.worktree_root_override ?? "");
       void runInspect(editing.repo_path, false);
     } else {
       setRepoPath("");
@@ -163,6 +170,8 @@ export const ProjectModal = React.memo(function ProjectModal() {
       setFlowContextDocsText("");
       setFlowPlanSkill("");
       setFlowReviewSkill("");
+      setWorktreeRootMode("global");
+      setWorktreeRootOverride("");
     }
   }, [target, editing, templates, existingProjects.length]);
 
@@ -250,6 +259,9 @@ export const ProjectModal = React.memo(function ProjectModal() {
         flow_plan_skill: flowPlanSkill.trim() || undefined,
         flow_review_skill: flowReviewSkill.trim() || undefined,
         group: group.trim() || "Default",
+        worktree_root_mode: worktreeRootMode,
+        worktree_root_override:
+          worktreeRootMode === "custom" ? worktreeRootOverride.trim() : "",
         bootstrap: {
           copy_files: selectedEnvFiles,
           setup_command: setupCommand.trim() || null,
@@ -472,6 +484,11 @@ export const ProjectModal = React.memo(function ProjectModal() {
           <ProjectAdvancedSection
             open={showAdvanced}
             onToggle={() => setShowAdvanced((v) => !v)}
+            repoPath={repoPath}
+            worktreeRootMode={worktreeRootMode}
+            worktreeRootOverride={worktreeRootOverride}
+            onChangeWorktreeRootMode={setWorktreeRootMode}
+            onChangeWorktreeRootOverride={setWorktreeRootOverride}
             envOptions={envOptions}
             selectedEnvFiles={selectedEnvFiles}
             onToggleEnvFile={toggleEnvFile}

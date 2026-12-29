@@ -10,10 +10,15 @@ use crate::commands::terminals::{
     call_terminal_run_safe, normalize_agent_argv_with_codex_mode,
 };
 use crate::git::bootstrap::{run_bootstrap, BootstrapResult};
+use crate::git::storage_probe::{inspect_volume_storage_opts, volume_root_exists};
 use crate::git::worktree::{
-    attach_worktree_branch as attach_branch_impl, create_worktree, get_worktree_diff,
-    list_worktrees_with_status, normalize_path, remove_worktree,
+    attach_worktree_branch as attach_branch_impl, create_worktree_with_root, get_worktree_diff,
+    list_worktrees_with_status_opts, normalize_path, remove_worktree,
     rename_worktree_branch as rename_branch_impl, DiffDetail, WorktreeInfo,
+};
+use crate::git::worktree_paths::{
+    build_managed_worktree_dir, resolve_effective_worktree_root,
+    WORKTREE_CRITICAL_SPACE_BLOCK_BYTES,
 };
 use crate::AppState;
 
@@ -33,6 +38,8 @@ pub struct CreateWorktreeInput {
     pub flow_enabled: bool,
     #[serde(default)]
     pub flow_goal: Option<String>,
+    #[serde(default)]
+    pub allow_low_space: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +107,7 @@ pub async fn list_all_worktrees(
     state: State<'_, AppState>,
 ) -> Result<HashMap<String, Vec<WorktreeInfo>>, String> {
     let projects = state.store.list_projects().await;
+    let hdd_low_io = state.store.get_settings().await.hdd_low_io_mode;
     let mut join_set = JoinSet::new();
 
     for proj in projects {
@@ -107,7 +115,7 @@ pub async fn list_all_worktrees(
         let repo = proj.repo_path.clone();
         let def_branch = proj.default_branch.clone();
         join_set.spawn(async move {
-            let list = list_worktrees_with_status(&repo, Some(&def_branch))
+            let list = list_worktrees_with_status_opts(&repo, Some(&def_branch), hdd_low_io)
                 .await
                 .unwrap_or_default();
             (id, list)
@@ -129,11 +137,12 @@ pub async fn list_project_worktrees(
     project_id: String,
 ) -> Result<Vec<WorktreeInfo>, String> {
     let projects = state.store.list_projects().await;
+    let hdd_low_io = state.store.get_settings().await.hdd_low_io_mode;
     let proj = projects
         .into_iter()
         .find(|p| p.id == project_id)
         .ok_or_else(|| "Project not found".to_string())?;
-    list_worktrees_with_status(&proj.repo_path, Some(&proj.default_branch)).await
+    list_worktrees_with_status_opts(&proj.repo_path, Some(&proj.default_branch), hdd_low_io).await
 }
 
 #[tauri::command]
@@ -148,14 +157,70 @@ pub async fn create_worktree_and_launch(
         .find(|p| p.id == input.project_id)
         .ok_or_else(|| "Project not found".to_string())?;
 
+    let settings = state.store.get_settings().await;
+    let effective_root = resolve_effective_worktree_root(&proj, &settings);
+
+    {
+        let probe_target = if let Some(dir) = input
+            .custom_dir
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            std::path::PathBuf::from(dir)
+        } else if let Some(ref root_dir) = effective_root {
+            root_dir.clone()
+        } else {
+            let candidate = build_managed_worktree_dir(
+                std::path::Path::new(&proj.repo_path),
+                &input.branch_name,
+                None,
+            );
+            candidate
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or(candidate)
+        };
+        let check_space = !input.allow_low_space;
+        let probe_res = tokio::task::spawn_blocking(move || {
+            if !volume_root_exists(&probe_target) {
+                return (false, None);
+            }
+            let st = if check_space {
+                inspect_volume_storage_opts(&probe_target, false)
+            } else {
+                None
+            };
+            (true, st)
+        })
+        .await
+        .map_err(|e| format!("Worktree storage check failed: {}", e))?;
+
+        if !probe_res.0 {
+            return Err(
+                "대상 Worktree 드라이브를 찾을 수 없습니다. Dev Drive 마운트 상태 또는 Settings의 Worktree 저장 경로를 확인해 주세요."
+                    .to_string(),
+            );
+        }
+        if let Some(st) = probe_res.1 {
+            if st.total_bytes > 0 && st.free_bytes < WORKTREE_CRITICAL_SPACE_BLOCK_BYTES {
+                let free_gb = st.free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+                return Err(format!(
+                    "LOW_DISK_SPACE: 대상 드라이브({}) 여유 공간이 {:.1} GB로 부족합니다(최소 3 GB 권장). 불필요한 워크트리를 정리하거나 확인 후 진행해 주세요.",
+                    st.drive_root, free_gb
+                ));
+            }
+        }
+    }
+
     let req_id = input.request_id.as_deref();
     emit_create_progress(&app, req_id, &proj.id, "git_worktree");
 
-    let wt_path = create_worktree(
+    let wt_path = create_worktree_with_root(
         &proj.repo_path,
         &input.branch_name,
         input.base_branch.as_deref(),
         input.custom_dir.as_deref(),
+        effective_root.as_deref(),
     )
     .await?;
 
@@ -371,6 +436,7 @@ pub async fn teardown_worktree(
         .find(|p| p.id == input.project_id)
         .ok_or_else(|| "Project not found".to_string())?;
 
+    let hdd_low_io = state.store.get_settings().await.hdd_low_io_mode;
     let herdr = state.herdr.clone();
     let hub = state.hub.clone();
     let file_index = state.file_index.clone();
@@ -463,9 +529,10 @@ pub async fn teardown_worktree(
         symbol_index.evict_worktree(&project_id, &norm_wt).await;
         hub.sync_terminals_now(&herdr).await;
 
-        let latest = list_worktrees_with_status(&repo_path, Some(&default_branch))
-            .await
-            .ok();
+        let latest =
+            list_worktrees_with_status_opts(&repo_path, Some(&default_branch), hdd_low_io)
+                .await
+                .ok();
 
         // If a transient Windows error was returned but the worktree is already gone, treat as success
         let (ok, error) = match res {
@@ -534,6 +601,7 @@ pub async fn teardown_worktrees_batch(
         .map(|p| (p.id, (p.repo_path, p.default_branch, p.name)))
         .collect();
 
+    let hdd_low_io = state.store.get_settings().await.hdd_low_io_mode;
     let herdr = state.herdr.clone();
     let hub = state.hub.clone();
     let file_index = state.file_index.clone();
@@ -644,9 +712,10 @@ pub async fn teardown_worktrees_batch(
                     });
                 }
 
-                let latest = list_worktrees_with_status(&repo_path, Some(&default_branch))
-                    .await
-                    .ok();
+                let latest =
+                    list_worktrees_with_status_opts(&repo_path, Some(&default_branch), hdd_low_io)
+                        .await
+                        .ok();
                 (project_id, results, latest)
             });
         }

@@ -277,7 +277,7 @@ pub async fn inspect_worktree_changes(
     let mut changed_set = HashSet::<String>::new();
     let mut dirty_count = 0usize;
 
-    if let Ok(status_out) = run_git(wt_path, &["status", "--porcelain"]).await {
+    if let Ok(status_out) = run_git(wt_path, &["--no-optional-locks", "status", "--porcelain"]).await {
         for line in status_out.lines() {
             if line.len() > 3 {
                 dirty_count += 1;
@@ -294,7 +294,7 @@ pub async fn inspect_worktree_changes(
 
     let (mut added, mut deleted) = if dirty_count > 0 {
         parse_numstat(
-            &run_git(wt_path, &["diff", "--numstat", "HEAD"])
+            &run_git(wt_path, &["--no-optional-locks", "diff", "--numstat", "HEAD"])
                 .await
                 .unwrap_or_default(),
             &mut changed_set,
@@ -305,7 +305,9 @@ pub async fn inspect_worktree_changes(
 
     if !is_main {
         let range = format!("{}...HEAD", default_branch);
-        if let Ok(branch_numstat) = run_git(wt_path, &["diff", "--numstat", &range]).await {
+        if let Ok(branch_numstat) =
+            run_git(wt_path, &["--no-optional-locks", "diff", "--numstat", &range]).await
+        {
             let (b_add, b_del) = parse_numstat(&branch_numstat, &mut changed_set);
             if added == 0 && deleted == 0 {
                 added = b_add;
@@ -432,20 +434,22 @@ pub async fn get_worktree_diff(
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
 
-    let stat = run_git(&wt, &["diff", "--shortstat", "HEAD"])
+    let stat = run_git(&wt, &["--no-optional-locks", "diff", "--shortstat", "HEAD"])
         .await
         .unwrap_or_default()
         .trim()
         .to_string();
 
-    let (mut diff_text, mut truncated) = run_git_capped(&wt, &["diff", "HEAD"], MAX_DIFF_BYTES)
-        .await
-        .unwrap_or_default();
-    if diff_text.trim().is_empty() && !truncated && !branch.is_empty() && branch != default_branch {
-        let range = format!("{}...HEAD", default_branch);
-        (diff_text, truncated) = run_git_capped(&wt, &["diff", &range], MAX_DIFF_BYTES)
+    let (mut diff_text, mut truncated) =
+        run_git_capped(&wt, &["--no-optional-locks", "diff", "HEAD"], MAX_DIFF_BYTES)
             .await
             .unwrap_or_default();
+    if diff_text.trim().is_empty() && !truncated && !branch.is_empty() && branch != default_branch {
+        let range = format!("{}...HEAD", default_branch);
+        (diff_text, truncated) =
+            run_git_capped(&wt, &["--no-optional-locks", "diff", &range], MAX_DIFF_BYTES)
+                .await
+                .unwrap_or_default();
     }
 
     if truncated {

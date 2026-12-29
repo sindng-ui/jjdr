@@ -1,0 +1,107 @@
+JJDR Worktree Root (Dev Drive / SSD) + HDD Auto-Detect Low-IO Optimization
+Test & Verification Results — 2026-12-29
+================================================================================
+
+1. cargo check --manifest-path src-tauri/Cargo.toml
+   Status : PASS (0 errors, 0 warnings, 12.57s)
+
+2. cargo test --manifest-path src-tauri/Cargo.toml
+   Status : PASS — 438 passed; 0 failed; 0 ignored (26.76s)
+   New tests included:
+   - git::storage_probe::tests::extracts_windows_drive_roots_and_rejects_unc_or_relative ... ok
+   - git::storage_probe::tests::detects_cross_drive_paths_case_insensitively ... ok
+   - git::storage_probe::tests::counts_only_top_level_trash_directories ... ok
+   - git::storage_probe::tests::probes_temp_dir_volume_storage_in_o1 ... ok
+   - git::worktree_paths::tests::avoids_name_collisions_across_same_named_repos_and_preserves_contracts ... ok
+   - git::worktree_paths::tests::resolves_project_override_modes_and_auto_review_toggle ... ok
+   - git::worktree_paths::tests::rejects_dangerous_roots_and_emits_c_cpp_advisories ... ok
+   - git::worktree_paths::tests::sweeps_only_matching_stale_trash_dirs ... ok
+   - git::worktree::tests::real_git_create_list_remove_worktree_in_custom_root_roundtrip ... ok
+   - store::projects::tests::deserializes_worktree_storage_legacy_defaults ... ok
+
+3. npm run test (Vitest)
+   Status : PASS — 110 files / 609 passed (4.78s)
+   New test file:
+   - src/utils/worktreeStorage.test.ts (4 passed)
+
+4. npm run check:perf (Static Performance Contracts)
+   Status : PASS — 6 files / 50 passed (922ms)
+   Verified: Zero-Blur, <=900 line ceiling across all .ts/.tsx/.css/.rs, strictDirs O(1) subscription isolation, FE<->BE constant alignment.
+
+5. npm run check:map (APP_MAP Integrity)
+   Status : PASS — 549 mapped entries checked in 21ms
+
+6. npm run check:review (Review Domain Regression Gate)
+   Status : PASS — FE 18 files / 107 passed + Rust 178 passed
+
+7. npm run check:flow (Flow Domain Regression Gate)
+   Status : PASS — FE 11 files / 69 passed + Rust 40 passed
+
+8. npm run build (tsc && vite build)
+   Status : PASS — built cleanly in 17.76s
+
+9. Line Count Audit (All Touched Files <= 900 Lines)
+   - src-tauri/src/team/launcher.rs                                     892 lines
+   - src/types/domain.ts                                                876 lines
+   - src-tauri/src/store/projects.rs                                    868 lines
+   - src-tauri/src/commands/worktrees.rs                                784 lines
+   - src/components/modals/CreateWorktreeModal.tsx                      780 lines
+   - src-tauri/src/git/worktree.rs                                      775 lines
+   - src/services/tauriBridge.ts                                        745 lines
+   - src/components/modals/settings/GeneralSettingsTab.tsx              729 lines
+   - src-tauri/src/git/pr_worktree.rs                                   669 lines
+   - src-tauri/src/commands/system.rs                                   641 lines
+   - src-tauri/src/git/worktree_paths.rs                                633 lines
+   - src/store/appStoreHelpers.ts                                       632 lines
+   - src-tauri/src/commands/projects.rs                                 254 lines
+   - src/components/modals/ProjectModal.tsx                             546 lines
+   - src/components/modals/settings/WorktreeStorageSettingsSection.tsx  534 lines
+   - src/components/modals/SettingsModal.tsx                            513 lines
+   - src-tauri/src/lib.rs                                               508 lines
+   - src-tauri/src/git/storage_probe.rs                                 502 lines
+   - src-tauri/src/git/inspect.rs                                       489 lines
+   - src/components/modals/ProjectAdvancedSection.tsx                   337 lines
+   - src/components/modals/ProjectWorktreeRootField.tsx                 259 lines
+   - src/utils/worktreeStorage.ts                                       160 lines
+   - src-tauri/src/commands/storage.rs                                  151 lines
+   - src/utils/worktreeStorage.test.ts                                   73 lines
+   - src/services/tauriWorktreeStorageBridge.ts                          56 lines
+   - src/types/worktreeStorage.ts                                        46 lines
+   - src-tauri/src/commands/mod.rs                                       20 lines
+   - src-tauri/src/git/mod.rs                                             9 lines
+
+================================================================================
+Post-Audit Remediation Verification (final-check 9 issues resolved) — 2026-12-29
+================================================================================
+Fixes applied:
+  1. React.memo isolation in WorktreeStorageSettingsSection (3 primitive props)
+  2. Unmount cleanup (mountedRef + copyTimerRef) in WorktreeStorageSettingsSection
+  3. Async cold-cache HDD probe (is_path_on_hdd_async) + inspect_volume_storage_opts(count_trash=false)
+  4. APP_MAP shard compaction: backend_core.md (27.0 KB), frontend_core.md (27.5 KB) <= 30 KB
+  5. Settings stale drive badge cleared on reset/invalid path + cleanup_worktree_trash_dirs(extra_roots)
+  6. CreateWorktreeModal multi-warning rendering + critical/unmounted warning priority & styling
+  7. Unmounted Dev Drive guard in preview_worktree_target & create_worktree_and_launch + `..` / `.git` validation
+  8. Respect user `hdd_low_io_mode` setting in teardown_worktree & teardown_worktrees_batch
+  9. Dynamic HDD badge label reflecting hddLowIoMode toggle state
+
+Re-run results:
+  - cargo check --manifest-path src-tauri/Cargo.toml : PASS (0 errors, 0 warnings, 7.27s)
+  - cargo test --manifest-path src-tauri/Cargo.toml  : PASS (438 passed, 0 failed)
+  - npx tsc --noEmit                                 : PASS (0 errors)
+  - npm run test                                     : PASS (110 files / 609 passed)
+  - npm run check:perf                               : PASS (6 files / 50 passed)
+  - npm run check:map                                : PASS (549 mapped entries, all shards <= 30 KB)
+  - npm run check:review                             : PASS (FE 18 files / 107 passed + Rust 178 passed)
+  - npm run check:flow                               : PASS (FE 11 files / 69 passed + Rust 40 passed)
+  - npm run build                                    : PASS (26.51s)
+
+Updated line counts (all <= 900 lines):
+  - src-tauri/src/commands/worktrees.rs                                 814 lines
+  - src/components/modals/CreateWorktreeModal.tsx                       793 lines
+  - src-tauri/src/git/worktree.rs                                       775 lines
+  - src/components/modals/settings/GeneralSettingsTab.tsx               731 lines
+  - src-tauri/src/git/worktree_paths.rs                                 671 lines
+  - src/components/modals/settings/WorktreeStorageSettingsSection.tsx   583 lines
+  - src-tauri/src/git/storage_probe.rs                                  538 lines
+  - src-tauri/src/commands/storage.rs                                   211 lines
+  - src/services/tauriWorktreeStorageBridge.ts                           64 lines

@@ -6,11 +6,26 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
-/// Bound concurrent `git` inspection processes across all projects/worktrees so Windows
+/// Bound concurrent `git` inspection processes across SSD/Dev Drive projects/worktrees so Windows
 /// process creation & Defender scanning never cause CPU/UI spikes.
 pub(crate) fn git_inspect_semaphore() -> Arc<Semaphore> {
     static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
     SEM.get_or_init(|| Arc::new(Semaphore::new(4))).clone()
+}
+
+/// Strictly serialize `git` inspection on spinning HDD volumes (`Semaphore(1)`) so periodic scans
+/// never cause HDD seek head thrashing during heavy C++/C# builds.
+pub(crate) fn hdd_git_inspect_semaphore() -> Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(1))).clone()
+}
+
+async fn semaphore_for_path(path: &Path, hdd_low_io_mode: bool) -> Arc<Semaphore> {
+    if hdd_low_io_mode && super::storage_probe::is_path_on_hdd_async(path.to_path_buf()).await {
+        hdd_git_inspect_semaphore()
+    } else {
+        git_inspect_semaphore()
+    }
 }
 
 pub use super::inspect::{
@@ -132,16 +147,23 @@ pub async fn list_worktree_paths_only(repo_path: &str) -> Result<Vec<(String, bo
         .collect())
 }
 
-/// Inspect all worktrees of a repository in parallel using Tokio tasks, including diff stats and merge overlap radar.
+/// Inspect all worktrees of a repository with optional HDD serialization, diff stats, and merge overlap radar.
 pub async fn list_worktrees_with_status(
     repo_path: &str,
     default_branch_override: Option<&str>,
 ) -> Result<Vec<WorktreeInfo>, String> {
+    list_worktrees_with_status_opts(repo_path, default_branch_override, true).await
+}
+
+pub async fn list_worktrees_with_status_opts(
+    repo_path: &str,
+    default_branch_override: Option<&str>,
+    hdd_low_io_mode: bool,
+) -> Result<Vec<WorktreeInfo>, String> {
     let root = PathBuf::from(repo_path);
-    // Gate project-level git subprocesses behind the same global semaphore so 10+ projects
-    // refreshing simultaneously never burst past the 4-process concurrency cap.
+    // Gate project-level git subprocesses behind HDD Semaphore(1) or SSD Semaphore(4).
     let (porcelain, default_branch, merged_set) = {
-        let sem = git_inspect_semaphore();
+        let sem = semaphore_for_path(&root, hdd_low_io_mode).await;
         let _permit = sem.acquire_owned().await.ok();
         let porcelain = run_git(&root, &["worktree", "list", "--porcelain"]).await?;
         let default_branch = match default_branch_override {
@@ -163,7 +185,7 @@ pub async fn list_worktrees_with_status(
             && branch != default_branch
             && merged_set.contains(&branch);
         let default_b = default_branch.clone();
-        let sem = git_inspect_semaphore();
+        let sem = semaphore_for_path(Path::new(&wt_path), hdd_low_io_mode).await;
         join_set.spawn(async move {
             let is_auto_rev = is_auto_review_worktree_dir(&wt_path);
             let rebase_branch = if is_detached && !is_bare && !is_auto_rev {
@@ -252,6 +274,16 @@ pub async fn create_worktree(
     base_branch: Option<&str>,
     custom_dir: Option<&str>,
 ) -> Result<String, String> {
+    create_worktree_with_root(repo_path, branch_name, base_branch, custom_dir, None).await
+}
+
+pub async fn create_worktree_with_root(
+    repo_path: &str,
+    branch_name: &str,
+    base_branch: Option<&str>,
+    custom_dir: Option<&str>,
+    worktree_root_override: Option<&Path>,
+) -> Result<String, String> {
     let root = PathBuf::from(repo_path);
     let sanitized_branch = branch_name.trim();
     if sanitized_branch.is_empty() {
@@ -261,65 +293,54 @@ pub async fn create_worktree(
     let target_dir = if let Some(dir) = custom_dir.filter(|s| !s.trim().is_empty()) {
         PathBuf::from(dir)
     } else {
-        let repo_name = root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("repo");
-        let parent = root.parent().unwrap_or(&root);
-        let slug = sanitized_branch.replace(['/', '\\', ' '], "-");
-        parent.join(format!("{}-wt-{}", repo_name, slug))
+        super::worktree_paths::build_managed_worktree_dir(
+            &root,
+            sanitized_branch,
+            worktree_root_override,
+        )
     };
+
+    if worktree_root_override.is_some() {
+        if let Some(parent) = target_dir.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("Failed to create Worktree root directory: {}", e))?;
+        }
+    }
 
     let target_str = target_dir.to_string_lossy().to_string();
     let existed_before = tokio::fs::try_exists(&target_dir).await.unwrap_or(false);
+    let cross_drive = super::storage_probe::is_cross_drive(&root, &target_dir);
 
     let branch_ref = format!("refs/heads/{}", sanitized_branch);
     let exists = run_git(&root, &["show-ref", "--verify", "--quiet", &branch_ref])
         .await
         .is_ok();
 
+    let mut args: Vec<&str> = vec![
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=0",
+        "-c",
+        "checkout.workers=0",
+    ];
+    if cross_drive {
+        args.push("-c");
+        args.push("worktree.useRelativePaths=false");
+    }
+
+    let base_owned;
     let add_res = if exists {
-        run_git_with_timeout(
-            &root,
-            &[
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=0",
-                "-c",
-                "checkout.workers=0",
-                "worktree",
-                "add",
-                &target_str,
-                sanitized_branch,
-            ],
-            USER_WORKTREE_ADD_TIMEOUT,
-        )
-        .await
+        args.extend(["worktree", "add", &target_str, sanitized_branch]);
+        run_git_with_timeout(&root, &args, USER_WORKTREE_ADD_TIMEOUT).await
     } else {
-        let base = match base_branch.filter(|b| !b.trim().is_empty()) {
+        base_owned = match base_branch.filter(|b| !b.trim().is_empty()) {
             Some(b) => b.to_string(),
             None => detect_current_branch(&root).await,
         };
-        run_git_with_timeout(
-            &root,
-            &[
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=0",
-                "-c",
-                "checkout.workers=0",
-                "worktree",
-                "add",
-                "-b",
-                sanitized_branch,
-                &target_str,
-                &base,
-            ],
-            USER_WORKTREE_ADD_TIMEOUT,
-        )
-        .await
+        args.extend(["worktree", "add", "-b", sanitized_branch, &target_str, &base_owned]);
+        run_git_with_timeout(&root, &args, USER_WORKTREE_ADD_TIMEOUT).await
     };
 
     if let Err(err) = add_res {
@@ -454,9 +475,16 @@ pub async fn remove_worktree(
             .unwrap_or(0);
         let trash_dir = build_trash_dir_path(&wt, nonce);
 
-        // Give Windows handles a tiny retry window (2 quick attempts) for O(1) rename
+        // Give Windows handles a tiny retry window (2 quick attempts) for O(1) rename.
+        // If 1st rename fails, stop any `core.fsmonitor` daemon holding a handle on the directory.
         let mut renamed = tokio::fs::rename(&wt, &trash_dir).await.is_ok();
         if !renamed {
+            let _ = run_git_with_timeout(
+                &wt,
+                &["fsmonitor--daemon", "stop"],
+                Duration::from_secs(3),
+            )
+            .await;
             tokio::time::sleep(Duration::from_millis(300)).await;
             renamed = tokio::fs::rename(&wt, &trash_dir).await.is_ok();
         }
@@ -704,5 +732,44 @@ locked user hold
             normalize_windows_rd_path(Path::new("K:/repo\\.app-rev-pr42.jjdr-trash-1")),
             "K:\\repo\\.app-rev-pr42.jjdr-trash-1"
         );
+    }
+
+    #[tokio::test]
+    async fn real_git_create_list_remove_worktree_in_custom_root_roundtrip() {
+        let base = std::env::temp_dir().join(format!("jjdr_wt_root_rt_{}", uuid::Uuid::new_v4()));
+        let repo = base.join("main_repo");
+        let custom_root = base.join("dev_drive_wt");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        run_git(&repo, &["init", "-b", "main"]).await.unwrap();
+        run_git(&repo, &["config", "user.email", "t@jjdr.local"]).await.unwrap();
+        run_git(&repo, &["config", "user.name", "Tester"]).await.unwrap();
+        std::fs::write(repo.join("main.cpp"), "int main() { return 0; }\n").unwrap();
+        run_git(&repo, &["add", "."]).await.unwrap();
+        run_git(&repo, &["commit", "-m", "init"]).await.unwrap();
+
+        let created = create_worktree_with_root(
+            &repo.to_string_lossy(),
+            "feat/dev-drive",
+            Some("main"),
+            None,
+            Some(&custom_root),
+        )
+        .await
+        .expect("worktree creation in custom root should succeed");
+        let created_path = PathBuf::from(&created);
+        assert!(created_path.starts_with(&custom_root));
+        assert!(created_path.join("main.cpp").exists());
+
+        let listed = list_worktrees_with_status_opts(&repo.to_string_lossy(), Some("main"), true)
+            .await
+            .unwrap();
+        assert!(listed.iter().any(|w| normalize_path(&w.path) == normalize_path(&created)));
+
+        remove_worktree(&repo.to_string_lossy(), &created, Some("feat/dev-drive"), true, true)
+            .await
+            .unwrap();
+        assert!(!created_path.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

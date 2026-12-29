@@ -1,9 +1,16 @@
 import React from "react";
 import { Check, ChevronDown, ChevronRight, Settings2 } from "lucide-react";
+import type { WorktreeRootMode } from "../../types/worktreeStorage";
+import { ProjectWorktreeRootField } from "./ProjectWorktreeRootField";
 
 interface ProjectAdvancedSectionProps {
   open: boolean;
   onToggle: () => void;
+  repoPath: string;
+  worktreeRootMode: WorktreeRootMode;
+  worktreeRootOverride: string;
+  onChangeWorktreeRootMode: (mode: WorktreeRootMode) => void;
+  onChangeWorktreeRootOverride: (path: string) => void;
   envOptions: string[];
   selectedEnvFiles: string[];
   onToggleEnvFile: (file: string) => void;
@@ -29,6 +36,11 @@ export const ProjectAdvancedSection = React.memo(
   function ProjectAdvancedSection({
     open,
     onToggle,
+    repoPath,
+    worktreeRootMode,
+    worktreeRootOverride,
+    onChangeWorktreeRootMode,
+    onChangeWorktreeRootOverride,
     envOptions,
     selectedEnvFiles,
     onToggleEnvFile,
@@ -70,6 +82,14 @@ export const ProjectAdvancedSection = React.memo(
 
         {open && (
           <div className="mt-3 space-y-3 pl-1">
+            <ProjectWorktreeRootField
+              repoPath={repoPath}
+              mode={worktreeRootMode}
+              overridePath={worktreeRootOverride}
+              onChangeMode={onChangeWorktreeRootMode}
+              onChangeOverridePath={onChangeWorktreeRootOverride}
+            />
+
             {envOptions.length > 0 && (
               <div>
                 <div

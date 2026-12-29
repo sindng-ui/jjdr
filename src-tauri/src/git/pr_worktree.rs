@@ -174,7 +174,21 @@ pub fn resolve_non_colliding_worktree_dir(
     pr_number: u64,
     short_id: &str,
 ) -> PathBuf {
-    let base = build_auto_review_worktree_dir(repo_path, pr_number, short_id);
+    resolve_non_colliding_worktree_dir_with_root(repo_path, pr_number, short_id, None)
+}
+
+pub fn resolve_non_colliding_worktree_dir_with_root(
+    repo_path: &Path,
+    pr_number: u64,
+    short_id: &str,
+    root_override: Option<&Path>,
+) -> PathBuf {
+    let base = super::worktree_paths::build_managed_auto_review_worktree_dir(
+        repo_path,
+        pr_number,
+        short_id,
+        root_override,
+    );
     if !base.exists() {
         return base;
     }
@@ -187,7 +201,12 @@ pub fn resolve_non_colliding_worktree_dir(
         .filter(|c| c.is_ascii_alphanumeric())
         .take(4)
         .collect();
-    build_auto_review_worktree_dir(repo_path, pr_number, &format!("{}{:04}", prefix, nonce))
+    super::worktree_paths::build_managed_auto_review_worktree_dir(
+        repo_path,
+        pr_number,
+        &format!("{}{:04}", prefix, nonce),
+        root_override,
+    )
 }
 
 /// Create a lightweight detached-HEAD worktree for an automated PR review (`skip_bootstrap`).
@@ -227,6 +246,58 @@ pub async fn create_detached_pr_worktree_with_sparse(
     fetch_remote: Option<&str>,
     sparse_opts: &WorktreeSparseOptions,
 ) -> Result<DetachedPrWorktreeOutcome, String> {
+    create_detached_pr_worktree_with_sparse_and_root(
+        repo_path,
+        pr_number,
+        head_sha,
+        short_id,
+        fetch_remote,
+        sparse_opts,
+        None,
+    )
+    .await
+}
+
+/// Resolve the configured worktree root for `project_id` and create an ephemeral detached PR review worktree.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_detached_pr_worktree_for_project(
+    store: &crate::store::projects::PersistenceStore,
+    project_id: &str,
+    repo_path: &str,
+    pr_number: u64,
+    head_sha: &str,
+    short_id: &str,
+    fetch_remote: Option<&str>,
+    sparse_opts: &WorktreeSparseOptions,
+) -> Result<DetachedPrWorktreeOutcome, String> {
+    let settings = store.get_settings().await;
+    let projects = store.list_projects().await;
+    let proj = projects.iter().find(|p| p.id == project_id);
+    let effective_root =
+        super::worktree_paths::resolve_effective_auto_review_root(proj, &settings);
+    create_detached_pr_worktree_with_sparse_and_root(
+        repo_path,
+        pr_number,
+        head_sha,
+        short_id,
+        fetch_remote,
+        sparse_opts,
+        effective_root.as_deref(),
+    )
+    .await
+}
+
+/// Create a detached-HEAD PR review worktree with optional worktree-isolated `sparse-checkout`
+/// and optional custom worktree root directory (e.g. SSD / Dev Drive).
+pub async fn create_detached_pr_worktree_with_sparse_and_root(
+    repo_path: &str,
+    pr_number: u64,
+    head_sha: &str,
+    short_id: &str,
+    fetch_remote: Option<&str>,
+    sparse_opts: &WorktreeSparseOptions,
+    worktree_root_override: Option<&Path>,
+) -> Result<DetachedPrWorktreeOutcome, String> {
     let root = PathBuf::from(repo_path);
     let remote_target = fetch_remote
         .map(str::trim)
@@ -239,8 +310,21 @@ pub async fn create_detached_pr_worktree_with_sparse(
     let lock = repo_fetch_lock(&root).await;
     let _fetch_guard = lock.lock().await;
 
-    let target_dir = resolve_non_colliding_worktree_dir(&root, pr_number, short_id);
+    let target_dir = resolve_non_colliding_worktree_dir_with_root(
+        &root,
+        pr_number,
+        short_id,
+        worktree_root_override,
+    );
+    if worktree_root_override.is_some() {
+        if let Some(parent) = target_dir.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("Failed to create review worktree root dir: {}", e))?;
+        }
+    }
     let target_str = target_dir.to_string_lossy().to_string();
+    let cross_drive = super::storage_probe::is_cross_drive(&root, &target_dir);
 
     let sha = head_sha.trim();
     let sha_commit_spec = (!sha.is_empty()).then(|| format!("{}^{{commit}}", sha));
@@ -321,29 +405,25 @@ pub async fn create_detached_pr_worktree_with_sparse(
 
     let mut applied_excluded: Vec<String> = Vec::new();
     let checkout_res: Result<(), String> = if excluded_dirs.is_empty() {
-        let add_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        let base_args = build_detached_worktree_add_args(&target_str, checkout_ref);
+        let mut add_args: Vec<&str> = Vec::with_capacity(base_args.len() + 2);
+        if cross_drive {
+            add_args.push("-c");
+            add_args.push("worktree.useRelativePaths=false");
+        }
+        add_args.extend(base_args);
         run_git_with_timeout(&root, &add_args, PR_WORKTREE_ADD_TIMEOUT)
             .await
             .map(|_| ())
     } else {
         // Fast `--no-checkout` worktree creation -> worktree-isolated sparse-checkout -> fast checkout
-        let no_co_res = run_git_with_timeout(
-            &root,
-            &[
-                "-c",
-                "gc.auto=0",
-                "-c",
-                "maintenance.auto=0",
-                "worktree",
-                "add",
-                "--no-checkout",
-                "--detach",
-                &target_str,
-                checkout_ref,
-            ],
-            PR_WORKTREE_ADD_TIMEOUT,
-        )
-        .await;
+        let mut no_co_args: Vec<&str> = vec!["-c", "gc.auto=0", "-c", "maintenance.auto=0"];
+        if cross_drive {
+            no_co_args.push("-c");
+            no_co_args.push("worktree.useRelativePaths=false");
+        }
+        no_co_args.extend(["worktree", "add", "--no-checkout", "--detach", &target_str, checkout_ref]);
+        let no_co_res = run_git_with_timeout(&root, &no_co_args, PR_WORKTREE_ADD_TIMEOUT).await;
         match no_co_res {
             Err(e) => Err(e),
             Ok(_) => {

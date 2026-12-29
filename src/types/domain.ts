@@ -1,4 +1,5 @@
 import type { LiveActivityStage } from "../utils/liveDigest";
+import type { WorktreeRootMode } from "./worktreeStorage";
 import type { FlowCustomStageSpec, FlowSkillChainMode } from "./flow";
 
 export interface StatusInfo {
@@ -106,6 +107,8 @@ export interface ProjectConfig {
   flow_skill_chain_mode?: FlowSkillChainMode | null;
   bootstrap: BootstrapConfig;
   group: string;
+  worktree_root_mode?: WorktreeRootMode | null;
+  worktree_root_override?: string | null;
 }
 
 export interface WorktreeInfo {
@@ -393,6 +396,9 @@ export interface AppSettings {
   bg_power_save_enabled?: boolean;
   low_power_animations?: boolean;
   shell_favorites?: ShellFavoritePath[];
+  worktree_root_dir?: string | null;
+  worktree_root_apply_to_auto_review?: boolean;
+  hdd_low_io_mode?: boolean;
   team?: TeamOrchestrationSettings;
 }
 

@@ -19,7 +19,7 @@ use crate::commands::terminals::call_terminal_run_safe;
 #[cfg(not(test))]
 use crate::git::inspect::run_git;
 #[cfg(not(test))]
-use crate::git::pr_worktree::create_detached_pr_worktree_with_sparse;
+use crate::git::pr_worktree::create_detached_pr_worktree_for_project;
 #[cfg(not(test))]
 use crate::git::repoless_worktree::{
     create_repoless_pr_workspace_with_sparse, remove_repoless_workspace,
@@ -722,15 +722,10 @@ impl AutoReviewOrchestrator {
             job.repo_path = ws.bare_repo_path;
             (ws.worktree_path, ws.is_git_checkout, ws.sparse_excluded_dirs)
         } else {
-            let outcome = create_detached_pr_worktree_with_sparse(
-                &job.repo_path,
-                job.pr_number,
-                &job.head_sha,
-                &short_id,
-                job.fetch_remote.as_deref(),
-                &sparse_opts,
-            )
-            .await?;
+            let outcome = create_detached_pr_worktree_for_project(
+                &self.store, &job.project_id, &job.repo_path, job.pr_number,
+                &job.head_sha, &short_id, job.fetch_remote.as_deref(), &sparse_opts,
+            ).await?;
             (outcome.worktree_path, true, outcome.sparse_excluded_dirs)
         };
         if !sparse_excluded.is_empty() {

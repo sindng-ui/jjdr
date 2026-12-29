@@ -29,6 +29,7 @@ import {
   validateTeamSettings,
 } from "../../utils/teamSettings";
 import { normalizePerformanceSettings } from "../../utils/performanceSettings";
+import { validateWorktreeRoot } from "../../services/tauriWorktreeStorageBridge";
 import { AppearanceSettingsTab } from "./settings/AppearanceSettingsTab";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
 import { TeamOrchestrationSettingsTab } from "./settings/TeamOrchestrationSettingsTab";
@@ -275,6 +276,22 @@ export const SettingsModal = React.memo(function SettingsModal() {
       return;
     }
 
+    const trimmedWtRoot = (draft.worktree_root_dir ?? "").trim();
+    if (trimmedWtRoot) {
+      const rootCheck = await validateWorktreeRoot(trimmedWtRoot).catch(
+        () => null
+      );
+      if (rootCheck && !rootCheck.ok) {
+        setActiveTab("general");
+        showToast(
+          rootCheck.error ?? "유효하지 않은 Worktree 저장 경로입니다.",
+          "error",
+          5000
+        );
+        return;
+      }
+    }
+
     const latestSkipped = latestState.skipped_update_version ?? null;
     const cleanedPresets = (draft.prompt_presets ?? [])
       .map((p) => ({
@@ -290,6 +307,10 @@ export const SettingsModal = React.memo(function SettingsModal() {
         draft.bg_overlay_duration_secs
       ),
       ...normalizePerformanceSettings(draft),
+      worktree_root_dir: trimmedWtRoot || null,
+      worktree_root_apply_to_auto_review:
+        draft.worktree_root_apply_to_auto_review ?? true,
+      hdd_low_io_mode: draft.hdd_low_io_mode ?? true,
       prompt_presets: cleanedPresets,
       team: mergedTeam,
       skipped_update_version: latestSkipped,

@@ -79,6 +79,32 @@ pub async fn save_settings(
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     let prev_settings = state.store.get_settings().await;
+    if let Some(ref raw_root) = settings.worktree_root_dir {
+        let trimmed = raw_root.trim().to_string();
+        if trimmed.is_empty() {
+            settings.worktree_root_dir = None;
+        } else {
+            let repo_paths: Vec<String> = state
+                .store
+                .list_projects()
+                .await
+                .into_iter()
+                .map(|p| p.repo_path)
+                .collect();
+            let check_path = trimmed.clone();
+            let validation = tokio::task::spawn_blocking(move || {
+                crate::git::worktree_paths::validate_worktree_root_path(&check_path, &repo_paths)
+            })
+            .await
+            .map_err(|e| format!("Worktree root validation failed: {}", e))?;
+            if !validation.ok {
+                return Err(validation
+                    .error
+                    .unwrap_or_else(|| "유효하지 않은 Worktree 루트 경로입니다.".to_string()));
+            }
+            settings.worktree_root_dir = Some(trimmed);
+        }
+    }
     let prev_team = prev_settings.team;
     let newly_enabled = crate::store::team_settings::apply_receiving_cutoff_transition(
         &prev_team,
