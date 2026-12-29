@@ -816,6 +816,13 @@ locked user hold
     #[tokio::test]
     async fn real_git_create_list_remove_worktree_in_custom_root_roundtrip() {
         let base = std::env::temp_dir().join(format!("jjdr_wt_root_rt_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let base = std::fs::canonicalize(&base)
+            .map(|p| {
+                let s = p.to_string_lossy();
+                PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+            })
+            .unwrap_or(base);
         let repo = base.join("main_repo");
         let custom_root = base.join("dev_drive_wt");
         std::fs::create_dir_all(&repo).unwrap();
@@ -843,7 +850,14 @@ locked user hold
         let listed = list_worktrees_with_status_opts(&repo.to_string_lossy(), Some("main"), true)
             .await
             .unwrap();
-        assert!(listed.iter().any(|w| normalize_path(&w.path) == normalize_path(&created)));
+        assert!(
+            listed
+                .iter()
+                .any(|w| normalize_path(&w.path) == normalize_path(&created)),
+            "expected created worktree {:?} in {:?}",
+            created,
+            listed
+        );
 
         remove_worktree(&repo.to_string_lossy(), &created, Some("feat/dev-drive"), true, true)
             .await
