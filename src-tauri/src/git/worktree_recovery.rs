@@ -5,6 +5,9 @@ use super::inspect::{normalize_path, run_git_with_semaphore};
 use super::pr_worktree::is_auto_review_worktree_dir;
 use super::worktree::parse_worktree_porcelain_with_options;
 
+/// Dedicated timeout for branch recovery `git checkout` on large corporate monorepos.
+pub const WORKTREE_RECOVERY_CHECKOUT_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// Returns true for an all-zero Git object ID (40-char SHA-1 or 64-char SHA-256)
 /// written transiently while `git worktree add` initializes a new worktree.
 pub fn is_null_oid(head: &str) -> bool {
@@ -172,12 +175,14 @@ pub async fn attach_worktree_branch(
                 trimmed
             ));
         }
-        run_git_with_semaphore(&wt, &["checkout", "-b", trimmed], Duration::from_secs(120)).await?;
+        run_git_with_semaphore(&wt, &["checkout", "-b", trimmed], WORKTREE_RECOVERY_CHECKOUT_TIMEOUT)
+            .await?;
     } else {
         if !exists {
             return Err(format!("Local branch '{}' does not exist.", trimmed));
         }
-        run_git_with_semaphore(&wt, &["checkout", trimmed], Duration::from_secs(120)).await?;
+        run_git_with_semaphore(&wt, &["checkout", trimmed], WORKTREE_RECOVERY_CHECKOUT_TIMEOUT)
+            .await?;
     }
 
     Ok(trimmed.to_string())

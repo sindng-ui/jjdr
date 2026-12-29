@@ -19,13 +19,19 @@ import {
 } from "../../utils/flowViewState";
 import { useFlowDispatchHandoff } from "../../hooks/useFlowDispatchHandoff";
 import { useFlowPaneActions } from "../../hooks/useFlowPaneActions";
+import { useFlowPrDetection } from "../../hooks/useFlowPrDetection";
 import { useFlowStageDocSync } from "../../hooks/useFlowStageDocSync";
-import { flowFindCandidateDocs } from "../../services/tauriFlowBridge";
+import {
+  flowFindCandidateDocs,
+  flowGetBuildSummary,
+} from "../../services/tauriFlowBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import {
   FLOW_STAGE_NOTE_CREATING_PR,
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowBuildFileStat,
+  type FlowBuildSummary,
   type FlowCandidateDoc,
   type FlowStageId,
   type FlowState,
@@ -95,22 +101,38 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   );
 
   const normWt = normalizePath(worktreePath);
+  const viewingStage: FlowStageId = activeWs?.viewingStage ?? flow.current_stage;
+  const viewingDesc = getFlowStageDescriptor(viewingStage, flow);
+  const isCodeEditActionGate =
+    viewingStage === "build" ||
+    (viewingDesc.kind === "action_gate" &&
+      Boolean(
+        flow.custom_stages?.find((c) => c.id === viewingStage)?.allow_code_edits
+      ));
   const aiLivenessMask = useAppStore((s) =>
     selectWorktreeAiLivenessMask(s.terminals, attachedAddress, normWt)
   );
-  const worktreeDirtyCount = useAppStore((s) => {
+  const worktreeGitStatsSig = useAppStore((s) => {
     const wts = s.worktreesByProject[projectId];
-    if (!wts) return 0;
+    if (!wts) return "0:0:0";
     for (const wt of wts) {
-      if (normalizePath(wt.path) === normWt) return wt.dirty_count ?? 0;
+      if (normalizePath(wt.path) === normWt) {
+        const d = wt.dirty_count ?? 0;
+        const a = isCodeEditActionGate ? (wt.added_lines ?? 0) : 0;
+        const del = isCodeEditActionGate ? (wt.deleted_lines ?? 0) : 0;
+        return `${d}:${a}:${del}`;
+      }
     }
-    return 0;
+    return "0:0:0";
   });
+  const [wtDirtyStr = "0", wtAddStr = "0", wtDelStr = "0"] =
+    worktreeGitStatsSig.split(":");
+  const worktreeDirtyCount = Number(wtDirtyStr) || 0;
+  const worktreeAddedLines = Number(wtAddStr) || 0;
+  const worktreeDeletedLines = Number(wtDelStr) || 0;
   const isAiRunning = aiLivenessMask === 2;
   const hasLiveAiSession = aiLivenessMask > 0;
 
-  const viewingStage: FlowStageId = activeWs?.viewingStage ?? flow.current_stage;
-  const viewingDesc = getFlowStageDescriptor(viewingStage, flow);
   const editingDoc = Boolean(activeWs?.editingDoc);
   const docVersionTick = activeWs?.docVersionTick ?? 0;
   const isViewingCurrentStage = viewingStage === flow.current_stage;
@@ -153,6 +175,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   const [selfReviewNeedsFix, setSelfReviewNeedsFix] = useState(false);
   const [prDraftExists, setPrDraftExists] = useState(false);
   const [candidateDocs, setCandidateDocs] = useState<FlowCandidateDoc[]>([]);
+  const [buildSummary, setBuildSummary] = useState<FlowBuildSummary | null>(null);
+  const [buildSummaryLoading, setBuildSummaryLoading] = useState(false);
+  const [buildSummaryNonce, setBuildSummaryNonce] = useState(0);
 
   const expectedDocFile =
     viewingDesc.capabilities.canPeekApprovedPlan && peekPlanDuringBuild
@@ -201,6 +226,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     setFinishingPrCreate(false);
     setFeedbackDispatchActive(false);
     setCandidateDocs((prev) => (prev.length === 0 ? prev : []));
+    setBuildSummary(null);
+    setBuildSummaryLoading(false);
   }, [normWt]);
 
   useEffect(() => {
@@ -320,6 +347,20 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     setEditorInitialContent,
   });
 
+  const { prDetecting, detectNow: detectBranchPrNow } = useFlowPrDetection({
+    projectId,
+    worktreePath,
+    branch: branch || flow.branch,
+    isCreatingPr: isViewingCurrentStage && isCreatingPr,
+    hasPrNumber: flow.pr_number != null,
+    effectiveAiRunning,
+    attachedAddress,
+  });
+
+  const handleManualDetectBranchPr = useCallback(() => {
+    void detectBranchPrNow({ manual: true });
+  }, [detectBranchPrNow]);
+
   const paneMode = resolveFlowPaneMode({
     needsGoalEntry,
     editingDoc,
@@ -328,6 +369,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     hasMarkdownDoc,
     docSyncResolved,
     explicitDocPreview,
+    prDetecting: viewingStage === "pr" && prDetecting,
     viewingStage,
     viewingStatus,
     viewingDocUpdatedMs,
@@ -419,6 +461,81 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     worktreeDirtyCount,
   ]);
 
+  const buildStageStatus = flow.stages[viewingStage]?.status ?? "pending";
+  const buildStageCompletedMs = flow.stages[viewingStage]?.completed_ms ?? 0;
+  // On-demand lightweight Build / code-edit ActionGate artifact summary (0 polling)
+  const shouldLoadBuildSummary =
+    isCodeEditActionGate && paneMode === "decision_hero";
+  useEffect(() => {
+    if (!shouldLoadBuildSummary) {
+      setBuildSummaryLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setBuildSummaryLoading(true);
+    void flowGetBuildSummary(projectId, worktreePath)
+      .then((res) => {
+        if (!cancelled) setBuildSummary(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setBuildSummaryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    shouldLoadBuildSummary,
+    projectId,
+    worktreePath,
+    worktreeDirtyCount,
+    worktreeAddedLines,
+    worktreeDeletedLines,
+    buildStageStatus,
+    buildStageCompletedMs,
+    flow.waiting_for_answer,
+    docVersionTick,
+    buildSummaryNonce,
+  ]);
+
+  const handleRefreshBuildSummary = useCallback(() => {
+    setBuildSummaryNonce((n) => n + 1);
+  }, []);
+  const handleOpenBuildFullDiff = useCallback(() => {
+    useUiStore.getState().setDiffTarget({
+      projectId,
+      worktreePath,
+      branch,
+    });
+  }, [projectId, worktreePath, branch]);
+  const handleOpenBuildFile = useCallback(
+    (file: FlowBuildFileStat) => {
+      if (file.status === "deleted") {
+        useUiStore.getState().setDiffTarget({
+          projectId,
+          worktreePath,
+          branch,
+        });
+        return;
+      }
+      const sep = worktreePath.includes("\\") ? "\\" : "/";
+      const base = worktreePath.replace(/[\\/]+$/, "");
+      const relNormalized = file.path.replace(/^[/\\]+/, "");
+      const absolutePath = `${base}${sep}${
+        sep === "\\" ? relNormalized.replace(/\//g, "\\") : relNormalized
+      }`;
+      useUiStore.getState().setCodeViewerTarget({
+        absolutePath,
+        relativePath: relNormalized.replace(/\\/g, "/"),
+        projectName,
+        rootPath: worktreePath,
+        projectId,
+        repoPath: project?.repo_path,
+      });
+    },
+    [projectId, worktreePath, branch, projectName, project?.repo_path]
+  );
+
   const nextStageAfterPlan = getNextActiveStage(flow, "plan") ?? "build";
   const nextStageAfterPlanLabel = getFlowStageDescriptor(
     nextStageAfterPlan,
@@ -489,12 +606,13 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
   );
   const handleReturnFromCodeViewer = useCallback(() => {
     useUiStore.getState().setCodeViewerTarget(null);
-    void syncFlowStageDocInLeftPane(
-      worktreePath,
-      projectName,
-      hasApprovedPlanRef && peekPlanDuringBuild ? "plan" : viewingStage
-    );
-  }, [worktreePath, projectName, hasApprovedPlanRef, peekPlanDuringBuild, viewingStage]);
+    const targetStage =
+      hasApprovedPlanRef && peekPlanDuringBuild ? "plan" : viewingStage;
+    const latestFlow = useFlowStore.getState().flowsByWorktree[normWt] ?? null;
+    if (getFlowStageDocFile(targetStage, latestFlow)) {
+      void syncFlowStageDocInLeftPane(worktreePath, projectName, targetStage);
+    }
+  }, [normWt, worktreePath, projectName, hasApprovedPlanRef, peekPlanDuringBuild, viewingStage]);
 
   const completedDocStages = useMemo(
     () =>
@@ -511,6 +629,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     viewingStage === "pr"
       ? viewingRec.note === FLOW_STAGE_NOTE_DRAFTING_PR
         ? "drafting"
+        : prDetecting && !effectiveAiRunning
+        ? "detecting"
         : "creating"
       : viewingStage === "code_review"
       ? finishingPrCreate
@@ -608,7 +728,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
                 onClick={handleReturnFromCodeViewer}
                 className="font-bold hover:underline cursor-pointer"
               >
-                ← Flow 문서로 돌아가기 (Esc)
+                {currentDocFilename || peekPlanDuringBuild
+                  ? "← Flow 문서로 돌아가기 (Esc)"
+                  : "← Flow로 돌아가기 (Esc)"}
               </button>
             </div>
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -729,6 +851,16 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             isAiRunning={effectiveAiRunning}
             hasLiveAiSession={hasLiveAiSession}
             dirtyCount={worktreeDirtyCount}
+            fallbackAddedLines={worktreeAddedLines}
+            fallbackDeletedLines={worktreeDeletedLines}
+            showBuildArtifacts={isCodeEditActionGate}
+            buildSummary={isCodeEditActionGate ? buildSummary : null}
+            buildSummaryLoading={isCodeEditActionGate && buildSummaryLoading}
+            prDetecting={viewingStage === "pr" && prDetecting}
+            onDetectBranchPr={handleManualDetectBranchPr}
+            onRefreshBuildSummary={handleRefreshBuildSummary}
+            onOpenBuildFullDiff={handleOpenBuildFullDiff}
+            onOpenBuildFile={handleOpenBuildFile}
             candidateDocs={candidateDocs}
             model={gateModel}
             busy={busy}

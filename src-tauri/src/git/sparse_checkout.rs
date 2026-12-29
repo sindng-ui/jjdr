@@ -9,8 +9,8 @@ use super::process_tree::run_command_with_stdin_and_tree_timeout;
 /// it when untouched by the PR diff (targets massive `git subtree` / vendored SDK mounts).
 pub const AUTO_SPARSE_DIR_FILE_THRESHOLD: usize = 2_500;
 pub const MAX_SPARSE_EXCLUDE_PATHS: usize = 32;
-const TREE_INSPECT_TIMEOUT: Duration = Duration::from_secs(120);
-const SPARSE_CONFIG_TIMEOUT: Duration = Duration::from_secs(120);
+const TREE_INSPECT_TIMEOUT: Duration = Duration::from_secs(180);
+const SPARSE_CONFIG_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Options controlling sparse-checkout exclusions for an ephemeral auto-review worktree.
 #[derive(Debug, Clone, Default)]

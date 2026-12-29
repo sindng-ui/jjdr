@@ -123,8 +123,8 @@ describe("flowSyncHelpers", () => {
   });
 
   it("computes ActionGate confirmation grace delay cleanly for ready vs idle edges", () => {
-    // Mature stage (>2.5s) transitioning to explicit `ready`: fast 250ms confirmation
-    expect(computeActionGateConfirmDelayMs("ready", 1_000, 5_000)).toBe(250);
+    // Mature stage (>2.5s) transitioning to explicit `ready`: 650ms so fresh preview lands before question check
+    expect(computeActionGateConfirmDelayMs("ready", 1_000, 5_000)).toBe(650);
     // Brand-new stage (<2.5s) transitioning to `ready`: waits remaining boot grace (>= 1200ms)
     expect(computeActionGateConfirmDelayMs("ready", 1_000, 1_500)).toBe(2000);
     // Ambiguous `idle` edge on mature stage: minimum 1200ms anti-flicker grace

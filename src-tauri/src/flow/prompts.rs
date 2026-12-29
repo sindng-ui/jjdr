@@ -358,7 +358,8 @@ Read `.jjdr-flow/01-plan.md` and revise it based on the user's feedback below.\n
                     "Build",
                     None,
                     true,
-                    "- Read `.jjdr-flow/01-plan.md` (and any approved prior stage documents) and follow the approved scope.",
+                    "- Read `.jjdr-flow/01-plan.md` (and any approved prior stage documents) and follow the approved scope.\n\
+- If clarification or user decision is required before finishing, ask clearly and stop without claiming implementation is complete.",
                 );
                 return format!(
                     "# JJDR Flow — Build\n\n\
@@ -379,7 +380,8 @@ The plan in `.jjdr-flow/01-plan.md` has been **approved**. Now implement it on b
 ## Instructions\n\
 1. Read `.jjdr-flow/01-plan.md` thoroughly and follow the approved scope and steps.\n\
 2. Keep changes clean, well-structured, and free of regressions.\n\
-3. When implementation is complete, summarize modified files, key behavior, and any remaining checks.\n",
+3. If clarification or user decision is required before finishing, ask clearly and stop without claiming implementation is complete.\n\
+4. When implementation is complete, summarize modified files, key behavior, and any remaining checks.\n",
                 branch = ctx.branch,
                 prior_block = prior_block,
                 docs_block = docs_block,

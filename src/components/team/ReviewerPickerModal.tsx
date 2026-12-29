@@ -10,7 +10,10 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
+import { flowRecordReviewEvent } from "../../services/tauriFlowBridge";
+import { normalizePath } from "../../workers/dashboardLogic";
 import {
   cancelAuthoredTeamReview,
   listAuthoredTeamReviews,
@@ -85,6 +88,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const [submitting, setSubmitting] = useState(false);
 
   const searchGenRef = useRef(0);
+  const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
   const maxReviewers =
     target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 4);
   const isReplaceMode = Boolean(target?.replaceReviewerId);
@@ -177,28 +181,46 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   useEffect(() => {
     if (!target) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         if (!submitting) {
           setReviewPickerTarget(null);
         }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "Enter") {
+        if (selectedIds.length > 0 && !submitting && !isDraftPr) {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleSubmitRef.current();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [target, submitting, setReviewPickerTarget]);
+  }, [target, submitting, selectedIds.length, isDraftPr, setReviewPickerTarget]);
 
   const recentHandles = useMemo(
     () => (target ? readRecentReviewers(target.candidate.repo_url) : []),
     [target]
   );
 
+  const alreadyRequestedSet = useMemo<ReadonlySet<string>>(() => {
+    const list = target?.candidate.already_requested_reviewers ?? [];
+    if (list.length === 0) return EMPTY_STRING_SET;
+    return new Set(list.map(normalizeGithubHandle).filter(Boolean));
+  }, [target]);
+
   const favoriteQuickPicks = useMemo(() => {
     const me = normalizeGithubHandle(myGithubId);
     const prAuthor = normalizeGithubHandle(prAuthorId);
-    return favoriteHandles.filter((h) => h && h !== me && h !== prAuthor);
-  }, [favoriteHandles, myGithubId, prAuthorId]);
+    return favoriteHandles.filter((h) => {
+      const norm = normalizeGithubHandle(h);
+      return Boolean(norm) && norm !== me && norm !== prAuthor && !alreadyRequestedSet.has(norm);
+    });
+  }, [favoriteHandles, myGithubId, prAuthorId, alreadyRequestedSet]);
 
   const visibleCandidates = useMemo(() => {
     if (!target) return [];
@@ -336,6 +358,27 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         useUiStore
           .getState()
           .undismissAuthoredReviewByPr(candidate.repo_url, candidate.pr_number);
+        if (candidate.worktree_path) {
+          const normWt = normalizePath(candidate.worktree_path);
+          if (useFlowStore.getState().flowsByWorktree[normWt]) {
+            const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
+            void flowRecordReviewEvent({
+              worktreePath: candidate.worktree_path,
+              kind: "requested",
+              reviewers: res.reviewers_sent,
+              summary: `${sentText} 리뷰 요청`,
+              dedupeKey: `req:${candidate.pr_number}:${Date.now()}`,
+            })
+              .then((tracked) => {
+                if (tracked) {
+                  useFlowStore
+                    .getState()
+                    .upsertFlow(candidate.worktree_path, tracked);
+                }
+              })
+              .catch(() => {});
+          }
+        }
         void listAuthoredTeamReviews()
           .then(setAuthoredReviews)
           .catch(() => {});
@@ -375,6 +418,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       setSubmitting(false);
     }
   };
+  handleSubmitRef.current = handleSubmit;
 
   return (
     <div

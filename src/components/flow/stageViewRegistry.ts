@@ -1,6 +1,7 @@
 import {
   FLOW_STAGE_NOTE_CREATING_PR,
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  FLOW_STAGE_NOTE_NO_CHANGES,
   type FlowStageId,
   type FlowState,
 } from "../../types/flow";
@@ -12,6 +13,7 @@ import { getFlowStageRecord } from "../../utils/flowMachine";
 
 export type FlowPrWorkingMode =
   | "creating"
+  | "detecting"
   | "drafting"
   | "finishing_create"
   | "feedback"
@@ -52,6 +54,14 @@ export function resolveWorkingHeroCopy(
         code: getStageNumberCode(flow, "pr", "PR DRAFT"),
         headline: "PR 본문을 미리 작성하고 있습니다",
         subtitle: "03-pr-draft.md 작성이 끝나면 검토 후 일반 PR로 발행할 수 있습니다.",
+      };
+    }
+    if (prWorkingMode === "detecting") {
+      return {
+        code: getStageNumberCode(flow, "pr", "DETECTING PR"),
+        headline: "생성된 PR 정보를 가져오고 있습니다",
+        subtitle:
+          "GitHub에서 브랜치 PR을 확인하는 중입니다. 확인되면 자동으로 코드리뷰 단계로 이동합니다.",
       };
     }
     if (flow.pr_number != null) {
@@ -165,6 +175,26 @@ export function resolveDecisionHeroCopy(
         flow.preset === "hotfix"
           ? "변경사항을 커밋·푸시하고 GitHub PR을 바로 생성합니다."
           : "계획서와 변경 Diff를 대조해 02-self-review.md를 작성합니다.";
+      if (!buildFinished && flow.waiting_for_answer) {
+        if (flow.stages.build?.note === FLOW_STAGE_NOTE_NO_CHANGES) {
+          return {
+            code: getStageNumberCode(flow, "build", "BUILD CHECK"),
+            tone: "action",
+            headline: "아직 코드 변경이 감지되지 않았습니다",
+            subtitle:
+              "AI가 질문을 남겼거나 코드 수정 없이 응답을 마쳤습니다. 우측 터미널을 확인해 답변하거나 계속 구현을 지시해 주세요.",
+            primarySubtext: buildPrimarySubtext,
+          };
+        }
+        return {
+          code: getStageNumberCode(flow, "build", "BUILD CHECK"),
+          tone: "action",
+          headline: "AI가 확인을 요청하며 멈춰 있습니다",
+          subtitle:
+            "구현 도중 AI가 질문이나 확인을 기다리고 있습니다. 우측 터미널에서 답변하면 구현이 이어집니다.",
+          primarySubtext: buildPrimarySubtext,
+        };
+      }
       if (!buildFinished) {
         return {
           code: getStageNumberCode(flow, "build"),
@@ -216,8 +246,8 @@ export function resolveDecisionHeroCopy(
           tone: "accent",
           headline: "PR 생성 결과를 확인해 주세요",
           subtitle:
-            "우측 터미널에서 PR이 생성되었다면 곧 자동으로 코드리뷰 단계로 이어집니다. 실패했다면 다시 생성하거나 본문을 미리 작성하세요.",
-          primarySubtext: "변경사항을 커밋·푸시하고 일반 GitHub PR을 생성합니다.",
+            "열린 PR을 찾지 못했습니다. 방금 생성되었다면 [생성된 PR 다시 확인]을 누르거나 다시 생성하세요.",
+          primarySubtext: "변경사항을 커밋·푸시하고 일반 GitHub PR을 다시 생성합니다.",
         };
       }
       return {
@@ -278,6 +308,20 @@ export function resolveDecisionHeroCopy(
           subtitle:
             "AI에게 이 단계 문서 작성을 요청하거나, 문서를 다시 확인하거나, 다음 단계로 건너뛸 수 있습니다.",
           primarySubtext: desc.description,
+        };
+      }
+      if (!isReady && flow.waiting_for_answer) {
+        const isNoChanges = stageRec.note === FLOW_STAGE_NOTE_NO_CHANGES;
+        return {
+          code: getStageNumberCode(flow, stage, `${desc.codeTag} CHECK`),
+          tone: "action",
+          headline: isNoChanges
+            ? "아직 코드 변경이 감지되지 않았습니다"
+            : "AI가 확인을 요청하며 멈춰 있습니다",
+          subtitle: isNoChanges
+            ? "AI가 코드 수정 없이 응답을 마쳤습니다. 우측 터미널을 확인해 계속 진행해 주세요."
+            : "진행 도중 AI가 질문이나 확인을 기다리고 있습니다. 우측 터미널에서 답변하면 이어집니다.",
+          primarySubtext: "다음 단계로 진행합니다.",
         };
       }
       return {

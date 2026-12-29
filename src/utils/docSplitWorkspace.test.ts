@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../store/useAppStore";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import {
+  closeDocTerminalSplitMode,
   handleDocSplitEscape,
   resolveSmartActiveWorktreeScope,
   toggleDocTerminalSplitMode,
+  toggleFlowWorkspaceSplitMode,
 } from "./docSplitWorkspace";
 
 describe("docSplitWorkspace (Alt+W)", () => {
@@ -242,5 +245,16 @@ describe("docSplitWorkspace (Alt+W)", () => {
     expect(scope).not.toBeNull();
     expect(scope?.projectId).toBe("p1");
     expect(scope?.branch).toBe("main");
+  });
+
+  it("shows toast when Alt+Shift+W is pressed on a non-Flow worktree and closes split via closeDocTerminalSplitMode", () => {
+    useFlowStore.setState({ flowsByWorktree: {}, activeFlowWorkspace: null });
+    expect(toggleFlowWorkspaceSplitMode()).toBe(false);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+
+    toggleDocTerminalSplitMode();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    closeDocTerminalSplitMode();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
   });
 });

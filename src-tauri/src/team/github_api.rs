@@ -520,6 +520,40 @@ impl GithubApiClient {
         Err(format!("GitHub auth failed for {} (check `gh auth login`)", host))
     }
 
+    /// Lightweight 1-shot lookup of an open PR matching `head={head_owner}:{branch}` (no ETag cache
+    /// so freshly created PRs are detected immediately).
+    pub async fn fetch_open_pull_for_branch(
+        &self,
+        norm_repo: &str,
+        head_owner: &str,
+        branch: &str,
+    ) -> Result<Option<GhRestPull>, String> {
+        let (host, owner, repo) = split_normalized_repo(norm_repo)
+            .ok_or_else(|| format!("Invalid normalized repo: {}", norm_repo))?;
+        let head_param = format!("{}:{}", head_owner.trim(), branch.trim());
+        let url = format!(
+            "{}/repos/{}/{}/pulls?state=open&head={}&per_page=5",
+            api_base_url_for_host(&host),
+            owner,
+            repo,
+            percent_encode_query_value(&head_param)
+        );
+        match self
+            .get_json_with_etag::<Vec<GhRestPull>>(&host, &url, false)
+            .await?
+        {
+            EtagFetch::Modified(list) => {
+                let target = branch.trim();
+                Ok(list
+                    .iter()
+                    .find(|p| p.head.ref_name == target)
+                    .cloned()
+                    .or_else(|| list.into_iter().next()))
+            }
+            EtagFetch::NotModified => Ok(None),
+        }
+    }
+
     pub async fn fetch_open_pulls_with_etag(
         &self,
         norm_repo: &str,

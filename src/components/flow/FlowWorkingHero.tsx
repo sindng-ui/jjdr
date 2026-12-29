@@ -93,6 +93,31 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
   const elapsedMs = Math.max(0, nowMs - startedMs);
 
   const desc = getFlowStageDescriptor(stage, flow);
+  const showBuildProgressStats =
+    stage === "build" || desc.kind === "action_gate";
+  const buildProgressSig = useAppStore((s) => {
+    if (!showBuildProgressStats || !normWt) return "";
+    const wts = s.worktreesByProject[flow.project_id];
+    if (!wts) return "";
+    for (const wt of wts) {
+      if (normalizePath(wt.path) === normWt) {
+        const d = wt.dirty_count ?? 0;
+        const a = wt.added_lines ?? 0;
+        const del = wt.deleted_lines ?? 0;
+        return d > 0 || a > 0 || del > 0 ? `${d}:${a}:${del}` : "";
+      }
+    }
+    return "";
+  });
+  const [dirtyStr = "0", addedStr = "0", deletedStr = "0"] = buildProgressSig
+    ? buildProgressSig.split(":")
+    : [];
+  const buildProgressStats = {
+    dirtyCount: Number(dirtyStr) || 0,
+    addedLines: Number(addedStr) || 0,
+    deletedLines: Number(deletedStr) || 0,
+  };
+  const hasBuildProgressDelta = Boolean(buildProgressSig);
   const copy = resolveWorkingHeroCopy(flow, stage, prWorkingMode);
   const docFile = getFlowStageDocFile(stage, flow);
   const showDocCheckBtn =
@@ -206,6 +231,32 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
             </div>
           )}
 
+          {/* Idea #2: Zero-IPC live worktree change counter during Build / ActionGate */}
+          {hasBuildProgressDelta && (
+            <div
+              className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl font-mono-code text-[11px] tabular-nums"
+              style={{
+                background: "var(--stage-solid)",
+                border: "1px solid var(--divider)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span>현재 변경 {buildProgressStats.dirtyCount}개 파일</span>
+              {(buildProgressStats.addedLines > 0 ||
+                buildProgressStats.deletedLines > 0) && (
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <span style={{ color: "var(--ready-fg)" }}>
+                    +{buildProgressStats.addedLines}
+                  </span>
+                  <span style={{ color: "var(--text-faint)" }}>/</span>
+                  <span style={{ color: "var(--warn-fg)" }}>
+                    -{buildProgressStats.deletedLines}
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Quiet Utility Footer */}
           <div
             className="pt-4 flex items-center justify-between gap-2 flex-wrap"
@@ -237,7 +288,7 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
                   <span>계획서 보기</span>
                 </button>
               )}
-              {!isAiRunning && onRetryPrompt && (
+              {!isAiRunning && prWorkingMode !== "detecting" && onRetryPrompt && (
                 <button
                   type="button"
                   disabled={busy}
@@ -252,7 +303,7 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
               )}
             </div>
 
-            {skipLabel && onForceSkip && (
+            {prWorkingMode !== "detecting" && skipLabel && onForceSkip && (
               <button
                 type="button"
                 disabled={busy}

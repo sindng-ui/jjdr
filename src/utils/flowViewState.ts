@@ -16,7 +16,11 @@ import { getFlowStageDescriptor } from "./flowRegistry";
 export const DISPATCH_HANDOFF_GRACE_MS = 6_000;
 
 export const PR_URL_IN_PREVIEW_RE =
-  /https?:\/\/[^\s)"'<>`]+\/pull\/(\d{1,9})(?=$|[\s)"'<>\].,;:!?`/#])/g;
+  /https?:\/\/[^\s)"'<>`]+\/(?:pull|pulls)\/(\d{1,9})(?=$|[\s)"'<>\].,;:!?`/#])/g;
+
+const PR_PREVIEW_ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const PR_URL_WRAP_TAIL_RE = /https?:\/\/[^\s)"'<>`]+$/;
+const PR_URL_WRAP_CONT_RE = /^[A-Za-z0-9._~:/?#[\]@!$&'*+,;=%-]+/;
 
 export type FlowPaneMode =
   | "goal_entry"
@@ -47,6 +51,8 @@ export interface FlowPaneModeInput {
   docSyncResolved?: boolean;
   /** Defaults to `false`; on dedicated workspace stages (`code_review`, `cleanup`), only opens `markdown_viewer` when explicitly requested by the user. */
   explicitDocPreview?: boolean;
+  /** Defaults to `false`; when `true`, Stage 4 (`pr`) is actively probing GitHub/gh for the newly created PR. */
+  prDetecting?: boolean;
   /** Optional custom stage definitions snapshot from FlowState for resolving custom stage capabilities. */
   customStages?: readonly FlowCustomStageSpec[] | null;
 }
@@ -90,7 +96,10 @@ export function resolveFlowPaneMode(input: FlowPaneModeInput): FlowPaneMode {
   if (
     input.isViewingCurrentStage &&
     !input.peekPlanDuringBuild &&
-    (input.isAiRunning || input.dispatchPending || waitingForDocCreation)
+    (input.isAiRunning ||
+      input.dispatchPending ||
+      input.prDetecting ||
+      waitingForDocCreation)
   ) {
     return "working_hero";
   }
@@ -205,27 +214,71 @@ export function resolveInterruptedResumeSpec(
   };
 }
 
+function cleanPreviewLineForPrScan(raw: string): string {
+  return raw
+    .replace(PR_PREVIEW_ANSI_RE, "")
+    .replace(/^[\s│┃║]+|[\s│┃║]+$/g, "")
+    .trim();
+}
+
+function matchLastPrUrlInLine(
+  line: string
+): { prNumber: number; prUrl: string } | null {
+  if (!line || (!line.includes("/pull/") && !line.includes("/pulls/"))) {
+    return null;
+  }
+  PR_URL_IN_PREVIEW_RE.lastIndex = 0;
+  let lastMatch: { prNumber: number; prUrl: string } | null = null;
+  let match: RegExpExecArray | null;
+  while ((match = PR_URL_IN_PREVIEW_RE.exec(line)) !== null) {
+    const prNumber = Number.parseInt(match[1], 10);
+    if (
+      Number.isFinite(prNumber) &&
+      prNumber > 0 &&
+      prNumber <= 0xffff_ffff
+    ) {
+      lastMatch = { prNumber, prUrl: match[0] };
+    }
+  }
+  return lastMatch;
+}
+
 /**
- * Zero-API PR URL detector scanning the last 25 terminal preview lines for a
- * GitHub/GHE Pull Request URL printed by `gh pr create`.
+ * Zero-API PR URL detector scanning all preview lines (up to 120) for a
+ * GitHub/GHE Pull Request URL printed by `gh pr create`, including URLs
+ * soft-wrapped across up to 3 lines in narrow split terminals.
  */
 export function extractPrUrlFromPreviewLines(
   lines: readonly string[]
 ): { prNumber: number; prUrl: string } | null {
-  const startIdx = Math.max(0, lines.length - 25);
-  for (let i = lines.length - 1; i >= startIdx; i -= 1) {
-    const line = lines[i];
-    if (!line || !line.includes("/pull/")) continue;
-    PR_URL_IN_PREVIEW_RE.lastIndex = 0;
-    let lastMatch: { prNumber: number; prUrl: string } | null = null;
-    let match: RegExpExecArray | null;
-    while ((match = PR_URL_IN_PREVIEW_RE.exec(line)) !== null) {
-      const prNumber = Number.parseInt(match[1], 10);
-      if (Number.isFinite(prNumber) && prNumber > 0 && prNumber <= 0xffff_ffff) {
-        lastMatch = { prNumber, prUrl: match[0] };
+  if (lines.length === 0) return null;
+  const cleaned = lines.map((line) => cleanPreviewLineForPrScan(line ?? ""));
+
+  for (let i = cleaned.length - 1; i >= 0; i -= 1) {
+    const line = cleaned[i];
+    if (!line) continue;
+
+    // Reconstruct soft-wrapped URL starting on this line and continuing across next 1-2 lines
+    if (PR_URL_WRAP_TAIL_RE.test(line)) {
+      let joined = line;
+      let bestWrapped: { prNumber: number; prUrl: string } | null = null;
+      for (let j = i + 1; j < Math.min(cleaned.length, i + 3); j += 1) {
+        const next = cleaned[j];
+        if (!next) break;
+        const cont = PR_URL_WRAP_CONT_RE.exec(next);
+        if (!cont) break;
+        joined += cont[0];
+        const wrappedHit = matchLastPrUrlInLine(joined);
+        if (wrappedHit) {
+          bestWrapped = wrappedHit;
+        }
+        if (cont[0].length < next.length) break;
       }
+      if (bestWrapped) return bestWrapped;
     }
-    if (lastMatch) return lastMatch;
+
+    const directHit = matchLastPrUrlInLine(line);
+    if (directHit) return directHit;
   }
   return null;
 }

@@ -191,7 +191,7 @@ export function computeActionGateConfirmDelayMs(
 ): number {
   const elapsed = Math.max(0, nowMs - startedMs);
   if (curBucket === "ready" && elapsed >= 2500) {
-    return 250;
+    return 650;
   }
   return Math.max(1200, 2500 - elapsed);
 }

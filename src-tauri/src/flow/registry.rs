@@ -7,6 +7,8 @@ use super::{FlowPresetId, FlowStageId, FLOW_PROMPT_FILE};
 
 pub const STAGE_NOTE_CREATING_PR: &str = "creating_pr";
 pub const STAGE_NOTE_DRAFTING_PR: &str = "drafting_pr";
+pub const STAGE_NOTE_WAITING_QUESTION: &str = "waiting_question";
+pub const STAGE_NOTE_NO_CHANGES: &str = "no_changes";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,7 +74,7 @@ pub const FLOW_STAGE_SPECS: &[FlowStageSpec] = &[
         kind: FlowStageKind::ActionGate,
         doc_filename: None,
         doc_role: FlowDocRole::None,
-        allows_waiting_for_answer: false,
+        allows_waiting_for_answer: true,
         allows_doc_gate_promotion: false,
         supports_passive_merge: false,
     },
@@ -180,7 +182,7 @@ pub fn resolve_stage_meta(
                     kind: FlowStageKind::ActionGate,
                     doc_role: FlowDocRole::None,
                     doc_filename: None,
-                    allows_waiting_for_answer: false,
+                    allows_waiting_for_answer: true,
                     allows_doc_gate_promotion: false,
                     supports_passive_merge: false,
                 },
@@ -193,7 +195,7 @@ pub fn resolve_stage_meta(
         kind: FlowStageKind::ActionGate,
         doc_role: FlowDocRole::None,
         doc_filename: None,
-        allows_waiting_for_answer: false,
+        allows_waiting_for_answer: true,
         allows_doc_gate_promotion: false,
         supports_passive_merge: false,
     }

@@ -2,6 +2,7 @@ import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { launchSession } from "../services/tauriBridge";
 import { normalizePath } from "../workers/dashboardLogic";
+import { tryOpenFlowWorkspaceForWorktree } from "./flowWorkspace";
 import type { CardRect, NavDirection } from "./spatialNav";
 export {
   cancelKeyboardCardGrab,
@@ -103,12 +104,28 @@ export function readBoardCards(): DomBoardCard[] {
 
 export async function openOrLaunchCard(
   card: DomBoardCardNode | null,
-  fallbackAddr: string | null
+  fallbackAddr: string | null,
+  opts?: { openFlowIfPresent?: boolean }
 ) {
   const ui = useUiStore.getState();
   const app = useAppStore.getState();
 
   const addr = card?.addr ?? fallbackAddr;
+  if (opts?.openFlowIfPresent !== false && card?.projectId && card.worktreePath) {
+    const proj = app.projects.find((p) => p.id === card.projectId);
+    if (
+      tryOpenFlowWorkspaceForWorktree({
+        projectId: card.projectId,
+        projectName: proj?.name,
+        worktreePath: card.worktreePath,
+        branch: card.branch || proj?.default_branch || "main",
+        address: addr,
+      })
+    ) {
+      return;
+    }
+  }
+
   if (addr) {
     const term = app.terminals[addr];
     if (term && term.state === "live") {
@@ -193,7 +210,7 @@ export async function toggleSelectedTerminal(fromXterm: boolean) {
     return;
   }
 
-  await openOrLaunchCard(currentCard, targetAddr);
+  await openOrLaunchCard(currentCard, targetAddr, { openFlowIfPresent: false });
 }
 
 /**

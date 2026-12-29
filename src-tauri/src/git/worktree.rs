@@ -44,10 +44,10 @@ pub use super::worktree_recovery::{
 
 /// Dedicated timeout for user `git worktree add` on large corporate monorepos so Windows
 /// Defender scanning or HDD I/O never aborts checkout midway and leaves `locked initializing` ghosts.
-pub const USER_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(120);
+pub const USER_WORKTREE_ADD_TIMEOUT: Duration = Duration::from_secs(180);
 /// Dedicated timeout for auxiliary git steps during worktree creation (`show-ref`, `rev-parse`,
 /// rollback `unlock`/`prune`) so slow HDD/Defender environments never hit the 20s polling limit.
-pub const WORKTREE_AUX_GIT_TIMEOUT: Duration = Duration::from_secs(120);
+pub const WORKTREE_AUX_GIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Build `-c ...` prefix arguments for user `git worktree add`.
 /// Uses `checkout.workers=1` on spinning HDDs to prevent seek-head thrashing, and `checkout.workers=0`
@@ -809,8 +809,8 @@ locked user hold
         let hdd = build_user_worktree_add_prefix_args(true, true);
         assert!(hdd.contains(&"checkout.workers=1"));
         assert!(hdd.contains(&"worktree.useRelativePaths=false"));
-        assert_eq!(USER_WORKTREE_ADD_TIMEOUT, Duration::from_secs(120));
-        assert_eq!(WORKTREE_AUX_GIT_TIMEOUT, Duration::from_secs(120));
+        assert_eq!(USER_WORKTREE_ADD_TIMEOUT, Duration::from_secs(180));
+        assert_eq!(WORKTREE_AUX_GIT_TIMEOUT, Duration::from_secs(180));
     }
 
     #[tokio::test]

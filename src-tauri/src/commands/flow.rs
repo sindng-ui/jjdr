@@ -7,6 +7,7 @@ use tauri::State;
 use crate::commands::flow_recovery::{
     prompt_stage_for_skill, resolve_stage_doc_abs_path, ProjectPromptMeta,
 };
+use crate::flow::build_summary::has_worktree_code_changes;
 use crate::flow::cleanup::{
     export_pr_bundle_to_project, remove_flow_dir_if_exists, FlowCleanupBundleResult,
     FlowCleanupCompleteResult,
@@ -25,6 +26,7 @@ use crate::flow::{
     sanitize_project_pipeline, sanitize_stage_skills, FlowArchiveSummary, FlowCustomStageSpec,
     FlowPresetId, FlowReviewEventKind, FlowSessionMode, FlowSkillChainMode, FlowStageDocCheck,
     FlowStageId, FlowStageKind, FlowStageStatus, FlowState, RepoSkillInfo, FLOW_PROMPT_FILE,
+    STAGE_NOTE_NO_CHANGES,
 };
 use crate::store::projects::ProjectConfig;
 use crate::AppState;
@@ -227,24 +229,74 @@ pub async fn flow_get_state(worktree_path: String) -> Result<Option<FlowState>, 
 
 #[tauri::command]
 pub async fn flow_check_stage_doc(
+    state: State<'_, AppState>,
     worktree_path: String,
     stage: FlowStageId,
     mark_waiting_if_missing: Option<bool>,
     ai_running: Option<bool>,
+    action_gate_waiting_reason: Option<String>,
 ) -> Result<FlowStageDocCheck, String> {
+    let allow_mark_waiting = mark_waiting_if_missing.unwrap_or(false);
+    let is_ai_running = ai_running.unwrap_or(false);
+    let mut effective_waiting_reason = action_gate_waiting_reason
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    // Layer-2 ActionGate cross-check: before marking Build complete on an idle edge, verify
+    // real code changes exist (either dirty files or commits ahead of default_branch).
+    if allow_mark_waiting && !is_ai_running && effective_waiting_reason.is_none() {
+        let wt_probe = PathBuf::from(&worktree_path);
+        let stage_probe = stage.canonical();
+        let probe_project_id = tokio::task::spawn_blocking(move || {
+            let flow = load_flow_state(&wt_probe)?;
+            let is_active_code_edit_action_gate =
+                resolve_stage_meta(&stage_probe, &flow.custom_stages).kind == FlowStageKind::ActionGate
+                    && flow.stages.get(&stage_probe).map(|r| r.status) == Some(FlowStageStatus::Active)
+                    && (stage_probe == FlowStageId::Build
+                        || flow.custom_stage_spec(&stage_probe).map(|c| c.allow_code_edits).unwrap_or(false));
+            if is_active_code_edit_action_gate {
+                Some(flow.project_id)
+            } else {
+                None
+            }
+        })
+        .await
+        .ok()
+        .flatten();
+
+        if let Some(pid) = probe_project_id {
+            let default_branch = state
+                .store
+                .list_projects()
+                .await
+                .into_iter()
+                .find(|p| p.id == pid)
+                .map(|p| p.default_branch)
+                .unwrap_or_else(|| "main".into());
+            if let Ok(false) = has_worktree_code_changes(std::path::Path::new(&worktree_path), &default_branch).await {
+                effective_waiting_reason = Some(STAGE_NOTE_NO_CHANGES.to_string());
+            }
+        }
+    }
+
     tokio::task::spawn_blocking(move || {
         let wt = PathBuf::from(&worktree_path);
-        let allow_mark_waiting = mark_waiting_if_missing.unwrap_or(false);
-        let is_ai_running = ai_running.unwrap_or(false);
         with_worktree_lock(&wt, || {
             let mut flow = load_flow_state(&wt)
                 .ok_or_else(|| "Flow state not found in worktree".to_string())?;
             let ts = now_ms();
             let stage = stage.canonical();
 
-            // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc; AI completion flips directly to AwaitingApproval.
             if resolve_stage_meta(&stage, &flow.custom_stages).kind == FlowStageKind::ActionGate {
-                if flow.apply_stage_doc_check(stage, false, None, ts, allow_mark_waiting, is_ai_running) {
+                if flow.apply_stage_doc_check_with_reason(
+                    stage,
+                    false,
+                    None,
+                    ts,
+                    allow_mark_waiting,
+                    is_ai_running,
+                    effective_waiting_reason.as_deref(),
+                ) {
                     save_flow_state(&wt, &flow)?;
                 }
                 return Ok(FlowStageDocCheck {

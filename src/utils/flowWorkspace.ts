@@ -205,8 +205,26 @@ export async function syncFlowStageDocInLeftPane(
 }
 
 /**
+ * Imperatively checks if the given worktree is an active Flow worktree and, if so,
+ * opens it directly in the Flow left-pane split workspace. Returns `true` when opened.
+ */
+export function tryOpenFlowWorkspaceForWorktree(
+  input: OpenFlowWorkspaceInput
+): boolean {
+  const normWt = normalizePath(input.worktreePath);
+  if (!normWt) return false;
+  const flow = useFlowStore.getState().flowsByWorktree[normWt];
+  if (!flow) return false;
+  openFlowWorkspace({
+    ...input,
+    stage: input.stage ?? flow.current_stage,
+  });
+  return true;
+}
+
+/**
  * 1-Click entry point from Radar, Glance, Zen Inbox, or Terminal Header into the
- * native `Alt+W` Document (Flow) | Terminal split workspace.
+ * native `Alt+Shift+W` / Flow Document | Terminal split workspace.
  */
 export function openFlowWorkspace(input: OpenFlowWorkspaceInput): void {
   const ui = useUiStore.getState();

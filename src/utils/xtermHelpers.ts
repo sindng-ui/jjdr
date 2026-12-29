@@ -108,11 +108,10 @@ export function isReservedGlobalShortcut(ev: KeyboardEvent): boolean {
   if (ev.altKey && !hasCtrl && !ev.shiftKey && ev.key === "Enter") {
     return true;
   }
-  // Block Alt+W (Document | Terminal split workspace mode) across ALL key phases
+  // Block Alt+W (classic Document | Terminal split) and Alt+Shift+W (Flow split) across ALL key phases
   if (
     ev.altKey &&
     !hasCtrl &&
-    !ev.shiftKey &&
     (ev.key.toLowerCase() === "w" || ev.code === "KeyW")
   ) {
     return true;

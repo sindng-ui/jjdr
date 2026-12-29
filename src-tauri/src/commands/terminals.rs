@@ -14,7 +14,7 @@ pub use super::attach::AttachManager;
 pub const MAX_SHELLS_PER_WORKTREE: usize = 2;
 /// Extended RPC timeout for `terminal.run` during worktree creation & AI CLI launch so
 /// slow Defender/HDD cold-starts do not prematurely fail with the default 20s RPC timeout.
-pub const TERMINAL_RUN_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+pub const TERMINAL_RUN_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 fn is_plain_shell_bin(raw_bin: &str) -> bool {
     let bin = raw_bin

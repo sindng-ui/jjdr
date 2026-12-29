@@ -1,5 +1,8 @@
 import { useUiStore } from "../store/useUiStore";
-import { toggleDocTerminalSplitMode } from "./docSplitWorkspace";
+import {
+  toggleDocTerminalSplitMode,
+  toggleFlowWorkspaceSplitMode,
+} from "./docSplitWorkspace";
 import { stepLastSearchResult } from "./lastSearchResults";
 import { joinFsPath } from "./workspaceSearch";
 
@@ -16,20 +19,24 @@ export function handleCodeIntelligenceGlobalShortcut(
 ): boolean {
   const ui = useUiStore.getState();
 
-  // Alt+W: toggle Document (left) | Terminal (right) split workspace mode anywhere (including inside xterm)
+  // Alt+W: toggle classic Document (left) | Terminal (right) split workspace mode (including inside xterm)
+  // Alt+Shift+W: toggle Flow left-pane | Terminal split workspace mode (including inside xterm)
   // Yield to WorkspaceSearchModal when open so Alt+W toggles whole-word search inside that modal.
   if (
     !ui.workspaceSearchOpen &&
     e.altKey &&
     !e.ctrlKey &&
     !e.metaKey &&
-    !e.shiftKey &&
     (e.key.toLowerCase() === "w" || e.code === "KeyW")
   ) {
     e.preventDefault();
     e.stopPropagation();
     if (!e.repeat) {
-      toggleDocTerminalSplitMode(expandIfCompanion);
+      if (e.shiftKey) {
+        toggleFlowWorkspaceSplitMode(expandIfCompanion);
+      } else {
+        toggleDocTerminalSplitMode(expandIfCompanion);
+      }
     }
     return true;
   }

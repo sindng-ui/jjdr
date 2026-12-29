@@ -26,10 +26,12 @@ import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import { readRecentFiles, recordRecentFile } from "../../utils/quickOpenMode";
 import { joinFsPath } from "../../utils/workspaceSearch";
 import {
+  closeDocTerminalSplitMode,
   resolveSmartActiveWorktreeScope,
-  toggleDocTerminalSplitMode,
+  returnToFlowFromBrowseFiles,
   type ActiveWorktreeScope,
 } from "../../utils/docSplitWorkspace";
+import { openFlowWorkspace } from "../../utils/flowWorkspace";
 
 const MarkdownViewerModal = lazy(() =>
   import("./MarkdownViewerModal").then((m) => ({
@@ -193,7 +195,7 @@ const DocWorkspaceHomePicker = React.memo(function DocWorkspaceHomePicker({
   }, [openQuickOpen]);
 
   const handleExitSplit = useCallback(() => {
-    toggleDocTerminalSplitMode();
+    closeDocTerminalSplitMode();
   }, []);
 
   const handleHoverRow = useCallback((idx: number) => {
@@ -461,16 +463,48 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
   );
 
   const effectiveWtPath =
-    activeFlowWorkspace?.worktreePath || scope?.worktreePath || "";
+    activeFlowWorkspace && !activeFlowWorkspace.browseAllFiles
+      ? activeFlowWorkspace.worktreePath
+      : scope?.worktreePath || activeFlowWorkspace?.worktreePath || "";
   const normEffectiveWt = effectiveWtPath ? normalizePath(effectiveWtPath) : "";
   const activeFlow = useFlowStore((s) =>
     normEffectiveWt ? s.flowsByWorktree[normEffectiveWt] ?? null : null
   );
 
   const showFlowShell = Boolean(
-    activeFlow && !activeFlowWorkspace?.browseAllFiles
+    activeFlow &&
+      activeFlowWorkspace &&
+      normalizePath(activeFlowWorkspace.worktreePath) === normEffectiveWt &&
+      !activeFlowWorkspace.browseAllFiles
   );
   const isDocOpen = hasMarkdownDoc || hasCodeDoc;
+  const isReturningToSameFlow = Boolean(
+    activeFlowWorkspace &&
+      normalizePath(activeFlowWorkspace.worktreePath) === normEffectiveWt &&
+      activeFlowWorkspace.browseAllFiles
+  );
+
+  const handleSwitchToFlow = useCallback(() => {
+    if (!activeFlow || !effectiveWtPath) return;
+    const latestWs = useFlowStore.getState().activeFlowWorkspace;
+    if (
+      latestWs &&
+      normalizePath(latestWs.worktreePath) === normEffectiveWt &&
+      latestWs.browseAllFiles
+    ) {
+      returnToFlowFromBrowseFiles(latestWs.worktreePath);
+    } else {
+      openFlowWorkspace({
+        projectId: scope?.projectId || activeFlow.project_id,
+        projectName: scope?.projectName || "Project",
+        worktreePath: effectiveWtPath,
+        branch: scope?.branch || activeFlow.branch,
+        address: attachedAddress,
+        stage: activeFlow.current_stage,
+        returnToZenInbox: useUiStore.getState().viewMode === "zen",
+      });
+    }
+  }, [activeFlow, effectiveWtPath, normEffectiveWt, scope, attachedAddress]);
 
   if (showFlowShell && activeFlow) {
     return (
@@ -489,15 +523,20 @@ export const DocTerminalLeftPane = React.memo(function DocTerminalLeftPane() {
 
   return (
     <>
-      {activeFlow && activeFlowWorkspace?.browseAllFiles && (
+      {activeFlow && (
         <div className="mb-1.5 px-1 flex items-center justify-end">
           <button
             type="button"
-            onClick={() => useFlowStore.getState().setFlowBrowseAllFiles(false)}
+            onClick={handleSwitchToFlow}
             className="jjdr-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
             style={{ color: "var(--accent)" }}
+            title="Flow 문서 · 결재 화면으로 전환 (Alt+Shift+W)"
           >
-            <span>← Flow 문서 · 결재로 돌아가기</span>
+            <span>
+              {isReturningToSameFlow
+                ? "← Flow 문서 · 결재로 돌아가기 (Alt+Shift+W)"
+                : "Flow 문서 · 결재로 전환 (Alt+Shift+W)"}
+            </span>
           </button>
         </div>
       )}

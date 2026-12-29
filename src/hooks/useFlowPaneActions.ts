@@ -12,7 +12,7 @@ import {
   flowStartPlan,
   flowTransitionStage,
 } from "../services/tauriFlowBridge";
-import { toggleDocTerminalSplitMode } from "../utils/docSplitWorkspace";
+import { closeDocTerminalSplitMode } from "../utils/docSplitWorkspace";
 import {
   buildFlowDocAbsPath,
   type FlowGateActionModel,
@@ -271,7 +271,7 @@ export function useFlowPaneActions({
   }, [setFlowBrowseAllFiles]);
 
   const handleExitSplit = useCallback(() => {
-    toggleDocTerminalSplitMode();
+    closeDocTerminalSplitMode();
   }, []);
 
   const handleStartEditDoc = useCallback(async () => {

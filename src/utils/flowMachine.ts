@@ -1,5 +1,6 @@
 import {
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  FLOW_STAGE_NOTE_NO_CHANGES,
   type FlowStageId,
   type FlowStageRecord,
   type FlowState,
@@ -177,15 +178,17 @@ export function resolveFlowChipSummary(
     flow.waiting_for_answer &&
     rec.status === "active"
   ) {
-    const docHint = desc.docFile ? `${desc.docFile}` : "문서";
+    const tooltipMsg = desc.docFile
+      ? `Flow · ${desc.label}: AI가 응답을 마쳤으나 ${desc.docFile}가 아직 생성되지 않았습니다 (질문 답변 또는 문서 저장 확인 필요)`
+      : rec.note === FLOW_STAGE_NOTE_NO_CHANGES
+      ? `Flow · ${desc.label}: 아직 코드 변경이 감지되지 않았습니다 (터미널 확인 필요)`
+      : `Flow · ${desc.label}: AI가 확인 또는 질문 답변을 기다리며 멈춰 있습니다`;
     return {
       label: `${desc.shortLabel} 확인 필요`,
       shortLabel: `${desc.shortLabel} 확인`,
       tone: "action",
       needsApproval: false,
-      tooltip: withGoal(
-        `Flow · ${desc.label}: AI가 응답을 마쳤으나 ${docHint}가 아직 생성되지 않았습니다 (질문 답변 또는 문서 저장 확인 필요)`
-      ),
+      tooltip: withGoal(tooltipMsg),
     };
   }
 

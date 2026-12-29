@@ -17,7 +17,10 @@ import {
   SkipForward,
 } from "lucide-react";
 import {
+  FLOW_STAGE_NOTE_CREATING_PR,
   FLOW_STAGE_NOTE_DRAFTING_PR,
+  type FlowBuildFileStat,
+  type FlowBuildSummary,
   type FlowCandidateDoc,
   type FlowStageId,
   type FlowState,
@@ -40,6 +43,7 @@ import {
   type FlowSessionChoice,
 } from "./FlowSessionPicker";
 import { resolveInterruptedResumeSpec } from "../../utils/flowViewState";
+import { FlowBuildArtifactCard } from "./FlowBuildArtifactCard";
 
 export type FlowPrReviewState = "none" | "waiting" | "feedback" | "approved";
 
@@ -52,6 +56,16 @@ interface FlowDecisionHeroCardProps {
   isAiRunning?: boolean;
   hasLiveAiSession?: boolean;
   dirtyCount?: number;
+  fallbackAddedLines?: number;
+  fallbackDeletedLines?: number;
+  showBuildArtifacts?: boolean;
+  buildSummary?: FlowBuildSummary | null;
+  buildSummaryLoading?: boolean;
+  prDetecting?: boolean;
+  onDetectBranchPr?: () => void;
+  onRefreshBuildSummary?: () => void;
+  onOpenBuildFullDiff?: () => void;
+  onOpenBuildFile?: (file: FlowBuildFileStat) => void;
   candidateDocs?: readonly FlowCandidateDoc[];
   model: FlowGateActionModel;
   busy: boolean;
@@ -122,6 +136,16 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
   isAiRunning = false,
   hasLiveAiSession = true,
   dirtyCount = 0,
+  fallbackAddedLines = 0,
+  fallbackDeletedLines = 0,
+  showBuildArtifacts,
+  buildSummary = null,
+  buildSummaryLoading = false,
+  prDetecting = false,
+  onDetectBranchPr,
+  onRefreshBuildSummary,
+  onOpenBuildFullDiff,
+  onOpenBuildFile,
   candidateDocs = [],
   model,
   busy,
@@ -293,6 +317,27 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
         label: model.secondaryPrDraft.label,
         icon: <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />,
         onClick: onRunSecondaryPrDraft,
+      });
+    }
+    if (
+      viewingStage === "pr" &&
+      flow.pr_number == null &&
+      flow.stages.pr?.note === FLOW_STAGE_NOTE_CREATING_PR &&
+      onDetectBranchPr
+    ) {
+      secondaryRows.push({
+        key: "detect_branch_pr",
+        label: prDetecting
+          ? "생성된 PR 확인 중…"
+          : "생성된 PR 다시 확인 (GitHub 조회)",
+        icon: (
+          <RefreshCw
+            className={`w-3.5 h-3.5 shrink-0 ${prDetecting ? "animate-spin" : ""}`}
+            style={{ color: "var(--ready-fg)" }}
+          />
+        ),
+        accent: true,
+        onClick: onDetectBranchPr,
       });
     }
     if (model.skip) {
@@ -497,6 +542,23 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             </div>
           )}
 
+          {/* Build / Code-Edit ActionGate Artifact Summary Card (file count, +/- lines, clickable files) */}
+          {(showBuildArtifacts ?? viewingStage === "build") &&
+            onRefreshBuildSummary &&
+            onOpenBuildFullDiff &&
+            onOpenBuildFile && (
+              <FlowBuildArtifactCard
+                summary={buildSummary}
+                loading={buildSummaryLoading}
+                fallbackDirtyCount={dirtyCount}
+                fallbackAddedLines={fallbackAddedLines}
+                fallbackDeletedLines={fallbackDeletedLines}
+                onRefresh={onRefreshBuildSummary}
+                onOpenFullDiff={onOpenBuildFullDiff}
+                onOpenFile={onOpenBuildFile}
+              />
+            )}
+
           {/* Left/Right Desync Detection Banner when code edits occurred during a read-only doc_gate */}
           {showDesyncBanner && onSyncToNextDone && (
             <div
@@ -699,7 +761,15 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
                 <div className="flex flex-col gap-0.5 min-w-0">
                   <span className="text-[13.5px] font-extrabold inline-flex items-center gap-1.5">
                     <Check className="w-4 h-4 shrink-0" />
-                    <span>{busy ? "전달 중…" : model.primary.label}</span>
+                    <span>
+                      {busy
+                        ? "전달 중…"
+                        : viewingStage === "pr" &&
+                          flow.pr_number == null &&
+                          flow.stages.pr?.note === FLOW_STAGE_NOTE_CREATING_PR
+                        ? "PR 다시 생성하기 (gh pr create)"
+                        : model.primary.label}
+                    </span>
                   </span>
                   <span className="text-[11px] opacity-80">
                     {copy.primarySubtext}

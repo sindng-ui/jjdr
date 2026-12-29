@@ -235,14 +235,14 @@
 ### 7.1 비대화형 Git & 작업별 타임아웃 분리 (`git/process_tree.rs`, `git/inspect.rs`, `git/worktree.rs`, `git/pr_worktree.rs`)
 - 모든 git 서브프로세스는 `stdin(null)`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `kill_on_drop(true)` + **Windows Job Object(`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `taskkill /F /T /PID` 폴백) 프로세스 트리 정리(`process_tree.rs`)**를 강제합니다(자격증명 프롬프트 hang 및 타임아웃 후 좀비 git/필터 프로세스·`.git/index.lock` 잔존 원천 차단).
 - 같은 레포의 동시 `fetch`/`worktree add`는 사용자 워크트리 생성과 자동 리뷰가 공유하는 **`repo_git_mutation_lock`**(유휴 32개 초과 시 prune, `remove_worktree` 롤백은 미획득으로 데드락 차단)으로 직렬화해 `.git/FETCH_HEAD`·`index.lock` 경합을 차단합니다.
-- **작업별 타임아웃**: 백그라운드 폴링 `run_git = 20s` / 원격 목록 `10s` / `PR_FETCH_TIMEOUT = 90s` / 사용자 워크트리 생성·보조·복구·`terminal.run` RPC = **`120s`** (`USER_WORKTREE_ADD_TIMEOUT`, `WORKTREE_AUX_GIT_TIMEOUT`, `TERMINAL_RUN_RPC_TIMEOUT`) / `PR_WORKTREE_ADD_TIMEOUT = 180s` / `BOOTSTRAP_COMMAND_TIMEOUT = 300s`.
+- **작업별 타임아웃**: 백그라운드 폴링 `run_git = 20s` / 원격 목록 `10s` / `PR_FETCH_TIMEOUT = 90s` / 사용자 워크트리 생성·보조·복구·`terminal.run` RPC = **`180s`** (`USER_WORKTREE_ADD_TIMEOUT`, `WORKTREE_AUX_GIT_TIMEOUT`, `WORKTREE_RECOVERY_CHECKOUT_TIMEOUT`, `TERMINAL_RUN_RPC_TIMEOUT`) / `PR_WORKTREE_ADD_TIMEOUT = 180s` / `BOOTSTRAP_COMMAND_TIMEOUT = 300s`.
 - **대형 레포·HDD 최적화**:
   - `cat-file -e <sha>^{commit}` 로컬 fast-path로 이미 있는 커밋은 네트워크 fetch 스킵.
   - `should_try_sha_fallback`: timeout/network/auth/lock 실패 시 중복 `<sha>` fallback fetch 금지(90초×2 낭비 차단).
   - `build_detached_worktree_add_args` / `build_fast_checkout_args`: `gc.auto=0`, `maintenance.auto=0`, `filter.lfs.smudge=`, `filter.lfs.process=`, `filter.lfs.required=false`, SSD `checkout.workers=0` (HDD 감지 시 `checkout.workers=1`), `submodule.recurse=false`를 항상 유지합니다.
 
 ### 7.2 워크트리 격리 Sparse Checkout (`git/sparse_checkout.rs`)
-- **상수**: `AUTO_SPARSE_DIR_FILE_THRESHOLD = 2_500`, `MAX_SPARSE_EXCLUDE_PATHS = 32`, `TREE_INSPECT_TIMEOUT = 120s`, `SPARSE_CONFIG_TIMEOUT = 120s`.
+- **상수**: `AUTO_SPARSE_DIR_FILE_THRESHOLD = 2_500`, `MAX_SPARSE_EXCLUDE_PATHS = 32`, `TREE_INSPECT_TIMEOUT = 180s`, `SPARSE_CONFIG_TIMEOUT = 180s`.
 - **안전 불변식**:
   1. `normalize_sparse_exclude_path`는 `..`, 선행 `-`, 제어문자, 와일드카드(`* ? [ ] ! : " '`), 200자 초과 경로를 거부합니다.
   2. `detect_large_unchanged_dirs`는 **PR diff에서 단 1개 파일이라도 변경된 1·2레벨 디렉터리(및 그 상위 폴더)는 절대 제외하지 않습니다.**
@@ -251,7 +251,7 @@
 ### 7.3 Radar `(detached)` 근본 방어 & Worktree 하드닝 (`projects.rs`, `orchestrator.rs`, `launcher.rs`, `lifecycle.rs`, `pr_worktree.rs`, `worktree.rs`, `worktree_recovery.rs`, `jobs.rs`, `recovery.rs`)
 1. **삭제 성공 시 메타 제거 & `save_ui_state` 덮어쓰기 차단**: `lifecycle.rs`는 실제 워크트리 디렉터리 삭제가 성공했을 때만 `worktree_meta`를 제거합니다(실패 시 `cleanup_stage = "delete_failed"` + 메타 유지). `projects.rs::merge_ui_state_preserving_auto_review_meta`가 프론트 2초 디바운스 `save_ui_state` 스냅샷에 누락된 백엔드 자동 리뷰 `worktree_meta`를 보존해 메타 증발 레이스를 원천 차단합니다.
 2. **생성 직후 0ms 메타+잡 발행**: `orchestrator.rs::save_worktree_meta`가 `update_worktree_meta` 직후 0-git 경량 이벤트 `jjdr:team-worktree-meta-updated`를 즉시 발행해 FE `useHerdrSync.ts`가 0ms 반영하며, 45초 `gitTimer`도 순수 RAM `getWorktreeMeta()`를 함께 동기화합니다. `launcher.rs`는 `create_worktree_for_job` 직후 메타+잡을 즉시 발행하고 FE `isSameAutoReviewJobs`가 `worktree_path` 변화를 감지합니다.
-3. **부분 생성 즉시 롤백 & `locked initializing` 해소**: `pr_worktree.rs`·`worktree.rs`(일반 `USER_WORKTREE_ADD_TIMEOUT = 120s` + `checkout.workers=0`)는 실패/타임아웃 시 `git worktree unlock` + `remove_worktree(force=true, --force --force)` + `worktree prune`으로 즉시 롤백합니다. `parse_worktree_porcelain`은 UI 목록에서 `locked initializing` + null OID(`0000...`) 임시 항목을 필터링하되 `list_worktree_paths_only`(`include_initializing=true`)는 유지해 고아 청소기가 크래시 잔존물을 제거할 수 있게 합니다.
+3. **부분 생성 즉시 롤백 & `locked initializing` 해소**: `pr_worktree.rs`·`worktree.rs`(일반 `USER_WORKTREE_ADD_TIMEOUT = 180s` + `checkout.workers=0`)는 실패/타임아웃 시 `git worktree unlock` + `remove_worktree(force=true, --force --force)` + `worktree prune`으로 즉시 롤백합니다. `parse_worktree_porcelain`은 UI 목록에서 `locked initializing` + null OID(`0000...`) 임시 항목을 필터링하되 `list_worktree_paths_only`(`include_initializing=true`)는 유지해 고아 청소기가 크래시 잔존물을 제거할 수 있게 합니다.
 4. **저널 FIFO 축출 보호 & 동적 상한**: `jobs.rs`는 `worktree_path` 또는 `cleanup_worktree_path`를 보유한 잡을 `MAX_ACKED_HISTORY(100)`/Failed(50) FIFO 축출에서 보호합니다. 디스크 워크트리 상한은 `effective_auto_review_worktree_cap(global) = (global.clamp(1, 6) + 6).clamp(10, 16)`입니다.
 5. **3분 주기 고아 청소 & 통합 표시·분리 HEAD 복구**: `orchestrator.rs`/`recovery.rs`는 `team.enabled || !jobs.is_empty()`일 때만 3분(`180s`) 주기로 `min_age_secs = 120` 이상 고아 워크트리를 정리하고, 로컬 고아 제거 시 `jjdr:team-worktree-removed`를 즉시 발행합니다. FE `resolveWorktreeDisplay`(`worktreeDisplay.ts`)가 Radar 행·Glance Stage·컨텍스트 메뉴 전체에서 자동 리뷰 `(detached)` 노이즈를 제거하고, `worktree_recovery.rs`가 리베이스 중(`rebase-merge`/`rebase-apply`) 브랜치를 복원하며 일반 Worktree의 실제 분리 HEAD에는 원클릭 브랜치 복구(`attach_worktree_branch`)를 제공합니다.
 
@@ -273,6 +273,7 @@
 - `nowMs` 60초 상대시간 틱: `ZenIncomingReviewsColumn`에서는 **백오프 재시도 대기 또는 10분 자동 확인 대기 카드에만** 전달하고 나머지 카드에는 `undefined` 전달.
 - 접힌 `Completed`, 접힌 `My Open PRs` 3순위 그룹 및 Repo 아코디언, 기본 탭에서의 `ZenOutgoingAllPrsPanel`은 내부 트리를 미마운트(0-cost)합니다.
 - `ReviewDiagnosticsLiveSummary`는 `useShallow` 원시 `watchedReposSig`만 구독해 60초 폴링 무변경 리렌더 0회를 유지합니다.
+- **Track B PR 생성 팝업 10분 자동 닫힘 (`PrReviewPromptBar.tsx`)**: `PR_REVIEW_PROMPT_AUTO_DISMISS_MS = 600_000ms` 단일 `setTimeout`(0% CPU, 후보 키 전환·언마운트 시 `clearTimeout`)으로 10분 경과 시 자동 닫힘 + `dismissPrReviewPrompt` 영속 해제를 호출해 동일 커밋 재표시를 방지합니다.
 
 ### 8.3 리뷰 상태 우선순위 · 경과 시간 · 색상 문법 계약
 - **다중 리뷰어 우선순위 통일 (`S10` · `S11`)**:

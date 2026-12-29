@@ -3,6 +3,7 @@ import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 import { pickPreferredWorktreeSession } from "./worktreeSessions";
+import { openFlowWorkspace } from "./flowWorkspace";
 
 export interface ActiveWorktreeScope {
   projectId: string;
@@ -137,12 +138,32 @@ function findBestTerminalToAttach(): string | null {
 }
 
 /**
- * Toggles the Alt+W Document (left) | Terminal (right) split workspace mode.
- * - Entering: expands Companion if needed, exits Reviews if active, ensures right
- *   terminal drawer is open, and always lands on the left workspace home picker
- *   unless a modal viewer is already actively open right now.
- * - Exiting: restores the previous board/zen view with the terminal drawer intact
- *   and closes the document targets without popping a modal overlay.
+ * Explicitly exits the Document | Terminal split workspace (whether in classic Left-Doc
+ * or Flow mode), restoring Zen Inbox if the workspace was entered from Zen.
+ */
+export function closeDocTerminalSplitMode(): void {
+  const flowStore = useFlowStore.getState();
+  const shouldReturnZen = Boolean(
+    flowStore.activeFlowWorkspace?.returnToZenInbox
+  );
+  flowStore.setActiveFlowWorkspace(null);
+  useUiStore.setState({
+    docTerminalSplitMode: false,
+    codeViewerTarget: null,
+    codeViewerDocked: false,
+    markdownViewerTarget: null,
+  });
+  if (shouldReturnZen) {
+    useUiStore.getState().returnToZenInbox();
+  }
+}
+
+/**
+ * Toggles the Alt+W classic Document (left) | Terminal (right) split workspace mode.
+ * - Closed → always opens classic Left-Doc | Right-Terminal (even on Flow worktrees).
+ * - Open in Flow mode → switches in-place to classic Left-Doc | Right-Terminal
+ *   (`browseAllFiles: true`, preserving `returnToZenInbox`).
+ * - Open in classic Left-Doc mode → closes split mode cleanly.
  */
 export function toggleDocTerminalSplitMode(
   expandIfCompanion?: () => void
@@ -151,19 +172,21 @@ export function toggleDocTerminalSplitMode(
 
   if (ui.docTerminalSplitMode) {
     const flowStore = useFlowStore.getState();
-    const shouldReturnZen = Boolean(
-      flowStore.activeFlowWorkspace?.returnToZenInbox
+    const activeWs = flowStore.activeFlowWorkspace;
+    const isShowingFlowShell = Boolean(
+      activeWs &&
+        !activeWs.browseAllFiles &&
+        flowStore.flowsByWorktree[normalizePath(activeWs.worktreePath)]
     );
-    flowStore.setActiveFlowWorkspace(null);
-    useUiStore.setState({
-      docTerminalSplitMode: false,
-      codeViewerTarget: null,
-      codeViewerDocked: false,
-      markdownViewerTarget: null,
-    });
-    if (shouldReturnZen) {
-      useUiStore.getState().returnToZenInbox();
+    if (isShowingFlowShell) {
+      flowStore.setFlowBrowseAllFiles(true);
+      useUiStore.setState({
+        markdownViewerTarget: null,
+        codeViewerTarget: null,
+      });
+      return true;
     }
+    closeDocTerminalSplitMode();
     return false;
   }
 
@@ -184,33 +207,114 @@ export function toggleDocTerminalSplitMode(
     }
   }
 
-  latest.setDocTerminalSplitMode(true);
-
-  // If the resolved active worktree is a Flow worktree, seed `activeFlowWorkspace`
-  // so FlowStepperHeader, FlowDocEditor, and live doc-sync hooks work seamlessly.
-  const scope = resolveSmartActiveWorktreeScope();
-  if (scope) {
-    const normWt = normalizePath(scope.worktreePath);
-    const flowStore = useFlowStore.getState();
-    const flow = flowStore.flowsByWorktree[normWt] ?? null;
-    if (flow) {
-      const existing = flowStore.activeFlowWorkspace;
-      if (!existing || normalizePath(existing.worktreePath) !== normWt) {
-        flowStore.setActiveFlowWorkspace({
-          worktreePath: scope.worktreePath,
-          projectId: scope.projectId,
-          projectName: scope.projectName,
-          branch: scope.branch,
-          viewingStage: flow.current_stage,
-          browseAllFiles: false,
-          editingDoc: false,
-          docVersionTick: 0,
-          returnToZenInbox: latest.viewMode === "zen",
-          openedAtMs: Date.now(),
-        });
-      }
-    }
+  const flowStore = useFlowStore.getState();
+  if (flowStore.activeFlowWorkspace !== null) {
+    flowStore.setActiveFlowWorkspace(null);
   }
+  latest.setDocTerminalSplitMode(true);
+  return true;
+}
+
+/**
+ * Returns from classic Left-Doc browsing (`browseAllFiles: true`) back to the active
+ * Flow shell, clearing any ad-hoc code/markdown viewer targets so they never cover Flow.
+ */
+export function returnToFlowFromBrowseFiles(worktreePath: string): void {
+  const flowStore = useFlowStore.getState();
+  flowStore.setFlowBrowseAllFiles(false);
+  useUiStore.setState({
+    codeViewerTarget: null,
+    markdownViewerTarget: null,
+  });
+  if (worktreePath) {
+    flowStore.bumpFlowDocVersion(worktreePath);
+  }
+}
+
+/**
+ * Toggles Flow Left-Pane | Terminal split mode (`Alt+Shift+W`).
+ * - Currently showing Flow shell → closes split mode cleanly.
+ * - Currently in classic Left-Doc on the same Flow worktree → switches in-place back to Flow.
+ * - Closed or other worktree → opens Flow workspace if the resolved worktree has an active Flow;
+ *   otherwise shows an informational toast.
+ */
+export function toggleFlowWorkspaceSplitMode(
+  expandIfCompanion?: () => void
+): boolean {
+  const ui = useUiStore.getState();
+  const flowStore = useFlowStore.getState();
+  const activeWs = flowStore.activeFlowWorkspace;
+  const activeWsNorm = activeWs ? normalizePath(activeWs.worktreePath) : "";
+  const isShowingFlowShell = Boolean(
+    ui.docTerminalSplitMode &&
+      activeWs &&
+      !activeWs.browseAllFiles &&
+      flowStore.flowsByWorktree[activeWsNorm]
+  );
+
+  if (isShowingFlowShell) {
+    closeDocTerminalSplitMode();
+    return false;
+  }
+
+  const smartScope = resolveSmartActiveWorktreeScope();
+  const scope =
+    smartScope ??
+    (activeWs && flowStore.flowsByWorktree[activeWsNorm]
+      ? {
+          projectId: activeWs.projectId,
+          projectName: activeWs.projectName,
+          worktreePath: activeWs.worktreePath,
+          branch: activeWs.branch,
+        }
+      : null);
+
+  if (!scope) {
+    ui.showToast(
+      "현재 Worktree는 Flow 모드가 아닙니다 (우클릭 또는 Ctrl+K로 Flow 전환)",
+      "info",
+      2600
+    );
+    return false;
+  }
+
+  const normWt = normalizePath(scope.worktreePath);
+  const flow = flowStore.flowsByWorktree[normWt] ?? null;
+  if (!flow) {
+    ui.showToast(
+      "현재 Worktree는 Flow 모드가 아닙니다 (우클릭 또는 Ctrl+K로 Flow 전환)",
+      "info",
+      2600
+    );
+    return false;
+  }
+
+  if (ui.companionMode) {
+    expandIfCompanion?.();
+  }
+  if (ui.viewMode === "reviews") {
+    ui.setViewMode("radar");
+  }
+
+  if (
+    ui.docTerminalSplitMode &&
+    activeWs &&
+    activeWsNorm === normWt &&
+    activeWs.browseAllFiles
+  ) {
+    returnToFlowFromBrowseFiles(activeWs.worktreePath);
+    return true;
+  }
+
+  openFlowWorkspace({
+    projectId: scope.projectId,
+    projectName: scope.projectName,
+    worktreePath: scope.worktreePath,
+    branch: scope.branch,
+    address: ui.attachedAddress,
+    stage: flow.current_stage,
+    returnToZenInbox: ui.viewMode === "zen",
+  });
   return true;
 }
 

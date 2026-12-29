@@ -9,6 +9,7 @@ import {
   flowScanWorktrees,
   flowSyncPrStatus,
 } from "../services/tauriFlowBridge";
+import { requestPreviewRefresh } from "../services/tauriBridge";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 import { selectWorktreeMatchedOpenPr } from "../utils/worktreePrBadge";
 import { selectCanonicalWorktreeAuthoredReview } from "../utils/worktreeReviewStatus";
@@ -22,6 +23,7 @@ import {
   resolvePassiveFlowReviewSignals,
 } from "../utils/flowViewState";
 import { shouldAutoNudgeMissingStageDoc } from "../utils/flowArtifactRecovery";
+import { resolveActionGateWaitingReason } from "../utils/flowBuildCompletion";
 import {
   collectPendingReviewEvents,
   computeActionGateConfirmDelayMs,
@@ -83,7 +85,6 @@ export function useFlowSync(): void {
       wtPath: string,
       projName: string,
       stage: string,
-      wtSessionAddrs: ReadonlySet<string>,
       check: {
         exists: boolean;
         non_empty: boolean;
@@ -106,11 +107,7 @@ export function useFlowSync(): void {
         latestWs &&
         normalizePath(latestWs.worktreePath) === normWt &&
         latestWs.viewingStage === stage;
-      const matchesAttachedInSplit =
-        !latestWs &&
-        uiSplitOpen &&
-        Boolean(latestUi.attachedAddress && wtSessionAddrs.has(latestUi.attachedAddress));
-      if (!matchesActiveWs && !matchesAttachedInSplit) return;
+      if (!matchesActiveWs) return;
 
       useFlowStore.getState().bumpFlowDocVersion(wtPath);
       const fname = getFlowStageDocFile(stage, check.state);
@@ -361,18 +358,12 @@ export function useFlowSync(): void {
             }
           }
 
-          const shouldCheckDoc = shouldCheckFlowStageDoc({
-            flow,
-            prevBucket,
-            curBucket,
-            hasLiveAiInWt,
-          });
-          const canMarkWaitingOnEdge = shouldMarkWaitingForAnswerOnEdge({
-            flow,
-            prevBucket,
-            curBucket,
-            hasLiveAiInWt,
-          });
+          if (stage === "pr" && flow.pr_number == null && flow.stages?.pr?.note === "creating_pr" && prevBucket === "running" && (curBucket === "ready" || curBucket === "idle")) {
+            const liveAiForPr = wtAiSessions.find((s) => s.terminal.state === "live");
+            if (liveAiForPr) void requestPreviewRefresh(liveAiForPr.address).catch(() => {});
+          }
+          const shouldCheckDoc = shouldCheckFlowStageDoc({ flow, prevBucket, curBucket, hasLiveAiInWt });
+          const canMarkWaitingOnEdge = shouldMarkWaitingForAnswerOnEdge({ flow, prevBucket, curBucket, hasLiveAiInWt });
           const currentStageDesc = shouldCheckDoc
             ? getFlowStageDescriptor(stage, flow)
             : null;
@@ -390,6 +381,9 @@ export function useFlowSync(): void {
               flow.stages?.[stage]?.started_ms ?? 0,
               Date.now()
             );
+            const attachedNow = useUiStore.getState().attachedAddress;
+            const primaryLiveAi = wtAiSessions.find((s) => s.address === attachedNow && s.terminal.state === "live") ?? wtAiSessions.find((s) => s.terminal.state === "live");
+            if (primaryLiveAi) void requestPreviewRefresh(primaryLiveAi.address).catch(() => {});
             cancelPendingDocRecheck(normWt);
             const timer = setTimeout(() => {
               pendingDocRecheckTimers.delete(normWt);
@@ -424,10 +418,18 @@ export function useFlowSync(): void {
               const liveBucketNow = computeWorktreeTopBucket(liveAiSessionsNow);
               if (liveBucketNow !== "ready" && liveBucketNow !== "idle") return;
 
+              const actionGateWaitingReason = resolveActionGateWaitingReason({
+                liveAiSessions: liveAiSessionsNow,
+                attachedAddress: useUiStore.getState().attachedAddress,
+                previews: appNow.previews,
+                terminals: appNow.terminals,
+              });
+
               checkInFlight.add(normWt);
               void flowCheckStageDoc(wtPath, stage, {
                 markWaitingIfMissing: true,
                 aiRunning: false,
+                actionGateWaitingReason,
               })
                 .then((check) => {
                   if (disposed) return;
@@ -449,7 +451,6 @@ export function useFlowSync(): void {
             const wtPath = wt.path;
             const projId = proj.id;
             const projName = proj.name;
-            const wtSessionAddrs = new Set(wtSessions.map((s) => s.address));
             void flowCheckStageDoc(wtPath, stage, {
               markWaitingIfMissing: false,
               aiRunning: false,
@@ -465,7 +466,6 @@ export function useFlowSync(): void {
                     wtPath,
                     projName,
                     stage,
-                    wtSessionAddrs,
                     check
                   );
                   return;
@@ -509,15 +509,11 @@ export function useFlowSync(): void {
                         if (disposed) return;
                         useFlowStore.getState().upsertFlow(wtPath, recheck.state);
                         if (recheck.exists && recheck.non_empty) {
-                          const liveAddrs = new Set(
-                            liveSessionsNow.map((s) => s.address)
-                          );
                           syncLeftDocViewerIfMatched(
                             normWt,
                             wtPath,
                             projName,
                             stage,
-                            liveAddrs,
                             recheck
                           );
                           return;

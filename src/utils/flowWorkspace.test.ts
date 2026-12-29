@@ -35,7 +35,10 @@ vi.mock("./quickReply", () => ({
   dispatchQuickReply: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { toggleDocTerminalSplitMode } from "./docSplitWorkspace";
+import {
+  toggleDocTerminalSplitMode,
+  toggleFlowWorkspaceSplitMode,
+} from "./docSplitWorkspace";
 import { dispatchQuickReply } from "./quickReply";
 import {
   cleanupFlowWorkspaceOnDocSplitExit,
@@ -46,6 +49,7 @@ import {
   isTrustFolderPromptVisible,
   openFlowWorkspace,
   tryAutoOpenZenFlowCard,
+  tryOpenFlowWorkspaceForWorktree,
   withFlowPaneDispatchGuard,
 } from "./flowWorkspace";
 import type { EnrichedSession } from "../types/domain";
@@ -315,7 +319,7 @@ describe("flowWorkspace terminal attach behavior", () => {
     ).toBeTruthy();
   });
 
-  it("toggleDocTerminalSplitMode auto-seeds activeFlowWorkspace when entering Alt+W on a Flow worktree", () => {
+  it("Alt+W opens classic Left-Doc on Flow worktrees while Alt+Shift+W and tryOpenFlowWorkspaceForWorktree open Flow", () => {
     useAppStore.setState({
       worktreesByProject: {
         p1: [
@@ -364,12 +368,100 @@ describe("flowWorkspace terminal attach behavior", () => {
       viewMode: "radar",
     });
 
+    // 1. Alt+W opens classic Left-Doc | Right-Terminal without hijacking into Flow
     expect(toggleDocTerminalSplitMode()).toBe(true);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    expect(useFlowStore.getState().activeFlowWorkspace).toBeNull();
+
+    // 2. Alt+Shift+W enters Flow mode on the same Flow worktree
+    expect(toggleFlowWorkspaceSplitMode()).toBe(true);
     const ws = useFlowStore.getState().activeFlowWorkspace;
     expect(ws).not.toBeNull();
     expect(ws?.worktreePath).toBe("K:\\repo-wt-test4");
     expect(ws?.viewingStage).toBe("plan");
-    expect(ws?.returnToZenInbox).toBe(false);
+    expect(ws?.browseAllFiles).toBe(false);
+
+    // 3. Alt+W while in Flow switches in-place to classic Left-Doc (`browseAllFiles: true`)
+    expect(toggleDocTerminalSplitMode()).toBe(true);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    expect(useFlowStore.getState().activeFlowWorkspace?.browseAllFiles).toBe(true);
+
+    // 4. Second Alt+W closes split mode
+    expect(toggleDocTerminalSplitMode()).toBe(false);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+
+    // 5. Double-click / Enter helper opens Flow only when worktree has a Flow
+    expect(
+      tryOpenFlowWorkspaceForWorktree({
+        projectId: "p1",
+        projectName: "jjdr",
+        worktreePath: "K:\\repo-wt-nonflow",
+        branch: "main",
+      })
+    ).toBe(false);
+    expect(
+      tryOpenFlowWorkspaceForWorktree({
+        projectId: "p1",
+        projectName: "jjdr",
+        worktreePath: "K:\\repo-wt-test4",
+        branch: "test4",
+      })
+    ).toBe(true);
+    expect(useFlowStore.getState().activeFlowWorkspace?.viewingStage).toBe("plan");
+
+    // 6. While in browseAllFiles (Alt+W from Flow A), switching selection to a non-Flow worktree B
+    // makes Alt+Shift+W follow worktree B (not stale Flow A)
+    useAppStore.setState({
+      worktreesByProject: {
+        p1: [
+          ...(useAppStore.getState().worktreesByProject.p1 ?? []),
+          {
+            path: "K:\\repo-wt-nonflow",
+            head: "def",
+            branch: "feat/nonflow",
+            is_main: false,
+            is_bare: false,
+            is_detached: false,
+            is_merged: false,
+            dirty_count: 0,
+            added_lines: 0,
+            deleted_lines: 0,
+            changed_files: [],
+            overlap_files: [],
+          },
+        ],
+      },
+    });
+    expect(toggleDocTerminalSplitMode()).toBe(true); // Flow A -> browseAllFiles
+    // 6a. Opening ad-hoc code/markdown targets in browseAllFiles and returning to Flow A clears both viewers
+    useUiStore.setState({
+      codeViewerTarget: {
+        absolutePath: "K:\\repo-wt-test4\\src\\foo.ts",
+        relativePath: "src/foo.ts",
+        projectName: "jjdr",
+        rootPath: "K:\\repo-wt-test4",
+      },
+      markdownViewerTarget: {
+        absolutePath: "K:\\repo-wt-test4\\README.md",
+        relativePath: "README.md",
+        projectName: "jjdr",
+        rootPath: "K:\\repo-wt-test4",
+      },
+    });
+    const tickBeforeReturn =
+      useFlowStore.getState().activeFlowWorkspace?.docVersionTick ?? 0;
+    expect(toggleFlowWorkspaceSplitMode()).toBe(true);
+    expect(useFlowStore.getState().activeFlowWorkspace?.browseAllFiles).toBe(false);
+    expect(useUiStore.getState().codeViewerTarget).toBeNull();
+    expect(useUiStore.getState().markdownViewerTarget).toBeNull();
+    expect(
+      useFlowStore.getState().activeFlowWorkspace?.docVersionTick ?? 0
+    ).toBeGreaterThan(tickBeforeReturn);
+
+    expect(toggleDocTerminalSplitMode()).toBe(true); // Flow A -> browseAllFiles again
+    useUiStore.setState({ selectedCardKey: "wt::p1::k:/repo-wt-nonflow" });
+    expect(toggleFlowWorkspaceSplitMode()).toBe(false);
+    expect(useFlowStore.getState().activeFlowWorkspace?.browseAllFiles).toBe(true);
   });
 
   it("never misclassifies explicit security warnings or prose as Trust Folder prompts and guards empty paths", async () => {

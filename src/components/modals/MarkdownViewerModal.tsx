@@ -24,7 +24,7 @@ import {
   sendTerminalText,
   type TextFileContent,
 } from "../../services/tauriBridge";
-import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
+import { closeDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 import { type MarkdownRenderResult } from "../../utils/markdownRenderer";
 import { renderMarkdownDocumentAsync } from "../../utils/markdownWorkerClient";
 import {
@@ -719,7 +719,7 @@ export const MarkdownViewerModal = React.memo(function MarkdownViewerModal({
             {inlineMode && !embeddedInFlow && (
               <button
                 type="button"
-                onClick={() => toggleDocTerminalSplitMode()}
+                onClick={() => closeDocTerminalSplitMode()}
                 title="좌문서|우터미널 모드 나가기 (Alt+W)"
                 className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}

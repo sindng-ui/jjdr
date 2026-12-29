@@ -41,7 +41,7 @@ import { useCodeViewerShortcuts } from "../../hooks/useCodeViewerShortcuts";
 import { useCodeViewerAnalysis } from "../../hooks/useCodeViewerAnalysis";
 import { useResizableModalWidth } from "../../hooks/useResizableModalWidth";
 import { joinFsPath } from "../../utils/workspaceSearch";
-import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
+import { closeDocTerminalSplitMode, toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 import { CodeViewerHeader } from "./codeViewer/CodeViewerHeader";
 import { CodeViewerBody, type CodeViewerBodyHandle } from "./codeViewer/CodeViewerBody";
 import { CodeTabBar } from "./codeViewer/CodeTabBar";
@@ -523,7 +523,7 @@ export const CodeViewerModal = React.memo(function CodeViewerModal({
     [triggerSymbolOrIncludeJump]
   );
 
-  const handleToggleSplitWorkspace = useCallback(() => toggleDocTerminalSplitMode(), []);
+  const handleToggleSplitWorkspace = useCallback(() => { if (inlineMode) closeDocTerminalSplitMode(); else toggleDocTerminalSplitMode(); }, [inlineMode]);
   const handleOpenQuickFile = useCallback(() => openQuickOpen("files"), [openQuickOpen]);
 
   useCodeViewerShortcuts({

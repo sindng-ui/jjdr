@@ -19,7 +19,7 @@ import {
   teardownWorktree,
 } from "../../services/tauriBridge";
 import { flowCompleteCleanup } from "../../services/tauriFlowBridge";
-import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
+import { closeDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 import {
   buildPrCompletionClipboardSummary,
   readFlowCleanupPrefs,
@@ -273,8 +273,8 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
       }
 
       if (cleanupMode === "close_flow_only") {
+        closeDocTerminalSplitMode();
         useFlowStore.getState().removeFlow(worktreePath);
-        toggleDocTerminalSplitMode();
         showToast(
           notes.length > 0
             ? `${notes.join(" · ")} · Flow 완료 종료 (Worktree 유지)`

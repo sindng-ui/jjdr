@@ -36,8 +36,8 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
 | `src/components/team/ManualPrReviewModal.tsx` | 수동 팀 리뷰 요청 Zero-Blur 모달: 프로젝트 선택 또는 **Zero-Project `"__remote__"`(전체 내 오픈 PR·로컬 프로젝트 불필요)** → `list_my_open_prs`/`myOpenPrs` 자동 목록 또는 PR 번호/URL 직접 입력 → `ReviewerPickerModal` 연결 | `ManualPrReviewModal` |
-| `src/components/team/PrReviewPromptBar.tsx` | Track B 신규 PR 검증 통과 시 하단 중앙에 뜨는 Zero-Blur 비방해 퀵 바 (`[Select Reviewers]` / `[Dismiss]`, `React.memo`) | `PrReviewPromptBar` |
-| `src/components/team/ReviewerPickerModal.tsx` | 검증된 GitHub 리뷰어 선택·검색 + 리뷰어별 3-Tier 지정 Zero-Blur 모달 (`github_id_override` 최우선, Draft PR 사전 차단, PR 작성자 제외, HTTP 422 부분 성공·교체 제거 실패 경고 안내, 현재 커밋 완료 배지, `React.memo`) | `ReviewerPickerModal` |
+| `src/components/team/PrReviewPromptBar.tsx` | Track B 신규 PR 검증 통과 시 하단 중앙에 뜨는 Zero-Blur 비방해 퀵 바 (`[Select Reviewers]` / `[Dismiss]`, 단일 10분(`600_000ms`) `setTimeout` 자동 닫힘 + `dismissPrReviewPrompt` 영속 해제, `React.memo`, + `PrReviewPromptBar.test.ts`) | `PR_REVIEW_PROMPT_AUTO_DISMISS_MS`, `getPrReviewPromptKey`, `schedulePrReviewPromptAutoDismiss`, `PrReviewPromptBar` |
+| `src/components/team/ReviewerPickerModal.tsx` | 검증된 GitHub 리뷰어 선택·검색 + 리뷰어별 개별 3-Tier 지정 + 상단 `★ 즐겨찾기` 칩(이미 요청된 리뷰어 제외) + `Ctrl+Enter` 제출 + Flow `flowRecordReviewEvent` 자동 동기화 Zero-Blur 모달 (`github_id_override` 최우선, Draft PR 사전 차단, PR 작성자 제외, HTTP 422 부분 성공·교체 제거 실패 경고 안내, 현재 커밋 완료 배지, `React.memo`) | `ReviewerPickerModal` |
 | `src/components/team/GithubPreflightResultBox.tsx` | `[Test GitHub Auth]` / `[연결 테스트]` 공용 Zero-Blur Pre-flight 자가진단 카드 (인증 상태 + **감지된 다중 `gh` 호스트 칩·원클릭 대표 Host 선택(`onSelectHost`)** + 서버 시계 오차 경고 + 3-Tier AI CLI PATH 설치 칩 + Zero-Project bare repo `origin` 누락 경고, `React.memo`) | `GithubPreflightResultBox` |
 | `src/components/team/ReviewerTierSegmentedControl.tsx` | `[고급 \| 중급 \| 하급]` 콤팩트 3단 세그먼트 버튼 (`React.memo`) | `ReviewerTierSegmentedControl` |
 | `src/components/team/SelectedReviewersTierPanel.tsx` | `ReviewerPickerModal` 분리 기본 등급 스위처(기본 `중급`) + 선택된 리뷰어별 개별 모델 등급 지정 리스트 (`React.memo`) | `SelectedReviewersTierPanel` |

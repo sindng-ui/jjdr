@@ -1,0 +1,84 @@
+JJDR 7개 개선 + 3개 추가 제안 통합 구현 검증 결과 (2026-12-29)
+================================================================
+
+1. 소스 파일 900줄 상한 점검 (48개 수정/신규 .ts/.tsx/.rs 파일)
+- 결과: ALL <= 900 lines PASS
+- 주요 근접 파일 확인:
+  * src-tauri/src/flow/machine.rs: 896 lines
+  * src-tauri/src/commands/flow.rs: 892 lines
+  * src-tauri/src/flow/prompts.rs: 881 lines
+  * src/hooks/useFlowSync.ts: 896 lines
+  * src/components/board/RadarWorktreeRow.tsx: 889 lines
+  * src/components/flow/FlowLeftPaneShell.tsx: ~855 lines
+  * src/components/flow/FlowDecisionHeroCard.tsx: ~837 lines
+
+2. APP_MAP 무결성 검증 (`npm run check:map`)
+- 결과: PASS (Mapped entries: 555 | Checked in 27ms)
+- 신규 등록 4개 파일:
+  * src-tauri/src/flow/build_summary.rs -> docs/app_map/flow.md
+  * src/components/flow/FlowBuildArtifactCard.tsx -> docs/app_map/flow.md
+  * src/utils/flowBuildCompletion.ts -> docs/app_map/flow.md
+  * src/utils/aiSubmitGuard.ts -> docs/app_map/frontend_core.md
+
+3. 성능 계약 검증 (`npm run check:perf`)
+- 결과: PASS — Test Files 6 passed (6), Tests 50 passed (50)
+- Zero-Blur, strictDirs O(1) 구독 격리, 900줄 상한, BG 애니메이션 절전 계약 ALL PASS
+
+4. Flow 회귀 게이트 (`npm run check:flow`)
+- Frontend: PASS — Test Files 12 passed (12), Tests 71 passed (71)
+  (Rust↔TS flowRegistry 1:1 계약, flowHardening 정적 계약 포함)
+- Backend (`cargo test -- flow::`): PASS — 44 passed; 0 failed
+  (flow::build_summary::tests 신규 Git 통합 테스트 포함)
+
+5. Review 회귀 게이트 (`npm run check:review`)
+- Frontend: PASS — Test Files 18 passed (18), Tests 108 passed (108)
+- Backend (team/git/review_window/team_author_helpers): PASS
+
+6. 전체 프론트엔드 단위 테스트 (`npm run test`)
+- 결과: PASS — Test Files 114 passed (114), Tests 626 passed (626) (6.10s)
+- 신규/갱신 핵심 테스트:
+  * src/utils/aiSubmitGuard.test.ts (PASS)
+  * src/utils/quickReply.test.ts (12 tests PASS)
+  * src/utils/flowBuildCompletion.test.ts (PASS)
+  * src/utils/flowSyncHelpers.test.ts (3 tests PASS)
+  * src/utils/flowWorkspace.test.ts (9 tests PASS)
+  * src/utils/docSplitWorkspace.test.ts (PASS)
+  * src/utils/xtermHelpers.test.ts (5 tests PASS)
+  * src/components/team/PrReviewPromptBar.test.ts (2 tests PASS)
+
+7. 전체 Rust 백엔드 테스트 (`cargo test --manifest-path src-tauri/Cargo.toml`)
+- 결과: PASS — 448 passed; 0 failed; 0 ignored (22.14s)
+
+8. 프로덕션 타입체크 & 번들 빌드 (`npm run build` -> `tsc && vite build`)
+- 결과: PASS — TypeScript 0 errors, Vite production build succeeded in 18.32s
+
+최종 성능·회귀 자체 점검:
+- Zero-Blur 준수 (FlowBuildArtifactCard, FlowWorkingHero, PrReviewPromptBar 등 신규 UI blur 미사용)
+- O(1) 좁은 셀렉터 + React.memo 유지 (FlowWorkingHero 0-IPC useShallow, FlowLeftPaneShell 온디맨드 buildSummary)
+- Git 리소스 안전성: flow_get_build_summary / has_worktree_code_changes 모두 run_git_with_semaphore + --no-optional-locks + bounded timeout + 100파일 캡 적용
+- 타이머 누수 0건: PrReviewPromptBar 단일 setTimeout(600_000ms) cleanup 보장, aiSubmitGuard 유계 최대 2회 체크
+
+================================================================
+9. 최종 점검(final-check 4축 정밀 감사) 발췌 10건 전량 수정 및 재검증 결과
+================================================================
+발췌 및 수정 완료 (10건):
+1. [상·Regression] src/utils/shortcutActions.ts: Ctrl+` (toggleSelectedTerminal)가 openOrLaunchCard를 통해 Flow 스플릿으로 납치되던 문제 -> openFlowIfPresent: false 전달로 격리
+2. [상·Regression] src/components/modals/DocTerminalLeftPane.tsx & src/utils/docSplitWorkspace.ts: Alt+W(browseAllFiles) 상태에서 다른 워크트리 터미널로 전환 시 이전 Flow 워크트리 A에 고착되던 문제 -> 현재 scope 우선 해석 + handleSwitchToFlow useCallback 안정화
+3. [상·Regression] src/components/flow/FlowCleanupWorkspace.tsx: close_flow_only 실행 시 removeFlow 선행 호출로 returnToZenInbox 유실 및 toggleDocTerminalSplitMode 오용 -> closeDocTerminalSplitMode() 선행 호출 후 removeFlow
+4. [상·Regression] src-tauri/src/commands/flow.rs: allow_code_edits=false 커스텀 ActionGate 단계가 Layer-2 no_changes에 영구 보류되던 문제 -> Build 또는 allow_code_edits=true 커스텀 단계로 한정
+5. [상·CPU/I/O] src-tauri/src/flow/build_summary.rs: async Tokio 실행기 위 동기 wt_path.exists() 제거(tokio::fs::try_exists 비동기화), origin/<default_branch> 전용 레포에서 commit_count=0이 되던 버그 수정(diff_base..HEAD 사용 및 HEAD 시 rev-list 스킵)
+6. [중·Memory/Edge] src/utils/aiSubmitGuard.ts & src/components/terminal/TerminalPresetBar.tsx: 연속 프롬프트 전송 시 이전 가드 취소용 주소별 유계 세대 카운터(MAX=128), 빈 입력창/플레이스홀더 하단 감지 시 상단 대화 로그 오탐 차단(하단 상태바 `? for shortcuts` 별도 스킵), 연결된 PTY 채널 프리셋 전송에도 ensureAiPromptSubmitted 연동
+7. [중·Edge] src/utils/flowBuildCompletion.ts & src/hooks/useFlowSync.ts: 박스 테두리(`│┃║`) 및 Claude/Codex/Gemini 하단 크롬(`bypass permissions`, `shift+tab`, `Auto mode`) 제거 + tail 8줄 확장, useFlowSync 에지 프리뷰 갱신도 attached AI 세션 우선 일치
+8. [중·Regression] src/components/modals/CodeViewerModal.tsx: inlineMode 헤더 나가기 버튼이 Flow 내 코드 뷰어에서 browseAllFiles로 전환되던 문제 -> inlineMode 시 closeDocTerminalSplitMode() 직행
+9. [중·Re-render/IPC] src/components/flow/FlowLeftPaneShell.tsx & src/services/tauriFlowBridge.ts: 비-build 단계 addedLines/deletedLines 구독 차단, handleReturnFromCodeViewer에서 flow 객체 의존 제거, buildSummary refetch 의존성 축소 + tauriFlowBridge inFlightBuildSummaries 인플라이트 중복 병합
+10. [하·Re-render] src/components/flow/FlowBuildArtifactCard.tsx: React.memo BuildArtifactFileRow 분리, handleToggleExpanded 안정화, 파일 수 축소 시 expanded 자동 초기화
+
+최종 재검증 결과 (ALL PASS):
+- 900줄 상한 전수 검사 (50개 소스 파일 + performanceContracts.test.ts): ALL <= 900 lines PASS
+- npm run check:map: PASS (555 entries, 25ms)
+- npm run check:perf: PASS (6 files / 50 tests)
+- npm run check:flow: PASS (FE 12 files / 71 tests + Rust flow:: 44 tests)
+- npm run check:review: PASS (FE 18 files / 108 tests + Rust review tests)
+- npm run test (전체 Vitest): PASS (114 files / 629 tests — +3 신규 회귀 테스트)
+- cargo test --manifest-path src-tauri/Cargo.toml: PASS (448 passed, 0 failed)
+- npm run build (tsc && vite build): PASS (TS 오류 0건, 18.24s)

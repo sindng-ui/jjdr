@@ -8,6 +8,7 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import { isCodexTerminalInfo } from "../../utils/xtermImeBridge";
+import { ensureAiPromptSubmitted } from "../../utils/aiSubmitGuard";
 import {
   buildTerminalPastePayload,
   isAiCliTerminal,
@@ -34,24 +35,33 @@ async function dispatchPresetToTerminal(
   if (!clean) return;
 
   const term = useAppStore.getState().terminals[address];
-  const submitDelayMs =
-    isCodexTerminalInfo(term) || clean.length > 200 ? 140 : 90;
+  const isAi = isAiCliTerminal(term);
+  const submitDelayMs = isAi
+    ? isCodexTerminalInfo(term)
+      ? 220
+      : 160
+    : 90;
 
+  const prevTurn = term?.turn ?? 0;
   if (channel !== null) {
     // Wrap AI CLI single/multiline presets consistently in bracketed paste so TUI input buffers handle bursts cleanly
     const built = buildTerminalPastePayload(clean, {
       bracketedPasteMode: false,
-      isAiCli: isAiCliTerminal(term),
+      isAiCli: isAi,
     });
     if (!built.payload) return;
     await writeTerminalInput(channel, built.payload);
     await new Promise<void>((resolve) => setTimeout(resolve, submitDelayMs));
     await writeTerminalInput(channel, "\r");
+    if (isAi) {
+      void ensureAiPromptSubmitted(address, clean, prevTurn).catch(() => {});
+    }
     return;
   }
 
-  // Fallback when stream channel is still attaching: `terminal.send` (force=true) already submits with Enter
+  // Fallback when stream channel is still attaching: send via `terminal.send` + background AI submit guard
   await sendTerminalText(address, clean, true);
+  void ensureAiPromptSubmitted(address, clean, prevTurn).catch(() => {});
 }
 
 export const TerminalPresetBar = React.memo(function TerminalPresetBar({

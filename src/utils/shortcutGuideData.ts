@@ -132,11 +132,11 @@ export const SHORTCUT_GUIDE_ITEMS: ReadonlyArray<ShortcutGuideItem> = [
   {
     id: "code-dock-companion",
     tab: "code",
-    keys: ["Alt+W", "Alt+D", "Alt+O"],
-    title: "좌문서|우터미널 모드(`Alt+W`) · 헤더↔소스 전환(`Alt+O`)",
+    keys: ["Alt+W", "Alt+Shift+W", "Alt+D", "Alt+O"],
+    title: "좌문서|우터미널(`Alt+W`) · Flow 모드(`Alt+Shift+W`) · 헤더↔소스(`Alt+O`)",
     summary:
-      "`Alt+W`: 어디서나 즉시 좌측 문서뷰어 | 우측 AI 터미널 모드로 전환하고 `Ctrl+P`로 왼쪽 문서를 자유롭게 변경! `Alt+O`: C/C++ `.h` ↔ `.cpp` 즉시 전환. `Ctrl+W` 탭 닫기, `Alt+←/→` 점프 히스토리.",
-    keywords: "dock split terminal workspace alt+w header cpp hpp tab history 도킹 나란히 좌문서 우터미널",
+      "`Alt+W`: Flow 워크트리에서도 항상 일반 좌측 문서뷰어 | 우측 AI 터미널 모드로 열거나 전환합니다(Flow 화면에서 누르면 일반 좌문서로 즉시 전환). `Alt+Shift+W`: Flow 단계·결재 화면을 토글합니다. `Alt+O`: C/C++ `.h` ↔ `.cpp` 전환.",
+    keywords: "dock split terminal workspace alt+w alt+shift+w flow header cpp hpp tab history 도킹 나란히 좌문서 우터미널 플로우",
   },
 
   // 2. Control & Views

@@ -169,6 +169,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
       subtitle: "작업이 완료되면 다음 선택지가 자동으로 열립니다.",
     },
     capabilities: {
+      supportsWaitingForAnswer: true,
       requiresLiveAiForCompletion: true,
       supportsDocCheckOnAiIdle: true,
       supportsLocalVerify: true,
@@ -366,6 +367,7 @@ function buildCustomStageDescriptor(spec: FlowCustomStageSpec): FlowStageDescrip
       subtitle: "작업이 완료되면 다음 단계 선택지가 자동으로 열립니다.",
     },
     capabilities: {
+      supportsWaitingForAnswer: true,
       requiresLiveAiForCompletion: true,
       supportsDocCheckOnAiIdle: true,
       supportsLocalVerify: true,
@@ -394,6 +396,7 @@ function buildFallbackDescriptor(stage: FlowStageId): FlowStageDescriptor {
       subtitle: "작업이 완료되면 다음 단계 선택지가 자동으로 열립니다.",
     },
     capabilities: {
+      supportsWaitingForAnswer: true,
       requiresLiveAiForCompletion: true,
       supportsDocCheckOnAiIdle: true,
       enterPromptKind: "custom_stage",

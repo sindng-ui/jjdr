@@ -1,11 +1,36 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { GitPullRequest, Users, X } from "lucide-react";
 import { useUiStore } from "../../store/useUiStore";
 import { dismissPrReviewPrompt } from "../../services/tauriBridge";
+import type { PrReviewCandidate } from "../../types/domain";
+
+export const PR_REVIEW_PROMPT_AUTO_DISMISS_MS = 10 * 60 * 1000;
+
+export function getPrReviewPromptKey(
+  candidate: Pick<PrReviewCandidate, "repo_url" | "pr_number" | "head_sha"> | null
+): string {
+  if (!candidate) return "";
+  return `${candidate.repo_url}#${candidate.pr_number}@${candidate.head_sha}`;
+}
+
+export function schedulePrReviewPromptAutoDismiss(
+  candidate: Pick<PrReviewCandidate, "repo_url" | "pr_number" | "head_sha"> | null,
+  onExpire: (
+    target: Pick<PrReviewCandidate, "repo_url" | "pr_number" | "head_sha">
+  ) => void,
+  delayMs: number = PR_REVIEW_PROMPT_AUTO_DISMISS_MS
+): () => void {
+  if (!candidate) return () => {};
+  const timer = setTimeout(() => {
+    onExpire(candidate);
+  }, delayMs);
+  return () => clearTimeout(timer);
+}
 
 /**
  * Non-intrusive Zero-Blur floating quick bar shown at bottom-center when Track B
  * verifies a freshly created PR by the current user (`createdAt <= 15m`, non-Draft).
+ * Auto-dismisses after 10 minutes via a single `setTimeout` (0% CPU).
  */
 export const PrReviewPromptBar = React.memo(function PrReviewPromptBar() {
   const candidate = useUiStore((s) => s.pendingPrReviewPrompt);
@@ -13,6 +38,24 @@ export const PrReviewPromptBar = React.memo(function PrReviewPromptBar() {
     (s) => s.setPendingPrReviewPrompt
   );
   const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
+  const candidateKey = getPrReviewPromptKey(candidate);
+
+  useEffect(() => {
+    if (!candidate) return;
+    return schedulePrReviewPromptAutoDismiss(candidate, (target) => {
+      const latest = useUiStore.getState().pendingPrReviewPrompt;
+      if (getPrReviewPromptKey(latest) === getPrReviewPromptKey(target)) {
+        useUiStore.getState().setPendingPrReviewPrompt(null);
+        void dismissPrReviewPrompt(
+          target.repo_url,
+          target.pr_number,
+          target.head_sha
+        ).catch(() => {});
+      }
+    });
+    // Re-arm timer strictly when candidate identity changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidateKey]);
 
   if (!candidate) return null;
 
@@ -91,7 +134,7 @@ export const PrReviewPromptBar = React.memo(function PrReviewPromptBar() {
         <button
           type="button"
           onClick={handleDismiss}
-          title="Dismiss for this commit"
+          title="Dismiss for this commit (10분 후 자동 닫힘)"
           className="p-1.5 rounded-xl cursor-pointer hover:opacity-80"
           style={{
             background: "var(--pill-bg)",

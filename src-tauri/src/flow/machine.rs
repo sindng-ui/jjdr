@@ -10,6 +10,7 @@ use super::prompts::FlowPromptKind;
 use super::registry::{
     next_stage_in_pipeline, preset_spec, resolve_stage_meta, sanitize_pipeline, stage_order_index,
     FlowDocRole, FlowStageKind, STAGE_NOTE_CREATING_PR, STAGE_NOTE_DRAFTING_PR,
+    STAGE_NOTE_NO_CHANGES, STAGE_NOTE_WAITING_QUESTION,
 };
 use super::review_tracker::{FlowReviewEventKind, FlowReviewTracker};
 use super::{
@@ -225,6 +226,27 @@ impl FlowState {
         allow_mark_waiting: bool,
         ai_running: bool,
     ) -> bool {
+        self.apply_stage_doc_check_with_reason(
+            stage,
+            non_empty,
+            mtime,
+            ts_ms,
+            allow_mark_waiting,
+            ai_running,
+            None,
+        )
+    }
+
+    pub fn apply_stage_doc_check_with_reason(
+        &mut self,
+        stage: FlowStageId,
+        non_empty: bool,
+        mtime: Option<u64>,
+        ts_ms: u64,
+        allow_mark_waiting: bool,
+        ai_running: bool,
+        action_gate_waiting_reason: Option<&str>,
+    ) -> bool {
         self.ensure_all_stages();
         let stage = stage.canonical();
         let mut cleared_waiting = false;
@@ -237,21 +259,55 @@ impl FlowState {
         let cur_status = self.stages.get(&stage).map(|r| r.status);
 
         // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc:
-        // - If AI is actively running, auto-revert stale AwaitingApproval back to Active.
-        // - If AI is not running, only transition Active -> AwaitingApproval on confirmed idle edges (`allow_mark_waiting`).
+        // - If AI is actively running, auto-revert stale AwaitingApproval back to Active and clear waiting notes.
+        // - If AI stopped with a question or 0 code changes (`action_gate_waiting_reason`), stay Active + waiting_for_answer.
+        // - Otherwise transition Active -> AwaitingApproval on confirmed idle edges (`allow_mark_waiting`).
         if meta.kind == FlowStageKind::ActionGate {
             if ai_running {
-                if cur_status == Some(FlowStageStatus::AwaitingApproval) {
-                    if let Some(rec) = self.stages.get_mut(&stage) {
+                let mut mutated = cleared_waiting;
+                if let Some(rec) = self.stages.get_mut(&stage) {
+                    if rec.status == FlowStageStatus::AwaitingApproval {
                         rec.status = FlowStageStatus::Active;
                         rec.completed_ms = None;
+                        mutated = true;
                     }
-                    self.updated_ms = ts_ms;
-                    return true;
+                    if matches!(
+                        rec.note.as_deref(),
+                        Some(STAGE_NOTE_WAITING_QUESTION | STAGE_NOTE_NO_CHANGES)
+                    ) {
+                        rec.note = None;
+                        mutated = true;
+                    }
                 }
-                return cleared_waiting;
+                if mutated {
+                    self.updated_ms = ts_ms;
+                }
+                return mutated;
             }
             if allow_mark_waiting && cur_status == Some(FlowStageStatus::Active) {
+                if let Some(reason) = action_gate_waiting_reason
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let mut mutated = false;
+                    if meta.allows_waiting_for_answer && !self.waiting_for_answer {
+                        self.waiting_for_answer = true;
+                        mutated = true;
+                    }
+                    if let Some(rec) = self.stages.get_mut(&stage) {
+                        if rec.note.as_deref() != Some(reason) {
+                            rec.note = Some(reason.to_string());
+                            mutated = true;
+                        }
+                    }
+                    if mutated {
+                        self.updated_ms = ts_ms;
+                    }
+                    return mutated || cleared_waiting;
+                }
+                if let Some(rec) = self.stages.get_mut(&stage) {
+                    rec.note = None;
+                }
                 self.mark_stage_awaiting_approval(stage, None, false, ts_ms);
                 return true;
             }

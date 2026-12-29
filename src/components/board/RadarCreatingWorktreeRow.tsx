@@ -28,7 +28,7 @@ function getLongCreatingHint(
     case "launching_ai":
       return "AI 세션 초기화 대기 중…";
     default:
-      return "대형 레포 체크아웃 중 (HDD/백신 스캔 시 1~2분 소요 가능)";
+      return "대형 레포 체크아웃 중 (HDD/백신 스캔 시 1~3분 소요 가능)";
   }
 }
 

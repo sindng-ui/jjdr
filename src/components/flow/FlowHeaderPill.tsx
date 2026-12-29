@@ -7,7 +7,7 @@ import { normalizePath } from "../../workers/dashboardLogic";
 import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import { resolveFlowChipSummary } from "../../utils/flowMachine";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
-import { toggleDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
+import { closeDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 
 interface FlowHeaderPillProps {
   projectId?: string | null;
@@ -93,7 +93,7 @@ export const FlowHeaderPill = React.memo(function FlowHeaderPill({
       normalizePath(activeWs.worktreePath) === normWt &&
       !activeWs.browseAllFiles
     ) {
-      toggleDocTerminalSplitMode();
+      closeDocTerminalSplitMode();
       return;
     }
     openFlowWorkspace({

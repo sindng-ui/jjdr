@@ -1,0 +1,62 @@
+=== JJDR v0.9.3-beta.2 Final Check & Release Verification Results ===
+Date: 2026-12-29
+Branch: main (base: a71ffc6 / v0.9.3-beta.1 -> target: v0.9.3-beta.2)
+
+1. Automated Verification Gates (ALL PASS)
+------------------------------------------
+- npm run check:perf    : PASS (6 test files, 50/50 tests — Zero-Blur, 900-line ceiling, strictDirs O(1), idle animations)
+- npm run check:map     : PASS (556 mapped entries, all links/paths/coverage/30KB size limits OK; docs/app_map/flow.md = 27.4 KB)
+- npm run check:flow    : PASS (FE 14 files / 86 tests + Rust flow:: 48/48 tests)
+- npm run check:review  : PASS (FE 19 files / 110 tests + Rust team/review 179/179 tests)
+- npm run test          : PASS (114 test files, 631/631 tests)
+- cargo test (full)     : PASS (452/452 unit & git integration tests, 0 failed)
+- npm run build         : PASS (tsc 0 errors + vite build 3567 modules built in 20.10s)
+
+2. 900-Line Ceiling Verification (ALL <= 900 lines)
+---------------------------------------------------
+Checked all modified and newly created .ts / .tsx / .rs files:
+- src-tauri/src/flow/machine.rs             : 896 lines (OK)
+- src-tauri/src/commands/flow.rs            : 894 lines (OK)
+- src/components/modals/CodeViewerModal.tsx : 894 lines (OK)
+- src/components/flow/FlowLeftPaneShell.tsx : 891 lines (OK)
+- src/components/board/RadarWorktreeRow.tsx : 889 lines (OK)
+- src/hooks/useFlowSync.ts                  : 889 lines (OK)
+- src-tauri/src/flow/prompts.rs             : 881 lines (OK)
+- src/components/flow/FlowDecisionHeroCard.tsx : 873 lines (OK)
+- src-tauri/src/git/worktree.rs             : 868 lines (OK)
+- src-tauri/src/team/github_api.rs          : 865 lines (OK)
+- src/components/flow/FlowPrReviewPanel.tsx : 858 lines (OK)
+- src/hooks/useFlowPaneActions.ts           : 847 lines (OK)
+- src/components/modals/MarkdownViewerModal.tsx : 835 lines (OK)
+- src/components/team/ReviewerPickerModal.tsx   : 680 lines (OK)
+- src-tauri/src/flow/build_summary.rs       : 651 lines (OK)
+- src/components/flow/FlowCodeReviewWorkspace.tsx : 377 lines (OK)
+- src/utils/flowViewState.ts                : 357 lines (OK)
+- src-tauri/src/flow/pr_detect.rs           : 343 lines (OK)
+- src/components/flow/stageViewRegistry.ts  : 339 lines (OK)
+- src/hooks/useFlowPrDetection.ts           : 233 lines (OK)
+(0 files over 900 lines)
+
+3. Summary of 12 Completed Fixes & UX Upgrades
+----------------------------------------------
+[Final Check Fixes #1-#9]
+#1 FlowWorkingHero / FlowLeftPaneShell: Replaced useShallow object allocation with primitive string selector ("d:a:del").
+#2 FlowLeftPaneShell: Reset buildSummaryLoading cleanly on !shouldLoadBuildSummary and normWt switch.
+#3 aiSubmitGuard / quickReply / TerminalPresetBar: Non-blocking fire-and-forget follow-up Enter (eliminates 930ms UI stall), plus hasExplicitlyEmptyComposer, PERMISSION_PREVIEW_RE, isTrustFolderPromptVisible guards and try/catch around sendTerminalKeys.
+#4 flow/build_summary.rs: Added -c core.quotepath=false, status --porcelain -uall, resolve_numstat_rename deduplication, is_char_boundary safety, empty default_branch -> "main" fallback, and Korean/nested/rename integration tests.
+#5 docSplitWorkspace.ts / DocTerminalLeftPane.tsx: Added returnToFlowFromBrowseFiles(worktreePath) clearing code/markdown viewer targets and bumping docVersionTick.
+#6 FlowLeftPaneShell / FlowDecisionHeroCard: Generalized build artifact card to custom ActionGate stages via isCodeEditActionGate.
+#7 package.json: Registered flowBuildCompletion.test.ts + aiSubmitGuard.test.ts in check:flow and PrReviewPromptBar.test.ts in check:review.
+#8 PrReviewPromptBar.tsx: Guarded dismissPrReviewPrompt inside matching candidateKey check.
+#9 MarkdownViewerModal.tsx: Used closeDocTerminalSplitMode() instead of toggleDocTerminalSplitMode() for inline exit button.
+
+[Additional UX Upgrades #10-#12]
+#10 Stage 4 Instant PR Auto-Detection & DETECTING PR Loading Hero:
+    - flowViewState.ts: Full 120-line scan + 1-3 line soft-wrap/ANSI/box-border URL reconstruction + /pull|pulls/.
+    - flow/pr_detect.rs + github_api.rs::fetch_open_pull_for_branch + flow_detect_branch_pr: 3-tier detection (Tier 0 poller cache -> Tier 1 single REST head= -> Tier 2 gh pr view).
+    - useFlowPrDetection.ts + stageViewRegistry.ts ("detecting"): Shows STAGE 04 DETECTING PR hero on turn completion, 2-shot auto probe (250ms, 2.5s) -> instant code_review transition + background poller sync + manual retry CTA.
+#11 Stage 5 ReviewerPickerModal Unification:
+    - Removed FlowQuickReviewerBanner.tsx.
+    - ReviewerPickerModal.tsx: Filters already_requested_reviewers from favorite quick picks, adds Ctrl+Enter submit shortcut, and auto-syncs Flow flowRecordReviewEvent("requested", ...).
+#12 Stage 5 Quiet Luxury Minimal Rebuild:
+    - Rebuilt FlowCodeReviewWorkspace.tsx & FlowPrReviewPanel.tsx into a single max-w-[480px] card with 0 nested boxes, slim single-line telemetry, 0 loud buttons during waiting_review, single Ctrl+Enter primary CTA when actionable, and a single hairline utility row preserving 100% of features.

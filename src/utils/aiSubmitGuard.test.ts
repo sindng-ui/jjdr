@@ -1,0 +1,346 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TerminalInfo } from "../types/domain";
+import { useAppStore } from "../store/useAppStore";
+
+const { sendTerminalKeysMock, requestPreviewRefreshMock } = vi.hoisted(() => ({
+  sendTerminalKeysMock: vi.fn().mockResolvedValue(undefined),
+  requestPreviewRefreshMock: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("../services/tauriBridge", () => ({
+  sendTerminalKeys: sendTerminalKeysMock,
+  requestPreviewRefresh: requestPreviewRefreshMock,
+}));
+
+import {
+  CODEX_SUBMIT_SETTLE_MS,
+  DEFAULT_AI_SUBMIT_SETTLE_MS,
+  ensureAiPromptSubmitted,
+  hasActiveAiWorkingPreview,
+  hasExplicitlyEmptyComposer,
+  isPromptLikelyStillInComposer,
+  SECOND_SUBMIT_CHECK_DELAY_MS,
+  shouldSendAiSubmitFollowup,
+} from "./aiSubmitGuard";
+
+function mkTerm(
+  agent: string,
+  overrides: Partial<TerminalInfo> = {}
+): TerminalInfo {
+  return {
+    address: `t-${agent}`,
+    name: `t-${agent}`,
+    labels: { "jjdr.agent": agent, "jjdr.worktree": "k:/repo" },
+    argv: [agent],
+    cwd: "K:\\repo",
+    state: "live",
+    created_ms: 1000,
+    screen: "",
+    cols: 120,
+    rows: 40,
+    turn: 0,
+    title: agent,
+    keep: true,
+    status: { state: "idle" },
+    ...overrides,
+  };
+}
+
+describe("aiSubmitGuard", () => {
+  beforeEach(() => {
+    sendTerminalKeysMock.mockClear();
+    requestPreviewRefreshMock.mockClear();
+    useAppStore.setState({
+      terminals: {},
+      previews: {},
+    });
+  });
+
+  it("detects live working previews across Codex, Gemini, Claude, and Agy", () => {
+    expect(hasActiveAiWorkingPreview(["Working (12s · esc to interrupt)"])).toBe(
+      true
+    );
+    expect(
+      hasActiveAiWorkingPreview(["⠋ Thinking... (esc to cancel, 2s)"])
+    ).toBe(true);
+    expect(hasActiveAiWorkingPreview(["⊶ Shell running tests"])).toBe(true);
+    expect(
+      hasActiveAiWorkingPreview([
+        "› Use skill plan - read .jjdr-flow/prompt-latest.md",
+        "? for shortcuts · 95% context left",
+      ])
+    ).toBe(false);
+  });
+
+  it("detects unsubmitted prompt still sitting in the CLI composer", () => {
+    const prompt =
+      "Use skill my-plan - read .jjdr-flow/prompt-latest.md (plan) and save final output to .jjdr-flow/01-plan.md.";
+    expect(
+      isPromptLikelyStillInComposer(
+        [
+          "› Use skill my-plan - read .jjdr-flow/prompt-latest.md (plan)",
+          "",
+          "? for shortcuts · 98% context left",
+        ],
+        prompt
+      )
+    ).toBe(true);
+    expect(
+      isPromptLikelyStillInComposer(
+        ["› Ask Codex anything", "? for shortcuts · 98% context left"],
+        prompt
+      )
+    ).toBe(false);
+    expect(
+      isPromptLikelyStillInComposer(
+        ["│ > Type your message or @path/to/file │"],
+        prompt
+      )
+    ).toBe(false);
+  });
+
+  it("blocks follow-up Enter for plain shells, running/blocked/error terminals, incremented turns, and security warnings", () => {
+    const prompt = "Read .jjdr-flow/prompt-latest.md (plan) and follow it.";
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("pwsh"),
+        previewLines: [],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("codex", { status: { state: "working" } }),
+        previewLines: [],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("gemini", { turn: 1 }),
+        previewLines: [],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("codex", {
+          status: { state: "blocked", kind: "permission", msg: "Allow edit?" },
+        }),
+        previewLines: ["Would you like to make this edit?"],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("claude"),
+        previewLines: ["Critical security warning: untrusted command flags"],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+  });
+
+  it("sends 1 conditional follow-up Enter for idle Codex/Gemini and skips 2nd when AI starts working", async () => {
+    const codex = mkTerm("codex");
+    const gemini = mkTerm("gemini");
+    useAppStore.setState({
+      terminals: { "t-codex": codex, "t-gemini": gemini },
+      previews: {},
+    });
+
+    const delays: number[] = [];
+    let callCount = 0;
+    const fakeSleep = async (ms: number) => {
+      delays.push(ms);
+      callCount += 1;
+      // After 1st follow-up enter is sent, simulate Codex transitioning to working
+      if (callCount >= 3) {
+        useAppStore.setState({
+          terminals: {
+            ...useAppStore.getState().terminals,
+            "t-codex": mkTerm("codex", { status: { state: "working" } }),
+          },
+        });
+      }
+    };
+
+    await ensureAiPromptSubmitted(
+      "t-codex",
+      "Use skill plan - read .jjdr-flow/prompt-latest.md",
+      0,
+      { sleep: fakeSleep }
+    );
+    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+    expect(sendTerminalKeysMock).toHaveBeenCalledWith("t-codex", ["enter"]);
+    expect(delays[0] + delays[1]).toBe(CODEX_SUBMIT_SETTLE_MS);
+    expect(delays[2] + delays[3]).toBe(SECOND_SUBMIT_CHECK_DELAY_MS);
+
+    // Gemini idle with composer still visible on 2nd check gets at most 2 Enters
+    sendTerminalKeysMock.mockClear();
+    const gemDelays: number[] = [];
+    useAppStore.setState({
+      previews: {
+        "t-gemini": {
+          address: "t-gemini",
+          updated_ms: 1000,
+          lines: [
+            "│ > Read .jjdr-flow/prompt-latest.md (plan) and follow it. │",
+          ],
+        },
+      },
+    });
+    await ensureAiPromptSubmitted(
+      "t-gemini",
+      "Read .jjdr-flow/prompt-latest.md (plan) and follow it.",
+      0,
+      {
+        sleep: async (ms) => {
+          gemDelays.push(ms);
+        },
+      }
+    );
+    expect(gemDelays[0] + gemDelays[1]).toBe(DEFAULT_AI_SUBMIT_SETTLE_MS);
+    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(2);
+    expect(sendTerminalKeysMock).toHaveBeenNthCalledWith(1, "t-gemini", [
+      "enter",
+    ]);
+    expect(sendTerminalKeysMock).toHaveBeenNthCalledWith(2, "t-gemini", [
+      "enter",
+    ]);
+  });
+
+  it("sends 0 follow-up Enters for Claude/Agy when already running or plain shell", async () => {
+    useAppStore.setState({
+      terminals: {
+        "t-claude": mkTerm("claude", { status: { state: "working" } }),
+        "t-agy": mkTerm("agy", { status: { state: "running" } }),
+        "t-pwsh": mkTerm("pwsh"),
+      },
+    });
+    const instantSleep = async () => {};
+    await ensureAiPromptSubmitted("t-claude", "hello", 0, {
+      sleep: instantSleep,
+    });
+    await ensureAiPromptSubmitted("t-agy", "hello", 0, { sleep: instantSleep });
+    await ensureAiPromptSubmitted("t-pwsh", "dir", 0, { sleep: instantSleep });
+    expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+  });
+
+  it("returns false when an empty composer or placeholder appears below echoed transcript history", () => {
+    expect(
+      isPromptLikelyStillInComposer(
+        [
+          "› Read .jjdr-flow/prompt-latest.md (plan) and follow it.",
+          "Done! Plan written.",
+          "╭───────────────────────────╮",
+          "│ ›                         │",
+          "╰───────────────────────────╯",
+        ],
+        "Read .jjdr-flow/prompt-latest.md (plan) and follow it."
+      )
+    ).toBe(false);
+
+    expect(
+      isPromptLikelyStillInComposer(
+        [
+          "> Use skill plan - read .jjdr-flow/prompt-latest.md",
+          "Ask Codex anything...",
+        ],
+        "Use skill plan - read .jjdr-flow/prompt-latest.md"
+      )
+    ).toBe(false);
+  });
+
+  it("cancels an earlier in-flight submit guard when a newer dispatch targets the same terminal", async () => {
+    useAppStore.setState({
+      terminals: { "t-codex": mkTerm("codex") },
+      previews: {},
+    });
+
+    const resolvers: Array<() => void> = [];
+    const deferredSleep = () =>
+      new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+      });
+
+    const first = ensureAiPromptSubmitted("t-codex", "first prompt", 0, {
+      sleep: deferredSleep,
+    });
+    // Start a second dispatch before the first finishes sleeping
+    const second = ensureAiPromptSubmitted("t-codex", "second prompt", 0, {
+      sleep: async () => {},
+    });
+    await second;
+    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+
+    // Unblock the first (now superseded) guard — it must abort with 0 extra keys
+    while (resolvers.length > 0) {
+      resolvers.shift()?.();
+    }
+    await first;
+    expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks 1st follow-up Enter when composer is already empty/placeholder, or permission/trust prompt is visible, and swallows key errors", async () => {
+    const prompt = "Read .jjdr-flow/prompt-latest.md (plan) and follow it.";
+    expect(
+      hasExplicitlyEmptyComposer([
+        "╭────────────────────────╮",
+        "│ ›                      │",
+        "╰────────────────────────╯",
+        "? for shortcuts",
+      ])
+    ).toBe(true);
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("codex"),
+        previewLines: ["› Ask Codex anything", "? for shortcuts"],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("claude"),
+        previewLines: ["Do you want to allow this command? [Y/n]"],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldSendAiSubmitFollowup({
+        term: mkTerm("codex"),
+        previewLines: ["Do you trust the contents of this directory?", "1. Yes, continue"],
+        prevTurn: 0,
+        sentText: prompt,
+        requirePreviewEvidence: false,
+      })
+    ).toBe(false);
+
+    // Swallows terminal.keys rejection gracefully when terminal closed mid-wait
+    sendTerminalKeysMock.mockRejectedValueOnce(new Error("terminal closed"));
+    useAppStore.setState({
+      terminals: { "t-codex": mkTerm("codex") },
+      previews: {},
+    });
+    await expect(
+      ensureAiPromptSubmitted("t-codex", prompt, 0, { sleep: async () => {} })
+    ).resolves.toBeUndefined();
+  });
+});

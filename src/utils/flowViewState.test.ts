@@ -214,4 +214,20 @@ describe("resolveFlowPaneMode", () => {
       )
     ).toBe("markdown_viewer");
   });
+
+  it("renders working_hero while Stage 4 PR detection probe is active", () => {
+    expect(
+      resolveFlowPaneMode(
+        makeInput({
+          viewingStage: "pr",
+          viewingStatus: "active",
+          hasDocFilename: false,
+          hasMarkdownDoc: false,
+          isAiRunning: false,
+          dispatchPending: false,
+          prDetecting: true,
+        })
+      )
+    ).toBe("working_hero");
+  });
 });

@@ -1,8 +1,10 @@
 pub mod archive;
+pub mod build_summary;
 pub mod cleanup;
 pub mod custom;
 pub mod doc_recovery;
 pub mod machine;
+pub mod pr_detect;
 pub mod prompts;
 pub mod prompts_dispatch;
 pub mod registry;
@@ -19,8 +21,10 @@ mod registry_tests;
 #[cfg(test)]
 mod regression_tests;
 
+pub use build_summary::{FlowBuildFileStat, FlowBuildSummary};
 pub use cleanup::{FlowCleanupBundleResult, FlowCleanupCompleteResult};
 pub use doc_recovery::FlowCandidateDoc;
+pub use pr_detect::FlowDetectedPr;
 pub use custom::{
     default_custom_doc_filename, is_canonical_default_pipeline, is_reserved_stage_id,
     is_valid_custom_doc_filename, is_valid_custom_stage_id, sanitize_custom_stage_id,
@@ -32,6 +36,7 @@ pub use registry::{
     preset_spec, resolve_stage_meta, sanitize_pipeline, stage_order_index, stage_spec,
     FlowDocRole, FlowPresetSpec, FlowStageKind, FlowStageSpec, ResolvedStageMeta,
     FLOW_PRESET_SPECS, FLOW_STAGE_SPECS, STAGE_NOTE_CREATING_PR, STAGE_NOTE_DRAFTING_PR,
+    STAGE_NOTE_NO_CHANGES, STAGE_NOTE_WAITING_QUESTION,
 };
 pub use review_tracker::{
     FlowReviewEvent, FlowReviewEventKind, FlowReviewTracker, MAX_FLOW_REVIEW_EVENTS,

@@ -335,6 +335,7 @@ describe("Flow Development Mode hardening & regression suite", () => {
     const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
     expect(leftShell).toContain("useFlowDispatchHandoff");
     expect(leftShell).toContain("useFlowStageDocSync");
+    expect(leftShell).toContain("useFlowPrDetection");
     expect(leftShell).toContain("resolveFlowPaneMode");
     expect(leftShell).toContain("isFlowStageInterrupted");
     expect(leftShell).toContain("FlowCodeReviewWorkspace");
@@ -343,6 +344,7 @@ describe("Flow Development Mode hardening & regression suite", () => {
     const decisionCard = readRepoFile("src/components/flow/FlowDecisionHeroCard.tsx");
     expect(decisionCard).toContain("resolveDecisionHeroCopy");
     expect(stageViewReg).toContain('flow.stages.build?.status === "awaiting_approval"');
+    expect(stageViewReg).toContain('"detecting"');
     // Stage 4 decision card must NOT mount reviewer assignment / PR review panel
     expect(decisionCard).not.toContain("FlowPrReviewPanel");
 
@@ -355,14 +357,11 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(cleanupWs).not.toContain("jjdr-run-spinner");
 
     const prPanel = readRepoFile("src/components/flow/FlowPrReviewPanel.tsx");
-    expect(prPanel).toContain("FlowQuickReviewerBanner");
+    expect(prPanel).not.toContain("FlowQuickReviewerBanner");
+    expect(prPanel).toContain("setReviewPickerTarget");
     expect(prPanel).toContain("FlowRerequestPanel");
-    const quickBanner = readRepoFile("src/components/flow/FlowQuickReviewerBanner.tsx");
-    expect(quickBanner).not.toContain("jjdr-run-spinner");
-    expect(quickBanner).not.toContain("flowAppendPrLog");
-    expect(quickBanner).toContain("candidate.is_draft");
-    expect(quickBanner).toContain("toggleQuickSelectedReviewer");
-    expect(quickBanner).toContain("writeLastFlowReviewTier");
+    const pickerModal = readRepoFile("src/components/team/ReviewerPickerModal.tsx");
+    expect(pickerModal).toContain("flowRecordReviewEvent");
     const rereqPanel = readRepoFile("src/components/flow/FlowRerequestPanel.tsx");
     expect(rereqPanel).not.toContain("jjdr-run-spinner");
     expect(rereqPanel).toContain("buildRerequestReviewerCandidates");
@@ -392,6 +391,18 @@ describe("Flow Development Mode hardening & regression suite", () => {
     ).toEqual({
       prNumber: 789,
       prUrl: "https://github.com/org/repo/pull/789",
+    });
+
+    // Soft-wrapped URL across box-bordered terminal lines + >25 lines above tail
+    expect(
+      extractPrUrlFromPreviewLines([
+        "│ https://github.sec.samsung.net/team-org/very-long-repo-name/ │",
+        "│ pull/4096                                                     │",
+        ...Array.from({ length: 32 }, (_, i) => `summary line ${i}`),
+      ])
+    ).toEqual({
+      prNumber: 4096,
+      prUrl: "https://github.sec.samsung.net/team-org/very-long-repo-name/pull/4096",
     });
 
     expect(

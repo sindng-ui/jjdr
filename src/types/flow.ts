@@ -62,10 +62,49 @@ export type FlowDocRole =
   | "summary"
   | "none";
 
-export type FlowStageNote = "creating_pr" | "drafting_pr";
+export type FlowStageNote =
+  | "creating_pr"
+  | "drafting_pr"
+  | "waiting_question"
+  | "no_changes";
 
 export const FLOW_STAGE_NOTE_CREATING_PR: FlowStageNote = "creating_pr";
 export const FLOW_STAGE_NOTE_DRAFTING_PR: FlowStageNote = "drafting_pr";
+export const FLOW_STAGE_NOTE_WAITING_QUESTION: FlowStageNote = "waiting_question";
+export const FLOW_STAGE_NOTE_NO_CHANGES: FlowStageNote = "no_changes";
+
+export type FlowBuildFileStatus =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "untracked";
+
+export interface FlowBuildFileStat {
+  path: string;
+  status: FlowBuildFileStatus;
+  added_lines: number;
+  deleted_lines: number;
+  is_binary: boolean;
+  untracked: boolean;
+}
+
+export interface FlowBuildSummary {
+  base_branch: string;
+  commit_count: number;
+  dirty_count: number;
+  total_files: number;
+  total_added: number;
+  total_deleted: number;
+  truncated: boolean;
+  files: FlowBuildFileStat[];
+}
+
+export interface FlowDetectedPr {
+  pr_number: number;
+  pr_url: string;
+  is_draft: boolean;
+}
 
 export interface FlowStageDocInspection {
   needsFix: boolean;

@@ -185,7 +185,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
           <button
             type="button"
             onClick={onBrowseFiles}
-            title="일반 좌문서 파일 탐색기로 전환"
+            title="일반 좌문서 파일 탐색기로 전환 (Alt+W)"
             className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
           >
@@ -197,14 +197,14 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
             onClick={onExitSplit}
             title={
               returnToZenInbox
-                ? "Zen Inbox로 돌아가기 (Esc / Alt+W)"
-                : "좌문서|우터미널 모드 나가기 (Alt+W / Esc)"
+                ? "Zen Inbox로 돌아가기 (Esc / Alt+Shift+W)"
+                : "Flow 분할 모드 나가기 (Esc / Alt+Shift+W)"
             }
             className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
           >
             <LogOut className="w-3 h-3" />
-            <span>{returnToZenInbox ? "Inbox" : "Alt+W"}</span>
+            <span>{returnToZenInbox ? "Inbox" : "Esc"}</span>
           </button>
         </div>
       </div>

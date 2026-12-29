@@ -67,7 +67,7 @@ describe("isShiftEnterInput", () => {
 });
 
 describe("isReservedGlobalShortcut", () => {
-  it("reserves Alt+W across key phases so it never leaks into xterm", () => {
+  it("reserves Alt+W and Alt+Shift+W across key phases so they never leak into xterm", () => {
     const ev = {
       type: "keydown",
       key: "w",
@@ -81,5 +81,10 @@ describe("isReservedGlobalShortcut", () => {
     expect(isReservedGlobalShortcut({ ...ev, type: "keyup" } as KeyboardEvent)).toBe(
       true
     );
+    const shiftEv = { ...ev, key: "W", shiftKey: true } as KeyboardEvent;
+    expect(isReservedGlobalShortcut(shiftEv)).toBe(true);
+    expect(
+      isReservedGlobalShortcut({ ...shiftEv, type: "keyup" } as KeyboardEvent)
+    ).toBe(true);
   });
 });

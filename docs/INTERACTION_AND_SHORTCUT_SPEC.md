@@ -121,10 +121,13 @@
 
 ---
 
-## Development Flow (`Alt+W` 좌문서 결재) 단축키 및 `Esc` 우선순위 (`S10-2`, `S10-4`)
+## Development Flow (`Alt+W` 일반 좌문서 vs `Alt+Shift+W` Flow 스플릿) 단축키 및 `Esc` 우선순위 (`S7-12`, `S10-2`, `S10-3`, `S10-4`)
 
+- **`Alt+W`** (전역 · XTerm 포함): Flow 워크트리에서도 항상 일반 **좌문서 | 우터미널** 워크스페이스를 열며, Flow 화면이 열려 있을 때 누르면 일반 좌문서 파일 탐색기(`browseAllFiles: true`)로 즉시 인플레이스 전환(이미 일반 좌문서면 분할 종료).
+- **`Alt+Shift+W`** (전역 · XTerm 포함): 현재 활성 Flow 워크트리의 **Flow 단계·결재 화면**을 즉시 열거나 닫는 전용 토글(일반 좌문서 화면에서 누르면 Flow 화면으로 즉시 복귀, 비-Flow 워크트리면 안내 토스트).
+- **Radar Flow 카드 진입**: 단일 클릭은 Glance 선택 유지, 행 어디서나 **더블클릭** 또는 키보드 **`Enter`**(및 `FlowStageChip` 1클릭)로 Flow 모드 진입(Zen 모드는 기존 1클릭/자동 오픈 유지).
 - **`Ctrl+Enter`** (Flow 좌문서 결재 바 활성, 입력창/XTerm 외부): 현재 단계 주 결재 액션 실행 (`승인 → 구현 시작` 등, 도장 SFX 연동).
 - **`Ctrl+S`** (`FlowDocEditor` 인라인 편집 중): 현재 Flow 마크다운 문서 즉시 저장.
 - **`Esc` 캐스케이드 확장**:
   1. `FlowArchiveModal` / `FlowPromoteModal` 열림 시 즉시 닫기.
-  2. `Alt+W` Flow 스플릿 활성 중: ① 인라인 편집기(`FlowDocEditor`) / 수정 요청 입력창 닫기 → ② 코드 참조(`CodeViewerModal`)에서 Flow 단계 문서로 복귀 → ③ `MarkdownViewerModal` 찾기/Mermaid 확대 닫기 → ④ `Alt+W` Flow 스플릿 종료.
+  2. Flow 스플릿 활성 중: ① 인라인 편집기(`FlowDocEditor`) / 수정 요청 입력창 닫기 → ② 코드 참조(`CodeViewerModal`, Build 산출물 클릭 열기 포함)에서 Flow 화면/문서로 복귀 → ③ `MarkdownViewerModal` 찾기/Mermaid 확대 닫기 → ④ Flow 스플릿 종료.

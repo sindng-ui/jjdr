@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
   MessageSquareCode,
-  MessageSquarePlus,
+  Plus,
   RefreshCw,
-  Settings2,
-  Sparkles,
   Users,
   Zap,
 } from "lucide-react";
@@ -26,9 +27,15 @@ import type {
   ReviewAssignmentView,
   ReviewModelTier,
 } from "../../types/domain";
-import type { FlowState } from "../../types/flow";
+import type {
+  FlowReviewEvent,
+  FlowReviewEventKind,
+  FlowState,
+} from "../../types/flow";
+import { formatElapsed } from "../../utils/format";
 import { findActionableCommentReviewers } from "../../utils/prWorktreeActions";
 import type { CodeReviewLoopPhase } from "../../utils/flowCodeReviewLoop";
+import { getFlowStageDescriptor } from "../../utils/flowRegistry";
 import {
   formatReviewRequestOutcomeToast,
   recordRecentReviewers,
@@ -40,7 +47,6 @@ import {
   selectWorktreeAuthoredReview,
   type WorktreeReviewTone,
 } from "../../utils/worktreeReviewStatus";
-import { FlowQuickReviewerBanner } from "./FlowQuickReviewerBanner";
 import { FlowRerequestPanel } from "./FlowRerequestPanel";
 
 const EMPTY_ASSIGNMENTS: ReviewAssignmentView[] = [];
@@ -53,6 +59,15 @@ interface FlowPrReviewPanelProps {
   busy: boolean;
   loopPhase: CodeReviewLoopPhase;
   awaitingPushAfterFix: boolean;
+  isViewingCurrentStage: boolean;
+  isApprovedPhase: boolean;
+  primaryAdvanceLabel?: string;
+  eventsDesc: readonly FlowReviewEvent[];
+  hasPrLogDoc: boolean;
+  nowMs: number;
+  onAdvanceToCleanup: () => void;
+  onReturnToCurrentStage: () => void;
+  onOpenPrLog: () => void;
   onDispatchCodeReviewFix: (opts: {
     reviewers: string[];
     feedback?: string;
@@ -73,11 +88,19 @@ const STATUS_BADGE_META: Record<
   dismissed: { label: "취소", tone: "warn" },
 };
 
+const EVENT_TONE: Record<FlowReviewEventKind, { fg: string; label: string }> = {
+  requested: { fg: "var(--run-fg)", label: "요청" },
+  feedback_received: { fg: "var(--action-fg)", label: "피드백" },
+  fix_dispatched: { fg: "var(--accent)", label: "수정" },
+  approved: { fg: "var(--ready-fg)", label: "승인" },
+  merged: { fg: "var(--ready-fg)", label: "머지" },
+};
+
 /**
- * Iterative PR Review Loop action card inside Stage 5 (`code_review`).
- * - Always displays the configured '지적사항 수정 스킬' badge with 1-click config shortcut.
- * - Promotes the active loop step (`needs_fix` -> AI Fix, `ready_rerequest` -> Re-request) to primary CTA.
- * - Dispatches fixes via formal `FlowPromptKind::CodeReviewFix` (`.jjdr-flow/prompt-latest.md` + ASCII `#revN`).
+ * Unboxed Quiet-Luxury PR Review control layer rendered inside `FlowCodeReviewWorkspace`.
+ * - Uses verified `ReviewerPickerModal` as the single reviewer-assignment path (per-reviewer tiers + ★ favorites).
+ * - Surfaces at most ONE primary CTA when user action is needed, and ZERO loud buttons during `waiting_review`.
+ * - Keeps all secondary actions (`AI 수정`, `재리뷰`, collapsible `이력`, `정리 단계로 →`) on one quiet hairline row.
  * Zero-Blur, O(1) `selectWorktreeAuthoredReview`, `React.memo`.
  */
 export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
@@ -88,6 +111,15 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
   busy,
   loopPhase,
   awaitingPushAfterFix,
+  isViewingCurrentStage,
+  isApprovedPhase,
+  primaryAdvanceLabel,
+  eventsDesc,
+  hasPrLogDoc,
+  nowMs,
+  onAdvanceToCleanup,
+  onReturnToCurrentStage,
+  onOpenPrLog,
   onDispatchCodeReviewFix,
   onOpenPipelineConfig,
   onRegisterPrimaryTrigger,
@@ -117,7 +149,7 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
   const extraNoteRef = useRef("");
   extraNoteRef.current = extraNote;
   const [pickerBusy, setPickerBusy] = useState(false);
-  const [quickBusy, setQuickBusy] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [forceOffer, setForceOffer] = useState<{
     ids: string[];
     tier: ReviewModelTier;
@@ -164,7 +196,7 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
     setRereqOpen(false);
     setNoteOpen(false);
     setExtraNote("");
-    setQuickBusy(false);
+    setHistoryExpanded(false);
   }, [worktreePath, prNumber]);
 
   useEffect(() => {
@@ -173,10 +205,6 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
       setForceOffer(null);
     }
   }, [assignments.length]);
-
-  const handleQuickBusyChange = useCallback((nextBusy: boolean) => {
-    if (mountedRef.current) setQuickBusy(nextBusy);
-  }, []);
 
   const handleCloseRereq = useCallback(() => {
     setRereqOpen(false);
@@ -227,9 +255,7 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
         feedback: noteToSend || undefined,
         prNumber,
       });
-      if (!dispatched) {
-        return;
-      }
+      if (!dispatched) return;
       if (mountedRef.current && noteToSend) {
         setExtraNote("");
         setNoteOpen(false);
@@ -433,82 +459,22 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
     handleOpenReviewerPicker,
   ]);
 
-  if (!authoredReview && !(prNumber && prUrl)) {
-    return null;
-  }
-
-  const canPickReviewers = Boolean(prNumber && prUrl && teamEnabled && trackOutgoing);
-  const isFixPrimary = loopPhase === "needs_fix";
-  const isRereqPrimary = loopPhase === "ready_rerequest";
-  const anyBusy = busy || applyBusy || rereqBusy || pickerBusy || quickBusy;
+  const canPickReviewers = Boolean(
+    prNumber && prUrl && teamEnabled && trackOutgoing
+  );
+  const isFixPrimary = isViewingCurrentStage && loopPhase === "needs_fix";
+  const isRereqPrimary =
+    isViewingCurrentStage && loopPhase === "ready_rerequest";
+  const isPickPrimary =
+    isViewingCurrentStage &&
+    loopPhase === "request_review" &&
+    canPickReviewers &&
+    assignments.length === 0;
+  const anyBusy = busy || applyBusy || rereqBusy || pickerBusy;
 
   return (
-    <div
-      className="rounded-2xl p-3.5 flex flex-col gap-3"
-      style={{
-        background: "var(--input-bg)",
-        border: "1px solid var(--divider)",
-      }}
-    >
-      {/* Header + Active Fix Skill Pill */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="inline-flex items-center gap-1.5 min-w-0">
-          <Sparkles className="w-3 h-3 shrink-0" style={{ color: "var(--accent)" }} />
-          <span
-            className="text-[11px] font-semibold truncate"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            지적사항 수정 스킬:
-          </span>
-          {fixSkill ? (
-            <span
-              className="px-2 py-0.5 rounded-full font-mono-code text-[10.5px] font-bold truncate"
-              style={{
-                background: "var(--accent-soft)",
-                border: "1px solid var(--accent-border)",
-                color: "var(--accent)",
-              }}
-              title={`지적사항 AI 수정 실행 시 '${fixSkill}' 스킬이 동작합니다`}
-            >
-              {fixSkill}
-            </span>
-          ) : (
-            <span
-              className="text-[10.5px] font-medium"
-              style={{ color: "var(--text-muted)" }}
-            >
-              기본 프롬프트
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={onOpenPipelineConfig}
-            className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold cursor-pointer hover:underline shrink-0"
-            style={{ color: "var(--accent)" }}
-            title="코드 리뷰 단계에서 실행할 지적사항 수정 스킬 설정"
-          >
-            <Settings2 className="w-2.5 h-2.5 shrink-0" />
-            <span>{fixSkill ? "변경" : "스킬 등록"}</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {canPickReviewers && assignments.length > 0 && (
-            <button
-              type="button"
-              disabled={anyBusy}
-              onClick={() => void handleOpenReviewerPicker()}
-              className="inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer hover:underline disabled:opacity-40"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Users className="w-3 h-3 shrink-0" />
-              <span>{pickerBusy ? "조회…" : "+ 리뷰어"}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Reviewer Assignment Status Chips */}
+    <div className="flex flex-col gap-4">
+      {/* Clean Single-Line Reviewer Chips + Compact Add Button */}
       {assignments.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap">
           {assignments.map((a) => {
@@ -525,10 +491,10 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
                 key={a.reviewer_id}
                 title={
                   tierLabel
-                    ? `@${a.reviewer_id} · ${meta.label} (요청 등급: ${tierLabel})`
+                    ? `@${a.reviewer_id} · ${meta.label} (${tierLabel})`
                     : `@${a.reviewer_id} · ${meta.label}`
                 }
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
                 style={{
                   background: palette.bg,
                   border: `1px solid ${palette.border}`,
@@ -536,89 +502,126 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
                 }}
               >
                 <span>@{a.reviewer_id}</span>
-                <span className="opacity-80">· {meta.label}</span>
+                <span className="opacity-75">· {meta.label}</span>
               </span>
             );
           })}
+          {canPickReviewers && (
+            <button
+              type="button"
+              disabled={anyBusy}
+              onClick={() => void handleOpenReviewerPicker()}
+              title="리뷰어 추가 지정"
+              aria-label="리뷰어 추가 지정"
+              className="inline-flex items-center justify-center w-6 h-6 rounded-full cursor-pointer transition-opacity hover:opacity-85 disabled:opacity-40"
+              style={{
+                background: "var(--input-bg)",
+                border: "1px solid var(--divider)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          )}
         </div>
       )}
 
-      {/* Awaiting Push Nudge after AI Fix Dispatched */}
-      {isFixPrimary && awaitingPushAfterFix && (
-        <div
-          className="px-2.5 py-1.5 rounded-xl text-[11px] font-medium"
-          style={{
-            background: "var(--accent-soft)",
-            border: "1px solid var(--accent-border)",
-            color: "var(--accent)",
-          }}
+      {/* Single Focus Primary CTA (0 loud buttons while waiting for reviews!) */}
+      {!isViewingCurrentStage ? (
+        <button
+          type="button"
+          onClick={onReturnToCurrentStage}
+          className="jjdr-primary-btn w-full px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer"
         >
-          방금 AI 수정 지시를 전달했습니다 · 커밋·푸시가 끝나면 ③ 재리뷰를 요청하세요.
-        </div>
-      )}
-
-      {/* Step 1: Quick Reviewer Suggestion Banner when 0 reviewers assigned */}
-      {canPickReviewers && assignments.length === 0 && prNumber && prUrl && (
-        <FlowQuickReviewerBanner
-          projectId={projectId}
-          worktreePath={worktreePath}
-          prNumber={prNumber}
-          prUrl={prUrl}
-          busy={anyBusy}
-          onBusyChange={handleQuickBusyChange}
-        />
-      )}
-
-      {/* Step 3: Inline Re-request Panel */}
-      {authoredReview && assignments.length > 0 && rereqOpen && (
-        <FlowRerequestPanel
-          repoUrl={authoredReview.request.repo_url}
-          prNumber={authoredReview.request.pr_number}
-          assignments={assignments}
-          actionableIds={actionableIds}
-          busy={busy || pickerBusy || applyBusy}
-          submitting={rereqBusy}
-          onSubmit={handleRerequestSubmit}
-          onCancel={handleCloseRereq}
-        />
-      )}
-
-      {/* Promoted Primary Action for Step 2 (needs_fix) or Step 3 (ready_rerequest) */}
-      {isFixPrimary && prNumber && prUrl && (
+          <span className="text-[13px] font-extrabold">
+            현재 단계({getFlowStageDescriptor(flow.current_stage, flow).label})로 돌아가기
+          </span>
+          <ArrowRight className="w-4 h-4 shrink-0" />
+        </button>
+      ) : isPickPrimary ? (
+        <button
+          type="button"
+          disabled={anyBusy}
+          onClick={() => void handleOpenReviewerPicker()}
+          className="jjdr-primary-btn w-full px-4 py-3.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-40"
+        >
+          <span className="text-[13.5px] font-extrabold inline-flex items-center gap-2 min-w-0">
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {pickerBusy ? "리뷰어 조회 중…" : "리뷰어 지정하기"}
+            </span>
+          </span>
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-code font-semibold bg-black/20">
+              Ctrl+Enter
+            </span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+          </div>
+        </button>
+      ) : isFixPrimary && prNumber && prUrl ? (
         <div className="flex flex-col gap-2">
           <button
             type="button"
             disabled={anyBusy}
             onClick={() => void handleApplyComments()}
-            className="jjdr-primary-btn w-full px-4 py-3 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-40"
+            className="jjdr-primary-btn w-full px-4 py-3.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-40"
           >
-            <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[13px] font-extrabold inline-flex items-center gap-1.5">
-                <MessageSquareCode className="w-4 h-4 shrink-0" />
-                <span className="truncate">
-                  {applyBusy
-                    ? "수정 지시 전달 중…"
-                    : fixSkill
-                    ? `지적사항 AI 수정 시작 (${fixSkill})`
-                    : "지적사항 AI 수정 시작"}
-                </span>
+            <span className="text-[13.5px] font-extrabold inline-flex items-center gap-2 min-w-0">
+              <MessageSquareCode className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                {applyBusy
+                  ? "수정 지시 전달 중…"
+                  : fixSkill
+                  ? `지적사항 AI 수정 시작 (${fixSkill})`
+                  : "지적사항 AI 수정 시작"}
               </span>
-              <span className="text-[10.5px] opacity-85 truncate">
-                {actionableIds.length > 0
-                  ? `${actionableIds.map((id) => `@${id}`).join(", ")} 코멘트를 반영·푸시합니다`
-                  : "PR 리뷰 코멘트를 확인하고 코드를 수정·푸시합니다"}
-              </span>
-            </div>
+            </span>
             <div className="inline-flex items-center gap-1.5 shrink-0">
-              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-code font-semibold bg-black/20">
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-code font-semibold bg-black/20">
                 Ctrl+Enter
               </span>
-              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </div>
           </button>
 
-          {/* Optional Collapsed 1-line Extra Note for Iterative Fixes */}
-          {noteOpen ? (
+          {awaitingPushAfterFix && (
+            <p className="text-[11px] font-medium" style={{ color: "var(--accent)" }}>
+              수정 지시를 전달했습니다 · 푸시 후 재리뷰를 요청하세요.
+            </p>
+          )}
+
+          {/* Quiet 1-line Fix Skill + Optional Note Meta (only shown during needs_fix) */}
+          <div
+            className="flex items-center gap-2 flex-wrap text-[11px]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <span>
+              스킬:{" "}
+              <strong style={{ color: "var(--text-secondary)" }}>
+                {fixSkill || "기본"}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={onOpenPipelineConfig}
+              className="cursor-pointer hover:underline font-medium"
+              style={{ color: "var(--accent)" }}
+            >
+              변경
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              disabled={anyBusy}
+              onClick={() => setNoteOpen((v) => !v)}
+              className="cursor-pointer hover:underline font-medium disabled:opacity-40"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {noteOpen ? "메모 닫기" : "+ 메모"}
+            </button>
+          </div>
+
+          {noteOpen && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -646,132 +649,63 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
                     setNoteOpen(false);
                   }
                 }}
-                placeholder="추가 지시 메모 (예: 2번 코멘트는 유지하고 나머지만 수정)…"
+                placeholder="추가 지시 메모 (예: 2번 코멘트는 유지)…"
                 className="jjdr-input flex-1 min-w-0 px-3 py-1.5 rounded-full text-[11px]"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  setNoteOpen(false);
-                  setExtraNote("");
-                }}
-                className="text-[10.5px] font-semibold px-2 py-1 cursor-pointer shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              >
-                닫기
-              </button>
             </form>
-          ) : (
-            <button
-              type="button"
-              disabled={anyBusy}
-              onClick={() => setNoteOpen(true)}
-              className="inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer hover:underline self-start disabled:opacity-40"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <MessageSquarePlus className="w-3 h-3 shrink-0" />
-              <span>추가 메모 남기고 수정하기 (선택)</span>
-            </button>
           )}
         </div>
-      )}
-
-      {isRereqPrimary && authoredReview && assignments.length > 0 && !rereqOpen && (
+      ) : isRereqPrimary && authoredReview && assignments.length > 0 && !rereqOpen ? (
         <button
           type="button"
           disabled={anyBusy}
           onClick={() => setRereqOpen(true)}
-          className="jjdr-primary-btn w-full px-4 py-3 rounded-xl flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-40"
+          className="jjdr-primary-btn w-full px-4 py-3.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-40"
         >
-          <div className="flex flex-col gap-0.5 min-w-0">
-            <span className="text-[13px] font-extrabold inline-flex items-center gap-1.5">
-              <RefreshCw className="w-4 h-4 shrink-0" />
-              <span>{rereqBusy ? "재리뷰 요청 중…" : "재리뷰 요청하기 (Re-req)"}</span>
-            </span>
-            <span className="text-[10.5px] opacity-85 truncate">
-              푸시된 수정 커밋으로 다음 리뷰 라운드를 시작합니다
-            </span>
-          </div>
+          <span className="text-[13.5px] font-extrabold inline-flex items-center gap-2">
+            <RefreshCw className="w-4 h-4 shrink-0" />
+            <span>{rereqBusy ? "재리뷰 요청 중…" : "재리뷰 요청하기"}</span>
+          </span>
           <div className="inline-flex items-center gap-1.5 shrink-0">
-            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-code font-semibold bg-black/20">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-code font-semibold bg-black/20">
               Ctrl+Enter
             </span>
-            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            <ArrowRight className="w-4 h-4 shrink-0" />
           </div>
         </button>
+      ) : isApprovedPhase ? (
+        <button
+          type="button"
+          disabled={anyBusy}
+          onClick={onAdvanceToCleanup}
+          className="jjdr-primary-btn w-full px-4 py-3.5 rounded-2xl flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-40"
+        >
+          <span className="text-[13.5px] font-extrabold inline-flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{busy ? "이동 중…" : primaryAdvanceLabel || "정리 단계로 이동"}</span>
+          </span>
+          <div className="inline-flex items-center gap-1.5 shrink-0">
+            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-code font-semibold bg-black/20">
+              Ctrl+Enter
+            </span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+          </div>
+        </button>
+      ) : null}
+
+      {/* Inline Re-request Selector (0-DOM until clicked) */}
+      {authoredReview && assignments.length > 0 && rereqOpen && (
+        <FlowRerequestPanel
+          repoUrl={authoredReview.request.repo_url}
+          prNumber={authoredReview.request.pr_number}
+          assignments={assignments}
+          actionableIds={actionableIds}
+          busy={busy || pickerBusy || applyBusy}
+          submitting={rereqBusy}
+          onSubmit={handleRerequestSubmit}
+          onCancel={handleCloseRereq}
+        />
       )}
-
-      {/* Secondary / Companion Loop Action Row */}
-      <div className="flex items-center gap-2 flex-wrap">
-        {canPickReviewers && assignments.length === 0 && (
-          <button
-            type="button"
-            disabled={anyBusy}
-            onClick={() => void handleOpenReviewerPicker()}
-            className="jjdr-pill flex-1 min-w-[140px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
-            style={{
-              background: "var(--accent-soft)",
-              borderColor: "var(--accent-border)",
-              color: "var(--accent)",
-            }}
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {pickerBusy ? "조회 중…" : "리뷰어 지정"}
-            </span>
-          </button>
-        )}
-
-        {!isFixPrimary && prNumber && prUrl && (
-          <button
-            type="button"
-            disabled={anyBusy}
-            onClick={() => void handleApplyComments()}
-            className="jjdr-pill flex-1 min-w-[155px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
-            style={{ color: "var(--text-primary)" }}
-          >
-            <MessageSquareCode
-              className="w-3.5 h-3.5 shrink-0"
-              style={{ color: "var(--accent)" }}
-            />
-            <span className="truncate">
-              {applyBusy
-                ? "전달 중…"
-                : fixSkill
-                ? `지적사항 AI 수정 (${fixSkill})`
-                : "지적사항 AI 수정"}
-            </span>
-          </button>
-        )}
-
-        {authoredReview && assignments.length > 0 && (!isRereqPrimary || rereqOpen) && (
-          <button
-            type="button"
-            disabled={anyBusy}
-            onClick={() => setRereqOpen((v) => !v)}
-            aria-expanded={rereqOpen}
-            className="jjdr-pill flex-1 min-w-[140px] px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 text-[11.5px] font-bold cursor-pointer disabled:opacity-40"
-            style={
-              rereqOpen
-                ? {
-                    background: "var(--accent-soft)",
-                    borderColor: "var(--accent-border)",
-                    color: "var(--accent)",
-                  }
-                : { color: "var(--ready-fg)" }
-            }
-          >
-            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">
-              {rereqBusy
-                ? "요청 중…"
-                : rereqOpen
-                ? "재리뷰 선택 닫기"
-                : "재리뷰 요청 (Re-req)"}
-            </span>
-          </button>
-        )}
-      </div>
 
       {forceOffer && forceOffer.ids.length > 0 && (
         <button
@@ -793,6 +727,131 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
             {REVIEW_MODEL_TIER_META[forceOffer.tier].label})
           </span>
         </button>
+      )}
+
+      {/* Single Quiet Hairline Utility Row */}
+      <div
+        className="pt-3.5 flex items-center justify-between gap-2 flex-wrap text-[11.5px]"
+        style={{ borderTop: "1px solid var(--divider)" }}
+      >
+        <div
+          className="flex items-center gap-2.5 flex-wrap"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {!isFixPrimary && prNumber && prUrl && (
+            <button
+              type="button"
+              disabled={anyBusy}
+              onClick={() => void handleApplyComments()}
+              title={
+                fixSkill
+                  ? `지적사항 AI 수정 실행 (스킬: ${fixSkill})`
+                  : "PR 리뷰 코멘트를 확인하고 AI 수정 실행"
+              }
+              className="font-medium cursor-pointer hover:underline disabled:opacity-40"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {applyBusy ? "전달 중…" : "AI 수정"}
+            </button>
+          )}
+          {authoredReview &&
+            assignments.length > 0 &&
+            (!isRereqPrimary || rereqOpen) && (
+              <button
+                type="button"
+                disabled={anyBusy}
+                onClick={() => setRereqOpen((v) => !v)}
+                aria-expanded={rereqOpen}
+                className="font-medium cursor-pointer hover:underline disabled:opacity-40"
+                style={{ color: rereqOpen ? "var(--accent)" : "var(--text-secondary)" }}
+              >
+                {rereqBusy ? "요청 중…" : rereqOpen ? "재리뷰 닫기" : "재리뷰"}
+              </button>
+            )}
+          {eventsDesc.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setHistoryExpanded((v) => !v)}
+              className="inline-flex items-center gap-0.5 font-medium cursor-pointer hover:underline"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <span>이력 {eventsDesc.length}</span>
+              {historyExpanded ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
+          )}
+          {hasPrLogDoc && (
+            <button
+              type="button"
+              onClick={onOpenPrLog}
+              className="font-mono-code text-[10.5px] cursor-pointer hover:underline"
+              style={{ color: "var(--text-muted)" }}
+            >
+              04-pr-log.md
+            </button>
+          )}
+        </div>
+
+        {isViewingCurrentStage && !isApprovedPhase && (
+          <button
+            type="button"
+            disabled={anyBusy}
+            onClick={onAdvanceToCleanup}
+            className="inline-flex items-center gap-1 font-medium cursor-pointer hover:underline disabled:opacity-40 shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <span>{busy ? "이동 중…" : "정리 단계로"}</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      {/* Collapsible Compact Timeline (0-DOM by default) */}
+      {historyExpanded && eventsDesc.length > 0 && (
+        <div className="flex flex-col gap-1.5 pt-1">
+          {eventsDesc.map((ev) => {
+            const meta = EVENT_TONE[ev.kind] ?? {
+              fg: "var(--text-muted)",
+              label: ev.kind,
+            };
+            const elapsed = formatElapsed(Math.max(0, nowMs - ev.ts_ms));
+            return (
+              <div
+                key={ev.id}
+                className="flex items-center justify-between gap-2 text-[11px] min-w-0"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ background: meta.fg }}
+                  />
+                  <span
+                    className="font-mono-code text-[10px] font-bold shrink-0"
+                    style={{ color: meta.fg }}
+                  >
+                    R{ev.round}
+                  </span>
+                  <span
+                    className="truncate"
+                    style={{ color: "var(--text-secondary)" }}
+                    title={ev.summary}
+                  >
+                    {ev.summary || meta.label}
+                  </span>
+                </div>
+                <span
+                  className="font-mono-code text-[10px] tabular-nums shrink-0"
+                  style={{ color: "var(--text-faint)" }}
+                >
+                  {elapsed} 전
+                </span>
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );

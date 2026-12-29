@@ -36,6 +36,7 @@ import {
 } from "../../utils/radarAutoReview";
 import { getAutoReviewPillStyle } from "../../utils/radarRowHelpers";
 import { FlowStageChip } from "../flow/FlowStageChip";
+import { tryOpenFlowWorkspaceForWorktree } from "../../utils/flowWorkspace";
 import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
 import {
   resolveWorktreePrBadge,
@@ -257,6 +258,9 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
   };
 
   const openOrLaunch = async () => {
+    if (!showProjectBadge && tryOpenFlowWorkspaceForWorktree({ projectId: project.id, projectName: project.name, worktreePath: worktree.path, branch: worktree.branch, address: attachTarget?.address ?? session?.address ?? null })) {
+      return;
+    }
     const ui = useUiStore.getState();
     if (attachTarget && isTargetLive) {
       ui.selectCardAndAttach({
@@ -723,7 +727,6 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
 
         {/* Right Side: Approve CTA OR Agent+Elapsed + Subtle Overflow Menu */}
         <div
-          onClick={(e) => e.stopPropagation()}
           data-no-drag="true"
           className="flex items-center gap-1.5 shrink-0"
         >
@@ -749,7 +752,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           ) : canQuickApprove && session ? (
             <button
               type="button"
-              onClick={() => void approveTerminal(session.address)}
+              onClick={(e) => { e.stopPropagation(); void approveTerminal(session.address); }}
+              onDoubleClick={(e) => e.stopPropagation()}
               title={
                 session.terminal.status?.msg
                   ? `승인 (Enter) · ${session.terminal.status.msg}`
@@ -767,7 +771,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           ) : isNeedsYou && session ? (
             <button
               type="button"
-              onClick={() => void openOrLaunch()}
+              onClick={(e) => { e.stopPropagation(); void openOrLaunch(); }}
+              onDoubleClick={(e) => e.stopPropagation()}
               title={
                 session.terminal.status?.msg
                   ? `Ctrl+N 점프 대상 · ${session.terminal.status.msg}`
@@ -858,10 +863,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
 
           <button
             type="button"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              openMenuAt(rect.left, rect.bottom + 4);
-            }}
+            onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenuAt(r.left, r.bottom + 4); }}
+            onDoubleClick={(e) => e.stopPropagation()}
             title="메뉴 열기 (우클릭 / Alt+Enter)"
             className={`p-1 rounded-full hover:bg-black/15 transition-opacity cursor-pointer ${
               isSelected

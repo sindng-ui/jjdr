@@ -3,10 +3,12 @@ import { normalizePath } from "../workers/dashboardLogic";
 import type { ProjectConfig } from "../types/domain";
 import type {
   FlowArchiveSummary,
+  FlowBuildSummary,
   FlowCandidateDoc,
   FlowCleanupBundleResult,
   FlowCleanupCompleteResult,
   FlowCustomStageSpec,
+  FlowDetectedPr,
   FlowInitOutput,
   FlowPreparedPrompt,
   FlowPresetId,
@@ -58,6 +60,7 @@ const inFlightDocChecks = new Map<string, Promise<FlowStageDocCheck>>();
 export interface FlowCheckStageDocOptions {
   markWaitingIfMissing?: boolean;
   aiRunning?: boolean;
+  actionGateWaitingReason?: string | null;
 }
 
 export function flowCheckStageDoc(
@@ -67,9 +70,10 @@ export function flowCheckStageDoc(
 ): Promise<FlowStageDocCheck> {
   const markWaiting = Boolean(opts?.markWaitingIfMissing);
   const aiRunning = Boolean(opts?.aiRunning);
+  const actionGateWaitingReason = opts?.actionGateWaitingReason?.trim() || null;
   const key = `${normalizePath(worktreePath)}::${stage}::${markWaiting ? 1 : 0}:${
     aiRunning ? 1 : 0
-  }`;
+  }:${actionGateWaitingReason ?? ""}`;
   const existing = inFlightDocChecks.get(key);
   if (existing) return existing;
   const req = invoke<FlowStageDocCheck>("flow_check_stage_doc", {
@@ -77,6 +81,7 @@ export function flowCheckStageDoc(
     stage,
     markWaitingIfMissing: markWaiting,
     aiRunning,
+    actionGateWaitingReason,
   }).finally(() => {
     if (inFlightDocChecks.get(key) === req) {
       inFlightDocChecks.delete(key);
@@ -274,4 +279,50 @@ export function flowSaveProjectConfig(input: {
   return invoke<FlowSaveProjectConfigOutput>("flow_save_project_config", {
     input,
   });
+}
+
+const inFlightBuildSummaries = new Map<string, Promise<FlowBuildSummary>>();
+
+export function flowGetBuildSummary(
+  projectId: string,
+  worktreePath: string
+): Promise<FlowBuildSummary> {
+  const key = `${projectId}::${normalizePath(worktreePath)}`;
+  const existing = inFlightBuildSummaries.get(key);
+  if (existing) return existing;
+  const req = invoke<FlowBuildSummary>("flow_get_build_summary", {
+    projectId,
+    worktreePath,
+  }).finally(() => {
+    if (inFlightBuildSummaries.get(key) === req) {
+      inFlightBuildSummaries.delete(key);
+    }
+  });
+  inFlightBuildSummaries.set(key, req);
+  return req;
+}
+
+const inFlightBranchPrDetects = new Map<string, Promise<FlowDetectedPr | null>>();
+
+export function flowDetectBranchPr(
+  projectId: string,
+  worktreePath: string,
+  branch: string
+): Promise<FlowDetectedPr | null> {
+  const cleanBranch = branch.trim();
+  if (!cleanBranch) return Promise.resolve(null);
+  const key = `${projectId}::${normalizePath(worktreePath)}::${cleanBranch}`;
+  const existing = inFlightBranchPrDetects.get(key);
+  if (existing) return existing;
+  const req = invoke<FlowDetectedPr | null>("flow_detect_branch_pr", {
+    projectId,
+    worktreePath,
+    branch: cleanBranch,
+  }).finally(() => {
+    if (inFlightBranchPrDetects.get(key) === req) {
+      inFlightBranchPrDetects.delete(key);
+    }
+  });
+  inFlightBranchPrDetects.set(key, req);
+  return req;
 }

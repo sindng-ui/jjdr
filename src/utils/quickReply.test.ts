@@ -1,16 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EnrichedSession, PromptPreset } from "../types/domain";
 
-const { sendTerminalTextMock, sendTerminalKeysMock } = vi.hoisted(() => ({
+const {
+  sendTerminalTextMock,
+  sendTerminalKeysMock,
+  requestPreviewRefreshMock,
+} = vi.hoisted(() => ({
   sendTerminalTextMock: vi.fn().mockResolvedValue(undefined),
   sendTerminalKeysMock: vi.fn().mockResolvedValue(undefined),
+  requestPreviewRefreshMock: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../services/tauriBridge", () => ({
   sendTerminalText: sendTerminalTextMock,
   sendTerminalKeys: sendTerminalKeysMock,
+  requestPreviewRefresh: requestPreviewRefreshMock,
 }));
 
+import { useAppStore } from "../store/useAppStore";
 import {
   dispatchQuickReply,
   extractLiveActivityDigest,
@@ -148,9 +155,11 @@ describe("dispatchQuickReply", () => {
   beforeEach(() => {
     sendTerminalTextMock.mockClear();
     sendTerminalKeysMock.mockClear();
+    requestPreviewRefreshMock.mockClear();
+    useAppStore.setState({ terminals: {}, previews: {} });
   });
 
-  it("uses terminal.send once without sending a duplicate enter key", async () => {
+  it("uses terminal.send once without sending a duplicate enter key when terminal is absent or plain shell", async () => {
     await dispatchQuickReply("t-codex", "Use skill /pr-fix - read .jjdr-flow/prompt-latest.md.");
     expect(sendTerminalTextMock).toHaveBeenCalledTimes(1);
     expect(sendTerminalTextMock).toHaveBeenCalledWith(
@@ -159,6 +168,45 @@ describe("dispatchQuickReply", () => {
       true
     );
     expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+  });
+
+  it("sends conditional follow-up enter when live AI CLI remains idle after terminal.send", async () => {
+    vi.useFakeTimers();
+    try {
+      useAppStore.setState({
+        terminals: {
+          "t-codex": {
+            address: "t-codex",
+            name: "t-codex",
+            labels: { "jjdr.agent": "codex" },
+            argv: ["codex"],
+            cwd: "K:/repo",
+            state: "live",
+            created_ms: 1000,
+            screen: "",
+            cols: 120,
+            rows: 40,
+            turn: 0,
+            title: "codex",
+            keep: true,
+            status: { state: "idle" },
+          },
+        },
+        previews: {},
+      });
+      await dispatchQuickReply(
+        "t-codex",
+        "Use skill plan - read .jjdr-flow/prompt-latest.md."
+      );
+      expect(sendTerminalTextMock).toHaveBeenCalledTimes(1);
+      // Follow-up submit guard runs asynchronously without blocking dispatchQuickReply
+      expect(sendTerminalKeysMock).not.toHaveBeenCalled();
+      await vi.runAllTimersAsync();
+      expect(sendTerminalKeysMock).toHaveBeenCalledTimes(1);
+      expect(sendTerminalKeysMock).toHaveBeenCalledWith("t-codex", ["enter"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends key sequences when only keys are provided", async () => {

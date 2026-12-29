@@ -1,13 +1,19 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use tauri::State;
+
 use crate::commands::flow::FlowSaveDocOutput;
+use crate::commands::team::resolve_my_github_id;
+use crate::flow::build_summary::{collect_flow_build_summary, FlowBuildSummary};
 use crate::flow::doc_recovery::{find_candidate_stage_docs, import_candidate_doc_to_stage};
+use crate::flow::pr_detect::{detect_open_pr_for_branch, FlowDetectedPr};
 use crate::flow::prompts::{FlowPromptKind, PromptContext};
 use crate::flow::{
     FlowCandidateDoc, FlowCustomStageSpec, FlowSkillChainMode, FlowStageId, FlowState,
 };
 use crate::store::projects::ProjectConfig;
+use crate::AppState;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ProjectPromptMeta {
@@ -160,4 +166,46 @@ pub async fn flow_import_stage_doc(
     })
     .await
     .map_err(|e| format!("Import flow stage doc failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn flow_get_build_summary(
+    state: State<'_, AppState>,
+    project_id: String,
+    worktree_path: String,
+) -> Result<FlowBuildSummary, String> {
+    let default_branch = state
+        .store
+        .list_projects()
+        .await
+        .into_iter()
+        .find(|p| p.id == project_id)
+        .map(|p| p.default_branch)
+        .unwrap_or_else(|| "main".into());
+    collect_flow_build_summary(&PathBuf::from(&worktree_path), &default_branch).await
+}
+
+#[tauri::command]
+pub async fn flow_detect_branch_pr(
+    state: State<'_, AppState>,
+    project_id: String,
+    worktree_path: String,
+    branch: String,
+) -> Result<Option<FlowDetectedPr>, String> {
+    let projects = state.store.list_projects().await;
+    let repo_path = projects
+        .into_iter()
+        .find(|p| p.id == project_id)
+        .map(|p| p.repo_path)
+        .unwrap_or_else(|| worktree_path.clone());
+    let cached_open_prs = state.team_poller.list_my_authored_open_prs().await;
+    let my_github_id = resolve_my_github_id(&state).await;
+    detect_open_pr_for_branch(
+        state.team_poller.api(),
+        &cached_open_prs,
+        &repo_path,
+        &branch,
+        my_github_id.as_deref(),
+    )
+    .await
 }
