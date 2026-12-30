@@ -353,14 +353,13 @@ export const ZenEmptyBriefing = React.memo(function ZenEmptyBriefing({
     nonFlowWorkingBuckets.nonEmptyCategories.length > 0;
   const hasOutgoingSection =
     teamEnabled && nonFlowOutgoingSummary.totalCount > 0;
-  const widthClass =
-    hasFlowsSection ||
-    (hasWorkingSection && hasOutgoingSection) ||
-    runningCount >= 4
-      ? "max-w-[700px]"
-      : hasOutgoingSection || hasWorkingSection
-      ? "max-w-[580px]"
-      : "max-w-md";
+  const widthClass = hasFlowsSection
+    ? "max-w-[760px]"
+    : (hasWorkingSection && hasOutgoingSection) || runningCount >= 4
+    ? "max-w-[700px]"
+    : hasOutgoingSection || hasWorkingSection
+    ? "max-w-[580px]"
+    : "max-w-md";
 
   const auraColor =
     quietSubtitle.tone === "warn"

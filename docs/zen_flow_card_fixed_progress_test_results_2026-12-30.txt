@@ -1,0 +1,61 @@
+========================================================================
+Zen Flow 카드 1-Line 고정 · 진행 상태 고정 정렬 & 좌측 단일 점 최종 점검 및 테스트 결과
+Date: 2026-12-30
+========================================================================
+
+1. Final-Check 4-Axis Audit Fixes Applied (5/5 Resolved)
+------------------------------------------------------------------------
+- [Fix 1 · Re-render/GC] FlowPipelineMiniDots.tsx:
+  Hoisted CLASSIC_DOT_STYLES & SCENIC_DOT_STYLES (5 static CSSProperties each)
+  to eliminate per-dot inline object allocation on every render.
+- [Fix 2 · Re-render/GC] ZenScenicFlowCard.tsx:
+  Hoisted SCENIC_STAGE_TONE_STYLE & SCENIC_BORDER_STYLE (resolveScenicCardStyle)
+  to eliminate per-render badge & root card style object allocation.
+- [Fix 3 · Visual Hierarchy] ZenChillClassicFlowRow.tsx:
+  Added textClassName="text-[var(--text-muted)]" on inline <ZenSessionLiveDigest />
+  so running digest text matches secondary goalPreview tone while keeping stage badges vivid.
+- [Fix 4 · 0px Hover Layout Shift] ZenChillClassicFlowRow.tsx & ZenScenicFlowCard.tsx:
+  Moved ExternalLink button out of flex Context cluster into an opacity-0/100 overlay
+  inside the fixed-width Elapsed slot (w-[40px] / w-[30px]), eliminating ~26px hover shift
+  while keeping 0px wasted space, 0px stage-rail drift, and full keyboard accessibility.
+- [Fix 5 · GC + 3-Axis Docs] ZenChillClassicFlowRow.tsx, flowHardening.test.ts, docs/TEST_COVERAGE_MATRIX.md:
+  Hoisted TOP_DIVIDER_STYLE & ACCENT_TEXT_STYLE, expanded F-INV-10 static regression contracts,
+  and synced TEST_COVERAGE_MATRIX.md counts and S5-4 coverage notes.
+
+2. Automated Verification Gates After Final-Check Fixes (ALL PASS)
+------------------------------------------------------------------------
+[PASS] npm run check:flow
+  - Frontend Vitest: 14 test files passed, 95 tests passed (1.13s)
+    * src/utils/__tests__/flowHardening.test.ts (14 tests)
+  - Backend Cargo (flow::): 48 passed; 0 failed; 0 ignored
+
+[PASS] npm run check:perf
+  - Vitest: 6 test files passed, 50 tests passed
+  - Zero-Blur, 900-line cap, strictDirs O(1) subscription isolation verified
+
+[PASS] npm run check:map
+  - APP_MAP.md (87 lines, 11.9 KB)
+  - docs/app_map/frontend_zen.md (99 lines, 22.9 KB)
+  - PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.
+
+[PASS] npm run test
+  - Full Frontend Vitest Suite: 116 test files passed, 654 tests passed
+
+[PASS] npm run build
+  - tsc && vite build succeeded (17.71s)
+  - Verified compiled CSS in dist/assets/index-*.css:
+    * .@container{container-type:inline-size}
+    * .text-\[var\(--text-muted\)\]{color:var(--text-muted)}
+    * @container (min-width:280px){.\@\[280px\]\:flex{display:flex}}
+    * @container (min-width:340px){.\@\[340px\]\:inline{display:inline}}
+    * @container (min-width:390px){.\@\[390px\]\:inline{display:inline}}
+
+3. Final File Line Counts (limit <= 900 lines)
+------------------------------------------------------------------------
+  * src/components/zen/FlowPipelineMiniDots.tsx: 118 lines (OK)
+  * src/components/zen/ZenChillClassicFlowRow.tsx: 719 lines (OK)
+  * src/components/zen/ZenScenicFlowCard.tsx: 527 lines (OK)
+  * src/components/zen/ZenEmptyBriefing.tsx: 575 lines (OK)
+  * src/utils/__tests__/flowHardening.test.ts: 644 lines (OK)
+  * docs/app_map/frontend_zen.md: 98 lines (<= 150 OK)
+  * important/flow_guardrails.md: 47 lines (<= 150 OK)

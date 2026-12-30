@@ -8,6 +8,7 @@ import { useUiStore } from "../../store/useUiStore";
 import { handleDocSplitEscape } from "../docSplitWorkspace";
 import { cleanupUiForRemovedWorktrees } from "../teardownUiCleanup";
 import { resolveFlowGateActions } from "../flowMachine";
+import { formatFlowPipelineDotsTooltip } from "../../components/zen/FlowPipelineMiniDots";
 import {
   extractPrUrlFromPreviewLines,
   isEligibleForPassiveFlowMerge,
@@ -594,5 +595,50 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(flowSync).toContain("isEditingThisWtDoc");
     expect(flowSync).toContain("pendingDocRecheckTimers.clear()");
     expect(leftShell).toContain("sameCandidateDocs(prev, found)");
+  });
+
+  it("F-INV-10: enforces strict 1-line Zen Flow cards with fixed-anchor stage progress rail and single left status dot", () => {
+    // 1. Pure helper formats all 5 stage dot statuses cleanly for fixed progress rail tooltip
+    expect(
+      formatFlowPipelineDotsTooltip([
+        { stage: "plan", label: "계획", status: "done", isCurrent: false },
+        { stage: "build", label: "구현", status: "active", isCurrent: true },
+        { stage: "self_review", label: "자체리뷰", status: "skipped", isCurrent: false },
+        { stage: "pr", label: "PR", status: "awaiting_approval", isCurrent: false },
+        { stage: "cleanup", label: "정리", status: "pending", isCurrent: false },
+      ])
+    ).toBe("계획 ✓ · 구현 ● · 자체리뷰 – · PR ! · 정리 ○");
+    expect(formatFlowPipelineDotsTooltip([])).toBe("");
+
+    // 2. Classic Zen Flow row: strict 1-line, fixed right stage rail & elapsed slot, muted inline LiveDigest, zero hover shift, no duplicate projectColor dot or Line 2
+    const classicRow = readRepoFile("src/components/zen/ZenChillClassicFlowRow.tsx");
+    expect(classicRow).toContain('data-flow-stage-col="true"');
+    expect(classicRow).toContain("w-[154px]");
+    expect(classicRow).toContain("w-[40px]");
+    expect(classicRow).toContain("<FlowPipelineMiniDots");
+    expect(classicRow).toContain("<ZenSessionLiveDigest");
+    expect(classicRow).toContain('textClassName="text-[var(--text-muted)]"');
+    expect(classicRow).not.toContain("item.projectColor");
+    expect(classicRow).not.toContain("pl-[20px]");
+    expect(classicRow).not.toContain("hidden group-hover:inline-flex");
+
+    // 3. Scenic Zen Flow card: strict 1-line, fixed right stage rail (including running), hoisted styles, zero hover shift, bottom GPU scaleX hairline, no duplicate projectColor dot
+    const scenicCard = readRepoFile("src/components/zen/ZenScenicFlowCard.tsx");
+    expect(scenicCard).toContain('data-flow-stage-col="true"');
+    expect(scenicCard).toContain("SCENIC_STAGE_TONE_STYLE");
+    expect(scenicCard).toContain("overflow-hidden isolate");
+    expect(scenicCard).toContain("<FlowPipelineMiniDots");
+    expect(scenicCard).toContain("compact");
+    expect(scenicCard).toContain("<ZenSessionLiveDigest");
+    expect(scenicCard).toContain("w-[30px]");
+    expect(scenicCard).not.toContain("item.projectColor");
+    expect(scenicCard).not.toContain("hidden group-hover:inline-flex");
+
+    // 4. FlowPipelineMiniDots supports dynamic density, hoisted dot styles & tooltip export
+    const miniDots = readRepoFile("src/components/zen/FlowPipelineMiniDots.tsx");
+    expect(miniDots).toContain("export function formatFlowPipelineDotsTooltip");
+    expect(miniDots).toContain("resolveDotDensityClasses");
+    expect(miniDots).toContain("CLASSIC_DOT_STYLES");
+    expect(miniDots).toContain("SCENIC_DOT_STYLES");
   });
 });
