@@ -283,19 +283,32 @@ export function extractPrUrlFromPreviewLines(
   return null;
 }
 
+export const PASSIVE_MERGE_GRACE_AFTER_PR_MS = 30_000;
+
 /**
  * Frontend counterpart to Rust `sync_pr_and_merge`'s `eligible_for_merge` guard.
  * Prevents brand-new or uncommitted branches (0 commits ahead -> `git branch --merged` true)
- * from ever jumping into `cleanup` prematurely.
+ * or stale `worktreesByProject` caches right after PR creation from jumping into `cleanup`.
  */
 export function isEligibleForPassiveFlowMerge(
-  flow: Pick<FlowState, "current_stage" | "custom_stages">,
+  flow: Pick<FlowState, "current_stage" | "custom_stages"> &
+    Partial<Pick<FlowState, "stages">>,
   prNumber: number | null,
   dirtyCount: number,
-  isMerged: boolean
+  isMerged: boolean,
+  opts?: { hasOpenPrSignal?: boolean; nowMs?: number }
 ): boolean {
   if (!isMerged || dirtyCount !== 0) return false;
   if (flow.current_stage === "cleanup") return true;
+  if (opts?.hasOpenPrSignal) return false;
+  const prReadyMs = Math.max(
+    flow.stages?.pr?.completed_ms ?? 0,
+    flow.stages?.code_review?.started_ms ?? 0
+  );
+  const nowMs = opts?.nowMs ?? Date.now();
+  if (prReadyMs > 0 && nowMs - prReadyMs < PASSIVE_MERGE_GRACE_AFTER_PR_MS) {
+    return false;
+  }
   const desc = getFlowStageDescriptor(flow.current_stage, flow);
   return (
     prNumber !== null &&

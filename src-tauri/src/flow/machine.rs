@@ -85,6 +85,7 @@ impl FlowState {
             pr_number: None,
             pr_url: None,
             review_tracker: FlowReviewTracker::default(),
+            autopilot: super::FlowAutopilotState::default(),
             created_ms: ts_ms,
             updated_ms: ts_ms,
         };
@@ -226,15 +227,7 @@ impl FlowState {
         allow_mark_waiting: bool,
         ai_running: bool,
     ) -> bool {
-        self.apply_stage_doc_check_with_reason(
-            stage,
-            non_empty,
-            mtime,
-            ts_ms,
-            allow_mark_waiting,
-            ai_running,
-            None,
-        )
+        self.apply_stage_doc_check_with_reason(stage, non_empty, mtime, ts_ms, allow_mark_waiting, ai_running, None)
     }
 
     pub fn apply_stage_doc_check_with_reason(
@@ -255,13 +248,11 @@ impl FlowState {
             self.updated_ms = ts_ms;
             cleared_waiting = true;
         }
+        if ai_running && self.auto_resume_autopilot_if_resumable(ts_ms) { cleared_waiting = true; }
         let meta = resolve_stage_meta(&stage, &self.custom_stages);
         let cur_status = self.stages.get(&stage).map(|r| r.status);
 
-        // ActionGate stages (e.g., Build or custom ActionGate) have no mandatory doc:
-        // - If AI is actively running, auto-revert stale AwaitingApproval back to Active and clear waiting notes.
-        // - If AI stopped with a question or 0 code changes (`action_gate_waiting_reason`), stay Active + waiting_for_answer.
-        // - Otherwise transition Active -> AwaitingApproval on confirmed idle edges (`allow_mark_waiting`).
+        // ActionGate stages: auto-revert stale AwaitingApproval on running; hold on waiting_reason.
         if meta.kind == FlowStageKind::ActionGate {
             if ai_running {
                 let mut mutated = cleared_waiting;
@@ -486,6 +477,7 @@ impl FlowState {
             }
         }
 
+        self.on_stage_entered(&prev, &target);
         self.current_stage = target;
         self.waiting_for_answer = false;
         self.updated_ms = ts_ms;
@@ -553,6 +545,7 @@ impl FlowState {
             rec.completed_ms = None;
             rec.note = None;
         }
+        self.on_stage_entered(&prev, &target);
         self.current_stage = target;
         self.waiting_for_answer = false;
         self.updated_ms = ts_ms;
@@ -737,9 +730,8 @@ impl FlowState {
         }
 
         let has_pr = self.pr_number.is_some();
-        // Brand-new or uncommitted branches at 0 commits ahead of default_branch report
-        // `is_merged=true` from `git branch --merged`. Only allow passive Cleanup promotion
-        // when a real PR exists at a merge-eligible stage, or the flow is already in Cleanup.
+        // Brand-new/uncommitted branches at 0 commits ahead report `is_merged=true`.
+        // Only allow passive Cleanup promotion when a real PR exists or already in Cleanup.
         let eligible_for_merge = (has_pr
             && resolve_stage_meta(&self.current_stage, &self.custom_stages).supports_passive_merge)
             || self.current_stage == FlowStageId::Cleanup;

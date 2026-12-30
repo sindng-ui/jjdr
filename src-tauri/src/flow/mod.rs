@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod autopilot;
 pub mod build_summary;
 pub mod cleanup;
 pub mod custom;
@@ -6,6 +7,7 @@ pub mod doc_recovery;
 pub mod machine;
 pub mod pr_detect;
 pub mod prompts;
+pub mod prompts_autopilot;
 pub mod prompts_dispatch;
 pub mod registry;
 pub mod review_tracker;
@@ -21,6 +23,7 @@ mod registry_tests;
 #[cfg(test)]
 mod regression_tests;
 
+pub use autopilot::{FlowAutopilotState, FlowAutopilotStatus, MAX_AUTOPILOT_SELF_REVIEW_FIXES};
 pub use build_summary::{FlowBuildFileStat, FlowBuildSummary};
 pub use cleanup::{FlowCleanupBundleResult, FlowCleanupCompleteResult};
 pub use doc_recovery::FlowCandidateDoc;
@@ -230,6 +233,8 @@ pub struct FlowState {
     pub pr_url: Option<String>,
     #[serde(default)]
     pub review_tracker: FlowReviewTracker,
+    #[serde(default, skip_serializing_if = "FlowAutopilotState::is_default")]
+    pub autopilot: FlowAutopilotState,
     pub created_ms: u64,
     pub updated_ms: u64,
 }

@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type {
   ActiveFlowWorkspace,
+  FlowAutopilotCountdown,
+  FlowAutopilotState,
   FlowCustomStageSpec,
   FlowPipelineConfigTarget,
   FlowPromoteTarget,
@@ -65,6 +67,28 @@ function isSameCustomStages(
   return true;
 }
 
+function isSameAutopilot(
+  a?: FlowAutopilotState | null,
+  b?: FlowAutopilotState | null
+): boolean {
+  const ea = Boolean(a?.enabled);
+  const eb = Boolean(b?.enabled);
+  if (ea !== eb) return false;
+  const sa = a?.status ?? "off";
+  const sb = b?.status ?? "off";
+  if (sa !== sb) return false;
+  if ((a?.pause_reason ?? null) !== (b?.pause_reason ?? null)) return false;
+  if ((a?.pause_detail ?? null) !== (b?.pause_detail ?? null)) return false;
+  if (Boolean(a?.auto_resumable) !== Boolean(b?.auto_resumable)) return false;
+  if ((a?.self_review_fix_attempts ?? 0) !== (b?.self_review_fix_attempts ?? 0)) {
+    return false;
+  }
+  if ((a?.review_requested_pr ?? null) !== (b?.review_requested_pr ?? null)) {
+    return false;
+  }
+  return (a?.last_transition_ms ?? null) === (b?.last_transition_ms ?? null);
+}
+
 function isSameFlowState(a: FlowState | undefined, b: FlowState): boolean {
   if (!a) return false;
   if (a === b) return true;
@@ -77,6 +101,7 @@ function isSameFlowState(a: FlowState | undefined, b: FlowState): boolean {
     (a.preset ?? "full") !== (b.preset ?? "full") ||
     !isSamePipeline(a.pipeline, b.pipeline) ||
     !isSameCustomStages(a.custom_stages, b.custom_stages) ||
+    !isSameAutopilot(a.autopilot, b.autopilot) ||
     a.waiting_for_answer !== b.waiting_for_answer ||
     (a.pr_number ?? null) !== (b.pr_number ?? null) ||
     (a.pr_url ?? null) !== (b.pr_url ?? null) ||
@@ -152,6 +177,7 @@ export interface FlowStoreState {
   flowArchiveModalOpen: boolean;
   pipelineConfigTarget: FlowPipelineConfigTarget | null;
   zenAutoOpenedStamps: Record<string, string>;
+  autopilotCountdownByWt: Record<string, FlowAutopilotCountdown | undefined>;
 
   mergeScannedFlows: (
     scanned: Record<string, FlowState>,
@@ -170,6 +196,10 @@ export interface FlowStoreState {
   setPipelineConfigTarget: (target: FlowPipelineConfigTarget | null) => void;
   markZenAutoOpened: (cardKey: string, stampToken: string) => void;
   clearZenAutoOpened: (cardKey: string) => void;
+  setAutopilotCountdown: (
+    worktreePath: string,
+    countdown: FlowAutopilotCountdown | null
+  ) => void;
 }
 
 export const useFlowStore = create<FlowStoreState>((set) => ({
@@ -179,6 +209,7 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
   flowArchiveModalOpen: false,
   pipelineConfigTarget: null,
   zenAutoOpenedStamps: {},
+  autopilotCountdownByWt: {},
 
   mergeScannedFlows: (scanned, validNormWorktreePaths) =>
     set((state) => {
@@ -256,11 +287,17 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
         state.promoteFlowTarget &&
           normalizePath(state.promoteFlowTarget.worktreePath) === key
       );
-      if (!hadFlow && !clearActive && !clearPromote) return state;
+      const hadCountdown = key in state.autopilotCountdownByWt;
+      if (!hadFlow && !clearActive && !clearPromote && !hadCountdown) return state;
       const next = hadFlow ? { ...state.flowsByWorktree } : state.flowsByWorktree;
       if (hadFlow) delete next[key];
+      const nextCountdowns = hadCountdown
+        ? { ...state.autopilotCountdownByWt }
+        : state.autopilotCountdownByWt;
+      if (hadCountdown) delete nextCountdowns[key];
       return {
         ...(hadFlow ? { flowsByWorktree: next } : {}),
+        ...(hadCountdown ? { autopilotCountdownByWt: nextCountdowns } : {}),
         ...(clearActive ? { activeFlowWorkspace: null } : {}),
         ...(clearPromote ? { promoteFlowTarget: null } : {}),
       };
@@ -287,9 +324,19 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
         state.promoteFlowTarget &&
           normSet.has(normalizePath(state.promoteFlowTarget.worktreePath))
       );
-      if (!removedAny && !clearActive && !clearPromote) return state;
+      let removedCountdowns = false;
+      const nextCountdowns: Record<string, FlowAutopilotCountdown | undefined> = {};
+      for (const [k, v] of Object.entries(state.autopilotCountdownByWt)) {
+        if (normSet.has(k)) {
+          removedCountdowns = true;
+        } else {
+          nextCountdowns[k] = v;
+        }
+      }
+      if (!removedAny && !clearActive && !clearPromote && !removedCountdowns) return state;
       return {
         ...(removedAny ? { flowsByWorktree: next } : {}),
+        ...(removedCountdowns ? { autopilotCountdownByWt: nextCountdowns } : {}),
         ...(clearActive ? { activeFlowWorkspace: null } : {}),
         ...(clearPromote ? { promoteFlowTarget: null } : {}),
       };
@@ -395,5 +442,32 @@ export const useFlowStore = create<FlowStoreState>((set) => ({
       const next = { ...state.zenAutoOpenedStamps };
       delete next[cardKey];
       return { zenAutoOpenedStamps: next };
+    }),
+  setAutopilotCountdown: (worktreePath, countdown) =>
+    set((state) => {
+      const key = normalizePath(worktreePath);
+      if (!key) return state;
+      const prev = state.autopilotCountdownByWt[key];
+      if (!countdown) {
+        if (!prev) return state;
+        const next = { ...state.autopilotCountdownByWt };
+        delete next[key];
+        return { autopilotCountdownByWt: next };
+      }
+      if (
+        prev &&
+        prev.targetStage === countdown.targetStage &&
+        prev.targetLabel === countdown.targetLabel &&
+        prev.deadlineMs === countdown.deadlineMs &&
+        prev.actionKind === countdown.actionKind
+      ) {
+        return state;
+      }
+      const next = { ...state.autopilotCountdownByWt, [key]: countdown };
+      const keys = Object.keys(next);
+      if (keys.length > MAX_TRACKED_FLOWS) {
+        delete next[keys[0]];
+      }
+      return { autopilotCountdownByWt: next };
     }),
 }));

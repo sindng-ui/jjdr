@@ -203,6 +203,72 @@ pub async fn has_worktree_code_changes(
     }
 }
 
+/// Fail-closed live Git verification for passive PR merge promotion:
+/// returns `true` ONLY when the worktree exists, has 0 non-`.jjdr-flow/` dirty/untracked files,
+/// and has 0 commits ahead of `<default_branch>` (or `origin/<default_branch>`).
+/// Blocks stale cached `wt.is_merged = true` values from falsely promoting brand-new open PRs.
+pub async fn is_worktree_branch_merged_into_default(
+    wt_path: &Path,
+    default_branch: &str,
+) -> bool {
+    if !tokio::fs::try_exists(wt_path).await.unwrap_or(false) {
+        return false;
+    }
+    let Ok(status_out) = run_git_with_semaphore(
+        wt_path,
+        &[
+            "-c",
+            "core.quotepath=false",
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-uall",
+        ],
+        QUICK_CHANGES_GIT_TIMEOUT,
+    )
+    .await
+    else {
+        return false;
+    };
+
+    for line in status_out.lines() {
+        if line.len() <= 3 || !line.is_char_boundary(3) {
+            continue;
+        }
+        let rel = clean_git_path(&line[3..]);
+        if !rel.is_empty() && !rel.ends_with('/') && !is_flow_internal_path(&rel) {
+            return false;
+        }
+    }
+
+    let base = if default_branch.trim().is_empty() {
+        "main"
+    } else {
+        default_branch.trim()
+    };
+    let range = format!("{}..HEAD", base);
+    if let Ok(out) = run_git_with_semaphore(
+        wt_path,
+        &["--no-optional-locks", "rev-list", "--count", &range],
+        QUICK_CHANGES_GIT_TIMEOUT,
+    )
+    .await
+    {
+        return out.trim().parse::<usize>() == Ok(0);
+    }
+    let remote_range = format!("origin/{}..HEAD", base);
+    if let Ok(out) = run_git_with_semaphore(
+        wt_path,
+        &["--no-optional-locks", "rev-list", "--count", &remote_range],
+        QUICK_CHANGES_GIT_TIMEOUT,
+    )
+    .await
+    {
+        return out.trim().parse::<usize>() == Ok(0);
+    }
+    false
+}
+
 fn count_untracked_file_lines_sync(wt_path: &Path, rel_paths: &[String]) -> Vec<(String, usize, bool)> {
     let mut out = Vec::with_capacity(rel_paths.len().min(MAX_UNTRACKED_COUNT_FILES));
     for rel in rel_paths.iter().take(MAX_UNTRACKED_COUNT_FILES) {
@@ -645,6 +711,42 @@ mod tests {
             .collect();
         assert_eq!(renamed_matches.len(), 1);
         assert_eq!(renamed_matches[0].added_lines, 4);
+
+        let _ = std::fs::remove_dir_all(PathBuf::from(&base));
+    }
+
+    #[tokio::test]
+    async fn is_worktree_branch_merged_into_default_distinguishes_ahead_dirty_and_merged() {
+        let base = std::env::temp_dir().join(format!(
+            "jjdr_flow_merge_verify_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        run_git(&repo, &["init", "-b", "main"]).await.unwrap();
+        run_git(&repo, &["config", "user.email", "t@jjdr.local"]).await.unwrap();
+        run_git(&repo, &["config", "user.name", "Tester"]).await.unwrap();
+        std::fs::write(repo.join("README.md"), "init\n").unwrap();
+        run_git(&repo, &["add", "."]).await.unwrap();
+        run_git(&repo, &["commit", "-m", "init"]).await.unwrap();
+
+        // Branch with 1 unmerged commit ahead of main (clean working tree) -> NOT merged
+        run_git(&repo, &["checkout", "-b", "feat/open-pr"]).await.unwrap();
+        std::fs::write(repo.join("README.md"), "init\nadded line\n").unwrap();
+        run_git(&repo, &["add", "README.md"]).await.unwrap();
+        run_git(&repo, &["commit", "-m", "docs: update readme"]).await.unwrap();
+        assert!(!is_worktree_branch_merged_into_default(&repo, "main").await);
+
+        // Merge into main, then switch back to feat/open-pr -> clean & 0 ahead -> merged
+        run_git(&repo, &["checkout", "main"]).await.unwrap();
+        run_git(&repo, &["merge", "--ff-only", "feat/open-pr"]).await.unwrap();
+        run_git(&repo, &["checkout", "feat/open-pr"]).await.unwrap();
+        assert!(is_worktree_branch_merged_into_default(&repo, "main").await);
+
+        // Dirty uncommitted code file -> NOT merged
+        std::fs::write(repo.join("dirty.ts"), "export const x = 1;\n").unwrap();
+        assert!(!is_worktree_branch_merged_into_default(&repo, "main").await);
 
         let _ = std::fs::remove_dir_all(PathBuf::from(&base));
     }

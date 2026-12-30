@@ -415,6 +415,53 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(
       isEligibleForPassiveFlowMerge({ current_stage: "pr" }, -5, 0, true)
     ).toBe(false);
+    // Stale `wt.is_merged = true` right after PR creation or while PR is still known open
+    // must NEVER falsely jump `code_review` into `cleanup`
+    expect(
+      isEligibleForPassiveFlowMerge(
+        {
+          current_stage: "code_review",
+          stages: {
+            pr: { status: "done", completed_ms: 100_000, doc_revision: 0 },
+            code_review: { status: "active", started_ms: 100_000, doc_revision: 0 },
+          } as FlowState["stages"],
+        },
+        2,
+        0,
+        true,
+        { hasOpenPrSignal: false, nowMs: 100_008 }
+      )
+    ).toBe(false);
+    expect(
+      isEligibleForPassiveFlowMerge(
+        {
+          current_stage: "code_review",
+          stages: {
+            pr: { status: "done", completed_ms: 100_000, doc_revision: 0 },
+            code_review: { status: "active", started_ms: 100_000, doc_revision: 0 },
+          } as FlowState["stages"],
+        },
+        2,
+        0,
+        true,
+        { hasOpenPrSignal: true, nowMs: 200_000 }
+      )
+    ).toBe(false);
+    expect(
+      isEligibleForPassiveFlowMerge(
+        {
+          current_stage: "code_review",
+          stages: {
+            pr: { status: "done", completed_ms: 100_000, doc_revision: 0 },
+            code_review: { status: "active", started_ms: 100_000, doc_revision: 0 },
+          } as FlowState["stages"],
+        },
+        2,
+        0,
+        true,
+        { hasOpenPrSignal: false, nowMs: 200_000 }
+      )
+    ).toBe(true);
   });
 
   it("F-INV-03 hardening: peekPlanDuringBuild enters loading_doc and docSyncResolved avoids infinite loading", () => {

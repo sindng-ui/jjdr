@@ -11,6 +11,7 @@ import { useAutoRerequestWatcher } from "./hooks/useAutoRerequestWatcher";
 import { useCompanionWindowMode } from "./hooks/useCompanionWindowMode";
 import { useLivingPillSync } from "./hooks/useLivingPillSync";
 import { useFlowSync } from "./hooks/useFlowSync";
+import { useFlowAutopilot } from "./hooks/useFlowAutopilot";
 import { useFlowStore } from "./store/useFlowStore";
 import { useUiStore } from "./store/useUiStore";
 import { TopStatusBar } from "./components/layout/TopStatusBar";
@@ -177,6 +178,7 @@ const AppSyncControllers = React.memo(function AppSyncControllers() {
   useCompanionWindowMode();
   useLivingPillSync();
   useFlowSync();
+  useFlowAutopilot();
 
   // Imperative idle/AFK controller: 0 React state, 0 re-renders for AppSyncControllers.
   useEffect(() => {

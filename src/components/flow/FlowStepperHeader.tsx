@@ -19,6 +19,7 @@ import {
   getEffectiveFlowPipeline,
   getFlowStageDescriptor,
 } from "../../utils/flowRegistry";
+import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
 
 interface FlowStepperHeaderProps {
   flow: FlowState;
@@ -37,6 +38,7 @@ interface FlowStepperHeaderProps {
   onBrowseFiles: () => void;
   onExitSplit: () => void;
   onOpenPipelineConfig?: () => void;
+  onToggleAutopilot?: (enabled: boolean) => void;
 }
 
 export const FlowStepperHeader = React.memo(function FlowStepperHeader({
@@ -53,6 +55,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
   onBrowseFiles,
   onExitSplit,
   onOpenPipelineConfig,
+  onToggleAutopilot,
 }: FlowStepperHeaderProps) {
   const [pendingJumpStage, setPendingJumpStage] = useState<FlowStageId | null>(
     null
@@ -158,6 +161,17 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onToggleAutopilot && (
+            <FlowAutopilotToggle
+              variant="pill"
+              enabled={Boolean(flow.autopilot?.enabled)}
+              status={flow.autopilot?.status ?? "off"}
+              projectId={flow.project_id}
+              prUrl={flow.pr_url}
+              disabled={busy}
+              onToggle={onToggleAutopilot}
+            />
+          )}
           {onOpenPipelineConfig && (
             <button
               type="button"

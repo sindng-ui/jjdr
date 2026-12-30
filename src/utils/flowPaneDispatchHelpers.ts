@@ -1,9 +1,13 @@
 import { useAppStore } from "../store/useAppStore";
 import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
+import {
+  flowSetAutopilot,
+  flowUpdateAutopilot,
+} from "../services/tauriFlowBridge";
 import { buildFlowDocAbsPath } from "./flowMachine";
 import { normalizePath } from "../workers/dashboardLogic";
-import type { FlowState } from "../types/flow";
+import type { FlowCandidateDoc, FlowState } from "../types/flow";
 import type { TeardownModalTarget } from "../store/uiStoreTypes";
 
 /**
@@ -86,4 +90,79 @@ export function buildResumeFallbackPrompt(
   return flow.pr_number
     ? `Continue working on PR #${flow.pr_number} (${flow.branch}). Check git status and address any remaining review items.`
     : `Continue working on branch ${flow.branch}. Check git status and summarize current progress.`;
+}
+
+export function sameCandidateDocs(
+  a: readonly FlowCandidateDoc[],
+  b: readonly FlowCandidateDoc[]
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].relative_path !== b[i].relative_path ||
+      a[i].updated_ms !== b[i].updated_ms ||
+      a[i].size_bytes !== b[i].size_bytes ||
+      (a[i].title_preview ?? null) !== (b[i].title_preview ?? null)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function runSetFlowAutopilot(
+  worktreePath: string,
+  enabled: boolean
+): Promise<void> {
+  const showToast = useUiStore.getState().showToast;
+  try {
+    const updated = await flowSetAutopilot(worktreePath, enabled);
+    useFlowStore.getState().upsertFlow(worktreePath, updated);
+    showToast(
+      enabled
+        ? "⚡ Flow 자동 진행(Autopilot)을 켰습니다."
+        : "Flow 자동 진행(Autopilot)을 껐습니다.",
+      "info",
+      2400
+    );
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+export async function runPauseFlowAutopilot(
+  worktreePath: string,
+  reason = "user_paused"
+): Promise<void> {
+  const showToast = useUiStore.getState().showToast;
+  try {
+    const updated = await flowUpdateAutopilot({
+      worktree_path: worktreePath,
+      action: "pause",
+      reason,
+      auto_resumable: false,
+    });
+    useFlowStore.getState().upsertFlow(worktreePath, updated);
+    showToast("Flow 자동 진행을 일시정지했습니다.", "info", 2200);
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+export async function runResumeFlowAutopilot(
+  worktreePath: string
+): Promise<void> {
+  const showToast = useUiStore.getState().showToast;
+  try {
+    const updated = await flowUpdateAutopilot({
+      worktree_path: worktreePath,
+      action: "resume",
+      reset_fix_attempts: true,
+    });
+    useFlowStore.getState().upsertFlow(worktreePath, updated);
+    showToast("⚡ Flow 자동 진행을 다시 시작했습니다.", "info", 2200);
+  } catch (err) {
+    showToast(String(err), "error");
+  }
 }

@@ -37,6 +37,7 @@ import {
   type FlowState,
 } from "../../types/flow";
 import { FlowStepperHeader } from "./FlowStepperHeader";
+import { FlowAutopilotBanner } from "./FlowAutopilotBanner";
 import { FlowDocEditor } from "./FlowDocEditor";
 import { FlowGateActionBar } from "./FlowGateActionBar";
 import { FlowPlanGoalCard } from "./FlowPlanGoalCard";
@@ -48,6 +49,7 @@ import {
 import { FlowCodeReviewWorkspace } from "./FlowCodeReviewWorkspace";
 import { FlowCleanupWorkspace } from "./FlowCleanupWorkspace";
 import { selectWorktreeAuthoredReview } from "../../utils/worktreeReviewStatus";
+import { sameCandidateDocs } from "../../utils/flowPaneDispatchHelpers";
 
 const MarkdownViewerModal = lazy(() =>
   import("../modals/MarkdownViewerModal").then((m) => ({ default: m.MarkdownViewerModal }))
@@ -55,25 +57,6 @@ const MarkdownViewerModal = lazy(() =>
 const CodeViewerModal = lazy(() =>
   import("../modals/CodeViewerModal").then((m) => ({ default: m.CodeViewerModal }))
 );
-
-function sameCandidateDocs(
-  a: readonly FlowCandidateDoc[],
-  b: readonly FlowCandidateDoc[]
-): boolean {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (
-      a[i].relative_path !== b[i].relative_path ||
-      a[i].updated_ms !== b[i].updated_ms ||
-      a[i].size_bytes !== b[i].size_bytes ||
-      (a[i].title_preview ?? null) !== (b[i].title_preview ?? null)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
 
 interface FlowLeftPaneShellProps {
   flow: FlowState;
@@ -327,6 +310,9 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     handleSyncStageToNextDone,
     handleImportCandidateDoc,
     handleManualDocCheck,
+    handleToggleAutopilot,
+    handlePauseAutopilot,
+    handleResumeAutopilot,
   } = useFlowPaneActions({
     flow,
     worktreePath,
@@ -600,6 +586,14 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     () => setViewingFlowStage(flow.current_stage),
     [setViewingFlowStage, flow.current_stage]
   );
+  const handleDisableAutopilot = useCallback(
+    () => void handleToggleAutopilot(false),
+    [handleToggleAutopilot]
+  );
+  const handleSelectCodeReview = useCallback(
+    () => handleSelectStage("code_review"),
+    [handleSelectStage]
+  );
   const handleStartPlanAgain = useCallback(
     () => void handleStartPlanWithGoal(flow.goal, flow.preset),
     [handleStartPlanWithGoal, flow.goal, flow.preset]
@@ -677,16 +671,29 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
         onBrowseFiles={handleBrowseFiles}
         onExitSplit={handleExitSplit}
         onOpenPipelineConfig={handleOpenPipelineConfig}
+        onToggleAutopilot={handleToggleAutopilot}
+      />
+
+      <FlowAutopilotBanner
+        flow={flow}
+        worktreePath={worktreePath}
+        busy={busy}
+        onPause={handlePauseAutopilot}
+        onResume={handleResumeAutopilot}
+        onDisable={handleDisableAutopilot}
+        onOpenCodeReview={handleSelectCodeReview}
       />
 
       {/* Mutually exclusive center workspace view */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {paneMode === "goal_entry" ? (
           <FlowPlanGoalCard
+            projectId={projectId}
             worktreePath={worktreePath}
             branch={branch}
             initialGoal={flow.goal}
             initialPreset={flow.preset ?? "full"}
+            initialAutopilot={Boolean(flow.autopilot?.enabled)}
             isEditingExisting={editingGoal && Boolean(flow.goal.trim())}
             isCiOnly={
               (project?.build_policy ?? "").trim().toLowerCase() === "ci_only"

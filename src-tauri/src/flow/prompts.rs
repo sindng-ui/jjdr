@@ -49,6 +49,7 @@ pub struct PromptContext {
     pub review_round: u32,
     pub reviewers: Vec<String>,
     pub comment_fix_template: Option<String>,
+    pub autopilot: bool,
 }
 
 impl PromptContext {
@@ -255,6 +256,12 @@ pub use crate::flow::prompts_dispatch::{
 };
 
 pub fn build_stage_prompt(kind: FlowPromptKind, ctx: &PromptContext) -> String {
+    let body = build_stage_prompt_inner(kind, ctx);
+    let ap = crate::flow::prompts_autopilot::format_autopilot_guidance(ctx.autopilot, kind, ctx.target_doc_filename.as_deref());
+    if ap.is_empty() { body } else { format!("{}{}", body, ap) }
+}
+
+fn build_stage_prompt_inner(kind: FlowPromptKind, ctx: &PromptContext) -> String {
     let base_branch = if ctx.default_branch.trim().is_empty() {
         "main"
     } else {

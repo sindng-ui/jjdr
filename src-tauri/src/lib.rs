@@ -437,6 +437,9 @@ pub fn run() {
             commands::flow_recovery::flow_import_stage_doc,
             commands::flow_recovery::flow_get_build_summary,
             commands::flow_recovery::flow_detect_branch_pr,
+            commands::flow_autopilot::flow_set_autopilot,
+            commands::flow_autopilot::flow_update_autopilot,
+            commands::flow_autopilot::flow_resolve_project_repo_url,
         ])
         .build(tauri::generate_context!())
         .expect("error while building jjdr tauri application");

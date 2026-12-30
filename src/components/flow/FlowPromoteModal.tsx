@@ -10,6 +10,7 @@ import {
 } from "../../utils/flowWorkspace";
 import { normalizePath } from "../../workers/dashboardLogic";
 import type { FlowPresetId } from "../../types/flow";
+import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
 
 /**
  * Lightweight 1-click promotion modal to turn any existing Quick worktree
@@ -23,6 +24,7 @@ export const FlowPromoteModal = React.memo(function FlowPromoteModal() {
 
   const [goal, setGoal] = useState("");
   const [preset, setPreset] = useState<FlowPresetId>("full");
+  const [autopilot, setAutopilot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
@@ -39,6 +41,7 @@ export const FlowPromoteModal = React.memo(function FlowPromoteModal() {
     if (target) {
       setGoal("");
       setPreset("full");
+      setAutopilot(false);
       busyRef.current = false;
       setBusy(false);
       setError(null);
@@ -67,6 +70,7 @@ export const FlowPromoteModal = React.memo(function FlowPromoteModal() {
         branch: target.branch,
         goal: trimmed,
         preset,
+        autopilot,
       });
       useFlowStore.getState().upsertFlow(target.worktreePath, res.state);
       const addr = await dispatchFlowPromptToSession({
@@ -218,6 +222,14 @@ export const FlowPromoteModal = React.memo(function FlowPromoteModal() {
               {FLOW_PRESET_META[preset].description}
             </p>
           </div>
+
+          <FlowAutopilotToggle
+            variant="card"
+            enabled={autopilot}
+            projectId={target.projectId}
+            disabled={busy}
+            onToggle={setAutopilot}
+          />
 
           <div>
             <label

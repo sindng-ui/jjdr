@@ -5,12 +5,15 @@ use tauri::State;
 
 use crate::commands::flow::FlowSaveDocOutput;
 use crate::commands::team::resolve_my_github_id;
-use crate::flow::build_summary::{collect_flow_build_summary, FlowBuildSummary};
+use crate::flow::build_summary::{
+    collect_flow_build_summary, is_worktree_branch_merged_into_default, FlowBuildSummary,
+};
 use crate::flow::doc_recovery::{find_candidate_stage_docs, import_candidate_doc_to_stage};
 use crate::flow::pr_detect::{detect_open_pr_for_branch, FlowDetectedPr};
 use crate::flow::prompts::{FlowPromptKind, PromptContext};
+use crate::flow::storage::{load_flow_state, save_flow_state, with_worktree_lock};
 use crate::flow::{
-    FlowCandidateDoc, FlowCustomStageSpec, FlowSkillChainMode, FlowStageId, FlowState,
+    now_ms, FlowCandidateDoc, FlowCustomStageSpec, FlowSkillChainMode, FlowStageId, FlowState,
 };
 use crate::store::projects::ProjectConfig;
 use crate::AppState;
@@ -107,6 +110,7 @@ impl ProjectPromptMeta {
             review_round: flow.review_tracker.current_round.max(1),
             reviewers: Vec::new(),
             comment_fix_template: None,
+            autopilot: flow.autopilot.is_active(),
         }
     }
 }
@@ -208,4 +212,105 @@ pub async fn flow_detect_branch_pr(
         my_github_id.as_deref(),
     )
     .await
+}
+
+const PASSIVE_MERGE_GRACE_AFTER_PR_MS: u64 = 30_000;
+
+/// Authoritative backend handler for `flow_sync_pr_status`:
+/// when `is_merged == true`, verifies against fresh-PR grace, open-PR cache, and live Git
+/// (`is_worktree_branch_merged_into_default`) so stale `worktreesByProject` caches can never
+/// falsely promote a freshly created open PR into `cleanup` and skip `code_review`.
+pub(crate) async fn sync_flow_pr_status_inner(
+    state: &State<'_, AppState>,
+    worktree_path: String,
+    pr_number: Option<u32>,
+    pr_url: Option<String>,
+    has_changes_requested: bool,
+    all_approved: bool,
+    is_merged: bool,
+) -> Result<Option<FlowState>, String> {
+    let mut effective_is_merged = is_merged;
+
+    if effective_is_merged {
+        let wt_snap = PathBuf::from(&worktree_path);
+        let snapshot = tokio::task::spawn_blocking(move || load_flow_state(&wt_snap))
+            .await
+            .map_err(|e| format!("Flow PR sync snapshot failed: {}", e))?;
+        let Some(snap) = snapshot else {
+            return Ok(None);
+        };
+        if snap.current_stage != FlowStageId::Cleanup {
+            let now = now_ms();
+            let pr_ready_ms = snap
+                .stages
+                .get(&FlowStageId::Pr)
+                .and_then(|r| r.completed_ms)
+                .unwrap_or(0)
+                .max(
+                    snap.stages
+                        .get(&FlowStageId::CodeReview)
+                        .and_then(|r| r.started_ms)
+                        .unwrap_or(0),
+                );
+            if pr_ready_ms > 0 && now.saturating_sub(pr_ready_ms) < PASSIVE_MERGE_GRACE_AFTER_PR_MS
+            {
+                effective_is_merged = false;
+            } else {
+                let target_pr = pr_number.or(snap.pr_number);
+                let is_known_open = if let Some(pn) = target_pr {
+                    let open_prs = state.team_poller.list_my_authored_open_prs().await;
+                    open_prs.iter().any(|p| {
+                        p.pr_number as u32 == pn
+                            && p.project_ids.iter().any(|pid| pid == &snap.project_id)
+                    })
+                } else {
+                    false
+                };
+                if is_known_open {
+                    effective_is_merged = false;
+                } else {
+                    let default_branch = state
+                        .store
+                        .list_projects()
+                        .await
+                        .into_iter()
+                        .find(|p| p.id == snap.project_id)
+                        .map(|p| p.default_branch)
+                        .unwrap_or_else(|| "main".into());
+                    if !is_worktree_branch_merged_into_default(
+                        &PathBuf::from(&worktree_path),
+                        &default_branch,
+                    )
+                    .await
+                    {
+                        effective_is_merged = false;
+                    }
+                }
+            }
+        }
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let wt = PathBuf::from(&worktree_path);
+        with_worktree_lock(&wt, || {
+            let Some(mut flow) = load_flow_state(&wt) else {
+                return Ok(None);
+            };
+            if flow.sync_pr_and_merge(
+                pr_number,
+                pr_url,
+                has_changes_requested,
+                all_approved,
+                effective_is_merged,
+                now_ms(),
+            ) {
+                save_flow_state(&wt, &flow)?;
+                Ok(Some(flow))
+            } else {
+                Ok(None)
+            }
+        })
+    })
+    .await
+    .map_err(|e| format!("Flow PR sync failed: {}", e))?
 }

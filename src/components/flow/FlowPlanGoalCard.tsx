@@ -7,18 +7,21 @@ import {
   getFlowStageDocFile,
 } from "../../utils/flowMachine";
 import { getStageNumberCode } from "../../utils/flowRegistry";
+import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
 
 interface FlowPlanGoalCardProps {
+  projectId: string;
   worktreePath?: string;
   branch: string;
   initialGoal: string;
   initialPreset?: FlowPresetId;
+  initialAutopilot?: boolean;
   isEditingExisting: boolean;
   isCiOnly: boolean;
   busy: boolean;
   skipNextLabel?: string;
   pipelinePreviewLabels?: readonly string[];
-  onStartPlan: (goal: string, preset: FlowPresetId) => void;
+  onStartPlan: (goal: string, preset: FlowPresetId, autopilot: boolean) => void;
   onSkipToBuild: () => void;
   onCancelEdit?: () => void;
   onOpenPipelineConfig?: () => void;
@@ -29,10 +32,12 @@ interface FlowPlanGoalCardProps {
  * Zero-Blur, `React.memo`.
  */
 export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
+  projectId,
   worktreePath,
   branch,
   initialGoal,
   initialPreset = "full",
+  initialAutopilot = false,
   isEditingExisting,
   isCiOnly,
   busy,
@@ -45,6 +50,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
 }: FlowPlanGoalCardProps) {
   const [draft, setDraft] = useState(initialGoal);
   const [preset, setPreset] = useState<FlowPresetId>(initialPreset);
+  const [autopilot, setAutopilot] = useState<boolean>(initialAutopilot);
 
   useEffect(() => {
     setDraft(initialGoal);
@@ -53,6 +59,10 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
   useEffect(() => {
     setPreset(initialPreset);
   }, [initialPreset, worktreePath, branch]);
+
+  useEffect(() => {
+    setAutopilot(initialAutopilot);
+  }, [initialAutopilot, worktreePath, branch]);
 
   useEffect(() => {
     if (!isEditingExisting || !onCancelEdit) return;
@@ -71,7 +81,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
   const submit = () => {
     const trimmed = draft.trim();
     if (!trimmed || busy) return;
-    onStartPlan(trimmed, preset);
+    onStartPlan(trimmed, preset, autopilot);
   };
 
   return (
@@ -224,6 +234,15 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
               </div>
             )}
           </div>
+
+          {/* Per-Flow Autopilot Toggle (Default OFF) */}
+          <FlowAutopilotToggle
+            variant="card"
+            enabled={autopilot}
+            projectId={projectId}
+            disabled={busy}
+            onToggle={setAutopilot}
+          />
 
           {/* Clean Goal Input */}
           <div className="flex flex-col gap-1.5">

@@ -4,6 +4,7 @@ import {
   isTauriRuntime,
 } from "../services/tauriBridge";
 import { useAppStore } from "../store/useAppStore";
+import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { detectPrCreatedSignal } from "../utils/teamReviews";
 import { normalizePath } from "../workers/dashboardLogic";
@@ -137,6 +138,8 @@ export function useTrackBPrDetector() {
             if (!mounted || !candidate.eligible_for_auto_prompt) return;
 
             const ui = useUiStore.getState();
+            const wtFlow = useFlowStore.getState().flowsByWorktree[normalizePath(worktreePath)];
+            if (wtFlow?.autopilot?.enabled && wtFlow.autopilot.status === "running") return;
             // Avoid clobbering an already-open picker modal
             if (ui.reviewPickerTarget) return;
             ui.setPendingPrReviewPrompt(candidate);

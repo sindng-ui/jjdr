@@ -170,6 +170,45 @@ export interface FlowCleanupCompleteResult {
   flow_dir_removed: boolean;
 }
 
+export type FlowAutopilotStatus = "off" | "running" | "paused" | "completed";
+
+export type FlowAutopilotPauseReason =
+  | "human_decision"
+  | "permission_pending"
+  | "security_warning"
+  | "no_changes"
+  | "missing_doc"
+  | "self_review_max_fixes"
+  | "pr_not_detected"
+  | "pr_is_draft"
+  | "no_favorite_reviewers"
+  | "team_review_disabled"
+  | "review_request_failed"
+  | "session_interrupted"
+  | "dispatch_no_response"
+  | "terminal_error"
+  | "user_manual_jump"
+  | "user_paused"
+  | (string & {});
+
+export interface FlowAutopilotState {
+  enabled: boolean;
+  status: FlowAutopilotStatus;
+  pause_reason?: FlowAutopilotPauseReason | null;
+  pause_detail?: string | null;
+  auto_resumable: boolean;
+  self_review_fix_attempts: number;
+  review_requested_pr?: number | null;
+  last_transition_ms?: number | null;
+}
+
+export interface FlowAutopilotCountdown {
+  targetStage: FlowStageId;
+  targetLabel: string;
+  deadlineMs: number;
+  actionKind: string;
+}
+
 export interface FlowStageRecord {
   status: FlowStageStatus;
   started_ms?: number | null;
@@ -196,6 +235,7 @@ export interface FlowState {
   pr_number?: number | null;
   pr_url?: string | null;
   review_tracker?: FlowReviewTracker;
+  autopilot?: FlowAutopilotState;
   created_ms: number;
   updated_ms: number;
 }

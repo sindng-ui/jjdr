@@ -11,6 +11,7 @@ import {
   flowSkipToStage,
   flowStartPlan,
   flowTransitionStage,
+  flowUpdateAutopilot,
 } from "../services/tauriFlowBridge";
 import { closeDocTerminalSplitMode } from "../utils/docSplitWorkspace";
 import {
@@ -24,6 +25,9 @@ import {
 import {
   buildFlowTeardownTarget,
   buildResumeFallbackPrompt,
+  runPauseFlowAutopilot,
+  runResumeFlowAutopilot,
+  runSetFlowAutopilot,
   syncStageDocTargetInUi,
 } from "../utils/flowPaneDispatchHelpers";
 import {
@@ -230,11 +234,19 @@ export function useFlowPaneActions({
       if (busyRef.current) return;
       setBusyGuarded(true);
       try {
-        const updated = await flowSkipToStage(
+        let updated = await flowSkipToStage(
           worktreePath,
           target,
           markIntermediate
         );
+        if (updated.autopilot?.enabled && updated.autopilot.status === "running") {
+          updated = await flowUpdateAutopilot({
+            worktree_path: worktreePath,
+            action: "pause",
+            reason: "user_manual_jump",
+            auto_resumable: false,
+          }).catch(() => updated);
+        }
         useFlowStore.getState().upsertFlow(worktreePath, updated);
         if (isSameWorktree()) setViewingFlowStage(target);
         const targetLabel = getFlowStageDescriptor(target, updated).label;
@@ -568,7 +580,7 @@ export function useFlowPaneActions({
   ]);
 
   const handleStartPlanWithGoal = useCallback(
-    async (goalText: string, preset?: FlowPresetId) => {
+    async (goalText: string, preset?: FlowPresetId, autopilot?: boolean) => {
       const trimmed = goalText.trim();
       if (!trimmed || busyRef.current) return;
       await executeFlowDispatch({
@@ -578,6 +590,7 @@ export function useFlowPaneActions({
             worktree_path: worktreePath,
             goal: trimmed,
             preset: preset ?? flow.preset ?? "full",
+            autopilot,
           }),
         targetStage: "plan",
         onBeforeDispatch: () => setEditingGoal(false),
@@ -818,6 +831,24 @@ export function useFlowPaneActions({
     }
   }, [worktreePath, viewingStage, openStageDocIfReady, showToast]);
 
+  const handleToggleAutopilot = useCallback(
+    async (enabled: boolean) => {
+      if (busyRef.current) return;
+      await runSetFlowAutopilot(worktreePath, enabled);
+    },
+    [worktreePath]
+  );
+
+  const handlePauseAutopilot = useCallback(
+    () => void runPauseFlowAutopilot(worktreePath),
+    [worktreePath]
+  );
+
+  const handleResumeAutopilot = useCallback(
+    () => void runResumeFlowAutopilot(worktreePath),
+    [worktreePath]
+  );
+
   return {
     busy,
     handleSelectStage,
@@ -843,5 +874,8 @@ export function useFlowPaneActions({
     handleSyncStageToNextDone,
     handleImportCandidateDoc,
     handleManualDocCheck,
+    handleToggleAutopilot,
+    handlePauseAutopilot,
+    handleResumeAutopilot,
   };
 }

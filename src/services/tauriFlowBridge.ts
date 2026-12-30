@@ -30,6 +30,7 @@ export function flowInitWorktree(input: {
   branch: string;
   goal: string;
   preset?: FlowPresetId;
+  autopilot?: boolean;
 }): Promise<FlowInitOutput> {
   return invoke<FlowInitOutput>("flow_init_worktree", { input });
 }
@@ -39,6 +40,7 @@ export function flowStartPlan(input: {
   worktree_path: string;
   goal: string;
   preset?: FlowPresetId;
+  autopilot?: boolean;
 }): Promise<FlowPreparedPrompt> {
   return invoke<FlowPreparedPrompt>("flow_start_plan", { input });
 }
@@ -324,5 +326,53 @@ export function flowDetectBranchPr(
     }
   });
   inFlightBranchPrDetects.set(key, req);
+  return req;
+}
+
+export type FlowAutopilotUpdateAction =
+  | "pause"
+  | "resume"
+  | "complete"
+  | "record_self_review_fix";
+
+export function flowSetAutopilot(
+  worktreePath: string,
+  enabled: boolean
+): Promise<FlowState> {
+  return invoke<FlowState>("flow_set_autopilot", { worktreePath, enabled });
+}
+
+export function flowUpdateAutopilot(input: {
+  worktree_path: string;
+  action: FlowAutopilotUpdateAction;
+  reason?: string | null;
+  detail?: string | null;
+  auto_resumable?: boolean;
+  pr_number?: number | null;
+  reset_fix_attempts?: boolean;
+}): Promise<FlowState> {
+  return invoke<FlowState>("flow_update_autopilot", { input });
+}
+
+const projectRepoUrlCache = new Map<string, Promise<string | null>>();
+
+export function flowResolveProjectRepoUrl(
+  projectId: string
+): Promise<string | null> {
+  const key = projectId.trim();
+  if (!key) return Promise.resolve(null);
+  const cached = projectRepoUrlCache.get(key);
+  if (cached) return cached;
+  const req = invoke<string | null>("flow_resolve_project_repo_url", {
+    projectId: key,
+  }).catch(() => {
+    projectRepoUrlCache.delete(key);
+    return null;
+  });
+  if (projectRepoUrlCache.size >= 100) {
+    const oldest = projectRepoUrlCache.keys().next().value;
+    if (oldest !== undefined) projectRepoUrlCache.delete(oldest);
+  }
+  projectRepoUrlCache.set(key, req);
   return req;
 }

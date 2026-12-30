@@ -358,6 +358,7 @@ export async function dispatchFlowPromptToSession(opts: {
   sessionMode: FlowSessionMode;
   customAgent?: string | null;
   autonomous?: boolean;
+  stealFocus?: boolean;
 }): Promise<string | null> {
   const app = useAppStore.getState();
   const project = app.projects.find((p) => p.id === opts.projectId);
@@ -369,7 +370,10 @@ export async function dispatchFlowPromptToSession(opts: {
 
   if (opts.sessionMode === "same_session" && liveAddr && !opts.customAgent) {
     const cardKey = `wt::${opts.projectId}::${normWt}`;
-    if (useUiStore.getState().attachedAddress !== liveAddr) {
+    if (
+      opts.stealFocus !== false &&
+      useUiStore.getState().attachedAddress !== liveAddr
+    ) {
       useUiStore
         .getState()
         .selectCardAndAttach({ cardKey, address: liveAddr, attach: true, remember: true });
@@ -394,10 +398,12 @@ export async function dispatchFlowPromptToSession(opts: {
   });
   if (newAddr) {
     useAppStore.getState().recordLastAgent(normWt, argv);
-    const cardKey = `wt::${opts.projectId}::${normWt}`;
-    useUiStore
-      .getState()
-      .selectCardAndAttach({ cardKey, address: newAddr, attach: true, remember: true });
+    if (opts.stealFocus !== false) {
+      const cardKey = `wt::${opts.projectId}::${normWt}`;
+      useUiStore
+        .getState()
+        .selectCardAndAttach({ cardKey, address: newAddr, attach: true, remember: true });
+    }
   }
   return newAddr;
 }
@@ -414,6 +420,7 @@ export function tryAutoOpenZenFlowCard(
   flow: FlowState | null
 ): boolean {
   if (!flow || !activeCard.projectId) return false;
+  if (flow.autopilot?.enabled && flow.autopilot.status === "running") return false;
   if (isPermissionApprovalPending(activeCard.terminal)) return false;
 
   const ui = useUiStore.getState();

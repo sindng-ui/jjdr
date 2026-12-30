@@ -186,4 +186,39 @@ describe("useFlowStore", () => {
     useFlowStore.getState().clearZenAutoOpened("wt::p1::missing");
     expect(useFlowStore.getState().zenAutoOpenedStamps).toBe(refBefore);
   });
+
+  it("tracks autopilot state equality and cleans up countdowns on removeFlow", () => {
+    const base = mkFlow("ap", 100);
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-ap", base);
+    const withAp: FlowState = {
+      ...base,
+      updated_ms: 100,
+      autopilot: {
+        enabled: true,
+        status: "running",
+        auto_resumable: false,
+        self_review_fix_attempts: 0,
+      },
+    };
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-ap", withAp);
+    const refAfter = useFlowStore.getState().flowsByWorktree;
+    expect(useFlowStore.getState().flowsByWorktree["k:/repo/wt-ap"].autopilot?.status).toBe("running");
+
+    // Identical autopilot preserves reference
+    useFlowStore.getState().upsertFlow("K:\\repo\\wt-ap", {
+      ...withAp,
+      autopilot: { ...withAp.autopilot! },
+    });
+    expect(useFlowStore.getState().flowsByWorktree).toBe(refAfter);
+
+    useFlowStore.getState().setAutopilotCountdown("K:\\repo\\wt-ap", {
+      targetStage: "build",
+      targetLabel: "구현",
+      deadlineMs: 999_999,
+      actionKind: "dispatch_stage",
+    });
+    expect(useFlowStore.getState().autopilotCountdownByWt["k:/repo/wt-ap"]?.targetStage).toBe("build");
+    useFlowStore.getState().removeFlow("K:\\repo\\wt-ap");
+    expect(useFlowStore.getState().autopilotCountdownByWt["k:/repo/wt-ap"]).toBeUndefined();
+  });
 });

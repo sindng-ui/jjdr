@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use super::types::Status;
+use super::types::{Status, Terminal};
 
 /// Extracts the terminal address from an unwrapped `herdr-core` event object.
 pub fn extract_event_address(val: &Value) -> Option<String> {
@@ -11,6 +11,39 @@ pub fn extract_event_address(val: &Value) -> Option<String> {
         .or_else(|| val.get("terminal"))
         .and_then(|v| v.as_str())
         .map(String::from)
+}
+
+/// Extracts a terminal lifecycle state (`"live"` or `"finished"`) from an unwrapped
+/// `herdr-core` event, strictly ignoring non-lifecycle OSC 7501 status words (`"done"`,
+/// `"idle"`, `"working"`, `"blocked"`, `"error"`) carried by `turn`/`status` events so
+/// `term.state` is never clobbered away from `"live"`.
+pub fn parse_terminal_lifecycle_state(kind: &str, raw: &Value) -> Option<&'static str> {
+    match kind {
+        "finished" => Some("finished"),
+        "restarted" => Some("live"),
+        "status" | "turn" | "title" | "labels" | "size" | "foreground" | "keep" | "lost" => None,
+        _ => match raw.get("state").and_then(|v| v.as_str()) {
+            Some("live") => Some("live"),
+            Some("finished") => Some("finished"),
+            _ => None,
+        },
+    }
+}
+
+/// Extracts a full `Terminal` object from either legacy `{"terminal": {...}}` payloads
+/// or `hc 0.1.17` `created` events where `params.data` itself is the `Terminal` JSON.
+pub fn extract_created_or_full_terminal(kind: &str, raw: &Value) -> Option<Terminal> {
+    if let Some(term_val) = raw.get("terminal").filter(|v| v.is_object()) {
+        if let Ok(term) = serde_json::from_value::<Terminal>(term_val.clone()) {
+            return Some(term);
+        }
+    }
+    if kind == "created" && raw.get("address").and_then(|v| v.as_str()).is_some() {
+        if let Ok(term) = serde_json::from_value::<Terminal>(raw.clone()) {
+            return Some(term);
+        }
+    }
+    None
 }
 
 /// Returns true when two optional `Status` snapshots carry identical observable fields.
@@ -145,7 +178,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        extract_event_address, is_braille_spinner_only_title_change, is_same_status,
+        extract_created_or_full_terminal, extract_event_address,
+        is_braille_spinner_only_title_change, is_same_status, parse_terminal_lifecycle_state,
         should_suppress_incremental_noop, strip_leading_braille_spinner, unwrap_herdr_event,
     };
     use crate::herdr::types::Status;
@@ -282,5 +316,82 @@ mod tests {
         assert!(!should_suppress_incremental_noop("title", true, false, false));
         assert!(!should_suppress_incremental_noop("status", false, true, false));
         assert!(!should_suppress_incremental_noop("finished", true, true, false));
+    }
+
+    #[test]
+    fn turn_and_status_events_never_clobber_terminal_lifecycle_state() {
+        let turn_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 20,
+                "terminal": "t5g",
+                "type": "turn",
+                "data": { "turn": 1, "state": "done" }
+            }
+        }));
+        assert_eq!(parse_terminal_lifecycle_state("turn", &turn_ev), None);
+
+        let status_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 21,
+                "terminal": "t5g",
+                "type": "status",
+                "data": { "state": "done", "status": { "app": "antigravity", "state": "done" } }
+            }
+        }));
+        assert_eq!(parse_terminal_lifecycle_state("status", &status_ev), None);
+
+        assert_eq!(
+            parse_terminal_lifecycle_state("finished", &json!({ "exit_code": 0 })),
+            Some("finished")
+        );
+        assert_eq!(
+            parse_terminal_lifecycle_state("restarted", &json!({})),
+            Some("live")
+        );
+        assert_eq!(
+            parse_terminal_lifecycle_state("custom", &json!({ "state": "done" })),
+            None
+        );
+        assert_eq!(
+            parse_terminal_lifecycle_state("custom", &json!({ "state": "live" })),
+            Some("live")
+        );
+        assert_eq!(
+            parse_terminal_lifecycle_state("custom", &json!({ "state": "finished" })),
+            Some("finished")
+        );
+    }
+
+    #[test]
+    fn extracts_hc_017_created_terminal_when_data_is_terminal_object_directly() {
+        let created_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 1,
+                "terminal": "t1",
+                "type": "created",
+                "data": {
+                    "address": "t1",
+                    "argv": ["agy", "--dangerously-skip-permissions"],
+                    "cwd": "K:/repo-wt-1",
+                    "state": "live",
+                    "labels": { "jjdr.agent": "agy" },
+                    "created_ms": 1798630786181u64,
+                    "cols": 200,
+                    "rows": 120,
+                    "screen": "exact"
+                }
+            }
+        }));
+        let term = extract_created_or_full_terminal("created", &created_ev)
+            .expect("should parse hc 0.1.17 created terminal");
+        assert_eq!(term.address, "t1");
+        assert_eq!(term.state, "live");
+        assert_eq!(term.labels.get("jjdr.agent").map(String::as_str), Some("agy"));
     }
 }

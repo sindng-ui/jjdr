@@ -155,7 +155,15 @@ export function resolveFlowChipSummary(
   const stage = flow.current_stage;
   const desc = getFlowStageDescriptor(stage, flow);
   const rec = getFlowStageRecord(flow, stage);
-  const withGoal = (base: string) => appendGoalToTooltip(base, flow.goal);
+  const withGoal = (base: string) => {
+    const apTag =
+      flow.autopilot?.enabled && flow.autopilot.status === "running"
+        ? " · ⚡ 자동 진행"
+        : flow.autopilot?.enabled && flow.autopilot.status === "paused"
+        ? ` · ⏸ 자동 정지(${flow.autopilot.pause_detail || flow.autopilot.pause_reason || "확인 필요"})`
+        : "";
+    return appendGoalToTooltip(`${base}${apTag}`, flow.goal);
+  };
 
   if (
     desc.capabilities.supportsGoalEntry &&
@@ -291,6 +299,20 @@ export function resolveFlowChipSummary(
       tone: "run",
       needsApproval: false,
       tooltip: withGoal(`Flow · ${desc.label} 진행 중 — 클릭하여 Alt+W Flow 열기`),
+    };
+  }
+
+  if (
+    !opts?.isAiRunning &&
+    flow.autopilot?.enabled &&
+    flow.autopilot.status === "paused"
+  ) {
+    return {
+      label: `${desc.shortLabel} 자동 정지`,
+      shortLabel: `${desc.shortLabel} 정지`,
+      tone: "action",
+      needsApproval: true,
+      tooltip: withGoal(`Flow · ${desc.label} 자동 진행 정지`),
     };
   }
 

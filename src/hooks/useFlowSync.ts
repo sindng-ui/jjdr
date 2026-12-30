@@ -23,6 +23,7 @@ import {
   resolvePassiveFlowReviewSignals,
 } from "../utils/flowViewState";
 import { shouldAutoNudgeMissingStageDoc } from "../utils/flowArtifactRecovery";
+import { isFlowAutopilotDispatchBarrierActive } from "../utils/flowAutopilot";
 import { resolveActionGateWaitingReason } from "../utils/flowBuildCompletion";
 import {
   collectPendingReviewEvents,
@@ -372,7 +373,8 @@ export function useFlowSync(): void {
             shouldCheckDoc &&
             currentStageDesc?.kind === "action_gate" &&
             !checkInFlight.has(normWt) &&
-            !isFlowPaneDispatchActive()
+            !isFlowPaneDispatchActive() &&
+            !isFlowAutopilotDispatchBarrierActive(normWt)
           ) {
             const wtPath = wt.path;
             const expectedFlowId = flow.id;
@@ -390,6 +392,7 @@ export function useFlowSync(): void {
               if (
                 disposed ||
                 isFlowPaneDispatchActive() ||
+                isFlowAutopilotDispatchBarrierActive(normWt) ||
                 checkInFlight.has(normWt)
               ) {
                 return;
@@ -750,7 +753,8 @@ export function useFlowSync(): void {
             flow,
             prNumber,
             wt.dirty_count,
-            Boolean(wt.is_merged)
+            Boolean(wt.is_merged),
+            { hasOpenPrSignal: Boolean(matchedOpenPr) }
           );
 
           const prSig = `${flow.id}|${flow.current_stage}|${prNumber ?? ""}|${

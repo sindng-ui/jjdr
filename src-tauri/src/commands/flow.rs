@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::flow_autopilot::apply_optional_autopilot_on_init;
 use crate::commands::flow_recovery::{
     prompt_stage_for_skill, resolve_stage_doc_abs_path, ProjectPromptMeta,
 };
@@ -39,6 +40,8 @@ pub struct FlowInitInput {
     pub goal: String,
     #[serde(default)]
     pub preset: Option<FlowPresetId>,
+    #[serde(default)]
+    pub autopilot: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +51,8 @@ pub struct FlowStartPlanInput {
     pub goal: String,
     #[serde(default)]
     pub preset: Option<FlowPresetId>,
+    #[serde(default)]
+    pub autopilot: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -107,6 +112,7 @@ pub async fn flow_init_worktree(
     let branch = input.branch.clone();
     let goal = input.goal.clone();
     let preset_opt = input.preset;
+    let autopilot_opt = input.autopilot;
     let prompt_meta = ProjectPromptMeta::from_project(Some(&proj));
 
     tokio::task::spawn_blocking(move || {
@@ -120,8 +126,12 @@ pub async fn flow_init_worktree(
                 &prompt_meta.custom_stages,
                 &prompt_meta.pipeline,
             )?;
+            let ts = now_ms();
             if let Some(p) = preset_opt {
-                flow.apply_preset(p, now_ms());
+                flow.apply_preset(p, ts);
+            }
+            apply_optional_autopilot_on_init(&mut flow, autopilot_opt, ts);
+            if preset_opt.is_some() || autopilot_opt.is_some() {
                 save_flow_state(&wt_path, &flow)?;
             }
             let has_goal = !goal.trim().is_empty();
@@ -170,6 +180,7 @@ pub async fn flow_start_plan(
     let wt_path = PathBuf::from(&input.worktree_path);
     let prompt_meta = ProjectPromptMeta::from_project(proj.as_ref());
     let preset_opt = input.preset;
+    let autopilot_opt = input.autopilot;
 
     tokio::task::spawn_blocking(move || {
         with_worktree_lock(&wt_path, || {
@@ -183,6 +194,7 @@ pub async fn flow_start_plan(
                 .unwrap_or(0);
             flow.apply_project_flow_config(&prompt_meta.custom_stages, &prompt_meta.pipeline, ts);
             flow.start_plan_with_goal(goal, preset_opt, ts);
+            apply_optional_autopilot_on_init(&mut flow, autopilot_opt, ts);
 
             let prompt_ctx =
                 prompt_meta.build_context(&flow, &FlowStageId::Plan, Vec::new(), None, false);
@@ -481,6 +493,7 @@ pub async fn flow_skip_to_stage(
 
 #[tauri::command]
 pub async fn flow_sync_pr_status(
+    state: State<'_, AppState>,
     worktree_path: String,
     pr_number: Option<u32>,
     pr_url: Option<String>,
@@ -488,29 +501,16 @@ pub async fn flow_sync_pr_status(
     all_approved: bool,
     is_merged: bool,
 ) -> Result<Option<FlowState>, String> {
-    tokio::task::spawn_blocking(move || {
-        let wt = PathBuf::from(&worktree_path);
-        with_worktree_lock(&wt, || {
-            let Some(mut flow) = load_flow_state(&wt) else {
-                return Ok(None);
-            };
-            if flow.sync_pr_and_merge(
-                pr_number,
-                pr_url,
-                has_changes_requested,
-                all_approved,
-                is_merged,
-                now_ms(),
-            ) {
-                save_flow_state(&wt, &flow)?;
-                Ok(Some(flow))
-            } else {
-                Ok(None)
-            }
-        })
-    })
+    super::flow_recovery::sync_flow_pr_status_inner(
+        &state,
+        worktree_path,
+        pr_number,
+        pr_url,
+        has_changes_requested,
+        all_approved,
+        is_merged,
+    )
     .await
-    .map_err(|e| format!("Flow PR sync failed: {}", e))?
 }
 
 #[tauri::command]
@@ -598,10 +598,8 @@ pub struct FlowExportPrBundleInput {
     pub project_id: String,
     pub worktree_path: String,
     pub folder_name: String,
-    #[serde(default)]
-    pub include_files: Vec<String>,
-    #[serde(default = "default_true")]
-    pub include_readme: bool,
+    #[serde(default)] pub include_files: Vec<String>,
+    #[serde(default = "default_true")] pub include_readme: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -609,23 +607,15 @@ pub struct FlowCompleteCleanupInput {
     pub project_id: String,
     pub project_name: String,
     pub worktree_path: String,
-    #[serde(default = "default_true")]
-    pub save_archive: bool,
-    #[serde(default)]
-    pub export_bundle: bool,
-    #[serde(default)]
-    pub bundle_folder_name: String,
-    #[serde(default)]
-    pub bundle_include_files: Vec<String>,
-    #[serde(default = "default_true")]
-    pub bundle_include_readme: bool,
-    #[serde(default)]
-    pub remove_flow_dir: bool,
+    #[serde(default = "default_true")] pub save_archive: bool,
+    #[serde(default)] pub export_bundle: bool,
+    #[serde(default)] pub bundle_folder_name: String,
+    #[serde(default)] pub bundle_include_files: Vec<String>,
+    #[serde(default = "default_true")] pub bundle_include_readme: bool,
+    #[serde(default)] pub remove_flow_dir: bool,
 }
 
-fn default_true() -> bool {
-    true
-}
+fn default_true() -> bool { true }
 
 #[tauri::command]
 pub async fn flow_record_review_event(
