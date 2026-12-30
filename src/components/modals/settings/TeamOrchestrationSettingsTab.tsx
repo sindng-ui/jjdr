@@ -175,7 +175,7 @@ export const TeamOrchestrationSettingsTab = React.memo(
         : "github.sec.samsung.net");
 
     return (
-      <div className="space-y-4">
+      <div id="settings-team-review" className="space-y-4">
         {/* Live GitHub ETag Auto-Review Master Switch Banner */}
         <div
           className="rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"

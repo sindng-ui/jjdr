@@ -1,0 +1,28 @@
+Radar Flow 상태 칩 중복 스피너 제거 검증 결과 (2026-12-30)
+============================================================
+
+1. npm run check:flow
+   - Vitest Flow Suite: 14 files passed / 95 tests passed
+     (src/utils/__tests__/flowHardening.test.ts 14 tests 포함 — hideSpinner · Radar 단일 스피너 · Zen 스피너 유지 계약 추가)
+   - Rust Cargo Test (flow::): 48 passed, 0 failed
+   - Exit Code: 0
+
+2. npm run check:perf
+   - 6 files passed / 51 tests passed
+     (Zero-Blur, 900-line ceiling [RadarWorktreeRow.tsx: 890 lines, FlowStageChip.tsx: 119 lines], strictDirs atomic subscription, [data-jjdr-idle="true"] animation pause)
+   - Exit Code: 0
+
+3. npm run check:map
+   - Mapped entries: 568 | Checked in 24ms
+   - docs/app_map/flow.md (89 lines / 28.5 KB), docs/app_map/frontend_views.md (79 lines / 18.9 KB)
+   - PASS: 모든 링크·경로·커버리지·용량 기준 충족
+   - Exit Code: 0
+
+4. npm run test
+   - Test Files: 117 passed (117)
+   - Tests: 662 passed (662)
+   - Exit Code: 0
+
+5. npm run build
+   - tsc && vite build (3577 modules transformed, built in 23.95s)
+   - Exit Code: 0

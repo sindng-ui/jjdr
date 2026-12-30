@@ -11,7 +11,7 @@
 | :---: | :--- | :---: |
 | **0** | `herdr-core` · `gh` 로그인 · AI CLI · `jjdr` 설치 | 1분 |
 | **1** | 리뷰할 로컬 Git 프로젝트 등록 *(또는 리뷰 전용 모드)* | 20초 |
-| **2** | `Settings` → `Team Orchestration` → `Enabled` + `Test GitHub Auth` | 30초 |
+| **2** | `Settings` → `Team Reviews` → `Enabled` + `Test GitHub Auth` | 30초 |
 | **3** | `Reviews (Ctrl+4)` → 상단 **`자동승인` ON** 켜두기 | 10초 |
 | **4** | `Models & Workers` → 고급 / 중급 / 하급(Fallback) 모델 입력 | 30초 |
 | **5** | `Prompts` → 팀 리뷰 프롬프트 입력 후 저장 | 30초 |
@@ -53,7 +53,7 @@
 
 ![STEP 2 Settings Team Orchestration 활성화 및 인증 테스트](./assets/guide/01-settings-team-enable.png)
 
-1. **`①`** 좌측 하단 `⚙ Settings` 클릭 → **`Team Orchestration`** 탭 선택
+1. **`①`** 좌측 하단 `⚙ Settings` 클릭 → **`Team Reviews`** 탭 선택
 2. **`②`** 우측 상단 스위치를 **`Enabled`**로 켜기
 3. **`③`** 연결 정보 확인:
    - **Host**: GitHub.com이면 비워둠 / 사내 GHE면 호스트명 입력

@@ -17,6 +17,7 @@ interface FlowStageChipProps {
   showFullLabel?: boolean;
   omitPrPrefix?: boolean;
   returnToZenInbox?: boolean;
+  hideSpinner?: boolean;
 }
 
 const TONE_STYLE: Record<
@@ -53,6 +54,7 @@ const TONE_STYLE: Record<
 /**
  * O(1) ultra-slim Flow stage chip for `RadarWorktreeRow` and Zen Working rows.
  * Returns `null` (0 DOM, 0 re-renders) for Quick (non-Flow) worktrees.
+ * Pass `hideSpinner` in rows that already render their own running spinner (e.g. Radar).
  */
 export const FlowStageChip = React.memo(function FlowStageChip({
   projectId,
@@ -64,6 +66,7 @@ export const FlowStageChip = React.memo(function FlowStageChip({
   showFullLabel = false,
   omitPrPrefix = false,
   returnToZenInbox = false,
+  hideSpinner = false,
 }: FlowStageChipProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
@@ -102,7 +105,7 @@ export const FlowStageChip = React.memo(function FlowStageChip({
       style={style}
       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-bold shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
     >
-      {effectiveAiRunning ? (
+      {effectiveAiRunning && !hideSpinner ? (
         <span
           className="jjdr-run-spinner jjdr-run-spinner-xs"
           aria-hidden="true"

@@ -581,6 +581,14 @@ html.jjdr-overlay-root #root {
   letter-spacing: 0 !important;
 }
 
+/* Settings anchor jump highlight (Zero-Blur) */
+[data-jjdr-settings-highlight="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+  border-radius: 16px;
+  scroll-margin-top: 14px;
+}
+
 /* Slim organic scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

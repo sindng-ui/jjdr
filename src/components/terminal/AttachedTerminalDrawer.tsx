@@ -516,7 +516,7 @@ export const AttachedTerminalDrawer = React.memo(
     ]);
 
     const handleOpenPresetSettings = useCallback(
-      () => openSettingsAt("general", "settings-prompt-presets"),
+      () => openSettingsAt("ai", "settings-prompt-presets"),
       [openSettingsAt]
     );
 

@@ -460,7 +460,7 @@ export const QuickFileModal = React.memo(function QuickFileModal() {
 
   const handleOpenSymbolSettings = useCallback(() => {
     setOpen(false);
-    openSettingsAt("general");
+    openSettingsAt("performance", "settings-symbol-index");
   }, [setOpen, openSettingsAt]);
 
   const handleOpenEmptyPath = useCallback(

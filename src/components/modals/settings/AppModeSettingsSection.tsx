@@ -17,7 +17,7 @@ export const AppModeSettingsSection = React.memo(
     onSelectAppMode,
   }: AppModeSettingsSectionProps) {
     return (
-      <section className="space-y-2.5">
+      <section id="settings-app-mode" className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <GitPullRequest

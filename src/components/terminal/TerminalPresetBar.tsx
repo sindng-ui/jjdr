@@ -170,7 +170,7 @@ export const TerminalPresetBar = React.memo(function TerminalPresetBar({
       <button
         type="button"
         onClick={onOpenSettings}
-        title="프롬프트 프리셋 편집 (Settings > General & HUD)"
+        title="프롬프트 프리셋 편집 (Settings > AI & Terminal)"
         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
       >
         <Settings2 className="w-3 h-3" />

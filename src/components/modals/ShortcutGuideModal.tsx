@@ -56,7 +56,8 @@ export const ShortcutGuideModal = React.memo(function ShortcutGuideModal() {
     else if (actionId === "open_workspace_symbol") openQuickOpen("symbols");
     else if (actionId === "open_workspace_search") setWorkspaceSearchOpen(true);
     else if (actionId === "open_command_palette") setCommandPaletteOpen(true);
-    else if (actionId === "open_symbol_settings") openSettingsAt("general");
+    else if (actionId === "open_symbol_settings")
+      openSettingsAt("performance", "settings-symbol-index");
   };
 
   if (!open) return null;

@@ -24,7 +24,13 @@ import {
 } from "../../utils/updatePolicy";
 import type { UpdateChannel } from "../../types/domain";
 
-export const UpdateSettingsSection = React.memo(function UpdateSettingsSection() {
+interface UpdateSettingsSectionProps {
+  showTopDivider?: boolean;
+}
+
+export const UpdateSettingsSection = React.memo(function UpdateSettingsSection({
+  showTopDivider = false,
+}: UpdateSettingsSectionProps) {
   const skippedVersion = useAppStore((s) => s.settings.skipped_update_version);
   const updateChannel = normalizeUpdateChannel(
     useAppStore((s) => s.settings.update_channel)
@@ -106,8 +112,11 @@ export const UpdateSettingsSection = React.memo(function UpdateSettingsSection()
 
   return (
     <div
-      className="pt-4 space-y-3"
-      style={{ borderTop: "1px solid var(--divider)" }}
+      id="settings-updates"
+      className={showTopDivider ? "pt-4 space-y-3" : "space-y-3"}
+      style={
+        showTopDivider ? { borderTop: "1px solid var(--divider)" } : undefined
+      }
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">

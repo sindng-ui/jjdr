@@ -21,12 +21,14 @@ import type { AppSettings } from "../../../types/domain";
 interface PerformanceSettingsSectionProps {
   draft: AppSettings;
   onUpdatePerformance: (patch: Partial<AppSettings>) => void;
+  showTopDivider?: boolean;
 }
 
 export const PerformanceSettingsSection = React.memo(
   function PerformanceSettingsSection({
     draft,
     onUpdatePerformance,
+    showTopDivider = true,
   }: PerformanceSettingsSectionProps) {
     const scrollback = normalizeScrollbackLines(draft.terminal_scrollback_lines);
     const splitScrollback = computeSplitScrollbackLines(scrollback);
@@ -44,8 +46,11 @@ export const PerformanceSettingsSection = React.memo(
 
     return (
       <div
-        className="pt-4 space-y-3"
-        style={{ borderTop: "1px solid var(--divider)" }}
+        id="settings-performance"
+        className={showTopDivider ? "pt-4 space-y-3" : "space-y-3"}
+        style={
+          showTopDivider ? { borderTop: "1px solid var(--divider)" } : undefined
+        }
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">

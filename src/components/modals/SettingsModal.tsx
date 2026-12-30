@@ -1,12 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Palette,
-  Plug,
-  Settings,
-  SlidersHorizontal,
-  Users,
-  X,
-} from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Settings, X } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useReviewOnlyUiStore } from "../../store/reviewOnlyUiStore";
 import { useUiStore } from "../../store/useUiStore";
@@ -30,10 +23,20 @@ import {
 } from "../../utils/teamSettings";
 import { normalizePerformanceSettings } from "../../utils/performanceSettings";
 import { validateWorktreeRoot } from "../../services/tauriWorktreeStorageBridge";
+import { SettingsSidebar } from "./settings/SettingsSidebar";
 import { AppearanceSettingsTab } from "./settings/AppearanceSettingsTab";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
+import { AiAutomationSettingsTab } from "./settings/AiAutomationSettingsTab";
+import { CliBridgesSettingsTab } from "./settings/CliBridgesSettingsTab";
 import { TeamOrchestrationSettingsTab } from "./settings/TeamOrchestrationSettingsTab";
-import { IntegrationsSettingsTab } from "./settings/IntegrationsSettingsTab";
+import { WorktreeStorageSettingsTab } from "./settings/WorktreeStorageSettingsTab";
+import { PerformanceIndexSettingsTab } from "./settings/PerformanceIndexSettingsTab";
+import { SystemUpdatesSettingsTab } from "./settings/SystemUpdatesSettingsTab";
+import {
+  computeUnsavedSettingsTabs,
+  getSettingsTabMeta,
+  normalizeSettingsTabId,
+} from "./settings/settingsCatalog";
 import type {
   AppSettings,
   BgOverlayPosition,
@@ -41,38 +44,6 @@ import type {
   ThemeId,
 } from "../../types/domain";
 import type { SettingsTabId } from "../../store/uiStoreTypes";
-
-const SETTINGS_TABS: Array<{
-  id: SettingsTabId;
-  label: string;
-  desc: string;
-  Icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
-}> = [
-  {
-    id: "appearance",
-    label: "Appearance",
-    desc: "테마 · 레이더 · ROOT",
-    Icon: Palette,
-  },
-  {
-    id: "general",
-    label: "General & HUD",
-    desc: "알림 · HUD · 프리셋",
-    Icon: SlidersHorizontal,
-  },
-  {
-    id: "team",
-    label: "Team Orchestration",
-    desc: "GitHub 자동 리뷰 · ETag 폴링",
-    Icon: Users,
-  },
-  {
-    id: "integrations",
-    label: "Bridges & Updates",
-    desc: "Gemini 훅 · 업데이트",
-    Icon: Plug,
-  },
-];
 
 export const SettingsModal = React.memo(function SettingsModal() {
   const open = useUiStore((s) => s.settingsOpen);
@@ -84,8 +55,14 @@ export const SettingsModal = React.memo(function SettingsModal() {
   const setRadarNavWidthPx = useUiStore((s) => s.setRadarNavWidthPx);
   const showToast = useUiStore((s) => s.showToast);
   const teamState = useAppStore((s) => s.teamSnapshot?.state ?? "disabled");
+  const savedSettings = useAppStore((s) => s.settings);
 
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("appearance");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
+    normalizeSettingsTabId(requestedTab)
+  );
+  const [localScrollTarget, setLocalScrollTarget] = useState<string | null>(
+    null
+  );
   const [draft, setDraft] = useState<AppSettings>(() =>
     useAppStore.getState().settings
   );
@@ -93,8 +70,23 @@ export const SettingsModal = React.memo(function SettingsModal() {
   draftRef.current = draft;
   const [localRadarWidth, setLocalRadarWidth] = useState<number>(radarNavWidthPx);
   const radarWidthTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightedElRef = useRef<HTMLElement | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+
+  const clearHighlight = useCallback(() => {
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    if (highlightedElRef.current) {
+      delete highlightedElRef.current.dataset.jjdrSettingsHighlight;
+      highlightedElRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     setLocalRadarWidth(radarNavWidthPx);
@@ -105,14 +97,21 @@ export const SettingsModal = React.memo(function SettingsModal() {
       if (radarWidthTimerRef.current !== null) {
         clearTimeout(radarWidthTimerRef.current);
       }
+      clearHighlight();
     };
-  }, []);
+  }, [clearHighlight]);
 
   useEffect(() => {
     if (open) {
-      setActiveTab(requestedTab);
+      setActiveTab(normalizeSettingsTabId(requestedTab));
     }
   }, [open, requestedTab]);
+
+  useEffect(() => {
+    if (open && scrollTarget) {
+      setActiveTab(normalizeSettingsTabId(requestedTab));
+    }
+  }, [open, requestedTab, scrollTarget]);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
@@ -123,44 +122,125 @@ export const SettingsModal = React.memo(function SettingsModal() {
       };
       draftRef.current = nextDraft;
       setDraft(nextDraft);
+      setLocalScrollTarget(null);
+      clearHighlight();
     }
     wasOpenRef.current = open;
-  }, [open]);
+  }, [open, clearHighlight]);
+
+  const normalizedRequestedTab = normalizeSettingsTabId(requestedTab);
+  const activeAnchorTarget =
+    localScrollTarget ??
+    (scrollTarget && activeTab === normalizedRequestedTab
+      ? scrollTarget
+      : null);
 
   useEffect(() => {
-    if (!open || !scrollTarget) return;
-    if (activeTab !== requestedTab) return;
+    if (!open || !activeAnchorTarget) return;
+    const isFromStore =
+      localScrollTarget === null && scrollTarget === activeAnchorTarget;
     const timer = setTimeout(() => {
       const container = bodyScrollRef.current;
-      const el = container?.querySelector<HTMLElement>(`#${scrollTarget}`);
+      const rawEl = document.getElementById(activeAnchorTarget);
+      const el = rawEl && container?.contains(rawEl) ? rawEl : null;
       if (el) {
+        clearHighlight();
         el.scrollIntoView({ behavior: "smooth", block: "start" });
+        el.dataset.jjdrSettingsHighlight = "true";
+        highlightedElRef.current = el;
+        highlightTimerRef.current = setTimeout(() => {
+          highlightTimerRef.current = null;
+          if (highlightedElRef.current === el) {
+            delete el.dataset.jjdrSettingsHighlight;
+            highlightedElRef.current = null;
+          }
+        }, 1400);
       }
-      clearScrollTarget();
+      if (isFromStore) {
+        clearScrollTarget();
+      } else {
+        setLocalScrollTarget(null);
+      }
     }, 60);
     return () => clearTimeout(timer);
-  }, [open, activeTab, requestedTab, scrollTarget, clearScrollTarget]);
+  }, [
+    open,
+    activeTab,
+    activeAnchorTarget,
+    localScrollTarget,
+    scrollTarget,
+    clearScrollTarget,
+    clearHighlight,
+  ]);
 
-  const persistImmediate = useCallback((next: AppSettings) => {
-    draftRef.current = next;
-    setDraft(next);
-    useAppStore.getState().setSettings(next);
-    void saveSettings(next).catch(() => {});
+  const unsavedTabsKey = useMemo(() => {
+    const set = computeUnsavedSettingsTabs(savedSettings, draft);
+    return set.size === 0 ? "" : Array.from(set).sort().join(",");
+  }, [savedSettings, draft]);
+
+  const unsavedTabs = useMemo<ReadonlySet<SettingsTabId>>(
+    () =>
+      new Set(
+        unsavedTabsKey ? (unsavedTabsKey.split(",") as SettingsTabId[]) : []
+      ),
+    [unsavedTabsKey]
+  );
+
+  const handleSelectTab = useCallback(
+    (tab: SettingsTabId) => {
+      setLocalScrollTarget(null);
+      if (useUiStore.getState().settingsScrollTarget !== null) {
+        clearScrollTarget();
+      }
+      clearHighlight();
+      setActiveTab(tab);
+      if (bodyScrollRef.current) {
+        bodyScrollRef.current.scrollTop = 0;
+      }
+    },
+    [clearHighlight, clearScrollTarget]
+  );
+
+  const handleJumpToSearchItem = useCallback(
+    (tab: SettingsTabId, anchorId: string) => {
+      if (useUiStore.getState().settingsScrollTarget !== null) {
+        clearScrollTarget();
+      }
+      setActiveTab(tab);
+      setLocalScrollTarget(anchorId);
+    },
+    [clearScrollTarget]
+  );
+
+  const persistImmediatePatch = useCallback((patch: Partial<AppSettings>) => {
+    const nextDraft: AppSettings = { ...draftRef.current, ...patch };
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    const persistedNext: AppSettings = {
+      ...useAppStore.getState().settings,
+      ...patch,
+    };
+    useAppStore.getState().setSettings(persistedNext);
+    void saveSettings(persistedNext).catch(() => {});
   }, []);
 
   const handleSelectTheme = useCallback(
     (themeId: ThemeId) => {
-      persistImmediate({ ...draftRef.current, theme: themeId });
+      persistImmediatePatch({ theme: themeId });
     },
-    [persistImmediate]
+    [persistImmediatePatch]
   );
 
   const handleSelectRootMode = useCallback(
     (mode: RootCardMode) => {
-      persistImmediate({ ...draftRef.current, root_card_mode: mode });
+      persistImmediatePatch({ root_card_mode: mode });
     },
-    [persistImmediate]
+    [persistImmediatePatch]
   );
+
+  const handleToggleMergeOverlap = useCallback((checked: boolean) => {
+    setDraft((prev) => ({ ...prev, show_merge_overlap: checked }));
+  }, []);
 
   const handleChangeRadarWidthSmooth = useCallback(
     (px: number) => {
@@ -177,18 +257,16 @@ export const SettingsModal = React.memo(function SettingsModal() {
   );
 
   const handleToggleBgOverlay = useCallback(() => {
-    const prev = draftRef.current;
-    const nextEnabled = !(prev.bg_overlay_enabled ?? false);
-    persistImmediate({ ...prev, bg_overlay_enabled: nextEnabled });
+    const nextEnabled = !(draftRef.current.bg_overlay_enabled ?? false);
+    persistImmediatePatch({ bg_overlay_enabled: nextEnabled });
     if (!nextEnabled) {
       void hideBgOverlay(true).catch(() => {});
     }
-  }, [persistImmediate]);
+  }, [persistImmediatePatch]);
 
   const handleToggleSymbolIndex = useCallback(() => {
-    const prev = draftRef.current;
-    const nextEnabled = !(prev.symbol_index_enabled ?? false);
-    persistImmediate({ ...prev, symbol_index_enabled: nextEnabled });
+    const nextEnabled = !(draftRef.current.symbol_index_enabled ?? false);
+    persistImmediatePatch({ symbol_index_enabled: nextEnabled });
     if (!nextEnabled) {
       void clearSymbolIndexCache(false).catch(() => {});
       showToast("심볼 인덱싱 꺼짐 — RAM 인덱스 해제됨", "info", 1800);
@@ -199,33 +277,33 @@ export const SettingsModal = React.memo(function SettingsModal() {
         2600
       );
     }
-  }, [persistImmediate, showToast]);
+  }, [persistImmediatePatch, showToast]);
 
   const handleUpdatePerformance = useCallback(
     (patch: Partial<AppSettings>) => {
-      const merged: AppSettings = { ...draftRef.current, ...patch };
-      const norm = normalizePerformanceSettings(merged);
-      persistImmediate({ ...merged, ...norm });
+      const base: AppSettings = {
+        ...useAppStore.getState().settings,
+        ...patch,
+      };
+      const norm = normalizePerformanceSettings(base);
+      persistImmediatePatch(norm);
     },
-    [persistImmediate]
+    [persistImmediatePatch]
   );
 
   const handleSelectBgOverlayPosition = useCallback(
     (position: BgOverlayPosition) => {
-      persistImmediate({ ...draftRef.current, bg_overlay_position: position });
+      persistImmediatePatch({ bg_overlay_position: position });
     },
-    [persistImmediate]
+    [persistImmediatePatch]
   );
 
   const handleChangeBgOverlayDuration = useCallback(
     (secs: number) => {
       const clamped = normalizeBgOverlayDurationSecs(secs);
-      persistImmediate({
-        ...draftRef.current,
-        bg_overlay_duration_secs: clamped,
-      });
+      persistImmediatePatch({ bg_overlay_duration_secs: clamped });
     },
-    [persistImmediate]
+    [persistImmediatePatch]
   );
 
   const handlePreviewBgOverlay = useCallback(() => {
@@ -251,71 +329,79 @@ export const SettingsModal = React.memo(function SettingsModal() {
   if (!open) return null;
 
   const handleSave = async () => {
-    const latestState = useAppStore.getState().settings;
-    const latestTeam = normalizeTeamSettings(latestState.team);
-    const draftTeam = normalizeTeamSettings(draft.team);
-    const nextAppMode =
-      draft.app_mode === "review_only" ? "review_only" : "full";
-    const enteringReviewOnly =
-      (latestState.app_mode ?? "full") !== "review_only" &&
-      nextAppMode === "review_only";
-    // Preserve detailed review settings managed in Zen -> Reviews while saving Settings infra fields
-    const mergedTeam = {
-      ...latestTeam,
-      enabled: enteringReviewOnly ? true : draftTeam.enabled,
-      github_host_override: draftTeam.github_host_override,
-      github_id_override: draftTeam.github_id_override,
-      auto_review_paused: draftTeam.auto_review_paused,
-      track_outgoing_prs: draftTeam.track_outgoing_prs,
-      poll_interval_secs: draftTeam.poll_interval_secs,
-    };
-    const validationErr = validateTeamSettings(mergedTeam);
-    if (validationErr) {
-      setActiveTab("team");
-      showToast(validationErr, "error");
-      return;
-    }
-
-    const trimmedWtRoot = (draft.worktree_root_dir ?? "").trim();
-    if (trimmedWtRoot) {
-      const rootCheck = await validateWorktreeRoot(trimmedWtRoot).catch(
-        () => null
-      );
-      if (rootCheck && !rootCheck.ok) {
-        setActiveTab("general");
-        showToast(
-          rootCheck.error ?? "유효하지 않은 Worktree 저장 경로입니다.",
-          "error",
-          5000
-        );
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const latestState = useAppStore.getState().settings;
+      const latestTeam = normalizeTeamSettings(latestState.team);
+      const draftTeam = normalizeTeamSettings(draft.team);
+      const nextAppMode =
+        draft.app_mode === "review_only" ? "review_only" : "full";
+      const enteringReviewOnly =
+        (latestState.app_mode ?? "full") !== "review_only" &&
+        nextAppMode === "review_only";
+      // Preserve detailed review settings managed in Zen -> Reviews while saving Settings infra fields
+      const mergedTeam = {
+        ...latestTeam,
+        enabled: enteringReviewOnly ? true : draftTeam.enabled,
+        github_host_override: draftTeam.github_host_override,
+        github_id_override: draftTeam.github_id_override,
+        auto_review_paused: draftTeam.auto_review_paused,
+        track_outgoing_prs: draftTeam.track_outgoing_prs,
+        poll_interval_secs: draftTeam.poll_interval_secs,
+      };
+      const validationErr = validateTeamSettings(mergedTeam);
+      if (validationErr) {
+        handleSelectTab("team");
+        showToast(validationErr, "error");
         return;
       }
-    }
 
-    const latestSkipped = latestState.skipped_update_version ?? null;
-    const cleanedPresets = (draft.prompt_presets ?? [])
-      .map((p) => ({
-        id: p.id || `preset-${Date.now().toString(36)}`,
-        label: p.label.trim(),
-        prompt: p.prompt.trim(),
-      }))
-      .filter((p) => p.label.length > 0 && p.prompt.length > 0);
-    const toSave: AppSettings = {
-      ...draft,
-      app_mode: nextAppMode,
-      bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
-        draft.bg_overlay_duration_secs
-      ),
-      ...normalizePerformanceSettings(draft),
-      worktree_root_dir: trimmedWtRoot || null,
-      worktree_root_apply_to_auto_review:
-        draft.worktree_root_apply_to_auto_review ?? true,
-      hdd_low_io_mode: draft.hdd_low_io_mode ?? true,
-      prompt_presets: cleanedPresets,
-      team: mergedTeam,
-      skipped_update_version: latestSkipped,
-    };
-    try {
+      const trimmedWtRoot = (draft.worktree_root_dir ?? "").trim();
+      if (trimmedWtRoot) {
+        const rootCheck = await validateWorktreeRoot(trimmedWtRoot).catch(
+          () => null
+        );
+        if (rootCheck && !rootCheck.ok) {
+          handleSelectTab("storage");
+          showToast(
+            rootCheck.error ?? "유효하지 않은 Worktree 저장 경로입니다.",
+            "error",
+            5000
+          );
+          return;
+        }
+      }
+
+      const latestSkipped = latestState.skipped_update_version ?? null;
+      const cleanedPresets = (draft.prompt_presets ?? [])
+        .map((p) => ({
+          id: p.id || `preset-${Date.now().toString(36)}`,
+          label: p.label.trim(),
+          prompt: p.prompt.trim(),
+        }))
+        .filter((p) => p.label.length > 0 && p.prompt.length > 0);
+      const toSave: AppSettings = {
+        ...latestState,
+        show_merge_overlap: draft.show_merge_overlap,
+        app_mode: nextAppMode,
+        stuck_minutes: draft.stuck_minutes,
+        notify_on_blocked: draft.notify_on_blocked,
+        bg_overlay_duration_secs: normalizeBgOverlayDurationSecs(
+          draft.bg_overlay_duration_secs
+        ),
+        codex_yolo_mode: draft.codex_yolo_mode,
+        ...normalizePerformanceSettings(latestState),
+        worktree_root_dir: trimmedWtRoot || null,
+        worktree_root_apply_to_auto_review:
+          draft.worktree_root_apply_to_auto_review ?? true,
+        hdd_low_io_mode: draft.hdd_low_io_mode ?? true,
+        prompt_presets: cleanedPresets,
+        team: mergedTeam,
+        update_channel: latestState.update_channel,
+        skipped_update_version: latestSkipped,
+      };
       const saved = await saveSettings(toSave);
       if (enteringReviewOnly) {
         void hideBgOverlay(true).catch(() => {});
@@ -341,26 +427,20 @@ export const SettingsModal = React.memo(function SettingsModal() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       showToast(`설정 저장 실패: ${msg}`, "error");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
-  const teamDotColor =
-    teamState === "active"
-      ? "var(--ready-fg)"
-      : teamState === "paused"
-      ? "var(--warn-fg)"
-      : teamState === "error"
-      ? "var(--action-fg)"
-      : "var(--text-faint)";
+  const activeTabMeta = getSettingsTabMeta(activeTab);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: "var(--modal-overlay)" }}
     >
-      <div
-        className="jjdr-modal w-[94vw] max-w-[940px] h-[min(84vh,760px)] rounded-[22px] overflow-hidden flex flex-col"
-      >
+      <div className="jjdr-modal w-[94vw] max-w-[960px] h-[min(84vh,760px)] rounded-[22px] overflow-hidden flex flex-col">
         {/* Header */}
         <div
           className="px-5 py-3.5 flex items-center justify-between shrink-0"
@@ -385,72 +465,39 @@ export const SettingsModal = React.memo(function SettingsModal() {
           </button>
         </div>
 
-        {/* 2-Column Body: Left Sidebar Tabs + Wide Right Content */}
+        {/* 2-Column Body: Grouped Searchable Sidebar + Focused Right Content */}
         <div className="flex-1 min-h-0 flex">
-          <nav
-            className="w-[212px] shrink-0 p-3 space-y-1.5 overflow-y-auto"
-            style={{
-              background: "var(--sidebar-bg, var(--input-bg))",
-              borderRight: "1px solid var(--divider)",
-            }}
-          >
-            {SETTINGS_TABS.map(({ id, label, desc, Icon }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveTab(id)}
-                  className="w-full text-left rounded-2xl px-3 py-2.5 cursor-pointer flex items-start gap-2.5 transition-colors"
-                  style={{
-                    background: active ? "var(--accent-soft)" : "transparent",
-                    border: `1px solid ${
-                      active ? "var(--accent)" : "transparent"
-                    }`,
-                  }}
-                >
-                  <Icon
-                    className="w-4 h-4 mt-0.5 shrink-0"
-                    style={{
-                      color: active ? "var(--accent)" : "var(--text-muted)",
-                    }}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className="text-xs font-bold truncate"
-                        style={{
-                          color: active
-                            ? "var(--text-primary)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        {label}
-                      </span>
-                      {id === "team" && (
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: teamDotColor }}
-                          title={`GitHub Auto-Review: ${teamState}`}
-                        />
-                      )}
-                    </div>
-                    <div
-                      className="text-[10px] mt-0.5 truncate"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {desc}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </nav>
+          <SettingsSidebar
+            activeTab={activeTab}
+            teamState={teamState}
+            unsavedTabs={unsavedTabs}
+            onSelectTab={handleSelectTab}
+            onJumpToSearchItem={handleJumpToSearchItem}
+          />
 
           <div
             ref={bodyScrollRef}
             className="flex-1 min-w-0 p-5 text-xs overflow-y-auto"
           >
+            {/* Focused Tab Header Banner */}
+            <div
+              className="pb-3.5 mb-4"
+              style={{ borderBottom: "1px solid var(--divider)" }}
+            >
+              <div
+                className="text-sm font-bold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {activeTabMeta.headerTitle}
+              </div>
+              <div
+                className="text-[11px] mt-0.5"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {activeTabMeta.headerSubtitle}
+              </div>
+            </div>
+
             {activeTab === "appearance" && (
               <AppearanceSettingsTab
                 draft={draft}
@@ -458,6 +505,7 @@ export const SettingsModal = React.memo(function SettingsModal() {
                 onSelectTheme={handleSelectTheme}
                 onSelectRootMode={handleSelectRootMode}
                 onChangeRadarNavWidth={handleChangeRadarWidthSmooth}
+                onToggleMergeOverlap={handleToggleMergeOverlap}
               />
             )}
             {activeTab === "general" && (
@@ -468,44 +516,81 @@ export const SettingsModal = React.memo(function SettingsModal() {
                 onSelectBgOverlayPosition={handleSelectBgOverlayPosition}
                 onChangeBgOverlayDuration={handleChangeBgOverlayDuration}
                 onPreviewBgOverlay={handlePreviewBgOverlay}
-                onToggleSymbolIndex={handleToggleSymbolIndex}
-                onUpdatePerformance={handleUpdatePerformance}
-                onSymbolCacheCleared={handleSymbolCacheCleared}
               />
             )}
+            {activeTab === "ai" && (
+              <AiAutomationSettingsTab draft={draft} onChangeDraft={setDraft} />
+            )}
+            {activeTab === "bridges" && <CliBridgesSettingsTab />}
             {activeTab === "team" && (
               <TeamOrchestrationSettingsTab
                 draft={draft}
                 onChangeDraft={setDraft}
               />
             )}
-            {activeTab === "integrations" && <IntegrationsSettingsTab />}
+            {activeTab === "storage" && (
+              <WorktreeStorageSettingsTab
+                draft={draft}
+                onChangeDraft={setDraft}
+              />
+            )}
+            {activeTab === "performance" && (
+              <PerformanceIndexSettingsTab
+                draft={draft}
+                onUpdatePerformance={handleUpdatePerformance}
+                onToggleSymbolIndex={handleToggleSymbolIndex}
+                onSymbolCacheCleared={handleSymbolCacheCleared}
+              />
+            )}
+            {activeTab === "system" && <SystemUpdatesSettingsTab />}
           </div>
         </div>
 
         {/* Footer */}
         <div
-          className="px-5 py-3.5 flex justify-end gap-2 shrink-0"
+          className="px-5 py-3.5 flex items-center justify-between gap-3 shrink-0"
           style={{
             background: "var(--modal-footer)",
             borderTop: "1px solid var(--divider)",
           }}
         >
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            className="px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Close
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSave()}
-            className="jjdr-primary-btn px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-          >
-            Save Settings
-          </button>
+          <div className="min-w-0">
+            {unsavedTabs.size > 0 && (
+              <span
+                className="inline-flex max-w-full items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full"
+                style={{
+                  background: "var(--warn-soft)",
+                  color: "var(--warn-fg)",
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ background: "var(--warn-fg)" }}
+                />
+                <span className="truncate">
+                  미저장 변경 사항 있음 ({unsavedTabs.size}개 탭 · Save Settings를 눌러 저장)
+                </span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="jjdr-primary-btn px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {saving ? "Saving..." : "Save Settings"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

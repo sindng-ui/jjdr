@@ -1,0 +1,44 @@
+Zen 기본 테마 Flows 카드 단일 플랫 리스트 개편 검증 결과 (2026-12-30)
+====================================================================
+
+1. 변경 요약
+- src/components/zen/ZenChillClassicFlows.tsx (332줄 -> 246줄):
+  * '액션 필요' / '진행 · 대기' 2단 Whisper 그룹 분할(actionVisible, activeWaitingVisible, groups, hasBothVisibleGroups) 및 서브헤더 완전 제거 -> 단일 플랫 헤어라인 리스트로 통합.
+  * 외곽 헤더의 '· 액션 N' 문구 제거 -> 'Flows N' + 실행 중 시 '· [⟳] 작업 중 M' 유지.
+  * 기본 표시 상한 CHILL_CLASSIC_FLOW_VISIBLE_LIMIT = 8 유지 (7개 이상 접히지 않음).
+  * buildZenChillFlowsModel의 기존 우선순위 정렬(summary.items) 유지.
+  * totalCount <= 8일 때 visibleModel이 summary.items 참조를 그대로 반환해 중간 배열 할당 0회 달성.
+  * 미사용 ChillFlowItem 타입 import 및 isQuietWaiting 전달 제거.
+- src/components/zen/ZenChillClassicFlowRow.tsx (719줄 -> 715줄):
+  * isQuietWaiting prop 및 .zen-chill-row-waiting 클래스 제거 (모든 Flow 행 제목 --text-primary 일관 유지).
+  * 비-Flow 요청한 리뷰(ZenChillClassicReviews / ZenChillClassicReviewRow / zenMode.css) 및 zenChillFlows.ts 엔진 무수정 격리.
+- src/utils/__tests__/flowHardening.test.ts (644줄 -> 655줄):
+  * F-INV-10 테스트에 ZenChillClassicFlows 단일 플랫 리스트 정적 회귀 계약 추가:
+    CHILL_CLASSIC_FLOW_VISIBLE_LIMIT = 8 확인, '액션 필요' / '진행 · 대기' / hasBothVisibleGroups / isQuietWaiting / summary.actionCount 부재, ZenChillClassicFlowRow의 isQuietWaiting / zen-chill-row-waiting 부재 검증.
+- 4축 문서 동기화:
+  * docs/app_map/frontend_zen.md (98줄, 23.0 KB)
+  * docs/UI_SCENARIOS.md (S5-4)
+  * docs/FLOW_DEVELOPMENT_MODE_SPEC.md (F-INV-10)
+  * important/flow_guardrails.md (47줄, F-INV-10)
+  * docs/TEST_COVERAGE_MATRIX.md (S5-4, flowHardening.test.ts)
+  * docs/zen_flow_flat_list_plan_2026-12-30.md
+
+2. 자동 검증 게이트 결과 (ALL PASS)
+- npm run check:map   : PASS (560 mapped entries, 27ms, 모든 링크·경로·커버리지·용량 기준 충족)
+- npm run check:perf  : PASS (6 test files, 50 tests passed — Zero-Blur, 900줄 상한, O(1) 구독 격리, idle 애니메이션 정지)
+- npm run check:flow  : PASS
+  * Frontend Vitest   : 14 test files, 95 tests passed (flowHardening.test.ts 14/14 포함)
+  * Backend Rust      : cargo test -- flow:: 48 passed, 0 failed
+- npm run test        : PASS (117 test files, 662 tests passed)
+- npm run build       : PASS (tsc 0 errors + vite build 3577 modules, 23.14s)
+
+3. 성능 및 크기 점검
+- 수정 파일 줄 수 (전부 900줄 이하):
+  * src/components/zen/ZenChillClassicFlows.tsx    : 250 lines (OK)
+  * src/components/zen/ZenChillClassicFlowRow.tsx  : 715 lines (OK)
+  * src/utils/__tests__/flowHardening.test.ts      : 655 lines (OK)
+  * docs/app_map/frontend_zen.md                   :  99 lines (OK, <= 150)
+  * important/flow_guardrails.md                   :  47 lines (OK, <= 150)
+- Zero-Blur: blur 계열 스타일 미사용 확인 (check:perf 자동 검증 통과).
+- 메모리/리렌더: React.memo 유지, visibleModel <= 8건에서 중간 배열 0-할당, 실행 행(15초 nowMs) vs 비실행 행(1분 reviewMinuteNowMs) 틱 격리 유지.
+- 최종 점검 하드닝 (2026-12-30): activeOpenRequestId를 visibleModel.visibleItems 기준으로 판정하고 Show less 접기 시 openRequestId를 초기화해 9번째 이후 행 팝오버 접힘 시 window 리스너 잔류를 원천 차단.

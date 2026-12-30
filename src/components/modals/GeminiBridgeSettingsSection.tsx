@@ -40,8 +40,14 @@ function formatTransitionTime(ts?: number | null): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+interface GeminiBridgeSettingsSectionProps {
+  showTopDivider?: boolean;
+}
+
 export const GeminiBridgeSettingsSection = React.memo(
-  function GeminiBridgeSettingsSection() {
+  function GeminiBridgeSettingsSection({
+    showTopDivider = false,
+  }: GeminiBridgeSettingsSectionProps) {
     const showToast = useUiStore((s) => s.showToast);
     const [status, setStatus] = useState<GeminiBridgeStatus | null>(null);
     const [expandedAddr, setExpandedAddr] = useState<string | null>(null);
@@ -137,8 +143,11 @@ export const GeminiBridgeSettingsSection = React.memo(
 
     return (
       <div
-        className="pt-4 space-y-2.5"
-        style={{ borderTop: "1px solid var(--divider)" }}
+        id="settings-gemini-bridge"
+        className={showTopDivider ? "pt-4 space-y-2.5" : "space-y-2.5"}
+        style={
+          showTopDivider ? { borderTop: "1px solid var(--divider)" } : undefined
+        }
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5">

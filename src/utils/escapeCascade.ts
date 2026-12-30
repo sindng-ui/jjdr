@@ -131,6 +131,14 @@ export function handleGlobalEscapeKey(
     return true;
   }
   if (ui.settingsOpen) {
+    if (
+      target &&
+      target.tagName === "INPUT" &&
+      target.dataset?.jjdrSettingsSearch === "true" &&
+      (target as HTMLInputElement).value.length > 0
+    ) {
+      return false;
+    }
     ui.setSettingsOpen(false);
     return true;
   }

@@ -661,6 +661,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               branch={worktree.branch}
               sessionAddress={session?.address ?? null}
               omitPrPrefix={Boolean(prBadge)}
+              hideSpinner
             />
           )}
 

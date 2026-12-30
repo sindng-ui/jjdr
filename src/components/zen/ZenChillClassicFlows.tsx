@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Compass, Plus } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
-import type {
-  ChillFlowItem,
-  ZenChillFlowsSummary,
-} from "../../utils/zenChillFlows";
+import type { ZenChillFlowsSummary } from "../../utils/zenChillFlows";
 import type { TeamReviewsSummary } from "../../utils/zenReviews";
 import { ZenChillClassicFlowRow } from "./ZenChillClassicFlowRow";
 
@@ -24,7 +21,9 @@ interface ZenChillClassicFlowsProps {
 /**
  * Quiet Lounge hairline section rendering all persistent active Flow worktrees
  * for Default Time to Chill.
- * - Splits into 2 Whisper groups (`액션 필요` / `진행 · 대기`) only when both exist.
+ * - Renders a flat single hairline list in priority sort order (no urgency sub-group
+ *   dividers; stage chips and status dots convey state per row).
+ * - Keeps up to 8 flows visible by default before collapsing behind `Show N more`.
  * - Passes 15s `nowMs` only to actively working Flow rows and 1-min `reviewMinuteNowMs`
  *   to idle/review Flow rows to avoid unnecessary 15s re-renders.
  * - Consolidates `+ 요청 · Reviews ›` when no separate non-Flow Outgoing section exists.
@@ -43,9 +42,23 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
   const [openRequestId, setOpenRequestId] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const visibleModel = useMemo(() => {
+    const showAll =
+      expanded || summary.totalCount <= CHILL_CLASSIC_FLOW_VISIBLE_LIMIT;
+    const visibleItems = showAll
+      ? summary.items
+      : summary.items.slice(0, CHILL_CLASSIC_FLOW_VISIBLE_LIMIT);
+    const hiddenCount = Math.max(0, summary.totalCount - visibleItems.length);
+    return {
+      showAll,
+      visibleItems,
+      hiddenCount,
+    };
+  }, [expanded, summary.items, summary.totalCount]);
+
   const activeOpenRequestId =
     openRequestId &&
-    summary.items.some(
+    visibleModel.visibleItems.some(
       (item) => item.matchedOutgoing?.review.request.request_id === openRequestId
     )
       ? openRequestId
@@ -86,53 +99,6 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
     return false;
   }, [summary.items]);
 
-  const visibleModel = useMemo(() => {
-    const showAll =
-      expanded || summary.totalCount <= CHILL_CLASSIC_FLOW_VISIBLE_LIMIT;
-    const visibleItems = showAll
-      ? summary.items
-      : summary.items.slice(0, CHILL_CLASSIC_FLOW_VISIBLE_LIMIT);
-    const hiddenCount = Math.max(0, summary.totalCount - visibleItems.length);
-
-    const actionVisible: ChillFlowItem[] = [];
-    const activeWaitingVisible: ChillFlowItem[] = [];
-    for (const item of visibleItems) {
-      if (item.urgencyGroup === "action") {
-        actionVisible.push(item);
-      } else {
-        activeWaitingVisible.push(item);
-      }
-    }
-
-    const groups: Array<{
-      key: "action" | "active_waiting";
-      label: string;
-      items: ChillFlowItem[];
-    }> = [];
-    if (actionVisible.length > 0) {
-      groups.push({
-        key: "action",
-        label: "액션 필요",
-        items: actionVisible,
-      });
-    }
-    if (activeWaitingVisible.length > 0) {
-      groups.push({
-        key: "active_waiting",
-        label: "진행 · 대기",
-        items: activeWaitingVisible,
-      });
-    }
-
-    return {
-      showAll,
-      hiddenCount,
-      groups,
-      hasBothVisibleGroups:
-        actionVisible.length > 0 && activeWaitingVisible.length > 0,
-    };
-  }, [expanded, summary.items, summary.totalCount]);
-
   if (summary.totalCount === 0) return null;
 
   const incomingCount =
@@ -154,17 +120,6 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
           >
             {summary.totalCount}
           </span>
-          {summary.actionCount > 0 && (
-            <>
-              <span style={{ color: "var(--text-faint)", opacity: 0.55 }}>·</span>
-              <span
-                className="text-[10.5px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                액션 {summary.actionCount}
-              </span>
-            </>
-          )}
           {summary.workingFlowCount > 0 && (
             <>
               <span style={{ color: "var(--text-faint)", opacity: 0.55 }}>·</span>
@@ -234,7 +189,7 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
         )}
       </div>
 
-      {/* Hairline Grouped List (overflow-visible so review popover never clips) */}
+      {/* Flat Hairline List (overflow-visible so review popover never clips) */}
       <div
         className="rounded-2xl"
         style={{
@@ -242,79 +197,42 @@ export const ZenChillClassicFlows = React.memo(function ZenChillClassicFlows({
           border: "1px solid var(--divider)",
         }}
       >
-        {visibleModel.groups.map((group, groupIdx) => {
-          const isLastGroup = groupIdx === visibleModel.groups.length - 1;
+        {visibleModel.visibleItems.map((item, itemIdx) => {
+          const reqId =
+            item.matchedOutgoing?.review.request.request_id ?? null;
+          const isLastOverall =
+            itemIdx === visibleModel.visibleItems.length - 1 &&
+            summary.totalCount <= CHILL_CLASSIC_FLOW_VISIBLE_LIMIT;
           return (
-            <React.Fragment key={group.key}>
-              {visibleModel.hasBothVisibleGroups && (
-                <div
-                  className={`px-4 py-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold select-none ${
-                    groupIdx === 0 ? "rounded-t-2xl" : ""
-                  }`}
-                  style={{
-                    borderTop:
-                      groupIdx > 0 ? "1px solid var(--card-border)" : undefined,
-                    color:
-                      group.key === "action"
-                        ? "var(--text-secondary)"
-                        : "var(--text-muted)",
-                  }}
-                >
-                  <span>{group.label}</span>
-                  <span className="font-mono-code text-[10px] tabular-nums opacity-70">
-                    {group.items.length}
-                  </span>
-                </div>
+            <ZenChillClassicFlowRow
+              key={item.normWorktreePath}
+              item={item}
+              isPopoverOpen={Boolean(
+                reqId && activeOpenRequestId === reqId
               )}
-
-              {group.items.map((item, itemIdx) => {
-                const reqId =
-                  item.matchedOutgoing?.review.request.request_id ?? null;
-                const isLastOverall =
-                  isLastGroup &&
-                  itemIdx === group.items.length - 1 &&
-                  summary.totalCount <= CHILL_CLASSIC_FLOW_VISIBLE_LIMIT;
-                const isQuietWaiting =
-                  (visibleModel.hasBothVisibleGroups ||
-                    summary.workingFlowCount > 0) &&
-                  group.key === "active_waiting" &&
-                  !item.runningSession;
-                return (
-                  <ZenChillClassicFlowRow
-                    key={item.normWorktreePath}
-                    item={item}
-                    isPopoverOpen={Boolean(
-                      reqId && activeOpenRequestId === reqId
-                    )}
-                    isVeryFirstRow={
-                      !visibleModel.hasBothVisibleGroups &&
-                      groupIdx === 0 &&
-                      itemIdx === 0
-                    }
-                    isVeryLastRow={isLastOverall}
-                    hasTopDivider={
-                      visibleModel.hasBothVisibleGroups ? true : itemIdx > 0
-                    }
-                    isQuietWaiting={isQuietWaiting}
-                    hasMultipleProjects={hasMultipleProjects}
-                    effectiveNowMs={
-                      item.runningSession ? nowMs : reviewMinuteNowMs
-                    }
-                    onToggleReviewPopover={handleToggleReviewPopover}
-                    onClosePopover={handleClosePopover}
-                    onPeekSession={onPeekSession}
-                    onOpenReviews={onOpenReviews}
-                  />
-                );
-              })}
-            </React.Fragment>
+              isVeryFirstRow={itemIdx === 0}
+              isVeryLastRow={isLastOverall}
+              hasTopDivider={itemIdx > 0}
+              hasMultipleProjects={hasMultipleProjects}
+              effectiveNowMs={
+                item.runningSession ? nowMs : reviewMinuteNowMs
+              }
+              onToggleReviewPopover={handleToggleReviewPopover}
+              onClosePopover={handleClosePopover}
+              onPeekSession={onPeekSession}
+              onOpenReviews={onOpenReviews}
+            />
           );
         })}
 
         {summary.totalCount > CHILL_CLASSIC_FLOW_VISIBLE_LIMIT && (
           <button
             type="button"
-            onClick={() => setExpanded((prev) => !prev)}
+            onClick={() => {
+              const nextExpanded = !expanded;
+              setExpanded(nextExpanded);
+              if (!nextExpanded) setOpenRequestId(null);
+            }}
             className="w-full py-2 text-center text-[11px] font-medium cursor-pointer rounded-b-2xl zen-chill-row"
             style={{
               borderTop: "1px solid var(--divider)",

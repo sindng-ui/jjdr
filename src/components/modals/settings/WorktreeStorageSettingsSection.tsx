@@ -37,6 +37,7 @@ interface WorktreeStorageSettingsSectionProps {
   applyAutoReview: boolean;
   hddLowIoMode: boolean;
   onChangeDraft: (updater: (prev: AppSettings) => AppSettings) => void;
+  showTopDivider?: boolean;
 }
 
 export const WorktreeStorageSettingsSection = React.memo(
@@ -45,6 +46,7 @@ export const WorktreeStorageSettingsSection = React.memo(
     applyAutoReview,
     hddLowIoMode,
     onChangeDraft,
+    showTopDivider = true,
   }: WorktreeStorageSettingsSectionProps) {
     const projects = useAppStore((s) => s.projects);
     const savedRootDir = useAppStore(
@@ -216,8 +218,10 @@ export const WorktreeStorageSettingsSection = React.memo(
     return (
       <div
         id="settings-worktree-storage"
-        className="pt-4 space-y-3"
-        style={{ borderTop: "1px solid var(--divider)" }}
+        className={showTopDivider ? "pt-4 space-y-3" : "space-y-3"}
+        style={
+          showTopDivider ? { borderTop: "1px solid var(--divider)" } : undefined
+        }
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">

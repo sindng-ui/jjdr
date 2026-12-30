@@ -1,0 +1,109 @@
+jjdr Test Results — Settings Menu Reorganization (3 Groups · 8 Tabs + Sidebar Search + Unsaved Tab Dots)
+Date: 2026-12-30
+
+============================================================
+1. Summary of Changes
+============================================================
+- Reorganized SettingsModal from 4 overcrowded tabs into 3 sidebar category groups & 8 focused tabs
+  with 1:1 coverage of all 19 existing settings and zero AppSettings JSON / Rust schema changes:
+  [화면 · 일반]
+    1. appearance  (Appearance)         — 7-Theme, Radar Tree Width, ROOT Card Mode, Merge Overlap Badge
+    2. general     (General & HUD)      — App Mode (Full/Review-Only), Background HUD, Stuck/OS Alerts
+  [AI · 협업]
+    3. ai          (AI & Terminal)      — Prompt Presets, Auto-Approve Scope, Codex YOLO, Codex Daybreak
+    4. bridges     (CLI Bridges)        — Gemini CLI Status Bridge (UDP / 3-Event Hooks / Screen / Diagnostics)
+    5. team        (Team Reviews)       — GitHub/GHE ETag Polling, 3-Way PC Role, Zen Reviews Bridge
+  [시스템 · 성능]
+    6. storage     (Worktree Storage)   — Dev Drive/SSD Root, O(1) Capacity Bar, HDD Low-IO Git, Trash Cleanup, Tips
+    7. performance (Performance & Index)— Scrollback/Attach History, BG Power Save, Low-Power UI, Perf HUD, Symbol Index
+    8. system      (System & Updates)   — GitHub Releases Stable/Beta/Rollback, Kill All Sessions Maintenance
+- Added SettingsSidebar real-time Korean/English search (0-IPC static metadata, Esc clears query first
+  before closing modal via escapeCascade.ts, jump scrolls & highlights target section for 1.4s Zero-Blur).
+- Added Save-button-scoped unsaved changes detection (computeUnsavedSettingsTabs) with per-tab amber dots
+  and footer unsaved badge (ignores immediate-save & Zen-only fields).
+- Updated all deep links & validation redirects:
+  - QuickFileModal / ShortcutGuideModal -> performance#settings-symbol-index
+  - AttachedTerminalDrawer / TerminalPresetBar -> ai#settings-prompt-presets
+  - SettingsModal worktree_root_dir validation error -> storage
+- Removed obsolete IntegrationsSettingsTab.tsx and synced APP_MAP, UI_SCENARIOS (S7-7), and user guides.
+
+============================================================
+2. Verification Gates (ALL PASS)
+============================================================
+[PASS] npm run build (tsc && vite build)
+       - TypeScript compilation: 0 errors
+       - Vite production bundle: 3577 modules transformed cleanly
+
+[PASS] npm run check:map
+       - Mapped entries: 568 (0 missing, 0 ghost, 0 duplicate, 0 broken links)
+       - docs/app_map/frontend_modals_viewers.md: 124 lines / 25.1 KB (limit: 150 lines / 30 KB)
+
+[PASS] npm run check:perf
+       - Test Files: 6 passed (6) | Tests: 51 passed (51)
+       - Zero-Blur contract: PASS
+       - 900-line ceiling contract: PASS
+       - Store subscription isolation & modal ratchet: PASS
+       - FE/BE performance constant 1:1 alignment: PASS
+
+[PASS] npm run test (Vitest full suite)
+       - Test Files: 117 passed (117) | Tests: 662 passed (662)
+       - Includes src/components/modals/settings/settingsCatalog.test.ts (7 tests)
+       - Includes updated src/store/useUiStore.test.ts (15 tests)
+
+[PASS] npm run check:review
+       - Frontend review suites: ALL PASS
+       - Rust review/team/worktree tests: 179 passed, 0 failed
+
+============================================================
+3. Post-Implementation Performance & Line Count Audit
+============================================================
+- On-demand tab mounting: inspectProjectsStorage() / getSymbolCacheStats() / getGeminiBridgeStatus()
+  no longer fire when opening Appearance, General & HUD, or AI & Terminal.
+- All new/modified components wrapped in React.memo with stabilized useCallback handlers.
+- Zero blur/backdrop-filter/drop-shadow; highlight uses pure CSS outline (1.4s timer cleaned up on unmount).
+- Zero IPC/localStorage/store side effects inside React setState(prev => ...) updaters.
+- GeneralSettingsTab.tsx reduced from 731 lines -> 100 lines.
+
+Settings file line counts (all <= 900 ceiling):
+  src/components/modals/SettingsModal.tsx                            598 lines
+  src/components/modals/GeminiBridgeSettingsSection.tsx              498 lines
+  src/components/modals/UpdateSettingsSection.tsx                    303 lines
+  src/components/modals/settings/WorktreeStorageSettingsSection.tsx  587 lines
+  src/components/modals/settings/TeamOrchestrationSettingsTab.tsx    439 lines
+  src/components/modals/settings/settingsCatalog.ts                  388 lines
+  src/components/modals/settings/PerformanceSettingsSection.tsx      343 lines
+  src/components/modals/settings/AiAutomationSettingsTab.tsx         313 lines
+  src/components/modals/settings/SettingsSidebar.tsx                 274 lines
+  src/components/modals/settings/ThemeCarouselPicker.tsx             238 lines
+  src/components/modals/settings/BgOverlaySettingsSection.tsx        236 lines
+  src/components/modals/settings/AppearanceSettingsTab.tsx           202 lines
+  src/components/modals/settings/settingsCatalog.test.ts             273 lines
+  src/components/modals/settings/SessionMaintenanceSection.tsx       173 lines
+  src/components/modals/settings/SymbolIndexSettingsSection.tsx      152 lines
+  src/components/modals/settings/PromptPresetsSettingsSection.tsx    145 lines
+  src/components/modals/settings/TeamReviewSettingsBridgeCard.tsx    140 lines
+  src/components/modals/settings/AppModeSettingsSection.tsx          132 lines
+  src/components/modals/settings/GeneralSettingsTab.tsx              100 lines
+  src/components/modals/settings/PerformanceIndexSettingsTab.tsx      35 lines
+  src/components/modals/settings/WorktreeStorageSettingsTab.tsx       27 lines
+  src/components/modals/settings/SystemUpdatesSettingsTab.tsx         14 lines
+  src/components/modals/settings/CliBridgesSettingsTab.tsx            12 lines
+
+============================================================
+4. Final-Check Audit Hardening Fixes (2026-12-30)
+============================================================
+- SettingsModal.tsx:
+  * Isolated immediate-save actions via persistImmediatePatch(patch) merging onto
+    useAppStore.getState().settings instead of saving unvalidated draftRef.current.
+  * Preserved latestState.update_channel and immediate-save fields inside handleSave.
+  * Stabilized unsavedTabs Set reference via primitive unsavedTabsKey for SettingsSidebar React.memo.
+  * Cleared stale store settingsScrollTarget on manual tab/search navigation, synced activeTab on
+    same-tab deep links while open, switched to O(1) document.getElementById, added savingRef double-submit
+    guard, reset scrollTop on validation redirect, and added max-w-full/truncate to footer unsaved pill.
+- settingsCatalog.ts / SettingsSidebar.tsx / escapeCascade.ts / index.css:
+  * Excluded blur/preset immediate-save bg_overlay_duration_secs from computeUnsavedSettingsTabs.
+  * Precomputed SETTINGS_GROUPED_TABS at module scope (zero per-render filter allocations).
+  * Made escapeCascade settings-search INPUT guard Node-safe and added scroll-margin-top: 14px to highlight.
+- Regression tests & docs synced:
+  * Added 2 regression tests in settingsCatalog.test.ts (anchor/isolation contract + Escape priority).
+  * Updated docs/INTERACTION_AND_SHORTCUT_SPEC.md, docs/app_map/frontend_modals_viewers.md, docs/app_map/frontend_team.md.

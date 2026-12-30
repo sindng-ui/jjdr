@@ -52,6 +52,7 @@ export const SymbolIndexSettingsSection = React.memo(
 
     return (
       <div
+        id="settings-symbol-index"
         className="pt-4 space-y-2.5"
         style={{ borderTop: "1px solid var(--divider)" }}
       >

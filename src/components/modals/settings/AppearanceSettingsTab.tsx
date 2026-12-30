@@ -28,6 +28,7 @@ interface AppearanceSettingsTabProps {
   onSelectTheme: (themeId: ThemeId) => void;
   onSelectRootMode: (mode: RootCardMode) => void;
   onChangeRadarNavWidth: (px: number) => void;
+  onToggleMergeOverlap: (checked: boolean) => void;
 }
 
 export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
@@ -36,17 +37,21 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
   onSelectTheme,
   onSelectRootMode,
   onChangeRadarNavWidth,
+  onToggleMergeOverlap,
 }: AppearanceSettingsTabProps) {
   return (
     <div className="space-y-5">
       {/* 7-Theme Compact Horizontal Carousel Switcher */}
-      <ThemeCarouselPicker
-        activeTheme={draft.theme}
-        onSelectTheme={onSelectTheme}
-      />
+      <div id="settings-theme">
+        <ThemeCarouselPicker
+          activeTheme={draft.theme}
+          onSelectTheme={onSelectTheme}
+        />
+      </div>
 
       {/* Radar Navigator Width Slider */}
       <div
+        id="settings-radar-layout"
         className="pt-4 space-y-2.5"
         style={{ borderTop: "1px solid var(--divider)" }}
       >
@@ -131,6 +136,7 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
 
       {/* ROOT Card Display Mode */}
       <div
+        id="settings-root-card"
         className="pt-4 space-y-2.5"
         style={{ borderTop: "1px solid var(--divider)" }}
       >
@@ -160,6 +166,36 @@ export const AppearanceSettingsTab = React.memo(function AppearanceSettingsTab({
               : "Worktree가 있을 때 ROOT 카드를 목록에서 숨깁니다."}
           </p>
         </div>
+      </div>
+
+      {/* Radar Board Badges */}
+      <div
+        id="settings-radar-badges"
+        className="pt-4 space-y-2"
+        style={{ borderTop: "1px solid var(--divider)" }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="font-bold text-xs"
+            style={{ color: "var(--text-primary)" }}
+          >
+            Radar 보드 표시 옵션
+          </span>
+          <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            Save Settings 시 적용
+          </span>
+        </div>
+        <label
+          className="flex items-center gap-2.5 cursor-pointer"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <input
+            type="checkbox"
+            checked={draft.show_merge_overlap}
+            onChange={(e) => onToggleMergeOverlap(e.target.checked)}
+          />
+          Merge Overlap Radar 뱃지 표시 (2개 이상 Worktree에서 동일 파일 수정 시 경고)
+        </label>
       </div>
     </div>
   );

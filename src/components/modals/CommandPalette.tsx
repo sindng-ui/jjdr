@@ -212,7 +212,7 @@ export const CommandPalette = React.memo(function CommandPalette() {
       {
         id: "settings",
         label: "Open Settings, Themes & Presets",
-        detail: "4종 테마 전환, 알림, 프리셋",
+        detail: "7종 테마 · HUD · AI · 저장소 · 성능 · 업데이트",
         icon: (
           <Settings
             className="w-4 h-4"

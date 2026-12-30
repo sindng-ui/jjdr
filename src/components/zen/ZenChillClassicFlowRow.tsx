@@ -25,7 +25,6 @@ interface ZenChillClassicFlowRowProps {
   isVeryFirstRow: boolean;
   isVeryLastRow: boolean;
   hasTopDivider: boolean;
-  isQuietWaiting: boolean;
   hasMultipleProjects: boolean;
   effectiveNowMs: number;
   onToggleReviewPopover: (requestId: string) => void;
@@ -190,7 +189,6 @@ export const ZenChillClassicFlowRow = React.memo(
     isVeryFirstRow,
     isVeryLastRow,
     hasTopDivider,
-    isQuietWaiting,
     hasMultipleProjects,
     effectiveNowMs,
     onToggleReviewPopover,
@@ -344,10 +342,8 @@ export const ZenChillClassicFlowRow = React.memo(
           }}
           title={tooltip}
           className={`relative overflow-hidden isolate group w-full text-left px-4 py-2 cursor-pointer outline-none zen-chill-row ${
-            isQuietWaiting ? "zen-chill-row-waiting" : ""
-          } ${isVeryFirstRow ? "rounded-t-2xl" : ""} ${
-            isVeryLastRow ? "rounded-b-2xl" : ""
-          }`}
+            isVeryFirstRow ? "rounded-t-2xl" : ""
+          } ${isVeryLastRow ? "rounded-b-2xl" : ""}`}
           style={
             isPopoverOpen
               ? ROW_POPOVER_OPEN_STYLE

@@ -573,6 +573,17 @@ describe("Flow Development Mode hardening & regression suite", () => {
     const chipComp = readRepoFile("src/components/flow/FlowStageChip.tsx");
     expect(chipComp).toContain("selectWorktreeAiLivenessMask");
     expect(chipComp).toContain("isAiRunning");
+    expect(chipComp).toContain("hideSpinner?: boolean");
+    expect(chipComp).toContain("effectiveAiRunning && !hideSpinner");
+    expect(chipComp).toMatch(
+      /resolveFlowChipSummary\(flow,\s*\{[\s\S]*?isAiRunning:\s*effectiveAiRunning[\s\S]*?\}\)/
+    );
+    const radarRow = readRepoFile("src/components/board/RadarWorktreeRow.tsx");
+    expect(radarRow).toMatch(/<FlowStageChip[\s\S]*?hideSpinner[\s\S]*?\/>/);
+    const zenWorking = readRepoFile("src/components/zen/ZenChillClassicWorking.tsx");
+    expect(zenWorking).not.toContain("hideSpinner");
+    const zenRunningCard = readRepoFile("src/components/zen/ZenRunningMissionCard.tsx");
+    expect(zenRunningCard).not.toContain("hideSpinner");
     const headerPill = readRepoFile("src/components/flow/FlowHeaderPill.tsx");
     expect(headerPill).toContain("selectWorktreeAiLivenessMask");
     const glanceStrip = readRepoFile("src/components/flow/FlowGlanceStrip.tsx");
@@ -621,6 +632,17 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(classicRow).not.toContain("item.projectColor");
     expect(classicRow).not.toContain("pl-[20px]");
     expect(classicRow).not.toContain("hidden group-hover:inline-flex");
+    expect(classicRow).not.toContain("isQuietWaiting");
+    expect(classicRow).not.toContain("zen-chill-row-waiting");
+
+    // 2b. Default Classic Flows container: flat single hairline list (no '액션 필요'/'진행 · 대기' sub-groups, no header '액션 N', no waiting-row dimming, >=7 uncollapsed default)
+    const classicFlows = readRepoFile("src/components/zen/ZenChillClassicFlows.tsx");
+    expect(classicFlows).toContain("CHILL_CLASSIC_FLOW_VISIBLE_LIMIT = 8");
+    expect(classicFlows).not.toContain("액션 필요");
+    expect(classicFlows).not.toContain("진행 · 대기");
+    expect(classicFlows).not.toContain("hasBothVisibleGroups");
+    expect(classicFlows).not.toContain("isQuietWaiting");
+    expect(classicFlows).not.toContain("summary.actionCount");
 
     // 3. Scenic Zen Flow card: strict 1-line, fixed right stage rail (including running), hoisted styles, zero hover shift, bottom GPU scaleX hairline, no duplicate projectColor dot
     const scenicCard = readRepoFile("src/components/zen/ZenScenicFlowCard.tsx");

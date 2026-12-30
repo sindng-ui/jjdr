@@ -111,6 +111,32 @@ describe("useUiStore Zen view transitions", () => {
     expect(useUiStore.getState().zenReviewSettingsOpen).toBe(false);
   });
 
+  it("supports opening SettingsModal at all reorganized tabs with anchor scroll targets", () => {
+    const store = useUiStore.getState();
+
+    store.openSettingsAt("performance", "settings-symbol-index");
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe("performance");
+    expect(useUiStore.getState().settingsScrollTarget).toBe("settings-symbol-index");
+
+    store.clearSettingsScrollTarget();
+    expect(useUiStore.getState().settingsScrollTarget).toBeNull();
+
+    store.openSettingsAt("ai", "settings-prompt-presets");
+    expect(useUiStore.getState().settingsTab).toBe("ai");
+    expect(useUiStore.getState().settingsScrollTarget).toBe("settings-prompt-presets");
+
+    store.openSettingsAt("storage");
+    expect(useUiStore.getState().settingsTab).toBe("storage");
+    expect(useUiStore.getState().settingsScrollTarget).toBeNull();
+
+    // Closing resets tab & scroll target back to defaults
+    store.setSettingsOpen(false);
+    expect(useUiStore.getState().settingsOpen).toBe(false);
+    expect(useUiStore.getState().settingsTab).toBe("appearance");
+    expect(useUiStore.getState().settingsScrollTarget).toBeNull();
+  });
+
   it("preserves focused worktree and open terminal drawer across Zen round-trips from radar/queue", () => {
     const store = useUiStore.getState();
     store.setViewMode("radar");

@@ -5,7 +5,7 @@ import { useUiStore } from "../../../store/useUiStore";
 import { killAllTerminals } from "../../../services/tauriMaintenanceBridge";
 
 /**
- * Tucked-away (collapsed by default) maintenance section in Settings -> General & HUD
+ * Tucked-away (collapsed by default) maintenance section in Settings -> System & Updates
  * for terminating all running AI CLI & shell sessions across all worktrees in one click,
  * without deleting any git worktrees or files.
  */
@@ -47,6 +47,7 @@ export const SessionMaintenanceSection = React.memo(
 
     return (
       <section
+        id="settings-session-maintenance"
         className="rounded-2xl p-3.5"
         style={{
           background: "var(--surface-1)",

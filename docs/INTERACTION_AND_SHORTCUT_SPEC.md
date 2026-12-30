@@ -78,7 +78,7 @@
 10. `markdownViewerTarget` 닫기 *(단, `[data-md-mermaid-zoom='true']` 또는 `[data-md-find-open='true']` 서브오버레이 존재 시 내부 핸들러에 양보)*
 11. `codeViewerTarget` 닫기 *(단, `[data-code-viewer-suboverlay='true']` 또는 `[data-viewer-find-open='true']` 존재 시 내부 핸들러에 양보)*
 12. `commandPaletteOpen` 닫기
-13. `diffTarget` → `teardownTarget` → `batchTeardownTargets` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기
+13. `diffTarget` → `teardownTarget` → `batchTeardownTargets` → `projectModalProject` → `createWorktreeProjectId` → `editWorktreeTarget` → `launchTarget` → `settingsOpen` 순차 닫기 *(단, `settingsOpen` 상태에서 `[data-jjdr-settings-search="true"]` 검색 입력창에 검색어가 있으면 1회차 `Escape`는 검색어 초기화에 양보하고, 비어 있을 때 2회차 `Escape`로 모달 닫기)*
 14. 포커스된 `INPUT`/`TEXTAREA` 블러 *(Dispatch 검색창·상단 검색창은 검색어 초기화 + 열려 있는 터미널 포커스 복원 포함)*
 15. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
 16. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*

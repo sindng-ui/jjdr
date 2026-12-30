@@ -137,7 +137,15 @@ export interface ReviewCommentAlert {
   updatedMs: number;
 }
 
-export type SettingsTabId = "appearance" | "general" | "team" | "integrations";
+export type SettingsTabId =
+  | "appearance"
+  | "general"
+  | "ai"
+  | "bridges"
+  | "team"
+  | "storage"
+  | "performance"
+  | "system";
 
 export interface SelectCardAndAttachPatch {
   cardKey?: string | null;

@@ -77,7 +77,7 @@ GitHub ETag 팀 자동 PR 리뷰의 프론트엔드 훅, 3-Tier 모델 유틸리
 
 ---
 
-## 4. Settings → Team Orchestration Tab (`src/components/modals/settings/Team*.tsx`)
+## 4. Settings → Team Reviews Tab (`src/components/modals/settings/Team*.tsx`)
 
 | 파일 | 역할 | 주요 인터페이스 / Export |
 | :--- | :--- | :--- |
