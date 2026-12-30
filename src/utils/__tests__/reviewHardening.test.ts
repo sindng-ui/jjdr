@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   formatReviewRequestOutcomeToast,
   mergeAndSortReviewerCandidates,
 } from "../teamReviews";
+import { resolveFavoriteQuickPicks } from "../reviewerPicker";
 import { isSameAuthoredReviews } from "../../store/appStoreHelpers";
 import type {
   GithubReviewerCandidate,
@@ -127,5 +130,25 @@ describe("reviewHardening regressions", () => {
       request: { ...base.request, has_unrequested_new_commit: true },
     };
     expect(isSameAuthoredReviews([base], [newCommitFlag])).toBe(false);
+  });
+
+  it("ReviewerPickerModal favorites regression guard: keeps already-requested favorites visible and defaults full directory collapsed", () => {
+    const pickerPath = path.resolve(
+      __dirname,
+      "../../components/team/ReviewerPickerModal.tsx"
+    );
+    const pickerSource = fs.readFileSync(pickerPath, "utf8");
+    expect(pickerSource).toContain("resolveFavoriteQuickPicks");
+    expect(pickerSource).toContain("FavoriteReviewersStrip");
+    expect(pickerSource).toContain("shouldShowAllReviewersPanel");
+    expect(pickerSource).toContain("shouldLazyFetchRepoReviewers");
+    expect(pickerSource).toContain("isTargetSynced");
+    expect(pickerSource).toContain("EMPTY_CANDIDATES");
+    // Guard against v0.9.3 regression that hid favorite chips whenever already_requested matched
+    expect(pickerSource).not.toContain("!alreadyRequestedSet.has");
+    expect(resolveFavoriteQuickPicks(["alice", "bob"], "me", "me")).toEqual([
+      "alice",
+      "bob",
+    ]);
   });
 });

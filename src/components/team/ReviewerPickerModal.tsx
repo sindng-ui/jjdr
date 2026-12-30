@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
+  ChevronDown,
+  ChevronRight,
   GitPullRequest,
   Loader2,
   RefreshCw,
   Search,
   Send,
-  Star,
+  Users,
   X,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
@@ -37,10 +38,20 @@ import {
   resolveReviewerTiersPayload,
   toggleFavoriteReviewer,
 } from "../../utils/teamReviews";
+import {
+  resolveFavoriteQuickPicks,
+  resolveInitialAllReviewersExpanded,
+  shouldLazyFetchRepoReviewers,
+  shouldShowAllReviewersPanel,
+} from "../../utils/reviewerPicker";
+import { FavoriteReviewersStrip } from "./FavoriteReviewersStrip";
 import { SelectedReviewersTierPanel } from "./SelectedReviewersTierPanel";
 import { ReviewerCandidateList } from "./ReviewerCandidateList";
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set<string>();
+const EMPTY_CANDIDATES: Array<
+  GithubReviewerCandidate & { isRecent: boolean; isFavorite: boolean }
+> = [];
 
 /**
  * Zero-Blur modal to pick verified GitHub reviewers from assignable repository collaborators /
@@ -67,6 +78,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   });
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
 
+  const [syncedTarget, setSyncedTarget] = useState<typeof target>(() => target);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [defaultTier, setDefaultTier] = useState<ReviewModelTier>(
     DEFAULT_REVIEW_MODEL_TIER
@@ -74,7 +86,9 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const [tierByReviewer, setTierByReviewer] = useState<
     Record<string, ReviewModelTier>
   >({});
-  const [favoriteHandles, setFavoriteHandles] = useState<string[]>([]);
+  const [favoriteHandles, setFavoriteHandles] = useState<string[]>(() =>
+    target ? readFavoriteReviewers(target.candidate.repo_url) : []
+  );
   const [query, setQuery] = useState("");
   const [repoCandidates, setRepoCandidates] = useState<
     GithubReviewerCandidate[]
@@ -83,11 +97,32 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     GithubReviewerCandidate[]
   >([]);
   const [loadingList, setLoadingList] = useState(false);
+  const [hasLoadedRepoList, setHasLoadedRepoList] = useState(false);
+  const [userExpandedAll, setUserExpandedAll] = useState<boolean>(() => {
+    if (!target) return false;
+    const appState = useAppStore.getState();
+    const currentMyId =
+      appState.settings.team?.github_id_override?.trim() ||
+      appState.teamSnapshot?.github_id?.trim() ||
+      null;
+    const initialFavs = readFavoriteReviewers(target.candidate.repo_url);
+    const initialPicks = resolveFavoriteQuickPicks(
+      initialFavs,
+      currentMyId,
+      target.candidate.author_id
+    );
+    return resolveInitialAllReviewersExpanded(initialPicks.length);
+  });
   const [searching, setSearching] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const searchGenRef = useRef(0);
+  const repoFetchGenRef = useRef(0);
+  const syncedTargetRef = useRef<typeof target>(syncedTarget);
+  syncedTargetRef.current = syncedTarget;
+  const selectedIdsRef = useRef<string[]>([]);
+  selectedIdsRef.current = selectedIds;
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
   const maxReviewers =
     target?.maxReviewers ?? (target?.replaceReviewerId ? 1 : 4);
@@ -105,6 +140,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       forceRefresh = false,
       authorId?: string | null
     ) => {
+      const gen = ++repoFetchGenRef.current;
       setLoadingList(true);
       setLoadError(null);
       try {
@@ -114,34 +150,76 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           forceRefresh,
           authorId
         );
+        if (gen !== repoFetchGenRef.current) return;
         setRepoCandidates(list);
+        setHasLoadedRepoList(true);
       } catch (err) {
+        if (gen !== repoFetchGenRef.current) return;
         setRepoCandidates([]);
         setLoadError(String(err));
+        setHasLoadedRepoList(true);
       } finally {
-        setLoadingList(false);
+        if (gen === repoFetchGenRef.current) setLoadingList(false);
       }
     },
     []
   );
 
-  // Load assignable reviewers & per-repo favorites immediately when modal opens
+  // Invalidate any in-flight async reviewer fetches/searches on unmount
   useEffect(() => {
-    if (!target) return;
-    setSelectedIds([]);
-    setDefaultTier(DEFAULT_REVIEW_MODEL_TIER);
-    setTierByReviewer({});
-    setFavoriteHandles(readFavoriteReviewers(target.candidate.repo_url));
-    setQuery("");
-    setSearchCandidates([]);
-    setSubmitting(false);
-    void fetchRepoList(
-      target.candidate.repo_url,
-      target.candidate.already_requested_reviewers,
-      false,
+    return () => {
+      repoFetchGenRef.current += 1;
+      searchGenRef.current += 1;
+    };
+  }, []);
+
+  // Re-initialize modal state when target switches while mounted; skip duplicate work on initial mount
+  useEffect(() => {
+    if (!target) {
+      repoFetchGenRef.current += 1;
+      searchGenRef.current += 1;
+      syncedTargetRef.current = null;
+      setSyncedTarget(null);
+      setRepoCandidates([]);
+      setSearchCandidates([]);
+      setHasLoadedRepoList(false);
+      setLoadingList(false);
+      return;
+    }
+    if (syncedTargetRef.current === target) {
+      return;
+    }
+    const appState = useAppStore.getState();
+    const currentMyId =
+      appState.settings.team?.github_id_override?.trim() ||
+      appState.teamSnapshot?.github_id?.trim() ||
+      null;
+    const initialFavs = readFavoriteReviewers(target.candidate.repo_url);
+    const initialQuickPicks = resolveFavoriteQuickPicks(
+      initialFavs,
+      currentMyId,
       target.candidate.author_id
     );
-  }, [target, fetchRepoList]);
+    repoFetchGenRef.current += 1;
+    searchGenRef.current += 1;
+    setSelectedIds([]);
+    selectedIdsRef.current = [];
+    setDefaultTier(DEFAULT_REVIEW_MODEL_TIER);
+    setTierByReviewer({});
+    setFavoriteHandles(initialFavs);
+    setQuery("");
+    setRepoCandidates([]);
+    setSearchCandidates([]);
+    setLoadError(null);
+    setLoadingList(false);
+    setHasLoadedRepoList(false);
+    setSubmitting(false);
+    setUserExpandedAll(
+      resolveInitialAllReviewersExpanded(initialQuickPicks.length)
+    );
+    syncedTargetRef.current = target;
+    setSyncedTarget(target);
+  }, [target]);
 
   // Debounced live GitHub user search when user types >= 2 characters
   useEffect(() => {
@@ -213,17 +291,53 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     return new Set(list.map(normalizeGithubHandle).filter(Boolean));
   }, [target]);
 
-  const favoriteQuickPicks = useMemo(() => {
-    const me = normalizeGithubHandle(myGithubId);
-    const prAuthor = normalizeGithubHandle(prAuthorId);
-    return favoriteHandles.filter((h) => {
-      const norm = normalizeGithubHandle(h);
-      return Boolean(norm) && norm !== me && norm !== prAuthor && !alreadyRequestedSet.has(norm);
+  const favoriteQuickPicks = useMemo(
+    () => resolveFavoriteQuickPicks(favoriteHandles, myGithubId, prAuthorId),
+    [favoriteHandles, myGithubId, prAuthorId]
+  );
+
+  const isTargetSynced = syncedTarget === target;
+
+  const showAllReviewers =
+    isTargetSynced &&
+    shouldShowAllReviewersPanel({
+      hasFavorites: favoriteQuickPicks.length > 0,
+      userExpandedAll,
+      query,
     });
-  }, [favoriteHandles, myGithubId, prAuthorId, alreadyRequestedSet]);
+
+  // Lazily fetch assignable repository reviewers only when target is synced and full directory panel is visible
+  useEffect(() => {
+    if (!target) return;
+    if (
+      !shouldLazyFetchRepoReviewers({
+        isTargetSynced,
+        showAllPanel: showAllReviewers,
+        hasLoadedRepoList,
+        loadingList,
+      })
+    ) {
+      return;
+    }
+    void fetchRepoList(
+      target.candidate.repo_url,
+      target.candidate.already_requested_reviewers,
+      false,
+      target.candidate.author_id
+    );
+  }, [
+    target,
+    isTargetSynced,
+    showAllReviewers,
+    hasLoadedRepoList,
+    loadingList,
+    fetchRepoList,
+  ]);
 
   const visibleCandidates = useMemo(() => {
-    if (!target) return [];
+    if (!target || (repoCandidates.length === 0 && searchCandidates.length === 0)) {
+      return EMPTY_CANDIDATES;
+    }
     const prAuthor = normalizeGithubHandle(prAuthorId);
     const merged = mergeAndSortReviewerCandidates(
       repoCandidates,
@@ -260,26 +374,50 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     [target]
   );
 
+  const handleRemoveFavorite = useCallback(
+    (login: string) => {
+      if (!target) return;
+      const updated = toggleFavoriteReviewer(target.candidate.repo_url, login);
+      setFavoriteHandles(updated);
+    },
+    [target]
+  );
+
   const toggleReviewer = useCallback(
     (login: string) => {
-      setSelectedIds((prev) => {
-        if (prev.includes(login)) {
-          setTierByReviewer((t) => {
-            if (!(login in t)) return t;
-            const next = { ...t };
-            delete next[login];
-            return next;
-          });
-          return prev.filter((id) => id !== login);
-        }
-        if (prev.length >= maxReviewers) {
-          if (maxReviewers === 1) {
-            return [login];
+      const prev = selectedIdsRef.current;
+      if (prev.includes(login)) {
+        const next = prev.filter((id) => id !== login);
+        selectedIdsRef.current = next;
+        setSelectedIds(next);
+        setTierByReviewer((t) => {
+          if (!(login in t)) return t;
+          const copy = { ...t };
+          delete copy[login];
+          return copy;
+        });
+        return;
+      }
+      if (prev.length >= maxReviewers) {
+        if (maxReviewers === 1) {
+          const replacedId = prev[0];
+          const next = [login];
+          selectedIdsRef.current = next;
+          setSelectedIds(next);
+          if (replacedId && replacedId !== login) {
+            setTierByReviewer((t) => {
+              if (!(replacedId in t)) return t;
+              const copy = { ...t };
+              delete copy[replacedId];
+              return copy;
+            });
           }
-          return prev;
         }
-        return [...prev, login];
-      });
+        return;
+      }
+      const next = [...prev, login];
+      selectedIdsRef.current = next;
+      setSelectedIds(next);
     },
     [maxReviewers]
   );
@@ -426,7 +564,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       style={{ background: "rgba(0, 0, 0, 0.56)" }}
     >
       <div
-        className="w-full max-w-[600px] rounded-[22px] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
+        className="w-full max-w-[600px] rounded-[22px] shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
         style={{
           background: "var(--modal-bg)",
           border: "1px solid var(--modal-border)",
@@ -435,7 +573,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       >
         {/* Header */}
         <div
-          className="px-5 py-4 flex items-start justify-between gap-3"
+          className="px-5 py-4 flex items-start justify-between gap-3 shrink-0"
           style={{ borderBottom: "1px solid var(--divider)" }}
         >
           <div className="min-w-0">
@@ -486,7 +624,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         {/* Draft PR Warning Banner */}
         {isDraftPr && (
           <div
-            className="mx-5 mt-3 rounded-xl px-3.5 py-2.5 text-xs font-medium"
+            className="mx-5 mt-3 rounded-xl px-3.5 py-2.5 text-xs font-medium shrink-0"
             style={{
               background: "var(--warn-soft)",
               border: "1px solid var(--warn-border)",
@@ -497,141 +635,170 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
           </div>
         )}
 
-        {/* Search, Favorites, & Per-Reviewer Model Tier Selector */}
-        <div className="px-5 pt-3.5 pb-2 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <div
-              className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-xl"
-              style={{
-                background: "var(--input-bg)",
-                border: "1px solid var(--input-border)",
-              }}
-            >
-              {searching ? (
-                <Loader2
-                  className="w-3.5 h-3.5 shrink-0 animate-spin"
-                  style={{ color: "var(--accent)" }}
+        {/* Scrollable Modal Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          {/* Search, Favorites, & Per-Reviewer Model Tier Selector */}
+          <div className="px-5 pt-3.5 pb-2 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <div
+                className="flex-1 flex items-center gap-2 px-3 py-1.5 rounded-xl"
+                style={{
+                  background: "var(--input-bg)",
+                  border: "1px solid var(--input-border)",
+                }}
+              >
+                {searching ? (
+                  <Loader2
+                    className="w-3.5 h-3.5 shrink-0 animate-spin"
+                    style={{ color: "var(--accent)" }}
+                  />
+                ) : (
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                )}
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="리뷰어 필터 또는 2글자 이상 GitHub 실시간 검색..."
+                  className="w-full bg-transparent text-xs outline-none"
+                  style={{ color: "var(--text-primary)" }}
                 />
-              ) : (
-                <Search
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--text-muted)" }}
+              </div>
+              <button
+                type="button"
+                disabled={loadingList}
+                onClick={() => {
+                  setUserExpandedAll(true);
+                  void fetchRepoList(
+                    candidate.repo_url,
+                    candidate.already_requested_reviewers,
+                    true,
+                    candidate.author_id
+                  );
+                }}
+                title="지정 가능 리뷰어 목록 새로고침"
+                className="jjdr-pill p-2 rounded-xl cursor-pointer disabled:opacity-45 shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loadingList ? "animate-spin" : ""}`}
                 />
-              )}
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="GitHub 리뷰어 필터 또는 2글자 이상 실시간 검색..."
-                className="w-full bg-transparent text-xs outline-none"
-                style={{ color: "var(--text-primary)" }}
-              />
+              </button>
+              <span
+                className="text-[11px] font-mono-code font-bold px-2.5 py-1.5 rounded-xl shrink-0"
+                style={{
+                  background:
+                    selectedIds.length === maxReviewers
+                      ? "var(--accent-soft)"
+                      : "var(--pill-bg)",
+                  color:
+                    selectedIds.length === maxReviewers
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                {selectedIds.length}/{maxReviewers}
+              </span>
             </div>
-            <button
-              type="button"
-              disabled={loadingList}
-              onClick={() =>
-                void fetchRepoList(
-                  candidate.repo_url,
-                  candidate.already_requested_reviewers,
-                  true,
-                  candidate.author_id
-                )
-              }
-              title="지정 가능 리뷰어 목록 새로고침"
-              className="jjdr-pill p-2 rounded-xl cursor-pointer disabled:opacity-45 shrink-0"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loadingList ? "animate-spin" : ""}`}
-              />
-            </button>
-            <span
-              className="text-[11px] font-mono-code font-bold px-2.5 py-1.5 rounded-xl shrink-0"
-              style={{
-                background:
-                  selectedIds.length === maxReviewers
-                    ? "var(--accent-soft)"
-                    : "var(--pill-bg)",
-                color:
-                  selectedIds.length === maxReviewers
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-              }}
-            >
-              {selectedIds.length}/{maxReviewers}
-            </span>
+
+            <FavoriteReviewersStrip
+              key={`${candidate.repo_url}#${candidate.pr_number}`}
+              favoriteQuickPicks={favoriteQuickPicks}
+              selectedIds={selectedIds}
+              maxReviewers={maxReviewers}
+              alreadyRequestedSet={alreadyRequestedSet}
+              completedCurrentShaSet={completedCurrentShaSet}
+              disabled={submitting}
+              onToggleReviewer={toggleReviewer}
+              onRemoveFavorite={handleRemoveFavorite}
+            />
+
+            <SelectedReviewersTierPanel
+              defaultTier={defaultTier}
+              onChangeDefaultTier={handleChangeDefaultTier}
+              selectedIds={selectedIds}
+              tierByReviewer={tierByReviewer}
+              onChangeReviewerTier={handleChangeReviewerTier}
+              onRemoveReviewer={toggleReviewer}
+              disabled={submitting}
+            />
           </div>
 
+          {/* Collapsible Full Repository Reviewers Directory Toggle (favorites-first mode) */}
           {favoriteQuickPicks.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span
-                className="inline-flex items-center gap-1 text-[10px] font-bold shrink-0"
-                style={{ color: "var(--warn-fg)" }}
+            <div className="px-5 pt-1 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (query.trim().length > 0 && !userExpandedAll) {
+                    setQuery("");
+                  } else {
+                    setUserExpandedAll((prev) => !prev);
+                  }
+                }}
+                className="w-full px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px] font-semibold cursor-pointer hover:opacity-85 transition-opacity"
+                style={{
+                  background: "var(--input-bg)",
+                  border: "1px solid var(--divider)",
+                  color: "var(--text-secondary)",
+                }}
               >
-                <Star className="w-3 h-3 fill-current" />
-                즐겨찾기
-              </span>
-              {favoriteQuickPicks.map((login) => {
-                const isSelected = selectedIds.includes(login);
-                const atCap =
-                  !isSelected &&
-                  selectedIds.length >= maxReviewers &&
-                  maxReviewers > 1;
-                return (
-                  <button
-                    key={login}
-                    type="button"
-                    disabled={atCap}
-                    onClick={() => toggleReviewer(login)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold font-mono-code cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                    style={{
-                      background: isSelected
-                        ? "var(--accent)"
-                        : "var(--warn-soft)",
-                      border: isSelected
-                        ? "1px solid var(--accent-border)"
-                        : "1px solid var(--divider)",
-                      color: isSelected ? "#ffffff" : "var(--text-primary)",
-                    }}
-                  >
-                    {isSelected && <Check className="w-3 h-3" />}
-                    <span>@{login}</span>
-                  </button>
-                );
-              })}
+                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                  {showAllReviewers ? (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <Users
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <span className="truncate">
+                    {showAllReviewers
+                      ? query.trim().length > 0 && !userExpandedAll
+                        ? "검색 결과 표시 중 · 클릭해 접기"
+                        : "전체 리뷰어 접기"
+                      : "전체 리뷰어 보기 · 즐겨찾기 추가"}
+                  </span>
+                </span>
+                <span
+                  className="text-[10px] font-mono-code shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {loadingList
+                    ? "불러오는 중..."
+                    : hasLoadedRepoList
+                    ? `${visibleCandidates.length}명`
+                    : "펼쳐서 조회"}
+                </span>
+              </button>
             </div>
           )}
 
-          <SelectedReviewersTierPanel
-            defaultTier={defaultTier}
-            onChangeDefaultTier={handleChangeDefaultTier}
-            selectedIds={selectedIds}
-            tierByReviewer={tierByReviewer}
-            onChangeReviewerTier={handleChangeReviewerTier}
-            onRemoveReviewer={toggleReviewer}
-            disabled={submitting}
-          />
+          {/* Verified GitHub Reviewers List (0-DOM when collapsed) */}
+          {showAllReviewers && (
+            <ReviewerCandidateList
+              loadingList={loadingList}
+              repoCandidatesCount={repoCandidates.length}
+              loadError={loadError}
+              searching={searching}
+              query={query}
+              visibleCandidates={visibleCandidates}
+              selectedIds={selectedIds}
+              maxReviewers={maxReviewers}
+              completedCurrentShaSet={completedCurrentShaSet}
+              onToggleReviewer={toggleReviewer}
+              onToggleFavorite={handleToggleFavorite}
+            />
+          )}
         </div>
-
-        {/* Verified GitHub Reviewers List */}
-        <ReviewerCandidateList
-          loadingList={loadingList}
-          repoCandidatesCount={repoCandidates.length}
-          loadError={loadError}
-          searching={searching}
-          query={query}
-          visibleCandidates={visibleCandidates}
-          selectedIds={selectedIds}
-          maxReviewers={maxReviewers}
-          completedCurrentShaSet={completedCurrentShaSet}
-          onToggleReviewer={toggleReviewer}
-          onToggleFavorite={handleToggleFavorite}
-        />
 
         {/* Footer */}
         <div
-          className="px-5 py-3.5 flex items-center justify-between gap-3"
+          className="px-5 py-3.5 flex items-center justify-between gap-3 shrink-0"
           style={{ borderTop: "1px solid var(--divider)" }}
         >
           <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>

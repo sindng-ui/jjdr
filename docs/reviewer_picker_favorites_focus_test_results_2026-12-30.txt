@@ -1,0 +1,58 @@
+JJDR Test Results — ReviewerPickerModal 즐겨찾기 칩 복구 & 즐겨찾기 집중 모드 (Final Check 반영)
+Date: 2026-12-30
+Release Target: v0.9.4
+Scope: S6-5 (ReviewerPickerModal, FavoriteReviewersStrip, reviewerPicker.ts)
+
+============================================================
+1. Final-Check Audit Fixes Applied (6 Issues)
+============================================================
+1. [High] ReviewerPickerModal.tsx + reviewerPicker.ts:
+   - Synchronously initialize `favoriteHandles`, `userExpandedAll`, and `syncedTarget` on mount so the first render never falls back to `hasFavorites=false` -> premature `listRepoReviewers` API call or 1-frame loading flash.
+   - Added `isTargetSynced` guard to `showAllReviewers` and `shouldLazyFetchRepoReviewers`.
+2. [Medium] ReviewerPickerModal.tsx:
+   - Invalidate both `repoFetchGenRef` and `searchGenRef` on unmount and when `target` becomes null.
+3. [Low] ReviewerPickerModal.tsx:
+   - Return stable `EMPTY_CANDIDATES` constant when both repo and search candidate lists are empty.
+4. [Medium] ReviewerPickerModal.tsx:
+   - Key `<FavoriteReviewersStrip>` by `${candidate.repo_url}#${candidate.pr_number}` to auto-reset inline `[편집]` mode on PR switch.
+5. [Low] ReviewerPickerModal.tsx + FavoriteReviewersStrip.tsx:
+   - Clean up replaced reviewer entry in `tierByReviewer` during Replace mode (`maxReviewers === 1`).
+   - Replaced non-standard Tailwind `py-0.2` with `py-[1px]` on status pills.
+6. [Low] Docs Archive:
+   - Archived 3 seven-day-old plan docs (2026-12-23) to `docs/history/` via `npm run docs:archive`.
+
+============================================================
+2. Verification Gates (ALL PASS)
+============================================================
+[PASS] npm run test
+  - Frontend Vitest: 116 test files passed, 653 tests passed
+
+[PASS] npm run check:perf
+  - Frontend Vitest: 6 test files passed, 50 tests passed
+    * Zero-Blur guardrail PASS
+    * 900-line ceiling PASS
+    * Atomic store subscription guardrail PASS
+
+[PASS] npm run check:map
+  - Mapped entries: 560 | All links, coverage, line/size caps PASS (frontend_team.md 107 lines / 29.5 KB)
+
+[PASS] npm run check:review
+  - Frontend Vitest: 20 test files passed, 115 tests passed
+    * incl. src/utils/reviewerPicker.test.ts (4 tests)
+    * incl. src/utils/__tests__/reviewHardening.test.ts (5 tests)
+  - Rust cargo test (team/worktree/settings/author): 179 passed, 0 failed
+
+[PASS] npm run check:flow
+  - Frontend Vitest + Rust cargo test (flow::): 48 passed, 0 failed
+
+[PASS] npm run build
+  - tsc && vite build succeeded (0 errors)
+
+============================================================
+3. File Line Counts (<= 900 lines limit)
+============================================================
+- src/utils/reviewerPicker.ts                    :  75 lines (OK)
+- src/utils/reviewerPicker.test.ts               : 132 lines (OK)
+- src/components/team/FavoriteReviewersStrip.tsx : 165 lines (OK)
+- src/components/team/ReviewerPickerModal.tsx    : 847 lines (OK)
+- docs/app_map/frontend_team.md                  : 106 lines (<= 150 lines OK)

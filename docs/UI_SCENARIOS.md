@@ -237,9 +237,9 @@
 
 ### `S6-5` 리뷰어 선택 & 3-Tier 모델 피커 모달
 - **진입 트리거**: PR 리뷰 요청 또는 리뷰어 교체 클릭
-- **핵심 흐름**: 팀원 목록 조회(본인·봇 제외, 최대 5명) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송. 현재 PR 커밋에 이미 리뷰를 완료한 리뷰어는 `"현재 커밋 완료"` 배지로 표시되며, 동일 커밋·동일 등급 중복 요청 시 자동 스킵 안내 토스트를 노출하고 모달을 유지(새 커밋 push 또는 모델 등급 변경 시 정상 전송).
-- **연관 핵심 파일**: `src/components/team/{ReviewerPickerModal,ReviewerCandidateList,ReviewerCandidateRow}.tsx`, `src-tauri/src/team/{reviewers,duplicate_guard}.rs`
-- **성능·UX 불변식**: `React.lazy` 로드.
+- **핵심 흐름**: 팀원 목록 조회(본인·PR 작성자·봇 제외) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송. 상단 `★ 즐겨찾기` 오른쪽에 등록된 즐겨찾기 인물이 칩으로 상시 노출되며(이미 요청된 리뷰어도 숨기지 않고 `요청됨` 배지로 표시해 모델 등급 변경·재요청을 지원, `[편집]` 미니 토글로 즉시 해제 가능), 즐겨찾기가 1명 이상인 레포에서는 평소 전체 리뷰어 목록(`ReviewerCandidateList`)을 기본 접힘(0-DOM)으로 숨기고 하단 `[전체 리뷰어 보기 · 즐겨찾기 추가]` 클릭 또는 검색어 입력 시 자동 펼침한다(0명인 레포는 자동 펼침 및 첫 별표 등록 세션 유지). 현재 PR 커밋에 이미 리뷰를 완료한 리뷰어는 `"현재 커밋 완료"`/`"완료"` 배지로 표시되며, 동일 커밋·동일 등급 중복 요청 시 자동 스킵 안내 토스트를 노출하고 모달을 유지(새 커밋 push 또는 모델 등급 변경 시 정상 전송).
+- **연관 핵심 파일**: `src/components/team/{ReviewerPickerModal,FavoriteReviewersStrip,ReviewerCandidateList,ReviewerCandidateRow}.tsx`, `src/utils/reviewerPicker.ts`, `src-tauri/src/team/{reviewers,duplicate_guard}.rs`
+- **성능·UX 불변식**: `React.lazy` 로드, 즐겨찾기 집중 모드 접힘 시 전체 리뷰어 DOM 미마운트(0-cost) 및 `listRepoReviewers` Lazy Fetch(0-API, 펼침/검색 시 최초 1회 조회 + `repoFetchGenRef` 세대 가드).
 
 ### `S6-6` 풀-폭 팀 리뷰 세부 설정 워크스페이스 & 진단 로그
 - **진입 트리거**: `ZenReviewsView` 내 `[세부 설정]` 클릭 (`Diagnostics` 탭 포함) / 설정 모달·Review-Only `[Test GitHub Auth]`
