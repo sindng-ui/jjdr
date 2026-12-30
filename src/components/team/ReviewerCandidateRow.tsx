@@ -6,6 +6,7 @@ interface ReviewerCandidateRowProps {
   item: GithubReviewerCandidate & { isRecent: boolean; isFavorite: boolean };
   isSelected: boolean;
   atCap: boolean;
+  jjdrRequested?: boolean;
   completedCurrentSha?: boolean;
   onToggleReviewer: (login: string) => void;
   onToggleFavorite: (login: string, e: React.MouseEvent) => void;
@@ -15,6 +16,7 @@ export const ReviewerCandidateRow = React.memo(function ReviewerCandidateRow({
   item,
   isSelected,
   atCap,
+  jjdrRequested = false,
   completedCurrentSha = false,
   onToggleReviewer,
   onToggleFavorite,
@@ -79,15 +81,16 @@ export const ReviewerCandidateRow = React.memo(function ReviewerCandidateRow({
                 현재 커밋 완료
               </span>
             )}
-            {item.already_requested && (
+            {jjdrRequested && (
               <span
+                title="jjdr에서 현재 리뷰 요청 중인 리뷰어입니다"
                 className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold"
                 style={{
                   background: "var(--run-soft)",
                   color: "var(--run-fg)",
                 }}
               >
-                Already requested
+                Requested
               </span>
             )}
           </div>

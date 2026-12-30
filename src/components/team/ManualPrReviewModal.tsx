@@ -16,9 +16,16 @@ import {
 } from "../../services/tauriBridge";
 import type { MyOpenPrItem } from "../../types/domain";
 import { parsePrNumberOrUrl } from "../../utils/zenReviews";
-import { extractPrUrlHintFromInput } from "../../utils/teamReviews";
+import {
+  extractPrUrlHintFromInput,
+  extractRepoUrlFromPrUrl,
+  normalizeRepoKey,
+} from "../../utils/teamReviews";
+import { buildJjdrRequestedByPrMap } from "../../utils/reviewerPicker";
 
 const REMOTE_ALL_PROJECTS_ID = "__remote__";
+
+type ManualOpenPrRow = MyOpenPrItem & { repo_url?: string };
 
 interface ManualPrReviewModalProps {
   onClose: () => void;
@@ -29,6 +36,7 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
 }: ManualPrReviewModalProps) {
   const projects = useAppStore((s) => s.projects);
   const myAuthoredOpenPrs = useAppStore((s) => s.myOpenPrs);
+  const authoredReviews = useAppStore((s) => s.authoredReviews);
   const selectedProjectId = useUiStore((s) => s.selectedProjectId);
   const setReviewPickerTarget = useUiStore((s) => s.setReviewPickerTarget);
   const showToast = useUiStore((s) => s.showToast);
@@ -48,24 +56,39 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
   const [submittingPr, setSubmittingPr] = useState<number | null>(null);
 
   const reqGenRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqGenRef.current += 1;
+    };
+  }, []);
 
   const loadOpenPrs = useCallback(
     async (pid: string, forceRefresh = false) => {
+      const gen = ++reqGenRef.current;
       if (!pid || pid === REMOTE_ALL_PROJECTS_ID) {
-        if (forceRefresh) {
-          setLoadingList(true);
-          try {
-            const snap = await pollGithubReviewsNow(false);
-            useAppStore.getState().setTeamSnapshot(snap);
-          } catch (err) {
-            setListError(String(err));
-          } finally {
-            setLoadingList(false);
-          }
+        if (!forceRefresh) {
+          setLoadingList(false);
+          setListError(null);
+          return;
+        }
+        setLoadingList(true);
+        setListError(null);
+        try {
+          const snap = await pollGithubReviewsNow(false);
+          if (gen !== reqGenRef.current) return;
+          useAppStore.getState().setTeamSnapshot(snap);
+        } catch (err) {
+          if (gen !== reqGenRef.current) return;
+          setListError(String(err));
+        } finally {
+          if (gen === reqGenRef.current) setLoadingList(false);
         }
         return;
       }
-      const gen = ++reqGenRef.current;
       setLoadingList(true);
       setListError(null);
       try {
@@ -99,12 +122,18 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
-  const effectiveOpenPrs: MyOpenPrItem[] = useMemo(
+  const jjdrRequestedByPr = useMemo(
+    () => buildJjdrRequestedByPrMap(authoredReviews),
+    [authoredReviews]
+  );
+
+  const effectiveOpenPrs: ManualOpenPrRow[] = useMemo(
     () =>
       projectId === REMOTE_ALL_PROJECTS_ID
         ? myAuthoredOpenPrs.map((p) => ({
             pr_number: p.pr_number,
             pr_url: p.pr_url,
+            repo_url: p.repo_url,
             pr_title: p.pr_title,
             base_branch: p.repo_url.split("/").slice(-2).join("/"),
             head_branch: p.head_branch,
@@ -140,12 +169,17 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
           prUrlHint: prUrlHint ?? null,
           manual: true,
         });
+        if (!mountedRef.current) return;
         onClose();
         setReviewPickerTarget({ candidate, maxReviewers: 4 });
       } catch (err) {
-        showToast(`PR #${prNumber} 조회 실패: ${String(err)}`, "error");
+        if (mountedRef.current) {
+          showToast(`PR #${prNumber} 조회 실패: ${String(err)}`, "error");
+        }
       } finally {
-        setSubmittingPr(null);
+        if (mountedRef.current) {
+          setSubmittingPr(null);
+        }
       }
     },
     [projects, projectId, onClose, setReviewPickerTarget, showToast]
@@ -296,6 +330,12 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
           ) : (
             effectiveOpenPrs.map((pr) => {
               const busy = submittingPr === pr.pr_number;
+              const repoKey = normalizeRepoKey(
+                extractRepoUrlFromPrUrl(pr.pr_url) || pr.repo_url
+              );
+              const jjdrRequested = repoKey
+                ? jjdrRequestedByPr.get(`${repoKey}#${pr.pr_number}`)
+                : undefined;
               return (
                 <button
                   key={pr.pr_url || `${projectId}#${pr.pr_number}`}
@@ -342,8 +382,9 @@ export const ManualPrReviewModal = React.memo(function ManualPrReviewModal({
                       style={{ color: "var(--text-faint)" }}
                     >
                       {pr.head_branch} → {pr.base_branch}
-                      {pr.already_requested_reviewers.length > 0 &&
-                        ` · 요청됨: ${pr.already_requested_reviewers
+                      {jjdrRequested &&
+                        jjdrRequested.length > 0 &&
+                        ` · Requested: ${jjdrRequested
                           .map((r) => `@${r}`)
                           .join(", ")}`}
                     </div>

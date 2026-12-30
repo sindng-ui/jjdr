@@ -512,8 +512,55 @@ describe("teamReviews utilities", () => {
     expect(
       extractRepoUrlFromPrUrl("https://github.sec.samsung.net/team/app/pulls/108#top")
     ).toBe("https://github.sec.samsung.net/team/app");
+    expect(
+      extractRepoUrlFromPrUrl("https://git.corp.com/ghe/org/repo/pull/42/files")
+    ).toBe("https://git.corp.com/ghe/org/repo");
+    expect(extractRepoUrlFromPrUrl("https://github.com/pull/42")).toBe("");
     expect(extractRepoUrlFromPrUrl("https://github.com/Org/Repo/issues/5")).toBe("");
     expect(extractRepoUrlFromPrUrl(null)).toBe("");
+
+    // collectCompletedCurrentShaReviewers picks latest created_ms, normalizes handles, and deduplicates
+    const dupCompleted: ReviewRequestWithAssignments[] = [
+      {
+        request: {
+          request_id: "older-dup",
+          repo_url: "github.com/org/repo",
+          pr_number: 7,
+          pr_url: "https://github.com/org/repo/pull/7",
+          pr_title: "PR 7",
+          base_branch: "main",
+          head_branch: "feat/x",
+          head_sha: "abc999",
+          author_id: "me",
+          created_ms: 1000,
+        },
+        assignments: [
+          { request_id: "older-dup", reviewer_id: "stale", status: "approved", updated_ms: 1100 },
+        ],
+      },
+      {
+        request: {
+          request_id: "newer-dup",
+          repo_url: "https://github.com/Org/Repo.git",
+          pr_number: 7,
+          pr_url: "https://github.com/org/repo/pull/7",
+          pr_title: "PR 7",
+          base_branch: "main",
+          head_branch: "feat/x",
+          head_sha: "abc999",
+          author_id: "me",
+          created_ms: 2000,
+        },
+        assignments: [
+          { request_id: "newer-dup", reviewer_id: "@Bob", status: "commented", updated_ms: 2100 },
+          { request_id: "newer-dup", reviewer_id: "bob", status: "approved", updated_ms: 2200 },
+          { request_id: "newer-dup", reviewer_id: "alice", status: "requested", updated_ms: 2300 },
+        ],
+      },
+    ];
+    expect(
+      collectCompletedCurrentShaReviewers(dupCompleted, "github.com/org/repo", 7, "abc999")
+    ).toBe("bob");
 
     const authored: ReviewRequestWithAssignments[] = [
       {

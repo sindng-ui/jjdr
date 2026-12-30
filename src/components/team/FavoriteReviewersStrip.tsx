@@ -5,7 +5,7 @@ export interface FavoriteReviewersStripProps {
   favoriteQuickPicks: readonly string[];
   selectedIds: readonly string[];
   maxReviewers: number;
-  alreadyRequestedSet: ReadonlySet<string>;
+  jjdrRequestedSet: ReadonlySet<string>;
   completedCurrentShaSet: ReadonlySet<string>;
   disabled?: boolean;
   onToggleReviewer: (login: string) => void;
@@ -14,15 +14,16 @@ export interface FavoriteReviewersStripProps {
 
 /**
  * Zero-Blur favorites quick-pick strip rendered inside `ReviewerPickerModal`.
- * Always keeps pinned favorite reviewers visible next to the `★ 즐겨찾기` label
- * (including already-requested reviewers with a subtle status pill so users can re-select
- * to upgrade model tiers or re-request), with an opt-in `[편집]` toggle for safe removal.
+ * Always keeps pinned favorite reviewers visible next to the `★ 즐겨찾기` label, showing
+ * an English `Requested` pill only for reviewers actively requested via jjdr (`authoredReviews`
+ * `status === "requested"`) and ignoring raw GitHub PR-creation default/CODEOWNERS reviewers,
+ * with an opt-in `[편집]` toggle for safe removal.
  */
 export const FavoriteReviewersStrip = React.memo(function FavoriteReviewersStrip({
   favoriteQuickPicks,
   selectedIds,
   maxReviewers,
-  alreadyRequestedSet,
+  jjdrRequestedSet,
   completedCurrentShaSet,
   disabled = false,
   onToggleReviewer,
@@ -91,13 +92,13 @@ export const FavoriteReviewersStrip = React.memo(function FavoriteReviewersStrip
           !isSelected &&
           selectedIds.length >= maxReviewers &&
           maxReviewers > 1;
-        const isAlreadyRequested = alreadyRequestedSet.has(login);
+        const isJjdrRequested = jjdrRequestedSet.has(login);
         const isCompletedCurrentSha = completedCurrentShaSet.has(login);
 
         const tooltip = atCap
           ? `최대 ${maxReviewers}명까지 선택할 수 있습니다`
-          : isAlreadyRequested
-          ? `@${login} · 이미 요청됨 (클릭해 모델 등급 변경 또는 재요청 가능)`
+          : isJjdrRequested
+          ? `@${login} · jjdr Requested (클릭해 모델 등급 변경 또는 재요청 가능)`
           : isCompletedCurrentSha
           ? `@${login} · 현재 커밋 리뷰 완료 (클릭해 모델 등급 변경·재요청 가능)`
           : `@${login} ${isSelected ? "선택 해제" : "선택"}`;
@@ -120,7 +121,7 @@ export const FavoriteReviewersStrip = React.memo(function FavoriteReviewersStrip
           >
             {isSelected && <Check className="w-3 h-3 shrink-0" />}
             <span>@{login}</span>
-            {isAlreadyRequested ? (
+            {isJjdrRequested ? (
               <span
                 className="text-[9.5px] font-sans font-semibold px-1.5 py-[1px] rounded-full"
                 style={
@@ -129,7 +130,7 @@ export const FavoriteReviewersStrip = React.memo(function FavoriteReviewersStrip
                     : { background: "var(--run-soft)", color: "var(--run-fg)" }
                 }
               >
-                요청됨
+                Requested
               </span>
             ) : isCompletedCurrentSha ? (
               <span

@@ -39,6 +39,7 @@ import {
   toggleFavoriteReviewer,
 } from "../../utils/teamReviews";
 import {
+  collectJjdrRequestedReviewers,
   resolveFavoriteQuickPicks,
   resolveInitialAllReviewersExpanded,
   shouldLazyFetchRepoReviewers,
@@ -69,11 +70,23 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   );
   const completedCurrentShaKey = useAppStore((s) => {
     if (!target) return "";
+    const bucket = s.authoredReviewsByPr[target.candidate.pr_number];
+    if (!bucket || bucket.length === 0) return "";
     return collectCompletedCurrentShaReviewers(
-      s.authoredReviews,
+      bucket,
       target.candidate.repo_url,
       target.candidate.pr_number,
       target.candidate.head_sha
+    );
+  });
+  const jjdrRequestedKey = useAppStore((s) => {
+    if (!target) return "";
+    const bucket = s.authoredReviewsByPr[target.candidate.pr_number];
+    if (!bucket || bucket.length === 0) return "";
+    return collectJjdrRequestedReviewers(
+      bucket,
+      target.candidate.repo_url,
+      target.candidate.pr_number
     );
   });
   const setAuthoredReviews = useAppStore((s) => s.setAuthoredReviews);
@@ -136,7 +149,6 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
   const fetchRepoList = useCallback(
     async (
       repoUrl: string,
-      alreadyRequested: string[],
       forceRefresh = false,
       authorId?: string | null
     ) => {
@@ -146,7 +158,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       try {
         const list = await listRepoReviewers(
           repoUrl,
-          alreadyRequested,
+          [],
           forceRefresh,
           authorId
         );
@@ -237,7 +249,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
       void searchGithubReviewers(
         target.candidate.repo_url,
         trimmed,
-        target.candidate.already_requested_reviewers,
+        [],
         target.candidate.author_id
       )
         .then((items) => {
@@ -285,11 +297,13 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     [target]
   );
 
-  const alreadyRequestedSet = useMemo<ReadonlySet<string>>(() => {
-    const list = target?.candidate.already_requested_reviewers ?? [];
-    if (list.length === 0) return EMPTY_STRING_SET;
-    return new Set(list.map(normalizeGithubHandle).filter(Boolean));
-  }, [target]);
+  const jjdrRequestedSet = useMemo<ReadonlySet<string>>(
+    () =>
+      jjdrRequestedKey
+        ? new Set(jjdrRequestedKey.split(","))
+        : EMPTY_STRING_SET,
+    [jjdrRequestedKey]
+  );
 
   const favoriteQuickPicks = useMemo(
     () => resolveFavoriteQuickPicks(favoriteHandles, myGithubId, prAuthorId),
@@ -321,7 +335,6 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
     }
     void fetchRepoList(
       target.candidate.repo_url,
-      target.candidate.already_requested_reviewers,
       false,
       target.candidate.author_id
     );
@@ -674,7 +687,6 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
                   setUserExpandedAll(true);
                   void fetchRepoList(
                     candidate.repo_url,
-                    candidate.already_requested_reviewers,
                     true,
                     candidate.author_id
                   );
@@ -709,7 +721,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
               favoriteQuickPicks={favoriteQuickPicks}
               selectedIds={selectedIds}
               maxReviewers={maxReviewers}
-              alreadyRequestedSet={alreadyRequestedSet}
+              jjdrRequestedSet={jjdrRequestedSet}
               completedCurrentShaSet={completedCurrentShaSet}
               disabled={submitting}
               onToggleReviewer={toggleReviewer}
@@ -789,6 +801,7 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
               visibleCandidates={visibleCandidates}
               selectedIds={selectedIds}
               maxReviewers={maxReviewers}
+              jjdrRequestedSet={jjdrRequestedSet}
               completedCurrentShaSet={completedCurrentShaSet}
               onToggleReviewer={toggleReviewer}
               onToggleFavorite={handleToggleFavorite}

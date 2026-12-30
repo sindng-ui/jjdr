@@ -14,6 +14,7 @@ interface ReviewerCandidateListProps {
   >;
   selectedIds: string[];
   maxReviewers: number;
+  jjdrRequestedSet?: ReadonlySet<string>;
   completedCurrentShaSet?: ReadonlySet<string>;
   onToggleReviewer: (login: string) => void;
   onToggleFavorite: (login: string, e: React.MouseEvent) => void;
@@ -28,6 +29,7 @@ export const ReviewerCandidateList = React.memo(function ReviewerCandidateList({
   visibleCandidates,
   selectedIds,
   maxReviewers,
+  jjdrRequestedSet,
   completedCurrentShaSet,
   onToggleReviewer,
   onToggleFavorite,
@@ -101,6 +103,9 @@ export const ReviewerCandidateList = React.memo(function ReviewerCandidateList({
               item={item}
               isSelected={isSelected}
               atCap={atCap}
+              jjdrRequested={
+                jjdrRequestedSet?.has(item.login.toLowerCase()) ?? false
+              }
               completedCurrentSha={
                 completedCurrentShaSet?.has(item.login.toLowerCase()) ?? false
               }

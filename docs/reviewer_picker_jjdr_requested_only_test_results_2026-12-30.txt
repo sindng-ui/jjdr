@@ -1,0 +1,37 @@
+=== JJDR Reviewer Picker & Manual PR Modal jjdr-Requested-Only Verification (Post Final-Check) ===
+Date: 2026-12-30
+
+[Final-Check 4-Axis Audit — 5 Issues Found & Fixed]
+1. [CPU / Hot-Path Selector - Medium] ReviewerPickerModal.tsx (L70-L92):
+   - Switched completedCurrentShaKey & jjdrRequestedKey Zustand selectors from scanning full `s.authoredReviews` on every 30ms/80ms/280ms store tick to O(1) `s.authoredReviewsByPr[target.candidate.pr_number]` bucket lookup (0 loops/regex on untracked PRs; 1-item bucket on tracked PRs).
+2. [Memory / Async Race - Medium] ManualPrReviewModal.tsx (L56-L185):
+   - Added `mountedRef` + unmount `reqGenRef` invalidation cleanup effect.
+   - Unified `gen = ++reqGenRef.current` guard across both local and REMOTE_ALL_PROJECTS_ID branches in `loadOpenPrs` to prevent stale `loadingList`/`listError`/`openPrs` stomping on project switch or unmount.
+   - Guarded `openPickerForPr` after `await inspectPrForReviewRequest` with `mountedRef.current` to prevent ghost `ReviewerPickerModal` popups after closing `ManualPrReviewModal`.
+3. [Regression / GHE Subpath & Zero-Alloc - Medium] teamReviews.ts (L666-L673) & ManualPrReviewModal.tsx (L125-L385):
+   - Extended `extractRepoUrlFromPrUrl` regex to support GHE context subpaths (e.g. `https://git.corp.com/ghe/org/repo/pull/42`) while still rejecting single-segment invalid URLs.
+   - Preserved `repo_url` fallback on `ManualOpenPrRow` in `REMOTE_ALL_PROJECTS_ID` mode and removed per-row `?? []` allocations.
+4. [Regression / Consistency - Low] teamReviews.ts (L611-L651):
+   - Aligned `collectCompletedCurrentShaReviewers` with `collectJjdrRequestedReviewers` (select latest `created_ms`, `normalizeGithubHandle`, deduplicate).
+5. [Docs / APP_MAP 30KB Cap Headroom - Medium] docs/app_map/frontend_team.md:
+   - Compacted redundant prose descriptions while retaining 100% of file paths and exports: 30,629 B (29.9 KB) -> 28,195 B (27.5 KB, ~2.5 KB headroom).
+
+[Verification Gates — ALL PASS]
+1. npm run check:review
+   - Vitest (FE Review Suites): 20 passed (20), 117 passed (117) in 2.02s
+   - Cargo Test (Rust Review Suites): 179 passed; 0 failed; 0 ignored in 5.98s
+2. npm run check:perf
+   - Vitest (Performance Contracts & Stores): 6 passed (6), 51 passed (51) in 1.32s
+   - Zero-Blur, <= 900-line ceiling, store subscription isolation: PASS
+3. npm run check:map
+   - APP_MAP Integrity Check: PASS (568 entries, 24ms)
+   - docs/app_map/frontend_team.md: 107 lines / 27.5 KB (28,195 B <= 30 KB)
+4. npm run build
+   - tsc && vite build: PASS (3,577 modules, 17.84s)
+5. Production Code Grep & Line Count Check
+   - git grep -n "요청됨\|Already requested" src/: 0 matches in production code
+   - ReviewerPickerModal.tsx: 860 lines (<= 900)
+   - ManualPrReviewModal.tsx: 406 lines (<= 900)
+   - teamReviews.ts: 769 lines (<= 900)
+   - FavoriteReviewersStrip.tsx: 166 lines (<= 900)
+   - ReviewerCandidateRow.tsx: 148 lines (<= 900)

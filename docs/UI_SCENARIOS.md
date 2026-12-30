@@ -231,13 +231,13 @@
 
 ### `S6-4` 수동 PR 리뷰 요청 & Track B 감지 바
 - **진입 트리거**: `[수동 리뷰 요청]` 버튼(`ManualPrReviewModal`) 또는 내 PR Push 감지 시 하단 `PrReviewPromptBar`
-- **핵심 흐름**: Track B 3단계 검증 게이트 통과 시 1회성 리뷰 요청 바 노출(`prompted_pr_keys.json` 최대 500건 영속화로 중복 방지). **`PrReviewPromptBar`는 별도 조작이 없으면 단일 `setTimeout`(`PR_REVIEW_PROMPT_AUTO_DISMISS_MS = 10분`, 0% CPU) 경과 후 자동 닫힘과 동시에 `dismissPrReviewPrompt`를 영속 기록해 동일 커밋 재표시를 방지한다.**
+- **핵심 흐름**: `ManualPrReviewModal`은 내 오픈 PR 목록에서 GitHub PR 생성 기본/CODEOWNERS 리뷰어(`already_requested_reviewers`)를 무시하고 실제 jjdr에서 요청 중인 리뷰어(`authoredReviews` `status === "requested"`)만 영문 `Requested:`로 표시해 리뷰어 피커 모달로 연결한다. Track B 3단계 검증 게이트 통과 시 1회성 리뷰 요청 바 노출(`prompted_pr_keys.json` 최대 500건 영속화로 중복 방지). **`PrReviewPromptBar`는 별도 조작이 없으면 단일 `setTimeout`(`PR_REVIEW_PROMPT_AUTO_DISMISS_MS = 10분`, 0% CPU) 경과 후 자동 닫힘과 동시에 `dismissPrReviewPrompt`를 영속 기록해 동일 커밋 재표시를 방지한다.**
 - **연관 핵심 파일**: `src/components/team/PrReviewPromptBar.tsx`, `src/components/team/ManualPrReviewModal.tsx`, `src/hooks/useTrackBPrDetector.ts`, `src-tauri/src/team/author.rs`
 - **성능·UX 불변식**: `PromptedPrStore::persist`는 `spawn_blocking` 원자적 쓰기.
 
 ### `S6-5` 리뷰어 선택 & 3-Tier 모델 피커 모달
 - **진입 트리거**: PR 리뷰 요청 또는 리뷰어 교체 클릭
-- **핵심 흐름**: 팀원 목록 조회(본인·PR 작성자·봇 제외) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송. 상단 `★ 즐겨찾기` 오른쪽에 등록된 즐겨찾기 인물이 칩으로 상시 노출되며(이미 요청된 리뷰어도 숨기지 않고 `요청됨` 배지로 표시해 모델 등급 변경·재요청을 지원, `[편집]` 미니 토글로 즉시 해제 가능), 즐겨찾기가 1명 이상인 레포에서는 평소 전체 리뷰어 목록(`ReviewerCandidateList`)을 기본 접힘(0-DOM)으로 숨기고 하단 `[전체 리뷰어 보기 · 즐겨찾기 추가]` 클릭 또는 검색어 입력 시 자동 펼침한다(0명인 레포는 자동 펼침 및 첫 별표 등록 세션 유지). 현재 PR 커밋에 이미 리뷰를 완료한 리뷰어는 `"현재 커밋 완료"`/`"완료"` 배지로 표시되며, 동일 커밋·동일 등급 중복 요청 시 자동 스킵 안내 토스트를 노출하고 모달을 유지(새 커밋 push 또는 모델 등급 변경 시 정상 전송).
+- **핵심 흐름**: 팀원 목록 조회(본인·PR 작성자·봇 제외) 및 리뷰어별 모델 등급(고급/중급/하급) 지정 후 `jjdr` 마커 v2로 요청 전송. 상단 `★ 즐겨찾기` 오른쪽에 등록된 즐겨찾기 인물이 칩으로 상시 노출되며(`[편집]` 미니 토글로 즉시 해제 가능), GitHub PR 생성 시 CODEOWNERS/기본 지정(`already_requested_reviewers`)으로 자동 배정된 리뷰어는 혼동 방지를 위해 요청 배지를 표시하지 않고 **실제 jjdr에서 요청 중인 리뷰어(`authoredReviews` `status === "requested"`)만 즐겨찾기 칩과 전체 목록 행 모두에 영문 `Requested` 배지로 표시**(클릭 재선택해 모델 등급 변경·재요청 지원)한다. 즐겨찾기가 1명 이상인 레포에서는 평소 전체 리뷰어 목록(`ReviewerCandidateList`)을 기본 접힘(0-DOM)으로 숨기고 하단 `[전체 리뷰어 보기 · 즐겨찾기 추가]` 클릭 또는 검색어 입력 시 자동 펼침한다(0명인 레포는 자동 펼침 및 첫 별표 등록 세션 유지). 현재 PR 커밋에 이미 리뷰를 완료한 리뷰어는 `"현재 커밋 완료"`/`"완료"` 배지로 표시되며, 동일 커밋·동일 등급 중복 요청 시 자동 스킵 안내 토스트를 노출하고 모달을 유지(새 커밋 push 또는 모델 등급 변경 시 정상 전송).
 - **연관 핵심 파일**: `src/components/team/{ReviewerPickerModal,FavoriteReviewersStrip,ReviewerCandidateList,ReviewerCandidateRow}.tsx`, `src/utils/reviewerPicker.ts`, `src-tauri/src/team/{reviewers,duplicate_guard}.rs`
 - **성능·UX 불변식**: `React.lazy` 로드, 즐겨찾기 집중 모드 접힘 시 전체 리뷰어 DOM 미마운트(0-cost) 및 `listRepoReviewers` Lazy Fetch(0-API, 펼침/검색 시 최초 1회 조회 + `repoFetchGenRef` 세대 가드).
 

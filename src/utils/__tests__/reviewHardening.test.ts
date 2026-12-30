@@ -132,20 +132,57 @@ describe("reviewHardening regressions", () => {
     expect(isSameAuthoredReviews([base], [newCommitFlag])).toBe(false);
   });
 
-  it("ReviewerPickerModal favorites regression guard: keeps already-requested favorites visible and defaults full directory collapsed", () => {
-    const pickerPath = path.resolve(
-      __dirname,
-      "../../components/team/ReviewerPickerModal.tsx"
+  it("ReviewerPickerModal favorites regression guard: keeps favorites visible, defaults full directory collapsed, and shows English Requested only for jjdr-requested reviewers", () => {
+    const teamDir = path.resolve(__dirname, "../../components/team");
+    const pickerSource = fs.readFileSync(
+      path.join(teamDir, "ReviewerPickerModal.tsx"),
+      "utf8"
     );
-    const pickerSource = fs.readFileSync(pickerPath, "utf8");
+    const stripSource = fs.readFileSync(
+      path.join(teamDir, "FavoriteReviewersStrip.tsx"),
+      "utf8"
+    );
+    const rowSource = fs.readFileSync(
+      path.join(teamDir, "ReviewerCandidateRow.tsx"),
+      "utf8"
+    );
+    const manualModalSource = fs.readFileSync(
+      path.join(teamDir, "ManualPrReviewModal.tsx"),
+      "utf8"
+    );
+
     expect(pickerSource).toContain("resolveFavoriteQuickPicks");
     expect(pickerSource).toContain("FavoriteReviewersStrip");
     expect(pickerSource).toContain("shouldShowAllReviewersPanel");
     expect(pickerSource).toContain("shouldLazyFetchRepoReviewers");
     expect(pickerSource).toContain("isTargetSynced");
     expect(pickerSource).toContain("EMPTY_CANDIDATES");
-    // Guard against v0.9.3 regression that hid favorite chips whenever already_requested matched
+    expect(pickerSource).toContain("collectJjdrRequestedReviewers");
+    expect(pickerSource).toContain("jjdrRequestedSet");
+    expect(pickerSource).toContain("s.authoredReviewsByPr[");
+    // Guard against v0.9.3 regression that hid favorite chips or showed raw GitHub default reviewers
+    expect(pickerSource).not.toContain("alreadyRequestedSet");
     expect(pickerSource).not.toContain("!alreadyRequestedSet.has");
+
+    // FavoriteReviewersStrip: English Requested only for jjdr-requested, never Korean '요청됨' or raw GitHub alreadyRequestedSet
+    expect(stripSource).toContain("jjdrRequestedSet");
+    expect(stripSource).toContain("Requested");
+    expect(stripSource).not.toContain("alreadyRequestedSet");
+    expect(stripSource).not.toContain("요청됨");
+
+    // ReviewerCandidateRow: English Requested only for jjdr-requested, never raw GitHub item.already_requested
+    expect(rowSource).toContain("jjdrRequested");
+    expect(rowSource).toContain("Requested");
+    expect(rowSource).not.toContain("item.already_requested");
+    expect(rowSource).not.toContain("Already requested");
+
+    // ManualPrReviewModal: English Requested: only for jjdr-requested, never raw GitHub pr.already_requested_reviewers
+    expect(manualModalSource).toContain("buildJjdrRequestedByPrMap");
+    expect(manualModalSource).toContain("Requested:");
+    expect(manualModalSource).toContain("mountedRef");
+    expect(manualModalSource).not.toContain("요청됨:");
+    expect(manualModalSource).not.toContain("pr.already_requested_reviewers");
+
     expect(resolveFavoriteQuickPicks(["alice", "bob"], "me", "me")).toEqual([
       "alice",
       "bob",

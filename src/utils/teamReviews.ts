@@ -615,12 +615,19 @@ export function collectCompletedCurrentShaReviewers(
   headSha: string
 ): string {
   const candRepo = normalizeRepoKey(repoUrl);
+  if (!candRepo || authoredReviews.length === 0) return "";
   const candSha = headSha.trim().toLowerCase();
-  const matched = authoredReviews.find(
-    (r) =>
+  let matched: ReviewRequestWithAssignments | null = null;
+  for (const r of authoredReviews) {
+    if (
       r.request.pr_number === prNumber &&
       normalizeRepoKey(r.request.repo_url) === candRepo
-  );
+    ) {
+      if (!matched || r.request.created_ms > matched.request.created_ms) {
+        matched = r;
+      }
+    }
+  }
   if (!matched) return "";
   const reqSha = matched.request.head_sha.trim().toLowerCase();
   if (candSha && reqSha && candSha !== reqSha) return "";
@@ -632,7 +639,10 @@ export function collectCompletedCurrentShaReviewers(
       a.status === "approved" ||
       a.status === "changes_requested"
     ) {
-      ids.push(a.reviewer_id.toLowerCase());
+      const norm = normalizeGithubHandle(a.reviewer_id);
+      if (norm && !ids.includes(norm)) {
+        ids.push(norm);
+      }
     }
   }
   if (ids.length === 0) return "";
@@ -667,7 +677,7 @@ export function extractRepoUrlFromPrUrl(prUrl?: string | null): string {
   const trimmed = (prUrl ?? "").trim();
   if (!trimmed) return "";
   const match = trimmed.match(
-    /^(https?:\/\/[^/?#]+\/[^/?#\s]+\/[^/?#\s]+)\/(?:pull|pulls)\/\d+/i
+    /^(https?:\/\/[^/?#]+\/[^/?#\s]+(?:\/[^/?#\s]+)+)\/(?:pull|pulls)\/\d+/i
   );
   return match ? match[1] : "";
 }
