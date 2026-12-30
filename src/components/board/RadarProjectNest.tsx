@@ -22,6 +22,14 @@ import { RadarWorktreeRow } from "./RadarWorktreeRow";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { usePointerReorder } from "../../hooks/usePointerReorder";
 import { pickPreferredWorktreeSession } from "../../utils/worktreeSessions";
+import {
+  findLiveTerminalForWorktree,
+  resolveWorktreeLaunchArgv,
+} from "../../utils/worktreeLaunchGuard";
+import {
+  releaseWorktreeLaunch,
+  tryAcquireWorktreeLaunch,
+} from "../../utils/shortcutActions";
 import { deleteProject, launchSession } from "../../services/tauriBridge";
 
 interface RadarProjectNestProps {
@@ -199,10 +207,18 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       rootRememberedAddr
     );
     const ui = useUiStore.getState();
-    if (target && target.terminal.state === "live") {
+    const app = useAppStore.getState();
+    const liveAddr =
+      (target && target.terminal.state === "live" ? target.address : null) ??
+      findLiveTerminalForWorktree(app.terminals, rootCell.worktree.path, {
+        projectId: project.id,
+        preferredAddress: target?.address ?? rootRememberedAddr,
+      })?.address ??
+      null;
+    if (liveAddr) {
       ui.selectCardAndAttach({
         cardKey: rootCardKey,
-        address: target.address,
+        address: liveAddr,
         attach: true,
         remember: true,
         focusTerminal: true,
@@ -210,9 +226,15 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       return;
     }
     ui.setSelectedCardKey(rootCardKey);
+    const normRootWt = normalizePath(rootCell.worktree.path);
+    const lockKey = `${project.id}::${normRootWt}`;
+    if (!tryAcquireWorktreeLaunch(lockKey)) return;
     try {
-      const defaultCmd = project.default_agent || "agy";
-      const argv = defaultCmd.split(/\s+/).filter(Boolean);
+      const argv = resolveWorktreeLaunchArgv({
+        worktreePath: rootCell.worktree.path,
+        projectDefaultAgent: project.default_agent,
+        lastAgentByWorktree: app.lastAgentByWorktree,
+      });
       const addr = await launchSession({
         project_id: project.id,
         cwd: rootCell.worktree.path,
@@ -221,9 +243,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
         name: `${project.name}-${rootCell.worktree.branch || "main"}`,
         autonomous: true,
       });
-      useAppStore
-        .getState()
-        .recordLastAgent(normalizePath(rootCell.worktree.path), argv);
+      useAppStore.getState().recordLastAgent(normRootWt, argv);
       if (addr) {
         useUiStore.getState().selectCardAndAttach({
           cardKey: rootCardKey,
@@ -235,6 +255,8 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       }
     } catch (err) {
       useUiStore.getState().showToast(`AI 시작 실패: ${String(err)}`, "error");
+    } finally {
+      releaseWorktreeLaunch(lockKey);
     }
   }, [rootCell, rootCardKey, rootRememberedAddr, project]);
 

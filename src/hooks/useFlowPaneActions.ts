@@ -8,6 +8,7 @@ import {
   flowImportStageDoc,
   flowPrepareStagePrompt,
   flowSaveDoc,
+  flowSetAutopilot,
   flowSkipToStage,
   flowStartPlan,
   flowTransitionStage,
@@ -229,7 +230,8 @@ export function useFlowPaneActions({
   const handleSkipToStage = useCallback(
     async (
       target: FlowStageId,
-      markIntermediate: "skipped" | "done" = "skipped"
+      markIntermediate: "skipped" | "done" = "skipped",
+      enableAutopilot?: boolean
     ) => {
       if (busyRef.current) return;
       setBusyGuarded(true);
@@ -239,7 +241,9 @@ export function useFlowPaneActions({
           target,
           markIntermediate
         );
-        if (updated.autopilot?.enabled && updated.autopilot.status === "running") {
+        if (enableAutopilot === true) {
+          updated = await flowSetAutopilot(worktreePath, true).catch(() => updated);
+        } else if (updated.autopilot?.enabled && updated.autopilot.status === "running") {
           updated = await flowUpdateAutopilot({
             worktree_path: worktreePath,
             action: "pause",

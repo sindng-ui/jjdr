@@ -12,8 +12,11 @@ import { dispatchQuickReply } from "../../utils/quickReply";
 import { flowAppendPrLog } from "../../services/tauriFlowBridge";
 import { useFlowStore } from "../../store/useFlowStore";
 import { normalizePath } from "../../workers/dashboardLogic";
-import { parseAgentArgv } from "../../utils/agents";
 import { isPlainShellSession } from "../../utils/worktreeSessions";
+import {
+  findLiveTerminalForWorktree,
+  resolveWorktreeLaunchArgv,
+} from "../../utils/worktreeLaunchGuard";
 import {
   appendHiddenPushPrompt,
   buildHiddenPushPromptSuffix,
@@ -305,30 +308,49 @@ export const GlobalQuickDispatchPopover = React.memo(
         let dispatchedWorktreePath: string | null = null;
         let dispatchedTerminalAddress: string | null = null;
 
-        if (liveAiSessionInTarget) {
-          await dispatchQuickReply(liveAiSessionInTarget.address, finalPrompt);
+        const appState = useAppStore.getState();
+        const rawLiveAi = liveAiSessionInTarget
+          ? null
+          : findLiveTerminalForWorktree(appState.terminals, effectiveWorktreeTarget, {
+              projectId: project.id,
+              aiOnly: true,
+            });
+        const targetLiveAiAddr = liveAiSessionInTarget?.address ?? rawLiveAi?.address ?? null;
+        const targetLiveAiLabel =
+          liveAiSessionInTarget?.agentLabel ||
+          rawLiveAi?.labels?.["jjdr.agent"] ||
+          rawLiveAi?.argv?.[0] ||
+          "AI";
+
+        if (targetLiveAiAddr) {
+          await dispatchQuickReply(targetLiveAiAddr, finalPrompt);
           dispatchedWorktreePath = effectiveWorktreeTarget;
-          dispatchedTerminalAddress = liveAiSessionInTarget.address;
+          dispatchedTerminalAddress = targetLiveAiAddr;
           showToast(
             shouldAttachAutoRerequest && reviewFixContext
-              ? `${project.name} · ${liveAiSessionInTarget.agentLabel || "AI"} 전달 완료 · Push 후 ${selectedHandlesLabel} 자동 재리뷰 예약`
-              : `${project.name} · 실행 중인 ${
-                  liveAiSessionInTarget.agentLabel || "AI"
-                } 세션에 지시를 전달했습니다`,
+              ? `${project.name} · ${targetLiveAiLabel} 전달 완료 · Push 후 ${selectedHandlesLabel} 자동 재리뷰 예약`
+              : `${project.name} · 실행 중인 ${targetLiveAiLabel} 세션에 지시를 전달했습니다`,
             "success",
             2600
           );
         } else {
           const wt = worktrees.find((w) => w.path === effectiveWorktreeTarget);
           if (!wt) return;
+          const argv = resolveWorktreeLaunchArgv({
+            worktreePath: wt.path,
+            projectDefaultAgent: project.default_agent,
+            lastAgentByWorktree: appState.lastAgentByWorktree,
+            fallback: "claude",
+          });
           const addr = await launchSession({
             project_id: project.id,
             cwd: wt.path,
             branch: wt.branch || undefined,
-            argv: parseAgentArgv(project.default_agent, "claude"),
+            argv,
             initial_prompt: finalPrompt,
             autonomous: true,
           });
+          useAppStore.getState().recordLastAgent(normalizePath(wt.path), argv);
           dispatchedWorktreePath = wt.path;
           dispatchedTerminalAddress = addr || null;
           const label = formatWorktreeOptionLabel(

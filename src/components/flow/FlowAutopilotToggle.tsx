@@ -34,15 +34,18 @@ export const FlowAutopilotToggle = React.memo(function FlowAutopilotToggle({
   disabled = false,
   onToggle,
 }: FlowAutopilotToggleProps) {
-  const teamEnabled = useAppStore((s) => s.settings.team?.enabled ?? false);
-  const trackOutgoing = useAppStore(
-    (s) => s.settings.team?.track_outgoing_prs !== false
+  const teamEnabled = useAppStore((s) =>
+    variant === "card" && enabled ? s.settings.team?.enabled ?? false : false
   );
-  const myGithubId = useAppStore(
-    (s) =>
-      s.settings.team?.github_id_override?.trim() ||
-      s.teamSnapshot?.github_id?.trim() ||
-      null
+  const trackOutgoing = useAppStore((s) =>
+    variant === "card" && enabled ? s.settings.team?.track_outgoing_prs !== false : true
+  );
+  const myGithubId = useAppStore((s) =>
+    variant === "card" && enabled
+      ? s.settings.team?.github_id_override?.trim() ||
+        s.teamSnapshot?.github_id?.trim() ||
+        null
+      : null
   );
   const storeRepoUrl = useAppStore((s) => {
     if (variant !== "card" || !enabled) return "";
@@ -56,24 +59,30 @@ export const FlowAutopilotToggle = React.memo(function FlowAutopilotToggle({
     return "";
   });
 
-  const [resolvedRepoUrl, setResolvedRepoUrl] = useState("");
+  const [resolvedRepo, setResolvedRepo] = useState<{
+    projectId: string;
+    url: string;
+  } | null>(null);
 
   useEffect(() => {
     if (variant !== "card" || !enabled) return;
     if (storeRepoUrl) {
-      setResolvedRepoUrl(storeRepoUrl);
+      setResolvedRepo({ projectId, url: storeRepoUrl });
       return;
     }
     let cancelled = false;
     void flowResolveProjectRepoUrl(projectId).then((url) => {
-      if (!cancelled && url) setResolvedRepoUrl(url);
+      if (!cancelled) {
+        setResolvedRepo({ projectId, url: url || "" });
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [variant, enabled, storeRepoUrl, projectId]);
 
-  const effectiveRepoUrl = storeRepoUrl || resolvedRepoUrl;
+  const effectiveRepoUrl =
+    storeRepoUrl || (resolvedRepo?.projectId === projectId ? resolvedRepo.url : "");
   const reviewerPreview = useMemo(() => {
     if (variant !== "card" || !enabled) return null;
     if (!teamEnabled || !trackOutgoing) {

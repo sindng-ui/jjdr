@@ -2,12 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   AUTOPILOT_STAGE_HANDOFF_DELAY_MS,
   MAX_AUTOPILOT_SELF_REVIEW_FIXES,
+  buildAutopilotSelfReviewNudgeKey,
+  buildLiveAiAddressByWorktree,
   clearFlowAutopilotDispatchBarrier,
+  formatAutopilotPauseBanner,
+  getAutopilotManualResumeSeq,
   isFlowAutopilotDispatchBarrierActive,
+  isFlowAutopilotWatchable,
+  markAutopilotManualResume,
   markFlowAutopilotDispatchBarrier,
   resolveAutopilotStageStep,
   selectAutopilotFavoriteReviewers,
+  shouldPauseAutopilotOnAppRestart,
 } from "../flowAutopilot";
+import type { TerminalInfo } from "../../types/domain";
 import type { FlowState } from "../../types/flow";
 
 function makeFlow(overrides: Partial<FlowState> = {}): FlowState {
@@ -351,5 +359,175 @@ describe("flowAutopilot pure engine", () => {
       reason: "team_review_disabled",
       autoResumable: false,
     });
+  });
+
+  it("hardens watchable fast-path, stable self-review nudge keys, manual resume seq, pr->code_review transition, and app_restarted banner", () => {
+    // 1. Watchable fast-path: only running or auto-resumable paused flows stay watched
+    expect(isFlowAutopilotWatchable(makeFlow())).toBe(true);
+    expect(
+      isFlowAutopilotWatchable(
+        makeFlow({
+          autopilot: {
+            enabled: true,
+            status: "paused",
+            auto_resumable: true,
+            self_review_fix_attempts: 0,
+          },
+        })
+      )
+    ).toBe(true);
+    expect(
+      isFlowAutopilotWatchable(
+        makeFlow({
+          autopilot: {
+            enabled: true,
+            status: "paused",
+            auto_resumable: false,
+            self_review_fix_attempts: 0,
+          },
+        })
+      )
+    ).toBe(false);
+    expect(
+      isFlowAutopilotWatchable(
+        makeFlow({
+          autopilot: {
+            enabled: true,
+            status: "completed",
+            auto_resumable: false,
+            self_review_fix_attempts: 0,
+          },
+        })
+      )
+    ).toBe(false);
+
+    // 2. Self-review nudge key stays invariant across SyncStageDoc started_ms mutations
+    const srBefore = makeFlow({
+      current_stage: "self_review",
+      stages: {
+        ...makeFlow().stages,
+        self_review: {
+          status: "active",
+          started_ms: 10_000,
+          doc_file: "02-self-review.md",
+          doc_revision: 1,
+        },
+      },
+      autopilot: {
+        enabled: true,
+        status: "running",
+        auto_resumable: false,
+        self_review_fix_attempts: 1,
+      },
+    });
+    const srAfterSyncDoc = makeFlow({
+      ...srBefore,
+      stages: {
+        ...srBefore.stages,
+        self_review: { ...srBefore.stages.self_review, started_ms: 25_000 },
+      },
+    });
+    expect(buildAutopilotSelfReviewNudgeKey(srBefore)).toBe(
+      buildAutopilotSelfReviewNudgeKey(srAfterSyncDoc)
+    );
+
+    // 3. Manual resume sequence increments monotonically per worktree
+    const s0 = getAutopilotManualResumeSeq("k:/wt-resume-test");
+    const s1 = markAutopilotManualResume("k:/wt-resume-test");
+    const s2 = markAutopilotManualResume("k:/wt-resume-test");
+    expect(s1).toBeGreaterThan(s0);
+    expect(s2).toBeGreaterThan(s1);
+    expect(getAutopilotManualResumeSeq("k:/wt-resume-test")).toBe(s2);
+
+    // 4. PR stage with pr_number already populated transitions directly to code_review (no wait deadlock)
+    const prAlreadyCreated = makeFlow({
+      current_stage: "pr",
+      pr_number: 77,
+      pr_url: "https://github.com/org/repo/pull/77",
+      stages: {
+        ...makeFlow().stages,
+        pr: { status: "active", doc_revision: 0 },
+      },
+    });
+    expect(
+      resolveAutopilotStageStep({
+        flow: prAlreadyCreated,
+        hasLiveAiSession: true,
+        isAiRunning: false,
+        isEditingDoc: false,
+        assignmentsCount: 0,
+        teamEnabled: true,
+        trackOutgoing: true,
+      })
+    ).toMatchObject({
+      type: "transition_stage",
+      targetStage: "code_review",
+      markCurrent: "done",
+    });
+
+    // 5. app_restarted pause banner metadata
+    const restartBanner = formatAutopilotPauseBanner("app_restarted");
+    expect(restartBanner.title).toContain("앱 재시작");
+  });
+
+  it("pauses only pre-boot handoff flows on app restart and indexes live AI terminals in one O(T) pass", () => {
+    const bootedAtMs = 50_000;
+    const preBootAwaiting = makeFlow({ updated_ms: 40_000 });
+    expect(shouldPauseAutopilotOnAppRestart(preBootAwaiting, false, bootedAtMs)).toBe(true);
+    expect(shouldPauseAutopilotOnAppRestart(preBootAwaiting, true, bootedAtMs)).toBe(false);
+
+    // Fresh flow created/updated after app boot must NOT be paused as app_restarted
+    const postBootAwaiting = makeFlow({ updated_ms: 55_000 });
+    expect(shouldPauseAutopilotOnAppRestart(postBootAwaiting, false, bootedAtMs)).toBe(false);
+
+    // Pending plan (goal not entered) does not trigger app_restarted; pending build does
+    const preBootPendingPlan = makeFlow({
+      updated_ms: 40_000,
+      current_stage: "plan",
+      stages: {
+        ...makeFlow().stages,
+        plan: { status: "pending", doc_file: "01-plan.md", doc_revision: 0 },
+      },
+    });
+    expect(shouldPauseAutopilotOnAppRestart(preBootPendingPlan, false, bootedAtMs)).toBe(false);
+    const preBootPendingBuild = makeFlow({
+      updated_ms: 40_000,
+      current_stage: "build",
+      stages: {
+        ...makeFlow().stages,
+        build: { status: "pending", doc_revision: 0 },
+      },
+    });
+    expect(shouldPauseAutopilotOnAppRestart(preBootPendingBuild, false, bootedAtMs)).toBe(true);
+
+    const mkTerm = (partial: Partial<TerminalInfo>): TerminalInfo => ({
+      address: "t1",
+      name: null,
+      labels: {},
+      argv: ["codex", "--no-daemon"],
+      cwd: "K:\\repo\\wt-a",
+      state: "live",
+      created_ms: 1_000,
+      screen: "exact",
+      cols: 120,
+      rows: 30,
+      turn: 0,
+      title: "",
+      keep: true,
+      ...partial,
+    });
+    const indexed = buildLiveAiAddressByWorktree({
+      "t-shell": mkTerm({ address: "t-shell", argv: ["pwsh.exe"], created_ms: 100 }),
+      "t-standalone": mkTerm({
+        address: "t-standalone",
+        labels: { "jjdr.role": "standalone_shell", "jjdr.worktree": "K:/repo/wt-a" },
+        created_ms: 200,
+      }),
+      "t-dead": mkTerm({ address: "t-dead", state: "finished", created_ms: 300 }),
+      "t-ai-new": mkTerm({ address: "t-ai-new", created_ms: 2_000 }),
+      "t-ai-old": mkTerm({ address: "t-ai-old", created_ms: 1_000 }),
+    });
+    expect(indexed.get("k:/repo/wt-a")).toBe("t-ai-old");
+    expect(indexed.size).toBe(1);
   });
 });

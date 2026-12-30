@@ -21,6 +21,7 @@ import {
   cardKeyForSession,
   pickPreferredWorktreeSession,
 } from "./worktreeSessions";
+import { resolveWorktreeLaunchArgv } from "./worktreeLaunchGuard";
 import { dispatchQuickReply } from "./quickReply";
 import { hasBlockingModalOpen } from "./modalGuard";
 import { buildFlowDocAbsPath, getFlowStageDocFile } from "./flowMachine";
@@ -383,11 +384,12 @@ export async function dispatchFlowPromptToSession(opts: {
     return liveAddr;
   }
 
-  const agentStr =
-    opts.customAgent?.trim() ||
-    project?.default_agent?.trim() ||
-    "agy";
-  const argv = agentStr.split(/\s+/).filter(Boolean);
+  const argv = resolveWorktreeLaunchArgv({
+    worktreePath: opts.worktreePath,
+    projectDefaultAgent: project?.default_agent,
+    lastAgentByWorktree: app.lastAgentByWorktree,
+    customAgent: opts.customAgent,
+  });
   const newAddr = await launchSession({
     project_id: opts.projectId,
     cwd: opts.worktreePath,

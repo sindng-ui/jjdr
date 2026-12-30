@@ -31,6 +31,16 @@ vi.mock("../services/tauriFlowBridge", () => ({
   }),
 }));
 
+const mockFlowLaunchSession = vi.fn<(...args: unknown[]) => Promise<string>>();
+
+vi.mock("../services/tauriBridge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/tauriBridge")>();
+  return {
+    ...actual,
+    launchSession: (...args: unknown[]) => mockFlowLaunchSession(...args),
+  };
+});
+
 vi.mock("./quickReply", () => ({
   dispatchQuickReply: vi.fn().mockResolvedValue(undefined),
 }));
@@ -58,8 +68,10 @@ import type { FlowState } from "../types/flow";
 describe("flowWorkspace terminal attach behavior", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFlowLaunchSession.mockReset();
     useAppStore.setState({
       terminals: {},
+      lastAgentByWorktree: {},
       projects: [
         {
           id: "p1",
@@ -663,5 +675,57 @@ describe("flowWorkspace terminal attach behavior", () => {
     useUiStore.setState({ docTerminalSplitMode: false, viewMode: "zen", zenModeTab: "inbox" });
     cleanupFlowWorkspaceOnDocSplitExit("zen", "inbox");
     expect(useFlowStore.getState().zenAutoOpenedStamps).toEqual({});
+  });
+
+  it("dispatchFlowPromptToSession prefers lastAgentByWorktree over project default_agent when restarting and honors explicit customAgent", async () => {
+    useAppStore.setState({
+      projects: [
+        {
+          id: "p1",
+          name: "jjdr",
+          repo_path: "K:/repo",
+          color: "#ec4899",
+          default_branch: "main",
+          default_agent: "gemini",
+          bootstrap: { copy_files: [] },
+          group: "Default",
+        },
+      ],
+      terminals: {},
+      lastAgentByWorktree: {
+        "k:/repo-wt-codex": ["codex", "--no-daemon", "--no-alt-screen"],
+      },
+    });
+    mockFlowLaunchSession.mockResolvedValueOnce("t-flow-codex");
+
+    const addr1 = await dispatchFlowPromptToSession({
+      projectId: "p1",
+      worktreePath: "K:\\repo-wt-codex",
+      branch: "feat/codex",
+      currentAddress: null,
+      promptInstruction: "Continue plan",
+      sessionMode: "same_session",
+    });
+    expect(addr1).toBe("t-flow-codex");
+    expect(mockFlowLaunchSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        argv: ["codex", "--no-daemon", "--no-alt-screen"],
+      })
+    );
+
+    mockFlowLaunchSession.mockResolvedValueOnce("t-flow-custom");
+    const addr2 = await dispatchFlowPromptToSession({
+      projectId: "p1",
+      worktreePath: "K:\\repo-wt-codex",
+      branch: "feat/codex",
+      currentAddress: null,
+      promptInstruction: "Use claude explicitly",
+      sessionMode: "new_session",
+      customAgent: "claude",
+    });
+    expect(addr2).toBe("t-flow-custom");
+    expect(mockFlowLaunchSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ argv: ["claude"] })
+    );
   });
 });

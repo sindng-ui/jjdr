@@ -1,4 +1,4 @@
-import type { ReviewModelTier } from "../types/domain";
+import type { ReviewModelTier, TerminalInfo } from "../types/domain";
 import type {
   FlowAutopilotPauseReason,
   FlowPromptKind,
@@ -17,6 +17,7 @@ import {
 } from "./flowRegistry";
 import { normalizeGithubHandle } from "./teamReviews";
 import { MAX_TRACKED_BUCKETS, setLruEntry } from "./flowSyncHelpers";
+import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 
 export const MAX_AUTOPILOT_SELF_REVIEW_FIXES = 2;
 export const AUTOPILOT_STAGE_HANDOFF_DELAY_MS = 5_000;
@@ -62,6 +63,27 @@ export function clearFlowAutopilotDispatchBarrier(normWt: string): void {
 
 // Lightweight callback bus for "[지금 진행]" during the 5-second countdown
 const immediateAdvanceListeners = new Map<string, () => void>();
+const manualResumeSeqByWt = new Map<string, number>();
+let manualResumeCounter = 0;
+
+export function markAutopilotManualResume(normWt: string): number {
+  if (!normWt) return 0;
+  manualResumeCounter += 1;
+  setLruEntry(manualResumeSeqByWt, normWt, manualResumeCounter, MAX_TRACKED_BUCKETS);
+  return manualResumeCounter;
+}
+
+export function getAutopilotManualResumeSeq(normWt: string): number {
+  return manualResumeSeqByWt.get(normWt) ?? 0;
+}
+
+export function buildAutopilotSelfReviewNudgeKey(
+  flow: Pick<FlowState, "id" | "stages" | "autopilot">
+): string {
+  const rev = flow.stages?.self_review?.doc_revision ?? 0;
+  const fixAttempts = flow.autopilot?.self_review_fix_attempts ?? 0;
+  return `${flow.id}::self_review::rev=${rev}::fix=${fixAttempts}`;
+}
 
 export function registerAutopilotImmediateAdvance(
   normWt: string,
@@ -102,6 +124,67 @@ export function isFlowAutopilotPaused(
   return Boolean(
     flow?.autopilot?.enabled && flow.autopilot.status === "paused"
   );
+}
+
+export function isFlowAutopilotWatchable(
+  flow: Pick<FlowState, "autopilot"> | null | undefined
+): boolean {
+  const ap = flow?.autopilot;
+  if (!ap?.enabled) return false;
+  return ap.status === "running" || (ap.status === "paused" && Boolean(ap.auto_resumable));
+}
+
+/**
+ * Returns true when an Autopilot-running Flow was already sitting at an actionable
+ * handoff state BEFORE this app session booted (`updated_ms < bootedAtMs`), so
+ * Autopilot pauses once with `app_restarted` instead of auto-advancing unexpectedly.
+ */
+export function shouldPauseAutopilotOnAppRestart(
+  flow: FlowState,
+  isAiRunning: boolean,
+  bootedAtMs: number
+): boolean {
+  if (!isFlowAutopilotRunning(flow) || isAiRunning) return false;
+  if (flow.updated_ms >= bootedAtMs) return false;
+  const curStatus = flow.stages?.[flow.current_stage]?.status;
+  return (
+    curStatus === "awaiting_approval" ||
+    (curStatus === "pending" && flow.current_stage !== "plan")
+  );
+}
+
+/**
+ * Single O(T) pass indexing the primary live non-shell AI terminal address per normalized
+ * worktree path (deterministic earliest `created_ms`, then `address.localeCompare`).
+ */
+export function buildLiveAiAddressByWorktree(
+  terminals: Record<string, TerminalInfo>
+): Map<string, string> {
+  const bestByWt = new Map<string, TerminalInfo>();
+  for (const addr in terminals) {
+    const term = terminals[addr];
+    if (!term || term.state !== "live") continue;
+    if (term.labels?.["jjdr.role"] === "standalone_shell") continue;
+    if (isPlainShellTerminal(term)) continue;
+    const rawWt = term.labels?.["jjdr.worktree"] || term.cwd;
+    if (!rawWt) continue;
+    const normWt = normalizePath(rawWt);
+    if (!normWt) continue;
+    const prev = bestByWt.get(normWt);
+    if (!prev) {
+      bestByWt.set(normWt, term);
+      continue;
+    }
+    const diff = (term.created_ms || 0) - (prev.created_ms || 0);
+    if (diff < 0 || (diff === 0 && term.address.localeCompare(prev.address) < 0)) {
+      bestByWt.set(normWt, term);
+    }
+  }
+  const out = new Map<string, string>();
+  for (const [normWt, term] of bestByWt.entries()) {
+    out.set(normWt, term.address);
+  }
+  return out;
 }
 
 export function getAutopilotGoalStage(
@@ -338,7 +421,12 @@ export function resolveAutopilotStageStep(
       }
       const nextDesc = getFlowStageDescriptor(next, flow);
       if (next === "code_review") {
-        return { type: "wait" }; // flowSyncPrStatus already moves pr -> code_review
+        return {
+          type: "transition_stage",
+          targetStage: "code_review",
+          targetLabel: nextDesc.label,
+          markCurrent: "done",
+        };
       }
       return {
         type: "dispatch_stage",
@@ -520,6 +608,13 @@ export function formatAutopilotPauseBanner(
       return {
         title: "수동 단계 이동",
         detail: custom || "단계를 수동으로 이동해 자동 진행을 일시정지했습니다.",
+      };
+    case "app_restarted":
+      return {
+        title: "앱 재시작 보류",
+        detail:
+          custom ||
+          "앱 재시작 직후 안전을 위해 자동 진행을 일시정지했습니다.",
       };
     case "user_paused":
     default:

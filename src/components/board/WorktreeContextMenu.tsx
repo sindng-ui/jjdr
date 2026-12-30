@@ -39,6 +39,15 @@ import {
   MAX_SHELLS_PER_WORKTREE,
   pickPreferredWorktreeSession,
 } from "../../utils/worktreeSessions";
+import {
+  findLiveTerminalForWorktree,
+  resolveWorktreeLaunchArgv,
+  resolveWorktreeLaunchLabel,
+} from "../../utils/worktreeLaunchGuard";
+import {
+  releaseWorktreeLaunch,
+  tryAcquireWorktreeLaunch,
+} from "../../utils/shortcutActions";
 
 interface MenuActionItem {
   id: string;
@@ -108,15 +117,28 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
 
     const handleOpenOrStartAi = async () => {
       close();
-      if (attachTarget && isTargetLive) {
-        setSelectedAddress(attachTarget.address);
-        setAttachedAddress(attachTarget.address);
-        rememberCardSession(cardKey, attachTarget.address);
+      const app = useAppStore.getState();
+      const liveAddr =
+        (attachTarget && isTargetLive ? attachTarget.address : null) ??
+        findLiveTerminalForWorktree(app.terminals, worktree.path, {
+          projectId: project.id,
+          preferredAddress: attachTarget?.address ?? rememberedAddr,
+        })?.address ??
+        null;
+      if (liveAddr) {
+        setSelectedAddress(liveAddr);
+        setAttachedAddress(liveAddr);
+        rememberCardSession(cardKey, liveAddr);
         return;
       }
+      const lockKey = `${project.id}::${normWtPath}`;
+      if (!tryAcquireWorktreeLaunch(lockKey)) return;
       try {
-        const defaultCmd = project.default_agent || "agy";
-        const argv = defaultCmd.split(/\s+/).filter(Boolean);
+        const argv = resolveWorktreeLaunchArgv({
+          worktreePath: worktree.path,
+          projectDefaultAgent: project.default_agent,
+          lastAgentByWorktree: app.lastAgentByWorktree,
+        });
         const addr = await launchSession({
           project_id: project.id,
           cwd: worktree.path,
@@ -133,6 +155,8 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
         }
       } catch (err) {
         showToast(`AI 시작 실패: ${String(err)}`, "error");
+      } finally {
+        releaseWorktreeLaunch(lockKey);
       }
     };
 
@@ -198,12 +222,18 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
       }
     };
 
+    const launchLabel = resolveWorktreeLaunchLabel({
+      worktreePath: worktree.path,
+      projectDefaultAgent: project.default_agent,
+      lastAgentByWorktree: useAppStore.getState().lastAgentByWorktree,
+    });
+
     const list: MenuActionItem[] = [
       {
         id: "open-ai",
         label: isTargetLive
           ? "터미널 열기"
-          : `기본 AI 시작 (${project.default_agent || "agy"})`,
+          : `기본 AI 시작 (${launchLabel})`,
         icon: (
           <Bot
             className="w-3.5 h-3.5 shrink-0"

@@ -188,6 +188,7 @@ export type FlowAutopilotPauseReason =
   | "dispatch_no_response"
   | "terminal_error"
   | "user_manual_jump"
+  | "app_restarted"
   | "user_paused"
   | (string & {});
 

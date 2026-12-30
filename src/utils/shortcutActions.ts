@@ -3,6 +3,10 @@ import { useUiStore } from "../store/useUiStore";
 import { launchSession } from "../services/tauriBridge";
 import { normalizePath } from "../workers/dashboardLogic";
 import { tryOpenFlowWorkspaceForWorktree } from "./flowWorkspace";
+import {
+  findLiveTerminalForWorktree,
+  resolveWorktreeLaunchArgv,
+} from "./worktreeLaunchGuard";
 import type { CardRect, NavDirection } from "./spatialNav";
 export {
   cancelKeyboardCardGrab,
@@ -141,13 +145,30 @@ export async function openOrLaunchCard(
   }
 
   if (card?.projectId && card.worktreePath) {
+    const rawLive = findLiveTerminalForWorktree(app.terminals, card.worktreePath, {
+      projectId: card.projectId,
+      preferredAddress: addr,
+    });
+    if (rawLive) {
+      ui.selectCardAndAttach({
+        cardKey: card.key,
+        address: rawLive.address,
+        attach: true,
+        focusTerminal: true,
+        remember: true,
+      });
+      return;
+    }
     const proj = app.projects.find((p) => p.id === card.projectId);
     if (!proj) return;
     const lockKey = `${proj.id}::${normalizePath(card.worktreePath)}`;
     if (!tryAcquireWorktreeLaunch(lockKey)) return;
     try {
-      const defaultCmd = proj.default_agent || "agy";
-      const argv = defaultCmd.split(/\s+/).filter(Boolean);
+      const argv = resolveWorktreeLaunchArgv({
+        worktreePath: card.worktreePath,
+        projectDefaultAgent: proj.default_agent,
+        lastAgentByWorktree: app.lastAgentByWorktree,
+      });
       const newAddr = await launchSession({
         project_id: proj.id,
         cwd: card.worktreePath,

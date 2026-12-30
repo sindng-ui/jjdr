@@ -1,0 +1,75 @@
+================================================================================
+AI Terminal Tab Disappearance & Unintended Duplicate AI Tab Spawn Fix
+Test & Verification Results
+Date: 2026-12-30
+Plan: docs/terminal_tab_disappear_and_duplicate_ai_plan_2026-12-30.md
+================================================================================
+
+1. Automated Verification Gates (ALL PASS)
+--------------------------------------------------------------------------------
+- cargo test --manifest-path src-tauri/Cargo.toml -- herdr::
+  Result: PASS (79 passed, 0 failed, 395 filtered out; total Rust tests: 474)
+  Highlights:
+    * herdr::event_envelope::tests::outer_params_type_is_never_hijacked_by_data_kind_or_event
+    * herdr::event_envelope::tests::created_event_normalizes_missing_state_and_string_terminal_address
+    * herdr::state_gc::tests::recent_live_tracker_protects_newly_created_or_restarted_terminals_from_stale_sync_and_enforces_cap
+
+- npm run check:perf
+  Result: PASS (6 test files / 51 tests passed)
+  Verified: 900-line ceiling, Zero-Blur, O(1) single-key store selectors, static perf contracts.
+
+- npm run check:map
+  Result: PASS (578 mapped entries; all map files within line/KB caps)
+
+- npm run test
+  Result: PASS (120 test files / 683 tests passed)
+  Highlights:
+    * src/utils/worktreeLaunchGuard.test.ts (3 passed)
+    * src/utils/shortcutActions.test.ts (3 passed)
+    * src/utils/flowWorkspace.test.ts (10 passed)
+
+- npm run check:flow
+  Result: PASS (FE 16 test files / 110 tests passed + Rust flow:: 54 passed)
+
+- npm run check:review
+  Result: PASS (FE 20 test files / 117 tests passed + Rust 179 passed)
+
+- npm run build (tsc && vite build)
+  Result: PASS (built in 26.32s)
+
+2. Source File Line Counts (All <= 900 lines)
+--------------------------------------------------------------------------------
+- src-tauri/src/herdr/event_envelope.rs                 : 499 lines
+- src-tauri/src/herdr/state_gc.rs                       : 651 lines
+- src-tauri/src/herdr/events.rs                         : 889 lines
+- src/utils/worktreeLaunchGuard.ts                      : 252 lines
+- src/hooks/useHerdrSync.ts                             : 891 lines
+- src/components/board/RadarWorktreeRow.tsx             : 893 lines
+- src/components/board/RadarProjectNest.tsx             : 659 lines
+- src/components/board/RadarGlanceStage.tsx             : 890 lines
+- src/components/terminal/AttachedTerminalDrawer.tsx    : 807 lines
+- src/components/board/WorktreeContextMenu.tsx          : 619 lines
+- src/utils/shortcutActions.ts                          : 841 lines
+- src/utils/flowWorkspace.ts                            : 570 lines
+- src/hooks/useZenDispatchActions.ts                    : 254 lines
+- src/components/layout/GlobalQuickDispatchPopover.tsx  : 801 lines
+
+3. Post-Implementation Performance & Regression Audit
+--------------------------------------------------------------------------------
+- O(1) Store Subscriptions:
+  * RadarGlanceStage & AttachedTerminalDrawer subscribe to single primitive key
+    `s.lastAgentByWorktree[normPath]` (never the whole dictionary), preventing
+    unrelated worktree launches from triggering re-renders.
+  * Event-handler callers (RadarWorktreeRow, RadarProjectNest, WorktreeContextMenu,
+    shortcutActions, flowWorkspace, useZenDispatchActions, GlobalQuickDispatchPopover)
+    read `useAppStore.getState()` imperatively on click/shortcut (0 extra subscriptions).
+- Bounded Memory & Concurrency:
+  * Rust `RecentLiveTracker` enforces `MAX_TRACKED_RECENT_LIVE = 256` cap with
+    `RECENT_LIVE_SYNC_GRACE_MS = 2_000` expiry pruning on every sync/insert.
+  * Rust `sync_terminals_lock` serializes overlapping `sync_terminals_now` calls
+    without holding `self.terminals` lock during IPC/RPC, keeping `apply_event`
+    non-blocking.
+- UI & File Discipline:
+  * Zero-Blur preserved; no new timers or polling intervals introduced.
+  * Every modified/added source file stays within the 900-line ceiling.
+================================================================================

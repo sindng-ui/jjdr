@@ -14,18 +14,20 @@ use super::auto_approve::{
 use super::client::HerdrClient;
 use super::codex_screen::{analyze_codex_screen_clean, is_codex_terminal, CodexScreenState};
 use super::event_envelope::{
-    extract_created_or_full_terminal, extract_event_address, is_braille_spinner_only_title_change,
-    is_same_status, parse_terminal_lifecycle_state, should_suppress_incremental_noop,
-    unwrap_herdr_event,
+    extract_created_or_full_terminal, extract_event_address, extract_event_kind,
+    is_braille_spinner_only_title_change, is_same_status, parse_terminal_lifecycle_state,
+    should_suppress_incremental_noop, unwrap_herdr_event,
 };
 use super::preview::spawn_preview_worker;
 pub use super::state_gc::{
-    evict_expired_finished_in_maps, evict_expired_from_sync_maps, is_finished_terminal_expired,
+    evict_expired_finished_in_maps, evict_expired_from_sync_maps,
+    evict_expired_from_sync_maps_with_grace, is_finished_terminal_expired,
     reap_expired_herdr_terminals, resolve_non_live_finished_ms, should_sync_on_bg_wake,
-    BgWakeController, FinishedTimestampTracker, BG_SYNC_INTERVAL_SECS, BG_WAKE_MIN_COOLDOWN_MS,
-    FINISHED_TERMINAL_RETENTION_MS, FG_SYNC_INTERVAL_SECS,
+    BgWakeController, FinishedTimestampTracker, RecentLiveTracker, BG_SYNC_INTERVAL_SECS,
+    BG_WAKE_MIN_COOLDOWN_MS, FINISHED_TERMINAL_RETENTION_MS, FG_SYNC_INTERVAL_SECS,
+    RECENT_LIVE_SYNC_GRACE_MS,
 };
-use super::state_gc::handle_incoming_non_live;
+use super::state_gc::{handle_incoming_non_live, should_ignore_stale_non_live_in_sync};
 #[cfg(not(test))]
 pub use super::supervisor::spawn_herdr_supervisor;
 use super::types::{StateBatchPayload, Status, Terminal, TerminalPreview};
@@ -58,6 +60,8 @@ pub struct TerminalStateHub {
     pending_delayed_previews: Arc<std::sync::Mutex<HashSet<String>>>,
     force_recheck_previews: std::sync::Mutex<HashSet<String>>,
     finished_ts_tracker: std::sync::Mutex<FinishedTimestampTracker>,
+    recent_live_tracker: std::sync::Mutex<RecentLiveTracker>,
+    sync_terminals_lock: tokio::sync::Mutex<()>,
     sync_cycle_counter: AtomicU64,
     preview_rxs: tokio::sync::Mutex<
         Option<(
@@ -95,6 +99,8 @@ impl TerminalStateHub {
             pending_delayed_previews: Arc::new(std::sync::Mutex::new(HashSet::new())),
             force_recheck_previews: std::sync::Mutex::new(HashSet::new()),
             finished_ts_tracker: std::sync::Mutex::new(FinishedTimestampTracker::default()),
+            recent_live_tracker: std::sync::Mutex::new(RecentLiveTracker::default()),
+            sync_terminals_lock: tokio::sync::Mutex::new(()),
             sync_cycle_counter: AtomicU64::new(0),
             preview_rxs: tokio::sync::Mutex::new(Some((urgent_preview_rx, normal_preview_rx))),
             dirty_notify: Notify::new(),
@@ -157,27 +163,17 @@ impl TerminalStateHub {
         let now = now_ms();
         let is_eligible = {
             let map = self.terminals.read().await;
-            map.get(addr)
-                .map(|t| t.state == "live" && is_codex_terminal(t))
-                .unwrap_or(false)
+            map.get(addr).map(|t| t.state == "live" && is_codex_terminal(t)).unwrap_or(false)
         };
-        if !is_eligible || self.codex_state.read().await.is_suppressed(addr, now) {
-            return;
-        }
+        if !is_eligible || self.codex_state.read().await.is_suppressed(addr, now) { return; }
         let analysis = analyze_codex_screen_clean(clean_text);
         let changed = {
             let mut map = self.terminals.write().await;
-            let Some(term) = map.get_mut(addr) else {
-                return;
-            };
-            if term.state != "live" || !is_codex_terminal(term) {
-                return;
-            }
+            let Some(term) = map.get_mut(addr) else { return; };
+            if term.state != "live" || !is_codex_terminal(term) { return; }
             let mut codex = self.codex_state.write().await;
             let did_change = codex.apply_analysis(addr, analysis, now);
-            if did_change {
-                codex.overlay_terminal(term);
-            }
+            if did_change { codex.overlay_terminal(term); }
             did_change
         };
         if changed {
@@ -379,14 +375,9 @@ impl TerminalStateHub {
             )
         };
         if let Some((matched_addr, should_preview)) = outcome.transition {
-            self.dirty_terminals
-                .write()
-                .await
-                .insert(matched_addr.clone());
+            self.dirty_terminals.write().await.insert(matched_addr.clone());
             self.notify_dirty();
-            if should_preview {
-                self.request_preview_urgent(matched_addr);
-            }
+            if should_preview { self.request_preview_urgent(matched_addr); }
         } else if let Some(delay_ms) = outcome.recheck_after_ms {
             self.mark_preview_force_recheck(addr);
             self.schedule_delayed_preview(addr.to_string(), delay_ms);
@@ -505,6 +496,8 @@ impl TerminalStateHub {
 
     /// Force an immediate `terminal.list` sync (used right after launching or periodically for turn/status freshness).
     pub async fn sync_terminals_now(&self, client: &HerdrClient) {
+        let _sync_guard = self.sync_terminals_lock.lock().await;
+        let sync_started_ms = now_ms();
         if let Ok(mut val) = client.call("terminal.list", json!({})).await {
             if let Some(terms_val) = val.get_mut("terminals").map(Value::take) {
                 if let Ok(terms) = serde_json::from_value::<Vec<Terminal>>(terms_val) {
@@ -519,16 +512,21 @@ impl TerminalStateHub {
                         let mut live_set = HashSet::new();
                         let mut seen_in_list = HashSet::with_capacity(terms.len());
                         let mut already_evicted: Vec<String> = Vec::new();
+                        // Acquire read guards once outside the loop (eliminates O(N) async lock churn)
+                        let codex_guard = self.codex_state.read().await;
+                        let previews_guard = self.previews.read().await;
+                        let mut recent_live = self.recent_live_tracker.lock().ok();
                         {
-                            // Acquire read guards once outside the loop (eliminates O(N) async lock churn)
-                            let codex_guard = self.codex_state.read().await;
-                            let previews_guard = self.previews.read().await;
                             let mut fin_tracker = self.finished_ts_tracker.lock().ok();
                             for mut t in terms {
                                 let addr = t.address.clone();
                                 seen_in_list.insert(addr.clone());
                                 let is_live = t.state == "live";
                                 if !is_live {
+                                    if should_ignore_stale_non_live_in_sync(&addr, &t.state, map.get(&addr), sync_started_ms, recent_live.as_deref()) {
+                                        live_set.insert(addr);
+                                        continue;
+                                    }
                                     if handle_incoming_non_live(
                                         &mut t, &addr, &mut map, &mut dirty, &mut engine,
                                         fin_tracker.as_deref_mut(), &mut herdr_rm_addrs, &mut already_evicted, now,
@@ -598,7 +596,15 @@ impl TerminalStateHub {
                             }
                             if let Some(tr) = fin_tracker.as_deref_mut() { tr.retain_seen(&seen_in_list); }
                         }
-                        let mut expired = evict_expired_from_sync_maps(&mut map, &mut dirty, &mut engine, &live_set, &mut herdr_rm_addrs, now);
+                        drop(previews_guard);
+                        drop(codex_guard);
+                        let mut expired = evict_expired_from_sync_maps_with_grace(
+                            &mut map, &mut dirty, &mut engine, &live_set, &mut herdr_rm_addrs, now,
+                            sync_started_ms, recent_live.as_deref(),
+                        );
+                        if let Some(rl) = recent_live.as_deref_mut() {
+                            rl.prune_older_than(sync_started_ms.saturating_sub(RECENT_LIVE_SYNC_GRACE_MS * 4));
+                        }
                         expired.extend(already_evicted);
                         (!dirty.is_empty(), expired)
                     };
@@ -606,6 +612,7 @@ impl TerminalStateHub {
                         { let mut p = self.previews.write().await; for a in &expired_addrs { p.remove(a); } }
                         { let mut c = self.codex_state.write().await; for a in &expired_addrs { c.remove_terminal(a); } }
                         if let Ok(mut fr) = self.force_recheck_previews.lock() { for a in &expired_addrs { fr.remove(a); } }
+                        if let Ok(mut rl) = self.recent_live_tracker.lock() { for a in &expired_addrs { rl.remove(a); } }
                         self.removed_terminals.write().await.extend(expired_addrs);
                         should_notify = true;
                     }
@@ -649,10 +656,9 @@ impl TerminalStateHub {
         drop(map);
         self.previews.write().await.retain(|a, _| keep_addrs.contains(a));
         self.codex_state.write().await.retain_addresses(&keep_addrs);
-        if let Ok(mut fr) = self.force_recheck_previews.lock() {
-            fr.retain(|a| keep_addrs.contains(a));
-        }
+        if let Ok(mut fr) = self.force_recheck_previews.lock() { fr.retain(|a| keep_addrs.contains(a)); }
         if let Ok(mut tr) = self.finished_ts_tracker.lock() { tr.retain_seen(&keep_addrs); }
+        if let Ok(mut rl) = self.recent_live_tracker.lock() { rl.retain_addresses(&keep_addrs); }
         *self.seq.write().await = seq;
         *self.full_sync_pending.write().await = true;
         self.notify_dirty();
@@ -676,12 +682,7 @@ impl TerminalStateHub {
             *cur = s;
         }
 
-        let kind = raw
-            .get("event")
-            .or_else(|| raw.get("kind"))
-            .or_else(|| raw.get("type"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let kind = extract_event_kind(raw);
 
         match kind {
             "heartbeat" | "" => return,
@@ -709,9 +710,8 @@ impl TerminalStateHub {
                     self.previews.write().await.remove(&addr);
                     self.gemini_state.write().await.remove_terminal(&addr);
                     self.codex_state.write().await.remove_terminal(&addr);
-                    if let Ok(mut fr) = self.force_recheck_previews.lock() {
-                        fr.remove(&addr);
-                    }
+                    if let Ok(mut fr) = self.force_recheck_previews.lock() { fr.remove(&addr); }
+                    if let Ok(mut rl) = self.recent_live_tracker.lock() { rl.remove(&addr); }
                     self.removed_terminals.write().await.insert(addr);
                     self.notify_dirty();
                 }
@@ -723,6 +723,9 @@ impl TerminalStateHub {
         if let Some(mut term) = extract_created_or_full_terminal(kind, raw) {
             let addr = term.address.clone();
             let now = now_ms();
+            if term.state == "live" {
+                if let Ok(mut rl) = self.recent_live_tracker.lock() { rl.mark_live_event(&addr, now); }
+            }
             {
                 let mut engine = self.gemini_state.write().await;
                 engine.observe_native_terminal(&mut term, now);
@@ -829,7 +832,9 @@ impl TerminalStateHub {
                 }
                 if let Some(state) = parse_terminal_lifecycle_state(kind, raw) {
                     term.state = state.to_string();
-                    if state == "finished" {
+                    if state == "live" {
+                        if let Ok(mut rl) = self.recent_live_tracker.lock() { rl.mark_live_event(&addr, now); }
+                    } else if state == "finished" {
                         trigger_preview = true;
                     }
                 }

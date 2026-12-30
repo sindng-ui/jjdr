@@ -34,13 +34,17 @@ export const FlowAutopilotBanner = React.memo(function FlowAutopilotBanner({
 }: FlowAutopilotBannerProps) {
   const normWt = normalizePath(worktreePath);
   const countdown = useFlowStore((s) => s.autopilotCountdownByWt[normWt]);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [remainingSec, setRemainingSec] = useState(() =>
+    countdown ? Math.max(1, Math.ceil((countdown.deadlineMs - Date.now()) / 1000)) : 1
+  );
 
   useEffect(() => {
     if (!countdown) return;
-    setNowMs(Date.now());
+    const computeSec = () =>
+      Math.max(1, Math.ceil((countdown.deadlineMs - Date.now()) / 1000));
+    setRemainingSec(computeSec());
     const id = setInterval(() => {
-      setNowMs(Date.now());
+      setRemainingSec(computeSec());
     }, 250);
     return () => clearInterval(id);
   }, [countdown]);
@@ -149,10 +153,6 @@ export const FlowAutopilotBanner = React.memo(function FlowAutopilotBanner({
 
   // `running`: either 5-second cancelable countdown or steady running strip
   if (countdown) {
-    const remainingSec = Math.max(
-      1,
-      Math.ceil((countdown.deadlineMs - nowMs) / 1000)
-    );
     return (
       <div
         className="shrink-0 px-3.5 py-2 flex items-center justify-between gap-2 flex-wrap text-[11px]"

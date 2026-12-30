@@ -146,4 +146,33 @@ describe("evaluateFlowHumanDecision", () => {
     });
     expect(res.kind).toBe("none");
   });
+
+  it("ignores polite closing offers on doc_gate and bulleted test summaries mentioning auth/rate-limit", () => {
+    const politeDocDone = evaluateFlowHumanDecision({
+      stage: "plan",
+      stageKind: "doc_gate",
+      hasFreshDoc: true,
+      terminal: makeTerminal(),
+      previewLines: [
+        "01-plan.md 계획서 작성을 완료했습니다.",
+        "수정이 필요하면 알려 주세요.",
+      ],
+      isAutopilot: true,
+    });
+    expect(politeDocDone.kind).toBe("none");
+
+    const testSummaryBuildDone = evaluateFlowHumanDecision({
+      stage: "build",
+      stageKind: "action_gate",
+      hasFreshDoc: false,
+      terminal: makeTerminal(),
+      previewLines: [
+        "구현 및 테스트를 완료했습니다.",
+        "- Added unit test for 401 Unauthorized and rate limit exceeded fallback",
+        "✓ handles authentication failed cleanly",
+      ],
+      isAutopilot: true,
+    });
+    expect(testSummaryBuildDone.kind).toBe("none");
+  });
 });

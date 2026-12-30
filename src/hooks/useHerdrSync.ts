@@ -43,7 +43,7 @@ import {
   isPermissionApprovalPendingForScope,
   normalizePath,
 } from "../workers/dashboardLogic";
-import { getWorktreeLiveSessions } from "../utils/worktreeSessions";
+import { resolveAttachedDetachOutcome } from "../utils/worktreeLaunchGuard";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { recordWorktreeScanDuration } from "../utils/perfMetrics";
 import {
@@ -162,34 +162,26 @@ export function useHerdrSync() {
         }
       }
 
-      // If currently attached terminal just finished or was removed (e.g. `exit` or worktree teardown),
+      // If currently attached terminal explicitly finished or was removed (e.g. `exit` or worktree teardown),
       // switch gracefully to another live tab in the same worktree unless that worktree is being removed.
       const curAttached = useUiStore.getState().attachedAddress;
       if (curAttached) {
-        const updated = batch.terminals.find((t) => t.address === curAttached);
-        const wasRemoved = batch.removed_addresses.includes(curAttached);
-        if (wasRemoved || (updated && updated.state !== "live")) {
-          const appState = useAppStore.getState();
-          const allSessions = appState.computed.allSessions;
-          const current =
-            allSessions.find((s) => s.address === curAttached) ?? null;
-          const normWt = current ? normalizePath(current.worktreePath) : "";
-          const isRemovingWorktree = Boolean(
-            normWt && appState.removingWorktreePaths[normWt]
-          );
-          if (isRemovingWorktree) {
-            useUiStore.getState().closeTerminalDrawer();
-          } else {
-            const siblings = getWorktreeLiveSessions(allSessions, current).filter(
-              (s) => s.address !== curAttached
-            );
-            if (siblings.length > 0) {
-              useUiStore.getState().setSelectedAddress(siblings[0].address);
-              useUiStore.getState().setAttachedAddress(siblings[0].address);
-            } else {
-              useUiStore.getState().setAttachedAddress(null);
-            }
-          }
+        const appState = useAppStore.getState();
+        const outcome = resolveAttachedDetachOutcome({
+          batch,
+          curAttached,
+          prevTerminal: prevTerminals[curAttached] ?? null,
+          terminals: appState.terminals,
+          allSessions: appState.computed.allSessions,
+          removingWorktreePaths: appState.removingWorktreePaths,
+        });
+        if (outcome.action === "close_drawer") {
+          useUiStore.getState().closeTerminalDrawer();
+        } else if (outcome.action === "switch") {
+          useUiStore.getState().setSelectedAddress(outcome.address);
+          useUiStore.getState().setAttachedAddress(outcome.address);
+        } else if (outcome.action === "detach") {
+          useUiStore.getState().setAttachedAddress(null);
         }
       }
 

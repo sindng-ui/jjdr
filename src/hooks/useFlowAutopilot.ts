@@ -25,27 +25,33 @@ import { selectCanonicalWorktreeAuthoredReview } from "../utils/worktreeReviewSt
 import { selectWorktreeMatchedOpenPr } from "../utils/worktreePrBadge";
 import { normalizePrNumber } from "../utils/missionDetector";
 import {
-  AUTOPILOT_NO_RESPONSE_TIMEOUT_MS,
   AUTOPILOT_PERMISSION_GRACE_MS,
   AUTOPILOT_SESSION_LOST_GRACE_MS,
   AUTOPILOT_STAGE_HANDOFF_DELAY_MS,
+  buildAutopilotSelfReviewNudgeKey,
+  buildLiveAiAddressByWorktree,
   clearFlowAutopilotDispatchBarrier,
+  getAutopilotManualResumeSeq,
+  isFlowAutopilotDispatchBarrierActive,
   isFlowAutopilotRunning,
+  isFlowAutopilotWatchable,
   registerAutopilotImmediateAdvance,
   resolveAutopilotStageStep,
+  shouldPauseAutopilotOnAppRestart,
   unregisterAutopilotImmediateAdvance,
   type AutopilotNextStep,
 } from "../utils/flowAutopilot";
 import {
-  checkFlowHumanDecisionForWorktree,
+  buildAutopilotResumeSnapshotKey,
   clearWorktreeAutopilotRuntimeTimers,
+  createAutopilotActiveDispatchTracker,
   createWorktreeAutopilotRuntime,
   dispatchAutopilotStagePrompt,
   executeAutopilotFavoriteReviewRequest,
+  isAutopilotFlowStillEligibleForStage,
   probeAutopilotBranchPrOnce,
   resolveVerifiedAutopilotStep,
   runAutopilotSelfReviewDocNudge,
-  type ActiveDispatchTracker,
   type WorktreeAutopilotRuntime,
 } from "../utils/flowAutopilotExecutor";
 import type { EnrichedSession } from "../types/domain";
@@ -62,9 +68,10 @@ const PR_DETECT_DELAYS_MS = [300, 2_500, 5_500] as const;
 export function useFlowAutopilot(): void {
   useEffect(() => {
     let disposed = false;
-    let initialSnapshotChecked = false;
+    const bootedAtMs = Date.now();
+    const bootCheckedWts = new Map<string, true>();
     const runtimeByWt = new Map<string, WorktreeAutopilotRuntime>();
-    const bootHoldUpdatedMsByWt = new Map<string, number>();
+    const lastConsumedResumeSeqByWt = new Map<string, number>();
     const lastBucketByWt = new Map<string, string>();
     const resumingInFlight = new Set<string>();
     const pauseInFlight = new Set<string>();
@@ -158,7 +165,6 @@ export function useFlowAutopilot(): void {
         return;
       }
       resumingInFlight.add(normWt);
-      bootHoldUpdatedMsByWt.delete(normWt);
       try {
         const updated = await flowUpdateAutopilot({
           worktree_path: wtPath,
@@ -179,6 +185,25 @@ export function useFlowAutopilot(): void {
       } finally {
         resumingInFlight.delete(normWt);
       }
+    };
+
+    const armActiveDispatchTracker = (
+      normWt: string,
+      wtPath: string,
+      rt: WorktreeAutopilotRuntime,
+      stageLabel: string,
+      snapshot: { liveAddr: string; prevTurn: number; state: FlowState }
+    ) => {
+      createAutopilotActiveDispatchTracker({
+        normWt,
+        wtPath,
+        rt,
+        stageLabel,
+        snapshot,
+        isDisposed,
+        onClearActiveDispatch: clearActiveDispatch,
+        onPause: pauseFlow,
+      });
     };
 
     const dispatchStageWithWatchdog = async (opts: {
@@ -211,72 +236,7 @@ export function useFlowAutopilot(): void {
           onPause: pauseFlow,
         });
         if (!dispatched || disposed) return;
-        const { liveAddr, prevTurn, state: nextState } = dispatched;
-
-        const targetRec = nextState.stages?.[nextState.current_stage];
-        if (rt.activeDispatch?.watchdogTimer) {
-          clearTimeout(rt.activeDispatch.watchdogTimer);
-        }
-        const tracker: ActiveDispatchTracker = {
-          flowId: nextState.id,
-          stage: nextState.current_stage,
-          docRev: targetRec?.doc_revision ?? 0,
-          docUpdatedMs: targetRec?.doc_updated_ms ?? 0,
-          prNumber: nextState.pr_number ?? null,
-          prevTurn,
-          sawRunning: false,
-          watchdogTimer: setTimeout(() => {
-            if (disposed || rt.activeDispatch !== tracker) return;
-            tracker.watchdogTimer = null;
-            const flowNow = useFlowStore.getState().flowsByWorktree[normWt];
-            if (!flowNow || !isFlowAutopilotRunning(flowNow)) {
-              clearActiveDispatch(normWt, rt);
-              return;
-            }
-            const appNow = useAppStore.getState();
-            const isRunningNow =
-              selectWorktreeAiLivenessMask(appNow.terminals, null, normWt) === 2;
-            const termNow = appNow.terminals[liveAddr];
-            const curRec = flowNow.stages?.[tracker.stage];
-            const progressed =
-              tracker.sawRunning ||
-              isRunningNow ||
-              (termNow?.turn ?? 0) > tracker.prevTurn ||
-              flowNow.current_stage !== tracker.stage ||
-              (curRec?.doc_updated_ms ?? 0) > tracker.docUpdatedMs ||
-              (curRec?.doc_revision ?? 0) > tracker.docRev ||
-              (flowNow.pr_number ?? null) !== tracker.prNumber;
-            if (progressed) {
-              tracker.sawRunning = true;
-              return;
-            }
-            void (async () => {
-              const decision = await checkFlowHumanDecisionForWorktree(
-                wtPath,
-                flowNow,
-                false
-              );
-              if (decision.kind !== "none" && decision.reason) {
-                await pauseFlow(
-                  normWt,
-                  wtPath,
-                  decision.reason,
-                  decision.detail ?? "AI가 확인을 기다리고 있습니다.",
-                  decision.autoResumable
-                );
-              } else {
-                await pauseFlow(
-                  normWt,
-                  wtPath,
-                  "dispatch_no_response",
-                  `'${step.targetLabel}' 지시 전송 후 AI 응답이 시작되지 않아 정지했습니다.`,
-                  true
-                );
-              }
-            })();
-          }, AUTOPILOT_NO_RESPONSE_TIMEOUT_MS),
-        };
-        rt.activeDispatch = tracker;
+        armActiveDispatchTracker(normWt, wtPath, rt, step.targetLabel, dispatched);
       } catch (err) {
         await pauseFlow(normWt, wtPath, "terminal_error", `단계 전달 실패: ${String(err)}`, false);
       } finally {
@@ -376,9 +336,13 @@ export function useFlowAutopilot(): void {
 
       const executeNow = () => {
         cancelCountdown(normWt, wtPath, rt);
-        if (disposed) return;
-        const latestFlow = useFlowStore.getState().flowsByWorktree[normWt];
-        if (!latestFlow || !isFlowAutopilotRunning(latestFlow)) return;
+        if (
+          disposed ||
+          !isAutopilotFlowStillEligibleForStage(normWt, flow.current_stage, rec?.status)
+        ) {
+          return;
+        }
+        rt.manualResumeBypassKey = null;
         if (step.type === "transition_stage") {
           rt.inFlight = true;
           void flowTransitionStage(wtPath, step.targetStage, step.markCurrent, null)
@@ -430,8 +394,7 @@ export function useFlowAutopilot(): void {
       flow: FlowState
     ) => {
       const rt = getRuntime(normWt);
-      const rec = flow.stages?.self_review;
-      const nudgeKey = `${flow.id}::self_review::${rec?.started_ms ?? 0}`;
+      const nudgeKey = buildAutopilotSelfReviewNudgeKey(flow);
       if (rt.selfReviewNudgeTimer !== null || rt.inFlight) return;
       rt.selfReviewNudgeTimer = setTimeout(() => {
         rt.selfReviewNudgeTimer = null;
@@ -461,7 +424,10 @@ export function useFlowAutopilot(): void {
           onPause: pauseFlow,
         })
           .then((res) => {
-            if (res === "nudged") rt.selfReviewNudgedKey = nudgeKey;
+            if (res.status === "nudged" && !disposed) {
+              rt.selfReviewNudgedKey = nudgeKey;
+              armActiveDispatchTracker(normWt, wtPath, rt, "자체 리뷰 문서 동기화", res);
+            }
           })
           .catch(() => {})
           .finally(() => {
@@ -473,35 +439,32 @@ export function useFlowAutopilot(): void {
     const evaluateAutopilotFlows = () => {
       if (disposed) return;
       const app = useAppStore.getState();
-      if ((app.settings.app_mode ?? "full") === "review_only") return;
+      if (!app.hydrated || (app.settings.app_mode ?? "full") === "review_only") return;
       const flows = useFlowStore.getState().flowsByWorktree;
-      const flowEntries = Object.entries(flows);
-
-      let anyAutopilotEnabled = false;
-      for (const [, f] of flowEntries) {
-        if (f?.autopilot?.enabled) {
-          anyAutopilotEnabled = true;
+      let anyWatchable = false;
+      for (const normWt in flows) {
+        if (isFlowAutopilotWatchable(flows[normWt])) {
+          anyWatchable = true;
           break;
         }
       }
-      if (!anyAutopilotEnabled) {
+      if (!anyWatchable) {
         for (const [normWt, rt] of runtimeByWt.entries()) {
           clearWorktreeAutopilotRuntimeTimers(normWt, normWt, rt);
         }
         runtimeByWt.clear();
-        bootHoldUpdatedMsByWt.clear();
-        if (flowEntries.length > 0) initialSnapshotChecked = true;
         return;
       }
 
       const activeWs = useFlowStore.getState().activeFlowWorkspace;
       const teamEnabled = app.settings.team?.enabled ?? false;
       const trackOutgoing = app.settings.team?.track_outgoing_prs !== false;
+      const liveAiAddrByWt = buildLiveAiAddressByWorktree(app.terminals);
 
       const sessionsByFlowWt = new Map<string, EnrichedSession[]>();
       for (const sess of app.computed.allSessions) {
         const normSessWt = normalizePath(sess.worktreePath);
-        if (!flows[normSessWt]?.autopilot?.enabled) continue;
+        if (!isFlowAutopilotWatchable(flows[normSessWt])) continue;
         const arr = sessionsByFlowWt.get(normSessWt);
         if (arr) arr.push(sess);
         else sessionsByFlowWt.set(normSessWt, [sess]);
@@ -513,7 +476,7 @@ export function useFlowAutopilot(): void {
         for (const wt of worktrees) {
           const normWt = normalizePath(wt.path);
           const flow = flows[normWt];
-          if (!flow?.autopilot?.enabled) continue;
+          if (!isFlowAutopilotWatchable(flow)) continue;
           liveEnabledWts.add(normWt);
 
           const rt = getRuntime(normWt);
@@ -522,10 +485,11 @@ export function useFlowAutopilot(): void {
           );
           const livenessMask = selectWorktreeAiLivenessMask(app.terminals, null, normWt);
           const isAiRunning = livenessMask === 2;
+          const liveAiAddrNow = liveAiAddrByWt.get(normWt) ?? null;
           const hasLiveAiSession =
             livenessMask > 0 ||
             wtAiSessions.some((s) => s.terminal.state === "live") ||
-            Boolean(findLiveAiSessionForWorktree(wt.path));
+            Boolean(liveAiAddrNow);
           if (hasLiveAiSession) {
             clearSessionLostTimer(rt);
           }
@@ -533,32 +497,43 @@ export function useFlowAutopilot(): void {
           const curBucket = computeWorktreeTopBucket(wtAiSessions);
           setLruEntry(lastBucketByWt, normWt, curBucket, MAX_TRACKED_BUCKETS);
 
-          if (!initialSnapshotChecked) {
-            const curStatus = flow.stages?.[flow.current_stage]?.status;
-            if (
-              isFlowAutopilotRunning(flow) &&
-              !isAiRunning &&
-              (curStatus === "awaiting_approval" ||
-                (curStatus === "pending" && flow.current_stage !== "plan"))
-            ) {
-              bootHoldUpdatedMsByWt.set(normWt, flow.updated_ms);
-            }
+          const resumeSeq = getAutopilotManualResumeSeq(normWt);
+          if (resumeSeq > (lastConsumedResumeSeqByWt.get(normWt) ?? 0)) {
+            setLruEntry(lastConsumedResumeSeqByWt, normWt, resumeSeq, MAX_TRACKED_BUCKETS);
+            rt.lastResumeSeq = resumeSeq;
+            rt.reviewRequestAttemptKey = null;
+            rt.prDetectAttempt = 0;
+            rt.prDetectKey = null;
+            rt.selfReviewNudgedKey = null;
+            const liveTurn = liveAiAddrNow ? app.terminals[liveAiAddrNow]?.turn ?? 0 : 0;
+            rt.manualResumeBypassKey = buildAutopilotResumeSnapshotKey(flow, liveTurn);
           }
-          const bootHoldMs = bootHoldUpdatedMsByWt.get(normWt);
-          if (bootHoldMs !== undefined && (isAiRunning || flow.updated_ms !== bootHoldMs)) {
-            bootHoldUpdatedMsByWt.delete(normWt);
+
+          if (!bootCheckedWts.has(normWt)) {
+            setLruEntry(bootCheckedWts, normWt, true, MAX_TRACKED_BUCKETS);
+            if (shouldPauseAutopilotOnAppRestart(flow, isAiRunning, bootedAtMs)) {
+              void pauseFlow(
+                normWt,
+                wt.path,
+                "app_restarted",
+                "앱 재시작 직후 안전을 위해 자동 진행을 일시정지했습니다.",
+                false
+              );
+              continue;
+            }
           }
 
           if (rt.activeDispatch) {
-            if (isAiRunning || flow.current_stage !== rt.activeDispatch.stage) {
+            if (flow.current_stage !== rt.activeDispatch.stage) {
+              clearActiveDispatch(normWt, rt);
+            } else if (isAiRunning) {
               rt.activeDispatch.sawRunning = true;
-            }
-            if (rt.activeDispatch.sawRunning && !isAiRunning && flow.current_stage === rt.activeDispatch.stage) {
+            } else if (rt.activeDispatch.sawRunning) {
               clearActiveDispatch(normWt, rt);
             }
           }
 
-          if (flow.autopilot.status === "paused" && flow.autopilot.auto_resumable && isAiRunning) {
+          if (flow.autopilot?.status === "paused" && flow.autopilot.auto_resumable && isAiRunning) {
             void resumeFlowIfAutoResumable(normWt, wt.path);
             continue;
           }
@@ -618,7 +593,12 @@ export function useFlowAutopilot(): void {
             rt.permissionTimer = null;
           }
 
-          if (bootHoldUpdatedMsByWt.has(normWt)) continue;
+          if (
+            (rt.activeDispatch && !rt.activeDispatch.sawRunning) ||
+            isFlowAutopilotDispatchBarrierActive(normWt)
+          ) {
+            continue;
+          }
 
           if (
             flow.current_stage === "self_review" &&
@@ -630,6 +610,8 @@ export function useFlowAutopilot(): void {
             scheduleSelfReviewMissingDocRecovery(normWt, wt.path, proj.id, wt.branch, flow);
             continue;
           }
+
+          if (rt.inFlight) continue;
 
           const meta = app.worktreeMeta[normWt];
           const manualPr = normalizePrNumber(meta?.pr_number);
@@ -775,6 +757,10 @@ export function useFlowAutopilot(): void {
           const projIdCopy = proj.id;
           const branchCopy = wt.branch;
           const flowSnapshot = flow;
+          const expectedStageStatus = flowSnapshot.stages?.[flowSnapshot.current_stage]?.status;
+          const liveTurnNow = liveAiAddrNow ? app.terminals[liveAiAddrNow]?.turn ?? 0 : 0;
+          const snapKey = buildAutopilotResumeSnapshotKey(flowSnapshot, liveTurnNow);
+          const skipHumanDecisionCheck = rt.manualResumeBypassKey === snapKey;
           rt.inFlight = true;
           void resolveVerifiedAutopilotStep({
             normWt,
@@ -784,11 +770,23 @@ export function useFlowAutopilot(): void {
             assignmentsCount,
             teamEnabled,
             trackOutgoing,
+            skipHumanDecisionCheck,
             isDisposed,
             onPause: pauseFlow,
           })
             .then((resolvedStep) => {
-              if (!resolvedStep || disposed) return;
+              if (
+                !resolvedStep ||
+                disposed ||
+                !isAutopilotFlowStillEligibleForStage(
+                  normWt,
+                  flowSnapshot.current_stage,
+                  expectedStageStatus
+                )
+              ) {
+                return;
+              }
+              if (skipHumanDecisionCheck) rt.manualResumeBypassKey = null;
               scheduleCountdownAndRun({
                 normWt,
                 wtPath: wtPathCopy,
@@ -808,16 +806,15 @@ export function useFlowAutopilot(): void {
         if (!liveEnabledWts.has(normWt)) {
           clearWorktreeAutopilotRuntimeTimers(normWt, normWt, rt);
           runtimeByWt.delete(normWt);
-          bootHoldUpdatedMsByWt.delete(normWt);
         }
       }
-      initialSnapshotChecked = true;
     };
 
     evaluateAutopilotFlows();
 
     const unsubApp = useAppStore.subscribe((state, prev) => {
       if (
+        state.hydrated !== prev.hydrated ||
         state.health.connected !== prev.health.connected ||
         state.computedStructureToken !== prev.computedStructureToken ||
         state.terminals !== prev.terminals ||
@@ -844,7 +841,8 @@ export function useFlowAutopilot(): void {
         clearWorktreeAutopilotRuntimeTimers(normWt, normWt, rt);
       }
       runtimeByWt.clear();
-      bootHoldUpdatedMsByWt.clear();
+      bootCheckedWts.clear();
+      lastConsumedResumeSeqByWt.clear();
       unsubApp();
       unsubFlow();
     };

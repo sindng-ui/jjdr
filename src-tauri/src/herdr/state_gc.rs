@@ -16,6 +16,8 @@ pub const BG_SYNC_INTERVAL_SECS: u64 = 30;
 pub const BG_WAKE_MIN_COOLDOWN_MS: u64 = 3_000;
 pub const PREVIEW_READ_LINES: u32 = 120;
 pub const MAX_TRACKED_SYNTH_FINISHED: usize = 256;
+pub const RECENT_LIVE_SYNC_GRACE_MS: u64 = 2_000;
+pub const MAX_TRACKED_RECENT_LIVE: usize = 256;
 
 /// Returns true only when BG power-save is enabled and enough time has elapsed since
 /// the previous sync, preventing Alt-Tab rapid focus bounces from hammering `terminal.list`.
@@ -167,19 +169,104 @@ impl FinishedTimestampTracker {
     }
 }
 
+/// Bounded tracker recording local timestamps when `events.subscribe` reports a
+/// terminal `created` or `restarted` as live, preventing an in-flight `terminal.list`
+/// RPC started before creation from falsely demoting the newly-live terminal to `"finished"`.
+#[derive(Default)]
+pub struct RecentLiveTracker {
+    entries: HashMap<String, u64>,
+}
+
+impl RecentLiveTracker {
+    pub fn mark_live_event(&mut self, addr: &str, now_ms: u64) {
+        if !self.entries.contains_key(addr) && self.entries.len() >= MAX_TRACKED_RECENT_LIVE {
+            if let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, &ts)| ts)
+                .map(|(k, _)| k.clone())
+            {
+                self.entries.remove(&oldest_key);
+            }
+        }
+        self.entries.insert(addr.to_string(), now_ms);
+    }
+
+    pub fn is_protected(&self, addr: &str, created_ms: u64, sync_started_ms: u64) -> bool {
+        if sync_started_ms == 0 {
+            return false;
+        }
+        let cutoff = sync_started_ms.saturating_sub(RECENT_LIVE_SYNC_GRACE_MS);
+        self.entries.get(addr).copied().unwrap_or(0) >= cutoff || created_ms >= cutoff
+    }
+
+    pub fn remove(&mut self, addr: &str) {
+        self.entries.remove(addr);
+    }
+
+    pub fn retain_addresses(&mut self, keep: &HashSet<String>) {
+        self.entries.retain(|a, _| keep.contains(a));
+    }
+
+    pub fn prune_older_than(&mut self, cutoff_ms: u64) {
+        self.entries.retain(|_, ts| *ts >= cutoff_ms);
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Returns true when an incoming non-live entry from an in-flight `terminal.list` RPC
+/// should be ignored because the terminal was just reported `"live"` via `events.subscribe`
+/// (`created`/`restarted`) within `RECENT_LIVE_SYNC_GRACE_MS` of `sync_started_ms`.
+pub fn should_ignore_stale_non_live_in_sync(
+    addr: &str,
+    incoming_state: &str,
+    existing: Option<&Terminal>,
+    sync_started_ms: u64,
+    recent_live: Option<&RecentLiveTracker>,
+) -> bool {
+    if incoming_state == "live" {
+        return false;
+    }
+    let Some(prev) = existing else {
+        return false;
+    };
+    if prev.state != "live" {
+        return false;
+    }
+    recent_live.is_some_and(|tr| tr.is_protected(addr, prev.created_ms, sync_started_ms))
+}
+
 /// Mark previously-live terminals absent from `live_set` as finished, then collect and evict
 /// all expired finished terminals from primary sync maps (queuing up to 4 for `terminal.rm`).
+/// Terminals created or restarted after `sync_started_ms - RECENT_LIVE_SYNC_GRACE_MS` are
+/// preserved as `"live"` so an overlapping `terminal.list` snapshot never hides a fresh tab.
 #[allow(clippy::too_many_arguments)]
-pub fn evict_expired_from_sync_maps(
+pub fn evict_expired_from_sync_maps_with_grace(
     map: &mut HashMap<String, Terminal>,
     dirty: &mut HashSet<String>,
     engine: &mut GeminiStateEngine,
     live_set: &HashSet<String>,
     herdr_rm_addrs: &mut Vec<String>,
     now: u64,
+    sync_started_ms: u64,
+    recent_live: Option<&RecentLiveTracker>,
 ) -> Vec<String> {
     for (addr, prev) in map.iter_mut() {
         if prev.state == "live" && !live_set.contains(addr) {
+            let protected = match recent_live {
+                Some(tr) => tr.is_protected(addr, prev.created_ms, sync_started_ms),
+                None => {
+                    sync_started_ms > 0
+                        && prev.created_ms >= sync_started_ms.saturating_sub(RECENT_LIVE_SYNC_GRACE_MS)
+                }
+            };
+            if protected {
+                continue;
+            }
             prev.state = "finished".to_string();
             if prev.finished_ms.is_none() {
                 prev.finished_ms = Some(now);
@@ -201,6 +288,28 @@ pub fn evict_expired_from_sync_maps(
         }
     }
     expired
+}
+
+/// Backward-compatible wrapper without sync-start grace protection.
+#[allow(clippy::too_many_arguments)]
+pub fn evict_expired_from_sync_maps(
+    map: &mut HashMap<String, Terminal>,
+    dirty: &mut HashSet<String>,
+    engine: &mut GeminiStateEngine,
+    live_set: &HashSet<String>,
+    herdr_rm_addrs: &mut Vec<String>,
+    now: u64,
+) -> Vec<String> {
+    evict_expired_from_sync_maps_with_grace(
+        map,
+        dirty,
+        engine,
+        live_set,
+        herdr_rm_addrs,
+        now,
+        0,
+        None,
+    )
 }
 
 /// Resolve a non-live terminal's `finished_ms` via `tracker` and evict it immediately if expired.
@@ -474,5 +583,143 @@ mod tests {
             tracker.observe_non_live(&format!("term-{}", MAX_TRACKED_SYNTH_FINISHED + 31), None, None, t0 + 999_999),
             t0 + (MAX_TRACKED_SYNTH_FINISHED + 31) as u64
         );
+    }
+
+    #[test]
+    fn recent_live_tracker_protects_newly_created_or_restarted_terminals_from_stale_sync_and_enforces_cap() {
+        let mut tracker = RecentLiveTracker::default();
+        let sync_started_ms = 5_000_000u64;
+        let now = sync_started_ms + 40;
+
+        // Freshly created during in-flight terminal.list (created_ms >= sync_started_ms)
+        tracker.mark_live_event("t-fresh", sync_started_ms + 15);
+        // Restarted terminal with old created_ms but recent live event
+        tracker.mark_live_event("t-restarted", sync_started_ms - 500);
+
+        let mut map = HashMap::new();
+        map.insert(
+            "t-fresh".into(),
+            Terminal {
+                address: "t-fresh".into(),
+                state: "live".into(),
+                created_ms: sync_started_ms + 10,
+                ..Default::default()
+            },
+        );
+        map.insert(
+            "t-restarted".into(),
+            Terminal {
+                address: "t-restarted".into(),
+                state: "live".into(),
+                created_ms: sync_started_ms - 600_000,
+                ..Default::default()
+            },
+        );
+        map.insert(
+            "t-stale-dead".into(),
+            Terminal {
+                address: "t-stale-dead".into(),
+                state: "live".into(),
+                created_ms: sync_started_ms - 60_000,
+                ..Default::default()
+            },
+        );
+
+        let mut dirty = HashSet::new();
+        let mut engine = GeminiStateEngine::new();
+        let live_set = HashSet::new();
+        let mut herdr_rm = Vec::new();
+
+        let expired = evict_expired_from_sync_maps_with_grace(
+            &mut map,
+            &mut dirty,
+            &mut engine,
+            &live_set,
+            &mut herdr_rm,
+            now,
+            sync_started_ms,
+            Some(&tracker),
+        );
+        assert!(expired.is_empty());
+        assert_eq!(map.get("t-fresh").unwrap().state, "live");
+        assert_eq!(map.get("t-restarted").unwrap().state, "live");
+        assert_eq!(map.get("t-stale-dead").unwrap().state, "finished");
+        assert!(dirty.contains("t-stale-dead"));
+        assert!(!dirty.contains("t-fresh"));
+        assert!(!dirty.contains("t-restarted"));
+
+        // Once next sync runs after the grace window, missing terminals demote cleanly
+        let next_sync_ms = sync_started_ms + RECENT_LIVE_SYNC_GRACE_MS + 6_000;
+        let _ = evict_expired_from_sync_maps_with_grace(
+            &mut map,
+            &mut dirty,
+            &mut engine,
+            &live_set,
+            &mut herdr_rm,
+            next_sync_ms + 10,
+            next_sync_ms,
+            Some(&tracker),
+        );
+        assert_eq!(map.get("t-fresh").unwrap().state, "finished");
+        assert_eq!(map.get("t-restarted").unwrap().state, "finished");
+
+        // Enforce MAX_TRACKED_RECENT_LIVE bounded cap
+        let mut capped = RecentLiveTracker::default();
+        for i in 0..(MAX_TRACKED_RECENT_LIVE + 20) {
+            capped.mark_live_event(&format!("t-cap-{}", i), 10_000 + i as u64);
+        }
+        assert_eq!(capped.len(), MAX_TRACKED_RECENT_LIVE);
+    }
+
+    #[test]
+    fn stale_non_live_in_sync_is_ignored_when_recently_restarted() {
+        let mut tracker = RecentLiveTracker::default();
+        let sync_started_ms = 5_000_000u64;
+        tracker.mark_live_event("t-restarted", sync_started_ms - 500);
+
+        let live_prev = Terminal {
+            address: "t-restarted".into(),
+            state: "live".into(),
+            created_ms: sync_started_ms - 600_000,
+            ..Default::default()
+        };
+        let finished_prev = Terminal {
+            address: "t-restarted".into(),
+            state: "finished".into(),
+            created_ms: sync_started_ms - 600_000,
+            ..Default::default()
+        };
+
+        // Within grace window: stale "finished" from in-flight terminal.list must be ignored
+        assert!(should_ignore_stale_non_live_in_sync(
+            "t-restarted",
+            "finished",
+            Some(&live_prev),
+            sync_started_ms,
+            Some(&tracker),
+        ));
+        // Incoming "live" or already-finished existing entry is never ignored
+        assert!(!should_ignore_stale_non_live_in_sync(
+            "t-restarted",
+            "live",
+            Some(&live_prev),
+            sync_started_ms,
+            Some(&tracker),
+        ));
+        assert!(!should_ignore_stale_non_live_in_sync(
+            "t-restarted",
+            "finished",
+            Some(&finished_prev),
+            sync_started_ms,
+            Some(&tracker),
+        ));
+        // After grace window expires: non-live update is accepted normally
+        assert!(!should_ignore_stale_non_live_in_sync(
+            "t-restarted",
+            "finished",
+            Some(&live_prev),
+            sync_started_ms + RECENT_LIVE_SYNC_GRACE_MS + 1_000,
+            Some(&tracker),
+        ));
     }
 }

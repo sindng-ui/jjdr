@@ -49,10 +49,8 @@ import {
   selectCanonicalWorktreeAuthoredReview,
 } from "../../utils/worktreeReviewStatus";
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
-import {
-  releaseWorktreeLaunch,
-  tryAcquireWorktreeLaunch,
-} from "../../utils/shortcutActions";
+import { releaseWorktreeLaunch, tryAcquireWorktreeLaunch } from "../../utils/shortcutActions";
+import { findLiveTerminalForWorktree, resolveWorktreeLaunchArgv } from "../../utils/worktreeLaunchGuard";
 
 interface RadarWorktreeRowProps {
   project: ProjectConfig;
@@ -262,22 +260,27 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       return;
     }
     const ui = useUiStore.getState();
-    if (attachTarget && isTargetLive) {
-      ui.selectCardAndAttach({
-        cardKey,
-        address: attachTarget.address,
-        attach: true,
-        remember: true,
-        focusTerminal: true,
-      });
+    const app = useAppStore.getState();
+    const liveAddr =
+      (attachTarget && isTargetLive ? attachTarget.address : null) ??
+      findLiveTerminalForWorktree(app.terminals, worktree.path, {
+        projectId: project.id,
+        preferredAddress: attachTarget?.address ?? session?.address ?? null,
+      })?.address ??
+      null;
+    if (liveAddr) {
+      ui.selectCardAndAttach({ cardKey, address: liveAddr, attach: true, remember: true, focusTerminal: true });
       return;
     }
     ui.setSelectedCardKey(cardKey);
     const lockKey = `${project.id}::${normWtPath}`;
     if (!tryAcquireWorktreeLaunch(lockKey)) return;
     try {
-      const defaultCmd = project.default_agent || "agy";
-      const argv = defaultCmd.split(/\s+/).filter(Boolean);
+      const argv = resolveWorktreeLaunchArgv({
+        worktreePath: worktree.path,
+        projectDefaultAgent: project.default_agent,
+        lastAgentByWorktree: app.lastAgentByWorktree,
+      });
       const addr = await launchSession({
         project_id: project.id,
         cwd: worktree.path,

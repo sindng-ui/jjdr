@@ -6,6 +6,7 @@ import {
   flowUpdateAutopilot,
 } from "../services/tauriFlowBridge";
 import { buildFlowDocAbsPath } from "./flowMachine";
+import { markAutopilotManualResume } from "./flowAutopilot";
 import { normalizePath } from "../workers/dashboardLogic";
 import type { FlowCandidateDoc, FlowState } from "../types/flow";
 import type { TeardownModalTarget } from "../store/uiStoreTypes";
@@ -160,6 +161,7 @@ export async function runResumeFlowAutopilot(
       action: "resume",
       reset_fix_attempts: true,
     });
+    markAutopilotManualResume(normalizePath(worktreePath));
     useFlowStore.getState().upsertFlow(worktreePath, updated);
     showToast("⚡ Flow 자동 진행을 다시 시작했습니다.", "info", 2200);
   } catch (err) {

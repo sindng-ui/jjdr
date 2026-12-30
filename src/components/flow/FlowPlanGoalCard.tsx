@@ -22,7 +22,7 @@ interface FlowPlanGoalCardProps {
   skipNextLabel?: string;
   pipelinePreviewLabels?: readonly string[];
   onStartPlan: (goal: string, preset: FlowPresetId, autopilot: boolean) => void;
-  onSkipToBuild: () => void;
+  onSkipToBuild: (autopilot?: boolean) => void;
   onCancelEdit?: () => void;
   onOpenPipelineConfig?: () => void;
 }
@@ -330,7 +330,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
               <button
                 type="button"
                 disabled={busy}
-                onClick={onSkipToBuild}
+                onClick={() => onSkipToBuild(autopilot)}
                 className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline disabled:opacity-40"
                 style={{ color: "var(--text-muted)" }}
                 title={`계획 단계를 건너뛰고 바로 ${skipNextLabel} 단계로 이동`}

@@ -37,8 +37,17 @@ const FORMAL_STAGE_HANDOFF_QUESTION_RE =
 const DOC_POST_CHOICE_RE =
   /^\s*(?:(?:\d+[.)]|[A-Da-d][.)]|[-*•])\s*(?:옵션|방안|선택|안|Option|Choice|Approach)\b|\[\s*[Yy]\/[Nn]\s*\]|\([Yy]\/[Nn]\))/;
 
+const DOC_POST_POLITE_CLOSING_RE =
+  /(?:추가(?:로)?\s*(?:수정|변경|확인|필요한|원하시는)|더\s*(?:필요한|수정할|확인할|도와드릴)|수정(?:이|할\s*부분이?)\s*필요하면|필요하시면\s*(?:말씀|알려)|궁금한\s*점이?\s*있으면|let\s+me\s+know\s+if\s+you\s+(?:need|want|'d\s+like|would\s+like)|if\s+you\s+(?:need|want|'d\s+like|would\s+like)\s+(?:any\s+)?(?:further|more|other|additional)|feel\s+free\s+to\s+(?:ask|let\s+me\s+know))/i;
+
 const DOC_POST_EXPLICIT_DECISION_RE =
   /(?:어느\s*(?:방식|옵션|쪽|것|안)|선택해\s*주세요|답변해\s*주세요|결정해\s*주세요|알려\s*주세요|which\s+(?:option|approach|way|one|strategy)|please\s+(?:choose|decide|clarify|specify|confirm\s+which)|waiting\s+for\s+your\s+(?:decision|answer|choice|input)|before\s+i\s+(?:proceed|implement|continue|modify))/i;
+
+function isLikelySummaryOrTestLine(line: string): boolean {
+  return /^\s*(?:[✓✅✔•]|[-+*]\s+|\d+[.)]\s+|PASS\b|test\s+\S+\.\.\.\s*ok\b)/i.test(
+    line
+  );
+}
 
 function stripAnsiLine(raw: string): string {
   return raw
@@ -135,6 +144,7 @@ export function evaluateFlowHumanDecision(
     };
   }
   for (const line of tail.slice(0, 8)) {
+    if (isLikelySummaryOrTestLine(line)) continue;
     if (FATAL_CLI_ERROR_RE.test(line)) {
       return {
         kind: "error",
@@ -161,6 +171,7 @@ export function evaluateFlowHumanDecision(
       const filteredTail = collectSubstantiveTail(filteredLines, 8);
       let choiceCount = 0;
       for (const line of filteredTail) {
+        if (DOC_POST_POLITE_CLOSING_RE.test(line)) continue;
         if (DOC_POST_EXPLICIT_DECISION_RE.test(line)) {
           return {
             kind: "question",

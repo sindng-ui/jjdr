@@ -4,6 +4,10 @@ import { useUiStore } from "../store/useUiStore";
 import type { ZenDispatchWorker } from "../utils/zenDispatch";
 import type { CosmosWorkerNode } from "../utils/zenDispatchCosmos";
 import { buildReviewFixQuickDispatchTargetFromPr } from "../utils/prWorktreeActions";
+import {
+  findLiveTerminalForWorktree,
+  resolveWorktreeLaunchArgv,
+} from "../utils/worktreeLaunchGuard";
 import { launchSession } from "../services/tauriBridge";
 
 const PENDING_WAKE_ATTACH_TIMEOUT_MS = 5_000;
@@ -63,14 +67,31 @@ export function useZenDispatchActions({
     async (worker: ZenDispatchWorker) => {
       if (worker.aiSession || inFlightWakeRef.current) return;
       const { project, worktree, cardKey, normWtPath } = worker;
+      const app = useAppStore.getState();
+      const rawLiveAi = findLiveTerminalForWorktree(app.terminals, worktree.path, {
+        projectId: project.id,
+        aiOnly: true,
+      });
+      if (rawLiveAi) {
+        selectCardAndAttach({
+          cardKey,
+          address: rawLiveAi.address,
+          attach: true,
+          focusTerminal: true,
+        });
+        return;
+      }
       onBeforeWake(cardKey);
       setWakingCardKey(cardKey);
       inFlightWakeRef.current = cardKey;
       clearPendingWake();
       wakingCardKeyRef.current = cardKey;
       try {
-        const defaultCmd = project.default_agent || "agy";
-        const argv = defaultCmd.split(/\s+/).filter(Boolean);
+        const argv = resolveWorktreeLaunchArgv({
+          worktreePath: worktree.path,
+          projectDefaultAgent: project.default_agent,
+          lastAgentByWorktree: app.lastAgentByWorktree,
+        });
         const newAddr = await launchSession({
           project_id: project.id,
           cwd: worktree.path,

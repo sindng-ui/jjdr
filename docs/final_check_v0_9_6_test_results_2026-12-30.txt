@@ -1,0 +1,42 @@
+JJDR v0.9.6 Push 전 최종 점검 일괄 수정 & 검증 결과 (2026-12-30)
+================================================================
+
+1. 일괄 수정 요약
+-----------------
+- [Rust herdr] `src-tauri/src/herdr/state_gc.rs`, `src-tauri/src/herdr/events.rs`
+  - `should_ignore_stale_non_live_in_sync` 추가 및 `sync_terminals_now` 루프에 적용하여, `restarted` 직후 직전 시작된 구식 `terminal.list` 응답의 `"finished"` 항목이 방금 `"live"`가 된 터미널을 덮어쓰는 레이스 차단.
+  - `state_gc.rs` 회귀 테스트 `stale_non_live_in_sync_is_ignored_when_recently_restarted` 추가.
+- [Flow Autopilot] `src/utils/flowAutopilot.ts`, `src/utils/flowAutopilotExecutor.ts`, `src/hooks/useFlowAutopilot.ts`
+  - `runAutopilotSelfReviewDocNudge`에 `withFlowPaneDispatchGuard` 적용 + `createAutopilotActiveDispatchTracker` 공통 워치독 연결로 8초 이내 종료 시 `self_review` 영구 멈춤 차단 및 `useFlowAutopilot.ts` 850줄 유지(900줄 여유 확보).
+  - 전역 `initialSnapshotChecked` 대신 `bootedAtMs` + 워크트리별 1회 체크(`bootCheckedWts`, 400 LRU) + `shouldPauseAutopilotOnAppRestart`로 프로젝트/워크트리 비동기 도착 순서와 무관한 결정적 `app_restarted` 안전 정지 보장.
+  - 0-할당 `for (const normWt in flows)` 선검사 + O(T) 단일 패스 `buildLiveAiAddressByWorktree` + `rt.inFlight` 조기 스킵으로 매 터미널 배치 CPU 부하 절감.
+  - `executeAutopilotFavoriteReviewRequest` 백업 보충 시 대소문자 무관 중복 제거 및 미해결 실패 리뷰어(`backupRes.failed_reviewers` 포함) 정확 집계.
+- [Launch Guard & UI]
+  - `src/utils/worktreeLaunchGuard.ts`: `batch.full_sync && batch.health.connected && !(curAttached in terminals)` 조건 추가로 재연결/missed 풀 동기화 시 삭제된 터미널 고착 방지 (`connected: false` 시 `keep` 유지).
+  - `src/components/flow/FlowAutopilotToggle.tsx`: `pill` 변형 불필요 팀 셀렉터 구독 제거 + `resolvedRepo` 프로젝트 ID 스코핑으로 전환 시 stale `repoUrl` 잔류 제거.
+  - `src/components/flow/FlowAutopilotBanner.tsx`: `remainingSec` 원시 정수 상태로 카운트다운 리렌더 75% 절감.
+  - `src/components/board/RadarProjectNest.tsx`, `src/components/board/WorktreeContextMenu.tsx`: `tryAcquireWorktreeLaunch`/`releaseWorktreeLaunch` 중복 스폰 락 적용.
+- [문서 3축 동기화]
+  - `docs/STATE_AND_PERSISTENCE_SCHEMA.md`, `docs/app_map/backend_core.md`, `docs/app_map/flow.md`, `important/performance_guidelines.md`, `important/flow_guardrails.md`, `docs/TEST_COVERAGE_MATRIX.md` 갱신.
+
+2. 전 자동 검증 게이트 결과 (ALL PASS)
+--------------------------------------
+- `npm run test` (Vitest 전체): PASS — 120 files, 686 tests passed
+- `npm run check:perf`: PASS — 6 files, 51 tests passed (Zero-Blur, O(1) 구독, 900줄 상한 ALL PASS)
+- `npm run check:map`: PASS — 578 mapped entries, 링크/커버리지/용량 기준 충족 (`backend_core.md` 29.3KB/30KB, `flow.md` 23.4KB/30KB)
+- `npm run check:flow`: PASS — FE 16 files (113 tests) + Rust `flow::` 55 tests passed
+- `npm run check:review`: PASS — FE 20 files (117 tests) + Rust review 179 tests passed
+- `cargo test --manifest-path src-tauri/Cargo.toml`: PASS — 476 tests passed (0 failed)
+- `npx tsc --noEmit`: PASS (exit 0)
+- `npm run build` (`tsc && vite build`): PASS (22.08s, exit 0)
+
+3. 900줄 상한 체크 (주요 수정 파일)
+-----------------------------------
+- `src/components/flow/FlowLeftPaneShell.tsx`: 899 / 900
+- `src-tauri/src/herdr/events.rs`: 895 / 900
+- `src/components/board/RadarWorktreeRow.tsx`: 893 / 900
+- `src/hooks/useHerdrSync.ts`: 891 / 900
+- `src/components/board/RadarGlanceStage.tsx`: 890 / 900
+- `src/utils/flowAutopilotExecutor.ts`: 880 / 900
+- `src/hooks/useFlowAutopilot.ts`: 850 / 900
+- 900줄 초과 소스 파일: 0건

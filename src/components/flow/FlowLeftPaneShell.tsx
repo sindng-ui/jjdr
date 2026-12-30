@@ -542,7 +542,8 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
       .setPipelineConfigTarget({ projectId, worktreePath });
   }, [projectId, worktreePath]);
   const handleSkipPlan = useCallback(
-    () => void handleSkipToStage(nextStageAfterPlan),
+    (autopilot?: boolean) =>
+      void handleSkipToStage(nextStageAfterPlan, "skipped", autopilot),
     [handleSkipToStage, nextStageAfterPlan]
   );
   const handleSkipToPlan = useCallback(

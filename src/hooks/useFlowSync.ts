@@ -448,7 +448,8 @@ export function useFlowSync(): void {
           } else if (
             shouldCheckDoc &&
             !checkInFlight.has(normWt) &&
-            !isFlowPaneDispatchActive()
+            !isFlowPaneDispatchActive() &&
+            !isFlowAutopilotDispatchBarrierActive(normWt)
           ) {
             checkInFlight.add(normWt);
             const wtPath = wt.path;
@@ -510,15 +511,9 @@ export function useFlowSync(): void {
                     })
                       .then(async (recheck) => {
                         if (disposed) return;
-                        useFlowStore.getState().upsertFlow(wtPath, recheck.state);
                         if (recheck.exists && recheck.non_empty) {
-                          syncLeftDocViewerIfMatched(
-                            normWt,
-                            wtPath,
-                            projName,
-                            stage,
-                            recheck
-                          );
+                          useFlowStore.getState().upsertFlow(wtPath, recheck.state);
+                          syncLeftDocViewerIfMatched(normWt, wtPath, projName, stage, recheck);
                           return;
                         }
 
@@ -544,28 +539,28 @@ export function useFlowSync(): void {
                             normalizePath(activeWs.worktreePath) === normWt
                         );
 
-                        if (
+                        const willAutoNudge = Boolean(
                           liveAi &&
-                          !isFlowPaneDispatchActive() &&
-                          !isEditingThisWtDoc &&
-                          shouldAutoNudgeMissingStageDoc({
-                            flow: recheck.state,
-                            stage,
-                            previewLines,
-                            terminalStatus: liveAi.terminal.status ?? null,
-                            hasLiveAiSession: true,
-                            isAiRunning: false,
-                            dirtyCount: latestWt?.dirty_count ?? 0,
-                            nowMs: Date.now(),
-                            alreadyNudgedKey: autoNudgedKeys.has(nudgeKey),
-                          })
-                        ) {
-                          setLruEntry(
-                            autoNudgedKeys,
-                            nudgeKey,
-                            true,
-                            MAX_TRACKED_BUCKETS
-                          );
+                            !isFlowPaneDispatchActive() &&
+                            !isEditingThisWtDoc &&
+                            shouldAutoNudgeMissingStageDoc({
+                              flow: recheck.state,
+                              stage,
+                              previewLines,
+                              terminalStatus: liveAi.terminal.status ?? null,
+                              hasLiveAiSession: true,
+                              isAiRunning: false,
+                              dirtyCount: latestWt?.dirty_count ?? 0,
+                              nowMs: Date.now(),
+                              alreadyNudgedKey: autoNudgedKeys.has(nudgeKey),
+                            })
+                        );
+                        if (!willAutoNudge) {
+                          useFlowStore.getState().upsertFlow(wtPath, recheck.state);
+                          return;
+                        }
+                        if (liveAi) {
+                          setLruEntry(autoNudgedKeys, nudgeKey, true, MAX_TRACKED_BUCKETS);
                           try {
                             const prepared = await flowPrepareStagePrompt({
                               project_id: projId,
@@ -574,9 +569,7 @@ export function useFlowSync(): void {
                               session_mode: "same_session",
                             });
                             if (disposed) return;
-                            useFlowStore
-                              .getState()
-                              .upsertFlow(wtPath, prepared.state);
+                            useFlowStore.getState().upsertFlow(wtPath, prepared.state);
 
                             const liveTermAfter =
                               useAppStore.getState().terminals[liveAi.address];
@@ -645,7 +638,7 @@ export function useFlowSync(): void {
                                 3600
                               );
                           } catch {
-                            // Non-fatal: manual 1-click recovery stays available in FlowDecisionHeroCard
+                            useFlowStore.getState().upsertFlow(wtPath, recheck.state);
                           }
                         }
                       })

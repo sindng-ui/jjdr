@@ -1,6 +1,9 @@
 import type { StatusInfo } from "../types/domain";
 import type { FlowStageId, FlowState } from "../types/flow";
-import { getFlowStageDescriptor } from "./flowRegistry";
+import {
+  getEffectiveFlowPipeline,
+  getFlowStageDescriptor,
+} from "./flowRegistry";
 import { isTrustFolderPromptVisible } from "./flowWorkspace";
 
 export const AUTO_NUDGE_MIN_STAGE_ELAPSED_MS = 5_000;
@@ -162,13 +165,17 @@ export function shouldAutoNudgeMissingStageDoc(
     return false;
   }
 
-  // If code edits already occurred on a read-only planning stage, user/AI moved on to coding.
+  // Only pre-build read-only stages treat `dirtyCount > 0` as "user already moved on to coding".
+  // `self_review` runs AFTER `build` while edits are intentionally uncommitted before Stage 4 (`pr`).
   const customSpec = flow.custom_stages?.find((c) => c.id === stage);
-  const isReadOnlyStage =
+  const pipeline = getEffectiveFlowPipeline(flow);
+  const buildIdx = pipeline.indexOf("build");
+  const stageIdx = pipeline.indexOf(stage);
+  const isReadOnlyPreBuildStage =
     stage === "plan" ||
-    stage === "self_review" ||
-    customSpec?.allow_code_edits === false;
-  if (isReadOnlyStage && dirtyCount > 0) {
+    (customSpec?.allow_code_edits === false &&
+      (buildIdx < 0 || (stageIdx >= 0 && stageIdx < buildIdx)));
+  if (isReadOnlyPreBuildStage && dirtyCount > 0) {
     return false;
   }
 

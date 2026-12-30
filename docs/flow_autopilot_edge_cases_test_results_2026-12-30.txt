@@ -1,0 +1,75 @@
+================================================================================
+Flow Autopilot Edge Cases (11 Items) & Performance Hardening
+Test & Verification Results
+Date: 2026-12-30
+Plan: docs/flow_autopilot_edge_cases_plan_2026-12-30.md
+================================================================================
+
+1. Automated Verification Gates (ALL PASS)
+--------------------------------------------------------------------------------
+- cargo test --manifest-path src-tauri/Cargo.toml -- flow::
+  Result: PASS (55 passed, 0 failed; total Rust tests: 475)
+  Highlights:
+    * flow::autopilot::tests::complete_without_pr_number_never_fabricates_review_requested_pr
+
+- cargo test --manifest-path src-tauri/Cargo.toml -- herdr::
+  Result: PASS (79 passed, 0 failed)
+
+- npm run check:flow
+  Result: PASS (FE 16 files / 112 tests passed + Rust flow:: 55 passed)
+  Highlights:
+    * src/utils/__tests__/flowAutopilot.test.ts (7 passed)
+    * src/utils/__tests__/flowHumanDecision.test.ts (8 passed)
+    * src/utils/flowArtifactRecovery.test.ts (3 passed)
+
+- npm run check:review
+  Result: PASS (FE 20 files / 117 tests passed + Rust 179 passed)
+
+- npm run check:perf
+  Result: PASS (6 files / 51 tests passed)
+  Verified: 900-line ceiling, Zero-Blur, O(1) store selectors, static perf contracts.
+
+- npm run check:map
+  Result: PASS (578 mapped entries; docs/app_map/flow.md 98 lines / 23.2 KB)
+
+- npm run test
+  Result: PASS (120 files / 685 tests passed)
+
+- npm run build (tsc && vite build)
+  Result: PASS (built in 27.10s)
+
+2. Modified Source File Line Counts (All <= 900 lines)
+--------------------------------------------------------------------------------
+- src-tauri/src/flow/autopilot.rs                      : 256 lines
+- src/types/flow.ts                                    : 306 lines
+- src/utils/flowAutopilot.ts                           : 572 lines
+- src/utils/flowAutopilotExecutor.ts                   : 775 lines
+- src/utils/flowHumanDecision.ts                       : 244 lines
+- src/utils/flowArtifactRecovery.ts                    : 192 lines
+- src/utils/flowPaneDispatchHelpers.ts                 : 170 lines
+- src/hooks/useFlowAutopilot.ts                        : 897 lines
+- src/hooks/useFlowSync.ts                             : 886 lines
+- src/hooks/useFlowPaneActions.ts                      : 885 lines
+- src/components/flow/FlowPromoteModal.tsx             : 304 lines
+- src/components/flow/FlowPlanGoalCard.tsx             : 347 lines
+- src/components/flow/FlowLeftPaneShell.tsx            : 899 lines
+
+3. Post-Implementation Performance & Regression Audit
+--------------------------------------------------------------------------------
+- Zero-Cost Idle Fast-Path (`isFlowAutopilotWatchable`):
+  * `useFlowAutopilot` now exits immediately before scanning `allSessions` or
+    `worktreesByProject` whenever zero flows are `running` or
+    `(paused && auto_resumable)`. Completed and manually paused Autopilot flows
+    incur 0ms overhead on 30Hz `state.terminals` updates and release their
+    runtime map entries/timers immediately.
+- Bounded Memory & Concurrency:
+  * `manualResumeSeqByWt` and `lastConsumedResumeSeqByWt` are both bounded by
+    `MAX_TRACKED_BUCKETS (400)` via `setLruEntry`.
+  * `dispatchAutopilotStagePrompt` and `FlowPromoteModal` wrap prompt dispatch
+    in `withFlowPaneDispatchGuard`, preventing `useFlowSync` race checks.
+  * `rt.activeDispatch` is cleared immediately on stage change so 8s dispatch
+    barriers and 18s watchdogs never leak across stages.
+- UI & File Discipline:
+  * Zero-Blur preserved; no new timers or React re-renders introduced.
+  * Every modified source file stays within the 900-line hard limit.
+================================================================================

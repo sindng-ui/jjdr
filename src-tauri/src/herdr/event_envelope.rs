@@ -5,6 +5,16 @@ use serde_json::{Map, Value};
 
 use super::types::{Status, Terminal};
 
+/// Extracts the event kind from an unwrapped `herdr-core` event object,
+/// prioritizing `hc`'s canonical `type` field over legacy `event` / `kind`.
+pub fn extract_event_kind(val: &Value) -> &str {
+    val.get("type")
+        .or_else(|| val.get("event"))
+        .or_else(|| val.get("kind"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+}
+
 /// Extracts the terminal address from an unwrapped `herdr-core` event object.
 pub fn extract_event_address(val: &Value) -> Option<String> {
     val.get("address")
@@ -20,7 +30,7 @@ pub fn extract_event_address(val: &Value) -> Option<String> {
 pub fn parse_terminal_lifecycle_state(kind: &str, raw: &Value) -> Option<&'static str> {
     match kind {
         "finished" => Some("finished"),
-        "restarted" => Some("live"),
+        "created" | "restarted" => Some("live"),
         "status" | "turn" | "title" | "labels" | "size" | "foreground" | "keep" | "lost" => None,
         _ => match raw.get("state").and_then(|v| v.as_str()) {
             Some("live") => Some("live"),
@@ -30,17 +40,36 @@ pub fn parse_terminal_lifecycle_state(kind: &str, raw: &Value) -> Option<&'stati
     }
 }
 
+fn normalize_created_terminal_state(kind: &str, term: &mut Terminal) {
+    if kind == "created" && !matches!(term.state.as_str(), "live" | "finished") {
+        term.state = "live".to_string();
+    }
+}
+
 /// Extracts a full `Terminal` object from either legacy `{"terminal": {...}}` payloads
 /// or `hc 0.1.17` `created` events where `params.data` itself is the `Terminal` JSON.
 pub fn extract_created_or_full_terminal(kind: &str, raw: &Value) -> Option<Terminal> {
     if let Some(term_val) = raw.get("terminal").filter(|v| v.is_object()) {
-        if let Ok(term) = serde_json::from_value::<Terminal>(term_val.clone()) {
+        if let Ok(mut term) = serde_json::from_value::<Terminal>(term_val.clone()) {
+            normalize_created_terminal_state(kind, &mut term);
             return Some(term);
         }
     }
-    if kind == "created" && raw.get("address").and_then(|v| v.as_str()).is_some() {
-        if let Ok(term) = serde_json::from_value::<Terminal>(raw.clone()) {
-            return Some(term);
+    if kind == "created" {
+        if raw.get("address").and_then(|v| v.as_str()).is_some() {
+            if let Ok(mut term) = serde_json::from_value::<Terminal>(raw.clone()) {
+                normalize_created_terminal_state(kind, &mut term);
+                return Some(term);
+            }
+        } else if let Some(addr) = raw.get("terminal").and_then(|v| v.as_str()) {
+            if let Some(obj) = raw.as_object() {
+                let mut patched = obj.clone();
+                patched.insert("address".to_string(), Value::String(addr.to_string()));
+                if let Ok(mut term) = serde_json::from_value::<Terminal>(Value::Object(patched)) {
+                    normalize_created_terminal_state(kind, &mut term);
+                    return Some(term);
+                }
+            }
         }
     }
     None
@@ -105,9 +134,15 @@ pub fn unwrap_herdr_event(raw: &Value) -> Value {
         .get("terminal")
         .and_then(|v| v.as_str())
         .map(String::from);
+    let has_outer_event_type = merged.contains_key("type")
+        || merged.contains_key("event")
+        || merged.contains_key("kind");
 
     for (k, v) in data_obj {
-        if matches!(k.as_str(), "seq" | "type" | "event" | "kind") && merged.contains_key(k) {
+        if k == "seq" && merged.contains_key("seq") {
+            continue;
+        }
+        if matches!(k.as_str(), "type" | "event" | "kind") && has_outer_event_type {
             continue;
         }
         if k == "terminal" && v.is_object() {
@@ -178,7 +213,7 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        extract_created_or_full_terminal, extract_event_address,
+        extract_created_or_full_terminal, extract_event_address, extract_event_kind,
         is_braille_spinner_only_title_change, is_same_status, parse_terminal_lifecycle_state,
         should_suppress_incremental_noop, strip_leading_braille_spinner, unwrap_herdr_event,
     };
@@ -393,5 +428,72 @@ mod tests {
         assert_eq!(term.address, "t1");
         assert_eq!(term.state, "live");
         assert_eq!(term.labels.get("jjdr.agent").map(String::as_str), Some("agy"));
+    }
+
+    #[test]
+    fn outer_params_type_is_never_hijacked_by_data_kind_or_event() {
+        let ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 44,
+                "terminal": "t7",
+                "type": "status",
+                "data": {
+                    "kind": "permission",
+                    "event": "custom_inner",
+                    "state": "blocked",
+                    "status": { "app": "codex", "state": "blocked", "kind": "permission" }
+                }
+            }
+        }));
+        assert_eq!(extract_event_kind(&ev), "status");
+        assert_eq!(ev.get("kind"), None);
+        assert_eq!(ev.get("event"), None);
+        assert_eq!(parse_terminal_lifecycle_state("status", &ev), None);
+        assert_eq!(parse_terminal_lifecycle_state("created", &json!({})), Some("live"));
+    }
+
+    #[test]
+    fn created_event_normalizes_missing_state_and_string_terminal_address() {
+        let missing_state_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 45,
+                "terminal": "t9",
+                "type": "created",
+                "data": {
+                    "argv": ["codex", "--no-daemon"],
+                    "cwd": "K:/repo-wt-9",
+                    "labels": { "jjdr.agent": "codex" }
+                }
+            }
+        }));
+        let term = extract_created_or_full_terminal("created", &missing_state_ev)
+            .expect("should recover address from outer terminal string and default state to live");
+        assert_eq!(term.address, "t9");
+        assert_eq!(term.state, "live");
+
+        let bad_state_ev = unwrap_herdr_event(&json!({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "seq": 46,
+                "terminal": "t10",
+                "type": "created",
+                "data": {
+                    "terminal": {
+                        "address": "t10",
+                        "state": "idle",
+                        "cwd": "K:/repo-wt-10"
+                    }
+                }
+            }
+        }));
+        let term2 = extract_created_or_full_terminal("created", &bad_state_ev)
+            .expect("should normalize non-lifecycle state on created terminal");
+        assert_eq!(term2.address, "t10");
+        assert_eq!(term2.state, "live");
     }
 }

@@ -1,11 +1,23 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../store/useAppStore";
 import { useUiStore } from "../store/useUiStore";
 import { computeDashboard } from "../workers/dashboardLogic";
+
+const mockLaunchSession = vi.fn<(...args: unknown[]) => Promise<string>>();
+
+vi.mock("../services/tauriBridge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/tauriBridge")>();
+  return {
+    ...actual,
+    launchSession: (...args: unknown[]) => mockLaunchSession(...args),
+  };
+});
+
 import {
   buildActionableCardList,
   commitKeyboardCardGrab,
   jumpToNextActionable,
+  openOrLaunchCard,
 } from "./shortcutActions";
 import type { ProjectConfig, TerminalInfo, WorktreeInfo } from "../types/domain";
 
@@ -86,6 +98,7 @@ const WORKTREES: WorktreeInfo[] = [
 
 describe("shortcutActions", () => {
   beforeEach(() => {
+    mockLaunchSession.mockReset();
     useUiStore.setState({
       viewMode: "queue",
       selectedProjectId: null,
@@ -174,5 +187,80 @@ describe("shortcutActions", () => {
       "k:/repo/app-wt-a",
       "k:/repo/app",
     ]);
+  });
+
+  it("attaches to existing raw live terminal instead of spawning duplicate AI when DOM card.addr is stale, and prefers lastAgentByWorktree when empty", async () => {
+    const geminiProj: ProjectConfig = { ...PROJ, default_agent: "gemini" };
+    const codexLive = mkTerm({
+      address: "t-codex-live",
+      argv: ["codex", "--no-daemon", "--no-alt-screen"],
+      cwd: "K:/repo/app-wt-a",
+      labels: {
+        "jjdr.project": "p1",
+        "jjdr.worktree": "k:/repo/app-wt-a",
+        "jjdr.agent": "codex",
+      },
+      state: "live",
+    });
+
+    useAppStore.setState({
+      projects: [geminiProj],
+      terminals: { [codexLive.address]: codexLive },
+      lastAgentByWorktree: {
+        "k:/repo/app-wt-a": ["codex", "--no-daemon", "--no-alt-screen"],
+      },
+      computed: computeDashboard({
+        terminals: [],
+        previews: {},
+        projects: [geminiProj],
+        worktreesByProject: { p1: WORKTREES },
+        ackTurns: {},
+        queuedPrompts: {},
+        stuckMinutesThreshold: 5,
+        searchQuery: "",
+        activeGroup: "All",
+        nowMs: 2_000_000,
+      }),
+    });
+
+    // 1) Stale DOM card has addr=null even though raw terminals has live codex -> MUST attach, 0 launches
+    await openOrLaunchCard(
+      {
+        key: "wt::p1::k:/repo/app-wt-a",
+        el: {} as HTMLElement,
+        addr: null,
+        projectId: "p1",
+        worktreePath: "K:/repo/app-wt-a",
+        branch: "feat/a",
+        unreorderable: false,
+      },
+      null,
+      { openFlowIfPresent: false }
+    );
+    expect(mockLaunchSession).not.toHaveBeenCalled();
+    expect(useUiStore.getState().attachedAddress).toBe("t-codex-live");
+
+    // 2) Truly empty worktree launches lastAgentByWorktree (codex), never project default (gemini)
+    useAppStore.setState({ terminals: {} });
+    mockLaunchSession.mockResolvedValueOnce("t-codex-restarted");
+    await openOrLaunchCard(
+      {
+        key: "wt::p1::k:/repo/app-wt-a",
+        el: {} as HTMLElement,
+        addr: null,
+        projectId: "p1",
+        worktreePath: "K:/repo/app-wt-a",
+        branch: "feat/a",
+        unreorderable: false,
+      },
+      null,
+      { openFlowIfPresent: false }
+    );
+    expect(mockLaunchSession).toHaveBeenCalledTimes(1);
+    expect(mockLaunchSession.mock.calls[0][0]).toMatchObject({
+      cwd: "K:/repo/app-wt-a",
+      argv: ["codex", "--no-daemon", "--no-alt-screen"],
+    });
+    expect(useUiStore.getState().attachedAddress).toBe("t-codex-restarted");
   });
 });

@@ -51,6 +51,7 @@ import { DetachedWorktreeBanner } from "./DetachedWorktreeBanner";
 import { FlowGlanceStrip } from "../flow/FlowGlanceStrip";
 import { isAutoReviewWorktreePath } from "../../utils/radarAutoReview";
 import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
+import { findLiveTerminalForWorktree, resolveWorktreeLaunchArgv, resolveWorktreeLaunchLabel } from "../../utils/worktreeLaunchGuard";
 
 import type { EnrichedSession, ProjectConfig, WorktreeInfo } from "../../types/domain";
 
@@ -128,6 +129,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
 
   const activeNormPath = resolvedWorktree?.normPath ?? null;
   const cardMeta = useActiveAppStore(isActive, (s) => (activeNormPath ? s.worktreeMeta[activeNormPath] : undefined));
+  const lastWorktreeAgent = useActiveAppStore(isActive, (s) => (activeNormPath ? s.lastAgentByWorktree[activeNormPath] : undefined));
   const autoReviewJob = useActiveAppStore(isActive, (s) => (activeNormPath ? s.autoReviewJobsByWorktree[activeNormPath] ?? null : null));
   const isAutoReviewWt = Boolean(autoReviewJob) || (activeNormPath ? isAutoReviewWorktreePath(activeNormPath) : false);
   const authoredReview = useActiveAppStore(isActive, (s) => {
@@ -315,24 +317,25 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
     ? { label: "작업 중", bg: "var(--run-soft)", border: "var(--run-border)", fg: "var(--run-fg)", pulse: true }
     : { label: "대기 (Standby)", bg: "var(--pill-bg)", border: "var(--pill-border)", fg: "var(--text-muted)", pulse: false };
 
+  const launchAgentLabel = resolveWorktreeLaunchLabel({
+    worktreePath: worktree.path,
+    projectDefaultAgent: project.default_agent,
+    lastAgentByWorktree: lastWorktreeAgent ? { [normPath]: lastWorktreeAgent } : undefined,
+  });
+
   const handleLaunchDefaultAi = async (withSplitShell: boolean) => {
     if (busyAction) return;
     setBusyAction(true);
     try {
+      const app = useAppStore.getState();
       let primaryAddr: string | null =
-        primary && isLive ? primary.address : null;
+        (primary && isLive ? primary.address : null) ??
+        findLiveTerminalForWorktree(app.terminals, worktree.path, { projectId: project.id, preferredAddress: primary?.address ?? rememberedSessionAddr })?.address ??
+        null;
 
       if (!primaryAddr) {
-        const defaultCmd = project.default_agent || "agy";
-        const argv = defaultCmd.split(/\s+/).filter(Boolean);
-        primaryAddr = await launchSession({
-          project_id: project.id,
-          cwd: worktree.path,
-          branch: worktree.branch,
-          argv,
-          name: `${project.name}-${display.sessionNameBranch}`,
-          autonomous: true,
-        });
+        const argv = resolveWorktreeLaunchArgv({ worktreePath: worktree.path, projectDefaultAgent: project.default_agent, lastAgentByWorktree: app.lastAgentByWorktree });
+        primaryAddr = await launchSession({ project_id: project.id, cwd: worktree.path, branch: worktree.branch, argv, name: `${project.name}-${display.sessionNameBranch}`, autonomous: true });
         useAppStore.getState().recordLastAgent(normPath, argv);
       }
 
@@ -600,7 +603,7 @@ export const RadarGlanceStage = React.memo(function RadarGlanceStage({
                 className="jjdr-primary-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold cursor-pointer shadow-sm disabled:opacity-50"
               >
                 <Play className="w-4 h-4" />
-                <span>{project.default_agent || "agy"} 시작</span>
+                <span>{launchAgentLabel} 시작</span>
                 <kbd className="text-[11px] font-mono-code opacity-80">
                   Enter
                 </kbd>

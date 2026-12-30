@@ -27,9 +27,13 @@ import { extractPrUrlFromPreviewLines } from "./flowViewState";
 import {
   dispatchFlowPromptToSession,
   findLiveAiSessionForWorktree,
+  isFlowPaneDispatchActive,
+  withFlowPaneDispatchGuard,
 } from "./flowWorkspace";
+import { selectWorktreeAiLivenessMask } from "./flowLiveness";
 import { normalizePath } from "../workers/dashboardLogic";
 import {
+  normalizeGithubHandle,
   readFavoriteReviewers,
   recordRecentReviewers,
   REVIEW_MODEL_TIER_META,
@@ -40,6 +44,7 @@ import {
 } from "./flowHumanDecision";
 import {
   AUTOPILOT_DISPATCH_BARRIER_MS,
+  AUTOPILOT_NO_RESPONSE_TIMEOUT_MS,
   isFlowAutopilotRunning,
   markFlowAutopilotDispatchBarrier,
   resolveAutopilotStageStep,
@@ -230,7 +235,7 @@ export async function executeAutopilotFavoriteReviewRequest(opts: {
         `PR #${prNumber}이 Draft 상태여서 자동 리뷰를 요청할 수 없습니다.`,
         false
       );
-      return "done";
+      return "retryable_error";
     }
 
     const appState = useAppStore.getState();
@@ -254,7 +259,7 @@ export async function executeAutopilotFavoriteReviewRequest(opts: {
         "이 레포에 지정 가능한 즐겨찾기 리뷰어가 없어 수동 지정이 필요합니다.",
         false
       );
-      return "done";
+      return "retryable_error";
     }
 
     const firstRes = await submitTeamReviewRequest({
@@ -272,12 +277,17 @@ export async function executeAutopilotFavoriteReviewRequest(opts: {
     });
 
     const sentIds = [...firstRes.reviewers_sent];
+    const sentNorm = new Set(
+      sentIds.map((id) => normalizeGithubHandle(id) || id.toLowerCase())
+    );
     const sentTiers: Record<string, ReviewModelTier> = {};
     for (const id of firstRes.reviewers_sent) {
-      sentTiers[id] = picked.reviewerTiers[id] ?? "medium";
+      const normId = normalizeGithubHandle(id) || id;
+      sentTiers[id] = picked.reviewerTiers[normId] ?? picked.reviewerTiers[id] ?? "medium";
     }
     const skippedIds = [...(firstRes.skipped_reviewers ?? [])];
     const failedIds = [...(firstRes.failed_reviewers ?? [])];
+    let unresolvedFailed: string[] = [...failedIds];
 
     // 1-shot backup replenishment if any slot failed (e.g. HTTP 422 non-collaborator)
     if (failedIds.length > 0 && picked.backupHandles.length > 0 && !isDisposed()) {
@@ -285,8 +295,10 @@ export async function executeAutopilotFavoriteReviewRequest(opts: {
       const backupTiers: Record<string, ReviewModelTier> = {};
       for (let i = 0; i < failedIds.length && i < picked.backupHandles.length; i += 1) {
         const failedHandle = failedIds[i];
+        const normFailed = normalizeGithubHandle(failedHandle) || failedHandle;
         const backupHandle = picked.backupHandles[i];
-        const slotTier = picked.reviewerTiers[failedHandle] ?? "medium";
+        const slotTier =
+          picked.reviewerTiers[normFailed] ?? picked.reviewerTiers[failedHandle] ?? "medium";
         backupIds.push(backupHandle);
         backupTiers[backupHandle] = slotTier;
       }
@@ -305,12 +317,33 @@ export async function executeAutopilotFavoriteReviewRequest(opts: {
           reviewer_tiers: backupTiers,
         }).catch(() => null);
         if (backupRes) {
+          const backupSentNorm = new Set<string>();
           for (const id of backupRes.reviewers_sent) {
-            if (!sentIds.includes(id)) {
+            const normKey = normalizeGithubHandle(id) || id.toLowerCase();
+            backupSentNorm.add(normKey);
+            if (!sentNorm.has(normKey)) {
+              sentNorm.add(normKey);
               sentIds.push(id);
-              sentTiers[id] = backupTiers[id] ?? "medium";
+              const normId = normalizeGithubHandle(id) || id;
+              sentTiers[id] = backupTiers[normId] ?? backupTiers[id] ?? "medium";
             }
           }
+          const unreplacedInitial = failedIds.slice(backupIds.length);
+          const backupFailed =
+            backupRes.failed_reviewers && backupRes.failed_reviewers.length > 0
+              ? backupRes.failed_reviewers
+              : backupIds.filter(
+                  (id) => !backupSentNorm.has(normalizeGithubHandle(id) || id.toLowerCase())
+                );
+          const deduped: string[] = [];
+          const seenFailed = new Set<string>();
+          for (const raw of [...unreplacedInitial, ...backupFailed]) {
+            const key = normalizeGithubHandle(raw) || raw.toLowerCase();
+            if (seenFailed.has(key)) continue;
+            seenFailed.add(key);
+            deduped.push(raw);
+          }
+          unresolvedFailed = deduped;
         }
       }
     }
@@ -363,7 +396,11 @@ export async function executeAutopilotFavoriteReviewRequest(opts: {
       });
       if (!isDisposed()) {
         useFlowStore.getState().upsertFlow(wtPath, completed);
-        const noteSuffix = picked.shortageNote ? ` · ${picked.shortageNote}` : "";
+        const failedSuffix =
+          unresolvedFailed.length > 0
+            ? ` · 지정 실패: ${unresolvedFailed.map((r) => `@${r}`).join(", ")}`
+            : "";
+        const noteSuffix = `${picked.shortageNote ? ` · ${picked.shortageNote}` : ""}${failedSuffix}`;
         useUiStore
           .getState()
           .showToast(
@@ -479,23 +516,30 @@ export async function dispatchAutopilotStagePrompt(opts: {
     useFlowStore.getState().setViewingFlowStage(step.targetStage);
   }
 
-  await dispatchFlowPromptToSession({
-    projectId,
-    worktreePath: wtPath,
-    branch,
-    currentAddress: liveAddr,
-    promptInstruction: prepared.prompt_instruction,
-    sessionMode: "same_session",
-    stealFocus: false,
-  });
+  const dispatchedAddr =
+    (await withFlowPaneDispatchGuard(() =>
+      dispatchFlowPromptToSession({
+        projectId,
+        worktreePath: wtPath,
+        branch,
+        currentAddress: liveAddr,
+        promptInstruction: prepared.prompt_instruction,
+        sessionMode: "same_session",
+        stealFocus: false,
+      })
+    )) ?? liveAddr;
   if (isDisposed()) return null;
 
   useUiStore
     .getState()
     .showToast(`⚡ 자동 진행 (${branch}): '${step.targetLabel}' 단계 시작`, "info", 2600);
 
-  return { liveAddr, prevTurn, state: prepared.state };
+  return { liveAddr: dispatchedAddr, prevTurn, state: prepared.state };
 }
+
+export type SelfReviewDocNudgeOutcome =
+  | { status: "nudged"; liveAddr: string; prevTurn: number; state: FlowState }
+  | { status: "paused" | "noop" };
 
 export async function runAutopilotSelfReviewDocNudge(opts: {
   normWt: string;
@@ -506,11 +550,11 @@ export async function runAutopilotSelfReviewDocNudge(opts: {
   alreadyNudged: boolean;
   isDisposed: () => boolean;
   onPause: AutopilotPauseCallback;
-}): Promise<"nudged" | "paused" | "noop"> {
+}): Promise<SelfReviewDocNudgeOutcome> {
   const { normWt, wtPath, projectId, branch, flow, alreadyNudged, isDisposed, onPause } =
     opts;
   const decision = await checkFlowHumanDecisionForWorktree(wtPath, flow, false);
-  if (isDisposed()) return "noop";
+  if (isDisposed()) return { status: "noop" };
   if (decision.kind !== "none" && decision.reason) {
     await onPause(
       normWt,
@@ -519,7 +563,7 @@ export async function runAutopilotSelfReviewDocNudge(opts: {
       decision.detail ?? "자체 리뷰 수정 중 확인이 필요합니다.",
       decision.autoResumable
     );
-    return "paused";
+    return { status: "paused" };
   }
   if (alreadyNudged) {
     await onPause(
@@ -529,29 +573,34 @@ export async function runAutopilotSelfReviewDocNudge(opts: {
       "자체 리뷰 수정 후 02-self-review.md가 갱신되지 않아 정지했습니다.",
       false
     );
-    return "paused";
+    return { status: "paused" };
   }
   const liveAddr = findLiveAiSessionForWorktree(wtPath);
-  if (!liveAddr) return "noop";
+  if (!liveAddr) return { status: "noop" };
   const prepared = await flowPrepareStagePrompt({
     project_id: projectId,
     worktree_path: wtPath,
     kind: "sync_stage_doc",
     session_mode: "same_session",
   });
-  if (isDisposed()) return "noop";
+  if (isDisposed()) return { status: "noop" };
+  const prevTurn = useAppStore.getState().terminals[liveAddr]?.turn ?? 0;
   markFlowAutopilotDispatchBarrier(normWt, AUTOPILOT_DISPATCH_BARRIER_MS);
   useFlowStore.getState().upsertFlow(wtPath, prepared.state);
-  await dispatchFlowPromptToSession({
-    projectId,
-    worktreePath: wtPath,
-    branch,
-    currentAddress: liveAddr,
-    promptInstruction: prepared.prompt_instruction,
-    sessionMode: "same_session",
-    stealFocus: false,
-  });
-  return "nudged";
+  const dispatchedAddr =
+    (await withFlowPaneDispatchGuard(() =>
+      dispatchFlowPromptToSession({
+        projectId,
+        worktreePath: wtPath,
+        branch,
+        currentAddress: liveAddr,
+        promptInstruction: prepared.prompt_instruction,
+        sessionMode: "same_session",
+        stealFocus: false,
+      })
+    )) ?? liveAddr;
+  if (isDisposed()) return { status: "noop" };
+  return { status: "nudged", liveAddr: dispatchedAddr, prevTurn, state: prepared.state };
 }
 
 export interface ActiveDispatchTracker {
@@ -578,6 +627,110 @@ export interface WorktreeAutopilotRuntime {
   selfReviewNudgeTimer: ReturnType<typeof setTimeout> | null;
   selfReviewNudgedKey: string | null;
   reviewRequestAttemptKey: string | null;
+  lastResumeSeq: number;
+  manualResumeBypassKey: string | null;
+}
+
+export function buildAutopilotResumeSnapshotKey(
+  flow: FlowState,
+  terminalTurn: number
+): string {
+  const rev = flow.stages?.[flow.current_stage]?.doc_revision ?? 0;
+  return `${flow.id}::${flow.current_stage}::${rev}::${terminalTurn}`;
+}
+
+export function isAutopilotFlowStillEligibleForStage(
+  normWt: string,
+  expectedStage: FlowStageId,
+  expectedStatus: string | undefined
+): boolean {
+  if (isFlowPaneDispatchActive()) return false;
+  const flowStore = useFlowStore.getState();
+  const latestFlow = flowStore.flowsByWorktree[normWt];
+  if (!latestFlow || !isFlowAutopilotRunning(latestFlow)) return false;
+  if (latestFlow.current_stage !== expectedStage) return false;
+  if (latestFlow.stages?.[expectedStage]?.status !== expectedStatus) return false;
+  const latestWs = flowStore.activeFlowWorkspace;
+  if (latestWs?.editingDoc && normalizePath(latestWs.worktreePath) === normWt) {
+    return false;
+  }
+  return (
+    selectWorktreeAiLivenessMask(useAppStore.getState().terminals, null, normWt) !== 2
+  );
+}
+
+export function createAutopilotActiveDispatchTracker(opts: {
+  normWt: string;
+  wtPath: string;
+  rt: WorktreeAutopilotRuntime;
+  stageLabel: string;
+  snapshot: DispatchedStageSnapshot;
+  isDisposed: () => boolean;
+  onClearActiveDispatch: (normWt: string, rt: WorktreeAutopilotRuntime) => void;
+  onPause: AutopilotPauseCallback;
+}): ActiveDispatchTracker {
+  const { normWt, wtPath, rt, stageLabel, snapshot, isDisposed, onClearActiveDispatch, onPause } = opts;
+  const { liveAddr, prevTurn, state: nextState } = snapshot;
+  const targetRec = nextState.stages?.[nextState.current_stage];
+  if (rt.activeDispatch?.watchdogTimer) {
+    clearTimeout(rt.activeDispatch.watchdogTimer);
+  }
+  const tracker: ActiveDispatchTracker = {
+    flowId: nextState.id,
+    stage: nextState.current_stage,
+    docRev: targetRec?.doc_revision ?? 0,
+    docUpdatedMs: targetRec?.doc_updated_ms ?? 0,
+    prNumber: nextState.pr_number ?? null,
+    prevTurn,
+    sawRunning: false,
+    watchdogTimer: setTimeout(() => {
+      if (isDisposed() || rt.activeDispatch !== tracker) return;
+      tracker.watchdogTimer = null;
+      const flowNow = useFlowStore.getState().flowsByWorktree[normWt];
+      if (!flowNow || !isFlowAutopilotRunning(flowNow)) {
+        onClearActiveDispatch(normWt, rt);
+        return;
+      }
+      const appNow = useAppStore.getState();
+      const isRunningNow = selectWorktreeAiLivenessMask(appNow.terminals, null, normWt) === 2;
+      const termNow = appNow.terminals[liveAddr];
+      const curRec = flowNow.stages?.[tracker.stage];
+      const progressed =
+        tracker.sawRunning ||
+        isRunningNow ||
+        (termNow?.turn ?? 0) > tracker.prevTurn ||
+        flowNow.current_stage !== tracker.stage ||
+        (curRec?.doc_updated_ms ?? 0) > tracker.docUpdatedMs ||
+        (curRec?.doc_revision ?? 0) > tracker.docRev ||
+        (flowNow.pr_number ?? null) !== tracker.prNumber;
+      if (progressed) {
+        tracker.sawRunning = true;
+        return;
+      }
+      void (async () => {
+        const decision = await checkFlowHumanDecisionForWorktree(wtPath, flowNow, false);
+        if (decision.kind !== "none" && decision.reason) {
+          await onPause(
+            normWt,
+            wtPath,
+            decision.reason,
+            decision.detail ?? "AI가 확인을 기다리고 있습니다.",
+            decision.autoResumable
+          );
+        } else {
+          await onPause(
+            normWt,
+            wtPath,
+            "dispatch_no_response",
+            `'${stageLabel}' 지시 전송 후 AI 응답이 시작되지 않아 정지했습니다.`,
+            true
+          );
+        }
+      })();
+    }, AUTOPILOT_NO_RESPONSE_TIMEOUT_MS),
+  };
+  rt.activeDispatch = tracker;
+  return tracker;
 }
 
 export function createWorktreeAutopilotRuntime(): WorktreeAutopilotRuntime {
@@ -594,6 +747,8 @@ export function createWorktreeAutopilotRuntime(): WorktreeAutopilotRuntime {
     selfReviewNudgeTimer: null,
     selfReviewNudgedKey: null,
     reviewRequestAttemptKey: null,
+    lastResumeSeq: 0,
+    manualResumeBypassKey: null,
   };
 }
 
@@ -641,6 +796,7 @@ export async function resolveVerifiedAutopilotStep(opts: {
   assignmentsCount: number;
   teamEnabled: boolean;
   trackOutgoing: boolean;
+  skipHumanDecisionCheck?: boolean;
   isDisposed: () => boolean;
   onPause: AutopilotPauseCallback;
 }): Promise<
@@ -657,6 +813,7 @@ export async function resolveVerifiedAutopilotStep(opts: {
     assignmentsCount,
     teamEnabled,
     trackOutgoing,
+    skipHumanDecisionCheck,
     isDisposed,
     onPause,
   } = opts;
@@ -665,7 +822,7 @@ export async function resolveVerifiedAutopilotStep(opts: {
   const curStatus = flow.stages?.[curStage]?.status;
   const hasFreshDoc = curDesc.kind === "doc_gate" && curStatus === "awaiting_approval";
 
-  if (curStatus !== "pending") {
+  if (curStatus !== "pending" && !skipHumanDecisionCheck) {
     const decision = await checkFlowHumanDecisionForWorktree(wtPath, flow, hasFreshDoc);
     if (isDisposed()) return null;
     if (decision.kind !== "none" && decision.reason) {

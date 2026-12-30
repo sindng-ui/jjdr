@@ -202,5 +202,28 @@ describe("flowArtifactRecovery (Idea C conservative Auto-Nudge)", () => {
         stage: "build",
       })
     ).toBe(false);
+
+    // Post-build self_review intentionally has uncommitted edits (dirtyCount > 0) -> MUST allow Auto-Nudge
+    expect(
+      shouldAutoNudgeMissingStageDoc({
+        ...baseInput,
+        flow: mkPlanFlow({
+          current_stage: "self_review",
+          stages: {
+            ...flow.stages,
+            plan: { ...flow.stages.plan, status: "done" },
+            build: { ...flow.stages.build, status: "done" },
+            self_review: {
+              status: "active",
+              started_ms: 10_000,
+              doc_file: "02-self-review.md",
+              doc_revision: 0,
+            },
+          },
+        }),
+        stage: "self_review",
+        dirtyCount: 3,
+      })
+    ).toBe(true);
   });
 });

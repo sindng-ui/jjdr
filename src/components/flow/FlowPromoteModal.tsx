@@ -7,7 +7,9 @@ import { FLOW_PRESET_META, FLOW_PRESET_ORDER } from "../../utils/flowMachine";
 import {
   dispatchFlowPromptToSession,
   openFlowWorkspace,
+  withFlowPaneDispatchGuard,
 } from "../../utils/flowWorkspace";
+import { markFlowAutopilotDispatchBarrier } from "../../utils/flowAutopilot";
 import { normalizePath } from "../../workers/dashboardLogic";
 import type { FlowPresetId } from "../../types/flow";
 import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
@@ -64,22 +66,27 @@ export const FlowPromoteModal = React.memo(function FlowPromoteModal() {
     }
     const returnToZenInbox = useUiStore.getState().viewMode === "zen";
     try {
-      const res = await flowInitWorktree({
-        project_id: target.projectId,
-        worktree_path: target.worktreePath,
-        branch: target.branch,
-        goal: trimmed,
-        preset,
-        autopilot,
-      });
-      useFlowStore.getState().upsertFlow(target.worktreePath, res.state);
-      const addr = await dispatchFlowPromptToSession({
-        projectId: target.projectId,
-        worktreePath: target.worktreePath,
-        branch: target.branch,
-        currentAddress: target.address,
-        promptInstruction: res.prompt_instruction,
-        sessionMode: "same_session",
+      const addr = await withFlowPaneDispatchGuard(async () => {
+        const res = await flowInitWorktree({
+          project_id: target.projectId,
+          worktree_path: target.worktreePath,
+          branch: target.branch,
+          goal: trimmed,
+          preset,
+          autopilot,
+        });
+        if (autopilot) {
+          markFlowAutopilotDispatchBarrier(normalizePath(target.worktreePath));
+        }
+        useFlowStore.getState().upsertFlow(target.worktreePath, res.state);
+        return dispatchFlowPromptToSession({
+          projectId: target.projectId,
+          worktreePath: target.worktreePath,
+          branch: target.branch,
+          currentAddress: target.address,
+          promptInstruction: res.prompt_instruction,
+          sessionMode: "same_session",
+        });
       });
       busyRef.current = false;
       setTarget(null);

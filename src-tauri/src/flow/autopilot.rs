@@ -120,7 +120,7 @@ impl FlowState {
         self.autopilot.pause_reason = None;
         self.autopilot.pause_detail = None;
         self.autopilot.auto_resumable = false;
-        if let Some(num) = pr_number.or(self.pr_number) {
+        if let Some(num) = pr_number {
             self.autopilot.review_requested_pr = Some(num);
         }
         self.autopilot.last_transition_ms = Some(ts_ms);
@@ -233,5 +233,24 @@ mod tests {
         assert_eq!(state.autopilot.review_requested_pr, Some(42));
         state.set_autopilot_enabled(true, 1600);
         assert_eq!(state.autopilot.status, FlowAutopilotStatus::Completed);
+    }
+
+    #[test]
+    fn complete_without_pr_number_never_fabricates_review_requested_pr() {
+        let mut state = FlowState::new("p1".into(), "feat/d".into(), "Goal".into(), 1000);
+        state.set_autopilot_enabled(true, 1100);
+        state.pr_number = Some(42);
+        state.current_stage = FlowStageId::Cleanup;
+
+        // Completing without requesting a review passes None -> must NOT copy self.pr_number
+        state.complete_autopilot(None, 1500);
+        assert_eq!(state.autopilot.status, FlowAutopilotStatus::Completed);
+        assert_eq!(state.autopilot.review_requested_pr, None);
+
+        // Moving back to CodeReview and toggling OFF -> ON must run (not falsely stay Completed)
+        state.current_stage = FlowStageId::CodeReview;
+        state.set_autopilot_enabled(false, 1600);
+        state.set_autopilot_enabled(true, 1700);
+        assert_eq!(state.autopilot.status, FlowAutopilotStatus::Running);
     }
 }

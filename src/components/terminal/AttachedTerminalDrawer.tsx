@@ -24,6 +24,11 @@ import {
   MAX_SHELLS_PER_WORKTREE,
 } from "../../utils/worktreeSessions";
 import type { SplitDirection } from "../../utils/terminalSplit";
+import {
+  findLiveTerminalForWorktree,
+  resolveWorktreeLaunchArgv,
+  resolveWorktreeLaunchLabel,
+} from "../../utils/worktreeLaunchGuard";
 import { normalizePath } from "../../workers/dashboardLogic";
 
 import type { PromptPreset } from "../../types/domain";
@@ -386,13 +391,45 @@ export const AttachedTerminalDrawer = React.memo(
       showToast,
     ]);
 
+    const selectedNormWtPath = selectedWorktreeInfo
+      ? normalizePath(selectedWorktreeInfo.worktree.path)
+      : null;
+    const selectedLastAgent = useAppStore((s) =>
+      selectedNormWtPath ? s.lastAgentByWorktree[selectedNormWtPath] : undefined
+    );
+    const emptyDefaultAgentLabel = useMemo(() => {
+      if (!selectedWorktreeInfo) return undefined;
+      return resolveWorktreeLaunchLabel({
+        worktreePath: selectedWorktreeInfo.worktree.path,
+        projectDefaultAgent: selectedWorktreeInfo.project.default_agent,
+        lastAgentByWorktree:
+          selectedNormWtPath && selectedLastAgent
+            ? { [selectedNormWtPath]: selectedLastAgent }
+            : undefined,
+      });
+    }, [selectedWorktreeInfo, selectedNormWtPath, selectedLastAgent]);
+
     const handleLaunchDefaultAi = useCallback(async () => {
       if (!selectedWorktreeInfo || spawningShell) return;
       const { project, worktree, key } = selectedWorktreeInfo;
+      const app = useAppStore.getState();
+      const existingLive = findLiveTerminalForWorktree(app.terminals, worktree.path, {
+        projectId: project.id,
+      });
+      if (existingLive) {
+        setSelectedAddress(existingLive.address);
+        setAttachedAddress(existingLive.address);
+        setFocusedTerminalSlot("primary");
+        rememberCardSession(key, existingLive.address);
+        return;
+      }
       setSpawningShell(true);
       try {
-        const defaultCmd = project.default_agent || "agy";
-        const argv = defaultCmd.split(/\s+/).filter(Boolean);
+        const argv = resolveWorktreeLaunchArgv({
+          worktreePath: worktree.path,
+          projectDefaultAgent: project.default_agent,
+          lastAgentByWorktree: app.lastAgentByWorktree,
+        });
         const newAddr = await launchSession({
           project_id: project.id,
           cwd: worktree.path,
@@ -707,7 +744,7 @@ export const AttachedTerminalDrawer = React.memo(
                     projectName={selectedWorktreeInfo?.project.name}
                     branch={selectedWorktreeInfo?.worktree.branch}
                     cwd={selectedWorktreeInfo?.worktree.path}
-                    defaultAgent={selectedWorktreeInfo?.project.default_agent}
+                    defaultAgent={emptyDefaultAgentLabel}
                     launching={spawningShell}
                     onLaunchDefaultAi={handleLaunchDefaultAiVoid}
                     onLaunchShell={handleAddShellVoid}
