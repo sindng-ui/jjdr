@@ -263,4 +263,42 @@ describe("shortcutActions", () => {
     });
     expect(useUiStore.getState().attachedAddress).toBe("t-codex-restarted");
   });
+
+  it("attaches the live terminal in Radar on Ctrl+N even when only 1 actionable card exists and Glance is open", () => {
+    const tOnly = mkTerm({
+      address: "t-only",
+      cwd: "K:/repo/app-wt-a",
+      status: { state: "done" },
+    });
+    const computed = computeDashboard({
+      terminals: [tOnly],
+      previews: {},
+      projects: [PROJ],
+      worktreesByProject: { p1: WORKTREES },
+      ackTurns: {},
+      queuedPrompts: {},
+      stuckMinutesThreshold: 5,
+      searchQuery: "",
+      activeGroup: "All",
+      nowMs: 2_000_000,
+    });
+    useAppStore.setState({
+      computed,
+      projects: [PROJ],
+      terminals: { [tOnly.address]: tOnly },
+    });
+    useUiStore.setState({
+      viewMode: "radar",
+      selectedCardKey: "wt::p1::k:/repo/app-wt-a",
+      selectedAddress: "t-only",
+      attachedAddress: null,
+      terminalDrawerOpen: false,
+      radarGlancePinned: true,
+    });
+
+    jumpToNextActionable(1);
+    expect(useUiStore.getState().attachedAddress).toBe("t-only");
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+    expect(useUiStore.getState().radarGlancePinned).toBe(false);
+  });
 });

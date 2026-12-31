@@ -265,7 +265,7 @@ describe("worktreeLaunchGuard", () => {
       })
     ).toEqual({ action: "close_drawer" });
 
-    // Explicit finish with no live sibling detaches
+    // Explicit finish with no live sibling detaches outside Radar (legacy queue/zen compatibility)
     expect(
       resolveAttachedDetachOutcome({
         batch: mkBatch({ terminals: [{ ...codex, state: "finished" }] }),
@@ -274,6 +274,65 @@ describe("worktreeLaunchGuard", () => {
         terminals: { "t-codex": { ...codex, state: "finished" } },
         allSessions: [mkSession(codex)],
         removingWorktreePaths: {},
+      })
+    ).toEqual({ action: "detach" });
+
+    // In Radar mode (not docSplit), explicit finish with no sibling retains screen via keep_finished
+    expect(
+      resolveAttachedDetachOutcome({
+        batch: mkBatch({ terminals: [{ ...codex, state: "finished" }] }),
+        curAttached: "t-codex",
+        prevTerminal: codex,
+        terminals: { "t-codex": { ...codex, state: "finished" } },
+        allSessions: [mkSession(codex)],
+        removingWorktreePaths: {},
+        viewMode: "radar",
+        docTerminalSplitMode: false,
+      })
+    ).toEqual({ action: "keep_finished" });
+
+    // In Radar mode, explicit finish STILL switches when a live sibling tab exists
+    expect(
+      resolveAttachedDetachOutcome({
+        batch: mkBatch({ terminals: [{ ...codex, state: "finished" }] }),
+        curAttached: "t-codex",
+        prevTerminal: codex,
+        terminals: {
+          "t-codex": { ...codex, state: "finished" },
+          "t-agy": agySibling,
+        },
+        allSessions: [],
+        removingWorktreePaths: {},
+        viewMode: "radar",
+        docTerminalSplitMode: false,
+      })
+    ).toEqual({ action: "switch", address: "t-agy" });
+
+    // In Radar mode, explicit removal (e.g., auto-review cleanup or 5m GC) detaches for fallback
+    expect(
+      resolveAttachedDetachOutcome({
+        batch: mkBatch({ removed_addresses: ["t-codex"] }),
+        curAttached: "t-codex",
+        prevTerminal: codex,
+        terminals: {},
+        allSessions: [mkSession(codex)],
+        removingWorktreePaths: {},
+        viewMode: "radar",
+        docTerminalSplitMode: false,
+      })
+    ).toEqual({ action: "detach" });
+
+    // Outside Radar (zen/queue/docSplit), explicit finish still detaches cleanly
+    expect(
+      resolveAttachedDetachOutcome({
+        batch: mkBatch({ terminals: [{ ...codex, state: "finished" }] }),
+        curAttached: "t-codex",
+        prevTerminal: codex,
+        terminals: { "t-codex": { ...codex, state: "finished" } },
+        allSessions: [mkSession(codex)],
+        removingWorktreePaths: {},
+        viewMode: "radar",
+        docTerminalSplitMode: true,
       })
     ).toEqual({ action: "detach" });
 

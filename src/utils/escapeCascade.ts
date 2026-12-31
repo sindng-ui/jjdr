@@ -238,7 +238,9 @@ export function handleGlobalEscapeKey(
   }
   if (!inXterm && (ui.terminalDrawerOpen || ui.attachedAddress)) {
     e.preventDefault();
-    ui.closeTerminalDrawer();
+    ui.closeTerminalDrawer({
+      pinRadarGlance: ui.viewMode === "radar" && !ui.docTerminalSplitMode,
+    });
     return true;
   }
   if (!inXterm && ui.searchQuery.trim().length > 0) {

@@ -54,6 +54,7 @@ export function pickBoardFocus(s: UiStoreState): BoardFocusSnapshot {
     selectedAddress: s.selectedAddress,
     attachedAddress: s.attachedAddress,
     terminalDrawerOpen: s.terminalDrawerOpen,
+    radarGlancePinned: s.radarGlancePinned,
   };
 }
 
@@ -91,6 +92,7 @@ export function transitionBoardFocus(
   if (isBoardView(nextViewMode) && !isBoardView(s.viewMode) && s.savedBoardFocus) {
     return {
       ...s.savedBoardFocus,
+      radarGlancePinned: Boolean(s.savedBoardFocus.radarGlancePinned),
       savedBoardFocus: null,
     };
   }
@@ -137,6 +139,23 @@ export function buildSelectCardAndAttachPatch(
         next.terminalDrawerOpen = true;
         changed = true;
       }
+      if (s.radarGlancePinned) {
+        next.radarGlancePinned = false;
+        changed = true;
+      }
+    }
+  } else if (patch.closeDrawer) {
+    if (s.attachedAddress !== null) {
+      next.attachedAddress = null;
+      changed = true;
+    }
+    if (s.terminalDrawerOpen) {
+      next.terminalDrawerOpen = false;
+      changed = true;
+    }
+    if (s.radarGlancePinned) {
+      next.radarGlancePinned = false;
+      changed = true;
     }
   } else if (patch.detachToEmpty) {
     if (s.viewMode === "reviews") {

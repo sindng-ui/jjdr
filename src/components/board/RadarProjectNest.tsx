@@ -27,6 +27,10 @@ import {
   resolveWorktreeLaunchArgv,
 } from "../../utils/worktreeLaunchGuard";
 import {
+  buildRadarSelectionPatch,
+  resolveRadarCardLiveAddress,
+} from "../../utils/radarTerminalPolicy";
+import {
   releaseWorktreeLaunch,
   tryAcquireWorktreeLaunch,
 } from "../../utils/shortcutActions";
@@ -188,17 +192,23 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
       rootRememberedAddr
     );
     const ui = useUiStore.getState();
-    const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
-    const live = Boolean(target && target.terminal.state === "live");
-    ui.selectCardAndAttach({
-      cardKey: rootCardKey,
-      address: target?.address ?? null,
-      attach: drawerOpen && live,
-      detachToEmpty: drawerOpen && !live,
-      remember: drawerOpen && live,
-      focusTerminal: drawerOpen && live,
+    const liveAddr = resolveRadarCardLiveAddress({
+      preferredSession: target,
+      fallbackSession: rootCell.sessions[0] ?? null,
+      terminals: useAppStore.getState().terminals,
+      worktreePath: rootCell.worktree.path,
+      projectId: project.id,
+      preferredAddress: rootRememberedAddr,
     });
-  }, [rootCell, rootCardKey, rootRememberedAddr]);
+    ui.selectCardAndAttach(
+      buildRadarSelectionPatch({
+        cardKey: rootCardKey,
+        liveAddress: liveAddr,
+        preferTerminal: true,
+        focusTerminal: Boolean(liveAddr),
+      })
+    );
+  }, [rootCell, rootCardKey, rootRememberedAddr, project.id]);
 
   const handleDoubleClickRootChip = useCallback(async () => {
     if (!rootCell || !rootCardKey) return;

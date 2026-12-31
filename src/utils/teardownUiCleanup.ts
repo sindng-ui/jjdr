@@ -2,6 +2,7 @@ import { useAppStore } from "../store/useAppStore";
 import { useFlowStore } from "../store/useFlowStore";
 import { useUiStore } from "../store/useUiStore";
 import { normalizePath } from "../workers/dashboardLogic";
+import { findFallbackLiveRadarTarget } from "./radarTerminalPolicy";
 
 export interface RemovedWorktreeTarget {
   projectId: string;
@@ -60,21 +61,6 @@ export function cleanupUiForRemovedWorktrees(
   const attachedMatches =
     Boolean(ui.attachedAddress) && addrSet.has(ui.attachedAddress!);
 
-  const uiPatch: Partial<ReturnType<typeof useUiStore.getState>> = {};
-  if (attachedMatches || (selectedCardMatches && ui.terminalDrawerOpen)) {
-    uiPatch.attachedAddress = null;
-    uiPatch.terminalDrawerOpen = false;
-  }
-  if (ui.selectedAddress && addrSet.has(ui.selectedAddress)) {
-    uiPatch.selectedAddress = null;
-  }
-  if (selectedCardMatches) {
-    uiPatch.selectedCardKey = null;
-  }
-  if (ui.cardGrabState && cardKeys.has(ui.cardGrabState.sourceKey)) {
-    uiPatch.cardGrabState = null;
-  }
-
   // Remove all torn-down Flow worktrees atomically and close Alt+W Flow Workspace if active
   const flowStore = useFlowStore.getState();
   const activeFlowWs = flowStore.activeFlowWorkspace;
@@ -84,6 +70,49 @@ export function cleanupUiForRemovedWorktrees(
   const returnZenAfterTeardown = Boolean(
     activeFlowMatches && activeFlowWs?.returnToZenInbox
   );
+
+  const uiPatch: Partial<ReturnType<typeof useUiStore.getState>> = {};
+  let switchedToFallback = false;
+  if (attachedMatches || (selectedCardMatches && ui.terminalDrawerOpen)) {
+    if (ui.viewMode === "radar" && !ui.docTerminalSplitMode && !activeFlowMatches) {
+      const fallback = findFallbackLiveRadarTarget({
+        matrixLanes: app.computed.matrixLanes,
+        unassignedSessions: app.computed.unassignedSessions,
+        terminals: app.terminals,
+        lastSessionByCardKey: ui.lastSessionByCardKey,
+        excludeNormPaths: normPaths,
+        excludeAddresses: addrSet,
+        preferredProjectId: targets[0]?.projectId ?? null,
+      });
+      if (fallback) {
+        uiPatch.selectedCardKey = fallback.cardKey;
+        uiPatch.selectedAddress = fallback.address;
+        uiPatch.attachedAddress = fallback.address;
+        uiPatch.terminalDrawerOpen = true;
+        uiPatch.radarGlancePinned = false;
+        switchedToFallback = true;
+      } else {
+        uiPatch.attachedAddress = null;
+        uiPatch.terminalDrawerOpen = false;
+        uiPatch.radarGlancePinned = false;
+      }
+    } else {
+      uiPatch.attachedAddress = null;
+      uiPatch.terminalDrawerOpen = false;
+    }
+  }
+  if (!switchedToFallback) {
+    if (ui.selectedAddress && addrSet.has(ui.selectedAddress)) {
+      uiPatch.selectedAddress = null;
+    }
+    if (selectedCardMatches) {
+      uiPatch.selectedCardKey = null;
+    }
+  }
+  if (ui.cardGrabState && cardKeys.has(ui.cardGrabState.sourceKey)) {
+    uiPatch.cardGrabState = null;
+  }
+
   if (normPaths.size > 0) {
     flowStore.removeFlows(Array.from(normPaths));
   }

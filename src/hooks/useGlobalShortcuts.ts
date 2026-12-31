@@ -389,7 +389,9 @@ export function useGlobalShortcuts() {
       if (isDetachCombo && (ui.terminalDrawerOpen || ui.attachedAddress)) {
         e.preventDefault();
         e.stopPropagation();
-        ui.closeTerminalDrawer();
+        ui.closeTerminalDrawer({
+          pinRadarGlance: ui.viewMode === "radar" && !ui.docTerminalSplitMode,
+        });
         (document.activeElement as HTMLElement | null)?.blur();
         return;
       }
@@ -769,7 +771,7 @@ export function useGlobalShortcuts() {
         const dir = dirMap[e.key];
         if (dir) {
           e.preventDefault();
-          moveRadarSpatial(dir, drawerActive);
+          moveRadarSpatial(dir, !ui.radarGlancePinned);
           return;
         }
 

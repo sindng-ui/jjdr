@@ -44,6 +44,7 @@ import {
   normalizePath,
 } from "../workers/dashboardLogic";
 import { resolveAttachedDetachOutcome } from "../utils/worktreeLaunchGuard";
+import { applyAttachedDetachOutcome } from "../utils/radarTerminalPolicy";
 import { hasBlockingModalOpen } from "../utils/modalGuard";
 import { recordWorktreeScanDuration } from "../utils/perfMetrics";
 import {
@@ -163,26 +164,23 @@ export function useHerdrSync() {
       }
 
       // If currently attached terminal explicitly finished or was removed (e.g. `exit` or worktree teardown),
-      // switch gracefully to another live tab in the same worktree unless that worktree is being removed.
-      const curAttached = useUiStore.getState().attachedAddress;
+      // switch gracefully to another live tab, keep finished screen in Radar, or fall back to another live worktree.
+      const uiState = useUiStore.getState();
+      const curAttached = uiState.attachedAddress;
       if (curAttached) {
         const appState = useAppStore.getState();
+        const prevTerm = prevTerminals[curAttached] ?? null;
         const outcome = resolveAttachedDetachOutcome({
           batch,
           curAttached,
-          prevTerminal: prevTerminals[curAttached] ?? null,
+          prevTerminal: prevTerm,
           terminals: appState.terminals,
           allSessions: appState.computed.allSessions,
           removingWorktreePaths: appState.removingWorktreePaths,
+          viewMode: uiState.viewMode,
+          docTerminalSplitMode: uiState.docTerminalSplitMode,
         });
-        if (outcome.action === "close_drawer") {
-          useUiStore.getState().closeTerminalDrawer();
-        } else if (outcome.action === "switch") {
-          useUiStore.getState().setSelectedAddress(outcome.address);
-          useUiStore.getState().setAttachedAddress(outcome.address);
-        } else if (outcome.action === "detach") {
-          useUiStore.getState().setAttachedAddress(null);
-        }
+        applyAttachedDetachOutcome({ outcome, curAttached, prevTerminal: prevTerm });
       }
 
       // Calm notifications: notify once on newly blocked/error terminals

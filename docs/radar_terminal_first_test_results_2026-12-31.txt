@@ -1,0 +1,47 @@
+# Terminal-First Radar 구현 + 최종 점검(Final Check) 수정 테스트 결과 (2026-12-31)
+
+## 1. 최종 점검(Final Check) 4축 감사 발췌 & 수정 완료 항목 (7건)
+
+1. **[Re-render · 상] `useDrawerWorkspaceSlots.ts` 불필요 리렌더 핫스팟 제거**:
+   - `s.terminals[attachedAddress]` 전체 객체 구독을 원시 문자열 `attachedFinishedSig`(live 시 항상 `""`)로 교체해 30ms/280ms `applyBatch` 틱에서 `AttachedTerminalDrawer` 리렌더 0회 보장.
+   - `selectedCardKey` 구독을 `s.attachedAddress && !isAttachedFinished ? null : s.selectedCardKey`로 격리하고, 종료된 독립 Shell용 `finishedFallbackTitle`을 `TerminalDrawerHeader`에 전달.
+2. **[Re-render / Regression · 상] `RadarBoardView.tsx` 상시 스캔 & 닫힘 후 재오픈 레이스 차단**:
+   - 매 `matrixLanes` 틱마다 돌던 eager `initialCard` `useMemo` 및 불필요 `radarGlancePinned` 구독 제거.
+   - `prevIsActiveRef`/`prevSelectedProjectIdRef` 기반 fast-path(`!enteredRadar && !projectChanged && hasSelectedCard` 즉시 리턴) + `allowAutoAttachSelected` 가드로 정상 상태 CPU 0 및 `×` 탭 종료 후 재오픈 레이스 원천 차단.
+3. **[CPU · 중] `radarTerminalPolicy.ts` $O(W \times T) \to O(W + T)$ 단일 패스 인덱싱**:
+   - `indexLiveTerminalsByWorktree` / `pickIndexedLiveTerminal` 신설로 `pickInitialRadarCard`와 `findFallbackLiveRadarTarget`의 중첩 `Object.values(terminals)` 스캔 제거.
+4. **[Regression · 상] `ExternalShellTray.tsx` 80ms 삭제 레이스 `not_found` 차단**:
+   - `(!rawTerm || rawTerm.state === "live")` → `rawTerm?.state === "live"`로 강화해 삭제 직후 클릭 시 유령 attach 차단.
+5. **[Regression · 중] Zen/Reviews 복귀 시 5분 GC 만료 `savedBoardFocus` 자가 치유 & XTerm Radar 폴백**:
+   - `resolveRadarEntrySyncPatch`가 `isDrawerOpen && attachedAddress && isHealthConnected && !(attachedAddress in terminals)`를 감지해 동일 워크트리/타 Live 폴백 또는 Standby Glance(`closeDrawer: true`)로 즉시 치유.
+   - `useXtermSession.ts` `has finished`/`not_found` 예외 시 Radar 모드에서는 `detachToEmptyDrawer()` 대신 `closeTerminalDrawer()`로 정리해 고아 `TerminalEmptyState` 진입 차단.
+6. **[Regression · 중] `shortcutActions.ts` `Ctrl+N` 1건 남음 분기 정합화**:
+   - Radar 모드에서 액션 카드 1건 + Glance 오픈 시 `Ctrl+N`으로 즉시 터미널 부착되도록 분기 통일.
+7. **[Docs · 하] `docs/STATE_AND_PERSISTENCE_SCHEMA.md` 동기화 & 회귀 테스트 보강**:
+   - 세션 수명주기 머신에 Radar `Finished` 화면 유지 + 메모리 전용 `radarGlancePinned` 반영, `radarTerminalPolicy.test.ts`(6 tests) · `shortcutActions.test.ts`(4 tests) 회귀 테스트 추가.
+
+---
+
+## 2. 자동 검증 게이트 재실행 결과 (ALL PASS)
+
+- `npm run test` (Vitest 전체): **PASS — 121 files / 694 passed** (5.85s)
+- `npm run check:perf` (성능 계약 가드레일): **PASS — 6 files / 52 passed** (1.35s)
+  - Zero-Blur, 전 파일 900줄 상한, O(1) 단건 구독 격리, ADE-Zero-Impact 전체 충족
+- `npm run check:map` (APP_MAP 무결성): **PASS — 580 mapped entries**
+- `npm run build` (`tsc && vite build`): **PASS — built in 18.03s**
+- `npm run check:flow` (Flow 회귀 가드레일): **PASS — FE 16 files / 113 passed + Rust `flow::` 55 passed** (7.46s)
+- `npm run check:review` (Review 회귀 가드레일): **PASS — FE 20 files / 117 passed + Rust 179 passed** (5.82s)
+
+## 3. 수정 소스 파일 900줄 상한 최종 확인
+
+- `src/hooks/useXtermSession.ts`: 898 lines (<= 900)
+- `src/hooks/useHerdrSync.ts`: 889 lines (<= 900)
+- `src/components/board/RadarWorktreeRow.tsx`: 888 lines (<= 900)
+- `src/store/useUiStore.ts`: 880 lines (<= 900)
+- `src/utils/shortcutActions.ts`: 856 lines (<= 900)
+- `src/components/terminal/AttachedTerminalDrawer.tsx`: 839 lines (<= 900)
+- `src/utils/radarTerminalPolicy.ts`: 656 lines (<= 900)
+- `src/components/board/RadarBoardView.tsx`: 417 lines (<= 900)
+- `src/components/board/ExternalShellTray.tsx`: 296 lines (<= 900)
+- `src/hooks/useDrawerWorkspaceSlots.ts`: 288 lines (<= 900)
+- `src/components/terminal/FinishedSessionBanner.tsx`: 116 lines (<= 900)

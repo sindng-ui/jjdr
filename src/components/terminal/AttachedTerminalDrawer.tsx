@@ -14,6 +14,7 @@ import { TerminalSessionTabs } from "./TerminalSessionTabs";
 import { TerminalDrawerHeader } from "./TerminalDrawerHeader";
 import { TerminalPresetBar } from "./TerminalPresetBar";
 import { TerminalEmptyState } from "./TerminalEmptyState";
+import { FinishedSessionBanner } from "./FinishedSessionBanner";
 import { SplitShellPane } from "./SplitShellPane";
 import { useXtermSession } from "../../hooks/useXtermSession";
 import { useDrawerWorkspaceSlots } from "../../hooks/useDrawerWorkspaceSlots";
@@ -68,6 +69,9 @@ export const AttachedTerminalDrawer = React.memo(
     const promptPresets = useAppStore((s) => s.settings.prompt_presets) ?? EMPTY_PRESETS;
     const {
       attachedAddress,
+      isAttachedFinished,
+      attachedExitCode,
+      finishedFallbackTitle,
       workspaceSlots,
       session,
       primaryStreamAddr,
@@ -213,6 +217,8 @@ export const AttachedTerminalDrawer = React.memo(
               setAttachedAddress(next.address);
               setFocusedTerminalSlot("primary");
               rememberCardSession(cardKeyForSession(next), next.address);
+            } else if (isRadarMode) {
+              closeTerminalDrawer();
             } else {
               detachToEmptyDrawer();
             }
@@ -224,10 +230,12 @@ export const AttachedTerminalDrawer = React.memo(
       [
         workspaceSlots,
         primaryStreamAddr,
+        isRadarMode,
         clearTabSplit,
         setSelectedAddress,
         setAttachedAddress,
         setFocusedTerminalSlot,
+        closeTerminalDrawer,
         detachToEmptyDrawer,
         rememberCardSession,
         showToast,
@@ -591,6 +599,10 @@ export const AttachedTerminalDrawer = React.memo(
       if (primaryStreamAddr) clearTabSplit(primaryStreamAddr);
     }, [clearTabSplit, primaryStreamAddr]);
 
+    const handleCloseToGlance = useCallback(() => {
+      closeTerminalDrawer({ pinRadarGlance: isRadarMode });
+    }, [closeTerminalDrawer, isRadarMode]);
+
     if (!hiddenGrace && !terminalDrawerOpen && !attachedAddress && !docTerminalSplitMode) {
       return null;
     }
@@ -647,21 +659,28 @@ export const AttachedTerminalDrawer = React.memo(
             flowProjectId={activeProjectId}
             flowProjectName={activeProjectName}
             flowWorktreePath={activeWtPath}
-            fallbackTitle={selectedWorktreeInfo?.project.name}
+            fallbackTitle={selectedWorktreeInfo?.project.name ?? finishedFallbackTitle}
             fallbackBranch={selectedWorktreeInfo?.worktree.branch}
             statusText={statusText}
             rendererMode={rendererMode}
             isRadarMode={isRadarMode}
+            isFinished={isAttachedFinished}
             isStage1Truncated={isStage1Truncated}
             onPrBadgeClick={handlePrBadgeClick}
-            onLoadFullHistory={primaryStreamAddr ? loadFullHistory : undefined}
-            onForceRefresh={primaryStreamAddr ? forceRefresh : undefined}
+            onLoadFullHistory={
+              primaryStreamAddr && !isAttachedFinished ? loadFullHistory : undefined
+            }
+            onForceRefresh={
+              primaryStreamAddr && !isAttachedFinished ? forceRefresh : undefined
+            }
             onOpenDiff={handleOpenDiff}
-            onPopout={handlePopout}
-            onClose={closeTerminalDrawer}
+            onPopout={
+              primaryStreamAddr && !isAttachedFinished ? handlePopout : undefined
+            }
+            onClose={handleCloseToGlance}
           />
 
-          {primaryStreamAddr && promptPresets.length > 0 && (
+          {primaryStreamAddr && !isAttachedFinished && promptPresets.length > 0 && (
             <TerminalPresetBar
               presets={promptPresets}
               targetAddress={primaryStreamAddr}
@@ -671,7 +690,7 @@ export const AttachedTerminalDrawer = React.memo(
             />
           )}
 
-          {primaryStreamAddr && (
+          {primaryStreamAddr && (!isAttachedFinished || workspaceSlots.length > 0) && (
             <TerminalSessionTabs
               slots={workspaceSlots}
               activePrimaryAddress={primaryStreamAddr}
@@ -686,6 +705,19 @@ export const AttachedTerminalDrawer = React.memo(
               onToggleSplit={handleToggleSplitVoid}
               onOpenFolder={handleOpenFolderVoid}
               onAddAi={handleAddAi}
+            />
+          )}
+
+          {isAttachedFinished && (
+            <FinishedSessionBanner
+              exitCode={attachedExitCode}
+              defaultAgentLabel={emptyDefaultAgentLabel}
+              canLaunch={Boolean(selectedWorktreeInfo)}
+              launching={spawningShell}
+              isRadarMode={isRadarMode}
+              onRestartAi={handleLaunchDefaultAiVoid}
+              onLaunchShell={handleAddShellVoid}
+              onOpenGlance={isRadarMode ? handleCloseToGlance : undefined}
             />
           )}
 

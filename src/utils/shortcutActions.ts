@@ -7,6 +7,7 @@ import {
   findLiveTerminalForWorktree,
   resolveWorktreeLaunchArgv,
 } from "./worktreeLaunchGuard";
+import { buildRadarSelectionPatch } from "./radarTerminalPolicy";
 import type { CardRect, NavDirection } from "./spatialNav";
 export {
   cancelKeyboardCardGrab,
@@ -203,7 +204,9 @@ export async function toggleSelectedTerminal(fromXterm: boolean) {
   }
 
   if (fromXterm && (ui.terminalDrawerOpen || ui.attachedAddress)) {
-    ui.closeTerminalDrawer();
+    ui.closeTerminalDrawer({
+      pinRadarGlance: ui.viewMode === "radar" && !ui.docTerminalSplitMode,
+    });
     (document.activeElement as HTMLElement | null)?.blur();
     return;
   }
@@ -226,7 +229,9 @@ export async function toggleSelectedTerminal(fromXterm: boolean) {
     (ui.terminalDrawerOpen || ui.attachedAddress) &&
     (!targetAddr || ui.attachedAddress === targetAddr)
   ) {
-    ui.closeTerminalDrawer();
+    ui.closeTerminalDrawer({
+      pinRadarGlance: ui.viewMode === "radar" && !ui.docTerminalSplitMode,
+    });
     (document.activeElement as HTMLElement | null)?.blur();
     return;
   }
@@ -270,7 +275,6 @@ export function moveRadarSpatial(
   focusTerminalPane = false
 ) {
   const ui = useUiStore.getState();
-  const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
 
   // Left/Right cycles the top Project Pulse Dock filter cleanly
   if (dir === "left" || dir === "right") {
@@ -293,19 +297,26 @@ export function moveRadarSpatial(
   const nextCard = cards[nextIdx];
   if (!nextCard) return;
 
-  const shouldSync = syncAttachedPane && (drawerOpen || focusTerminalPane);
-  const targetLive = Boolean(
-    nextCard.addr &&
-      useAppStore.getState().terminals[nextCard.addr]?.state === "live"
-  );
+  const shouldSync = syncAttachedPane || focusTerminalPane;
+  const rawTerminals = useAppStore.getState().terminals;
+  const liveAddress =
+    nextCard.addr && rawTerminals[nextCard.addr]?.state === "live"
+      ? nextCard.addr
+      : nextCard.worktreePath
+      ? findLiveTerminalForWorktree(rawTerminals, nextCard.worktreePath, {
+          projectId: nextCard.projectId,
+          preferredAddress: nextCard.addr,
+        })?.address ?? null
+      : null;
 
-  ui.selectCardAndAttach({
-    cardKey: nextCard.key,
-    address: nextCard.addr,
-    attach: shouldSync && targetLive,
-    detachToEmpty: shouldSync && !targetLive && drawerOpen,
-    focusTerminal: shouldSync && targetLive && focusTerminalPane,
-  });
+  ui.selectCardAndAttach(
+    buildRadarSelectionPatch({
+      cardKey: nextCard.key,
+      liveAddress,
+      preferTerminal: shouldSync,
+      focusTerminal: Boolean(shouldSync && liveAddress && focusTerminalPane),
+    })
+  );
   nextCard.el.scrollIntoView({
     block: "nearest",
     inline: "nearest",
@@ -429,7 +440,10 @@ export function jumpToNextActionable(
 
   if (actionable.length === 1 && curIdx === 0) {
     const only = actionable[0];
-    if (only.isLive && (ui.terminalDrawerOpen || ui.attachedAddress)) {
+    if (
+      only.isLive &&
+      (ui.viewMode === "radar" || ui.terminalDrawerOpen || ui.attachedAddress)
+    ) {
       ui.setAttachedAddress(only.address);
       ui.requestTerminalFocus();
     }
@@ -446,7 +460,8 @@ export function jumpToNextActionable(
   const next = actionable[nextIdx];
 
   const shouldAttach = Boolean(
-    (ui.terminalDrawerOpen || ui.attachedAddress) && next.isLive
+    next.isLive &&
+      (ui.viewMode === "radar" || ui.terminalDrawerOpen || ui.attachedAddress)
   );
   ui.selectCardAndAttach({
     clearProjectFilter: Boolean(

@@ -213,8 +213,26 @@ export const WorktreeContextMenu = React.memo(function WorktreeContextMenu() {
       if (!primarySession) return;
       try {
         await killTerminal(primarySession.address, true);
-        if (useUiStore.getState().attachedAddress === primarySession.address) {
-          detachToEmptyDrawer();
+        const uiNow = useUiStore.getState();
+        if (uiNow.attachedAddress === primarySession.address) {
+          if (uiNow.viewMode === "radar" && !uiNow.docTerminalSplitMode) {
+            const sibling = findLiveTerminalForWorktree(
+              useAppStore.getState().terminals,
+              worktree.path,
+              {
+                projectId: project.id,
+                excludeAddress: primarySession.address,
+              }
+            );
+            if (sibling) {
+              uiNow.setSelectedAddress(sibling.address);
+              uiNow.setAttachedAddress(sibling.address);
+            } else {
+              uiNow.closeTerminalDrawer();
+            }
+          } else {
+            detachToEmptyDrawer();
+          }
         }
         showToast("세션을 종료했습니다.", "info");
       } catch (err) {

@@ -549,7 +549,9 @@ export function useXtermSession(
     if (wasHidden && !hiddenGrace) {
       if (deferredAttachWhileHiddenRef.current && activeAddressRef.current) {
         deferredAttachWhileHiddenRef.current = false;
-        setReconnectNonce((n) => n + 1);
+        if (useAppStore.getState().terminals[activeAddressRef.current]?.state !== "finished") {
+          setReconnectNonce((n) => n + 1);
+        }
       }
       const raf = requestAnimationFrame(() => {
         if (termRef.current !== term) return;
@@ -607,23 +609,20 @@ export function useXtermSession(
       isStage1TruncatedRef.current = false;
       setIsStage1Truncated(false);
       fullHistoryRequestedForRef.current = null;
-      try {
-        termRef.current?.reset();
-      } catch {
-        // ignore
-      }
+      try { termRef.current?.reset(); } catch { /* ignore */ }
       revealGateRef.current?.showImmediately();
       setStatusText("Standby");
       return;
     }
-
-    // Avoid attaching a brand-new stream into a 0x0 CSS-hidden grace container;
-    // resume immediately when hiddenGrace clears.
+    if (useAppStore.getState().terminals[attachedAddress]?.state === "finished") {
+      if (prevCh !== null) { prevChHandedOff = true; void detachTerminal(prevCh).catch(() => {}); }
+      revealGateRef.current?.showImmediately();
+      setStatusText("Closed");
+      return;
+    }
+    // Defer attaching into a 0x0 CSS-hidden grace container until visible.
     if (prevHiddenGraceRef.current) {
-      if (prevCh !== null) {
-        prevChHandedOff = true;
-        void detachTerminal(prevCh).catch(() => {});
-      }
+      if (prevCh !== null) { prevChHandedOff = true; void detachTerminal(prevCh).catch(() => {}); }
       deferredAttachWhileHiddenRef.current = true;
       return;
     }
@@ -802,6 +801,8 @@ export function useXtermSession(
             if (msg.includes("has finished") || msg.includes("not_found")) {
               if (onUnavailableRef.current) {
                 onUnavailableRef.current();
+              } else if (ui.viewMode === "radar" && !ui.docTerminalSplitMode) {
+                ui.closeTerminalDrawer();
               } else {
                 ui.detachToEmptyDrawer();
               }

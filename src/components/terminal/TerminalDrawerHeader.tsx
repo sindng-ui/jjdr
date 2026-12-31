@@ -30,6 +30,7 @@ interface TerminalDrawerHeaderProps {
   statusText: string;
   rendererMode?: "webgl" | "dom";
   isRadarMode?: boolean;
+  isFinished?: boolean;
   isStage1Truncated?: boolean;
   onPrBadgeClick?: (rect: DOMRect) => void;
   onLoadFullHistory?: () => void;
@@ -52,6 +53,7 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
   statusText,
   rendererMode = "webgl",
   isRadarMode = false,
+  isFinished = false,
   isStage1Truncated = false,
   onPrBadgeClick,
   onLoadFullHistory,
@@ -83,13 +85,17 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
             : `${projectLabel} / ${branchLabel || primaryTitle}`
         }
       >
-        {session && (
+        {session ? (
           <StatusBadge
             bucket={session.bucket}
             status={session.terminal.status}
             compact
           />
-        )}
+        ) : isFinished ? (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-white/10 text-slate-300 shrink-0">
+            종료됨
+          </span>
+        ) : null}
         {prBadge && (
           <button
             type="button"
@@ -220,7 +226,7 @@ export const TerminalDrawerHeader = React.memo(function TerminalDrawerHeader({
           onClick={onClose}
           title={
             isRadarMode
-              ? "Glance 브리핑으로 돌아가기 (Ctrl+`)"
+              ? "브리핑(Glance) 보기 (Ctrl+`)"
               : "터미널 닫기 (Ctrl+`)"
           }
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 hover:bg-white/18 text-slate-100 transition-colors cursor-pointer"

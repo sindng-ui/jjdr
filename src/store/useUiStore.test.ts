@@ -479,4 +479,57 @@ describe("useUiStore Zen view transitions", () => {
     store.setViewMode("queue");
     expect(useUiStore.getState().markdownViewerTarget).toEqual(mdTarget);
   });
+
+  it("tracks opt-in radarGlancePinned, atomic closeDrawer for Standby cards, and Zen round-trip preservation", () => {
+    const store = useUiStore.getState();
+    store.setViewMode("radar");
+    store.selectCardAndAttach({
+      cardKey: "wt::p1::a",
+      address: "t-a",
+      attach: true,
+      remember: true,
+    });
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+    expect(useUiStore.getState().radarGlancePinned).toBe(false);
+
+    // Explicit Radar close pins Glance
+    store.closeTerminalDrawer({ pinRadarGlance: true });
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+    expect(useUiStore.getState().attachedAddress).toBeNull();
+    expect(useUiStore.getState().radarGlancePinned).toBe(true);
+
+    // Preserved across Radar -> Zen -> Radar round-trip
+    store.setViewMode("zen");
+    store.closeTerminalDrawer();
+    expect(useUiStore.getState().radarGlancePinned).toBe(false);
+    store.setViewMode("radar");
+    expect(useUiStore.getState().radarGlancePinned).toBe(true);
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+
+    // Clicking a live card automatically unpins Glance
+    store.selectCardAndAttach({
+      cardKey: "wt::p1::b",
+      address: "t-b",
+      attach: true,
+      remember: true,
+    });
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(true);
+    expect(useUiStore.getState().radarGlancePinned).toBe(false);
+
+    // Clicking a Standby card atomically closes drawer without pinning Glance
+    store.selectCardAndAttach({
+      cardKey: "wt::p1::standby",
+      address: null,
+      closeDrawer: true,
+    });
+    expect(useUiStore.getState().selectedCardKey).toBe("wt::p1::standby");
+    expect(useUiStore.getState().attachedAddress).toBeNull();
+    expect(useUiStore.getState().terminalDrawerOpen).toBe(false);
+    expect(useUiStore.getState().radarGlancePinned).toBe(false);
+
+    // Unpinned closeTerminalDrawer in Zen never pins Radar
+    store.setViewMode("zen");
+    store.closeTerminalDrawer({ pinRadarGlance: true });
+    expect(useUiStore.getState().radarGlancePinned).toBe(false);
+  });
 });

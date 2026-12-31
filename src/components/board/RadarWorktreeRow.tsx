@@ -51,6 +51,7 @@ import {
 import { usePrBadgePopoverStore } from "../../store/prBadgePopoverStore";
 import { releaseWorktreeLaunch, tryAcquireWorktreeLaunch } from "../../utils/shortcutActions";
 import { findLiveTerminalForWorktree, resolveWorktreeLaunchArgv } from "../../utils/worktreeLaunchGuard";
+import { buildRadarSelectionPatch, resolveRadarCardLiveAddress } from "../../utils/radarTerminalPolicy";
 
 interface RadarWorktreeRowProps {
   project: ProjectConfig;
@@ -411,14 +412,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           }
           return;
         }
-        const drawerOpen = ui.terminalDrawerOpen || Boolean(ui.attachedAddress);
-        ui.selectCardAndAttach({
-          cardKey,
-          address: attachTarget?.address ?? session?.address ?? null,
-          attach: drawerOpen && Boolean(attachTarget && isTargetLive),
-          detachToEmpty: drawerOpen && !(attachTarget && isTargetLive),
-          remember: drawerOpen && Boolean(attachTarget && isTargetLive),
-        });
+        const liveAddr = resolveRadarCardLiveAddress({ preferredSession: attachTarget, fallbackSession: session, terminals: useAppStore.getState().terminals, worktreePath: worktree.path, projectId: project.id, preferredAddress: rememberedAddr });
+        ui.selectCardAndAttach(buildRadarSelectionPatch({ cardKey, liveAddress: liveAddr, preferTerminal: true }));
         e.currentTarget.scrollIntoView({
           block: "nearest",
           behavior: "auto",

@@ -7,6 +7,10 @@ import { useUiStore } from "../../store/useUiStore";
 import { shortPath } from "../../utils/format";
 import { killTerminal } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
+import {
+  buildRadarSelectionPatch,
+  findFallbackLiveRadarTarget,
+} from "../../utils/radarTerminalPolicy";
 
 interface ExternalShellTrayProps {
   unassigned: EnrichedSession[];
@@ -41,14 +45,16 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
       data-jjdr-session-addr={session.address}
       onClick={() => {
         const ui = useUiStore.getState();
-        const shouldAttach =
-          (ui.terminalDrawerOpen || Boolean(ui.attachedAddress)) &&
-          session.terminal.state === "live";
-        ui.selectCardAndAttach({
-          cardKey: extKey,
-          address: session.address,
-          attach: shouldAttach,
-        });
+        const rawTerm = useAppStore.getState().terminals[session.address];
+        const isLive =
+          session.terminal.state === "live" && rawTerm?.state === "live";
+        ui.selectCardAndAttach(
+          buildRadarSelectionPatch({
+            cardKey: extKey,
+            liveAddress: isLive ? session.address : null,
+            preferTerminal: true,
+          })
+        );
       }}
       onDoubleClick={() => {
         const live = session.terminal.state === "live";
@@ -147,7 +153,31 @@ const ExternalShellRow = React.memo(function ExternalShellRow({
           type="button"
           onClick={() => {
             void killTerminal(session.address, true);
-            if (isAttached) useUiStore.getState().detachToEmptyDrawer();
+            if (isAttached) {
+              const ui = useUiStore.getState();
+              if (ui.viewMode === "radar" && !ui.docTerminalSplitMode) {
+                const app = useAppStore.getState();
+                const fallback = findFallbackLiveRadarTarget({
+                  matrixLanes: app.computed.matrixLanes,
+                  unassignedSessions: app.computed.unassignedSessions,
+                  terminals: app.terminals,
+                  lastSessionByCardKey: ui.lastSessionByCardKey,
+                  excludeAddresses: new Set([session.address]),
+                });
+                if (fallback) {
+                  ui.selectCardAndAttach({
+                    cardKey: fallback.cardKey,
+                    address: fallback.address,
+                    attach: true,
+                    remember: true,
+                  });
+                } else {
+                  ui.closeTerminalDrawer();
+                }
+              } else {
+                ui.detachToEmptyDrawer();
+              }
+            }
           }}
           title="터미널 종료"
           className="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-black/15 cursor-pointer transition-opacity"

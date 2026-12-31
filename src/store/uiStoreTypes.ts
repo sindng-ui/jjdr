@@ -152,6 +152,7 @@ export interface SelectCardAndAttachPatch {
   address?: string | null;
   attach?: boolean;
   detachToEmpty?: boolean;
+  closeDrawer?: boolean;
   focusTerminal?: boolean;
   remember?: boolean;
   clearProjectFilter?: boolean;
@@ -162,6 +163,7 @@ export interface BoardFocusSnapshot {
   selectedAddress: string | null;
   attachedAddress: string | null;
   terminalDrawerOpen: boolean;
+  radarGlancePinned?: boolean;
 }
 
 export interface UiStoreState {
@@ -185,6 +187,7 @@ export interface UiStoreState {
   hoveredAddress: string | null;
   attachedAddress: string | null;
   terminalDrawerOpen: boolean;
+  radarGlancePinned: boolean;
   savedBoardFocus: BoardFocusSnapshot | null;
   terminalWidthPx: number | null;
   terminalFocusNonce: number;
@@ -267,7 +270,7 @@ export interface UiStoreState {
   selectCardAndAttach: (patch: SelectCardAndAttachPatch) => void;
   setTerminalDrawerOpen: (open: boolean) => void;
   detachToEmptyDrawer: () => void;
-  closeTerminalDrawer: () => void;
+  closeTerminalDrawer: (opts?: { pinRadarGlance?: boolean }) => void;
   setTerminalWidthPx: (widthPx: number | null) => void;
   requestTerminalFocus: () => void;
   requestSplitFocus: () => void;

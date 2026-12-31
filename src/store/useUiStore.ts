@@ -106,6 +106,7 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
   hoveredAddress: null,
   attachedAddress: null,
   terminalDrawerOpen: false,
+  radarGlancePinned: false,
   savedBoardFocus: null,
   terminalWidthPx: null,
   terminalFocusNonce: 0,
@@ -327,9 +328,16 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
           : { attachedAddress: null, terminalDrawerOpen: false };
       }
       const nextOpen = attachedAddress !== null;
-      return s.attachedAddress === attachedAddress && s.terminalDrawerOpen === nextOpen
+      const nextPinned = nextOpen ? false : s.radarGlancePinned;
+      return s.attachedAddress === attachedAddress &&
+        s.terminalDrawerOpen === nextOpen &&
+        s.radarGlancePinned === nextPinned
         ? s
-        : { attachedAddress, terminalDrawerOpen: nextOpen };
+        : {
+            attachedAddress,
+            terminalDrawerOpen: nextOpen,
+            radarGlancePinned: nextPinned,
+          };
     }),
   selectCardAndAttach: (patch) =>
     set((s) => buildSelectCardAndAttachPatch(s, patch) ?? s),
@@ -344,6 +352,7 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
       return {
         terminalDrawerOpen,
         attachedAddress: terminalDrawerOpen ? s.attachedAddress : null,
+        radarGlancePinned: terminalDrawerOpen ? false : s.radarGlancePinned,
       };
     }),
   detachToEmptyDrawer: () =>
@@ -357,13 +366,15 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
       return {
         attachedAddress: null,
         terminalDrawerOpen: true,
+        radarGlancePinned: false,
       };
     }),
-  closeTerminalDrawer: () =>
-    set({
+  closeTerminalDrawer: (opts) =>
+    set((s) => ({
       attachedAddress: null,
       terminalDrawerOpen: false,
-    }),
+      radarGlancePinned: Boolean(opts?.pinRadarGlance) && s.viewMode === "radar",
+    })),
   setTerminalWidthPx: (terminalWidthPx) =>
     set((s) => (s.terminalWidthPx === terminalWidthPx ? s : { terminalWidthPx })),
   requestTerminalFocus: () =>

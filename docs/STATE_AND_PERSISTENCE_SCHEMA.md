@@ -69,10 +69,12 @@ stateDiagram-v2
     Running --> Done: "턴 완료 (Gemini: done_gate 정적 확인 + OSC 0 비활성 검증 통과 후 확정)"
     Done --> Idle: "사용자 확인 (Ack)"
     Done --> Running: "후속 프롬프트"
-    Idle --> Finished: "프로세스 종료"
-    Running --> Finished: "프로세스 종료"
-    Finished --> [*]: "5분 유휴 GC (5종 맵 동시 정리)"
+    Idle --> Finished: "프로세스 종료 (Radar: 마지막 XTerm 출력 + FinishedSessionBanner 유지)"
+    Running --> Finished: "프로세스 종료 (Radar: 마지막 XTerm 출력 + FinishedSessionBanner 유지)"
+    Finished --> [*]: "5분 유휴 GC (5종 맵 동시 정리 · Radar 타 Live 워크트리 폴백)"
 ```
+
+> **Radar 메모리 전용 상태**: `useUiStore.radarGlancePinned`(기본 `false`)는 디스크에 저장되지 않는 세션 메모리 전용 플래그로, 사용자가 `[← Glance]`·`Ctrl+\``·`Esc`로 직접 접었을 때만 Glance를 유지하고 `BoardFocusSnapshot`으로 Radar ↔ Zen/Reviews 왕복 시 복원됩니다.
 
 ### 2) 팀 자동 PR 리뷰 잡 수명주기 (`S6-3`, `S6-7`)
 ```mermaid

@@ -3,6 +3,7 @@ import type {
   StateBatchPayload,
   TerminalInfo,
 } from "../types/domain";
+import type { ViewMode } from "../store/uiStoreTypes";
 import {
   isPlainShellTerminal,
   normalizePath,
@@ -176,6 +177,7 @@ export function resolveWorktreeLaunchLabel(
 
 export type AttachedDetachOutcome =
   | { action: "keep" }
+  | { action: "keep_finished" }
   | { action: "close_drawer" }
   | { action: "switch"; address: string }
   | { action: "detach" };
@@ -187,6 +189,8 @@ export interface ResolveAttachedDetachInput {
   terminals: Record<string, TerminalInfo>;
   allSessions: EnrichedSession[];
   removingWorktreePaths: Record<string, true>;
+  viewMode?: ViewMode;
+  docTerminalSplitMode?: boolean;
 }
 
 /**
@@ -249,6 +253,16 @@ export function resolveAttachedDetachOutcome(
     if (rawSibling) {
       return { action: "switch", address: rawSibling.address };
     }
+  }
+
+  if (
+    isExplicitlyFinished &&
+    !wasRemoved &&
+    !missingAfterConnectedFullSync &&
+    input.viewMode === "radar" &&
+    !input.docTerminalSplitMode
+  ) {
+    return { action: "keep_finished" };
   }
 
   return { action: "detach" };

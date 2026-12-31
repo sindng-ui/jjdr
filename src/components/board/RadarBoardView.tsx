@@ -13,7 +13,10 @@ import { RadarGlanceStage } from "./RadarGlanceStage";
 import { RadarFilterBanner } from "./RadarFilterBanner";
 import { RadarBulkActionBar } from "./RadarBulkActionBar";
 import { partitionRadarLanesForAutoReview } from "../../utils/radarAutoReview";
-import { normalizePath } from "../../workers/dashboardLogic";
+import {
+  pickInitialRadarCard,
+  resolveRadarEntrySyncPatch,
+} from "../../utils/radarTerminalPolicy";
 import {
   computeEffectiveMaxRadarNavWidthPx,
   DEFAULT_RADAR_NAV_WIDTH_PX,
@@ -136,56 +139,76 @@ export const RadarBoardView = React.memo(function RadarBoardView({
     [matrixLanes, autoReviewJobsByWorktree, removingWorktreePaths]
   );
 
-  const firstCardInfo = useMemo(() => {
-    if (autoReviewItems.length > 0) {
-      const first = autoReviewItems[0];
-      return {
-        key: `wt::${first.project.id}::${normalizePath(first.cell.worktree.path)}`,
-        addr: first.cell.sessions[0]?.address ?? null,
-      };
-    }
-    for (const lane of userLanes) {
-      if (lane.cells.length > 0) {
-        const nonRoot = lane.cells.find((item) => !item.worktree.is_main);
-        const c =
-          rootCardMode !== "card" && nonRoot ? nonRoot : lane.cells[0];
-        return {
-          key: `wt::${lane.project.id}::${normalizePath(c.worktree.path)}`,
-          addr: c.sessions[0]?.address ?? null,
-        };
-      }
-    }
-    if (unassigned.length > 0) {
-      return {
-        key: `ext::${unassigned[0].address}`,
-        addr: unassigned[0].address,
-      };
-    }
-    return null;
-  }, [autoReviewItems, userLanes, unassigned, rootCardMode]);
+  const hasVisibleCards = useMemo(
+    () =>
+      autoReviewItems.length > 0 ||
+      userLanes.some((l) => l.cells.length > 0) ||
+      unassigned.length > 0,
+    [autoReviewItems, userLanes, unassigned]
+  );
+
+  const prevIsActiveRef = useRef(false);
+  const prevSelectedProjectIdRef = useRef<string | null>(selectedProjectId);
 
   useEffect(() => {
-    if (!isActive || !firstCardInfo) return;
+    const enteredRadar = isActive && !prevIsActiveRef.current;
+    const projectChanged = selectedProjectId !== prevSelectedProjectIdRef.current;
+    prevIsActiveRef.current = isActive;
+    prevSelectedProjectIdRef.current = selectedProjectId;
+
+    if (!isActive || !hasVisibleCards) return;
+    // Steady-state fast path: skip O(W+T) entry/fallback scans while already inside Radar with a valid card
+    if (!enteredRadar && !projectChanged && hasSelectedCard) return;
+
     const ui = useUiStore.getState();
+    const app = useAppStore.getState();
     const curKey = ui.selectedCardKey;
-    if (!curKey) {
-      ui.selectCardAndAttach({
-        cardKey: firstCardInfo.key,
-        address: firstCardInfo.addr,
-      });
-      return;
+    const needsInitial =
+      !curKey ||
+      Boolean(
+        selectedProjectId &&
+          curKey.startsWith("wt::") &&
+          !curKey.startsWith(`wt::${selectedProjectId}::`)
+      );
+    const initialCard = needsInitial
+      ? pickInitialRadarCard({
+          autoReviewItems,
+          userLanes,
+          unassigned,
+          rootCardMode,
+          terminals: app.terminals,
+          lastSessionByCardKey: ui.lastSessionByCardKey,
+        })
+      : null;
+
+    const patch = resolveRadarEntrySyncPatch({
+      selectedCardKey: curKey,
+      selectedProjectId,
+      isDrawerOpen: ui.terminalDrawerOpen || Boolean(ui.attachedAddress),
+      attachedAddress: ui.attachedAddress,
+      isHealthConnected: app.health.connected,
+      radarGlancePinned: ui.radarGlancePinned,
+      allowAutoAttachSelected: enteredRadar || projectChanged,
+      initialCard,
+      autoReviewItems,
+      userLanes,
+      unassigned,
+      terminals: app.terminals,
+      lastSessionByCardKey: ui.lastSessionByCardKey,
+    });
+    if (patch) {
+      ui.selectCardAndAttach(patch);
     }
-    // When a project filter is active, re-align stale card selection from another project
-    if (selectedProjectId && curKey.startsWith("wt::")) {
-      const prefix = `wt::${selectedProjectId}::`;
-      if (!curKey.startsWith(prefix)) {
-        ui.selectCardAndAttach({
-          cardKey: firstCardInfo.key,
-          address: firstCardInfo.addr,
-        });
-      }
-    }
-  }, [isActive, hasSelectedCard, selectedProjectId, firstCardInfo]);
+  }, [
+    isActive,
+    hasSelectedCard,
+    selectedProjectId,
+    hasVisibleCards,
+    rootCardMode,
+    autoReviewItems,
+    userLanes,
+    unassigned,
+  ]);
 
   // Double-click a project header: Solo-expand that project and collapse all others (or restore all).
   // Reads `matrixLanes` imperatively so callback identity stays stable and preserves `React.memo` on every `RadarProjectNest`.

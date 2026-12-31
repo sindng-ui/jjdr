@@ -36,10 +36,33 @@ const selectedWorktreeMapCache = new WeakMap<
  */
 export function useDrawerWorkspaceSlots() {
   const attachedAddress = useUiStore((s) => s.attachedAddress);
-  const selectedCardKey = useUiStore((s) =>
-    s.attachedAddress ? null : s.selectedCardKey
-  );
   const tabSplitsByPrimary = useUiStore((s) => s.tabSplitsByPrimary);
+  // Primitive signature: returns "" while live so 30ms/280ms applyBatch ticks cause 0 re-renders.
+  const attachedFinishedSig = useAppStore((s) => {
+    if (!attachedAddress) return "";
+    const t = s.terminals[attachedAddress];
+    if (!t || t.state !== "finished") return "";
+    return `${t.exit_code ?? ""}\0${t.labels?.["jjdr.project"] ?? ""}\0${t.labels?.["jjdr.worktree"] ?? ""}\0${t.cwd ?? ""}\0${t.labels?.["jjdr.branch"] ?? ""}\0${t.name ?? ""}`;
+  });
+  const finishedMeta = useMemo(() => {
+    if (!attachedFinishedSig) return null;
+    const [exitRaw, rawProjId, rawWt, rawCwd, rawBranch, rawName] =
+      attachedFinishedSig.split("\0");
+    const parsedExit = exitRaw === "" ? null : Number(exitRaw);
+    return {
+      exitCode:
+        parsedExit !== null && Number.isFinite(parsedExit) ? parsedExit : null,
+      rawProjId: rawProjId || null,
+      rawWt: rawWt || rawCwd || "",
+      rawBranch: rawBranch || null,
+      rawName: rawName || null,
+    };
+  }, [attachedFinishedSig]);
+  const isAttachedFinished = finishedMeta !== null;
+  const attachedExitCode = finishedMeta?.exitCode ?? null;
+  const selectedCardKey = useUiStore((s) =>
+    s.attachedAddress && !isAttachedFinished ? null : s.selectedCardKey
+  );
 
   // Subscribe via a compact primitive signature with WeakMap cache on
   // `computedStructureToken` so 30ms applyBatch & 280ms preview ticks hit 100% O(1) cache.
@@ -84,9 +107,16 @@ export function useDrawerWorkspaceSlots() {
   );
 
   const selectedWorktreeInfo = useAppStore((s) => {
-    if (rawSession || !selectedCardKey || !selectedCardKey.startsWith("wt::")) {
-      return null;
-    }
+    if (rawSession) return null;
+    const rawProjId = finishedMeta?.rawProjId ?? null;
+    const rawWt = finishedMeta?.rawWt ?? "";
+    const derivedKey =
+      rawProjId && rawWt ? `wt::${rawProjId}::${normalizePath(rawWt)}` : null;
+    const targetKey =
+      selectedCardKey && selectedCardKey.startsWith("wt::")
+        ? selectedCardKey
+        : derivedKey;
+    if (!targetKey) return null;
     let lookup = selectedWorktreeMapCache.get(s.computedStructureToken);
     if (!lookup) {
       lookup = new Map<string, SelectedWorktreeLookup>();
@@ -98,7 +128,7 @@ export function useDrawerWorkspaceSlots() {
       }
       selectedWorktreeMapCache.set(s.computedStructureToken, lookup);
     }
-    return lookup.get(selectedCardKey) ?? null;
+    return lookup.get(targetKey) ?? (derivedKey ? lookup.get(derivedKey) ?? null : null);
   });
 
   const workspaceSlots = useMemo(
@@ -132,15 +162,26 @@ export function useDrawerWorkspaceSlots() {
   const activeSplitDirection: SplitDirection =
     activeSlot?.splitDirection ?? "vertical";
 
-  const activeWtPath = session?.worktreePath ?? selectedWorktreeInfo?.worktree.path ?? null;
-  const activeProjectId = session?.projectId ?? selectedWorktreeInfo?.project.id ?? null;
+  const activeWtPath =
+    session?.worktreePath ??
+    selectedWorktreeInfo?.worktree.path ??
+    (finishedMeta?.rawWt || null);
+  const activeProjectId =
+    session?.projectId ??
+    selectedWorktreeInfo?.project.id ??
+    finishedMeta?.rawProjId ??
+    null;
   const activeProjectName =
     session?.projectName ?? selectedWorktreeInfo?.project.name ?? null;
   const activeBranch =
     session?.branch ??
     session?.worktree?.branch ??
     selectedWorktreeInfo?.worktree.branch ??
+    finishedMeta?.rawBranch ??
     null;
+  const finishedFallbackTitle = finishedMeta
+    ? finishedMeta.rawName || attachedAddress || undefined
+    : undefined;
   const activeIsMain = Boolean(
     session?.worktree?.is_main ?? selectedWorktreeInfo?.worktree.is_main
   );
@@ -224,6 +265,9 @@ export function useDrawerWorkspaceSlots() {
 
   return {
     attachedAddress,
+    isAttachedFinished,
+    attachedExitCode,
+    finishedFallbackTitle,
     tabSplitsByPrimary,
     worktreeTabs,
     workspaceSlots,

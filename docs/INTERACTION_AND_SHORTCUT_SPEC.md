@@ -18,8 +18,8 @@
 | `Ctrl+0` | UI 배율 100% 초기화 | `S1-3` | `DEFAULT_UI_ZOOM` |
 | `Ctrl+Shift+Alt+P` | 내장 성능 프로파일러 HUD 토글 (INP p50/p95 · Long Frames `>50ms` · Worker/Heap/Rust 실시간 표시) | `S1-3` | 닫힘 시 0-cost |
 | `F11` | 안전 최대화 토글 (`windowToggleMaximize`) | `S1-1` | WebView2 독점 전체화면 차단 |
-| `Ctrl+\`` (Backquote) | 우측 터미널 드로어 토글 | `S4-1` | 어디서나 토글 |
-| `Ctrl+\` 또는 `Alt+Esc` | 터미널 드로어 즉시 분리(Detach) & 블러 | `S4-1` | XTerm 내부 탈출용 |
+| `Ctrl+\`` (Backquote) | 우측 터미널 드로어 토글 (Radar에서 닫을 때 Opt-in `radarGlancePinned` 설정) | `S4-1`, `S2-7` | 어디서나 토글 |
+| `Ctrl+\` 또는 `Alt+Esc` | 터미널 드로어 즉시 분리(Detach) & 블러 (Radar에서 Opt-in `radarGlancePinned` 설정) | `S4-1`, `S2-7` | XTerm 내부 탈출용 |
 | `Ctrl+Shift+Alt+Arrow` | 워크트리 카드 키보드 그랩 이동 | `S2-5` | 수정키 해제 시 커밋, `Esc`/창 블러 시 취소 |
 | `Ctrl+Arrow` | 카드 포커스 + 우측 터미널 동기 전환 & 프롬프트 포커스 | `S2-5`, `S3-1`, `S5-2`, `S5-3` | Zen Dispatch에서는 `Ctrl+Up`(검색 포커스)/`Ctrl+Down`(터미널 포커스) |
 | `Alt+Enter` | 선택 카드 컨텍스트 메뉴 열기 | `S2-8` | 모달 미오픈 시 XTerm 내부에서도 동작 |
@@ -54,7 +54,7 @@
 ### 3) 일반 탐색 단축키 (입력창 · XTerm · 컨텍스트 메뉴 외부 전용)
 | 단축키 | 동작 | 연계 시나리오 |
 | :--- | :--- | :---: |
-| `Arrow` / `h j k l` | Radar 2D 공간 탐색 / Queue 수직 탐색 · Zen Dispatch 포멀 리스트 `↑/↓` 커서 이동 | `S2-5`, `S3-1`, `S5-3` |
+| `Arrow` / `h j k l` | Radar 수직 탐색(Terminal-First: Live 즉시 터미널·Standby 즉시 Glance, `radarGlancePinned` 시 Glance 유지) & 프로젝트 독 순환 / Queue 수직 탐색 · Zen Dispatch 포멀 리스트 `↑/↓` 커서 이동 | `S2-5`, `S2-7`, `S3-1`, `S5-3` |
 | `0-9` / `#` | Zen Dispatch 노클릭 PR 숫자 다이얼러 (검색 포커스 + 외부 프로젝트 PR 자동 전환·락온) | `S5-3` |
 | `Enter` | 선택 카드 터미널 열기 또는 세션 기동 (Zen Dispatch 포멀 리스트 터미널 연결 / Solo 고용 확정) | `S2-5`, `S3-1`, `S4-1`, `S5-3` |
 
@@ -83,7 +83,7 @@
 15. `docTerminalSplitMode`(`Alt+W`, *XTerm 외부*): ① 인라인 문서 내 서브오버레이 존재 시 내부 핸들러에 양보 → ② 열린 인라인 Markdown/Code 문서 닫고 `'좌문서 | 우터미널 워크스페이스'`로 복귀 → ③ 이미 워크스페이스 홈이면 `Alt+W` 모드 해제
 16. `viewMode === "reviews"`: 세부 설정 열림 시 닫기, 아니면 Zen Inbox 복귀 *(XTerm 외부)*
 17. `viewMode === "zen"` & `dispatch`: 신규 고용 대기(`zenHiringState`)면 백그라운드 계속(Dispatch 유지) → Solo 고용 카드면 닫기 → 검색어 존재 시 검색어 초기화 → 없으면 드로어 닫기 + Zen Inbox 1회 복귀 *(XTerm 외부)*
-18. 열려 있는 `AttachedTerminalDrawer` 닫기 *(XTerm 외부)*
+18. 열려 있는 `AttachedTerminalDrawer` 닫기 *(XTerm 외부; Radar에서는 Opt-in `radarGlancePinned: true` 설정)*
 19. `searchQuery` 초기화 → `selectedProjectId` 단일 프로젝트 필터 해제 *(XTerm 외부)*
 
 ### Review-Only Mode (`app_mode === "review_only"`, `S9-4`) 단축키 격리
@@ -125,7 +125,7 @@
 
 - **`Alt+W`** (전역 · XTerm 포함): Flow 워크트리에서도 항상 일반 **좌문서 | 우터미널** 워크스페이스를 열며, Flow 화면이 열려 있을 때 누르면 일반 좌문서 파일 탐색기(`browseAllFiles: true`)로 즉시 인플레이스 전환(이미 일반 좌문서면 분할 종료).
 - **`Alt+Shift+W`** (전역 · XTerm 포함): 현재 활성 Flow 워크트리의 **Flow 단계·결재 화면**을 즉시 열거나 닫는 전용 토글(일반 좌문서 화면에서 누르면 Flow 화면으로 즉시 복귀, 비-Flow 워크트리면 안내 토스트).
-- **Radar Flow 카드 진입**: 단일 클릭은 Glance 선택 유지, 행 어디서나 **더블클릭** 또는 키보드 **`Enter`**(및 `FlowStageChip` 1클릭)로 Flow 모드 진입(Zen 모드는 기존 1클릭/자동 오픈 유지).
+- **Radar Flow 카드 진입**: 단일 클릭은 우측 터미널(또는 Standby Glance) 선택 유지, 행 어디서나 **더블클릭** 또는 키보드 **`Enter`**(및 `FlowStageChip` 1클릭)로 Flow 모드 진입(Zen 모드는 기존 1클릭/자동 오픈 유지).
 - **`Ctrl+Enter`** (Flow 좌문서 결재 바 활성, 입력창/XTerm 외부): 현재 단계 주 결재 액션 실행 (`승인 → 구현 시작` 등, 도장 SFX 연동).
 - **`Ctrl+S`** (`FlowDocEditor` 인라인 편집 중): 현재 Flow 마크다운 문서 즉시 저장.
 - **`Esc` 캐스케이드 확장**:
