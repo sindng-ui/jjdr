@@ -10,13 +10,70 @@ import {
   type FlowState,
 } from "../../types/flow";
 import { getFlowStageDocFile, getFlowStageRecord } from "../../utils/flowMachine";
-import { getFlowStageDescriptor } from "../../utils/flowRegistry";
+import {
+  getEffectiveFlowPipeline,
+  getFlowStageDescriptor,
+} from "../../utils/flowRegistry";
+import {
+  selectSessionLiveDigestFromState,
+  selectSessionLiveDigestStageFromState,
+} from "../../utils/zenBucketSelectors";
+import { LiveDigestLine } from "../shared/LiveDigestLine";
 import {
   resolveWorkingHeroCopy,
   type FlowPrWorkingMode,
 } from "./stageViewRegistry";
 
 export type { FlowPrWorkingMode };
+
+const LIVE_DIGEST_BOX_STYLE: React.CSSProperties = {
+  background: "var(--stage-solid)",
+  border: "1px solid var(--divider)",
+};
+
+const LIVE_DIGEST_DOT_STYLE: React.CSSProperties = {
+  background: "var(--run-fg)",
+};
+
+/**
+ * Isolated O(1) leaf subscribing only to primitive live-digest strings.
+ * Renders nothing (`null`) when no real digest exists yet so it never
+ * duplicates the hero headline, and prevents 280ms preview ticks from
+ * re-rendering `FlowWorkingHero`.
+ */
+const FlowWorkingLiveDigestBar = React.memo(function FlowWorkingLiveDigestBar({
+  address,
+}: {
+  address: string;
+}) {
+  const liveDigest = useAppStore((s) =>
+    selectSessionLiveDigestFromState(s.computed, "running", address)
+  );
+  const liveStage = useAppStore((s) =>
+    selectSessionLiveDigestStageFromState(s.computed, "running", address)
+  );
+
+  if (!liveDigest) return null;
+
+  return (
+    <div
+      className="flex items-center gap-2 px-3 py-1.5 rounded-xl font-mono-code text-[11px]"
+      style={LIVE_DIGEST_BOX_STYLE}
+    >
+      <span
+        className="jjdr-dot-pulse inline-block w-1.5 h-1.5 rounded-full shrink-0"
+        style={LIVE_DIGEST_DOT_STYLE}
+        aria-hidden="true"
+      />
+      <LiveDigestLine
+        digest={liveDigest}
+        stage={liveStage ?? null}
+        className="min-w-0 flex-1 text-[11px]"
+        textClassName="text-[var(--text-secondary)]"
+      />
+    </div>
+  );
+});
 
 interface FlowWorkingHeroProps {
   flow: FlowState;
@@ -83,6 +140,19 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
     }
     return t.labels?.["jjdr.agent"] || t.argv?.[0] || "AI";
   });
+  const digestAddress = useAppStore((s) => {
+    if (!attachedAddress) return null;
+    const t = s.terminals[attachedAddress];
+    if (!t || t.state !== "live") return null;
+    if (normWt) {
+      const labelWt = t.labels?.["jjdr.worktree"]
+        ? normalizePath(t.labels["jjdr.worktree"])
+        : "";
+      const cwdWt = t.cwd ? normalizePath(t.cwd) : "";
+      if (labelWt !== normWt && cwdWt !== normWt) return null;
+    }
+    return attachedAddress;
+  });
 
   const nowTick = useRelativeTimeTick(true, 10_000);
   const nowMs = nowTick > 0 ? nowTick : Date.now();
@@ -119,6 +189,8 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
   };
   const hasBuildProgressDelta = Boolean(buildProgressSig);
   const copy = resolveWorkingHeroCopy(flow, stage, prWorkingMode);
+  const pipeline = getEffectiveFlowPipeline(flow);
+  const stepIdx = pipeline.indexOf(stage) + 1;
   const docFile = getFlowStageDocFile(stage, flow);
   const showDocCheckBtn =
     Boolean(docFile) &&
@@ -162,6 +234,14 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
               >
                 {copy.code}
               </span>
+              {stepIdx > 0 && (
+                <span
+                  className="font-mono-code text-[10px] tabular-nums opacity-70 shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {stepIdx}/{pipeline.length}
+                </span>
+              )}
             </div>
 
             <div
@@ -209,6 +289,11 @@ export const FlowWorkingHero = React.memo(function FlowWorkingHero({
               }}
             />
           </div>
+
+          {/* Calm 1-Line Atomic Live Activity Digest (O(1) leaf, 0-duplicate, Zero-Blur) */}
+          {isAiRunning && digestAddress && prWorkingMode !== "detecting" && (
+            <FlowWorkingLiveDigestBar address={digestAddress} />
+          )}
 
           {/* Editorial Goal Quote Block */}
           {flow.goal.trim() && (

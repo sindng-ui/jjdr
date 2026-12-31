@@ -1,11 +1,12 @@
 import React from "react";
-import { Compass } from "lucide-react";
+import { Compass, Zap } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import { resolveFlowChipSummary } from "../../utils/flowMachine";
+import { getEffectiveFlowPipeline } from "../../utils/flowRegistry";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
 import { closeDocTerminalSplitMode } from "../../utils/docSplitWorkspace";
 
@@ -83,6 +84,15 @@ export const FlowHeaderPill = React.memo(function FlowHeaderPill({
     hasLiveAiSession,
     omitPrPrefix,
   });
+  const pipeline = getEffectiveFlowPipeline(flow);
+  const stepIdx = Math.max(1, pipeline.indexOf(flow.current_stage) + 1);
+  const totalSteps = Math.max(1, pipeline.length);
+  const progressRatio = Math.max(0.08, Math.min(1, stepIdx / totalSteps));
+  const isAutopilotActive = Boolean(
+    flow.autopilot?.enabled &&
+      (flow.autopilot.status === "running" ||
+        flow.autopilot.status === "paused")
+  );
 
   const handleClick = () => {
     const ui = useUiStore.getState();
@@ -112,7 +122,7 @@ export const FlowHeaderPill = React.memo(function FlowHeaderPill({
       type="button"
       onClick={handleClick}
       title={`${summary.tooltip} (클릭하여 좌측 Flow 문서 열기/닫기)`}
-      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-bold shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
+      className="relative overflow-hidden inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11.5px] font-bold shrink-0 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90"
       style={PILL_TONE_STYLE[summary.tone] ?? PILL_TONE_STYLE.run}
     >
       {isAiRunning ? (
@@ -123,7 +133,27 @@ export const FlowHeaderPill = React.memo(function FlowHeaderPill({
       ) : (
         <Compass className="w-3.5 h-3.5 shrink-0" />
       )}
+      <span className="font-mono-code text-[10px] opacity-80 tabular-nums">
+        {stepIdx}/{totalSteps}
+      </span>
       <span>{summary.label}</span>
+      {isAutopilotActive && (
+        <Zap className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+      )}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 right-0 bottom-0 h-[1.5px]"
+      >
+        <span
+          className="block h-full w-full"
+          style={{
+            transform: `scaleX(${progressRatio})`,
+            transformOrigin: "left center",
+            background: "currentColor",
+            opacity: 0.65,
+          }}
+        />
+      </span>
     </button>
   );
 });

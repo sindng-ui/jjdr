@@ -527,13 +527,6 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
     nextStageAfterPlan,
     flow
   ).shortLabel;
-  const pipelinePreviewLabels = useMemo(
-    () =>
-      getEffectiveFlowPipeline(flow).map(
-        (s) => getFlowStageDescriptor(s, flow).shortLabel
-      ),
-    [flow]
-  );
 
   // Stable callbacks for React.memo children (zero inline arrows in JSX)
   const handleOpenPipelineConfig = useCallback(() => {
@@ -692,6 +685,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             projectId={projectId}
             worktreePath={worktreePath}
             branch={branch}
+            flow={flow}
             initialGoal={flow.goal}
             initialPreset={flow.preset ?? "full"}
             initialAutopilot={Boolean(flow.autopilot?.enabled)}
@@ -701,7 +695,6 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             }
             busy={busy}
             skipNextLabel={nextStageAfterPlanLabel}
-            pipelinePreviewLabels={pipelinePreviewLabels}
             onStartPlan={handleStartPlanWithGoal}
             onSkipToBuild={handleSkipPlan}
             onCancelEdit={handleCancelEditGoal}
@@ -774,6 +767,7 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
             <FlowGateActionBar
               model={gateModel}
               flow={flow}
+              viewingStage={viewingStage}
               worktreePath={worktreePath}
               busy={busy}
               isAiRunning={effectiveAiRunning}

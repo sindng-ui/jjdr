@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo } from "react";
-import { Check, ExternalLink, MessageSquare } from "lucide-react";
+import { Check, ExternalLink, MessageSquare, Zap } from "lucide-react";
 import type { ChillFlowItem } from "../../utils/zenChillFlows";
 import type { ChillOutgoingReviewerChip } from "../../utils/zenChillOverview";
 import { getChillReviewerChipStyle } from "../../utils/zenChillOutgoing";
@@ -280,6 +280,11 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
   const hasContextCluster = Boolean(
     (!running && outgoing && topReviewer) || showActionHint
   );
+  const isAutopilotActive = Boolean(
+    item.flow.autopilot?.enabled &&
+      (item.flow.autopilot.status === "running" ||
+        item.flow.autopilot.status === "paused")
+  );
 
   const tooltip = [
     `${item.projectName} · ${item.worktreeName}`,
@@ -467,6 +472,9 @@ export const ZenScenicFlowCard = React.memo(function ZenScenicFlowCard({
                     style={SCENIC_SPINNER_STYLE}
                     aria-hidden="true"
                   />
+                )}
+                {isAutopilotActive && (
+                  <Zap className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                 )}
                 <span className="truncate">{item.chipSummary.shortLabel}</span>
               </span>

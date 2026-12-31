@@ -1,12 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  Check,
   Compass,
   FolderOpen,
   LogOut,
   Settings2,
   Share,
-  SkipForward,
 } from "lucide-react";
 import type { FlowStageId, FlowState } from "../../types/flow";
 import {
@@ -15,11 +13,11 @@ import {
   getFlowStageRecord,
 } from "../../utils/flowMachine";
 import {
-  formatFlowStepperStageLabel,
   getEffectiveFlowPipeline,
   getFlowStageDescriptor,
 } from "../../utils/flowRegistry";
 import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
+import { FlowStepRail } from "./FlowStepRail";
 
 interface FlowStepperHeaderProps {
   flow: FlowState;
@@ -86,20 +84,26 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
       ? FLOW_PRESET_META[flow.preset]
       : undefined;
 
-  const handleStepClick = (stage: FlowStageId) => {
-    const rec = getFlowStageRecord(flow, stage);
-    if (stage === flow.current_stage) {
-      setPendingJumpStage(null);
-      onSelectStage(stage);
-      return;
-    }
-    if (rec.status === "done" || (rec.doc_updated_ms && getFlowStageDocFile(stage, flow))) {
-      setPendingJumpStage(null);
-      onSelectStage(stage);
-      return;
-    }
-    setPendingJumpStage((prev) => (prev === stage ? null : stage));
-  };
+  const handleStepClick = useCallback(
+    (stage: FlowStageId) => {
+      const rec = getFlowStageRecord(flow, stage);
+      if (stage === flow.current_stage) {
+        setPendingJumpStage(null);
+        onSelectStage(stage);
+        return;
+      }
+      if (
+        rec.status === "done" ||
+        (rec.doc_updated_ms && getFlowStageDocFile(stage, flow))
+      ) {
+        setPendingJumpStage(null);
+        onSelectStage(stage);
+        return;
+      }
+      setPendingJumpStage((prev) => (prev === stage ? null : stage));
+    },
+    [flow, onSelectStage]
+  );
 
   const primaryName = worktreeName?.trim() || flow.branch;
   const compactGoal = flow.goal.replace(/\s+/g, " ").trim();
@@ -114,13 +118,18 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
         borderBottom: "1px solid var(--divider)",
       }}
     >
-      {/* Row 1: Worktree Name + Goal Snippet + Utility Controls */}
+      {/* Row 1: Worktree Name + Goal Snippet + Quiet Ghost Utility Controls */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <Compass
-            className="w-4 h-4 shrink-0"
-            style={{ color: "var(--accent)" }}
-          />
+          <span
+            className="w-5 h-5 rounded-md inline-flex items-center justify-center shrink-0"
+            style={{
+              background: "var(--accent-soft)",
+              color: "var(--accent)",
+            }}
+          >
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+          </span>
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
               <span
@@ -160,7 +169,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           {onToggleAutopilot && (
             <FlowAutopilotToggle
               variant="pill"
@@ -172,15 +181,22 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
               onToggle={onToggleAutopilot}
             />
           )}
+          {onToggleAutopilot && (
+            <span
+              className="w-px h-3.5 mx-1 shrink-0"
+              style={{ background: "var(--divider)" }}
+              aria-hidden="true"
+            />
+          )}
           {onOpenPipelineConfig && (
             <button
               type="button"
               onClick={onOpenPipelineConfig}
               title="프로젝트별 Flow 단계 및 스킬 체인 설정"
-              className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
+              className="jjdr-ghost-btn inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
-              <Settings2 className="w-3 h-3" />
+              <Settings2 className="w-3.5 h-3.5" />
               <span className="hidden xl:inline">단계·스킬</span>
             </button>
           )}
@@ -189,21 +205,21 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
               type="button"
               onClick={onExportDoc}
               title="현재 Flow 문서를 프로젝트 docs/ 폴더로 내보내기"
-              className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
+              className="jjdr-ghost-btn inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
             >
-              <Share className="w-3 h-3" />
-              <span className="hidden xl:inline">docs/ 내보내기</span>
+              <Share className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">내보내기</span>
             </button>
           )}
           <button
             type="button"
             onClick={onBrowseFiles}
             title="일반 좌문서 파일 탐색기로 전환 (Alt+W)"
-            className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
-            style={{ color: "var(--text-secondary)" }}
+            className="jjdr-ghost-btn inline-flex items-center gap-1 px-1.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
           >
-            <FolderOpen className="w-3 h-3" />
+            <FolderOpen className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">파일</span>
           </button>
           <button
@@ -214,7 +230,7 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
                 ? "Zen Inbox로 돌아가기 (Esc / Alt+Shift+W)"
                 : "Flow 분할 모드 나가기 (Esc / Alt+Shift+W)"
             }
-            className="jjdr-pill inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] cursor-pointer"
+            className="jjdr-ghost-btn inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono-code font-semibold cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
           >
             <LogOut className="w-3 h-3" />
@@ -223,110 +239,14 @@ export const FlowStepperHeader = React.memo(function FlowStepperHeader({
         </div>
       </div>
 
-      {/* Row 2: Interactive Dynamic Stage Stepper */}
-      <div className="flex items-center gap-1 flex-wrap">
-        {pipeline.map((stage, i) => {
-          const meta = getFlowStageDescriptor(stage, flow);
-          const rec = getFlowStageRecord(flow, stage);
-          const isViewing = viewingStage === stage;
-          const isCurrent = flow.current_stage === stage;
-          const isAwaiting =
-            rec.status === "awaiting_approval" && !(isCurrent && isAiRunning);
-          const isDone = rec.status === "done";
-          const isSkipped = rec.status === "skipped";
-          const statusLabelKo =
-            rec.status === "awaiting_approval"
-              ? isCurrent && isAiRunning
-                ? "진행 중"
-                : "결재 대기"
-              : rec.status === "active"
-              ? "진행 중"
-              : rec.status === "done"
-              ? "완료"
-              : rec.status === "skipped"
-              ? "건너뜀"
-              : "대기";
-
-          const pillStyle: React.CSSProperties = isAwaiting
-            ? {
-                background: "var(--action-soft)",
-                border: `1px solid ${
-                  isViewing ? "var(--action-fg)" : "var(--action-border)"
-                }`,
-                color: "var(--action-fg)",
-              }
-            : isCurrent
-            ? {
-                background: "var(--accent-soft)",
-                border: `1px solid ${
-                  isViewing ? "var(--accent)" : "var(--accent-border)"
-                }`,
-                color: "var(--accent)",
-              }
-            : isDone
-            ? {
-                background: isViewing ? "var(--ready-soft)" : "var(--pill-bg)",
-                border: `1px solid ${
-                  isViewing ? "var(--ready-fg)" : "var(--ready-border)"
-                }`,
-                color: "var(--ready-fg)",
-              }
-            : isSkipped
-            ? {
-                background: "transparent",
-                border: `1px dashed ${
-                  isViewing ? "var(--accent)" : "var(--divider)"
-                }`,
-                color: "var(--text-faint)",
-              }
-            : {
-                background: "transparent",
-                border: `1px solid ${
-                  isViewing ? "var(--accent-border)" : "var(--divider)"
-                }`,
-                color: "var(--text-muted)",
-              };
-
-          return (
-            <React.Fragment key={stage}>
-              <button
-                type="button"
-                onClick={() => handleStepClick(stage)}
-                style={pillStyle}
-                title={`${meta.label} (${statusLabelKo}) — ${meta.description}`}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer transition-opacity hover:opacity-90"
-              >
-                {isDone ? (
-                  <Check className="w-3 h-3 shrink-0" />
-                ) : isSkipped ? (
-                  <SkipForward className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                ) : (
-                  <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{
-                      background: isAwaiting
-                        ? "var(--action-fg)"
-                        : isCurrent
-                        ? "var(--accent)"
-                        : "var(--text-faint)",
-                    }}
-                  />
-                )}
-                <span>{formatFlowStepperStageLabel(flow, stage)}</span>
-              </button>
-              {i < pipeline.length - 1 && (
-                <span
-                  className="text-[10px] opacity-40"
-                  style={{ color: "var(--text-faint)" }}
-                  aria-hidden="true"
-                >
-                  ›
-                </span>
-              )}
-            </React.Fragment>
-          );
-        })}
-      </div>
+      {/* Row 2: Connected Architectural Step Rail */}
+      <FlowStepRail
+        flow={flow}
+        viewingStage={viewingStage}
+        isAiRunning={isAiRunning}
+        variant="header"
+        onSelectStage={handleStepClick}
+      />
 
       {/* Inline instant jump/skip confirm strip */}
       {pendingJumpStage && (() => {

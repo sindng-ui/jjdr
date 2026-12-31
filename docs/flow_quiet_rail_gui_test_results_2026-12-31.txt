@@ -1,0 +1,121 @@
+# Flow Quiet Architectural Rail GUI/UX 개선 테스트 & 최종 점검 결과 (2026-12-31)
+
+- 기준 계획서: docs/flow_quiet_rail_gui_plan_2026-12-31.md
+- 최종 점검 & 수정 완료 일시: 2026-12-31 12:33 ~ 12:34 KST
+- 실행 명령: npm run check:perf && npm run check:map && npm run check:flow && npm run test && npm run build
+
+========================================================================
+0. final-check 4축 감사 발췌 및 수정 요약 (6건 완료)
+========================================================================
+1. [Regression · 중] FlowGateActionBar.tsx
+   - 카드 컨테이너 overflow-hidden -> overflow-visible + 상단 2px 헤더 바 rounded-t-2xl 적용
+     (FlowSessionPicker direction="down" 드롭다운 클리핑 방지)
+   - isReferencePreview 분기 추가 (Build 중 01-plan.md 참고 열람 / 04-pr-log / 05-summary 열람 시
+     빨간 --action-fg/READY 대신 차분한 --accent / PLAN REF 톤 표시)
+2. [Re-render & Regression · 중] FlowWorkingHero.tsx
+   - <ZenSessionLiveDigest fallbackText={copy.headline} /> 제거(헤드라인 중복 노출 차단)
+   - 격리된 React.memo 리프 컴포넌트 FlowWorkingLiveDigestBar 신설:
+     selectSessionLiveDigestFromState / selectSessionLiveDigestStageFromState O(1) 구독,
+     liveDigest 없을 때 null 반환 (280ms 틱 시 부모 무리렌더 + 0 중복)
+3. [Re-render & CPU · 중] FlowPipelineMiniDots.tsx
+   - 렌더당 { ...palette, ...geom } 객체 스프레드 할당 제거
+   - 모듈 스코프 정적 룩업 테이블(CLASSIC_SEG_STYLES / CLASSIC_SEG_COMPACT_STYLES /
+     SCENIC_SEG_STYLES / SCENIC_SEG_COMPACT_STYLES) 프리빌드로 0-alloc 렌더
+     (기존 테스트 계약 심볼 CLASSIC_DOT_STYLES / SCENIC_DOT_STYLES 및 flexGrow: 2.2 보존)
+4. [Regression · 중] FlowCleanupOptionsCard.tsx
+   - useEffect(() => setDetailsOpen(false), [branch]) 추가로 워크트리 전환 시 접힘 상태 리셋
+   - storageSummaryText에 "· 브랜치 삭제" / "· 미머지 브랜치 삭제" 반영하여 접힘 상태에서도
+     브랜치 삭제 여부 한눈에 노출
+5. [CPU & 일관성 · 하]
+   - FlowStepRail.tsx: 상수 스타일 호이스팅 + useMemo gridTemplateColumns 스타일 캐시
+   - FlowPresetLiveRail.tsx: O(N) stageById Map useMemo 캐시 및 정적 스타일 호이스팅
+   - FlowStageChip.tsx: MICRO_SEG_DONE / MICRO_SEG_ACTIVE / MICRO_SEG_IDLE / MICRO_SEG_SKIPPED 호이스팅
+   - FlowPlanGoalCard.tsx: 하드코딩 "01" 대신 getStageNumberCode(flow, "plan") 정렬
+6. [Regression Guard] src/utils/__tests__/flowHardening.test.ts
+   - 위 6건(overflow-visible, isReferencePreview, FlowWorkingLiveDigestBar,
+     CLASSIC_SEG_STYLES, MICRO_SEG_DONE, setDetailsOpen(false), 브랜치 삭제 등) 회귀 계약 테스트 추가
+
+========================================================================
+1. npm run check:perf — PASS
+========================================================================
+- src/utils/performanceSettings.test.ts (5 tests) PASS
+- src/utils/reconcileDashboard.test.ts (3 tests) PASS
+- src/store/useUiStore.test.ts (16 tests) PASS
+- src/workers/dashboardIncremental.test.ts (7 tests) PASS
+- src/store/useAppStore.test.ts (7 tests) PASS
+- src/utils/performanceContracts.test.ts (14 tests) PASS
+  * Zero-Blur static contract: PASS (0 violations)
+  * 900-line ceiling on all FE/RS files: PASS (0 violations)
+  * strictDirs O(1) store subscription isolation: PASS (0 violations)
+Summary: Test Files 6 passed (6) | Tests 52 passed (52) | Duration 1.31s
+
+========================================================================
+2. npm run check:map — PASS
+========================================================================
+- APP_MAP.md: 87 lines (11.9 KB)
+- docs/app_map/flow.md: 100 lines (24.1 KB) — FlowStepRail.tsx, FlowPresetLiveRail.tsx 등록 완료
+- Mapped entries: 582 | Checked in 25ms
+PASS: 모든 링크·경로·커버리지·용량 기준을 충족합니다.
+
+========================================================================
+3. npm run check:flow — PASS
+========================================================================
+[Frontend Vitest — 16 Suites, 114 Tests]
+- src/utils/flowMachine.test.ts (7 tests) PASS
+- src/store/useFlowStore.test.ts (6 tests) PASS
+- src/utils/flowQuickReviewers.test.ts (9 tests) PASS
+- src/utils/flowCustomPipeline.test.ts (5 tests) PASS
+- src/utils/__tests__/flowAutopilot.test.ts (8 tests) PASS
+- src/utils/flowCleanupSummary.test.ts (3 tests) PASS
+- src/utils/flowViewState.test.ts (11 tests) PASS
+- src/utils/flowRegistry.test.ts (5 tests) PASS
+- src/utils/flowArtifactRecovery.test.ts (3 tests) PASS
+- src/utils/flowBuildCompletion.test.ts (6 tests) PASS
+- src/utils/flowCodeReviewLoop.test.ts (2 tests) PASS
+- src/utils/flowSyncHelpers.test.ts (3 tests) PASS
+- src/utils/__tests__/flowHumanDecision.test.ts (8 tests) PASS
+- src/utils/aiSubmitGuard.test.ts (13 tests) PASS
+- src/utils/flowWorkspace.test.ts (10 tests) PASS
+- src/utils/__tests__/flowHardening.test.ts (15 tests, final-check 회귀 계약 포함) PASS
+Summary: Test Files 16 passed (16) | Tests 114 passed (114) | Duration 1.09s
+
+[Backend Cargo — flow::]
+- running 55 tests -> test result: ok. 55 passed; 0 failed; 0 ignored; 421 filtered out (7.72s)
+
+========================================================================
+4. npm run test (전체 Vitest 스위트) — PASS
+========================================================================
+Summary: Test Files 121 passed (121) | Tests 695 passed (695) | Duration 5.81s
+
+========================================================================
+5. npm run build (tsc && vite build) — PASS
+========================================================================
+- tsc typecheck: 0 errors
+- vite build: 3588 modules transformed, built in 18.20s
+
+========================================================================
+6. 최종 파일 줄 수 & 성능 자가 점검 (ALL <= 900 lines)
+========================================================================
+- FlowStepRail.tsx (신규): 263 lines
+- FlowPresetLiveRail.tsx (신규): 152 lines
+- FlowStepperHeader.tsx: 336 lines (기존 416줄 -> -80줄)
+- FlowGlanceStrip.tsx: 116 lines (기존 178줄 -> -62줄)
+- FlowGateActionBar.tsx: 599 lines
+- FlowPlanGoalCard.tsx: 327 lines (기존 347줄 -> -20줄)
+- FlowAutopilotToggle.tsx: 252 lines
+- FlowWorkingHero.tsx: 409 lines
+- FlowBuildArtifactCard.tsx: 306 lines
+- FlowDecisionHeroCard.tsx: 893 lines (※ 900줄 상한 근접 — 추가 확장 시 분리 권장)
+- FlowCleanupWorkspace.tsx: 647 lines
+- FlowCleanupOptionsCard.tsx: 370 lines
+- FlowLeftPaneShell.tsx: 893 lines (※ 900줄 상한 근접 — 추가 확장 시 분리 권장)
+- FlowStageChip.tsx: 182 lines
+- FlowHeaderPill.tsx: 159 lines
+- FlowPipelineMiniDots.tsx: 176 lines
+- ZenChillClassicFlowRow.tsx: 727 lines
+- ZenScenicFlowCard.tsx: 535 lines
+
+- Zero-Blur: PASS (backdrop-blur / backdrop-filter / filter: blur / drop-shadow 0건)
+- GPU 합성 애니메이션 전용: .jjdr-flow-beam(translateX), FlowHeaderPill(scaleX), idle 절전 상속
+- O(1) 구독 격리: FlowWorkingLiveDigestBar(단건 원시 selector) + EMPTY_PREVIEW_LINES 상수
+- F-INV-10 / F-INV-14 비퇴행: Zen 1-Line 고정 유지, WorkingHero/GateActionBar 무스피너/무이모지

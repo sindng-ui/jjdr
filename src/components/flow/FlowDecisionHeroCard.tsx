@@ -442,6 +442,18 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
     isViewingCurrentStage &&
     !isPlanRecovery &&
     Boolean(model.primary?.supportsSessionPicker);
+  const willRenderBuildArtifacts = Boolean(
+    (showBuildArtifacts ?? viewingStage === "build") &&
+      onRefreshBuildSummary &&
+      onOpenBuildFullDiff &&
+      onOpenBuildFile
+  );
+  const showNextStageHint = Boolean(
+    isViewingCurrentStage &&
+      nextStageId &&
+      !isPlanRecovery &&
+      !showInterruptedResume
+  );
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex items-center justify-center">
@@ -478,6 +490,14 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {showNextStageHint && (
+                <span
+                  className="font-mono-code text-[10.5px] truncate max-w-[140px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  다음: {nextStageLabel}
+                </span>
+              )}
               {viewingDesc.capabilities.supportsLocalVerify && model.isCiOnly && (
                 <span
                   className="font-mono-code text-[10px] font-semibold tracking-wider uppercase px-2 py-0.5 rounded-md"
@@ -521,8 +541,8 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
             </p>
           </div>
 
-          {/* Editorial Goal Quote Block */}
-          {flow.goal.trim() && (
+          {/* Editorial Goal Quote Block (omitted when Build Artifact Card takes visual focus) */}
+          {flow.goal.trim() && !willRenderBuildArtifacts && (
             <div
               className="pl-3.5 py-0.5 flex flex-col gap-0.5 text-left"
               style={{ borderLeft: "2px solid var(--accent-border)" }}
@@ -543,7 +563,7 @@ export const FlowDecisionHeroCard = React.memo(function FlowDecisionHeroCard({
           )}
 
           {/* Build / Code-Edit ActionGate Artifact Summary Card (file count, +/- lines, clickable files) */}
-          {(showBuildArtifacts ?? viewingStage === "build") &&
+          {willRenderBuildArtifacts &&
             onRefreshBuildSummary &&
             onOpenBuildFullDiff &&
             onOpenBuildFile && (

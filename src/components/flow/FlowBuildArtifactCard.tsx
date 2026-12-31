@@ -79,23 +79,50 @@ const BuildArtifactFileRow = React.memo(function BuildArtifactFileRow({
           {file.path}
         </span>
       </div>
-      <span className="font-mono-code text-[10.5px] tabular-nums shrink-0 inline-flex items-center gap-1">
-        {file.is_binary ? (
-          <span style={{ color: "var(--text-faint)" }}>bin</span>
-        ) : (
-          <>
-            {file.added_lines > 0 && (
-              <span style={{ color: "var(--ready-fg)" }}>+{file.added_lines}</span>
-            )}
-            {file.deleted_lines > 0 && (
-              <span style={{ color: "var(--warn-fg)" }}>-{file.deleted_lines}</span>
-            )}
-            {file.added_lines === 0 && file.deleted_lines === 0 && (
-              <span style={{ color: "var(--text-faint)" }}>0</span>
-            )}
-          </>
-        )}
-      </span>
+      <div className="flex items-center gap-2 shrink-0">
+        <span className="font-mono-code text-[10.5px] tabular-nums inline-flex items-center gap-1">
+          {file.is_binary ? (
+            <span style={{ color: "var(--text-faint)" }}>bin</span>
+          ) : (
+            <>
+              {file.added_lines > 0 && (
+                <span style={{ color: "var(--ready-fg)" }}>+{file.added_lines}</span>
+              )}
+              {file.deleted_lines > 0 && (
+                <span style={{ color: "var(--warn-fg)" }}>-{file.deleted_lines}</span>
+              )}
+              {file.added_lines === 0 && file.deleted_lines === 0 && (
+                <span style={{ color: "var(--text-faint)" }}>0</span>
+              )}
+            </>
+          )}
+        </span>
+        {!file.is_binary && (file.added_lines > 0 || file.deleted_lines > 0) && (() => {
+          const total = file.added_lines + file.deleted_lines;
+          const addPct = Math.round((file.added_lines / total) * 100);
+          return (
+            <span
+              className="w-9 h-[3px] rounded-full overflow-hidden flex shrink-0"
+              style={{ background: "var(--divider)" }}
+              aria-hidden="true"
+            >
+              {addPct > 0 && (
+                <span
+                  style={{ width: `${addPct}%`, background: "var(--ready-fg)" }}
+                />
+              )}
+              {addPct < 100 && (
+                <span
+                  style={{
+                    width: `${100 - addPct}%`,
+                    background: "var(--warn-fg)",
+                  }}
+                />
+              )}
+            </span>
+          );
+        })()}
+      </div>
     </button>
   );
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo } from "react";
-import { Check, ExternalLink, MessageSquare } from "lucide-react";
+import { Check, ExternalLink, MessageSquare, Zap } from "lucide-react";
 import type { EnrichedSession } from "../../types/domain";
 import type { ChillFlowItem } from "../../utils/zenChillFlows";
 import type { ChillOutgoingReviewerChip } from "../../utils/zenChillOverview";
@@ -309,6 +309,12 @@ export const ZenChillClassicFlowRow = React.memo(
 
     const hasContextCluster = Boolean(
       (outgoing && visibleReviewers.length > 0) || showActionHint
+    );
+
+    const isAutopilotActive = Boolean(
+      item.flow.autopilot?.enabled &&
+        (item.flow.autopilot.status === "running" ||
+          item.flow.autopilot.status === "paused")
     );
 
     const tooltip = [
@@ -637,6 +643,12 @@ export const ZenChillClassicFlowRow = React.memo(
                     {running && (
                       <span
                         className="jjdr-run-spinner jjdr-run-spinner-xs shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {isAutopilotActive && (
+                      <Zap
+                        className="w-2.5 h-2.5 shrink-0"
                         aria-hidden="true"
                       />
                     )}

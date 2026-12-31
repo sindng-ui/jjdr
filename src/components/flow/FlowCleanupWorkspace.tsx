@@ -349,11 +349,20 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
     "cleanup",
     flow.pr_number ? `CLEANUP · PR #${flow.pr_number}` : "CLEANUP"
   );
+  const journeySummaryParts = [
+    flow.pr_number != null
+      ? `PR #${flow.pr_number} ${isMerged ? "머지됨" : "오픈"}`
+      : isMerged
+      ? "머지됨"
+      : null,
+    tracker && tracker.current_round > 0 ? `리뷰 R${tracker.current_round}` : null,
+    availableDocs.length > 0 ? `산출물 ${availableDocs.length}건` : null,
+  ].filter(Boolean);
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto px-5 py-6 flex items-start justify-center">
       <div
-        className="relative w-full max-w-[540px] rounded-[22px] overflow-visible flex flex-col my-auto"
+        className="relative w-full max-w-[500px] rounded-[22px] overflow-visible flex flex-col my-auto"
         style={{
           background:
             "radial-gradient(65% 55% at 0% 0%, var(--ready-soft) 0%, transparent 72%), var(--card-bg)",
@@ -418,20 +427,39 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
             </div>
           </div>
 
-          {/* Headline + Goal */}
-          <div className="flex flex-col gap-1 text-left">
+          {/* Headline + Compact 1-Line Journey Summary */}
+          <div className="flex flex-col gap-1.5 text-left">
             <h2
               className="text-[19px] font-extrabold tracking-tight leading-snug"
               style={{ color: "var(--text-primary)" }}
             >
               작업 마무리를 선택하세요
             </h2>
-            <p
-              className="text-[12px] leading-relaxed"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              산출물을 PR 단위 폴더나 영구 아카이브에 보관하고, Worktree 정리 방식을 선택할 수 있습니다.
-            </p>
+            {journeySummaryParts.length > 0 ? (
+              <div
+                className="px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-[11px] font-mono-code"
+                style={{
+                  background: "var(--stage-solid)",
+                  border: "1px solid var(--divider)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <span className="truncate">{journeySummaryParts.join(" · ")}</span>
+                <span
+                  className="font-sans font-bold shrink-0"
+                  style={{ color: "var(--ready-fg)" }}
+                >
+                  {isMerged ? "완료 준비" : "정리 가능"}
+                </span>
+              </div>
+            ) : (
+              <p
+                className="text-[12px] leading-relaxed"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                산출물을 PR 단위 폴더나 영구 아카이브에 보관하고, Worktree 정리 방식을 선택할 수 있습니다.
+              </p>
+            )}
           </div>
 
           {flow.goal.trim() && (

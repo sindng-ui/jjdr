@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight, Play, Settings2, SkipForward } from "lucide-react";
-import type { FlowPresetId } from "../../types/flow";
+import { ArrowRight, Play, SkipForward } from "lucide-react";
+import type { FlowPresetId, FlowState } from "../../types/flow";
 import {
   FLOW_PRESET_META,
   FLOW_PRESET_ORDER,
@@ -8,11 +8,13 @@ import {
 } from "../../utils/flowMachine";
 import { getStageNumberCode } from "../../utils/flowRegistry";
 import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
+import { FlowPresetLiveRail } from "./FlowPresetLiveRail";
 
 interface FlowPlanGoalCardProps {
   projectId: string;
   worktreePath?: string;
   branch: string;
+  flow?: Pick<FlowState, "pipeline" | "custom_stages"> | null;
   initialGoal: string;
   initialPreset?: FlowPresetId;
   initialAutopilot?: boolean;
@@ -20,12 +22,13 @@ interface FlowPlanGoalCardProps {
   isCiOnly: boolean;
   busy: boolean;
   skipNextLabel?: string;
-  pipelinePreviewLabels?: readonly string[];
   onStartPlan: (goal: string, preset: FlowPresetId, autopilot: boolean) => void;
   onSkipToBuild: (autopilot?: boolean) => void;
   onCancelEdit?: () => void;
   onOpenPipelineConfig?: () => void;
 }
+
+const EMPTY_FLOW_PIPELINE: Pick<FlowState, "pipeline" | "custom_stages"> = {};
 
 /**
  * Step 1 Plan Goal Entry card harmonized with the luxury minimal Flow card system.
@@ -35,6 +38,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
   projectId,
   worktreePath,
   branch,
+  flow,
   initialGoal,
   initialPreset = "full",
   initialAutopilot = false,
@@ -42,7 +46,6 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
   isCiOnly,
   busy,
   skipNextLabel = "구현",
-  pipelinePreviewLabels,
   onStartPlan,
   onSkipToBuild,
   onCancelEdit,
@@ -90,7 +93,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
       className="flex-1 min-h-0 overflow-y-auto px-6 py-8 flex items-center justify-center"
     >
       <div
-        className="relative w-full max-w-[500px] rounded-[22px] overflow-hidden flex flex-col"
+        className="relative w-full max-w-[520px] rounded-[22px] overflow-hidden flex flex-col"
         style={{
           background:
             "radial-gradient(65% 55% at 0% 0%, var(--accent-soft) 0%, transparent 72%), var(--card-bg)",
@@ -107,7 +110,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
           }}
         />
 
-        <div className="p-7 flex flex-col gap-5">
+        <div className="p-6 flex flex-col gap-4">
           {/* Top Telemetry Row */}
           <div className="flex items-center justify-between gap-3">
             <div className="inline-flex items-center gap-2">
@@ -119,7 +122,7 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
                 className="font-mono-code text-[10.5px] font-bold tracking-[0.14em] uppercase"
                 style={{ color: "var(--accent)" }}
               >
-                {getStageNumberCode(null, "plan")}
+                {getStageNumberCode(flow, "plan")}
               </span>
             </div>
 
@@ -204,35 +207,12 @@ export const FlowPlanGoalCard = React.memo(function FlowPlanGoalCard({
                 );
               })}
             </div>
-            <p
-              className="text-[11px] leading-snug"
-              style={{ color: "var(--text-faint)" }}
-            >
-              {FLOW_PRESET_META[preset].description}
-            </p>
-            {pipelinePreviewLabels && pipelinePreviewLabels.length > 0 && (
-              <div className="mt-1 flex items-center justify-between gap-2 flex-wrap">
-                <span
-                  className="text-[10.5px] font-mono-code truncate"
-                  style={{ color: "var(--text-muted)" }}
-                  title={pipelinePreviewLabels.join(" › ")}
-                >
-                  {pipelinePreviewLabels.join(" › ")}
-                </span>
-                {onOpenPipelineConfig && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={onOpenPipelineConfig}
-                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold cursor-pointer hover:underline disabled:opacity-40 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    <Settings2 className="w-3 h-3" />
-                    <span>단계·스킬 설정</span>
-                  </button>
-                )}
-              </div>
-            )}
+            <FlowPresetLiveRail
+              flow={flow ?? EMPTY_FLOW_PIPELINE}
+              preset={preset}
+              busy={busy}
+              onOpenPipelineConfig={onOpenPipelineConfig}
+            />
           </div>
 
           {/* Per-Flow Autopilot Toggle (Default OFF) */}

@@ -703,11 +703,81 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(scenicCard).not.toContain("item.projectColor");
     expect(scenicCard).not.toContain("hidden group-hover:inline-flex");
 
-    // 4. FlowPipelineMiniDots supports dynamic density, hoisted dot styles & tooltip export
+    // 4. FlowPipelineMiniDots supports dynamic density, hoisted 0-alloc segment styles & tooltip export
     const miniDots = readRepoFile("src/components/zen/FlowPipelineMiniDots.tsx");
     expect(miniDots).toContain("export function formatFlowPipelineDotsTooltip");
     expect(miniDots).toContain("resolveDotDensityClasses");
     expect(miniDots).toContain("CLASSIC_DOT_STYLES");
     expect(miniDots).toContain("SCENIC_DOT_STYLES");
+    expect(miniDots).toContain("CLASSIC_SEG_STYLES");
+    expect(miniDots).toContain("flexGrow: 2.2");
+  });
+
+  it("Quiet Architectural Rail static contracts: shared FlowStepRail, FlowPresetLiveRail, editorial FlowGateActionBar, micro-bar FlowStageChip, scaleX FlowHeaderPill, and collapsible Cleanup", () => {
+    const stepRail = readRepoFile("src/components/flow/FlowStepRail.tsx");
+    expect(stepRail).toContain("data-flow-step-rail={variant}");
+    expect(stepRail).toContain("jjdr-flow-beam");
+    expect(stepRail).toContain("VIEWING_DIFFERENT_STYLE");
+    expect(stepRail).not.toContain("jjdr-run-spinner");
+
+    const stepperHeader = readRepoFile("src/components/flow/FlowStepperHeader.tsx");
+    expect(stepperHeader).toContain("<FlowStepRail");
+    expect(stepperHeader).toContain('variant="header"');
+    expect(stepperHeader).toContain("jjdr-ghost-btn");
+
+    const glanceStrip = readRepoFile("src/components/flow/FlowGlanceStrip.tsx");
+    expect(glanceStrip).toContain("<FlowStepRail");
+    expect(glanceStrip).toContain('variant="glance"');
+
+    const presetRail = readRepoFile("src/components/flow/FlowPresetLiveRail.tsx");
+    expect(presetRail).toContain('data-flow-preset-live-rail="true"');
+    expect(presetRail).toContain("skip_in_hotfix");
+
+    const planGoalCard = readRepoFile("src/components/flow/FlowPlanGoalCard.tsx");
+    expect(planGoalCard).toContain("<FlowPresetLiveRail");
+    expect(planGoalCard).toContain("rows={5}");
+    expect(planGoalCard).toContain("<FlowAutopilotToggle");
+
+    const registry = readRepoFile("src/utils/flowRegistry.ts");
+    const headlineMatches = registry.match(/topBannerHeadline:\s*["`][^"`]+["`]/g) ?? [];
+    expect(headlineMatches.length).toBeGreaterThanOrEqual(6);
+    for (const line of headlineMatches) {
+      expect(line).not.toMatch(/[📋📘🔍🚀💬✨📄]/u);
+    }
+
+    const gateBar = readRepoFile("src/components/flow/FlowGateActionBar.tsx");
+    expect(gateBar).toContain("getStageNumberCode");
+    expect(gateBar).toContain("viewingStage?: FlowStageId");
+    expect(gateBar).toContain("overflow-visible");
+    expect(gateBar).not.toContain("rounded-2xl overflow-hidden");
+    expect(gateBar).toContain("isReferencePreview");
+    expect(gateBar).toContain("jjdr-dot-pulse");
+    expect(gateBar).not.toContain("jjdr-run-spinner");
+
+    const workingHero = readRepoFile("src/components/flow/FlowWorkingHero.tsx");
+    expect(workingHero).toContain("FlowWorkingLiveDigestBar");
+    expect(workingHero).toContain("selectSessionLiveDigestFromState");
+    expect(workingHero).toContain("if (!liveDigest) return null");
+    expect(workingHero).not.toMatch(/MonsterAvatar|workerPersona|jjdr-run-spinner|LIVE TELEMETRY/);
+
+    const stageChip = readRepoFile("src/components/flow/FlowStageChip.tsx");
+    expect(stageChip).toContain('data-flow-chip-micro-bar="true"');
+    expect(stageChip).toContain("MICRO_SEG_DONE");
+    expect(stageChip).toContain("<Zap");
+
+    const headerPill = readRepoFile("src/components/flow/FlowHeaderPill.tsx");
+    expect(headerPill).toContain("scaleX(");
+    expect(headerPill).toContain("<Zap");
+
+    const classicRow = readRepoFile("src/components/zen/ZenChillClassicFlowRow.tsx");
+    expect(classicRow).toContain("isAutopilotActive");
+    const scenicCard = readRepoFile("src/components/zen/ZenScenicFlowCard.tsx");
+    expect(scenicCard).toContain("isAutopilotActive");
+
+    const cleanupOpts = readRepoFile("src/components/flow/FlowCleanupOptionsCard.tsx");
+    expect(cleanupOpts).toContain('data-flow-cleanup-details-toggle="true"');
+    expect(cleanupOpts).toContain('data-flow-cleanup-dirty-guard="true"');
+    expect(cleanupOpts).toContain("setDetailsOpen(false)");
+    expect(cleanupOpts).toContain("브랜치 삭제");
   });
 });

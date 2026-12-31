@@ -136,7 +136,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
     kind: "doc_gate",
     description: "코드 수정 전 구현 계획서 작성 및 승인",
     awaitingSuffix: "결재",
-    topBannerHeadline: "📋 계획서가 준비되었습니다 — 검토 후 승인하세요",
+    topBannerHeadline: "계획서가 준비되었습니다 — 검토 후 승인하세요",
     workingCopy: {
       headline: "계획서를 작성하고 있습니다",
       subtitle: "완료되면 결재 화면이 자동으로 열립니다.",
@@ -163,7 +163,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
     kind: "action_gate",
     description: "승인된 계획서에 따라 코드 구현",
     awaitingSuffix: "완료",
-    topBannerHeadline: "📘 승인된 계획서 참고 중 — 구현 완료 후 다음 단계를 선택하세요",
+    topBannerHeadline: "승인된 계획서 참고 중 — 구현 완료 후 다음 단계를 선택하세요",
     workingCopy: {
       headline: "구현을 진행하고 있습니다",
       subtitle: "작업이 완료되면 다음 선택지가 자동으로 열립니다.",
@@ -189,7 +189,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
     kind: "doc_gate",
     description: "계획 대비 Diff 누락·버그·회귀 사전 검토",
     awaitingSuffix: "확인",
-    topBannerHeadline: "🔍 자체 리뷰 리포트가 준비되었습니다 — 결과를 확인하세요",
+    topBannerHeadline: "자체 리뷰 리포트가 준비되었습니다 — 결과를 확인하세요",
     workingCopy: {
       headline: "자체 리뷰를 진행하고 있습니다",
       subtitle: "리포트 작성이 끝나면 검토 화면이 자동으로 열립니다.",
@@ -217,7 +217,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
     kind: "external_action",
     description: "커밋·푸시 및 일반 GitHub PR 생성 (본문 미리 작성 가능)",
     awaitingSuffix: "발행",
-    topBannerHeadline: "🚀 PR 본문이 준비되었습니다 — 확인 후 일반 PR로 발행하세요",
+    topBannerHeadline: "PR 본문이 준비되었습니다 — 확인 후 일반 PR로 발행하세요",
     workingCopy: {
       headline: "PR을 생성하고 있습니다",
       subtitle: "커밋·푸시 및 GitHub PR 생성이 완료되면 코드리뷰 단계로 이어집니다.",
@@ -242,7 +242,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
     kind: "workspace",
     description: "리뷰어 지정, 피드백 반영, 재리뷰 요청 반복 트래킹",
     awaitingSuffix: "확인",
-    topBannerHeadline: "💬 코드 리뷰 상세 로그(04-pr-log.md)를 열람 중입니다",
+    topBannerHeadline: "코드 리뷰 상세 로그(04-pr-log.md)를 열람 중입니다",
     workingCopy: {
       headline: "코드 리뷰 작업을 진행하고 있습니다",
       subtitle: "우측 AI 작업이 끝나면 코드리뷰 화면으로 이어집니다.",
@@ -268,7 +268,7 @@ export const FLOW_STAGE_REGISTRY: Record<BuiltinFlowStageId, FlowStageDescriptor
     kind: "workspace",
     description: "PR 단위 산출물 폴더 저장, 영구 아카이브 및 Worktree 마무리",
     awaitingSuffix: "대기",
-    topBannerHeadline: "✨ PR 회고 요약(05-summary.md)을 열람 중입니다",
+    topBannerHeadline: "PR 회고 요약(05-summary.md)을 열람 중입니다",
     workingCopy: {
       headline: "PR 회고 요약을 작성하고 있습니다",
       subtitle: "05-summary.md 작성이 끝나면 정리 화면에서 확인·저장할 수 있습니다.",
@@ -334,7 +334,7 @@ function buildCustomStageDescriptor(spec: FlowCustomStageSpec): FlowStageDescrip
       kind: "doc_gate",
       description,
       awaitingSuffix: "결재",
-      topBannerHeadline: `📄 ${label} 문서가 준비되었습니다 — 검토 후 승인하세요`,
+      topBannerHeadline: `${label} 문서가 준비되었습니다 — 검토 후 승인하세요`,
       workingCopy: {
         headline: `${label} 단계를 진행하고 있습니다`,
         subtitle: "완료되면 문서 검토 및 결재 화면이 자동으로 열립니다.",
@@ -361,7 +361,7 @@ function buildCustomStageDescriptor(spec: FlowCustomStageSpec): FlowStageDescrip
     kind: "action_gate",
     description,
     awaitingSuffix: "완료",
-    topBannerHeadline: `📘 승인된 계획서 참고 중 — ${label} 완료 후 다음 단계를 선택하세요`,
+    topBannerHeadline: `승인된 계획서 참고 중 — ${label} 완료 후 다음 단계를 선택하세요`,
     workingCopy: {
       headline: `${label} 단계를 진행하고 있습니다`,
       subtitle: "작업이 완료되면 다음 단계 선택지가 자동으로 열립니다.",

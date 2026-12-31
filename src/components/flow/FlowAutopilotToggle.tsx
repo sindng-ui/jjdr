@@ -183,32 +183,31 @@ export const FlowAutopilotToggle = React.memo(function FlowAutopilotToggle({
 
   return (
     <div
-      className="rounded-2xl p-3 flex flex-col gap-2"
+      className="rounded-xl px-3 py-2 flex flex-col gap-1.5 transition-colors"
       style={{
-        background: enabled ? "var(--run-soft)" : "var(--input-bg)",
+        background: enabled ? "var(--run-soft)" : "var(--stage-solid)",
         border: `1px solid ${enabled ? "var(--run-border)" : "var(--divider)"}`,
       }}
     >
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-start gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <Zap
-            className="w-3.5 h-3.5 shrink-0 mt-0.5"
+            className="w-3.5 h-3.5 shrink-0"
             style={{ color: enabled ? "var(--run-fg)" : "var(--text-muted)" }}
           />
-          <div className="flex flex-col gap-0.5 min-w-0 text-left">
-            <span
-              className="text-[11.5px] font-extrabold leading-tight"
-              style={{ color: "var(--text-primary)" }}
-            >
-              자동 진행 (Autopilot)
-            </span>
-            <span
-              className="text-[10.5px] leading-snug"
-              style={{ color: "var(--text-muted)" }}
-            >
-              계획 → 구현 → 자체리뷰/수정 → PR → 리뷰 요청까지 자동 실행 (사람 결정 필요 시 자동 정지)
-            </span>
-          </div>
+          <span
+            className="text-[11.5px] font-extrabold leading-tight shrink-0"
+            style={{ color: "var(--text-primary)" }}
+          >
+            자동 진행 (Autopilot)
+          </span>
+          <span
+            className="text-[10.5px] truncate"
+            style={{ color: "var(--text-muted)" }}
+            title="계획 → 구현 → 자체리뷰/수정 → PR → 리뷰 요청까지 자동 실행 (사람 결정 필요 시 자동 정지)"
+          >
+            · 결정 필요 시 자동 정지
+          </span>
         </div>
         <button
           type="button"

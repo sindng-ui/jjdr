@@ -27,9 +27,9 @@ JJDR Flow 개발 모드는 단순한 체크리스트 흉내가 아니라 **실�
 1. **물 흐르듯한 진입과 진행 (Zero Friction)**:
    - Worktree 생성 시점에는 브랜치와 AI만 고르고 즉시 생성(0ms 모달 닫힘) → 생성 직후 자동으로 `Alt+W` 좌측 Step 1 목표 입력 화면이 열려 바로 일을 시작합니다.
    - 각 단계 완료 시 다음 선택지(승인/수정/스킵/편집)가 문서 상단 배너 또는 좌측 중앙 대형 카드로 명료하게 나타나며, `Ctrl+Enter` 1회로 도장 결재 및 다음 단계 지시가 즉시 전달됩니다.
-2. **진지하고 고급스러운 미니멀 아키텍처 UI (`F-INV-14`)**:
-   - **금지 요소**: 캐릭터/몬스터 아바타·페르소나 이름, 깨지거나 촌스러운 원형 회전 스피너(`jjdr-run-spinner`), 카드 내부 중복 단계 진행 트랙, 우측 XTerm과 중복되는 `LIVE TELEMETRY` 미러 박스, 모든 `blur`/`backdrop-filter`/`drop-shadow`.
-   - **통일된 3종 카드 언어 (`FlowWorkingHero`, `FlowDecisionHeroCard`, `FlowPlanGoalCard`)**: 2px 상단 그라데이션 헤어라인 · 미세한 좌상단 방사형 틴트 · 모노스페이스 단계 헤더 · 좌측 보더 `GOAL` 인용 블록 · 단일 2px GPU `.jjdr-flow-beam` 스윕(작업 중 전용) · 헤어라인 구분 세컨더리 액션 리스트.
+2. **진지하고 고급스러운 미니멀 아키텍처 UI (`Quiet Architectural Rail`, `F-INV-14`)**:
+   - **금지 요소**: 캐릭터/몬스터 아바타·페르소나 이름, 깨지거나 촌스러운 원형 회전 스피너(`jjdr-run-spinner`), 카드 내부 중복 단계 진행 트랙, 우측 XTerm과 중복되는 `LIVE TELEMETRY` 미러 박스, 문서 결재 바 이모지(`📋`/`🔍`/`🚀`), 모든 `blur`/`backdrop-filter`/`drop-shadow`.
+   - **통일된 Quiet Architectural Rail 언어**: 상단 스테퍼(`FlowStepperHeader`)와 Glance(`FlowGlanceStrip`)가 공용 `FlowStepRail`(연결형 세그먼트 바·AI 실행 중 `.jjdr-flow-beam`·본진 `current` vs 과거 열람 `viewing` 시각 분리)을 공유하고, 문서 결재 바(`FlowGateActionBar`)·중앙 카드(`FlowWorkingHero`+O(1) 1줄 `<ZenSessionLiveDigest>`, `FlowDecisionHeroCard`, `FlowPlanGoalCard`+`FlowPresetLiveRail`, `FlowCleanupWorkspace`+3-Way 세그먼트/접이식 세부 설정)는 2px 상단 그라데이션 헤어라인·미세 좌상단 라디얼 틴트·모노스페이스 단계 코드로 100% 통일하며, 외부 Flow 카드(`FlowPipelineMiniDots` 2.2x 활성 캡슐 세그먼트, `FlowStageChip` 3px 마이크로 바, `FlowHeaderPill` 분수+GPU `scaleX` 헤어라인+Autopilot `<Zap>`)까지 동일한 공간 진행 언어로 연결합니다.
 3. **강제 없는 유연함 (Always Skippable)**:
    - 6단계(`Plan → Build → Self-Review → PR → Code Review → Cleanup`)가 기본입니다. Stage 4 `PR`은 **오직 PR 생성(`gh pr create`)까지만** 담당하며, PR URL 감지 즉시 장기 반복 리뷰 전용 Stage 5 `Code Review`로 자동 전환됩니다. 리뷰와 머지(GitHub 직접 머지 포함)가 끝나면 Stage 6 `Cleanup(정리)`에서 PR 단위 문서 폴더 저장·영구 아카이브·Worktree 삭제/유지 등 마무리 작업을 자유롭게 선택합니다. 사내 대형 프로젝트(CI 의존)나 핫픽스 상황을 위해 **모든 단계에서 1클릭 스킵**과 **작업 성격별 프리셋(`Full 6단계` / `Hotfix` / `문서·리팩토링`)**을 제공합니다.
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  CornerUpLeft,
   FlaskConical,
   MessageSquare,
   Pencil,
@@ -9,9 +10,17 @@ import {
   Send,
   SkipForward,
 } from "lucide-react";
-import type { FlowGateActionModel } from "../../utils/flowMachine";
-import { getFlowStageDescriptor } from "../../utils/flowRegistry";
-import type { FlowState } from "../../types/flow";
+import {
+  getFlowStageDocFile,
+  getFlowStageRecord,
+  type FlowGateActionModel,
+} from "../../utils/flowMachine";
+import {
+  getEffectiveFlowPipeline,
+  getFlowStageDescriptor,
+  getStageNumberCode,
+} from "../../utils/flowRegistry";
+import type { FlowStageId, FlowState } from "../../types/flow";
 import { useUiStore } from "../../store/useUiStore";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import {
@@ -25,6 +34,7 @@ export { DEFAULT_SESSION_CHOICE, type FlowSessionChoice };
 interface FlowGateActionBarProps {
   model: FlowGateActionModel;
   flow?: FlowState;
+  viewingStage?: FlowStageId;
   worktreePath?: string;
   busy: boolean;
   isAiRunning?: boolean;
@@ -51,6 +61,7 @@ interface FlowGateActionBarProps {
 export const FlowGateActionBar = React.memo(function FlowGateActionBar({
   model,
   flow,
+  viewingStage,
   worktreePath,
   busy,
   isAiRunning = false,
@@ -204,27 +215,58 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
 
   if (!isViewingCurrentStage) {
     const canEditPastDoc = canEditViewingDoc ?? model.canEditDoc;
+    const pipeline = getEffectiveFlowPipeline(flow);
+    const activeViewStage = viewingStage ?? model.stage;
+    const viewIdx = pipeline.indexOf(activeViewStage);
+    const curStage = flow?.current_stage ?? model.stage;
+    const curIdx = pipeline.indexOf(curStage);
+    const viewDesc = getFlowStageDescriptor(activeViewStage, flow);
+    const curDesc = getFlowStageDescriptor(curStage, flow);
+    const viewDocName = getFlowStageDocFile(activeViewStage, flow) ?? viewDesc.label;
+    const viewStageNum = String(Math.max(1, viewIdx + 1)).padStart(2, "0");
+    const curStageNum = String(Math.max(1, curIdx + 1)).padStart(2, "0");
+
     return (
       <div
         className="shrink-0 mx-3.5 mt-3 mb-1 px-4 py-2.5 rounded-2xl flex items-center justify-between gap-2 text-xs"
         style={{
-          background: "var(--card-bg)",
-          border: "1px solid var(--card-border)",
+          background: "var(--accent-soft)",
+          border: "1px solid var(--accent-border)",
         }}
       >
-        <span
-          className="font-semibold truncate min-w-0"
-          style={{ color: "var(--text-muted)" }}
-        >
-          이전 단계 문서를 열람 중입니다.
-        </span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="font-mono-code text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0"
+            style={{
+              background: "var(--card-bg)",
+              color: "var(--accent)",
+            }}
+          >
+            STAGE {viewStageNum} 열람
+          </span>
+          <span
+            className="font-semibold truncate min-w-0"
+            style={{ color: "var(--text-primary)" }}
+            title={viewDocName}
+          >
+            {viewDocName}
+          </span>
+          {flow && (
+            <span
+              className="text-[11px] hidden sm:inline shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              · 현재 진행: {curStageNum} {curDesc.label}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {canEditPastDoc && (
             <button
               type="button"
               disabled={busy}
               onClick={onStartEditDoc}
-              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+              className="jjdr-ghost-btn inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer disabled:opacity-40"
               style={{ color: "var(--text-secondary)" }}
             >
               <Pencil className="w-3 h-3 shrink-0" />
@@ -234,9 +276,10 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
           <button
             type="button"
             onClick={onReturnToCurrentStage}
-            className="jjdr-primary-btn px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+            className="jjdr-primary-btn inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer"
           >
-            현재 단계로 돌아가기
+            <CornerUpLeft className="w-3 h-3 shrink-0" />
+            <span>{flow ? `${curDesc.shortLabel} 단계로` : "현재 단계로"}</span>
           </button>
         </div>
       </div>
@@ -244,246 +287,313 @@ export const FlowGateActionBar = React.memo(function FlowGateActionBar({
   }
 
   const stageDesc = getFlowStageDescriptor(model.stage, flow);
+  const stageRec = flow ? getFlowStageRecord(flow, model.stage) : null;
+  const stageDocName = getFlowStageDocFile(model.stage, flow);
+  const stageDocRev = stageRec?.doc_revision ?? 0;
+  const isReferencePreview = Boolean(
+    onReturnToWorking &&
+      (stageDesc.capabilities.canPeekApprovedPlan ||
+        stageDesc.capabilities.usesDedicatedWorkspace)
+  );
+  const accentFg = isStaleRevisionDoc
+    ? "var(--warn-fg)"
+    : isReferencePreview
+    ? "var(--accent)"
+    : "var(--action-fg)";
+  const accentSoft = isStaleRevisionDoc
+    ? "var(--warn-soft)"
+    : isReferencePreview
+    ? "var(--accent-soft)"
+    : "var(--action-soft)";
+  const stageCode = getStageNumberCode(
+    flow,
+    model.stage,
+    isStaleRevisionDoc
+      ? `${stageDesc.codeTag} UPDATE`
+      : isReferencePreview
+      ? stageDesc.capabilities.canPeekApprovedPlan
+        ? "PLAN REF"
+        : stageDesc.codeTag
+      : `${stageDesc.codeTag} READY`
+  );
 
   return (
     <div
-      className="shrink-0 relative mx-3.5 mt-3 mb-1 px-4 py-3.5 rounded-2xl flex flex-col gap-2.5"
+      className="shrink-0 relative mx-3.5 mt-3 mb-1 rounded-2xl overflow-visible flex flex-col"
       style={{
-        background: "var(--card-bg)",
+        background: `radial-gradient(50% 80% at 0% 0%, ${accentSoft} 0%, transparent 70%), var(--card-bg)`,
         border: `1px solid ${
-          isStaleRevisionDoc ? "var(--warn-border)" : "var(--accent-border)"
+          isStaleRevisionDoc ? "var(--warn-border)" : "var(--card-border)"
         }`,
       }}
     >
-      {/* Prominent contextual decision headline */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        {isStaleRevisionDoc ? (
-          <span
-            className="inline-flex items-center gap-1.5 text-[13px] font-extrabold tracking-tight"
-            style={{ color: "var(--warn-fg)" }}
-          >
-            <span
-              className="inline-block w-2 h-2 rounded-full shrink-0"
-              style={{ background: "var(--warn-fg)" }}
-            />
-            <span>
-              수정 반영 대기 중 — 이전 {stageDesc.docLabel ?? "문서"} 표시 중
-            </span>
-          </span>
-        ) : (
-          <span
-            className="text-[13px] font-extrabold tracking-tight"
-            style={{ color: "var(--text-primary)" }}
-          >
-            {stageDesc.topBannerHeadline}
-          </span>
-        )}
-        <div className="flex items-center gap-1.5">
-          {isStaleRevisionDoc && onManualDocCheck && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onManualDocCheck}
-              title="단계 문서가 갱신되었는지 다시 확인합니다"
-              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
-              style={{ color: "var(--warn-fg)", borderColor: "var(--warn-border)" }}
-            >
-              <RefreshCw className="w-3 h-3 shrink-0" />
-              <span>문서 다시 확인</span>
-            </button>
-          )}
-          {stageDesc.capabilities.supportsLocalVerify && model.isCiOnly && (
-            <span
-              className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold"
-              style={{
-                background: "var(--warn-soft)",
-                border: "1px solid var(--warn-border)",
-                color: "var(--warn-fg)",
-              }}
-            >
-              CI 검증 프로젝트
-            </span>
-          )}
-          {onReturnToWorking && (
-            <button
-              type="button"
-              onClick={onReturnToWorking}
-              className="jjdr-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <ArrowLeft className="w-3 h-3" />
-              <span>
-                {stageDesc.capabilities.usesDedicatedWorkspace
-                  ? `${stageDesc.shortLabel} 화면으로`
-                  : "선택 화면으로"}
-              </span>
-            </button>
-          )}
-        </div>
-      </div>
+      {/* Crisp 2px architectural top gradient hairline */}
+      <div
+        className="h-[2px] w-full shrink-0 rounded-t-2xl"
+        style={{
+          background: `linear-gradient(90deg, ${accentFg} 0%, transparent 72%)`,
+        }}
+      />
 
-      {/* Main action row */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 flex-wrap">
-          {model.primary && (
-            <button
-              type="button"
-              disabled={busy || waitingForStageDoc}
-              onClick={() => onRunPrimary(sessionChoice, false)}
-              title={
-                waitingForStageDoc
-                  ? "우측 AI가 단계 문서를 작성 완료하면 활성화됩니다"
-                  : "Ctrl+Enter"
-              }
-              className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold cursor-pointer disabled:opacity-40"
+      <div className="px-4 py-3 flex flex-col gap-2.5">
+        {/* Editorial Telemetry & Headline Row */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+              style={{ background: accentFg }}
+              aria-hidden="true"
+            />
+            <span
+              className="font-mono-code text-[10px] font-bold tracking-[0.14em] uppercase shrink-0"
+              style={{ color: accentFg }}
             >
-              <Check className="w-4 h-4" />
-              <span>
-                {busy
-                  ? "전달 중…"
-                  : waitingForStageDoc
-                  ? "문서 작성 대기 중…"
-                  : model.primary.label}
+              {stageCode}
+            </span>
+            {isStaleRevisionDoc ? (
+              <span
+                className="text-xs font-bold truncate"
+                style={{ color: "var(--warn-fg)" }}
+              >
+                수정 반영 대기 중 — 이전 {stageDesc.docLabel ?? "문서"} 표시 중
               </span>
-              {!busy && !waitingForStageDoc && (
-                <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-mono-code bg-black/20">
-                  Ctrl+Enter
+            ) : (
+              <span
+                className="text-xs font-bold truncate"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {stageDesc.topBannerHeadline}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {stageDocName && (
+              <span
+                className="font-mono-code text-[10.5px] hidden sm:inline shrink-0"
+                style={{ color: "var(--text-faint)" }}
+              >
+                {stageDocName}
+                {stageDocRev > 0 ? ` · rev ${stageDocRev}` : ""}
+              </span>
+            )}
+            {isStaleRevisionDoc && onManualDocCheck && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onManualDocCheck}
+                title="단계 문서가 갱신되었는지 다시 확인합니다"
+                className="jjdr-ghost-btn inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--warn-fg)" }}
+              >
+                <RefreshCw className="w-3 h-3 shrink-0" />
+                <span>문서 다시 확인</span>
+              </button>
+            )}
+            {stageDesc.capabilities.supportsLocalVerify && model.isCiOnly && (
+              <span
+                className="font-mono-code px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase"
+                style={{
+                  background: "var(--warn-soft)",
+                  border: "1px solid var(--warn-border)",
+                  color: "var(--warn-fg)",
+                }}
+              >
+                CI ONLY
+              </span>
+            )}
+            {onReturnToWorking && (
+              <button
+                type="button"
+                onClick={onReturnToWorking}
+                className="jjdr-ghost-btn inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <ArrowLeft className="w-3 h-3" />
+                <span>
+                  {stageDesc.capabilities.usesDedicatedWorkspace
+                    ? `${stageDesc.shortLabel} 화면으로`
+                    : "선택 화면으로"}
                 </span>
-              )}
-            </button>
-          )}
-
-          {model.primary?.supportsSessionPicker && (
-            <FlowSessionPicker
-              value={sessionChoice}
-              onChange={setSessionChoice}
-              disabled={busy}
-              direction="down"
-              align="left"
-            />
-          )}
-
-          {model.secondaryDirectPr && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onRunSecondaryDirectPr}
-              className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-40"
-              style={{ color: "var(--text-primary)" }}
-            >
-              <span>{model.secondaryDirectPr.label}</span>
-            </button>
-          )}
-
-          {model.secondaryPrDraft && onRunSecondaryPrDraft && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onRunSecondaryPrDraft}
-              className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40"
-              style={{ color: "var(--text-secondary)" }}
-              title="03-pr-draft.md 로컬 본문을 먼저 작성해 검토한 뒤 일반 PR로 발행합니다"
-            >
-              <span>{model.secondaryPrDraft.label}</span>
-            </button>
-          )}
-
-          {model.canRevise && (
-            <button
-              type="button"
-              data-flow-feedback-toggle="true"
-              disabled={busy}
-              onClick={() => setFeedbackOpen((v) => !v)}
-              className={`jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer ${
-                feedbackOpen ? "jjdr-pill-active" : ""
-              }`}
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <MessageSquare className="w-3 h-3 shrink-0" />
-              <span>수정 요청</span>
-            </button>
-          )}
-
-          {model.canEditDoc && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onStartEditDoc}
-              className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Pencil className="w-3 h-3" />
-              <span>직접 편집</span>
-            </button>
-          )}
-
-          {model.showLocalVerify && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onRunLocalVerify}
-              className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer"
-              style={{ color: "var(--ready-fg)" }}
-              title="프로젝트에 설정된 Verify Command 실행"
-            >
-              <FlaskConical className="w-3 h-3" />
-              <span>로컬 검증</span>
-            </button>
-          )}
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Right: On-the-spot 1-click Skip */}
-        {model.skip && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onRunSkip}
-            className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-semibold cursor-pointer disabled:opacity-40 shrink-0"
-            style={{ color: "var(--text-muted)" }}
-            title="지금 이 단계를 건너뛰고 바로 다음으로 이동"
+        {/* Main action row: Primary CTA left, Quiet Ghost Tools right */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            {model.primary && (
+              <button
+                type="button"
+                disabled={busy || waitingForStageDoc}
+                onClick={() => onRunPrimary(sessionChoice, false)}
+                title={
+                  waitingForStageDoc
+                    ? "우측 AI가 단계 문서를 작성 완료하면 활성화됩니다"
+                    : "Ctrl+Enter"
+                }
+                className="jjdr-primary-btn inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-40"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {busy
+                    ? "전달 중…"
+                    : waitingForStageDoc
+                    ? "문서 작성 대기 중…"
+                    : model.primary.label}
+                </span>
+                {!busy && !waitingForStageDoc && (
+                  <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono-code bg-black/20">
+                    Ctrl+Enter
+                  </span>
+                )}
+              </button>
+            )}
+
+            {model.primary?.supportsSessionPicker && (
+              <FlowSessionPicker
+                value={sessionChoice}
+                onChange={setSessionChoice}
+                disabled={busy}
+                direction="down"
+                align="left"
+              />
+            )}
+
+            {model.secondaryDirectPr && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onRunSecondaryDirectPr}
+                className="jjdr-pill inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>{model.secondaryDirectPr.label}</span>
+              </button>
+            )}
+
+            {model.secondaryPrDraft && onRunSecondaryPrDraft && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onRunSecondaryPrDraft}
+                className="jjdr-ghost-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                style={{ color: "var(--text-secondary)" }}
+                title="03-pr-draft.md 로컬 본문을 먼저 작성해 검토한 뒤 일반 PR로 발행합니다"
+              >
+                <span>{model.secondaryPrDraft.label}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 flex-wrap shrink-0">
+            {model.canRevise && (
+              <button
+                type="button"
+                data-flow-feedback-toggle="true"
+                disabled={busy}
+                onClick={() => setFeedbackOpen((v) => !v)}
+                className={`jjdr-ghost-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer ${
+                  feedbackOpen ? "jjdr-pill-active" : ""
+                }`}
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <MessageSquare className="w-3 h-3 shrink-0" />
+                <span>수정 요청</span>
+              </button>
+            )}
+
+            {model.canEditDoc && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onStartEditDoc}
+                className="jjdr-ghost-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Pencil className="w-3 h-3 shrink-0" />
+                <span>편집</span>
+              </button>
+            )}
+
+            {model.showLocalVerify && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onRunLocalVerify}
+                className="jjdr-ghost-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold cursor-pointer"
+                style={{ color: "var(--ready-fg)" }}
+                title="프로젝트에 설정된 Verify Command 실행"
+              >
+                <FlaskConical className="w-3 h-3 shrink-0" />
+                <span>로컬 검증</span>
+              </button>
+            )}
+
+            {model.skip && (
+              <>
+                {(model.canRevise || model.canEditDoc || model.showLocalVerify) && (
+                  <span
+                    className="opacity-30 px-0.5 text-[11px]"
+                    style={{ color: "var(--text-faint)" }}
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onRunSkip}
+                  className="jjdr-ghost-btn inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer disabled:opacity-40"
+                  style={{ color: "var(--text-muted)" }}
+                  title="지금 이 단계를 건너뛰고 바로 다음으로 이동"
+                >
+                  <SkipForward className="w-3 h-3 shrink-0" />
+                  <span>{model.skip.label}</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Inline 1-line revision feedback bar */}
+        {feedbackOpen && (
+          <form
+            ref={feedbackFormRef}
+            onSubmit={handleSendFeedback}
+            data-flow-feedback-open="true"
+            className="flex items-center gap-1.5 pt-1"
           >
-            <SkipForward className="w-3 h-3" />
-            <span>{model.skip.label}</span>
-          </button>
+            <input
+              type="text"
+              autoFocus
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                  if (e.key === "Enter") e.preventDefault();
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setFeedbackOpen(false);
+                }
+              }}
+              placeholder="수정 요청 내용을 1줄로 입력 후 Enter…"
+              className="jjdr-input flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!feedbackText.trim() || busy}
+              className="jjdr-primary-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
+            >
+              <Send className="w-3 h-3 shrink-0" />
+              <span>전송</span>
+            </button>
+          </form>
         )}
       </div>
-
-      {/* Inline 1-line revision feedback bar */}
-      {feedbackOpen && (
-        <form
-          ref={feedbackFormRef}
-          onSubmit={handleSendFeedback}
-          data-flow-feedback-open="true"
-          className="flex items-center gap-1.5 pt-1"
-        >
-          <input
-            type="text"
-            autoFocus
-            value={feedbackText}
-            onChange={(e) => setFeedbackText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                if (e.key === "Enter") e.preventDefault();
-                return;
-              }
-              if (e.key === "Escape") {
-                e.stopPropagation();
-                setFeedbackOpen(false);
-              }
-            }}
-            placeholder="수정 요청 내용을 1줄로 입력 후 Enter…"
-            className="jjdr-input flex-1 min-w-0 px-3 py-1.5 rounded-full text-xs"
-          />
-          <button
-            type="submit"
-            disabled={!feedbackText.trim() || busy}
-            className="jjdr-primary-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] font-bold disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            <Send className="w-3 h-3 shrink-0" />
-            <span>전송</span>
-          </button>
-        </form>
-      )}
     </div>
   );
 });

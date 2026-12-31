@@ -71,27 +71,29 @@ Worktree 기반 경량 AIDLC 개발 플로우 6단계(`Plan → Build → Self-R
 | :--- | :--- | :--- |
 | `src/components/flow/stageViewRegistry.ts` | `FlowWorkingHero`·`FlowDecisionHeroCard` 동적 카피/헤더 어댑터(`F-INV-03` 불변 문구 포함) | `FlowPrWorkingMode`, `FlowWorkingCopy`, `FlowDecisionCopy`, `resolveWorkingHeroCopy`, `resolveDecisionHeroCopy` |
 | `src/components/flow/FlowLeftPaneShell.tsx` | Flow 좌측 워크스페이스 오케스트레이터(Autopilot 배너/토글·Build 산출물·문서/코드 뷰어 연동, `React.memo`, Zero-Blur) | `FlowLeftPaneShell` |
-| `src/components/flow/FlowWorkingHero.tsx` | AI 작업/PR 감지 중 진행 카드(2px `.jjdr-flow-beam`, 실시간 변경 카운터, `React.memo`, Zero-Blur) | `FlowWorkingHero`, `FlowPrWorkingMode` |
-| `src/components/flow/FlowDecisionHeroCard.tsx` | 문서 없는 결재·전환 단계 카드(Build 산출물·중단 복구·PR 생성/조회, `React.memo`, Zero-Blur) | `FlowDecisionHeroCard`, `FlowPrReviewState` |
-| `src/components/flow/FlowBuildArtifactCard.tsx` | Build 구현 산출물 카드(변경 통계·6행 접이식 파일 목록·Diff 열기, `React.memo`, Zero-Blur) | `FlowBuildArtifactCard` |
+| `src/components/flow/FlowWorkingHero.tsx` | AI 작업/PR 감지 중 진행 카드(2px `.jjdr-flow-beam`, 분수, O(1) 1줄 `<ZenSessionLiveDigest>`, 변경 카운터, `React.memo`, Zero-Blur) | `FlowWorkingHero`, `FlowPrWorkingMode` |
+| `src/components/flow/FlowDecisionHeroCard.tsx` | 문서 없는 결재·전환 단계 카드(Build 산출물·다음 단계 힌트·중단 복구·PR 생성/조회, `React.memo`, Zero-Blur) | `FlowDecisionHeroCard`, `FlowPrReviewState` |
+| `src/components/flow/FlowBuildArtifactCard.tsx` | Build 구현 산출물 카드(변경 통계·6행 접이식 파일 목록·3px diff 비율 바·Diff 열기, `React.memo`, Zero-Blur) | `FlowBuildArtifactCard` |
 | `src/components/flow/FlowCodeReviewWorkspace.tsx` | Stage 5 미니멀 코드리뷰 워크스페이스(`FlowPrReviewPanel` 위임, `React.memo`, Zero-Blur) | `FlowCodeReviewWorkspace` |
-| `src/components/flow/FlowCleanupWorkspace.tsx` | Stage 6 마무리 허브(번들·요약 복사·회고·3-Way 정리, `React.memo`, Zero-Blur) | `FlowCleanupWorkspace` |
-| `src/components/flow/FlowCleanupOptionsCard.tsx` | `FlowCleanupWorkspace` 내장 번들·아카이브·3-Way 정리 체크리스트 (`React.memo`, Zero-Blur) | `FlowCleanupOptionsCard` |
+| `src/components/flow/FlowCleanupWorkspace.tsx` | Stage 6 마무리 허브(여정 요약 스트립·번들·요약 복사·회고·3-Way 정리, `React.memo`, Zero-Blur) | `FlowCleanupWorkspace` |
+| `src/components/flow/FlowCleanupOptionsCard.tsx` | `FlowCleanupWorkspace` 내장 3-Way 세그먼트·상시 Dirty 경고·접이식 보관 세부 설정 (`React.memo`, Zero-Blur) | `FlowCleanupOptionsCard` |
 | `src/components/flow/FlowPrReviewPanel.tsx` | Stage 5 단일 카드 코드리뷰 패널(리뷰어 칩·모달·재요청·이력·PR로그, `React.memo`, Zero-Blur) | `FlowPrReviewPanel` |
 | `src/components/flow/FlowRerequestPanel.tsx` | Stage 5 인라인 재리뷰 선택 패널(개별/일괄 3-Tier 등급 지정, `React.memo`, Zero-Blur) | `FlowRerequestPanel` |
-| `src/components/flow/FlowPlanGoalCard.tsx` | 목표 입력·프리셋·Autopilot 토글 카드(`Ctrl+Enter` 시작, `React.memo`, Zero-Blur) | `FlowPlanGoalCard` |
-| `src/components/flow/FlowStepperHeader.tsx` | 상단 1줄 인터랙티브 스테퍼(Autopilot pill·스킵·내보내기·파일 탐색 전환, `React.memo`) | `FlowStepperHeader` |
-| `src/components/flow/FlowAutopilotToggle.tsx` | Flow별 Autopilot ON/OFF 컨트롤(`card` 즐겨찾기 2명 프리뷰 / `pill` 헤더 토글, `React.memo`, Zero-Blur) | `FlowAutopilotToggle` |
+| `src/components/flow/FlowPlanGoalCard.tsx` | 목표 입력(`rows={5}`)·프리셋 라이브 레일·Autopilot 토글 카드(`Ctrl+Enter` 시작, `React.memo`, Zero-Blur) | `FlowPlanGoalCard` |
+| `src/components/flow/FlowPresetLiveRail.tsx` | `FlowPlanGoalCard`용 실시간 프리셋 스킵/실행 단계 수 프리뷰 미니 레일 (`React.memo`, Zero-Blur) | `FlowPresetLiveRail`, `FlowPresetLiveRailProps` |
+| `src/components/flow/FlowStepRail.tsx` | `FlowStepperHeader`·`FlowGlanceStrip` 공용 연결형 세그먼트 레일(`current` vs `viewing` 분리·실행 빔, `React.memo`, Zero-Blur) | `FlowStepRail`, `FlowStepRailProps` |
+| `src/components/flow/FlowStepperHeader.tsx` | 상단 고스트 유틸 헤더 + 공용 `FlowStepRail` + 점프 확인 스트립 (`React.memo`, Zero-Blur) | `FlowStepperHeader` |
+| `src/components/flow/FlowAutopilotToggle.tsx` | Flow별 Autopilot ON/OFF 컨트롤(슬림 1줄 `card`+프리뷰 / `pill` 헤더 토글, `React.memo`, Zero-Blur) | `FlowAutopilotToggle` |
 | `src/components/flow/FlowAutopilotBanner.tsx` | 상단 슬림 Autopilot 5초 카운트다운(`[지금 진행]`/`[멈추기]`)·일시정지·완료 배너(OFF 시 `null`, `React.memo`, Zero-Blur) | `FlowAutopilotBanner` |
 | `src/components/flow/FlowDocEditor.tsx` | Flow 단계 마크다운 인라인 편집기(`Ctrl+S`·`저장 & 승인`, `React.memo`, Zero-Blur) | `FlowDocEditor` |
-| `src/components/flow/FlowGateActionBar.tsx` | 마크다운 상단 결재 배너 카드(구 문서 경고·실행 잠금·`Ctrl+Enter`·수정/편집/스킵, `React.memo`) | `FlowGateActionBar`, `FlowSessionChoice`, `DEFAULT_SESSION_CHOICE` |
+| `src/components/flow/FlowGateActionBar.tsx` | 마크다운 상단 에디토리얼 결재 바(2px 헤어라인·무이모지·과거 단계 열람 배지·고스트 보조 유틸·`Ctrl+Enter`, `React.memo`) | `FlowGateActionBar`, `FlowSessionChoice`, `DEFAULT_SESSION_CHOICE` |
 | `src/components/flow/FlowSessionPicker.tsx` | 공용 Zero-Blur 세션 실행 방식 피커(`같은 세션`/`새 세션`/타 AI, `React.memo`) | `FlowSessionPicker`, `FlowSessionChoice`, `DEFAULT_SESSION_CHOICE` |
 | `src/components/flow/FlowPromoteModal.tsx` | `React.lazy` 단발성 Worktree 1클릭 Flow 전환 모달(프리셋·목표·Autopilot, `React.memo`, Zero-Blur) | `FlowPromoteModal` |
 | `src/components/flow/FlowArchiveModal.tsx` | `React.lazy` 영구 Flow 아카이브 브라우저(검색·마크다운 미리보기, `React.memo`, Zero-Blur) | `FlowArchiveModal` |
 | `src/components/flow/FlowPipelineConfigModal.tsx` | `React.lazy` 프로젝트별 파이프라인 & 스킬 체인 설정 모달 (`React.memo`, Zero-Blur) | `FlowPipelineConfigModal` |
 | `src/components/flow/FlowPipelineStageRow.tsx` | 파이프라인 1단계 행 카드(순번·이동·스킬 자동완성·오설정 경고, `React.memo`, Zero-Blur) | `FlowPipelineStageRow` |
 | `src/components/flow/FlowCustomStageEditorCard.tsx` | 커스텀 단계 인라인 편집 카드(이름·모드·스킬·지시·문서·Hotfix 스킵, `React.memo`, Zero-Blur) | `FlowCustomStageEditorCard` |
-| `src/components/flow/FlowStageChip.tsx` | `RadarWorktreeRow`·Zen용 O(1) 단계 알약(실행 중 스피너/톤·중단 경고, `React.memo`) | `FlowStageChip` |
-| `src/components/flow/FlowGlanceStrip.tsx` | `RadarGlanceStage`용 O(1) 미니 스테퍼 + `[Flow 문서 열기]` 카드 (`React.memo`) | `FlowGlanceStrip` |
+| `src/components/flow/FlowStageChip.tsx` | `RadarWorktreeRow`·Zen용 O(1) 단계 알약(3px 마이크로 바·Autopilot 번개·스피너/중단 경고, `React.memo`) | `FlowStageChip` |
+| `src/components/flow/FlowGlanceStrip.tsx` | `RadarGlanceStage`용 O(1) 공용 `FlowStepRail` + `[Flow 문서 열기]` 카드 (`React.memo`) | `FlowGlanceStrip` |
 | `src/components/flow/FlowZenGateBanner.tsx` | `ZenHeroCard`용 O(1) Flow 결재 배너 (`React.memo`) | `FlowZenGateBanner` |
-| `src/components/flow/FlowHeaderPill.tsx` | `TerminalDrawerHeader` `#PR` 옆 O(1) `[🧭 Flow]` 스플릿 토글 칩 (`React.memo`) | `FlowHeaderPill` |
+| `src/components/flow/FlowHeaderPill.tsx` | `TerminalDrawerHeader` `#PR` 옆 O(1) `[🧭 N/M Flow ⚡]` 스플릿 토글 칩(GPU `scaleX` 헤어라인, `React.memo`) | `FlowHeaderPill` |
