@@ -1,18 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import {
-  Check,
-  Home,
-  MoreHorizontal,
-  Terminal,
-} from "lucide-react";
+import { Home } from "lucide-react";
 import type {
   AutoReviewJob,
   EnrichedSession,
   ProjectConfig,
   WorktreeInfo,
 } from "../../types/domain";
-import { formatElapsed } from "../../utils/format";
 import { useAppStore } from "../../store/useAppStore";
 import { useUiStore } from "../../store/useUiStore";
 import {
@@ -30,11 +24,8 @@ import {
   teardownWorktree,
 } from "../../services/tauriBridge";
 import { acknowledgeReadySession } from "../../utils/sessionAck";
-import {
-  resolveAutoReviewRowStatus,
-  type AutoReviewRowStatus,
-} from "../../utils/radarAutoReview";
-import { getAutoReviewPillStyle } from "../../utils/radarRowHelpers";
+import { resolveAutoReviewRowStatus } from "../../utils/radarAutoReview";
+import { RadarRowRightSlot } from "./RadarRowRightSlot";
 import { FlowStageChip } from "../flow/FlowStageChip";
 import { tryOpenFlowWorkspaceForWorktree } from "../../utils/flowWorkspace";
 import { resolveWorktreeDisplay } from "../../utils/worktreeDisplay";
@@ -64,26 +55,6 @@ interface RadarWorktreeRowProps {
   showProjectBadge?: boolean;
   unreorderable?: boolean;
   autoReviewJob?: AutoReviewJob | null;
-}
-
-function renderAutoReviewStatusPill(status: AutoReviewRowStatus) {
-  const palette = getAutoReviewPillStyle(status.tone);
-  return (
-    <span
-      title={status.tooltip}
-      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0"
-      style={{
-        background: palette.bg,
-        border: palette.border,
-        color: palette.fg,
-      }}
-    >
-      {status.spinning && (
-        <span className="jjdr-run-spinner shrink-0" aria-hidden="true" />
-      )}
-      <span>{status.label}</span>
-    </span>
-  );
 }
 
 /**
@@ -307,7 +278,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
     }
   };
 
-  const openMenuAt = (x: number, y: number) => {
+  const openMenuAtImpl = (x: number, y: number) => {
     const ui = useUiStore.getState();
     ui.selectCardAndAttach({
       cardKey,
@@ -322,6 +293,47 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       sessions,
     });
   };
+  const openMenuAtRef = useRef(openMenuAtImpl);
+  openMenuAtRef.current = openMenuAtImpl;
+  const openMenuAt = useCallback((x: number, y: number) => {
+    openMenuAtRef.current(x, y);
+  }, []);
+
+  const handleCleanupOrphanRef = useRef(handleCleanupOrphanAutoReview);
+  handleCleanupOrphanRef.current = handleCleanupOrphanAutoReview;
+  const openOrLaunchRef = useRef(openOrLaunch);
+  openOrLaunchRef.current = openOrLaunch;
+
+  const handleCleanupOrphanSync = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      void handleCleanupOrphanRef.current(e);
+    },
+    []
+  );
+
+  const handleApproveTerminal = useCallback((address: string) => {
+    void approveTerminal(address);
+  }, []);
+
+  const handleOpenOrLaunchSync = useCallback(() => {
+    void openOrLaunchRef.current();
+  }, []);
+
+  const handleAcknowledgeReady = useCallback(
+    (targetSession: EnrichedSession) => {
+      setAckFlash(true);
+      if (ackTimerRef.current !== null) clearTimeout(ackTimerRef.current);
+      ackTimerRef.current = setTimeout(() => {
+        ackTimerRef.current = null;
+        setAckFlash(false);
+      }, 280);
+      acknowledgeReadySession(targetSession, {
+        showFeedbackToast: true,
+        toastLabel: titleText,
+      });
+    },
+    [titleText]
+  );
 
   const dotColor = isNeedsYou
     ? "var(--action-fg)"
@@ -424,7 +436,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         void openOrLaunch();
       }}
       style={rowStyle}
-      className={`group relative rounded-[12px] px-3 py-2 cursor-pointer select-none transition-colors min-w-0 ${
+      className={`@container/wt-row group relative rounded-[12px] px-3 @max-[300px]/wt-row:px-2 py-2 cursor-pointer select-none transition-colors min-w-0 ${
         isExiting ? "jjdr-wt-exit" : ""
       } ${isRecentlyAdded ? "jjdr-wt-new-enter" : ""} ${
         ackFlash ? "jjdr-ack-sweep" : ""
@@ -443,8 +455,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
       )}
 
       {/* Single-line Row: Status Ring Dot + Name + Clean Right Status/Metric */}
-      <div className="flex items-center justify-between gap-2.5 min-w-0">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+      <div className="flex items-center justify-between gap-2.5 @max-[300px]/wt-row:gap-1.5 min-w-0">
+        <div className="flex items-center gap-2 @max-[300px]/wt-row:gap-1.5 min-w-0 flex-1">
           {bulkSelectMode && (
             <input
               type="checkbox"
@@ -550,12 +562,12 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
             >
               <span>#{prBadge.prNumber}</span>
               {reviewStatus && (
-                <>
+                <span className="hidden @[265px]/wt-row:inline-flex items-center gap-1">
                   <span className="opacity-55">·</span>
                   <span className="font-sans text-[10px] font-bold tracking-tight">
                     {reviewStatus.compactChipLabel}
                   </span>
-                </>
+                </span>
               )}
             </button>
           )}
@@ -591,7 +603,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
           )}
 
           <span
-            className="text-[14px] font-bold tracking-tight truncate"
+            className="flex-[0_1_auto] min-w-0 text-[14px] font-bold tracking-tight truncate"
             title={display.tooltipText}
             style={{
               color:
@@ -660,6 +672,7 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
               sessionAddress={session?.address ?? null}
               omitPrPrefix={Boolean(prBadge)}
               hideSpinner
+              compactMicroBarContainerClass="hidden @[250px]/wt-row:inline-flex"
             />
           )}
 
@@ -703,7 +716,8 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
                 : fallbackDetail?.stage ?? null;
             return digest ? (
               <span
-                className="inline-flex items-center min-w-0 max-w-[190px] opacity-80"
+                data-radar-live-digest="true"
+                className="hidden @[290px]/wt-row:inline-flex flex-[1_1_0%] min-w-0 max-w-[200px] overflow-hidden items-center opacity-80"
                 style={{ color: "var(--text-muted)" }}
               >
                 <LiveDigestLine
@@ -725,156 +739,24 @@ export const RadarWorktreeRow = React.memo(function RadarWorktreeRow({
         </div>
 
         {/* Right Side: Approve CTA OR Agent+Elapsed + Subtle Overflow Menu */}
-        <div
-          data-no-drag="true"
-          className="flex items-center gap-1.5 shrink-0"
-        >
-          {autoReviewStatus && isAutoReviewCleaning ? (
-            <>
-              {renderAutoReviewStatusPill(autoReviewStatus)}
-              {canCleanupOrphanAutoReview && (
-                <button
-                  type="button"
-                  disabled={cleaningOrphan}
-                  onClick={(e) => void handleCleanupOrphanAutoReview(e)}
-                  title="임시 자동 리뷰 Worktree 즉시 정리"
-                  className="px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
-                  style={{
-                    background: "var(--action-fg)",
-                    color: "#ffffff",
-                  }}
-                >
-                  {cleaningOrphan ? "정리 중" : "정리"}
-                </button>
-              )}
-            </>
-          ) : canQuickApprove && session ? (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); void approveTerminal(session.address); }}
-              onDoubleClick={(e) => e.stopPropagation()}
-              title={
-                session.terminal.status?.msg
-                  ? `승인 (Enter) · ${session.terminal.status.msg}`
-                  : "승인 (Enter)"
-              }
-              className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition-opacity hover:opacity-90"
-              style={{
-                background: "var(--action-fg)",
-                color: "#ffffff",
-              }}
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>승인</span>
-            </button>
-          ) : isNeedsYou && session ? (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); void openOrLaunch(); }}
-              onDoubleClick={(e) => e.stopPropagation()}
-              title={
-                session.terminal.status?.msg
-                  ? `Ctrl+N 점프 대상 · ${session.terminal.status.msg}`
-                  : "확인이 필요한 작업 (Ctrl+N 점프 대상)"
-              }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer transition-opacity hover:opacity-90"
-              style={{
-                background: "var(--action-fg)",
-                color: "#ffffff",
-              }}
-            >
-              <span>
-                {session.terminal.status?.state === "error"
-                  ? "오류"
-                  : session.terminal.status?.kind === "question"
-                  ? "질문"
-                  : "확인"}
-              </span>
-            </button>
-          ) : autoReviewStatus && autoReviewStatus.tone === "action" ? (
-            renderAutoReviewStatusPill(autoReviewStatus)
-          ) : isReady && session ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setAckFlash(true);
-                if (ackTimerRef.current !== null) clearTimeout(ackTimerRef.current);
-                ackTimerRef.current = setTimeout(() => {
-                  ackTimerRef.current = null;
-                  setAckFlash(false);
-                }, 280);
-                acknowledgeReadySession(session, {
-                  showFeedbackToast: true,
-                  toastLabel: titleText,
-                });
-              }}
-              onDoubleClick={(e) => e.stopPropagation()}
-              title={`완료 확인 (Zen 도장 찍기와 동일하게 처리) · ${session.agentLabel} · ${formatElapsed(
-                session.elapsedMs
-              )}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer transition-opacity hover:opacity-90"
-              style={{
-                background: "var(--ready-fg)",
-                color: "#091712",
-              }}
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>완료</span>
-            </button>
-          ) : session ? (
-            <span
-              className="text-xs font-mono-code tabular-nums"
-              style={{
-                color: isRunning ? "var(--run-fg)" : "var(--text-muted)",
-              }}
-            >
-              {session.agentLabel} · {formatElapsed(session.elapsedMs)}
-            </span>
-          ) : autoReviewStatus ? (
-            <>
-              {renderAutoReviewStatusPill(autoReviewStatus)}
-              {canCleanupOrphanAutoReview && (
-                <button
-                  type="button"
-                  disabled={cleaningOrphan}
-                  onClick={(e) => void handleCleanupOrphanAutoReview(e)}
-                  title="남아있는 임시 자동 리뷰 Worktree 즉시 정리"
-                  className="px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
-                  style={{
-                    background: "var(--pill-bg)",
-                    border: "1px solid var(--pill-border)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {cleaningOrphan ? "정리 중" : "정리"}
-                </button>
-              )}
-            </>
-          ) : null}
-
-          {isAttached && (
-            <Terminal
-              className="w-3.5 h-3.5 shrink-0"
-              style={{ color: "var(--accent)" }}
-            />
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenuAt(r.left, r.bottom + 4); }}
-            onDoubleClick={(e) => e.stopPropagation()}
-            title="메뉴 열기 (우클릭 / Alt+Enter)"
-            className={`p-1 rounded-full hover:bg-black/15 transition-opacity cursor-pointer ${
-              isSelected
-                ? "opacity-75 hover:opacity-100"
-                : "opacity-0 group-hover:opacity-80 hover:!opacity-100"
-            }`}
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <MoreHorizontal className="w-4 h-4" />
-          </button>
-        </div>
+        <RadarRowRightSlot
+          session={session}
+          isSelected={isSelected}
+          isAttached={isAttached}
+          isNeedsYou={isNeedsYou}
+          isReady={isReady}
+          isRunning={isRunning}
+          canQuickApprove={canQuickApprove}
+          autoReviewStatus={autoReviewStatus}
+          isAutoReviewCleaning={isAutoReviewCleaning}
+          canCleanupOrphanAutoReview={canCleanupOrphanAutoReview}
+          cleaningOrphan={cleaningOrphan}
+          onCleanupOrphan={handleCleanupOrphanSync}
+          onApprove={handleApproveTerminal}
+          onOpenOrLaunch={handleOpenOrLaunchSync}
+          onAcknowledgeReady={handleAcknowledgeReady}
+          onOpenMenu={openMenuAt}
+        />
       </div>
     </div>
   );

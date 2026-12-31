@@ -1,0 +1,50 @@
+=== JJDR Flow UX 3종 개선 + 최종 점검(Final Check) 수정 테스트 결과 (2026-12-31) ===
+
+대상 작업:
+1. Flow 워크트리 생성 시 타 작업 비침투 스마트 자동 오픈 + [Flow 열기] 클릭 액션 토스트
+2. Zen 모드 Flow 워크트리 도장(ZenHeroCard) 0% 원천 분리 + 권한 승인 포함 Flow 전용 오픈 + 전 경로 일괄 Ack
+3. Radar 좁은 좌측 패인에서 중앙 LiveDigest 최우선 수축 + @container 단계적 보조 메타 양보로 카드 이름 끝까지 유지
+4. 최종 점검(Final Check) 4축 감사 발견 7건 일괄 수정:
+   - FlowPermissionBanner: withFlowPaneDispatchGuard + approvingRef + mountedRef + 실패 시 clearFlowDispatched 롤백 + 중복 ack 제거
+   - ZenModeView + useZenInboxShortcuts: Time to Chill에서 Ctrl+N 확인 대기 Flow 점프 복구 + authoredReviews deps 추가
+   - zenFlowRouting.ts: raw terminals 루프 ackedByTurn / ackedBySnapshot 선행 가드로 기확인 done 세션 0-cost 스킵
+   - RadarRowRightSlot + RadarWorktreeRow: <290px 호버 ⋯ 버튼 Zero-Jitter 오버레이 전환, 미사용 titleText dead prop 제거, openMenuAt ref 안정화
+   - CreateWorktreeModal: [Flow 열기] 토스트 클릭 시 삭제/종료된 Flow 가드 추가
+   - TEST_COVERAGE_MATRIX.md & flowHardening.test.ts 회귀 계약 동기화
+
+------------------------------------------------------------
+1. npm run check:perf
+------------------------------------------------------------
+PASS — 6 test files / 52 tests passed (1.75s)
+- performanceContracts.test.ts (14 tests): Zero-Blur, 전 파일 <= 900줄, strictDirs O(1) 구독 격리 ALL PASS
+
+------------------------------------------------------------
+2. npm run check:map
+------------------------------------------------------------
+PASS — 586 mapped entries / Checked in 28ms
+- 모든 링크·경로·커버리지·용량 기준 충족
+
+------------------------------------------------------------
+3. npm run check:flow
+------------------------------------------------------------
+PASS — Frontend 18 test files / 127 tests passed + Rust flow:: 55 tests passed
+- src/utils/flowCreateAutoOpen.test.ts (8 tests) PASS
+- src/utils/zenFlowRouting.test.ts (4 tests, 기확인 raw done 0-cost 스킵 포함) PASS
+- src/utils/flowWorkspace.test.ts (10 tests) PASS
+- src/utils/__tests__/flowHardening.test.ts (16 tests) PASS
+- Rust cargo test -- flow:: 55 passed; 0 failed
+
+------------------------------------------------------------
+4. npm run check:review
+------------------------------------------------------------
+PASS — Frontend 20 test files + Rust review suite 179 passed; 0 failed (13.87s)
+
+------------------------------------------------------------
+5. npm run test (전체 Vitest 스위트)
+------------------------------------------------------------
+PASS — 123 test files / 708 tests passed
+
+------------------------------------------------------------
+6. npm run build (tsc && vite build)
+------------------------------------------------------------
+PASS — tsc 0 errors, vite build 3592 modules transformed in 28.38s

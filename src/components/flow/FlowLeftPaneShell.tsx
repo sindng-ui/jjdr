@@ -2,29 +2,15 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
-import {
-  getFlowStageDocFile,
-  getFlowStageRecord,
-  resolveFlowGateActions,
-} from "../../utils/flowMachine";
-import {
-  getEffectiveFlowPipeline,
-  getFlowStageDescriptor,
-  getNextActiveStage,
-} from "../../utils/flowRegistry";
+import { getFlowStageDocFile, getFlowStageRecord, resolveFlowGateActions } from "../../utils/flowMachine";
+import { getEffectiveFlowPipeline, getFlowStageDescriptor, getNextActiveStage } from "../../utils/flowRegistry";
 import { syncFlowStageDocInLeftPane } from "../../utils/flowWorkspace";
-import {
-  isFlowStageInterrupted,
-  resolveFlowPaneMode,
-} from "../../utils/flowViewState";
+import { isFlowStageInterrupted, resolveFlowPaneMode } from "../../utils/flowViewState";
 import { useFlowDispatchHandoff } from "../../hooks/useFlowDispatchHandoff";
 import { useFlowPaneActions } from "../../hooks/useFlowPaneActions";
 import { useFlowPrDetection } from "../../hooks/useFlowPrDetection";
 import { useFlowStageDocSync } from "../../hooks/useFlowStageDocSync";
-import {
-  flowFindCandidateDocs,
-  flowGetBuildSummary,
-} from "../../services/tauriFlowBridge";
+import { flowFindCandidateDocs, flowGetBuildSummary } from "../../services/tauriFlowBridge";
 import { normalizePath } from "../../workers/dashboardLogic";
 import { selectWorktreeAiLivenessMask } from "../../utils/flowLiveness";
 import {
@@ -38,6 +24,7 @@ import {
 } from "../../types/flow";
 import { FlowStepperHeader } from "./FlowStepperHeader";
 import { FlowAutopilotBanner } from "./FlowAutopilotBanner";
+import { FlowPermissionBanner } from "./FlowPermissionBanner";
 import { FlowDocEditor } from "./FlowDocEditor";
 import { FlowGateActionBar } from "./FlowGateActionBar";
 import { FlowPlanGoalCard } from "./FlowPlanGoalCard";
@@ -676,6 +663,10 @@ export const FlowLeftPaneShell = React.memo(function FlowLeftPaneShell({
         onResume={handleResumeAutopilot}
         onDisable={handleDisableAutopilot}
         onOpenCodeReview={handleSelectCodeReview}
+      />
+      <FlowPermissionBanner
+        worktreePath={worktreePath}
+        attachedAddress={attachedAddress}
       />
 
       {/* Mutually exclusive center workspace view */}

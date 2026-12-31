@@ -10,6 +10,10 @@ import {
   withFlowPaneDispatchGuard,
 } from "../../utils/flowWorkspace";
 import { markFlowAutopilotDispatchBarrier } from "../../utils/flowAutopilot";
+import {
+  acknowledgeWorktreeFlowSessions,
+  markFlowDispatched,
+} from "../../utils/zenFlowRouting";
 import { normalizePath } from "../../workers/dashboardLogic";
 import type { FlowPresetId } from "../../types/flow";
 import { FlowAutopilotToggle } from "./FlowAutopilotToggle";
@@ -87,6 +91,11 @@ export const FlowPromoteModal = React.memo(function FlowPromoteModal() {
           promptInstruction: res.prompt_instruction,
           sessionMode: "same_session",
         });
+      });
+      markFlowDispatched(target.worktreePath);
+      acknowledgeWorktreeFlowSessions(target.worktreePath, {
+        address: addr ?? target.address,
+        includeNonPermNeedsYou: true,
       });
       busyRef.current = false;
       setTarget(null);

@@ -46,9 +46,12 @@ vi.mock("./quickReply", () => ({
 }));
 
 import {
+  closeDocTerminalSplitMode,
+  handleDocSplitEscape,
   toggleDocTerminalSplitMode,
   toggleFlowWorkspaceSplitMode,
 } from "./docSplitWorkspace";
+import { resetFlowDispatchedForTests } from "./zenFlowRouting";
 import { dispatchQuickReply } from "./quickReply";
 import {
   cleanupFlowWorkspaceOnDocSplitExit,
@@ -69,6 +72,7 @@ describe("flowWorkspace terminal attach behavior", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFlowLaunchSession.mockReset();
+    resetFlowDispatchedForTests();
     useAppStore.setState({
       terminals: {},
       lastAgentByWorktree: {},
@@ -190,7 +194,7 @@ describe("flowWorkspace terminal attach behavior", () => {
     ).toBe(false);
   });
 
-  it("auto-opens Alt+W once per stamp for Zen Inbox Flow cards and skips permission prompts", () => {
+  it("auto-opens Alt+W once per stamp for Zen Inbox Flow cards including permission prompts, and Esc exit suppresses cascade reopen", () => {
     const flow: FlowState = {
       version: 1,
       id: "f-zen",
@@ -244,13 +248,29 @@ describe("flowWorkspace terminal attach behavior", () => {
         },
       }) as unknown as EnrichedSession;
 
-    // 1. Permission prompt stays on Zen Pebble Slip (returns false)
+    // 1. Permission prompt on a Flow worktree ALSO auto-opens Alt+W directly (zero Pebble Slip stamp!)
+    const permCard = makeSession(true);
     expect(
-      tryAutoOpenZenFlowCard(makeSession(true), "wt::p1::k:/repo-wt-zen-flow", flow)
-    ).toBe(false);
-    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+      tryAutoOpenZenFlowCard(permCard, "wt::p1::k:/repo-wt-zen-flow", flow)
+    ).toBe(true);
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
+    expect(useFlowStore.getState().activeFlowWorkspace?.returnToZenInbox).toBe(true);
 
-    // 2. Ready stage gate auto-opens Alt+W with returnToZenInbox=true
+    // 2. Explicit Esc exit closes Alt+W and prevents loop-reopen for the same permission stamp
+    useFlowStore.getState().upsertFlow("K:\\repo-wt-zen-flow", flow);
+    useAppStore.setState({
+      computed: {
+        ...useAppStore.getState().computed,
+        allSessions: [permCard],
+      },
+    });
+    expect(handleDocSplitEscape()).toBe("exited_split");
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+    expect(
+      tryAutoOpenZenFlowCard(permCard, "wt::p1::k:/repo-wt-zen-flow", flow)
+    ).toBe(false);
+
+    // 3. Ready stage gate auto-opens Alt+W with returnToZenInbox=true (new stamp!)
     const readyCard = makeSession(false);
     expect(
       tryAutoOpenZenFlowCard(readyCard, "wt::p1::k:/repo-wt-zen-flow", flow)
@@ -258,13 +278,37 @@ describe("flowWorkspace terminal attach behavior", () => {
     expect(useUiStore.getState().docTerminalSplitMode).toBe(true);
     expect(useFlowStore.getState().activeFlowWorkspace?.returnToZenInbox).toBe(true);
 
-    // 3. Exiting Alt+W does NOT loop-reopen the exact same stamp
-    useUiStore.getState().setDocTerminalSplitMode(false);
-    useFlowStore.getState().setActiveFlowWorkspace(null);
+    // 4. Exiting Alt+W via closeDocTerminalSplitMode does NOT loop-reopen the exact same stamp
+    //    AND suppresses other already-pending Flows from immediately ambushing the user
+    const otherFlow: FlowState = { ...flow, id: "f-zen-2", branch: "feat/zen-flow-2" };
+    const otherReady = {
+      ...readyCard,
+      address: "jjdr-zen-flow-2",
+      worktreePath: "K:\\repo-wt-zen-flow-2",
+      branch: "feat/zen-flow-2",
+      terminal: {
+        ...readyCard.terminal,
+        address: "jjdr-zen-flow-2",
+        name: "jjdr-zen-flow-2",
+        cwd: "K:\\repo-wt-zen-flow-2",
+        labels: { "jjdr.worktree": "k:/repo-wt-zen-flow-2", "jjdr.agent": "agy" },
+      },
+    } as unknown as EnrichedSession;
+    useFlowStore.getState().upsertFlow("K:\\repo-wt-zen-flow-2", otherFlow);
+    useAppStore.setState({
+      computed: {
+        ...useAppStore.getState().computed,
+        allSessions: [readyCard, otherReady],
+      },
+    });
+    closeDocTerminalSplitMode();
+    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
     expect(
       tryAutoOpenZenFlowCard(readyCard, "wt::p1::k:/repo-wt-zen-flow", flow)
     ).toBe(false);
-    expect(useUiStore.getState().docTerminalSplitMode).toBe(false);
+    expect(
+      tryAutoOpenZenFlowCard(otherReady, "wt::p1::k:/repo-wt-zen-flow-2", otherFlow)
+    ).toBe(false);
   });
 
   it("completeZenFlowAndReturnToInbox acknowledges card, closes Alt+W, and returns to Zen Inbox", () => {

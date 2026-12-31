@@ -15,29 +15,11 @@ import {
   flowUpdateAutopilot,
 } from "../services/tauriFlowBridge";
 import { closeDocTerminalSplitMode } from "../utils/docSplitWorkspace";
-import {
-  buildFlowDocAbsPath,
-  type FlowGateActionModel,
-} from "../utils/flowMachine";
-import {
-  getFlowStageDescriptor,
-  getNextActiveStage,
-} from "../utils/flowRegistry";
-import {
-  buildFlowTeardownTarget,
-  buildResumeFallbackPrompt,
-  runPauseFlowAutopilot,
-  runResumeFlowAutopilot,
-  runSetFlowAutopilot,
-  syncStageDocTargetInUi,
-} from "../utils/flowPaneDispatchHelpers";
-import {
-  completeZenFlowAndReturnToInbox,
-  dismissTrustFolderPromptIfNeeded,
-  dispatchFlowPromptToSession,
-  findLiveAiSessionForWorktree,
-  withFlowPaneDispatchGuard,
-} from "../utils/flowWorkspace";
+import { buildFlowDocAbsPath, type FlowGateActionModel } from "../utils/flowMachine";
+import { getFlowStageDescriptor, getNextActiveStage } from "../utils/flowRegistry";
+import { buildFlowTeardownTarget, buildResumeFallbackPrompt, runPauseFlowAutopilot, runResumeFlowAutopilot, runSetFlowAutopilot, syncStageDocTargetInUi } from "../utils/flowPaneDispatchHelpers";
+import { completeZenFlowAndReturnToInbox, dismissTrustFolderPromptIfNeeded, dispatchFlowPromptToSession, findLiveAiSessionForWorktree, withFlowPaneDispatchGuard } from "../utils/flowWorkspace";
+import { acknowledgeWorktreeFlowSessions, markFlowDispatched } from "../utils/zenFlowRouting";
 import { resolveInterruptedResumeSpec } from "../utils/flowViewState";
 import { dispatchQuickReply } from "../utils/quickReply";
 import { playZenTicketStampSfx, readStoredZenSfxEnabled } from "../utils/zenSound";
@@ -187,6 +169,7 @@ export function useFlowPaneActions({
             customAgent: opts.customAgent,
           });
           if (isSameWorktree()) beginDispatchHandoff();
+          markFlowDispatched(worktreePath);
           if (opts.playStampSfx) {
             playZenTicketStampSfx(readStoredZenSfxEnabled());
           }
@@ -197,6 +180,10 @@ export function useFlowPaneActions({
             playSfx: false,
           });
           if (!returnedToZen) {
+            acknowledgeWorktreeFlowSessions(worktreePath, {
+              address: attachedAddress ?? dispatchedAddr,
+              includeNonPermNeedsYou: true,
+            });
             showToast(
               opts.normalToast,
               opts.toastKind ?? "success",
@@ -252,6 +239,7 @@ export function useFlowPaneActions({
           }).catch(() => updated);
         }
         useFlowStore.getState().upsertFlow(worktreePath, updated);
+        acknowledgeWorktreeFlowSessions(worktreePath, { includeNonPermNeedsYou: true });
         if (isSameWorktree()) setViewingFlowStage(target);
         const targetLabel = getFlowStageDescriptor(target, updated).label;
         showToast(
@@ -337,6 +325,7 @@ export function useFlowPaneActions({
             null
           );
           useFlowStore.getState().upsertFlow(worktreePath, updated);
+          acknowledgeWorktreeFlowSessions(worktreePath, { includeNonPermNeedsYou: true });
           if (isSameWorktree()) setViewingFlowStage(primary.targetStage);
           if (primary.playStampSfx !== false) {
             playZenTicketStampSfx(readStoredZenSfxEnabled());
@@ -501,6 +490,7 @@ export function useFlowPaneActions({
         null
       );
       useFlowStore.getState().upsertFlow(worktreePath, updated);
+      acknowledgeWorktreeFlowSessions(worktreePath, { includeNonPermNeedsYou: true });
       if (isSameWorktree()) setViewingFlowStage(skip.targetStage);
       showToast(`${skip.label} 완료`, "info", 2400);
     } catch (err) {
@@ -556,6 +546,7 @@ export function useFlowPaneActions({
           `Run the project verification command \`${cmd}\` and fix any issues if needed.`
         );
         if (isSameWorktree()) beginDispatchHandoff();
+        markFlowDispatched(worktreePath);
         const returnedToZen = completeZenFlowAndReturnToInbox({
           worktreePath,
           address: addr,
@@ -563,6 +554,10 @@ export function useFlowPaneActions({
           playSfx: false,
         });
         if (!returnedToZen) {
+          acknowledgeWorktreeFlowSessions(worktreePath, {
+            address: addr,
+            includeNonPermNeedsYou: true,
+          });
           showToast(`로컬 검증 실행 요청: ${cmd}`, "info", 2800);
         }
       });
@@ -755,6 +750,7 @@ export function useFlowPaneActions({
         "same_session"
       );
       useFlowStore.getState().upsertFlow(worktreePath, updated);
+      acknowledgeWorktreeFlowSessions(worktreePath, { includeNonPermNeedsYou: true });
       if (isSameWorktree()) setViewingFlowStage(nextStage);
       playZenTicketStampSfx(readStoredZenSfxEnabled());
       const nextLabel = getFlowStageDescriptor(nextStage, updated).label;

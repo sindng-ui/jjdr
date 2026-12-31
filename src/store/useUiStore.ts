@@ -674,9 +674,9 @@ export const useUiStore = create<UiStoreState>((set, get) => ({
     }),
   setUpdateModalBusy: (updateModalBusy) => set({ updateModalBusy }),
   openUpdateModal: (updateInfo) => set({ updateInfo, updateModalOpen: true }),
-  showToast: (message, kind = "info", durationMs = 3500) => {
+  showToast: (message, kind = "info", durationMs = 3500, action) => {
     if (toastTimer) clearTimeout(toastTimer);
-    set({ toast: { message, kind } });
+    set({ toast: action ? { message, kind, action } : { message, kind } });
     toastTimer = setTimeout(() => set({ toast: null }), durationMs);
   },
   clearToast: () => {

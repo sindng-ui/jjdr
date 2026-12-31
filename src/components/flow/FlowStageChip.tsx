@@ -22,6 +22,7 @@ interface FlowStageChipProps {
   omitPrPrefix?: boolean;
   returnToZenInbox?: boolean;
   hideSpinner?: boolean;
+  compactMicroBarContainerClass?: string;
 }
 
 const TONE_STYLE: Record<
@@ -83,6 +84,7 @@ export const FlowStageChip = React.memo(function FlowStageChip({
   omitPrPrefix = false,
   returnToZenInbox = false,
   hideSpinner = false,
+  compactMicroBarContainerClass = "inline-flex",
 }: FlowStageChipProps) {
   const normWt = normalizePath(worktreePath);
   const flow = useFlowStore((s) => s.flowsByWorktree[normWt] ?? null);
@@ -136,7 +138,7 @@ export const FlowStageChip = React.memo(function FlowStageChip({
       ) : (
         <span
           data-flow-chip-micro-bar="true"
-          className="inline-flex items-center gap-[1.5px] shrink-0"
+          className={`${compactMicroBarContainerClass} items-center gap-[1.5px] shrink-0`}
           aria-hidden="true"
         >
           {pipeline.map((stage) => {

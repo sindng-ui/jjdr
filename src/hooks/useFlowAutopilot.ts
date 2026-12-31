@@ -17,6 +17,10 @@ import {
   isFlowPaneDispatchActive,
 } from "../utils/flowWorkspace";
 import {
+  acknowledgeWorktreeFlowSessions,
+  markFlowDispatched,
+} from "../utils/zenFlowRouting";
+import {
   computeWorktreeTopBucket,
   MAX_TRACKED_BUCKETS,
   setLruEntry,
@@ -236,6 +240,11 @@ export function useFlowAutopilot(): void {
           onPause: pauseFlow,
         });
         if (!dispatched || disposed) return;
+        markFlowDispatched(wtPath);
+        acknowledgeWorktreeFlowSessions(wtPath, {
+          address: dispatched.liveAddr,
+          includeNonPermNeedsYou: true,
+        });
         armActiveDispatchTracker(normWt, wtPath, rt, step.targetLabel, dispatched);
       } catch (err) {
         await pauseFlow(normWt, wtPath, "terminal_error", `단계 전달 실패: ${String(err)}`, false);
@@ -349,6 +358,7 @@ export function useFlowAutopilot(): void {
             .then((updated) => {
               if (disposed) return;
               useFlowStore.getState().upsertFlow(wtPath, updated);
+              acknowledgeWorktreeFlowSessions(wtPath, { includeNonPermNeedsYou: true });
               const activeWs = useFlowStore.getState().activeFlowWorkspace;
               if (
                 activeWs &&
@@ -709,7 +719,10 @@ export function useFlowAutopilot(): void {
                 pr_number: baseStep.prNumber,
               })
                 .then((updated) => {
-                  if (!disposed) useFlowStore.getState().upsertFlow(wtPathCopy, updated);
+                  if (!disposed) {
+                    useFlowStore.getState().upsertFlow(wtPathCopy, updated);
+                    acknowledgeWorktreeFlowSessions(wtPathCopy, { includeNonPermNeedsYou: true });
+                  }
                 })
                 .catch(() => {})
                 .finally(() => {
@@ -743,7 +756,11 @@ export function useFlowAutopilot(): void {
                 onPause: pauseFlow,
               })
                 .then((res) => {
-                  if (res === "retryable_error") rt.reviewRequestAttemptKey = null;
+                  if (res === "retryable_error") {
+                    rt.reviewRequestAttemptKey = null;
+                  } else {
+                    acknowledgeWorktreeFlowSessions(wt.path, { includeNonPermNeedsYou: true });
+                  }
                 })
                 .finally(() => {
                   rt.inFlight = false;

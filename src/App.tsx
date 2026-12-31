@@ -441,7 +441,7 @@ const AppToast = React.memo(function AppToast() {
   return (
     <div
       onClick={clearToast}
-      className="fixed bottom-5 right-5 z-[90] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shadow-lg"
+      className="fixed bottom-5 right-5 z-[90] px-4 py-2 rounded-full text-xs font-semibold cursor-pointer shadow-lg inline-flex items-center gap-2.5 max-w-[min(560px,calc(100vw-40px))]"
       style={
         toast.kind === "error"
           ? {
@@ -462,7 +462,26 @@ const AppToast = React.memo(function AppToast() {
             }
       }
     >
-      {toast.message}
+      <span className="truncate">{toast.message}</span>
+      {toast.action && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            const fn = toast.action?.onClick;
+            clearToast();
+            fn?.();
+          }}
+          className="px-2.5 py-0.5 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-opacity hover:opacity-85"
+          style={{
+            background: "var(--accent-soft)",
+            border: "1px solid var(--accent-border)",
+            color: "var(--accent)",
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
     </div>
   );
 });

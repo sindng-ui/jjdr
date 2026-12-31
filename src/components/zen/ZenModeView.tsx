@@ -3,45 +3,19 @@ import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { tryAutoOpenZenFlowCard } from "../../utils/flowWorkspace";
-import {
-  cardKeyForSession,
-  getWorktreeLiveSessions,
-} from "../../utils/worktreeSessions";
-import {
-  isPermissionApprovalPending,
-  normalizePath,
-} from "../../workers/dashboardLogic";
+import { partitionZenInboxSessions } from "../../utils/zenFlowRouting";
+import { cardKeyForSession, getWorktreeLiveSessions } from "../../utils/worktreeSessions";
+import { isPermissionApprovalPending, normalizePath } from "../../workers/dashboardLogic";
 import { approveTerminal } from "../../services/tauriBridge";
-import {
-  acknowledgeReadySession,
-  computeSessionReadyStamp,
-} from "../../utils/sessionAck";
-import {
-  computeNextSkippedOrder,
-  incrementTodayClearedCount,
-  readStoredZenStyle,
-  readTodayClearedCount,
-  selectZenTopCard,
-  type ZenCardStyle,
-} from "../../utils/zenQueue";
-import {
-  formatZenComboLabel,
-  playZenAllClearSfx,
-  playZenLeverSfx,
-  playZenStampSfx,
-  playZenTicketStampSfx,
-  readStoredZenSfxEnabled,
-  writeStoredZenSfxEnabled,
-} from "../../utils/zenSound";
+import { acknowledgeReadySession, computeSessionReadyStamp } from "../../utils/sessionAck";
+import { computeNextSkippedOrder, incrementTodayClearedCount, readStoredZenStyle, readTodayClearedCount, selectZenTopCard, type ZenCardStyle } from "../../utils/zenQueue";
+import { formatZenComboLabel, playZenAllClearSfx, playZenLeverSfx, playZenStampSfx, playZenTicketStampSfx, readStoredZenSfxEnabled, writeStoredZenSfxEnabled } from "../../utils/zenSound";
 import { buildDispatchProjectSummaries } from "../../utils/zenDispatch";
 import { readStoredDispatchViewMode, writeStoredDispatchViewMode, type ZenDispatchViewMode } from "../../utils/zenDispatchCosmos";
 import { recordZenRecapEvent } from "../../utils/zenRecap";
 import { extractLiveActivityDigest } from "../../utils/liveDigest";
 import { selectStructuralBucket } from "../../utils/zenBucketSelectors";
-import {
-  assignDistinctWorkerPersonas,
-  getWorkerPersona,
-} from "../../utils/workerPersona";
+import { assignDistinctWorkerPersonas, getWorkerPersona } from "../../utils/workerPersona";
 import type { WorkingBackdropMonster } from "../../utils/zenPixelWorkers";
 import { summarizeTeamReviews } from "../../utils/zenReviews";
 import { useZenInboxShortcuts } from "../../hooks/useZenInboxShortcuts";
@@ -50,11 +24,7 @@ import { ZenEmptyBriefing } from "./ZenEmptyBriefing";
 import { ZenDispatchView } from "./ZenDispatchView";
 import { ZenModeTopBar } from "./ZenModeTopBar";
 import { useZenChillBackdrop } from "../../hooks/useZenChillBackdrop";
-import type {
-  AutoReviewJob,
-  EnrichedSession,
-  ReviewRequestWithAssignments,
-} from "../../types/domain";
+import type { AutoReviewJob, EnrichedSession, ReviewRequestWithAssignments } from "../../types/domain";
 import "../../styles/zenMode.css";
 
 const EMPTY_AUTHORED_REVIEWS: ReviewRequestWithAssignments[] = [];
@@ -167,10 +137,27 @@ export const ZenModeView = React.memo(function ZenModeView() {
     [readySessions, dismissedStamps]
   );
 
+  const flowsByWorktree = useFlowStore((s) => s.flowsByWorktree);
+  const {
+    quickNeedsYou,
+    quickReady,
+    flowNeedsYou,
+    flowReady,
+  } = useMemo(
+    () =>
+      partitionZenInboxSessions(visibleNeedsYou, visibleReady, flowsByWorktree),
+    [visibleNeedsYou, visibleReady, flowsByWorktree]
+  );
+
+  const flowAttentionSessions = useMemo(
+    () => [...flowNeedsYou, ...flowReady],
+    [flowNeedsYou, flowReady]
+  );
+
   const needsRunningList =
     zenModeTab === "inbox" &&
-    visibleNeedsYou.length === 0 &&
-    visibleReady.length === 0;
+    quickNeedsYou.length === 0 &&
+    quickReady.length === 0;
 
   const runningSessions = useAppStore((s) =>
     needsRunningList
@@ -338,27 +325,23 @@ export const ZenModeView = React.memo(function ZenModeView() {
   }, []);
 
   const actionablePool = useMemo(
-    () => [...visibleNeedsYou, ...visibleReady],
-    [visibleNeedsYou, visibleReady]
+    () => [...quickNeedsYou, ...quickReady],
+    [quickNeedsYou, quickReady]
   );
 
   const selection = useMemo(
     () =>
       selectZenTopCard(
-        visibleNeedsYou,
-        visibleReady,
+        quickNeedsYou,
+        quickReady,
         lockedCardKey,
         skippedKeys
       ),
-    [visibleNeedsYou, visibleReady, lockedCardKey, skippedKeys]
+    [quickNeedsYou, quickReady, lockedCardKey, skippedKeys]
   );
 
   const activeCard = selection.activeCard;
   const activeKey = activeCard ? cardKeyForSession(activeCard) : null;
-  const activeCardNormWt = activeCard ? normalizePath(activeCard.worktreePath) : "";
-  const activeCardFlow = useFlowStore((s) =>
-    activeCardNormWt ? s.flowsByWorktree[activeCardNormWt] ?? null : null
-  );
 
   const triggerFloat = useCallback((text: string, color: string) => {
     setFloatNotice({ id: Date.now(), text, color });
@@ -472,6 +455,20 @@ export const ZenModeView = React.memo(function ZenModeView() {
   const invokeManualNext = useCallback(() => manualNextRef.current(), []);
   const invokePrimaryAction = useCallback(() => primaryActionRef.current(), []);
 
+  const handleOpenPendingFlow = useCallback((): boolean => {
+    if (flowAttentionSessions.length === 0) return false;
+    const flowStore = useFlowStore.getState();
+    for (const sess of flowAttentionSessions) {
+      const normWt = normalizePath(sess.worktreePath);
+      const flow = normWt ? flowStore.flowsByWorktree[normWt] ?? null : null;
+      if (!flow) continue;
+      const ck = cardKeyForSession(sess);
+      flowStore.clearZenAutoOpened(ck);
+      if (tryAutoOpenZenFlowCard(sess, ck, flow)) return true;
+    }
+    return false;
+  }, [flowAttentionSessions]);
+
   const { peekingAddr, setPeekingAddr, handlePeekRunning } =
     useZenInboxShortcuts({
       isNonInboxTab,
@@ -483,14 +480,37 @@ export const ZenModeView = React.memo(function ZenModeView() {
       attachedAddress,
       onManualNext: invokeManualNext,
       onPrimaryAction: invokePrimaryAction,
+      onOpenPendingFlow: handleOpenPendingFlow,
     });
 
-  // Auto-open Alt+W Flow Workspace when a Flow worktree reaches a Zen Inbox decision gate
+  // Auto-open Alt+W Flow Workspace directly when a Flow worktree needs user confirmation in Zen Inbox
+  // (Flow cards are strictly excluded from ZenHeroCard so a Pebble Slip stamp NEVER renders for Flow)
   useEffect(() => {
-    if (isNonInboxTab || exitingCard || animatingRef.current) return;
-    if (!activeCard || !activeKey || !activeCardFlow) return;
-    tryAutoOpenZenFlowCard(activeCard, activeKey, activeCardFlow);
-  }, [isNonInboxTab, exitingCard, activeCard, activeKey, activeCardFlow]);
+    if (
+      isNonInboxTab ||
+      exitingCard ||
+      animatingRef.current ||
+      actionablePool.length > 0 ||
+      flowAttentionSessions.length === 0
+    ) {
+      return;
+    }
+    for (const sess of flowAttentionSessions) {
+      const normWt = normalizePath(sess.worktreePath);
+      const flow = normWt ? flowsByWorktree[normWt] ?? null : null;
+      if (!flow) continue;
+      if (tryAutoOpenZenFlowCard(sess, cardKeyForSession(sess), flow)) {
+        break;
+      }
+    }
+  }, [
+    isNonInboxTab,
+    exitingCard,
+    actionablePool.length,
+    flowAttentionSessions,
+    flowsByWorktree,
+    authoredReviews,
+  ]);
 
   // Auto-attach right terminal pane to the active Zen Hero Card;
   // automatically close right pane whenever All Clear briefing is shown (unless user explicitly clicked to peek a running card).

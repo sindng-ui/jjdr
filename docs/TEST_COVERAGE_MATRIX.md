@@ -2,14 +2,14 @@
 
 > **기준 시나리오**: [UI_SCENARIOS.md](UI_SCENARIOS.md) (`S0-1` ~ `S10-5`) · **유지보수 지침**: [important/ui_scenarios_guidelines.md](../important/ui_scenarios_guidelines.md)
 >
-> **자동 검증 스위트 현황 (기준일 2026-12-30)**:
-> - `npm run test` (Vitest): **120 files / 685 passed** (`flowAutopilot.test.ts` 7건 · `flowHumanDecision.test.ts` 8건 · `worktreeLaunchGuard.test.ts` 3건 · `shortcutActions.test.ts` 3건 · `flowWorkspace.test.ts` 10건 · `flowCodeReviewLoop.test.ts` 2건 · `worktreeStorage.test.ts` 4건 · `agents.test.ts` 6건 · `perfMetrics.test.ts` 5건 · `xtermImeBridge.test.ts` 9건 · `xtermRecovery.test.ts` 8건 · `useXtermWriteQueue.test.ts` 2건 · `worktreeRefreshScheduler.test.ts` 3건 · `zenBucketSelectors.test.ts` 2건 · `zenChillFlows.test.ts` 7건 · `flowArtifactRecovery.test.ts` 3건 · `updatePolicy.test.ts` 9건 · `releaseScripts.test.ts` 4건 · `flowRegistry.test.ts` 5건 · `flowCustomPipeline.test.ts` 5건 · `flowMachine.test.ts` 7건 · `flowSyncHelpers.test.ts` 3건 · `flowViewState.test.ts` 11건 · `flowCleanupSummary.test.ts` 3건 · `flowQuickReviewers.test.ts` 9건 · `useFlowStore.test.ts` 6건 · `flowHardening.test.ts` 14건 · `modalGuard.test.ts` 5건 · `liveDigest.test.ts` 13건 · `dashboardIncremental.test.ts` 7건 · `zenHeroBriefing.test.ts` 9건 · `worktreeDisplay.test.ts` 7건 · `reconcileDashboard.test.ts` 3건 · `teamReviews.test.ts` 17건 · `zenReviews.test.ts` 6건 · `teamSettings.test.ts` 11건 · `useReviewCommentNotifier.test.ts` 4건 · `pendingWorktreeCreateStore.test.ts` 4건 · `worktreeReviewStatus.test.ts` 3건 · `zenChillOutgoing.test.ts` 5건 · `useUiStore.test.ts` 15건 · `zenDispatchCosmos.test.ts` 13건 · `zenDispatchFormal.test.ts` 10건 포함)
-> - `npm run check:flow` (Flow 회귀 가드레일): **FE 16 files / 112 passed + Rust `flow::` 55 passed**
-> - `npm run check:perf` (성능 계약 가드레일): **6 files / 51 passed**
+> **자동 검증 스위트 현황 (기준일 2026-12-31)**:
+> - `npm run test` (Vitest): **123 files / 708+ passed** (`flowCreateAutoOpen.test.ts` 8건 · `zenFlowRouting.test.ts` 4건 · `radarTerminalPolicy.test.ts` · `flowAutopilot.test.ts` 8건 · `flowHumanDecision.test.ts` 8건 · `worktreeLaunchGuard.test.ts` 3건 · `shortcutActions.test.ts` 3건 · `flowWorkspace.test.ts` 10건 · `flowHardening.test.ts` 16건 포함)
+> - `npm run check:flow` (Flow 회귀 가드레일): **FE 18 files / 127 passed + Rust `flow::` 55 passed**
+> - `npm run check:perf` (성능 계약 가드레일): **6 files / 52 passed**
 > - `npm run check:review` (리뷰 회귀 가드레일): **FE 20 files / 117 passed + Rust 179 passed**
-> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (578 entries)
+> - `npm run check:map` (`APP_MAP` 무결성): **PASS** (586 entries)
 > - `npm run build` (`tsc && vite build`): **PASS**
-> - `cargo test` (Rust 백엔드): **475 tests** (`herdr::` 79 passed · `flow::` 55 passed: `flow::autopilot` 4건 포함 · `team::*` 179 passed · `git::*` · `store::*` · `commands::*` · `update::*`)
+> - `cargo test` (Rust 백엔드): **476 tests** (`herdr::` · `flow::` 55 passed · `team::*` · `git::*` · `store::*` · `commands::*` · `update::*`)
 
 ---
 
@@ -38,7 +38,7 @@
 | `S4-3` | 세로/가로 배타적 Shell 분할 | `terminalSplit.test.ts`, `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | `Ctrl+Shift+S`/`H` 분할 & `Alt+Arrow` 포커스 |
 | `S4-4` | XTerm 스트리밍 · Reveal · IME · WebGL | `xtermImeBridge.test.ts`, `xtermRecovery.test.ts`, `useXtermWriteQueue.test.ts`, `xtermRevealGate.test.ts`, `xtermImeShiftEnter.test.ts`, `xtermInputQueue.test.ts`, `xtermPaste.test.ts`, `xtermHelpers.test.ts` | `herdr::{client,protocol,attach_mgr}`, `commands::attach` | `performanceContracts.test.ts` | **Full** | 한글 IME 캐싱·단발 엔터/중복 방지 + Leading-Edge 즉시 에코 + WebGL 3-Strike 복구 |
 | `S5-1` | Zen 상단바 & 탭 전환 | `useUiStore.test.ts` | — | `performanceContracts.test.ts` | **Full** | Inbox ↔ Dispatch 전환 |
-| `S5-2` | Zen Inbox Hero Card 결재 (`Z1 · Zen Pebble Slip`) | `zenHeroBriefing.test.ts`, `zenQueue.test.ts`, `zenSimulation.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 조약돌 스쿼클·대형 `#PR`·일체형 절취선 도장 찢어 넘기기, `Ctrl+Enter` 결재 / `Ctrl+N` 스킵, 좁은 폭 하단 스텁 전환 |
+| `S5-2` | Zen Inbox Hero Card 결재 (`Z1 · Zen Pebble Slip` · Flow 도장 0% 분리) | `zenHeroBriefing.test.ts`, `zenQueue.test.ts`, `zenSimulation.test.ts`, `zenSound.test.ts`, `zenFlowRouting.test.ts`, `flowWorkspace.test.ts` | — | `performanceContracts.test.ts` | **Full** | 일반(Quick) 카드만 도장 표시, Flow는 권한 승인 포함 도장 없이 Flow 모드만 오픈 + `FlowPermissionBanner` 원클릭 승인, `Ctrl+N` 대기 Flow 점프 |
 | `S5-3` | Zen Dispatch 1-Screen 스위치보드 (우주 기본 · 포멀 리스트 스위칭 · 고용/PR 배정) | `zenDispatchFormal.test.ts`, `zenDispatchCosmos.test.ts`, `zenDispatch.test.ts`, `zenDispatchSearch.test.ts`, `useUiStore.test.ts`, `workerPersona.test.ts` | — | `performanceContracts.test.ts` | **Full** | 기본 우주 모드 + `ZenModeTopBar` `[우주 \| 리스트]` 1클릭 전환(`localStorage` `viewMode`/`drawerOpen` 영속화·이전 터미널 열림 유지), 포멀 리스트 시안 A-P2 3-Tier 좁은 폭 적응, PR `'코멘트'` 초록 통일, `↑/↓`+`Enter`·노클릭 숫자 다이얼러, `연속배정`, `Esc` 1회 Inbox 복귀 |
 | `S5-4` | All Clear / Time to Chill (Persistent Flows + 무중복 Reviews/Working) | `zenBucketSelectors.test.ts`, `zenChillFlows.test.ts`, `zenChillOverview.test.ts`, `zenChillWorkingPr.test.ts`, `zenChillOutgoing.test.ts`, `prWorkingStatus.test.ts`, `liveDigest.test.ts`, `__tests__/flowHardening.test.ts` | `herdr::protocol::tests` | `performanceContracts.test.ts`, `dashboardIncremental.test.ts` | **Full** | Default Quiet Lounge `Flows` 최상단 전 상태 1-Line 고정·좌측 단일 상태 점·우측 고정 진행 레일(도트+배지)&고정 경과시간·단일 플랫 리스트(서브그룹 분할 없음·헤더 `액션 N` 비표시·기본 8건 상한)+유휴 1분 틱 격리, 280ms `ZenModeView` 리렌더 0회, Scenic 12-col 통합 덱 1-Line `@container` 카드/Ambient `Flows` 칩+Portal `ZenOutgoingPrPopover`, Flow↔Outgoing/Working 중복 0%·다중 레포 격리, `Ctrl+N`/Dispatch/Time to Chill Flow 무조건 `Alt+W` 오픈 |
 | `S5-5` | 2D 픽셀/사진 배경 & Chill 사운드 | `zenChillBackdrop.test.ts`, `zenChillAudio.test.ts`, `zenPhotoStore.test.ts`, `zenSound.test.ts` | — | `performanceContracts.test.ts` | **Full** | 리조트 해변 야자수 흔들림 & 사운드 BG 정지 |
@@ -92,7 +92,9 @@
 ## Development Flow (`S10-1` ~ `S10-5`) 자동 테스트 커버리지 (`npm run check:flow`)
 
 - **마스터 불변식 & 자동 가드레일**: [FLOW_DEVELOPMENT_MODE_SPEC.md](FLOW_DEVELOPMENT_MODE_SPEC.md) · [important/flow_guardrails.md](../important/flow_guardrails.md) (`F-INV-01`~`F-INV-18`)
-- **Frontend Vitest (`npm run check:flow` — 14 files + `modalGuard.test.ts`)**:
+- **Frontend Vitest (`npm run check:flow` — 18 files + `modalGuard.test.ts`)**:
+  - `src/utils/flowCreateAutoOpen.test.ts` — Flow Worktree 생성 완료 시 10종 비침투 가드(`doc_split_open`·모달·컴패니언·타 뷰/타 카드/터미널 제출/일반 입력창 vs 패시브 XTerm) 및 `[Flow 열기]` 보류 토스트 정책 검증 (`S10-1`, `F-INV-02`)
+  - `src/utils/zenFlowRouting.test.ts` — `partitionZenInboxSessions`(Flow 도장 0% 원천 분리), `shouldFlowSessionAutoOpenInZen`(권한 승인 포함 Flow 직행 · `autopilot(running)`/6초 유예/`plan(pending)`/`code_review(waiting_review)`/`cleanup(done)` 억제), `acknowledgeWorktreeFlowSessions`(computed+raw done 일괄 Ack 및 기확인 0-cost 스킵) 검증 (`S5-2`, `S10-3`, `F-INV-10`)
   - `src/utils/flowRegistry.test.ts` — Rust `flow/registry.rs` ↔ TS `flowRegistry.ts` 1:1 계약(단계 순서·문서명·`docRole`·`supportsWaitingForAnswer`·`passiveMergeEligible`·`hotfix` 스킵 목록), 동적 `pipeline` 순서/번호(`getStageNumberCode`)/전이(`getNextActiveStage`/`getSkipTargetStage`)/번들 후보, `inspectFlowStageDoc`, `stageViewRegistry`(`F-INV-03` Build·Stage 4/5), Capability 기반 `shouldCheckFlowStageDoc`·`shouldMarkWaitingForAnswerOnEdge`·`shouldClearStaleWaitingForAnswer` 검증
   - `src/utils/flowCustomPipeline.test.ts` — 프로젝트별 커스텀 단계(`c_*` `doc_gate`/`action_gate`) Descriptor 해석·알 수 없는 커스텀 ID 안전 폴백·내장↔커스텀 전 경계 게이트 액션(`plan→custom`, `build→custom`/Hotfix `skip_in_hotfix`, `self_review→custom`, `custom→pr`+본문 미리 작성 보조, `code_review→custom`)·앵커(`plan` 시작·`cleanup` 종료·`pr < code_review`) 강제·순서 이동/선택 내장 토글·레포 스킬→커스텀 단계 변환·Direct Slash 토큰 포맷 검증 (`S10-5`, `F-INV-18`)
   - `src/utils/flowCodeReviewLoop.test.ts` — Stage 5 코드 리뷰 3단계 반복 루프(`request_review` / `waiting_review` / `needs_fix` / `fixing` / `ready_rerequest` / `approved` / `merged`), 동적 `Ctrl+Enter` 기본 CTA 승격, 리뷰어 지적사항 수정 스킬 오등록 경고(`detectPossiblyMisconfiguredCodeReviewSkill`), 프로젝트별 `code_review` 수정 스킬 해석(`resolveCodeReviewFixSkill`) 검증 (`S10-2`, `S10-5`)

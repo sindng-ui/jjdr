@@ -13,25 +13,11 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
-import {
-  flowAppendPrLog,
-  flowRecordReviewEvent,
-} from "../../services/tauriFlowBridge";
-import {
-  inspectPrForReviewRequest,
-  listAuthoredTeamReviews,
-  rerequestAuthoredTeamReviews,
-} from "../../services/tauriTeamBridge";
-import type {
-  ReviewAssignmentStatus,
-  ReviewAssignmentView,
-  ReviewModelTier,
-} from "../../types/domain";
-import type {
-  FlowReviewEvent,
-  FlowReviewEventKind,
-  FlowState,
-} from "../../types/flow";
+import { flowAppendPrLog, flowRecordReviewEvent } from "../../services/tauriFlowBridge";
+import { inspectPrForReviewRequest, listAuthoredTeamReviews, rerequestAuthoredTeamReviews } from "../../services/tauriTeamBridge";
+import type { ReviewAssignmentStatus, ReviewAssignmentView, ReviewModelTier } from "../../types/domain";
+import type { FlowReviewEvent, FlowReviewEventKind, FlowState } from "../../types/flow";
+import { acknowledgeWorktreeFlowSessions } from "../../utils/zenFlowRouting";
 import { formatElapsed } from "../../utils/format";
 import { findActionableCommentReviewers } from "../../utils/prWorktreeActions";
 import type { CodeReviewLoopPhase } from "../../utils/flowCodeReviewLoop";
@@ -365,6 +351,7 @@ export const FlowPrReviewPanel = React.memo(function FlowPrReviewPanel({
         const isSameContext =
           mountedRef.current && contextKeyRef.current === reqContextKey;
         if (res.reviewers_sent.length > 0) {
+          acknowledgeWorktreeFlowSessions(worktreePath, { includeNonPermNeedsYou: true });
           recordRecentReviewers(
             authoredReview.request.repo_url,
             res.reviewers_sent

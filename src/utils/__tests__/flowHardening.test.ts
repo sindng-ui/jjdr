@@ -780,4 +780,38 @@ describe("Flow Development Mode hardening & regression suite", () => {
     expect(cleanupOpts).toContain("setDetailsOpen(false)");
     expect(cleanupOpts).toContain("브랜치 삭제");
   });
+
+  it("F-INV-02 & F-INV-10 & Radar narrow-pane contracts: non-intrusive Flow create auto-open, zero Zen stamp for Flow, and LiveDigest-first Radar shrinking", () => {
+    const createModal = readRepoFile("src/components/modals/CreateWorktreeModal.tsx");
+    expect(createModal).toContain("shouldAutoOpenCreatedFlowWorkspace");
+    expect(createModal).toContain("Flow 열기");
+
+    const zenMode = readRepoFile("src/components/zen/ZenModeView.tsx");
+    expect(zenMode).toContain("partitionZenInboxSessions");
+    expect(zenMode).toContain("quickNeedsYou");
+    expect(zenMode).toContain("flowAttentionSessions");
+
+    const leftShell = readRepoFile("src/components/flow/FlowLeftPaneShell.tsx");
+    expect(leftShell).toContain("<FlowPermissionBanner");
+
+    const permBanner = readRepoFile("src/components/flow/FlowPermissionBanner.tsx");
+    expect(permBanner).toContain("selectWorktreePermissionTarget");
+    expect(permBanner).toContain("approveTerminal");
+    expect(permBanner).toContain("withFlowPaneDispatchGuard");
+    expect(permBanner).toContain("mountedRef");
+    expect(permBanner).toContain("approvingRef");
+
+    const cleanupWs = readRepoFile("src/components/flow/FlowCleanupWorkspace.tsx");
+    const ackIdx = cleanupWs.indexOf("acknowledgeWorktreeFlowSessions(worktreePath");
+    const removeIdx = cleanupWs.indexOf("removeFlow(worktreePath)");
+    expect(ackIdx).toBeGreaterThan(-1);
+    expect(removeIdx).toBeGreaterThan(ackIdx);
+
+    const radarRow = readRepoFile("src/components/board/RadarWorktreeRow.tsx");
+    expect(radarRow).toContain("@container/wt-row");
+    expect(radarRow).toContain("flex-[0_1_auto] min-w-0 text-[14px]");
+    expect(radarRow).toContain('data-radar-live-digest="true"');
+    expect(radarRow).toContain("flex-[1_1_0%] min-w-0 max-w-[200px] overflow-hidden");
+    expect(radarRow).toContain("<RadarRowRightSlot");
+  });
 });

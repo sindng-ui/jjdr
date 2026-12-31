@@ -35,6 +35,7 @@ import {
 } from "../../utils/flowRegistry";
 import { hasBlockingModalOpen } from "../../utils/modalGuard";
 import { cleanupUiForRemovedWorktrees } from "../../utils/teardownUiCleanup";
+import { acknowledgeWorktreeFlowSessions } from "../../utils/zenFlowRouting";
 import { normalizePath } from "../../workers/dashboardLogic";
 import type { FlowStageId, FlowState } from "../../types/flow";
 import { FlowCleanupOptionsCard } from "./FlowCleanupOptionsCard";
@@ -273,6 +274,11 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
       }
 
       if (cleanupMode === "close_flow_only") {
+        // Acknowledge ready AI sessions BEFORE removing Flow so the demoted
+        // Quick worktree does not immediately pop a Zen Pebble Slip stamp.
+        acknowledgeWorktreeFlowSessions(worktreePath, {
+          includeNonPermNeedsYou: true,
+        });
         closeDocTerminalSplitMode();
         useFlowStore.getState().removeFlow(worktreePath);
         showToast(
@@ -285,6 +291,9 @@ export const FlowCleanupWorkspace = React.memo(function FlowCleanupWorkspace({
         return;
       }
 
+      acknowledgeWorktreeFlowSessions(worktreePath, {
+        includeNonPermNeedsYou: true,
+      });
       const summaryMsg =
         notes.length > 0
           ? `${notes.join(" · ")} 완료`

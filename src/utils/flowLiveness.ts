@@ -1,4 +1,8 @@
-import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
+import {
+  isPermissionApprovalPending,
+  isPlainShellTerminal,
+  normalizePath,
+} from "../workers/dashboardLogic";
 import type { TerminalInfo } from "../types/domain";
 
 export function terminalBelongsToWorktree(
@@ -68,4 +72,66 @@ export function selectWorktreeAiLivenessMask(
     if (st === "working" || st === "running") return 2;
   }
   return getWorktreeAiLivenessIndex(terminals).get(normWt) ?? 0;
+}
+
+const worktreePermissionIndexCache = new WeakMap<
+  Record<string, TerminalInfo>,
+  Map<string, string>
+>();
+
+function getWorktreePermissionIndex(
+  terminals: Record<string, TerminalInfo>
+): Map<string, string> {
+  const cached = worktreePermissionIndexCache.get(terminals);
+  if (cached) return cached;
+  const index = new Map<string, string>();
+  for (const addr in terminals) {
+    const term = terminals[addr];
+    if (
+      !term ||
+      term.state !== "live" ||
+      isPlainShellTerminal(term) ||
+      !isPermissionApprovalPending(term)
+    ) {
+      continue;
+    }
+    const token = `${term.address}\0${term.status?.msg ?? ""}`;
+    const labelWt = term.labels?.["jjdr.worktree"];
+    if (labelWt) {
+      const normLabelWt = normalizePath(labelWt);
+      if (normLabelWt && !index.has(normLabelWt)) {
+        index.set(normLabelWt, token);
+      }
+    }
+    const cwdWt = term.cwd ? normalizePath(term.cwd) : "";
+    if (cwdWt && !index.has(cwdWt)) {
+      index.set(cwdWt, token);
+    }
+  }
+  worktreePermissionIndexCache.set(terminals, index);
+  return index;
+}
+
+/**
+ * O(1) primitive permission-approval selector for a specific Flow worktree.
+ * Returns `""` when idle, or `"<address>\0<statusMsg>"` when a live AI session
+ * in this worktree is blocked waiting for permission approval.
+ */
+export function selectWorktreePermissionTarget(
+  terminals: Record<string, TerminalInfo>,
+  attachedAddress: string | null,
+  normWt: string
+): string {
+  if (!normWt) return "";
+  const attached = attachedAddress ? terminals[attachedAddress] : undefined;
+  if (
+    attached &&
+    attached.state === "live" &&
+    !isPlainShellTerminal(attached) &&
+    terminalBelongsToWorktree(attached, normWt) &&
+    isPermissionApprovalPending(attached)
+  ) {
+    return `${attached.address}\0${attached.status?.msg ?? ""}`;
+  }
+  return getWorktreePermissionIndex(terminals).get(normWt) ?? "";
 }

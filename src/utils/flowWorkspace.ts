@@ -13,7 +13,6 @@ import { flowCheckStageDoc } from "../services/tauriFlowBridge";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import {
   isExplicitSecurityWarning,
-  isPermissionApprovalPending,
   isPlainShellTerminal,
   normalizePath,
 } from "../workers/dashboardLogic";
@@ -26,11 +25,20 @@ import { dispatchQuickReply } from "./quickReply";
 import { hasBlockingModalOpen } from "./modalGuard";
 import { buildFlowDocAbsPath, getFlowStageDocFile } from "./flowMachine";
 import { getFlowStageDescriptor } from "./flowRegistry";
+import { computeSessionReadyStamp } from "./sessionAck";
 import {
-  acknowledgeReadySession,
-  computeSessionReadyStamp,
-} from "./sessionAck";
-import { getCanonicalWorktreeBranch } from "./worktreePrBadge";
+  getCanonicalWorktreeBranch,
+  selectWorktreeMatchedOpenPr,
+} from "./worktreePrBadge";
+import { selectCanonicalWorktreeAuthoredReview } from "./worktreeReviewStatus";
+import { normalizePrNumber } from "./missionDetector";
+import { isFlowAutopilotDispatchBarrierActive } from "./flowAutopilot";
+import {
+  acknowledgeWorktreeFlowSessions,
+  isFlowRecentlyDispatched,
+  markFlowDispatched,
+  shouldFlowSessionAutoOpenInZen,
+} from "./zenFlowRouting";
 
 let flowPaneDispatchDepth = 0;
 
@@ -412,7 +420,8 @@ export async function dispatchFlowPromptToSession(opts: {
 
 /**
  * Automatically opens `Alt+W` Flow Workspace when a Flow worktree surfaces in
- * Zen Mode Inbox for a stage gate / completion (non-permission) decision.
+ * Zen Mode Inbox needing user confirmation (stage gate, permission approval,
+ * question, or error — never rendering a Zen Pebble Slip stamp card).
  * Uses `zenAutoOpenedStamps` to guarantee zero infinite re-open loops if the
  * user explicitly exits `Alt+W` via `Esc` or `[← Inbox]`.
  */
@@ -422,11 +431,59 @@ export function tryAutoOpenZenFlowCard(
   flow: FlowState | null
 ): boolean {
   if (!flow || !activeCard.projectId) return false;
-  if (flow.autopilot?.enabled && flow.autopilot.status === "running") return false;
-  if (isPermissionApprovalPending(activeCard.terminal)) return false;
 
   const ui = useUiStore.getState();
   if (ui.docTerminalSplitMode || ui.companionMode || hasBlockingModalOpen(ui)) {
+    return false;
+  }
+
+  const normWt = normalizePath(activeCard.worktreePath);
+  const app = useAppStore.getState();
+  const teamEnabled = app.settings.team?.enabled ?? false;
+  const trackOutgoing = app.settings.team?.track_outgoing_prs !== false;
+  const branch = getCanonicalWorktreeBranch(activeCard);
+  const meta = app.worktreeMeta[normWt];
+  const manualPr = normalizePrNumber(meta?.pr_number);
+  const matchedOpenPr = selectWorktreeMatchedOpenPr(
+    Boolean(activeCard.worktree?.is_main),
+    activeCard.projectId,
+    branch,
+    meta,
+    app.myOpenPrs,
+    app.myOpenPrByProjectBranch
+  );
+  const exactPr =
+    manualPr ?? normalizePrNumber(matchedOpenPr?.pr_number) ?? flow.pr_number ?? null;
+  const project =
+    app.projects.find((p) => p.id === activeCard.projectId) ?? null;
+  const authoredReview =
+    flow.current_stage === "code_review" && teamEnabled && trackOutgoing
+      ? selectCanonicalWorktreeAuthoredReview(app, {
+          isMain: Boolean(activeCard.worktree?.is_main),
+          isAutoReview: false,
+          project,
+          branch,
+          prNumber: exactPr,
+          prUrl: meta?.pr_url ?? matchedOpenPr?.pr_url ?? flow.pr_url ?? null,
+          expectedRepoUrl: matchedOpenPr?.repo_url ?? null,
+          prBadgeHidden: meta?.pr_badge_hidden,
+          hasManualPr: manualPr !== null,
+          exactPrNumber: exactPr,
+        })
+      : null;
+
+  if (
+    !shouldFlowSessionAutoOpenInZen({
+      session: activeCard,
+      flow,
+      authoredReview,
+      teamEnabled,
+      trackOutgoing,
+      isDispatchActive: isFlowPaneDispatchActive(),
+      isAutopilotBarrierActive: isFlowAutopilotDispatchBarrierActive(normWt),
+      isRecentlyDispatched: isFlowRecentlyDispatched(normWt),
+    })
+  ) {
     return false;
   }
 
@@ -441,7 +498,7 @@ export function tryAutoOpenZenFlowCard(
     projectId: activeCard.projectId,
     projectName: activeCard.projectName,
     worktreePath: activeCard.worktreePath,
-    branch: getCanonicalWorktreeBranch(activeCard),
+    branch,
     address: activeCard.address,
     stage: flow.current_stage,
     returnToZenInbox: true,
@@ -451,14 +508,17 @@ export function tryAutoOpenZenFlowCard(
 
 /**
  * Cleans up active Flow workspace state whenever `Alt+W` split mode exits via
- * view navigation (`Ctrl+1..4`, `Ctrl+Shift+D`, `LeftNavRail`, etc.).
- * When landing on Zen Inbox from a Flow worktree currently waiting for approval
- * (`ready`/`needs_you`, non-permission), pre-marks `zenAutoOpenedStamps` so
- * `ZenModeView` does not immediately re-open `Alt+W` in the user's face.
+ * view navigation (`Ctrl+1..4`, `Ctrl+Shift+D`, `LeftNavRail`, `Esc`, `[← Inbox]`).
+ * When landing on Zen Inbox from a Flow worktree currently waiting for confirmation
+ * (`ready`/`needs_you`, including permission prompts), pre-marks `zenAutoOpenedStamps`
+ * so `ZenModeView` does not immediately re-open `Alt+W` in the user's face.
+ * When `suppressOtherPendingFlows` is true (explicit `Esc`/`[← Inbox]` exit),
+ * also snapshots stamps of other already-waiting Flows so exiting lands cleanly in Zen.
  */
 export function cleanupFlowWorkspaceOnDocSplitExit(
   nextViewMode: ViewMode,
-  nextZenModeTab: ZenModeTab
+  nextZenModeTab: ZenModeTab,
+  opts?: { suppressOtherPendingFlows?: boolean }
 ): void {
   invalidateFlowDocSync();
   const flowStore = useFlowStore.getState();
@@ -466,27 +526,25 @@ export function cleanupFlowWorkspaceOnDocSplitExit(
   if (!activeWs) return;
 
   if (nextViewMode === "zen" && nextZenModeTab === "inbox") {
-    const normWt = normalizePath(activeWs.worktreePath);
-    const flow = flowStore.flowsByWorktree[normWt] ?? null;
-    if (flow) {
-      const allSessions = useAppStore.getState().computed.allSessions;
-      for (const sess of allSessions) {
-        if (
-          sess.terminal.state !== "live" ||
-          isPlainShellTerminal(sess.terminal) ||
-          normalizePath(sess.worktreePath) !== normWt
-        ) {
-          continue;
-        }
-        if (
-          (sess.bucket === "ready" || sess.bucket === "needs_you") &&
-          !isPermissionApprovalPending(sess.terminal)
-        ) {
-          const cardKey = cardKeyForSession(sess);
-          const token = `${computeSessionReadyStamp(sess)}::${flow.current_stage}`;
-          flowStore.markZenAutoOpened(cardKey, token);
-        }
+    const activeNormWt = normalizePath(activeWs.worktreePath);
+    const allSessions = useAppStore.getState().computed.allSessions;
+    for (const sess of allSessions) {
+      if (sess.terminal.state !== "live" || isPlainShellTerminal(sess.terminal)) {
+        continue;
       }
+      if (sess.bucket !== "ready" && sess.bucket !== "needs_you") {
+        continue;
+      }
+      const sessNormWt = normalizePath(sess.worktreePath);
+      const isCurrentFlow = sessNormWt === activeNormWt;
+      if (!isCurrentFlow && !opts?.suppressOtherPendingFlows) {
+        continue;
+      }
+      const flow = flowStore.flowsByWorktree[sessNormWt] ?? null;
+      if (!flow) continue;
+      const cardKey = cardKeyForSession(sess);
+      const token = `${computeSessionReadyStamp(sess)}::${flow.current_stage}`;
+      flowStore.markZenAutoOpened(cardKey, token);
     }
   }
 
@@ -494,10 +552,10 @@ export function cleanupFlowWorkspaceOnDocSplitExit(
 }
 
 /**
- * Completes a Zen-originated Flow `Alt+W` turn: immediately acknowledges the
- * current ready/decision stamp (preventing card bounce-back flicker while
- * `herdr-core` transitions to `working`), closes `Alt+W`, and returns smoothly
- * to Zen Inbox. No-op when `activeFlowWorkspace.returnToZenInbox` is false.
+ * Completes a Zen-originated Flow `Alt+W` turn: immediately marks dispatch grace
+ * & acknowledges the current ready/decision sessions (preventing bounce-back
+ * flicker while `herdr-core` transitions to `working`), closes `Alt+W`, and
+ * returns smoothly to Zen Inbox. No-op when `activeFlowWorkspace.returnToZenInbox` is false.
  */
 export function completeZenFlowAndReturnToInbox(opts: {
   worktreePath: string;
@@ -515,41 +573,12 @@ export function completeZenFlowAndReturnToInbox(opts: {
     return false;
   }
 
-  const allSessions = useAppStore.getState().computed.allSessions;
-  const worktreeAiSessions = allSessions.filter(
-    (s) =>
-      normalizePath(s.worktreePath) === normWt &&
-      !isPlainShellTerminal(s.terminal)
-  );
-  const toAck: EnrichedSession[] = [];
-  const seenAddrs = new Set<string>();
-  // Always prioritize unacknowledged `ready` AI sessions in this worktree so
-  // switching to a `new_session` / different AI does not leave the prior ready
-  // Zen card unacknowledged and bounce-reopen `Alt+W`.
-  for (const s of worktreeAiSessions) {
-    if (s.bucket === "ready" && !seenAddrs.has(s.address)) {
-      seenAddrs.add(s.address);
-      toAck.push(s);
-    }
-  }
-  const explicit = opts.address
-    ? allSessions.find(
-        (s) => s.address === opts.address && !isPlainShellTerminal(s.terminal)
-      )
-    : undefined;
-  if (explicit && !seenAddrs.has(explicit.address)) {
-    seenAddrs.add(explicit.address);
-    toAck.push(explicit);
-  } else if (toAck.length === 0 && worktreeAiSessions[0]) {
-    toAck.push(worktreeAiSessions[0]);
-  }
-
-  toAck.forEach((sess, idx) => {
-    acknowledgeReadySession(sess, {
-      playSfx: idx === 0 && Boolean(opts.playSfx),
-      incrementDailyCount: idx === 0,
-      showFeedbackToast: false,
-    });
+  markFlowDispatched(opts.worktreePath);
+  acknowledgeWorktreeFlowSessions(opts.worktreePath, {
+    address: opts.address,
+    playSfx: opts.playSfx,
+    incrementDailyCount: true,
+    includeNonPermNeedsYou: true,
   });
 
   flowStore.setActiveFlowWorkspace(null);

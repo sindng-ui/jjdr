@@ -14,6 +14,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useFlowStore } from "../../store/useFlowStore";
 import { useUiStore } from "../../store/useUiStore";
 import { flowRecordReviewEvent } from "../../services/tauriFlowBridge";
+import { acknowledgeWorktreeFlowSessions } from "../../utils/zenFlowRouting";
 import { normalizePath } from "../../workers/dashboardLogic";
 import {
   cancelAuthoredTeamReview,
@@ -512,6 +513,9 @@ export const ReviewerPickerModal = React.memo(function ReviewerPickerModal() {
         if (candidate.worktree_path) {
           const normWt = normalizePath(candidate.worktree_path);
           if (useFlowStore.getState().flowsByWorktree[normWt]) {
+            acknowledgeWorktreeFlowSessions(candidate.worktree_path, {
+              includeNonPermNeedsYou: true,
+            });
             const sentText = res.reviewers_sent.map((r) => `@${r}`).join(", ");
             void flowRecordReviewEvent({
               worktreePath: candidate.worktree_path,

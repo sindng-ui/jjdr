@@ -309,7 +309,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
   return (
     <section
       data-project-reorder-id={project.id}
-      className="jjdr-tray rounded-[20px] p-3 transition-colors select-none min-w-0"
+      className="jjdr-tray rounded-[20px] p-3 @max-[340px]/radar-nav:p-2 transition-colors select-none min-w-0"
       style={{
         opacity: isProjectDragging ? 0.5 : 1,
         border: isProjectDropTarget
@@ -570,7 +570,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
 
       {/* Nested Worktrees with Clean Outliner Indent (terminates at └─ on last row) */}
       {!collapsed && (
-        <div className="mt-2 ml-[21px] flex flex-col gap-1.5">
+        <div className="mt-2 ml-[21px] @max-[340px]/radar-nav:ml-[10px] flex flex-col gap-1.5">
           {pendingCreations.length > 0 && (
             <div className="flex flex-col gap-1.5">
               {pendingCreations.map((item, idx) => {
@@ -578,11 +578,11 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
                   idx === pendingCreations.length - 1 &&
                   visibleCells.length === 0;
                 return (
-                  <div key={item.id} className="relative pl-3.5">
+                  <div key={item.id} className="relative pl-3.5 @max-[340px]/radar-nav:pl-2.5">
                     {isLast ? (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
+                        className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 @max-[340px]/radar-nav:w-2 border-l border-b rounded-bl-[5px]"
                         style={{ borderColor: "var(--divider)" }}
                       />
                     ) : (
@@ -594,7 +594,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
                         />
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
+                          className="pointer-events-none absolute left-0 top-1/2 w-2.5 @max-[340px]/radar-nav:w-2 h-px"
                           style={{ background: "var(--divider)" }}
                         />
                       </>
@@ -614,11 +614,11 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
               const normId = normalizePath(worktree.path);
               const isLast = idx === visibleCells.length - 1;
               return (
-                <div key={worktree.path} className="relative pl-3.5">
+                <div key={worktree.path} className="relative pl-3.5 @max-[340px]/radar-nav:pl-2.5">
                   {isLast ? (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 border-l border-b rounded-bl-[5px]"
+                      className="pointer-events-none absolute left-0 top-0 h-1/2 w-2.5 @max-[340px]/radar-nav:w-2 border-l border-b rounded-bl-[5px]"
                       style={{ borderColor: "var(--divider)" }}
                     />
                   ) : (
@@ -630,7 +630,7 @@ export const RadarProjectNest = React.memo(function RadarProjectNest({
                       />
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute left-0 top-1/2 w-2.5 h-px"
+                        className="pointer-events-none absolute left-0 top-1/2 w-2.5 @max-[340px]/radar-nav:w-2 h-px"
                         style={{ background: "var(--divider)" }}
                       />
                     </>

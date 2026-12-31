@@ -18,6 +18,7 @@ interface UseZenInboxShortcutsOptions {
   attachedAddress: string | null;
   onManualNext: () => void;
   onPrimaryAction: () => void;
+  onOpenPendingFlow?: () => boolean;
 }
 
 /**
@@ -34,6 +35,7 @@ export function useZenInboxShortcuts({
   attachedAddress,
   onManualNext,
   onPrimaryAction,
+  onOpenPendingFlow,
 }: UseZenInboxShortcutsOptions) {
   const zenSkipNonce = useUiStore((s) => s.zenSkipNonce);
   const zenPrevNonce = useUiStore((s) => s.zenPrevNonce);
@@ -115,8 +117,14 @@ export function useZenInboxShortcuts({
     if (zenSkipNonce !== prevSkipNonceRef.current) {
       prevSkipNonceRef.current = zenSkipNonce;
       if (!isNonInboxTab) {
-        if (!activeCard && !hasExitingCard && runningSessions.length > 0) {
-          handleCycleRunningPeek(1);
+        if (!activeCard && !hasExitingCard) {
+          if (onOpenPendingFlow?.()) {
+            playZenLeverSfx(sfxEnabled);
+            return;
+          }
+          if (runningSessions.length > 0) {
+            handleCycleRunningPeek(1);
+          }
         } else {
           onManualNext();
         }
@@ -128,6 +136,8 @@ export function useZenInboxShortcuts({
     activeCard,
     hasExitingCard,
     runningSessions.length,
+    sfxEnabled,
+    onOpenPendingFlow,
     handleCycleRunningPeek,
     onManualNext,
   ]);

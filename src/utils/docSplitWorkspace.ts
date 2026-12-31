@@ -4,7 +4,10 @@ import { useUiStore } from "../store/useUiStore";
 import { toggleCompanionWindowMode } from "../services/tauriCompanionBridge";
 import { isPlainShellTerminal, normalizePath } from "../workers/dashboardLogic";
 import { pickPreferredWorktreeSession } from "./worktreeSessions";
-import { openFlowWorkspace } from "./flowWorkspace";
+import {
+  cleanupFlowWorkspaceOnDocSplitExit,
+  openFlowWorkspace,
+} from "./flowWorkspace";
 
 export interface ActiveWorktreeScope {
   projectId: string;
@@ -161,11 +164,16 @@ function findBestTerminalToAttach(): string | null {
  * or Flow mode), restoring Zen Inbox if the workspace was entered from Zen.
  */
 export function closeDocTerminalSplitMode(): void {
+  const ui = useUiStore.getState();
   const flowStore = useFlowStore.getState();
   const shouldReturnZen = Boolean(
     flowStore.activeFlowWorkspace?.returnToZenInbox
   );
-  flowStore.setActiveFlowWorkspace(null);
+  cleanupFlowWorkspaceOnDocSplitExit(
+    shouldReturnZen ? "zen" : ui.viewMode,
+    shouldReturnZen ? "inbox" : ui.zenModeTab,
+    { suppressOtherPendingFlows: true }
+  );
   useUiStore.setState({
     docTerminalSplitMode: false,
     codeViewerTarget: null,
@@ -434,7 +442,11 @@ export function handleDocSplitEscape(): DocSplitEscapeOutcome {
       return "yield_suboverlay";
     }
     const shouldReturnZen = Boolean(activeFlowWs.returnToZenInbox);
-    flowStore.setActiveFlowWorkspace(null);
+    cleanupFlowWorkspaceOnDocSplitExit(
+      shouldReturnZen ? "zen" : ui.viewMode,
+      shouldReturnZen ? "inbox" : ui.zenModeTab,
+      { suppressOtherPendingFlows: true }
+    );
     useUiStore.setState({
       markdownViewerTarget: null,
       codeViewerTarget: null,
@@ -475,7 +487,11 @@ export function handleDocSplitEscape(): DocSplitEscapeOutcome {
 
   const shouldReturnZen = Boolean(activeFlowWs?.returnToZenInbox);
   if (activeFlowWs) {
-    flowStore.setActiveFlowWorkspace(null);
+    cleanupFlowWorkspaceOnDocSplitExit(
+      shouldReturnZen ? "zen" : ui.viewMode,
+      shouldReturnZen ? "inbox" : ui.zenModeTab,
+      { suppressOtherPendingFlows: true }
+    );
   }
   useUiStore.setState({
     docTerminalSplitMode: false,

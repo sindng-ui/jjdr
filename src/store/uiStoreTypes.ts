@@ -166,6 +166,11 @@ export interface BoardFocusSnapshot {
   radarGlancePinned?: boolean;
 }
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface UiStoreState {
   startupReady: boolean;
   mainInBackground: boolean;
@@ -243,7 +248,11 @@ export interface UiStoreState {
   updateInfo: UpdateCheckResult | null;
   updateModalOpen: boolean;
   updateModalBusy: boolean;
-  toast: { message: string; kind: "info" | "error" | "success" } | null;
+  toast: {
+    message: string;
+    kind: "info" | "error" | "success";
+    action?: ToastAction;
+  } | null;
 
   setUiZoomFactor: (factor: number) => void;
   setTerminalFontSize: (size: number) => void;
@@ -345,7 +354,8 @@ export interface UiStoreState {
   showToast: (
     message: string,
     kind?: "info" | "error" | "success",
-    durationMs?: number
+    durationMs?: number,
+    action?: ToastAction
   ) => void;
   clearToast: () => void;
   setMainInBackground: (inBackground: boolean) => void;

@@ -28,6 +28,12 @@ import {
 } from "../../utils/agents";
 import { normalizePrNumber } from "../../utils/missionDetector";
 import { openFlowWorkspace } from "../../utils/flowWorkspace";
+import {
+  shouldAutoOpenCreatedFlowWorkspace,
+  type FlowCreationLaunchSnapshot,
+} from "../../utils/flowCreateAutoOpen";
+import { cardKeyForSession } from "../../utils/worktreeSessions";
+import { computeSessionReadyStamp } from "../../utils/sessionAck";
 import { MissionOptionalTagBar } from "../shared/MissionBadges";
 
 export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
@@ -155,6 +161,14 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
     const uiBefore = useUiStore.getState();
     const launchedFromZenDispatch =
       uiBefore.viewMode === "zen" && uiBefore.zenModeTab === "dispatch";
+    const launchSnapshot: FlowCreationLaunchSnapshot = {
+      startedAtMs: Date.now(),
+      viewMode: uiBefore.viewMode,
+      zenModeTab: uiBefore.zenModeTab,
+      selectedCardKey: uiBefore.selectedCardKey,
+      attachedAddress: uiBefore.attachedAddress,
+      lastTerminalSubmitAtMs: uiBefore.lastTerminalSubmit?.atMs ?? 0,
+    };
 
     // Close modal IMMEDIATELY (0ms) so worktree creation + bootstrap + AI launch run in background
     setProjectId(null);
@@ -242,31 +256,89 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
         usePendingWorktreeCreateStore.getState().removeCreation(requestId);
 
         const ui = useUiStore.getState();
-        ui.showToast(
-          isFlowMode
-            ? `Flow Worktree '${res.branch_name}' 준비 완료! 목표를 입력해 계획을 시작하세요.`
-            : res.terminal_address
-            ? `Worker '${res.branch_name}' hired & ready!`
-            : `Worktree '${res.branch_name}' created`,
-          "success"
-        );
+        const isMatchingHiring =
+          ui.zenHiringState?.projectId === snapProjectId &&
+          ui.zenHiringState?.branchName === trimmedBranch;
+
         if (isFlowMode) {
-          ui.setZenHiringState(null);
-          openFlowWorkspace({
-            projectId: snapProjectId,
-            projectName: snapProjectName,
-            worktreePath: res.worktree_path,
-            branch: res.branch_name || trimmedBranch,
-            address: res.terminal_address ?? null,
-            stage: "plan",
-            returnToZenInbox: ui.viewMode === "zen",
+          if (isMatchingHiring) ui.setZenHiringState(null);
+          const resolvedBranch = res.branch_name || trimmedBranch;
+          let hasActiveZenQuickCard = false;
+          if (ui.viewMode === "zen" && ui.zenModeTab === "inbox") {
+            const flowsMap = useFlowStore.getState().flowsByWorktree;
+            const buckets = latestStore.computed.byBucket;
+            const quickCandidates = [...buckets.needs_you, ...buckets.ready];
+            hasActiveZenQuickCard = quickCandidates.some((sess) => {
+              const sessNorm = normalizePath(sess.worktreePath);
+              if (sessNorm && flowsMap[sessNorm]) return false;
+              const ck = cardKeyForSession(sess);
+              return ui.zenDismissedStamps[ck] !== computeSessionReadyStamp(sess);
+            });
+          }
+          const decision = shouldAutoOpenCreatedFlowWorkspace({
+            launch: launchSnapshot,
+            ui,
+            hasActiveZenQuickCard,
           });
+          if (decision.shouldAutoOpen) {
+            ui.showToast(
+              `Flow Worktree '${resolvedBranch}' 준비 완료! 목표를 입력해 계획을 시작하세요.`,
+              "success"
+            );
+            openFlowWorkspace({
+              projectId: snapProjectId,
+              projectName: snapProjectName,
+              worktreePath: res.worktree_path,
+              branch: resolvedBranch,
+              address: res.terminal_address ?? null,
+              stage: "plan",
+              returnToZenInbox: ui.viewMode === "zen",
+            });
+          } else {
+            ui.showToast(
+              `Flow Worktree '${resolvedBranch}' 준비 완료`,
+              "success",
+              7000,
+              {
+                label: "Flow 열기",
+                onClick: () => {
+                  const latestFlow =
+                    useFlowStore.getState().flowsByWorktree[normWt] ?? null;
+                  if (!latestFlow) {
+                    useUiStore
+                      .getState()
+                      .showToast(
+                        "해당 Flow Worktree가 이미 종료되었거나 삭제되었습니다.",
+                        "info",
+                        2400
+                      );
+                    return;
+                  }
+                  openFlowWorkspace({
+                    projectId: snapProjectId,
+                    projectName: snapProjectName,
+                    worktreePath: res.worktree_path,
+                    branch: resolvedBranch,
+                    address: res.terminal_address ?? null,
+                    stage: latestFlow.current_stage,
+                    returnToZenInbox: useUiStore.getState().viewMode === "zen",
+                  });
+                },
+              }
+            );
+          }
         } else if (
           launchedFromZenDispatch &&
           !snapPrompt &&
           ui.viewMode === "zen" &&
           ui.zenModeTab === "dispatch"
         ) {
+          ui.showToast(
+            res.terminal_address
+              ? `Worker '${res.branch_name}' hired & ready!`
+              : `Worktree '${res.branch_name}' created`,
+            "success"
+          );
           const normWt = normalizePath(res.worktree_path);
           ui.landZenHiredWorker({
             cardKey: `wt::${snapProjectId}::${normWt}`,
@@ -276,7 +348,13 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
             address: res.terminal_address ?? null,
           });
         } else {
-          ui.setZenHiringState(null);
+          if (isMatchingHiring) ui.setZenHiringState(null);
+          ui.showToast(
+            res.terminal_address
+              ? `Worker '${res.branch_name}' hired & ready!`
+              : `Worktree '${res.branch_name}' created`,
+            "success"
+          );
           if (res.terminal_address && !ui.attachedAddress) {
             ui.setSelectedAddress(res.terminal_address);
           }
@@ -287,7 +365,12 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
           .getState()
           .failCreation(requestId, String(err));
         const ui = useUiStore.getState();
-        ui.setZenHiringState(null);
+        if (
+          ui.zenHiringState?.projectId === snapProjectId &&
+          ui.zenHiringState?.branchName === trimmedBranch
+        ) {
+          ui.setZenHiringState(null);
+        }
         ui.showToast(
           `Failed to hire worker (${trimmedBranch}): ${String(err)}`,
           "error",
@@ -409,7 +492,8 @@ export const CreateWorktreeModal = React.memo(function CreateWorktreeModal() {
                 <strong style={{ color: "var(--text-primary)" }}>
                   Step 1 · 계획(Plan)
                 </strong>{" "}
-                화면이 바로 열립니다. 목표 입력 → 계획 승인 → 구현 → 리뷰 → PR까지
+                화면이 열립니다 (다른 작업 중이면 방해 없이 백그라운드에서
+                준비됩니다). 목표 입력 → 계획 승인 → 구현 → 리뷰 → PR까지
                 단계별 1클릭 스킵이 가능합니다.
               </span>
               {project.build_policy === "ci_only" && (

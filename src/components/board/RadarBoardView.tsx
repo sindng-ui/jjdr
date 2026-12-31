@@ -342,13 +342,13 @@ export const RadarBoardView = React.memo(function RadarBoardView({
           width: `${radarNavWidthPx}px`,
           maxWidth: isDrawerOpen ? undefined : "calc(100% - 380px)",
         }}
-        className="shrink-0 h-full min-h-0 flex flex-col overflow-hidden"
+        className="@container/radar-nav shrink-0 h-full min-h-0 flex flex-col overflow-hidden"
       >
         <RadarFilterBanner />
 
         <div
           ref={lanesListRef}
-          className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3"
+          className="flex-1 min-h-0 overflow-y-auto px-3.5 @max-[340px]/radar-nav:px-2 py-3 space-y-3"
         >
           <RadarAutoReviewNest items={autoReviewItems} />
 

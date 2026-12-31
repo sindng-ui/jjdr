@@ -131,7 +131,7 @@ export const RadarCreatingWorktreeRow = React.memo(
                 )}
 
                 <span
-                  className="text-[14px] font-bold tracking-tight truncate"
+                  className="flex-[0_1_auto] min-w-0 text-[14px] font-bold tracking-tight truncate"
                   style={{
                     color: isFailed
                       ? "var(--action-fg)"
